@@ -193,7 +193,7 @@ Un progetto può avere come fonte un **repository Git**: la roadmap insegna allo
 
 **Letture del Tutor.** Nei progetti con un repository il Tutor ha tre strumenti interni in più: `list_files`, `read_file` e `search_code` (§10, §12). Leggono solo la copia del progetto. Il Tutor parte dai riferimenti del nodo corrente, ma può leggere tutto il repository per rispondere alle domande del learner.
 
-**Esercizi.** Un esercizio che cita righe di codice le incorpora (`codeExcerpts`, §13), quindi resta autosufficiente e non cambia (§7). "Dove succede?" è una scelta multipla tra file, cartelle o funzioni del repository, corretta dal codice. Nella validazione (§7) il secondo modello può leggere la stessa copia: la risposta giusta deve trovarsi nel codice.
+**Esercizi.** Un esercizio che cita righe di codice le incorpora (`codeExcerpts`, §13), quindi resta autosufficiente e non cambia (§7). "Dove succede?" è una scelta multipla tra file, cartelle o funzioni del repository, corretta dal codice. Il risolutore indipendente può leggere la stessa copia e segnalare problemi al generatore in un solo passaggio (§7); non certifica che la soluzione sia corretta.
 
 **Aggiornare il repository.** Il progetto resta sul suo commit finché il learner non preme "Aggiorna". Allora il worker importa il commit nuovo e l'engine confronta, file per file, le righe citate:
 
@@ -253,13 +253,13 @@ Il requisito appartiene al target, non viene scelto dal Tutor dopo aver visto la
 | --- | --- | --- | --- | --- |
 | Progresso | target | `unseen → learning → learned`, storico irreversibile | Progress Calculator | conservare le milestone raggiunte |
 | Progresso | concetto | derivato dai target fino a `learned`, poi irreversibile | Progress Calculator | conservare il percorso svolto |
-| Padronanza | target × livello | stima continua per i livelli 1, 2, 3 (§7) | Progress Calculator | scegliere livello e difficoltà del prossimo esercizio |
+| Padronanza | target × livello | stima continua per i livelli 1, 2, 3 (§7) | Progress Calculator | contribuire, insieme agli altri segnali, alla scelta del prossimo esercizio (§4.11) |
 | Memoria | target | data della prossima review e stato dello scheduler | Spaced Repetition Engine | decidere quando ripassare |
 | Disponibilità | concetto | `locked`, `available`, `available_relaxed` | Prerequisite Check | decidere cosa si può iniziare |
 
 - **Progresso del target.** Un target passa da `unseen` a `learning` al primo esercizio. Diventa `learned` dopo **un solo esercizio pienamente superato** (`pass`, valido al momento della concessione), coerente con la revisione corrente del suo obiettivo e di livello almeno pari a `requiredLevel` (§4.1). Può quindi diventare `learned` già al primo esercizio. Gli esiti `partial` orientano la pratica, ma non si sommano per raggiungere `learned`. Gli esercizi sono bloccanti (§10), quindi ogni risposta è data senza aiuti. Il progresso è una milestone storica: contestazioni, nuove revisioni e ricalcoli non lo fanno retrocedere (§4.8).
 - **Progresso del concetto.** Prima della milestone si ricava dai target: `unseen` finché nessun target è stato esercitato, `learning` altrimenti; quando tutti i target sono `learned`, si registra la milestone del concetto. Da quel momento resta `learned`, anche se una patch aggiunge nuovi target. Il materiale nuovo resta visibile come da affrontare o riconfermare e non eredita `learned` dal concetto (§4.8).
-- **Padronanza.** Nell'MVP un rating in stile Elo per target e livello, aggiornato a ogni evidenza (Pelánek 2016); in futuro BKT o modelli simili. Con la padronanza crescente gli esercizi dei livelli inferiori diventano meno frequenti (§7).
+- **Padronanza.** Elo è previsto nell'MVP per stimare l'abilità per target e livello e la difficoltà degli esercizi, con modello e parametri versionati (Pelánek 2016). Il rating resta nascosto al learner nell'interfaccia ordinaria; il tester può esaminarlo nella diagnostica riservata ai propri dati (§4.10). Elo non attribuisce o revoca `learned`, non blocca l'avanzamento e non sostituisce FSRS.
 - **Memoria.** FSRS è lo scheduler dell'MVP, non un'evoluzione futura. Tiene difficoltà, stabilità, probabilità di richiamo e `dueAt` per target e revisione, usando i tempi reali e soltanto osservazioni valide di richiamo (§4.9). La difficoltà stimata dal modello è distinta dalla fatica dichiarata dal learner.
   - Un richiamo riuscito alimenta FSRS come `Easy`, `Good` o `Hard`, in base alla difficoltà percepita; `Hard` è comunque un successo.
   - Un richiamo non riuscito alimenta FSRS come `Again`. Un voto didattico `partial` non diventa automaticamente `Hard`.
@@ -337,7 +337,7 @@ Il sistema distingue **quando consiglia di proseguire** da **quando il learner s
 - almeno un tentativo reale su **ogni target**, anche non riuscito;
 - almeno **metà dei target `learned`, arrotondando per eccesso**: per esempio 3 su 5.
 
-La metà è una soglia iniziale da verificare nel pilota, non una legge pedagogica. I prerequisiti classificati noti dal pretest (§4.3) soddisfano già il controllo di raccomandazione, senza ricevere evidenze implicite. Con più prerequisiti il controllo vale separatamente per ciascuno: un prerequisito forte non compensa uno mai affrontato.
+La metà è una soglia iniziale da verificare nell'iterazione continua (§17), non una legge pedagogica. I prerequisiti classificati noti dal pretest (§4.3) soddisfano già il controllo di raccomandazione, senza ricevere evidenze implicite. Con più prerequisiti il controllo vale separatamente per ciascuno: un prerequisito forte non compensa uno mai affrontato.
 
 Un tentativo reale è una risposta a un esercizio del pool, di qualsiasi livello ed esito; sono escluse le risposte "Non lo so", vuote o fuori tema (`empty`, `off_topic`, §9). Un'evidenza contestata conta comunque come tentativo reale se rispetta queste condizioni; non concede nuove milestone, ma non revoca quelle già registrate (§4.8). La prima esplorazione può includere vero/falso e scelte multiple di livello 1. I conteggi `learned` usano le milestone storiche: le lacune attuali si mostrano separatamente, senza diventare nuovi blocchi.
 
@@ -453,9 +453,13 @@ Mentat misura fin dal primo utente se il learner torna e se ricorda nel tempo. I
 
 - **Ritorno:** quota di learner con almeno una sessione tra il secondo e il settimo giorno dalla prima; sessioni per settimana. Si distinguono adesione alle sessioni (review fatte rispetto a quelle pianificate) e copertura del bisogno reale (target scaduti o da riconfermare effettivamente verificati).
 - **Ritenzione:** quota di richiami idonei a FSRS riusciti a circa 7 giorni (tra 5 e 9) e a circa 30 giorni (tra 25 e 35) dall'ultima osservazione di memoria valida sulla stessa revisione (§4.9). `Easy`, `Good` e `Hard` sono successi; `Again` è un insuccesso. Si usano i timestamp reali, mai `plannedFor`; revisioni diverse, esercizi non idonei e intervalli fuori finestra si riportano separatamente.
+- **Apprendimento:** target e concetti distinti che raggiungono per la prima volta `learned`, totali storici e incrementi per periodo. Si separano apprendimento durante il percorso, conoscenze già dimostrate nel pretest/test-out e riconferme di revisioni nuove; una riconferma non conta come un nuovo target appreso.
+- **Ricordo osservato:** target distinti con richiamo differito riuscito sulla revisione corrente e relativa copertura sui target appresi. Per i concetti si mostra quanti target sono stati verificati e con quale esito/data: una prova campionata non significa che l'intero concetto sia ricordato. La probabilità stimata da FSRS è mostrata separatamente dall'osservazione.
+- **Velocità di apprendimento:** nuovi target e concetti `learned` per settimana, numero di tentativi e tempo di calendario dal primo tentativo alla prima milestone, con mediana e numerosità. I target non ancora appresi restano visibili come in corso, non scompaiono dal campione. I tempi di risposta e di sessione sono descrittivi: non si chiamano "tempo di studio attivo" senza una misura che escluda inattività e attese del sistema.
+- **Contesto delle misure:** dominio, livello richiesto, revisione di target/roadmap e versioni di prompt, modelli e policy. Si conservano esiti, difficoltà percepita, contestazioni, tempi tecnici e costi per confrontare le iterazioni (§17). Contare più target dopo averli suddivisi non dimostra maggiore velocità di apprendimento.
 - **Denominatori onesti:** ogni tasso indica numerosità e casi non misurati, separati dai fallimenti (§15.8.17). Il piano storico di ciascun giorno conserva le review proposte e non completate: una ripianificazione non riscrive retroattivamente l'adesione. Le scadenze non servite restano nel conteggio del bisogno reale, anche se non mostrate tutte in UI.
 
-Le misure si calcolano dalle evidenze e dal log delle sessioni (§10, §13), senza raccogliere dati in più.
+Le misure si calcolano dalle evidenze e dai fatti pedagogici persistenti (§10, §13, §16.10), senza dipendere dalla conservazione indefinita dei log tecnici. Le metriche personali sono parte del prodotto anche con telemetria esterna disattivata. Nuove metriche possono essere aggiunte versionandone definizione, denominatore e data di introduzione, senza inventare dati storici mancanti.
 
 ### 4.8 Contratto di storico, revisioni e ricalcolo
 
@@ -484,7 +488,7 @@ Una contestazione o invalidazione che rimuove il supporto corrente a una milesto
 
 **Ricostruzione deterministica.** I log di dominio già previsti (evidenze, sessioni, patch, sblocchi) hanno `eventId` univoco, sequenza ordinata per learner/progetto, `occurredAt`, `recordedAt`, versione dello schema, engine e parametri applicati. La ricostruzione include concessioni, contestazioni, invalidazioni, revisioni, pretest, attività di studio e versioni dei piani di review: rileggere soltanto le evidenze non basta. Un evento già applicato non si applica due volte.
 
-- **Replay storico:** fino a una sequenza dichiarata ricostruisce fatti, concessioni e decisioni con le versioni registrate, senza chiamare nuovamente gli LLM.
+- **Replay storico:** fino a una sequenza dichiarata ricostruisce fatti, concessioni e decisioni pedagogiche con le versioni registrate, senza chiamare nuovamente gli LLM. Non promette di ricostruire log diagnostici o trascrizioni tecniche scaduti dopo 90 giorni (§16.10).
 - **Ricalcolo corrente:** usa le validità e revisioni attuali per le stime, conserva le milestone e gli accessi storici e ricrea soltanto i piani non ancora iniziati. Un cambio di policy è una migrazione esplicita e versionata, non una reinterpretazione silenziosa del passato.
 - **Patch:** i nuovi nodi derivano il proprio progresso dai target trasferiti; i nodi esistenti conservano le proprie milestone. Archiviare non cancella storia o crediti, ma esclude il materiale archiviato dalle attività proposte. La copertura del perimetro aggiornato si mostra separatamente, senza far passare materiale nuovo per già appreso.
 
@@ -494,7 +498,7 @@ Esempio vincolante: un `pass` concede `learned` a un target e permette di aprire
 
 **Base scientifica e limiti.** La ricerca sostiene spacing e retrieval practice, non una sequenza universale di intervalli valida per ogni contenuto (Cepeda et al., §19). L'MVP adotta FSRS tramite una libreria mantenuta, senza riscriverne le formule: versione della libreria, algoritmo, parametri e configurazione sono fissati e salvati con la policy. Si usano inizialmente i parametri e la retention desiderata predefiniti della versione adottata, registrandone i valori effettivi. La retention desiderata è un compromesso operativo fra ricordo e carico, non una soglia per ottenere `learned` o avanzare. La personalizzazione dei parametri su dati Mentat resta successiva e deve essere validata fuori campione (§15.8.16).
 
-L'engine riceve il tempo come input; la variazione casuale degli intervalli è disabilitata nell'MVP per rendere riproducibile il replay. Primi intervalli, aggiornamenti e gestione dei ritardi provengono dalla libreria e dalla configurazione versionata, non da una seconda tabella inventata da Mentat. Il planner può distribuire le sessioni, senza alterare `dueAt`. FSRS stima il ricordo, non certifica comprensione o transfer; applicarlo a esercizi generati e varianti dello stesso target richiede verifica empirica nel pilota.
+L'engine riceve il tempo come input; la variazione casuale degli intervalli è disabilitata nell'MVP per rendere riproducibile il replay. Primi intervalli, aggiornamenti e gestione dei ritardi provengono dalla libreria e dalla configurazione versionata, non da una seconda tabella inventata da Mentat. Il planner può distribuire le sessioni, senza alterare `dueAt`. FSRS stima il ricordo, non certifica comprensione o transfer; l'applicazione a esercizi generati e varianti dello stesso target viene verificata nell'iterazione continua (§17).
 
 **Quali esercizi misurano il richiamo.** Ogni `ExerciseItem` dichiara `memoryMeasurement: recall | none`, verificato prima dell'ingresso nel pool. Nell'MVP `recall` è riservato a esercizi L2 senza opzioni o suggerimenti, in cui tutti i criteri verificano direttamente il richiamo del singolo target: per esempio una definizione, una data o una breve spiegazione del meccanismo. Se la rubrica mescola richiamo e applicazione non isolabili, si usa `none`; il livello da solo non basta. L1 e L3 hanno `none` nell'MVP. Nessun credito implicito su altri target.
 
@@ -531,6 +535,119 @@ function fsrsRating(
 ```
 
 Un rating nullo non modifica stato FSRS, ultima review di memoria o scadenza; l'esito didattico rimane disponibile per progresso e pratica. Le metriche di memoria usano solo osservazioni idonee e distinguono rating con difficoltà dichiarata da fallback. Correttezza negli esercizi L3 e difficoltà percepita si riportano separatamente: non sono probabilità di ricordo.
+
+### 4.10 Elo interno e diagnostica del tester
+
+**Decisione.** Includere Elo nel motore di padronanza, non come punteggio pubblico o classifica. Riconoscimento, richiamo e applicazione restano distinti; il rating non è una percentuale di comprensione. La difficoltà Elo di un esercizio, la difficoltà FSRS di un ricordo e la difficoltà percepita dal learner sono grandezze diverse, mostrate con etichette diverse.
+
+**Parametri approvati — `elo-v1`.** Elo binario: il modello predice la probabilità di `pass` completo, non un punteggio parziale né una percentuale di conoscenza.
+
+| Parametro | Valore iniziale |
+| --- | --- |
+| Granularità del rating | learner × target × revisione × livello |
+| Rating iniziale | 1000 |
+| Scala logistica | 400 |
+| `K_learner` | 64, costante |
+| Difficoltà degli esercizi | facile 800, intermedio 1000, difficile 1200, all'interno dello stesso livello |
+| `K_item` | 0: difficoltà non aggiornata automaticamente |
+| `scoreMappingVersion` | `full-pass-v1`: `pass` → 1; `partial`, `fail` e “Non lo so” → 0 |
+| Osservazioni escluse | errori tecnici, risposte non valutabili, evidenze non attive o non pertinenti alla revisione corrente |
+
+1000 è un riferimento convenzionale, non una prova di competenza. Senza osservazioni la UI diagnostica mostra il prior e zero osservazioni, non una padronanza accertata. Una nuova revisione riparte dal prior per la stima corrente senza revocare milestone o accessi (§4.8). `partial` resta distinto da `fail` nel voto e nel feedback: lo zero Elo significa soltanto “prova non completamente superata”. La difficoltà percepita non cambia questo punteggio.
+
+Il generatore assegna la fascia prima della somministrazione, con motivazione e criteri espliciti nel prompt versionato: numero di passaggi richiesti, complessità dei casi e distanza dagli esempi studiati, a parità di obiettivo e livello. Fascia e valore restano fissati nella versione dell'item. Una domanda facile L3 non diventa L1 né perde i criteri necessari al superamento. Le fasce sono stime iniziali **non calibrate**, non misure empiriche: vanno indicate come tali nella diagnostica. Con un solo tester e domande nuove si aggiorna il learner, non contemporaneamente anche la difficoltà delle domande; cambiare questo comportamento richiede una nuova policy esplicita.
+
+**Calcolo.** Dati rating del learner `R` e difficoltà dell'item `D`:
+
+```text
+q = 1 / (1 + 10^((D - R) / 400))
+g = 0 per risposta aperta
+g = 1 / k per scelta singola fra k alternative, compreso vero/falso
+p = g + (1 - g) * q
+delta = 64 * (observedScore - p)
+ratingAfter = R + delta
+```
+
+`g` corregge in modo semplificato la possibilità di indovinare. Non si applica automaticamente `1/k` a formati diversi dalla scelta singola. `p` è la probabilità prevista di superamento completo; `predictionKind = pass_probability`. Non si arrotonda lo stato interno. Non ci sono decadimenti Elo automatici per assenza: la memoria resta responsabilità di FSRS.
+
+Esempi indipendenti a risposta aperta, tutti con `R = 1000`:
+
+| Difficoltà | Probabilità prevista | Delta con `pass` | Delta senza `pass` completo |
+| --- | --- | --- | --- |
+| 800 | 75,97% | +15,38 | −48,62 |
+| 1000 | 50% | +32 | −32 |
+| 1200 | 24,03% | +48,62 | −15,38 |
+
+Con quattro alternative e rating uguali, `p = 62,5%`: un `pass` dà +24, un mancato superamento −40. Questi casi, insieme all'assenza di aggiornamento per osservazioni escluse, sono esempi di accettazione del calcolo. Con `K_item = 0`, i campi di aggiornamento dell'item sono null; la difficoltà usata nella previsione resta registrata.
+
+Scala, fasce e coefficienti sono scelte operative iniziali da validare sui dati di Mentat, non parametri ottimali dimostrati dalla letteratura. Si valuta il modello confrontando previsioni precedenti alla risposta e frequenze di superamento, con numerosità per fascia di probabilità, livello e policy; un rating crescente da solo non prova che il modello funzioni. Ogni modifica dei parametri è versionata, senza riscrivere le previsioni storiche.
+
+**Osservabilità prima dell'adattamento.** Ogni somministrazione conserva la previsione del modello prima della risposta, con timestamp, versione della policy, rating del learner e difficoltà dell'esercizio utilizzati. La previsione non viene ricostruita dopo aver visto l'esito. La policy `elo-v1` usa i parametri e la mappatura sopra indicati; non attribuisce credito parziale e non equipara L1 e L3.
+
+**Vista tester.** Una modalità diagnostica autenticata e abilitata esplicitamente per l'account del tester mostra:
+
+- rating corrente per target/livello, numero di osservazioni utilizzate e indicazione di stima iniziale o scarsamente osservata;
+- andamento nel tempo e dettaglio per somministrazione: previsione, voto didattico, punteggio effettivamente usato dal modello, rating prima e dopo e delta con segno;
+- difficoltà dell'esercizio e relativi aggiornamenti, se previsti dalla variante, separati da quelli del learner;
+- motivi degli aggiornamenti mancanti e ricalcoli dopo contestazioni o cambi di revisione;
+- confronto fra previsioni e risultati, con numerosità e separazione per livello, dominio e policy: un errore predittivo singolo non prova che il modello sia inaffidabile.
+
+La modalità è di sola lettura e non modifica gli esercizi o gli aggiornamenti. Non mostra voti o soluzioni prima della risposta. L'abilitazione è verificata lato server, non soltanto tramite un pulsante nascosto; le risposte API ordinarie non includono la diagnostica. Il tester vede i propri dati, non quelli di altri learner: non è un pannello amministrativo di sorveglianza (§16.10).
+
+**Log per previsione e aggiornamento.** Registrare eventi strutturati correlati da `exerciseId` e, quando disponibile, `evidenceId`, senza copiare nei log tecnici il testo della risposta o il codice del repository:
+
+| Campo | Significato |
+| --- | --- |
+| `targetId`, `targetRevision`, `level`, `itemId`, `itemVersion` | identità del target e dell'esercizio valutato |
+| `predictionId`, `predictedAt`, `predictionKind`, `predictedValue` | previsione formulata prima della risposta e significato della quantità prevista |
+| `learnerRatingAtPrediction`, `itemDifficultyAtPrediction`, `observationsAtPrediction` | stato effettivamente usato per prevedere, compreso il caso iniziale |
+| `outcome`, `observedScore`, `scoreMappingVersion` | voto didattico e sua traduzione nel segnale utilizzato da Elo |
+| `learnerRatingBefore`, `learnerRatingAfter`, `learnerDelta` | stato prima/dopo l'aggiornamento e punti aggiunti o tolti |
+| `itemDifficultyBefore`, `itemDifficultyAfter`, `itemDelta` | eventuale aggiornamento dell'esercizio; null se non previsto |
+| `eloPolicyVersion`, `parameters`, `stateVersion`, `updatedAt` | dati necessari a spiegare e riprodurre il calcolo |
+| `updateStatus`, `reason`, `recalculationId` | `applied`, `skipped` o `recalculated`, con motivo e riferimento all'eventuale ricalcolo |
+
+`learnerDelta = learnerRatingAfter - learnerRatingBefore`, anche quando negativo o zero. I valori interni non vengono arrotondati come quelli mostrati in UI. Se altri eventi hanno cambiato lo stato fra presentazione e valutazione, si registra anche la previsione effettivamente usata per l'aggiornamento (`predictionUsedForUpdate`), senza sovrascrivere quella precedente alla risposta. La diagnostica distingue errore predittivo originale e calcolo dell'aggiornamento.
+
+Errori tecnici, duplicati e osservazioni escluse dalla policy non producono punti inventati: l'evento è `skipped`, con motivo. La ripresa del lavoro non applica due volte il delta (§16.3.1). Una contestazione può richiedere un ricalcolo cronologico (§4.8): gli eventi originali rimangono fatti storici, mentre il nuovo ricalcolo è identificato separatamente e non appare come un altro esercizio svolto.
+
+**Conservazione.** I log diagnostici Elo seguono i 90 giorni di §16.9. Previsione originale, dati dell'aggiornamento e policy necessari a ricostruire lo stato sono conservati anche nello storico pedagogico dell'account (§16.10), senza dipendere dai log in scadenza. La vista tester funziona senza abilitare telemetria esterna; quest'ultima riceve soltanto gli aggregati consentiti, non la cronologia individuale completa.
+
+### 4.11 Scelta degli esercizi e difficoltà produttiva
+
+**Obiettivo.** Proporre una sfida che richieda sforzo reale ma sia affrontabile con le conoscenze disponibili. Elo è un segnale, non il criterio unico: non si impone una probabilità fissa del 75%, non si massimizza il tasso di `pass` e non si alza sempre la difficoltà dopo un successo. Un richiamo facile può essere utile al consolidamento; un esercizio difficile non è automaticamente più formativo.
+
+La scelta combina questi segnali, mantenendone distinti significato e provenienza:
+
+| Segnale | Uso nella scelta |
+| --- | --- |
+| Previsione Elo e numero di osservazioni | stimare quanto sia impegnativo un candidato, rendendo espliciti prior e difficoltà non calibrate |
+| Esito e criteri del Reviewer | distinguere superamento, comprensione parziale ed errori specifici; individuare cosa esercitare o spiegare |
+| Difficoltà percepita | distinguere successo agevole da successo faticoso; `null` significa dato assente, non facilità |
+| Andamento recente | confrontare prove pertinenti per target, revisione e livello; riconoscere miglioramenti, successi agevoli ripetuti o persistenza dello stesso errore |
+| Memoria FSRS | rispettare la necessità di richiamo e distinguere recupero di conoscenze da aumento della complessità |
+| Indicazione esplicita del learner | considerare richieste di maggiore sfida, consolidamento, spiegazione, riduzione del carico o cambio di attività |
+
+La difficoltà percepita influenza la scelta successiva, **non** il voto del Reviewer, il punteggio osservato da Elo o i requisiti per `learned`. Il suo uso nel rating FSRS resta quello di §4.9. Non si inferiscono frustrazione, disinteresse o facilità da un errore isolato, da un dato mancante o dalla sola velocità di risposta.
+
+**Comportamenti richiesti.**
+
+- Successi ripetuti dichiarati facili: proporre maggiore complessità o variazione del contesto, senza aggiungere prerequisiti estranei al target.
+- Successo molto faticoso: favorire una nuova prova comparabile o consolidamento, senza aumento automatico della difficoltà.
+- Risposta parziale con miglioramento su criteri confrontabili: mantenere una sfida comparabile e lavorare sulla lacuna residua, senza abbassare automaticamente la difficoltà perché Elo registra zero.
+- Stesso errore persistente: proporre spiegazione, esempio svolto o lavoro sul prerequisito pertinente, poi una nuova prova autonoma; non limitarsi a domande sempre più facili.
+- Frustrazione dichiarata o richiesta di minore carico: offrire consolidamento, spiegazione o cambio di attività, senza revocare progresso e accessi.
+- Richiamo in scadenza: mantenere l'obiettivo di memoria e l'idoneità FSRS; non sostituirlo con un'applicazione più difficile soltanto perché Elo è alto.
+
+Gli aiuti appartengono alla fase didattica tra le prove. Un esercizio valutabile già aperto mantiene il contratto bloccante di §10; la successiva prova di padronanza resta autonoma e senza aiuti. Ridurre la difficoltà non significa abbassare `requiredLevel`, eliminare criteri o attribuire evidenze a una spiegazione guidata.
+
+**Responsabilità e selezione dal pool.** Il Tutor usa questi segnali per proporre target, livello e l'eventuale intervento didattico, rispettando la richiesta del learner e i piani di review. Il sistema applica la policy di selezione ai candidati validati della revisione pertinente: prima compatibilità con obiettivo, livello, memoria e necessità didattica; poi difficoltà adeguata all'insieme dei segnali. La previsione Elo non prevale da sola su una lacuna osservata, sul consolidamento necessario o sulla scelta esplicita del learner. Fra candidati equivalenti si preferisce quello usato meno di recente, mai lo stesso due volte di fila; a ulteriore parità si usa l'ID.
+
+Se manca un candidato adatto, la preparazione segue §7 con target, livello, fascia e vincoli didattici espliciti; indisponibilità e fallimenti seguono §16.3.1. Non si finge una difficoltà adeguata quando le fasce disponibili non la consentono. Con segnali insufficienti o discordanti si rende esplicita l'incertezza e si propone una prova comparabile, salvo diversa richiesta del learner, invece di inventare una stima emotiva o aumentare automaticamente la sfida.
+
+**Diagnostica e valutazione.** Ogni scelta conserva versione della policy, riferimenti ai segnali effettivamente disponibili al momento, motivazione e candidato scelto o intervento proposto. La vista tester rende leggibile perché si è aumentata, mantenuta o ridotta la sfida; non mostra soltanto il rating Elo. Valgono le stesse regole di accesso e conservazione di §4.10. Le decisioni storiche non vengono riscritte dopo aver visto l'esito.
+
+La qualità dell'adattamento si valuta con apprendimento, ricordo e capacità di applicazione (§4.7), insieme all'esperienza dichiarata dal learner, non con il solo tasso di successo o tempo nell'app. Il collegamento fra motivazione, ricompensa e dopamina non diventa uno stato stimato dal sistema: niente “punteggio dopaminergico”, né ottimizzazione di ricompense intermittenti per trattenere il learner.
 
 ---
 
@@ -672,11 +789,6 @@ Esempio di esercizio aperto:
       { "id": "c2", "text": "Collega il problema al replication lag" }
     ]
   },
-  "calibration": {
-    "pass": "Può vedere ancora il vecchio profilo, perché la replica riceve le modifiche dal primary con un certo ritardo.",
-    "partial": "Può vedere il vecchio profilo.",
-    "fail": "Vede sempre il profilo aggiornato, perché le replica sono copie identiche."
-  },
   "version": 1,
   "status": "validated"
 }
@@ -733,28 +845,35 @@ Esempio di "Dove succede?" nel progetto "Impara Mentat" (§3):
 
 Ogni opzione è un riferimento verificato nella copia `snap-0012`. Dopo un cambio della revisione del target l'esercizio viene ritirato dal pool attivo e rigenerato; eventuali somministrazioni già aperte restano sulla versione originale e producono soltanto evidenze per quella revisione (§3, §4.8).
 
-**Validazione prima dell'uso.**
+**Preparazione prima dell'uso: un solo passaggio indipendente.**
+
+Il risolutore serve a far emergere ambiguità e possibili errori, non ad approvare l'esercizio. Il Reviewer non partecipa a questo flusso e non valuta la risposta del risolutore. Non si richiede accordo fra modelli né un `pass` per ammettere l'esercizio.
 
 ```mermaid
 flowchart LR
-    Gen["LLM genera esercizio e risposte di prova"] --> Schema{"Formato valido?"}
-    Schema -->|No| Gen
-    Schema -->|Sì| Solve{"Un secondo modello risponde correttamente senza soluzione?"}
-    Solve -->|No| Discard["Scartato e rigenerato"]
-    Solve -->|Sì| Open{"Risposta aperta?"}
-    Open -->|No| Pool["Pool del target"]
-    Open -->|Sì| Calib{"Il Reviewer classifica le risposte di prova come previsto?"}
-    Calib -->|No| Discard
-    Calib -->|Sì| Pool
+    Gen["Generatore: domanda, soluzione e criteri"] --> Schema{"Schema iniziale valido?"}
+    Schema -->|No| Hold["Fuori dal pool valutativo"]
+    Schema -->|Sì| Solve["Risolutore: un solo tentativo senza soluzione"]
+    Solve --> Feedback{"Feedback tecnicamente valido?"}
+    Feedback -->|No| Hold
+    Feedback -->|Sì| Revise["Generatore: una sola decisione finale"]
+    Revise --> Final{"Controlli finali validi e nessun problema sostanziale irrisolto dichiarato?"}
+    Final -->|No| Hold
+    Final -->|Sì| Pool["Pool degli esercizi"]
 ```
 
-1. **Formato:** campi presenti; nella scelta multipla il numero di opzioni corrette è quello previsto dal tipo (una sola o più di una).
-2. **Risolvibilità:** un secondo modello risponde senza vedere la soluzione; per le risposte aperte, il Reviewer deve valutare la sua risposta `pass`. Se fallisce, la domanda è ambigua o la soluzione è sbagliata. Nella scelta multipla anche il secondo modello vede le opzioni già rimescolate. Negli esercizi su un repository il secondo modello può leggere la stessa copia con gli strumenti di §10: la risposta deve trovarsi nel codice.
-3. **Calibrazione** (solo risposte aperte): il generatore scrive anche tre risposte di prova, corretta, parziale e sbagliata con l'errore tipico. L'esercizio entra nel pool solo se il Reviewer le valuta rispettivamente `pass`, `partial` e `fail`. Le risposte di prova restano salvate come test di regressione del Reviewer (§15.8.15).
+1. **Generazione e formato.** Il generatore prepara domanda, soluzione e criteri. Il codice verifica schema, riferimenti, tipo, livello e numero di opzioni corrette previsto. Non vengono generate le tre risposte sintetiche `pass`/`partial`/`fail` per calibrare il Reviewer sul singolo esercizio.
+2. **Tentativo indipendente unico.** Il risolutore riceve soltanto ciò che serve a rispondere: domanda, materiali e opzioni senza flag di correttezza, rimescolate come per il learner. Non vede soluzione, criteri riservati o giudizi del generatore. Restituisce la propria risposta, eventuali ipotesi necessarie, informazioni mancanti e interpretazioni alternative; può dichiarare di non poter determinare una risposta. Nei progetti repository può leggere lo snapshot tramite gli strumenti in sola lettura con i limiti già previsti (§10). Le letture fanno parte dello stesso tentativo, non avviano un ciclo di soluzioni successive.
+3. **Una sola revisione del generatore.** Ricevuto il feedback, il generatore sceglie `keep`, `revise` o `hold`, motivando la decisione. Può mantenere l'esercizio anche se il risolutore ha sbagliato; può correggere domanda, soluzione o criteri se emerge un problema. Non cambia target, revisione del target o livello, non trasforma il richiamo in riconoscimento e non inserisce la risposta nella domanda per favorire l'accordo. Per una domanda aperta a più soluzioni può esplicitare vincoli o criteri che accettino alternative motivate, senza inventare un'unica risposta vera.
+4. **Ammissione finale.** Il codice ripete i controlli deterministici sulla versione finale e verifica che target e livello siano invariati. `keep` o `revise` possono entrare nel pool solo se tali controlli passano; `hold` resta fuori. Un problema sostanziale che il generatore dichiara irrisolto, come la mancanza di informazioni necessarie per stabilire la soluzione, impone `hold`. Il semplice disaccordo non basta per scartare. Questi controlli non dimostrano da soli la correttezza semantica: `validated` indica il completamento del processo, non una certificazione di verità.
+
+**Nessun loop.** Per ogni preparazione ci sono al massimo un tentativo del risolutore e una decisione finale del generatore. La versione corretta non torna al risolutore. Schema invalido, timeout o errore del provider interrompono quel tentativo senza ripetizione automatica: si conservano bozza e motivo, senza inventare feedback o ammettere l'esercizio come se fosse stato controllato. Non si avvia automaticamente una nuova generazione dello stesso esercizio per aggirare il limite. Un nuovo tentativo esplicito è un lavoro separato e tracciato; nel frattempo si usa un altro esercizio già disponibile oppure si segnala l'indisponibilità di una verifica.
+
+**Traccia del processo.** Per ogni preparazione si conservano ID del lavoro, bozza iniziale, input effettivo e risposta/feedback del risolutore, eventuale errore tecnico, decisione e motivazione del generatore, versione finale, risultati dei controlli, versioni di modelli/prompt e costi. La risposta del risolutore non è un'evidenza di apprendimento, non entra nello stato del learner e non diventa automaticamente un caso corretto per calibrare il Reviewer. La verifica del Reviewer resta separata, sul set controllato da persone (§9).
 
 **Uso.**
 
-- Il Tutor sceglie target e livello con l'azione `exercise` (§12); il sistema sceglie l'esercizio dal pool: quello usato meno di recente da quel learner, mai lo stesso due volte di fila.
+- Il Tutor sceglie target e livello con l'azione `exercise` (§12); il sistema seleziona dal pool combinando previsione Elo, esiti e criteri, difficoltà percepita, andamento recente, memoria e richieste del learner (§4.11). La minore recenza è un criterio di spareggio fra candidati didatticamente equivalenti, non il criterio principale; mai lo stesso esercizio due volte di fila.
 - Solo gli esercizi del pool producono evidenze. Le domande libere del Tutor restano `ask`, non valutate (§11).
 
 **Conversione fissa dell'esito.** Per le risposte aperte il Reviewer giudica ogni criterio, soddisfatto o no (§9); solo dopo aver validato l'intero verdetto il codice calcola l'esito: tutti i criteri soddisfatti → `pass`, almeno la metà → `partial`, meno della metà → `fail`. Un errore tecnico di valutazione non produce alcun esito né evidenza (§9). Come l'esito sposta la prossima review lo stabilisce una regola fissa nel codice (§4.2), uguale per tutti gli esercizi.
@@ -814,7 +933,7 @@ type ReviewerInput = {
 }
 ```
 
-Non riceve il dialogo con il Tutor, la storia del learner, i tentativi precedenti, la padronanza né le risposte di prova dell'esercizio. Non deve sapere chi sta valutando né quanto è bravo.
+Non riceve il dialogo con il Tutor, la storia del learner, i tentativi precedenti, la padronanza, la difficoltà percepita né il feedback del risolutore. Non deve sapere chi sta valutando né quanto è bravo.
 
 ### Regole
 
@@ -871,7 +990,6 @@ Esempio, per l'esercizio `replication-lag/L2/003` (§7) e la risposta "Potrebbe 
 4. Solo con un verdetto interamente valido calcola l'esito: tutti i criteri soddisfatti → `pass`, almeno la metà → `partial`, meno della metà → `fail`. Con `empty` o `off_topic` l'esito è sempre `fail`. Nell'esempio sopra un criterio su due è soddisfatto: `partial`.
 5. Salva l'evidenza con verdetti, citazioni, misconception, segnalazioni e `reviewerVersion`, e passa al Tutor verdetti e misconception.
 
-Le tre risposte di prova di ogni esercizio (§7) passano esattamente da questo procedimento. Un errore tecnico rende la validazione incompleta, non equivale a una risposta di prova giudicata `fail` e non permette di validare l'esercizio.
 
 ### Errori tecnici e ripresa
 
@@ -904,15 +1022,15 @@ Il learner vede l'esito (`pass`, `partial`, `fail`) solo dopo una valutazione va
 - Un esercizio con molte contestazioni viene ritirato e rigenerato (§7).
 - Ogni caso contestato (esercizio, risposta, verdetto, motivazione) viene salvato: alimenta l'estensione del set di valutazione umana (§15.8.15), ma entra tra i casi di riferimento solo dopo una valutazione umana indipendente.
 
-### Calibrazione umana prima del pilota
+### Calibrazione umana e sperimentazione privata
 
-Prima delle prime sessioni con learner, il Reviewer viene verificato su un **set iniziale circoscritto al dominio principale**, non soltanto sulle risposte di prova scritte dai generatori. Si anticipano le 100 risposte aperte previste dal pilota (§17.3): sono esempi preparati per la verifica, quindi non occorre aspettare di raccogliere risposte dagli utenti.
+Il prodotto viene inizialmente provato dal suo autore in un'iterazione continua (§17), senza attendere un pilota formale o un set completo. Il Reviewer resta sperimentale finché non è verificato su un set controllato da persone, separato dalla preparazione degli esercizi (§7). Il set cresce con casi preparati e risposte reali revisionate; per l'apertura ad altri learner resta il riferimento di 100 risposte del dominio principale e la verifica indipendente di §17.3.
 
 - Persone competenti nel dominio e diverse da chi scrive il prompt del Reviewer controllano domanda, criteri e risposta di riferimento e assegnano i verdetti attesi, criterio per criterio.
 - Il set include risposte concise corrette, parafrasi, risposte fluenti ma sbagliate, errori concettuali, casi al confine tra `pass` e `partial` e tentativi di istruire il grader. Non contiene soltanto esempi facili o formulazioni identiche alla risposta di riferimento.
 - L'esito umano si ricava dai criteri con la stessa regola deterministica di §7. Il Reviewer non riceve i verdetti attesi né gli altri casi del set nel proprio contesto.
-- Si misurano accordo con le persone e indulgenza media con le soglie iniziali di §17.3, fissate prima dell'esecuzione. Per l'indulgenza gli esiti valgono `fail = 0`, `partial = 0.5`, `pass = 1`; si calcola la media delle differenze tra esito del Reviewer ed esito umano. I guasti tecnici sono riportati separatamente e non vengono trasformati in `fail` per calcolare l'accordo: una verifica incompleta non supera il controllo.
-- Set, modello e prompt sono versionati; un cambio di modello o prompt richiede una nuova verifica prima dell'uso con i learner. L'accordo tra due modelli e la calibrazione sintetica di §7 restano controlli utili, ma non sostituiscono questo riferimento umano.
+- Si misurano accordo e indulgenza media con le definizioni di §17.3. Gli esiti valgono `fail = 0`, `partial = 0.5`, `pass = 1`; l'indulgenza è la media delle differenze fra esito del Reviewer ed esito umano. I guasti tecnici sono separati dai `fail`. Un campione insufficiente o privo della variabilità necessaria rende la metrica non valutabile, non automaticamente superata.
+- Set, modello e prompt sono versionati; ogni modifica riesegue la verifica sui casi già disponibili. Nella sperimentazione privata si può continuare raccogliendo evidenze anche con calibrazione incompleta, dichiarandone il limite. Prima dell'apertura ad altri learner occorre la verifica indipendente; il feedback del risolutore non la sostituisce.
 
 **Limiti noti nell'MVP.** Questo controllo iniziale rileva problemi sul dominio e sui casi coperti, non certifica il Reviewer su qualsiasi argomento. Restano il giudizio criterio per criterio con citazione, la possibilità di proseguire su richiesta senza ottenere tutti i `learned` (§4.4) e il pulsante "contesta il voto". Dopo l'MVP il set si amplia a più domini e discipline (§15.8.15). Ogni evidenza conserva modello e versione del prompt del Reviewer per consentire audit e rivalutazioni.
 
@@ -1073,7 +1191,7 @@ Lo stato di ogni blocco (passo raggiunto, previsione scelta, valori degli slider
 
 ### `exercise`
 
-Attività valutabile. Il Tutor sceglie target e livello; il sistema prende l'esercizio dal pool (§7). Le risposte chiuse si correggono nel codice, quelle aperte vanno al Reviewer. È bloccante: finché il learner non risponde non può chiedere aiuti (§10).
+Attività valutabile. Il Tutor sceglie target e livello; il sistema prende l'esercizio dal pool secondo la policy a più segnali (§7, §4.11). Le risposte chiuse si correggono nel codice, quelle aperte vanno al Reviewer. È bloccante: finché il learner non risponde non può chiedere aiuti (§10).
 
 ### `next`
 
@@ -1521,13 +1639,15 @@ classDiagram
     Artifact "1" --> "*" ArtifactEvent
     Artifact "*" --> "0..1" SourceSnapshot
     Exercise "*" --> "1" ExerciseItem
-    Exercise "1" --> "*" Evidence
+    Exercise "1" --> "0..1" Evidence
     Evidence "*" --> "1" KnowledgeTarget
 ```
 
 Il modello va mantenuto volutamente semplice nell'MVP. La relazione ricorsiva sui prerequisiti può essere normalizzata in una tabella/entità di join nell'implementazione database senza introdurla necessariamente nel modello concettuale iniziale.
 
 `ConceptState` e `TargetState` formano il Learner State (§4) e restano separati dalla struttura (`Concept`, `KnowledgeTarget`). `TargetState` contiene padronanza per livello e memoria: `dueAt` più i parametri dello scheduler; senza prove utilizzabili la stima è sconosciuta, non una bocciatura. `Review` raggruppa gli esercizi proposti su `targetIds`, con `plannedFor` e `planVersion`. La pianificazione è distinta dalla scadenza di memoria e le sue versioni sono conservate (§4.5). L'ultima attività effettiva di studio e i rientri si ricavano dal log, non dall'ultimo accesso HTTP.
+
+La padronanza include lo stato Elo per target/livello e la versione della policy. Le previsioni sono registrate alla somministrazione; gli aggiornamenti sono collegati alle evidenze, con valori prima/dopo e delta (§4.10). Non si confonde il rating Elo con `TargetState.difficulty`, che appartiene a FSRS. Il salvataggio dell'aggiornamento Elo segue la stessa atomicità e idempotenza degli altri aggiornamenti del learner (§16.3.1).
 
 `KnowledgeTarget.requiredLevel` e l'enunciato sono la vista della revisione corrente, identificata da `currentRevision`; le revisioni precedenti restano immutabili (§4.8). `TargetState.learnedAt` e `ConceptState.learnedAt` derivano dalle concessioni storiche. `needsVerification` distingue il progresso acquisito dal supporto valido sulla revisione attuale. Per il progresso non esiste un saldo di mezzi superamenti. `Evidence.validity` deriva dagli eventi di contestazione/invalidazione; escludere un'evidenza dalle stime non revoca le concessioni precedenti. `reviewerVersion` registra modello e versione del prompt; per le risposte chiuse resta vuoto.
 
@@ -1543,9 +1663,9 @@ Per la prima esplorazione si ricavano dalle evidenze i target distinti con almen
 
 `Artifact` conserva tipo (`diagram`, `chart`, `steps`, `compare`, `predict`, `interactive_chart`), obiettivo, contenuto (sorgente Mermaid o Vega-Lite, oppure il contenuto del blocco), descrizione testuale e stato (`validated`, `reported`); per i grafici con dati da internet anche indirizzo e data del download (§11). `ArtifactEvent` registra le interazioni del learner con un artefatto (passo raggiunto, previsione scelta, valori degli slider, segnalazione) e le passa al Tutor come contesto (§11). Lo stato con cui il learner ritrova un blocco si ricava dal suo ultimo `ArtifactEvent`, senza una tabella in più.
 
-`SessionEntry` è una voce del log append-only di una sessione (§10): messaggi, scelte "Riformula" (§6), chiamate agli strumenti, esiti, interazioni con gli artefatti, sblocchi; per le chiamate ai modelli registra anche token e costo. `sessionPreferences` contiene la durata preferita delle review e le impostazioni dei promemoria (§4.5, §4.6).
+`SessionEntry` è una voce append-only della sessione (§10). Messaggi e dettagli tecnici non devono essere l'unica copia dei fatti necessari a progresso, memoria e metriche: evidenze, concessioni, revisioni, contestazioni, attività e piani di review restano dati pedagogici persistenti. La scadenza dei log tecnici dopo 90 giorni non cancella queste informazioni (§16.10). `sessionPreferences` contiene durata delle review e promemoria.
 
-`Source` è la fonte di un progetto (§3): nell'MVP `kind` vale sempre `git`, `url` è l'indirizzo del repository o la cartella locale, `ref` il ramo o il tag seguito da "Aggiorna", `excludedPaths` le esclusioni. Il token di un repository privato sta cifrato sul server. `SourceSnapshot` è una copia immutabile a un commit; si può eliminare solo quando non è più citata da revisioni dei target, evidenze, esercizi o artefatti, anche archiviati. I `codeRefs` di `Concept` si riferiscono alla copia corrente; esercizi, artefatti e revisioni mantengono lo snapshot di origine. `ExerciseItem` conserva anche `targetRevision` e il testo delle righe citate (`codeExcerpts`), così una risposta storica resta interpretabile dopo un aggiornamento.
+`Source` è la fonte Git di un progetto (§3): `url` indica il repository o la cartella, `ref` il riferimento seguito da "Aggiorna", `excludedPaths` le esclusioni; i token privati sono cifrati sul server. `SourceSnapshot` è una copia immutabile conservata con i dati dell'account anche se il progetto viene rimosso dalla vista. La normale archiviazione non elimina copie o risposte; la cancellazione definitiva segue §16.10. I riferimenti correnti puntano alla copia corrente, mentre revisioni, esercizi e artefatti mantengono snapshot e contenuti di origine; `ExerciseItem` conserva `targetRevision` e `codeExcerpts`.
 
 ---
 
@@ -1577,10 +1697,10 @@ Pagine HTML e grafici Python scritti dal modello (livello 3, §11) restano fuori
 
 ### Revisione umana dei contenuti
 
-Nell'MVP non c'è una revisione umana sistematica di ogni target, spiegazione, artefatto, esercizio o risposta di riferimento generati: non è realistico per un prodotto che deve funzionare su molti argomenti. C'è però una verifica umana circoscritta del set iniziale del Reviewer **prima del pilota**, seguita da controlli a campione (§9, §17); questo non equivale a validare tutti i contenuti del prodotto. Un errore del modello può ancora essere insegnato e poi verificato come se fosse giusto. Lo limitano:
+Nell'MVP non c'è una revisione umana sistematica di ogni contenuto generato. Durante l'iterazione privata l'autore prova il prodotto e controlla i problemi incontrati; il set del Reviewer cresce progressivamente. Prima dell'apertura ad altri learner è prevista la verifica umana indipendente circoscritta (§9, §17), che non equivale a validare tutti i contenuti. Un errore del modello può ancora essere insegnato e poi verificato come se fosse giusto. Lo limitano:
 
 - spiegazioni ed esercizi partono dagli stessi enunciati dei target (§4.1, §10), quindi un errore si trova e si corregge partendo da un punto solo;
-- la validazione degli esercizi: un secondo modello deve risolverli senza vedere la soluzione (§7);
+- il tentativo indipendente unico del risolutore, che fornisce feedback al generatore senza essere un giudice della correttezza (§7);
 - il pulsante "contesta il voto", che può segnalare anche una soluzione sbagliata nel pool (§9);
 - il pulsante per segnalare un artefatto sbagliato o rotto (§11);
 - nei progetti con un repository, il codice mostrato è sempre quello vero e ogni riferimento è verificato (§3): una spiegazione può ancora sbagliare, ma il learner la può confrontare con il codice.
@@ -2277,7 +2397,7 @@ Una possibile classificazione iniziale:
 
 Se il Reviewer produce le evidenze che alimentano tutto il sistema, allora anche il Reviewer deve essere misurato.
 
-**Estensione del gold set (dopo l'MVP).** Il set iniziale di 100 risposte nel dominio principale è già richiesto prima del pilota (§9, §17). L'evoluzione futura lo amplia con molti esempi, valutati da persone, su argomenti e discipline diversi. Le risposte contestate dai learner sono nuovo materiale da far valutare, non etichette corrette automaticamente. Indicazioni dall'esperienza di Engram:
+**Estensione del gold set (dopo l'MVP).** Il set del dominio principale cresce durante l'iterazione privata, con riferimento di 100 risposte e controllo indipendente prima dell'apertura ad altri learner (§9, §17). L'evoluzione futura lo amplia a più domini. Le risposte contestate sono materiale da valutare, non etichette automaticamente corrette. Indicazioni dall'esperienza di Engram:
 
 - più casi difficili che facili: risposta fluente ma vuota, concisa ma giusta, giusta per il motivo sbagliato, parafrasi, confine tra `pass` e `partial`;
 - le valutazioni di riferimento devono darle persone diverse da chi ha scritto il Reviewer: in Engram un gold set scritto dagli stessi autori finiva per premiare un Reviewer troppo indulgente;
@@ -2287,7 +2407,7 @@ Se il Reviewer produce le evidenze che alimentano tutto il sistema, allora anche
 
 Altre feature future:
 
-- le risposte di prova di ogni esercizio del pool (§7) come test di regressione automatici;
+- ampliare i test di regressione con risposte reali o preparate, dopo controllo umano indipendente; nessun verdetto atteso viene assunto corretto soltanto perché prodotto dal generatore o dal risolutore;
 - detection delle categorie in cui il Reviewer è poco affidabile;
 - tasso di aperture anticipate su richiesta (§4.4) e di voti contestati (§9) per target ed esercizio: insieme a ripetuti errori, un tasso alto può indicare frustrazione, un Reviewer o criteri troppo severi. Gli sblocchi consigliati dopo la prima esplorazione sono conteggiati separatamente e non sono, da soli, un segnale negativo.
 
@@ -2412,7 +2532,7 @@ Un approccio evidence-based richiede anche di sapere cosa **non** implementare s
 
 ## 15.10 Artefatti aperti (livello 3)
 
-Quando i blocchi del catalogo (§11) non bastano, per esempio per una simulazione animata di un anello di consistent hashing o per un grafico Python sui dati del learner, il Tutor potrà chiedere un artefatto aperto: una pagina HTML (`interactive`, `animation`) o un grafico Python (`python`) scritti dal generatore. Si introduce dopo l'MVP, se il pilota mostra casi che il catalogo non copre, e il Tutor lo userà solo quando nessun blocco basta.
+Quando i blocchi del catalogo (§11) non bastano, per esempio per una simulazione animata di un anello di consistent hashing o per un grafico Python sui dati del learner, il Tutor potrà chiedere un artefatto aperto: una pagina HTML (`interactive`, `animation`) o un grafico Python (`python`) scritti dal generatore. Si introduce dopo l'MVP, se l'uso reale mostra casi che il catalogo non copre, e il Tutor lo userà solo quando nessun blocco basta.
 
 | Tipo | Formato | Controllo deterministico |
 | --- | --- | --- |
@@ -2549,6 +2669,25 @@ flowchart LR
 
 Tutte le chiamate strutturate (Reviewer, generatori di roadmap, esercizi e artefatti) usano lo stesso schema: uno strumento obbligatorio con argomenti definiti in TypeBox.
 
+#### 16.3.1 Contratto operativo: concorrenza e recupero
+
+**Identità e atomicità.** Ogni comando mutante ha un `commandId` univoco nel perimetro del learner; il server verifica sempre proprietario, progetto e versione attesa. Stesso ID e stesso payload restituiscono la ricevuta salvata; stesso ID con payload diverso produce conflitto. La chiave non sostituisce i vincoli di dominio: esiste al massimo una risposta definitiva e un'evidenza per `exerciseId`, anche se arrivano comandi con ID diversi. Contestazioni e rettifiche sono eventi separati, non nuove valutazioni concorrenti della stessa risposta.
+
+| Caso | Comportamento richiesto |
+| --- | --- |
+| Due schede inviano la stessa risposta | la prima scrittura atomica salva la risposta; la seconda restituisce lo stato già acquisito, senza nuova valutazione |
+| Due schede inviano risposte differenti | vince la prima scrittura confermata; la seconda riceve un conflitto e ricarica quella conservata, senza sovrascriverla |
+| Difficoltà percepita inviata dopo scelta o salto | stessa scelta è idempotente; una scelta diversa non modifica il metadato ormai chiuso né il rating FSRS |
+| Worker cade prima del salvataggio finale | nessuna evidenza o concessione parziale; il lavoro resta recuperabile sulla stessa somministrazione |
+| Worker cade dopo il commit, prima della conferma alla coda | la riconsegna legge il risultato persistito, non richiama il modello e non applica di nuovo FSRS o progresso |
+| Due worker o un risultato tardivo | un solo tentativo attivo possiede il lavoro; il commit controlla versione e token del tentativo, scartando risultati superati |
+| Target o repository aggiornato durante la valutazione | si valuta la versione fissata alla somministrazione; il risultato storico non certifica la revisione nuova (§4.8) |
+| Pool vuoto e generazione non disponibile | usare un altro esercizio idoneo già validato; se manca, mostrare l'indisponibilità della verifica e permettere chat o avanzamento, senza inventare esiti |
+
+Il salvataggio di risposta e lavoro da eseguire è atomico; quello di evidenza, concessioni, stato, ricevuta e completamento del lavoro è una seconda transazione atomica. Le chiamate esterne non avvengono dentro una transazione aperta. Le riconsegne della coda non azzerano i contatori dei tentativi: il Reviewer mantiene il limite di §9, il risolutore resta a passaggio unico (§7). Se dopo un arresto non si sa se il provider abbia già eseguito la richiesta, si registra uno stato tecnico incerto senza assumere né successo né fallimento; non si rilancia automaticamente il risolutore. Un retry esplicito resta tracciato e non duplica le evidenze.
+
+La ripresa dell'interfaccia legge lo stato persistito: risposta e autovalutazione già chiuse non vengono richieste di nuovo; una fase ancora incompleta resta riprendibile. Archiviare un progetto ferma le nuove attività proposte, non cancella i fatti storici. Cancellare l'account impedisce invece nuovi commit e invalida i lavori pendenti: un risultato tardivo non deve ricreare dati eliminati (§16.10).
+
 ### 16.4 Stack
 
 | Parte | Scelta | Perché |
@@ -2558,7 +2697,7 @@ Tutte le chiamate strutturate (Reviewer, generatori di roadmap, esercizi e artef
 | Schemi | TypeBox | è quello di pi; genera JSON Schema per strumenti e validazione |
 | Web | Next.js eseguito come server Node in container | evita i limiti di tempo delle funzioni serverless nei turni lunghi |
 | Grafo della roadmap | React Flow con elkjs | grafo con layout automatico, zoom, nodi personalizzati |
-| Diagrammi e grafici | Mermaid, Vega-Lite | gli stessi formati validati lato server |
+| Diagrammi e grafici | Mermaid con layout ELK (integrato da Mermaid 12; `@mermaid-js/layout-elk` per versioni precedenti o build tiny), Vega-Lite | ELK può migliorare il layout dei diagrammi complessi; gli stessi formati sono validati lato server |
 | Database | Postgres con Drizzle | un solo database per struttura, stato, log e code |
 | Code e lavori pianificati | pg-boss | code e cron dentro Postgres, niente Redis |
 | Memoria | FSRS tramite libreria TypeScript mantenuta, versione e configurazione fissate | formule esterne all'LLM, default documentati e replay deterministico (§4.9) |
@@ -2622,13 +2761,14 @@ flowchart LR
 
 - Mentat usa le chiavi API dei provider e gli endpoint compatibili con OpenAI, che coprono Ollama, LM Studio, vLLM e i gateway come OpenRouter, tramite pi-ai.
 - Gli abbonamenti consumer si supportano solo dove il provider li permette esplicitamente, come funzione sperimentale. Anthropic vieta l'uso degli abbonamenti Claude in strumenti di terzi; per gli abbonamenti ChatGPT non esiste un'interfaccia documentata.
-- Ogni ruolo può usare un modello diverso: Tutor, Reviewer, generatori e il secondo modello della validazione degli esercizi (§7). Per esempio un modello locale per la chat del Tutor e un modello via API, più capace, per Reviewer e generazione.
+- Ogni ruolo può usare un modello diverso: Tutor, Reviewer, generatori e risolutore indipendente (§7). Quest'ultimo prova a rispondere una volta e fornisce feedback al generatore; non è un altro Reviewer. Per esempio un modello locale per la chat del Tutor e un modello via API, più capace, per Reviewer e generazione.
 
 **Verifica dei modelli.** La qualità di Mentat dipende da modelli che chiamano strumenti in modo affidabile, producono JSON rigoroso con citazioni e generano codice lungo; molti modelli piccoli o locali non ci riescono. Quando si aggiunge un endpoint, e a ogni cambio di modello o di prompt, Mentat esegue una suite di test per ogni ruolo:
 
 - **Tutor:** scenari registrati in cui deve chiamare lo strumento giusto con argomenti validi e rispettare le regole di §10, anche nei progetti con un repository;
-- **Reviewer:** risposte di prova con esito noto (§7) e set iniziale valutato da persone (§9), con accordo, indulgenza ed errori tecnici riportati separatamente;
+- **Reviewer:** set iniziale valutato da persone (§9) e successive estensioni controllate, con accordo, indulgenza ed errori tecnici riportati separatamente; nessuna calibrazione sintetica per ammettere un singolo esercizio;
 - **Generatori:** la quota di roadmap, esercizi e artefatti che supera i validatori deterministici (§3, §7, §11), compresi i riferimenti al codice.
+- **Risolutore e revisione:** scenari con accordo, errore del risolutore, soluzione iniziale sbagliata, domanda ambigua e guasto tecnico; verificare che il feedback resti indipendente, che target e livello non vengano abbassati e che il flusso termini senza consenso obbligatorio (§7).
 
 ```mermaid
 flowchart LR
@@ -2639,14 +2779,14 @@ flowchart LR
     Result -->|"non adatto"| Block["Bloccato per quel ruolo"]
 ```
 
-Le soglie generali tra adatto, limitato e non adatto si fissano con i primi dati. Per il Reviewer il superamento della verifica umana circoscritta (§9, §17.3) è già un requisito prima dell'uso nel pilota: un avviso di modello "limitato" non lo sostituisce.
+Le soglie generali tra adatto, limitato e non adatto si fissano con i dati delle iterazioni. Durante il test privato un modello non ancora calibrato è esplicitamente sperimentale; prima di estendere l'uso ad altri learner il Reviewer deve superare la verifica indipendente (§9, §17.3), non soltanto ricevere un avviso "limitato".
 
 ### 16.8 Self-hosting
 
 - **Un solo comando:** `docker compose up` avvia app, worker e Postgres.
 - **Modalità utente singolo:** si entra senza email.
 - **Servizi esterni facoltativi:** email e notifiche push servono solo per i promemoria e si configurano se servono.
-- **Backup:** un dump di Postgres, con la procedura documentata.
+- **Backup:** dump di Postgres con procedura di ripristino e conservazione documentate, applicando scadenze e cancellazioni di §16.10; un ripristino non deve riattivare account cancellati.
 - **Repository locali:** una cartella montata nel container del worker si importa come un repository remoto; "Impara Mentat" scarica il repository pubblico di Mentat alla versione installata (§3).
 - **Siti ammessi per i dati dei grafici:** di default qualsiasi indirizzo `https` pubblico; l'amministratore può indicare una lista di siti ammessi, oppure disattivare i dati da internet (§11).
 
@@ -2657,7 +2797,7 @@ La telemetria serve a tre cose: trovare gli errori, migliorare la qualità del s
 | Livello | Cosa invia | A cosa serve |
 | --- | --- | --- |
 | Diagnostica | errori ed eccezioni; chiamate ai modelli fallite o scadute; argomenti degli strumenti non validi; esercizi e artefatti scartati con il motivo; lavori del worker falliti; latenze; token e costi per ruolo e modello | monitoraggio degli errori, affidabilità, costi |
-| Qualità | dati aggregati senza testi del learner: esiti per esercizio e target, voti contestati, sblocchi con riserva, artefatti segnalati, conteggi delle scelte "Riformula" (§6), risultati della verifica dei modelli, misure di ritorno e ritenzione (§4.7) | trovare esercizi, criteri, spiegazioni e modelli che non funzionano |
+| Qualità | dati aggregati senza testi del learner: esiti per esercizio e target, voti contestati, sblocchi con riserva, artefatti segnalati, conteggi delle scelte "Riformula" (§6), verifica dei modelli, misure di apprendimento e confronto fra previsioni Elo e risultati (§4.7, §4.10) | trovare esercizi, criteri, spiegazioni e modelli che non funzionano; nessuna cronologia Elo individuale esportata automaticamente |
 | Contenuti | testi: risposte del learner con il verdetto del Reviewer, casi contestati con la motivazione, trascrizioni delle sessioni, esercizi e artefatti generati con l'esito della validazione | gold set, valutazione e miglioramento di Tutor, Reviewer e generatori |
 
 Regole:
@@ -2667,7 +2807,7 @@ Regole:
 - **Trasparenza.** Ogni utente vede l'elenco di quello che è stato inviato e può chiederne la cancellazione.
 - **Formato aperto.** Diagnostica e Qualità usano OpenTelemetry (tracce, metriche, log): chi fa self-hosting può mandarle anche al proprio sistema di monitoraggio.
 - **Minorenni.** Per gli utenti minorenni il livello Contenuti resta disattivato.
-- **Conservazione.** Diagnostica e Qualità si conservano per un periodo limitato, da definire; i Contenuti finché il consenso resta valido.
+- **Conservazione.** Log tecnici e telemetria di tutti i livelli scadono dopo 90 giorni dalla raccolta. La revoca del consenso o una richiesta di cancellazione dei dati telemetrici può anticiparne la rimozione. Le copie telemetriche di risposte sono distinte dagli originali del prodotto, conservati con l'account (§16.10); non si riesportano vecchi eventi per azzerarne la scadenza.
 - **Nessun impatto sulle prestazioni.** La telemetria non deve rallentare il learner:
   - durante un turno non parte nessun invio: gli eventi diagnostici entrano in una coda in memoria e vengono spediti a blocchi in background, con il campionamento delle tracce (esportazione a lotti di OpenTelemetry);
   - i livelli Qualità e Contenuti non aggiungono lavoro al turno: li costruisce un lavoro periodico del worker leggendo log ed evidenze già salvati (§16.2), e nello stesso lavoro avviene la rimozione dei dati personali;
@@ -2686,18 +2826,31 @@ Come si usano i dati:
 - **Dati da internet:** li scarica solo il worker, mai il browser del learner; solo `https` pubblico, con il controllo degli indirizzi interni ripetuto a ogni redirect, CSV o JSON fino a 1 MB, mai eseguiti (§11). Un test automatico prova che indirizzi interni e redirect verso indirizzi interni vengono rifiutati.
 - **Prompt injection:** allegati, file dei repository e risposte del learner entrano nei prompt come dati tra delimitatori, perché anche un README o un commento possono contenere istruzioni malevole; gli strumenti interni del Tutor sono solo in lettura; il Reviewer segnala i tentativi di istruirlo (§9).
 - **Repository:** non si eseguono mai e si scaricano senza checkout e senza sottomoduli (§16.2); i token dei repository privati sono in sola lettura e cifrati, come le chiavi dei provider. Il codice va solo al modello configurato: con un modello locale non lascia la macchina.
-- **Dati personali:** nel servizio gestito i dati restano in UE; ogni learner può esportare e cancellare il proprio profilo; le chiavi dei provider stanno solo sul server, cifrate.
+- **Dati personali:** nel servizio gestito i dati applicativi restano in UE; il learner può esportarli e cancellare l'account. I provider AI possono avere condizioni e localizzazioni diverse: prima dell'invio devono essere dichiarati provider, categorie di dati trasmesse e relative condizioni di conservazione. Le chiavi stanno solo sul server, cifrate.
 - **Dati del singolo learner:** nessuna vista mostra a responsabili o amministratori i progressi, gli esiti o le risposte di un singolo learner: restano suoi. Eventuali viste per gruppi, dopo l'MVP, useranno solo dati aggregati (§17.5).
+
+**Conservazione e rimozione: due operazioni distinte.**
+
+- **Log e telemetria:** 90 giorni dalla raccolta nei sistemi attivi, con eliminazione automatica. Risposte originali, evidenze, milestone, revisioni, contestazioni e fatti necessari al replay pedagogico sono dati del prodotto, non log diagnostici: restano con l'account. Questa distinzione evita che lo storico dell'apprendimento sparisca ogni tre mesi.
+- **Rimuovere un contenuto:** risposte e repository spariscono dalla normale vista del learner ma restano sul server, insieme agli snapshot e ai dati collegati. L'azione deve chiamarsi "Archivia" o "Rimuovi dalla vista", con avviso esplicito della conservazione; non "Elimina definitivamente". I materiali archiviati non vengono proposti, letti dal Tutor o trasmessi ai modelli tramite le normali attività, né diventano accessibili ad altri learner.
+- **Cancellare l'account:** è l'operazione ordinaria di cancellazione definitiva degli originali, compresi quelli archiviati. Blocca subito accessi e nuovi lavori; rimuove dati applicativi e derivati, credenziali, indici, cache, file e copie telemetriche riconducibili all'account. I lavori già avviati non possono ricrearli (§16.3.1). Un contenuto deduplicato resta soltanto se appartiene legittimamente anche a un altro account, senza conservarne il collegamento all'account cancellato.
+- **Backup:** copie isolate, non consultabili per il normale funzionamento, conservate al massimo 90 giorni dalla creazione. La cancellazione dai sistemi attivi e la scadenza delle copie di backup sono comunicate separatamente. Prima di esporre un ripristino si applicano nuovamente cancellazioni degli account e scadenze dei log, usando un registro minimo separato delle cancellazioni valido per l'orizzonte dei backup.
+- **Finalità:** conservare sul server non autorizza automaticamente addestramento, condivisione o riuso dei contenuti rimossi; valgono gli stessi limiti e consensi dei dati attivi. La policy ordinaria non limita eventuali diritti di cancellazione previsti dalla normativa, che possono richiedere rimozioni anche senza chiudere l'account. Prima dell'apertura pubblica va verificata la base giuridica della conservazione per tutta la durata dell'account.
 
 ### 16.11 Test e qualità
 
 - **Engine:** test unitari scritti a partire dagli esempi della spec: prima esplorazione di tutti i target, soglia della metà arrotondata per eccesso, più prerequisiti verificati separatamente, apertura su richiesta senza attribuire `learned` e conservazione degli accessi già concessi; compreso il confronto tra due copie di un repository (righe spostate, cambiate, cancellate).
+- **Elo e diagnostica:** previsione salvata prima della risposta, delta positivo/negativo/zero coerente con i rating prima/dopo, guasti e duplicati senza doppio aggiornamento, ricalcolo distinto da una nuova prova. Verificare che il tester possa vedere soltanto i propri dati, che le API ordinarie non espongano Elo e che la scadenza dei log non distrugga lo storico pedagogico (§4.10).
+- **Difficoltà produttiva:** esercitare i casi di §4.11: successi facili ripetuti, successo faticoso, parziale in miglioramento, errore persistente, frustrazione dichiarata e richiamo in scadenza. Verificare che Elo non determini da solo la scelta, che difficoltà percepita assente non significhi facilità, che aiuti e prove restino separati e che la recenza sia solo uno spareggio fra candidati equivalenti. La diagnostica deve spiegare la decisione con i segnali disponibili prima dell'esito.
 - **Storico e revisioni:** contestare un `pass` dopo altre review ricalcola le stime senza revocare `learned` o accessi; una nuova revisione richiede riconferma senza ereditare prove correnti; una patch con nuovi target non retrocede un concetto già appreso. Replay e migrazione preservano concessioni e timestamp reali; applicare due volte lo stesso evento non duplica gli effetti (§4.8).
+- **Conservazione e metriche:** dopo 90 giorni i log tecnici scadono senza perdere risposte, progresso o fatti per calcolare le metriche. Archiviare non elimina gli originali ma li esclude dalle attività; cancellare l'account li rimuove e il ripristino di un backup non li rende nuovamente disponibili. Confrontare conteggi di target distinti, riconferme, casi non osservati e revisioni diverse (§4.7, §16.10).
+- **Concorrenza e recupero:** esercitare ogni riga della matrice di §16.3.1, con arresti prima/dopo commit e riconsegna dei lavori. Nessuna risposta sovrascritta, evidenza duplicata, doppio aggiornamento FSRS o chiamata aggiuntiva al risolutore; i risultati tardivi non ricreano account cancellati.
 - **Pausa e pianificazione:** a 48 ore esatte non scatta il rientro, oltre sì; il primo accesso non è un rientro. Dopo sette giorni di assenza le scadenze originali restano, il piano rispetta il budget e un `pass` campionato non aggiorna altri target. Arretrati oltre la capienza di sette giorni restano in coda; un refresh non duplica il piano e una risposta pendente non viene riassegnata. Le metriche usano tempi e denominatori storici (§4.5, §4.7).
 - **FSRS e autovalutazione:** richiamo riuscito molto difficile produce `Hard` e conserva il successo; difficoltà assente produce `Good` solo dopo richiamo riuscito; richiamo fallito produce `Again` anche se dichiarato facile; esercizi non idonei, evidenze contestate ed errori tecnici non aggiornano FSRS. Verificare salto, interruzione prima del voto e retry senza doppio aggiornamento. Confrontare gli intervalli con la libreria/versione fissata, inclusi primo richiamo, ripassi nello stesso giorno e ritardi (§4.9).
 - **Pretest orientativo:** salto o interruzione consentono di proseguire senza evidenze inventate; un errore su un nodo non etichetta tutti i discendenti come ignoti. Inferenze e verifiche dirette restano distinte e rivedibili; una revisione della classificazione non richiude nodi già aperti. Le metriche confrontano soltanto osservazioni compatibili (§4.3).
 - **Grafo pedagogico:** la vista semplificata non modifica gli archi salvati né le decisioni dell'engine. Nel caso A → B → C con anche A → C, B superato tramite test-out e A mai affrontato, nascondere A → C non rende C raccomandato o disponibile automaticamente; il dettaglio di C continua a mostrare A e B.
 - **Schemi:** i JSON di esempio della spec sono casi di test per gli schemi degli strumenti.
+- **Preparazione degli esercizi:** nessuna chiamata al Reviewer; al massimo un tentativo del risolutore e una decisione finale del generatore. Disaccordo, revisione o errore tecnico non producono una seconda soluzione né una rigenerazione automatica. Un esercizio valido può essere mantenuto motivando il disaccordo; un problema sostanziale dichiarato irrisolto resta fuori dal pool. Verificare input senza soluzione, invarianti di target/livello e assenza di effetti sullo stato del learner (§7).
 - **Errori del Reviewer:** citazione inesistente dopo la ripetizione, citazione nulla o vuota per un criterio soddisfatto, schema invalido, timeout ed errore del provider non producono esiti né modificano lo stato del learner. La risposta originale resta recuperabile, la chat si riapre senza voto e una ripresa riuscita applica una sola evidenza.
 - **Verifica dei modelli:** gira ogni notte e su ogni pull request che tocca prompt o regole (§16.7).
 - **Learner simulati:** ogni notte un LLM interpreta learner diversi e verifica le regole del loop (nessun aiuto durante un esercizio, massimo 2 `explain` di fila dopo "Continua", `next` deciso dal codice).
@@ -2732,61 +2885,48 @@ Con i permessi necessari, si preferiscono un export autorizzato o i dati struttu
 4. **Tutor:** loop su pi, strumenti, regole, streaming, sessioni, verifica dei modelli; diagrammi, grafici e blocchi del catalogo (§11); "Riformula" (§6).
 5. **Repository:** importazione e copie, strumenti di lettura, riferimenti verificati, esercizi con il codice, "Aggiorna", progetto "Impara Mentat".
 6. **Review:** FSRS, segnali di richiamo e difficoltà percepita, budget in minuti, ripianificazione al rientro e promemoria.
-7. **Pilota (§17):** self-hosting con un comando, telemetria, servizio gestito per i partecipanti, misure di §4.7.
+7. **Iterazione continua (§17):** uso reale dell'autore come tester, metriche personali dal primo giorno, feedback, verifiche versionate e correzioni incrementali.
 8. **Dopo l'MVP:** API pubblica dei plugin, app chiuse, plugin ufficiali, estensioni dei repository (§3), artefatti aperti (§15.10).
 
 ---
 
-## 17. Pilota e criteri di successo dell'MVP
+## 17. Iterazione continua e misure di apprendimento
 
-Prima di aprire Mentat a tutti, un pilota verifica se l'MVP mantiene le sue promesse: il learner torna, ricorda nel tempo, il Reviewer è affidabile e i costi sono misurabili. Le soglie si fissano prima di iniziare e non si cambiano dopo aver visto i dati; i valori qui sotto sono proposte iniziali da confermare prima del via.
+La fase iniziale è un'iterazione continua con l'autore del progetto come tester. Non è un pilota a numero fisso di partecipanti, non ha una durata minima obbligatoria e non termina automaticamente quando alcune percentuali superano una soglia. Si usa il prodotto, si osservano apprendimento e problemi reali, si modifica una versione e si confrontano i risultati.
 
 ### 17.1 Domini di prova
 
-Mentat promette di funzionare su qualsiasi argomento, ma il pilota parte da due domini scelti apposta e da una traccia sui repository:
-
-- **dominio principale: fondamenti di System Design** (replica, partizionamento, caching, consistenza, code), lo stesso degli esempi della spec. Il team lo conosce, quindi può giudicare la correttezza dei contenuti e valutare a mano un campione di risposte; diagrammi, passi e grafici con slider sono utili; il pubblico, per esempio sviluppatori che preparano un colloquio, è facile da raggiungere;
-- **dominio di controllo: statistica di base**, molto diverso dal primo: risposte più verificabili, grafici con slider (§11), un pubblico più ampio. Serve a scoprire presto cosa si rompe quando cambia l'argomento;
-- **traccia repository:** sviluppatori che devono davvero imparare un codebase, al lavoro o in un progetto open source, compreso Mentat stesso per i primi contributori. Mette alla prova copie, riferimenti ed esercizi sul codice (§3) con repository reali e diversi tra loro.
+Gli argomenti seguono gli obiettivi reali del tester. System Design, statistica di base e il repository di Mentat sono casi utili per coprire spiegazioni, conoscenze verificabili e studio del codice, non coorti obbligatorie da reclutare. Nomi, date e definizioni permettono di verificare anche il richiamo breve. Ogni misura conserva il dominio e il tipo di esercizio: un risultato positivo su un argomento non prova l'efficacia universale.
 
 ### 17.2 Come si svolge
 
-- **Prima di iniziare:** preparazione e verifica del set iniziale di 100 risposte del dominio principale (§9). Il pilota con learner non parte se il Reviewer non supera le soglie concordate; un cambio di modello o prompt richiede una nuova verifica.
-- **Partecipanti:** da 20 a 50 learner per dominio e da 10 a 20 nella traccia repository, reclutati tra chi ha davvero quell'obiettivo.
-- **Durata:** almeno 6 settimane, il minimo per avere misure di ritenzione a circa 30 giorni (§4.7).
-- **Dove:** sul servizio gestito, con la telemetria attiva a tutti i livelli per chi accetta (§16.9). Le installazioni self-hosted partecipano solo con Diagnostica e Qualità.
-- **Ogni settimana:** revisione di misure ed errori, con controlli umani su un campione di nuove risposte per non limitarsi al set iniziale; ogni correzione ai prompt passa dalla verifica dei modelli (§16.7), compreso il set umano del Reviewer.
+- **Tester iniziale:** l'autore usa Mentat per imparare davvero, non soltanto per simulare risposte corrette. Può contestare risultati e annotare punti confusi, attriti e utilità percepita.
+- **Ciclo:** uso → osservazione di metriche e casi concreti → modifica versionata → nuova verifica tecnica e confronto. Non si cambiano retroattivamente rubriche o denominatori per far migliorare i risultati storici.
+- **Dashboard personale:** concetti e target appresi, richiamo osservato, stime di memoria e velocità di apprendimento secondo §4.7; in aggiunta difficoltà percepita, errori del Reviewer, tempi di attesa, costi e problemi tecnici.
+- **Diagnostica Elo riservata:** il tester può aprire la vista dei propri rating, previsioni, esiti e punti aggiunti o tolti (§4.10). Non è parte della dashboard del learner ordinario e non richiede la telemetria esterna.
+- **Qualità del Reviewer:** controllare progressivamente casi reali e preparati; rieseguire il set disponibile dopo cambi di modello o prompt. L'autore può iniziare da solo, ma la sua soddisfazione non sostituisce una verifica indipendente prima di estendere il prodotto ad altri learner (§9).
+- **Dati:** le metriche personali funzionano senza esportazione telemetrica; i livelli di telemetria restano facoltativi e soggetti alla conservazione di §16.9.
 
-### 17.3 Criteri di successo
+### 17.3 Metriche e interpretazione
 
-| Area | Misura | Soglia proposta |
+| Area | Misure | Interpretazione |
 | --- | --- | --- |
-| Ritorno | learner con almeno una sessione tra il secondo e il settimo giorno (§4.7) | almeno il 40% |
-| Ritorno | review fatte rispetto a quelle pianificate, nelle settimane 2–6; copertura del bisogno reale riportata separatamente (§4.7) | almeno il 60% di adesione al piano |
-| Ritenzione | richiami idonei a FSRS riusciti a circa 7 giorni (§4.7) | tra l'80% e il 95% |
-| Ritenzione | richiami idonei a FSRS riusciti a circa 30 giorni (§4.7) | almeno il 70% |
-| Reviewer | accordo con valutazioni umane indipendenti sul set iniziale di 100 risposte del dominio principale, prima del pilota, e sui successivi campioni di risposte reali | QWK almeno 0,70 e indulgenza media al massimo +0,15 (§9) |
-| Reviewer | voti contestati sugli esercizi aperti | al massimo il 5% |
-| Artefatti | diagrammi, grafici e blocchi validi al primo tentativo (§11) | almeno il 95% |
-| Prestazioni | primo segnale visibile del Tutor: testo in streaming o lettura in corso (§10) | entro 3 secondi nel 95% dei turni |
-| Prestazioni | esito di una risposta aperta | entro 10 secondi nel 95% dei casi |
-| Affidabilità | turni con errori tecnici non risolti dei modelli o degli schemi, comprese le valutazioni rimaste non disponibili | meno dell'1% |
-| Repository | riferimenti al codice validi al primo tentativo (§3) | almeno il 95% |
-| Costi | costo dei modelli per learner attivo a settimana | solo misurato: serve a fissare il prezzo (§16.6) |
+| Appreso | nuovi target e concetti `learned`, totali storici, riconferme e copertura attuale | distinguere milestone storiche da evidenze correnti valide e da conoscenze già possedute |
+| Ricordato | successi/insuccessi di richiamo differito, target distinti verificati, copertura per concetto | un campione non certifica tutti i target; FSRS è una stima distinta |
+| Velocità | target/concetti appresi per settimana, tentativi e tempo alla prima milestone | confrontare perimetri, livelli e domini comparabili; non premiare la frammentazione dei target |
+| Ritenzione | finestre a 7 e 30 giorni definite in §4.7, numero di casi e ritardi effettivi | senza osservazioni nella finestra: non valutabile, non zero e non superata |
+| Esperienza | difficoltà percepita, adesione al piano, interruzioni, richieste di proseguire e feedback | segnali per migliorare il percorso, mai penalità al learner |
+| Reviewer | accordo con giudizi umani, indulgenza, contestazioni e guasti tecnici separati | test privato sperimentale; prima di altri learner: set di 100 risposte, QWK ≥ 0,70 e indulgenza media ≤ +0,15 come criteri operativi iniziali |
+| Affidabilità | errori irrisolti, contenuti sospesi, validità di artefatti e riferimenti al codice | controllare i casi, non soltanto una percentuale aggregata |
+| Prestazioni e costi | latenza mediana e p95 per fase, costi per sessione e ruolo | escludere dalle latenze di valutazione il tempo volontario speso sull'autovalutazione |
 
-La ritenzione a 7 giorni ha una banda e non solo un minimo: sotto l'80% il learner dimentica troppo (spiegazioni deboli o intervalli troppo lunghi), sopra il 95% le review arrivano troppo presto e fanno perdere tempo. Il set iniziale di 100 risposte è un riferimento umano circoscritto, necessario prima delle prime sessioni e distinto dal futuro set multidominio (§15.8.15); durante il pilota si controllano anche nuove risposte reali. L'accordo sul dominio principale non dimostra affidabilità su tutti gli argomenti. Nella traccia repository la ritenzione si misura ma non decide: chi lavora ogni giorno su quel codice lo ripassa comunque.
+Ogni metrica mostra periodo, numerosità, definizione e versione. I casi non ancora osservabili restano tali: trascorrere sei settimane non garantisce review a trenta giorni dall'ultimo richiamo. I confronti prima/dopo su una sola persona sono descrittivi: possono risentire di pratica, argomenti diversi e familiarità con l'app, e non dimostrano da soli un effetto causale. Velocità e ricordo si leggono insieme: aumentare i `learned` senza mantenerne il richiamo non dimostra un miglioramento.
 
-### 17.4 Cosa si decide alla fine
+### 17.4 Decisioni a ogni iterazione
 
-| Esito | Decisione |
-| --- | --- |
-| Tutte le soglie rispettate | Mentat si apre a tutti, a partire dal dominio principale |
-| Ritorno sotto soglia | prima di tutto si lavora sul ritorno (§4.6): senza ritorno la spaced repetition non serve |
-| Ritenzione fuori dalla banda | si verificano idoneità delle misure, qualità didattica e calibrazione di FSRS; eventuali cambi della retention desiderata o dei parametri sono espliciti e versionati, senza inventare intervalli paralleli (§4.9) |
-| Reviewer sotto soglia | si correggono prompt o modello del Reviewer prima di aggiungere utenti |
-| Dominio di controllo molto peggio del principale | prima di promettere "qualsiasi argomento" si corregge la generazione (§3, §7) |
-| Costi troppo alti | si cambiano i modelli per ruolo (§16.7) |
-| Traccia repository sotto soglia | si corregge prima di aprire i repository a tutti; il resto dell'MVP può partire comunque |
+Si sceglie cosa correggere a partire da errori riproducibili e segnali convergenti, non da una soglia automatica di lancio. Se mancano dati si continua a osservare; se il Reviewer è incoerente si controllano rubrica e valutazione; se il richiamo è debole si distinguono problemi didattici, misure non idonee e configurazione FSRS; se il costo è eccessivo si analizzano i ruoli responsabili.
+
+Nuove metriche si possono aggiungere quando emerge una domanda utile, con definizioni esplicite e senza ricostruire dati mai raccolti. L'apertura ad altri learner è una decisione separata, preceduta da verifica indipendente del Reviewer, controlli tecnici e revisione della privacy; l'iterazione continua anche dopo.
 
 ### 17.5 Rischi da tenere d'occhio
 
