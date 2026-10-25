@@ -502,7 +502,7 @@ L'engine riceve il tempo come input; la variazione casuale degli intervalli è d
 
 **Quali esercizi misurano il richiamo.** Ogni `ExerciseItem` dichiara `memoryMeasurement: recall | none`, verificato prima dell'ingresso nel pool. Nell'MVP `recall` è riservato a esercizi L2 senza opzioni o suggerimenti, in cui tutti i criteri verificano direttamente il richiamo del singolo target: per esempio una definizione, una data o una breve spiegazione del meccanismo. Se la rubrica mescola richiamo e applicazione non isolabili, si usa `none`; il livello da solo non basta. L1 e L3 hanno `none` nell'MVP. Nessun credito implicito su altri target.
 
-Per un esercizio `recall`, un `pass` valido significa `recallOutcome: success`; `partial` o `fail` significano `failure`, perché il richiamo richiesto non è completo. "Non lo so" conta come richiamo fallito; una risposta classificata vuota o fuori tema non permette di inferire un fallimento della memoria e produce `not_measured`. Per `none` si usa sempre `not_measured`, qualunque sia il voto. La derivazione è deterministica dalla rubrica validata e dal verdetto, non un secondo giudizio libero dell'LLM. Un errore di applicazione non viene così confuso con l'oblio di una definizione.
+Per un esercizio `recall`, un `pass` valido significa `recallOutcome: success`; `partial` o `fail` significano `failure`, perché il richiamo richiesto non è completo. "Non lo so" conta come richiamo fallito; una risposta aperta classificata vuota o fuori tema dal Reviewer non permette di inferire un fallimento della memoria e produce `not_measured`. Nei completamenti corretti nel codice l'invio del tutto vuoto non è possibile e il codice non distingue una risposta fuori tema da una errata: una risposta sbagliata è `failure` (§7). Per `none` si usa sempre `not_measured`, qualunque sia il voto. La derivazione è deterministica dalla rubrica validata e dal verdetto, non un secondo giudizio libero dell'LLM. Un errore di applicazione non viene così confuso con l'oblio di una definizione.
 
 **Difficoltà soggettiva.** Dopo l'invio immutabile della risposta, prima di qualsiasi voto, soluzione o feedback, l'interfaccia offre "Quanto ti è sembrato difficile?": **Facile**, **Impegnativo**, **Molto difficile**, oppure **Salta e mostra il risultato**. La scelta è facoltativa su tutti i livelli, non è un altro esercizio e non condiziona correttezza o progresso. Proseguire senza rispondere equivale a saltare; il learner non deve fornire un'autovalutazione per continuare.
 
@@ -568,7 +568,7 @@ delta = 64 * (observedScore - p)
 ratingAfter = R + delta
 ```
 
-`g` corregge in modo semplificato la possibilità di indovinare. Non si applica automaticamente `1/k` a formati diversi dalla scelta singola. `p` è la probabilità prevista di superamento completo; `predictionKind = pass_probability`. Non si arrotonda lo stato interno. Non ci sono decadimenti Elo automatici per assenza: la memoria resta responsabilità di FSRS.
+`g` corregge in modo semplificato la possibilità di indovinare. `1/k` vale per ogni formato chiuso con un solo criterio e k alternative: scelta singola, vero/falso, "Dove succede?" e completamento con opzioni a uno spazio. Per gli altri formati chiusi (scelta multipla a più risposte, associazioni, più spazi) `g = 0`, come per le risposte aperte; il valore usato si salva con la previsione. `p` è la probabilità prevista di superamento completo; `predictionKind = pass_probability`. Non si arrotonda lo stato interno. Non ci sono decadimenti Elo automatici per assenza: la memoria resta responsabilità di FSRS.
 
 Esempi indipendenti a risposta aperta, tutti con `R = 1000`:
 
@@ -632,7 +632,7 @@ La difficoltà percepita influenza la scelta successiva, **non** il voto del Rev
 
 **Comportamenti richiesti.**
 
-- Successi ripetuti dichiarati facili: proporre maggiore complessità o variazione del contesto, senza aggiungere prerequisiti estranei al target.
+- Successo dichiarato facile: proporre maggiore complessità o variazione del contesto, senza aggiungere prerequisiti estranei al target.
 - Successo molto faticoso: favorire una nuova prova comparabile o consolidamento, senza aumento automatico della difficoltà.
 - Risposta parziale con miglioramento su criteri confrontabili: mantenere una sfida comparabile e lavorare sulla lacuna residua, senza abbassare automaticamente la difficoltà perché Elo registra zero.
 - Stesso errore persistente: proporre spiegazione, esempio svolto o lavoro sul prerequisito pertinente, poi una nuova prova autonoma; non limitarsi a domande sempre più facili.
@@ -758,10 +758,13 @@ Regole:
 
 **Due tipi di esercizio.**
 
-- **Risposta chiusa** (vero/falso, scelta multipla anche con più risposte corrette, associazioni, completamento): contiene la soluzione e si corregge nel codice, senza LLM. Tutto il livello 1 è a risposta chiusa; un completamento senza opzioni può invece essere di livello 2 pur restando correggibile nel codice.
-  - **Scelta multipla:** l'LLM scrive le opzioni e indica quelle corrette; ogni opzione ha un ID stabile. L'ordine non lo decide l'LLM, che tende a mettere la risposta giusta nelle posizioni centrali (B o C): il codice rimescola le opzioni in modo casuale a ogni uso e registra la risposta del learner con l'ID dell'opzione, non con la lettera. Niente opzioni come "tutte le precedenti" o "nessuna delle precedenti", che dipendono dall'ordine.
-  - **Completamento:** una lista di risposte accettate, confrontate con quella del learner dopo aver normalizzato maiuscole, spazi e accenti.
+- **Risposta chiusa** (vero/falso, scelta multipla anche con più risposte corrette, associazioni, completamento): contiene la soluzione e si corregge nel codice, senza LLM. Tutto il livello 1 è a risposta chiusa; un completamento senza opzioni può invece essere di livello 2 pur restando correggibile nel codice. Il codice ricava dall'item un criterio per elemento e applica la stessa conversione fissa delle risposte aperte (vedi sotto); un formato con un solo criterio dà soltanto `pass` o `fail`.
+  - **Scelta multipla:** l'LLM scrive le opzioni e indica quelle corrette; ogni opzione ha un ID stabile. L'ordine non lo decide l'LLM, che tende a mettere la risposta giusta nelle posizioni centrali (B o C): il codice rimescola le opzioni in modo casuale a ogni uso e registra la risposta del learner con l'ID dell'opzione, non con la lettera. Niente opzioni come "tutte le precedenti" o "nessuna delle precedenti", che dipendono dall'ordine. Con più risposte corrette (almeno 2 corrette e almeno 1 errata) la consegna è "Seleziona tutte le risposte corrette", senza indicarne il numero; i criteri sono le opzioni corrette e i soddisfatti valgono max(0, corrette selezionate − errate selezionate), così selezionare tutto non dà credito.
+  - **Associazioni:** un criterio per elemento di sinistra, soddisfatto se collegato alla voce di destra corretta. Almeno 3 elementi a sinistra e almeno 1 distrattore a destra; corrispondenza uno a uno imposta dall'interfaccia; entrambe le colonne rimescolate a ogni uso e registrate per ID.
+  - **Completamento:** un criterio per spazio, con una lista di risposte accettate per quello spazio, confrontate con quella del learner dopo aver normalizzato maiuscole, spazi e accenti; nessuna tolleranza ai refusi. Gli spazi sono ordinati: insiemi senza ordine ("scrivi due delle tre…") non sono ammessi. Le risposte accettate non sono vuote dopo la normalizzazione né ripetute nello stesso spazio; con opzioni, ogni spazio ha almeno una risposta accettata e 2 distrattori, rimescolati e registrati per ID.
   - **Dove succede?** (solo con un repository): una scelta multipla le cui opzioni sono file, cartelle o funzioni del repository, ognuna con un riferimento verificato (§3).
+  - **Invio e casi non valutabili:** un invio del tutto vuoto non è possibile ("Invia" resta disattivato, rimane "Non lo so"); un invio parziale è ammesso e gli elementi vuoti non soddisfano il criterio. Una risposta non accettata dal formato (ID sconosciuti o ripetuti, voce di destra riusata, schema non valido) viene rifiutata prima del salvataggio come errore del client: l'esercizio resta in attesa di risposta, senza evidenza. Un errore del correttore segue §9: nessun esito, "Riprova valutazione".
+  - **Evidenza:** risposta per ID, ordine mostrato, verdetti per criterio, dettaglio grezzo (errate selezionate, voce collegata, testo normalizzato) e `closedScorerVersion`. Il codice non genera misconception: il Tutor interpreta il dettaglio, eventualmente con un `distractorRationale` facoltativo scritto dal generatore per ogni distrattore.
 - **Risposta aperta** (risposta breve, correzione di un errore, scenari, progettazione): contiene una risposta di riferimento e da 2 a 4 criteri di valutazione, ognuno con un ID e su una sola idea, scritti una volta e validati. La corregge il Reviewer (§9).
 
 Esempio di esercizio aperto:
@@ -876,7 +879,7 @@ flowchart LR
 - Il Tutor sceglie target e livello con l'azione `exercise` (§12); il sistema seleziona dal pool combinando previsione Elo, esiti e criteri, difficoltà percepita, andamento recente, memoria e richieste del learner (§4.11). La minore recenza è un criterio di spareggio fra candidati didatticamente equivalenti, non il criterio principale; mai lo stesso esercizio due volte di fila.
 - Solo gli esercizi del pool producono evidenze. Le domande libere del Tutor restano `ask`, non valutate (§11).
 
-**Conversione fissa dell'esito.** Per le risposte aperte il Reviewer giudica ogni criterio, soddisfatto o no (§9); solo dopo aver validato l'intero verdetto il codice calcola l'esito: tutti i criteri soddisfatti → `pass`, almeno la metà → `partial`, meno della metà → `fail`. Un errore tecnico di valutazione non produce alcun esito né evidenza (§9). Come l'esito sposta la prossima review lo stabilisce una regola fissa nel codice (§4.2), uguale per tutti gli esercizi.
+**Conversione fissa dell'esito.** Per le risposte aperte il Reviewer giudica ogni criterio, soddisfatto o no (§9); per le risposte chiuse lo fa il codice, con i criteri per elemento descritti sopra. Solo dopo aver validato l'intero verdetto il codice calcola l'esito: tutti i criteri soddisfatti → `pass`, almeno la metà → `partial`, meno della metà → `fail`. Un errore tecnico di valutazione non produce alcun esito né evidenza (§9). Come l'esito sposta la prossima review lo stabilisce una regola fissa nel codice (§4.2), uguale per tutti gli esercizi.
 
 **Manutenzione.** Per ogni esercizio si registrano tentativi e percentuale di successo. Un esercizio con un tasso di successo molto diverso dagli altri dello stesso target e livello, molti voti contestati (§9), o molte aperture anticipate su richiesta associate a ripetuti errori (§4.4), viene ritirato e rigenerato. Gli sblocchi consigliati dopo la prima esplorazione sono normali e non indicano, da soli, un esercizio difettoso. Con pochi tentativi questi confronti sono deboli: diventano affidabili aggregando molti learner per target, revisione e livello. Quando cambia la revisione del target, anche a seguito di un nuovo snapshot (§3), i suoi esercizi precedenti escono dal pool attivo ma restano nello storico. In futuro gli esercizi senza contesto personale si possono condividere tra learner (§15.4).
 
@@ -2512,6 +2515,23 @@ flowchart TD
 ```
 
 La differenza rispetto all'MVP è importante: il Tutor continua a scegliere **una sola azione pedagogica alla volta**, ma la scelta può essere guidata da un modello più ricco delle difficoltà effettivamente osservate nel learner.
+
+### 15.8.20 Esercizi L1 durante l'attesa del Tutor
+
+Proposta dell'autore, fuori dall'MVP. Mentre il Tutor elabora la risposta, il learner può svolgere esercizi brevi di ripasso invece di restare in attesa.
+
+- **Quando:** dall'invio di un messaggio del learner fino a quando la risposta del Tutor è completa, cioè il turno si chiude con l'azione pedagogica (§10).
+- **Quali esercizi:** solo L1 a risposta chiusa del pool, i più rapidi. Il codice li corregge subito, senza modelli: non creano nuove attese. Hanno `memoryMeasurement: none` (§4.9), quindi non modificano lo stato FSRS, la scadenza né il piano delle review.
+- **Ordine:** si attingono ai target già studiati in ordine di tempo, partendo da quelli con la review più vicina o già scaduta; mai lo stesso esercizio due volte di fila (§7).
+- **Uscita:** quando la risposta del Tutor è completa il learner può saltare l'esercizio in corso o finirlo. Un esercizio saltato senza risposta non diventa `fail` né conta come tentativo.
+- **Impostazioni:** attivi per impostazione predefinita, disattivabili dalle impostazioni.
+
+Da definire prima di introdurla:
+
+- lo stato di una somministrazione ritirata senza risposta, finora esclusa dal contratto degli esercizi bloccanti (§10, §16.3.1);
+- se le risposte complete producano evidenze, aggiornamenti Elo e progresso ordinari, e come si distinguano le prove svolte in attesa nelle misure (§4.7) e nella diagnostica (§4.10);
+- se offrire la difficoltà percepita (§4.9) su questi esercizi;
+- l'utilità con turni brevi, valutata con le misure dei tempi di attesa registrate fin dall'MVP.
 
 ---
 
