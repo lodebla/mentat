@@ -311,7 +311,7 @@ Un concetto è `available` quando tutti i suoi prerequisiti sono `learned`; i no
 
 Un concetto che il learner conosce già si dimostra con un **test-out**: esercizi del pool dei suoi target (§7), senza learning session. Valgono le stesse regole: quando tutti i target raggiungono il proprio criterio, il concetto è `learned`. Le domande diagnostiche fatte prima della roadmap (§3) servono solo a generarla; non producono evidenze sui target, che a quel punto non esistono ancora. Il punto di partenza consigliato lo sceglie il pretest sulla frontiera.
 
-**Pretest sulla frontiera, facoltativo e non vincolante.** Serve a proporre un punto di partenza e a verificare quanto l'orientamento iniziale corrisponda alle prestazioni successive. Non è un esame di ammissione: il learner può saltarlo, interromperlo o ignorarne il consiglio e scegliere qualunque nodo tramite "Prosegui" (§4.4). Non cambia il requisito per ottenere `learned`.
+**Pretest sulla frontiera, facoltativo e non vincolante.** Serve a proporre un punto di partenza e a verificare quanto l'orientamento iniziale corrisponda alle prestazioni successive. Non è un esame di ammissione: il learner può saltarlo, interromperlo o ignorarne il consiglio e scegliere qualunque nodo tramite "Prossimo nodo" (§4.4). Non cambia il requisito per ottenere `learned`.
 
 La Knowledge Space Theory motiva l'uso del grafo per scegliere domande informative, ma non rende certe le inferenze: conoscere un nodo non prova tutti i suoi prerequisiti; sbagliare una risposta non dimostra di ignorare tutti i discendenti.
 
@@ -339,7 +339,7 @@ Il sistema distingue **quando consiglia di proseguire** da **quando il learner s
 
 La metà è una soglia iniziale da verificare nell'iterazione continua (§17), non una legge pedagogica. I prerequisiti classificati noti dal pretest (§4.3) soddisfano già il controllo di raccomandazione, senza ricevere evidenze implicite. Con più prerequisiti il controllo vale separatamente per ciascuno: un prerequisito forte non compensa uno mai affrontato.
 
-Un tentativo reale è una risposta a un esercizio del pool, di qualsiasi livello ed esito; sono escluse le risposte "Non lo so", vuote o fuori tema (`empty`, `off_topic`, §9). Un'evidenza contestata conta comunque come tentativo reale se rispetta queste condizioni; non concede nuove milestone, ma non revoca quelle già registrate (§4.8). La prima esplorazione può includere vero/falso e scelte multiple di livello 1. I conteggi `learned` usano le milestone storiche: le lacune attuali si mostrano separatamente, senza diventare nuovi blocchi.
+Un tentativo reale è una risposta a un esercizio del pool, di qualsiasi livello ed esito; sono escluse le risposte "Non lo so", vuote o fuori tema (`empty`, `off_topic`, §9). Un'evidenza contestata o *dopo chiarimento* (§10) conta comunque come tentativo reale se rispetta queste condizioni; non concede nuove milestone, ma non revoca quelle già registrate (§4.8). La prima esplorazione può includere vero/falso e scelte multiple di livello 1. I conteggi `learned` usano le milestone storiche: le lacune attuali si mostrano separatamente, senza diventare nuovi blocchi.
 
 ```ts
 // Conteggi per un prerequisito; la roadmap garantisce da 3 a 7 target.
@@ -375,13 +375,13 @@ function availabilityFor(
 }
 ```
 
-**Avanzamento su richiesta.** Il learner può scegliere **"Prosegui"** e selezionare un nodo anche prima di soddisfare la soglia. Il Tutor può indicare le lacune e suggerire un breve ripasso, ma non può imporre altri tentativi, attese di giorni o il completamento del nodo corrente. Il codice registra la scelta esplicita e apre il nodo selezionato con riserva; non attribuisce superamenti né `learned` ai target mancanti. La scelta è disponibile tra gli esercizi; un esercizio già aperto mantiene le regole bloccanti di §10.
+**Avanzamento su richiesta.** Il learner può scegliere **"Prossimo nodo"** (comando `next_node`, §10) e selezionare un nodo anche prima di soddisfare la soglia. Il Tutor può indicare le lacune e suggerire un breve ripasso, ma non può imporre altri tentativi, attese di giorni o il completamento del nodo corrente. Il codice registra la scelta esplicita e apre il nodo selezionato con riserva; non attribuisce superamenti né `learned` ai target mancanti. La scelta è disponibile tra gli esercizi; un esercizio già aperto mantiene le regole bloccanti di §10.
 
 Un nodo è:
 
 - `available` se non ha prerequisiti o se tutti i suoi prerequisiti sono `learned`;
 - `available_relaxed` ("aperto con riserva") se non tutti i prerequisiti sono `learned`, ma supera il controllo di raccomandazione, è stato aperto su richiesta esplicita del learner oppure era già aperto;
-- `locked` altrimenti: non viene ancora raccomandato, ma il learner può comunque aprirlo con "Prosegui".
+- `locked` altrimenti: non viene ancora raccomandato, ma il learner può comunque aprirlo con "Prosegui comunque".
 
 Raccomandazione e disponibilità non coincidono: un'apertura manuale mantiene il nodo accessibile, ma non dimostra che i prerequisiti siano stati affrontati e non rende automaticamente raccomandabili i nodi successivi. Per ogni prerequisito l'interfaccia mostra target affrontati, target `learned` e soglia richiesta.
 
@@ -393,7 +393,7 @@ stateDiagram-v2
     available_relaxed --> available: i prerequisiti mancanti diventano learned
 ```
 
-Esempio: un prerequisito ha cinque target, tre `learned`, uno con una risposta parziale e uno con una risposta sbagliata. Tutti sono stati tentati, quindi il nodo successivo viene raccomandato e si apre con riserva; il prerequisito resta `learning`. Con un solo target `learned`, invece, il Tutor suggerisce di lavorarci ancora, ma "Prosegui" resta disponibile. Se il nodo successivo richiede anche un altro prerequisito, questo deve soddisfare a sua volta il controllo perché il nodo sia raccomandato.
+Esempio: un prerequisito ha cinque target, tre `learned`, uno con una risposta parziale e uno con una risposta sbagliata. Tutti sono stati tentati, quindi il nodo successivo viene raccomandato e si apre con riserva; il prerequisito resta `learning`. Con un solo target `learned`, invece, il Tutor suggerisce di lavorarci ancora, ma "Prossimo nodo" resta disponibile. Se il nodo successivo richiede anche un altro prerequisito, questo deve soddisfare a sua volta il controllo perché il nodo sia raccomandato.
 
 Proprietà:
 
@@ -445,7 +445,9 @@ Lo spaced repetition crea valore solo se il learner torna. Mentat lo aiuta con t
 
 - **Promemoria facoltativo.** Il learner lo attiva e sceglie l'ora. Arriva solo quando ci sono davvero review in scadenza, al massimo uno al giorno, per email o notifica push. Dopo 3 promemoria senza risposta si ferma, e riparte quando il learner torna.
 - **Sessione da 2 minuti.** Il learner può sempre scegliere una sessione lampo: una o due review dalla testa della coda. Vale come sessione, quindi azzera il conteggio dei giorni di assenza (§4.5).
-- **Piano "se… allora".** Alla fine della prima learning session il Tutor chiede una volta al learner quando farà le review, nella forma "quando [momento], faccio le review" (per esempio "quando apro il computer al mattino"). Il piano si salva nel profilo (`Learner.returnPlan`, §13), si ripete nel promemoria e si può cambiare in qualsiasi momento; non viene mai imposto. È l'intervento con l'evidenza più solida sul raggiungimento degli obiettivi (Gollwitzer & Sheeran 2006).
+- **Piano "se… allora".** All'inizio della prima learning session del learner (il primo "Parti da qui" o "Studia questo nodo", in qualsiasi progetto), prima del primo turno del Tutor, un riquadro chiede una sola volta quando farà le review: "Fra qualche giorno ti proporrò dei ripassi brevi su quello che impari. Quando li farai?". Ha il campo "Quando ___, faccio le review" con due esempi cliccabili (per esempio "apro il computer al mattino"), la casella facoltativa "Ricordamelo alle [ora]", disattivata di default, che attiva il promemoria, e i comandi "Salva" e "Non ora". Il piano si salva nel profilo (`Learner.returnPlan`, §13) solo con "Salva", mai ricavato dalla chat; dopo "Non ora" la domanda non torna e il piano resta impostabile dalle impostazioni. Si ripete nel promemoria, compare in "Oggi" con "Modifica" e si può cambiare in qualsiasi momento; non viene mai imposto. È l'intervento con l'evidenza più solida sul raggiungimento degli obiettivi (Gollwitzer & Sheeran 2006).
+
+**Pagina "Oggi".** È il punto d'arrivo dell'app, sopra i progetti. Mostra il piano di review del giorno entro il budget unico del learner (§4.5), diviso per progetto ("System Design · 3 review · ~6 min") con "Inizia" per gruppo, la "Sessione lampo (2 minuti)" sul progetto in cima, la riga del piano "se… allora" e l'elenco dei progetti con le sessioni attive o sospese. Mostra la sessione proposta, mai l'arretrato totale. Il rientro dopo una pausa significativa non ha un'etichetta propria e non cita assenza, review perse o giorni passati: la scheda è quella di una review ordinaria ("Review · System Design · 4 concetti · ~8 min"), con la sola frase sul motivo dell'ordine ("partendo da ciò che serve per *Sharding*") e "Non ora", che la nasconde per la visita senza cambiare il piano. La pagina del progetto mostra la propria parte dello stesso piano. Una sessione di review mostra "Review · 2 di 4 · circa 4 min", sceglie dal piano l'esercizio successivo ("Prossimo ripasso") e si chiude con "Review di oggi fatte", senza punteggi, con "Ripassa ancora" (oltre il budget, scelta registrata). Un'uscita a metà lascia le review non fatte come proposte e non completate (§4.7).
 
 ### 4.7 Misure dal primo giorno
 
@@ -470,6 +472,7 @@ Le misure si calcolano dalle evidenze e dai fatti pedagogici persistenti (§10, 
 - Ogni evidenza conserva ID della somministrazione, esercizio e sua versione, `targetId`, `targetRevision`, eventuale `snapshotId`, risposta originale, verdetto, `reviewerVersion`, `answeredAt` e versione delle regole. Il ritardo del Reviewer non sposta la data in cui il learner ha realmente risposto.
 - Enunciato e `requiredLevel` appartengono a una revisione immutabile del target. Una revisione nuova non sovrascrive quella citata dalle evidenze; un obiettivo diverso richiede invece un nuovo target. Un esercizio relativo a una revisione precedente non può certificare quella corrente.
 - Contestare un'evidenza o invalidarla per un errore accertato aggiunge un evento con riferimento e motivo. `validity` (`active`, `contested`, `invalidated`) è una proiezione di questi eventi, non una riscrittura del verdetto originale. Ritirare un esercizio dal pool, da solo, non invalida tutte le sue evidenze.
+- Una risposta data dopo un chiarimento sul testo dell'esercizio (§10) produce un'evidenza segnata *dopo chiarimento* (`afterClarification`) fin dall'origine, collegata ai giri di chiarimento. Ha il trattamento di un'evidenza contestata: esclusa da Elo, FSRS, padronanza corrente, nuove concessioni `learned` o di accesso e dai segnali recenti di §4.11. Conta come tentativo reale (§4.4); per `learned` serve una prova successiva senza aiuto. L'esito si mostra con la nota "Dopo un chiarimento: vale come pratica, non come prova"; la contestazione resta possibile e si registra a parte.
 - `TargetLearned`, `ConceptLearned` e `AccessGranted` registrano le concessioni con data, revisione/perimetro, motivo, evidenza di origine quando presente e versione delle regole. Si salvano nella stessa transazione degli eventi e delle proiezioni che li producono. Nessun ricalcolo li cancella; anche il passaggio a `learning` conserva la prova storica che il target è stato affrontato.
 
 La monotonia del progresso si applica anche quando una proiezione corrente non trova più prove valide:
@@ -504,16 +507,16 @@ L'engine riceve il tempo come input; la variazione casuale degli intervalli è d
 
 Per un esercizio `recall`, un `pass` valido significa `recallOutcome: success`; `partial` o `fail` significano `failure`, perché il richiamo richiesto non è completo. "Non lo so" conta come richiamo fallito; una risposta aperta classificata vuota o fuori tema dal Reviewer non permette di inferire un fallimento della memoria e produce `not_measured`. Nei completamenti corretti nel codice l'invio del tutto vuoto non è possibile e il codice non distingue una risposta fuori tema da una errata: una risposta sbagliata è `failure` (§7). Per `none` si usa sempre `not_measured`, qualunque sia il voto. La derivazione è deterministica dalla rubrica validata e dal verdetto, non un secondo giudizio libero dell'LLM. Un errore di applicazione non viene così confuso con l'oblio di una definizione.
 
-**Difficoltà soggettiva.** Dopo l'invio immutabile della risposta, prima di qualsiasi voto, soluzione o feedback, l'interfaccia offre "Quanto ti è sembrato difficile?": **Facile**, **Impegnativo**, **Molto difficile**, oppure **Salta e mostra il risultato**. La scelta è facoltativa su tutti i livelli, non è un altro esercizio e non condiziona correttezza o progresso. Proseguire senza rispondere equivale a saltare; il learner non deve fornire un'autovalutazione per continuare.
+**Difficoltà soggettiva.** Dopo l'invio immutabile della risposta, prima di qualsiasi voto, soluzione o feedback, l'interfaccia chiede "Quanto ti è sembrato difficile?" con tre pulsanti in evidenza, **Facile**, **Impegnativo** e **Molto difficile**, e sotto un link discreto **"Non so dirlo"**. Non c'è un pulsante per saltare e vedere subito il risultato: si spinge l'autovalutazione senza obbligarla, perché un "Facile" premuto a caso diventerebbe `Easy` e allungherebbe l'intervallo. Nessuna scelta è preselezionata. La risposta resta facoltativa su tutti i livelli, non è un altro esercizio e non condiziona correttezza o progresso; proseguire senza rispondere equivale a "Non so dirlo". Dopo "Non lo so" la domanda non compare: la fase si chiude subito come `skipped`.
 
-`perceivedDifficulty` vale `easy | effortful | very_hard | null`; si registrano scelta e timestamp oppure lo stato `skipped`. La scelta si chiude prima di pubblicare l'esito e non è modificabile dopo. Se la fase viene interrotta, al rientro si può scegliere o saltare; non si mostra prima il risultato. La valutazione che produce l'evidenza parte dopo la chiusura di questa fase, così voto, metadati e aggiornamento FSRS si applicano una sola volta, anche dopo un retry. Il Reviewer non riceve la difficoltà percepita. Un guasto tecnico conserva la scelta senza produrre un rating FSRS.
+`perceivedDifficulty` vale `easy | effortful | very_hard | null`; si registrano scelta e timestamp oppure lo stato `skipped` ("Non so dirlo", uscita senza scelta o "Non lo so"). La scelta si chiude prima di pubblicare l'esito e non è modificabile dopo. Se la fase viene interrotta, al rientro si ripresenta con le stesse scelte; non si mostra prima il risultato. La valutazione che produce l'evidenza parte dopo la chiusura di questa fase, così voto, metadati e aggiornamento FSRS si applicano una sola volta, anche dopo un retry. Il Reviewer non riceve la difficoltà percepita. Un guasto tecnico conserva la scelta senza produrre un rating FSRS.
 
 | Richiamo osservato | Difficoltà percepita | Rating FSRS |
 | --- | --- | --- |
 | `success` | Facile | `Easy` |
 | `success` | Impegnativo | `Good` |
 | `success` | Molto difficile | `Hard` |
-| `success` | non indicata | `Good` |
+| `success` | "Non so dirlo" o non indicata | `Good` |
 | `failure` | qualsiasi o non indicata | `Again` |
 | `not_measured` | qualsiasi o non indicata | nessuno |
 
@@ -684,7 +687,8 @@ Il modo di spiegare non si sceglie all'inizio, quando il learner non conosce anc
 
 **Riformula.** Sotto ogni messaggio del Tutor il learner può chiedere di rifarlo in un altro modo: *più breve*, *con un esempio*, *con un diagramma*, *più dettagliata*; nei progetti con un repository anche *mostrami il codice*.
 
-- La scelta conta come un messaggio del learner: il Tutor rifà la spiegazione come richiesto, e il conteggio degli `explain` di fila si azzera (§10).
+- La scelta conta come un messaggio del learner: il Tutor rifà la spiegazione come richiesto, e questa spiegazione non conta nel limite di `explain` di fila (§10).
+- Il pulsante è la sola icona ↻, con nome accessibile "Riformula": sempre visibile sotto l'ultimo messaggio del Tutor, sotto i precedenti al passaggio del mouse o con il focus da tastiera, nascosto durante un esercizio. La nuova versione arriva in fondo come nuovo messaggio, con la scelta visibile ("↻ con un esempio") e il rimando "Riformulazione di: …"; l'originale resta al suo posto.
 - Ogni scelta resta nel log della sessione (§10). Il codice conta le scelte degli ultimi 30 giorni (valore iniziale) e le passa al Tutor, per esempio "più breve ×7, con un esempio ×4", che ne tiene conto anche nelle spiegazioni successive.
 - Se il learner scrive in chat come preferisce imparare, l'informazione entra nel riassunto della chat usato da Tutor e generatori (§7).
 
@@ -1049,7 +1053,7 @@ Il loop riprende quello dei coding harness, in particolare di pi (pi-agent-core)
 
 ```mermaid
 flowchart LR
-    Event["Evento: messaggio, Continua, esito o errore tecnico di valutazione"] --> Ctx["Il codice prepara il contesto"]
+    Event["Evento: messaggio, esito o errore tecnico di valutazione"] --> Ctx["Il codice prepara il contesto"]
     Ctx --> LLM["Tutor: testo e una chiamata a uno strumento"]
     LLM --> Kind{"Strumento interno o pedagogico?"}
     Kind -->|"interno"| Tool["Il codice lo esegue e restituisce il risultato"]
@@ -1074,7 +1078,8 @@ flowchart LR
 
 Prima di eseguire un'azione pedagogica il codice può bloccarla con un motivo, e il Tutor ne sceglie un'altra:
 
-- **niente muri di testo:** al massimo 2 `explain` di fila dopo "Continua"; alla terza il codice risponde "fai una domanda o proponi un'attività" (versione minima dell'information budget, §15.8.11). Un messaggio del learner, compreso "Riformula" (§6), azzera il conteggio: quando il learner chiede qualcosa, il Tutor può sempre rispondere con una spiegazione;
+- **niente muri di testo:** dopo 3 `explain` di fila, contati dall'ultima `ask`, `artifact` o `exercise` e qualunque messaggio scriva il learner nel frattempo, il codice risponde "fai una domanda o proponi un'attività" (versione minima dell'information budget, §15.8.11). Le spiegazioni chieste con "Riformula" (§6) non contano. L'`ask` successiva può aprirsi con una risposta breve alla domanda del learner: chi chiede qualcosa riceve sempre una risposta;
+- **durante un chiarimento:** il Tutor può usare solo `explain`; `ask`, `artifact`, `exercise` e `next` sono bloccati con un motivo (vedi "Esercizi bloccanti");
 - **limite di letture:** al massimo 5 strumenti interni per turno, 15 nei progetti con un repository; poi serve un'azione pedagogica;
 - **un'azione per turno:** dopo un'azione pedagogica il turno si chiude; se un turno finisce senza azione pedagogica, il codice la richiede.
 
@@ -1083,8 +1088,8 @@ Prima di eseguire un'azione pedagogica il codice può bloccarla con un motivo, e
 | Azione | Il learner vede | Il loop riparte con |
 | --- | --- | --- |
 | `ask` | domanda con risposta libera o a scelta | la risposta o una richiesta di aiuto |
-| `explain` | spiegazione e pulsante "Continua" | "Continua" o un messaggio |
-| `artifact` | artefatto e pulsante "Continua" | "Continua" o un messaggio; le interazioni arrivano come contesto |
+| `explain` | spiegazione; per andare avanti il learner scrive in chat | un messaggio |
+| `artifact` | artefatto, con "Sto preparando il diagramma…" al suo posto finché non è valido; la chat resta attiva | un messaggio; le interazioni arrivano come contesto |
 | `exercise` | esercizio bloccante fino alla risposta | l'esito oppure un errore tecnico di valutazione, dopo la risposta o "Non lo so" |
 | `next` | niente: decide il codice | il passo scelto dal codice |
 
@@ -1100,35 +1105,40 @@ flowchart TD
     Due -->|Sì| Rev["Sessione di review"]
     Due -->|No| Ready{"C'è un nodo successivo raccomandabile secondo §4.4?"}
     Ready -->|Sì| Pick["Propone i nodi raccomandati al learner"]
-    Ready -->|No| Stay["Suggerisce un breve ripasso; Prosegui resta disponibile"]
+    Ready -->|No| Stay["Suggerisce un breve ripasso; Prossimo nodo resta disponibile"]
 ```
 
-"Prosegui" è una scelta esplicita del learner registrata nel log, distinta da "Continua", che fa ripartire il Tutor sull'attività corrente. Non serve una nuova azione pedagogica: il codice apre la scelta del nodo e, se necessario, registra l'accesso con riserva (§4.4). Il solo `next(reason = learner_request)` prodotto dal Tutor non può inventare una richiesta mai fatta dal learner.
+"Prossimo nodo" (comando `next_node` nel dominio e nel log) è una scelta esplicita del learner registrata nel log. È un pulsante fisso nell'intestazione della sessione: apre i nodi consigliati dal codice, "Scegli dalla mappa" e, per i nodi non raccomandati, "Prosegui comunque"; con un esercizio senza risposta apre prima la finestra di cambio nodo. Non serve una nuova azione pedagogica: il codice apre la scelta del nodo e, se necessario, registra l'accesso con riserva (§4.4). Non esiste un pulsante "Continua": per andare avanti nell'attività corrente il learner scrive in chat. Il solo `next(reason = learner_request)` prodotto dal Tutor non può inventare una richiesta mai fatta dal learner.
 
-Una richiesta esplicita di proseguire non viene dirottata su review obbligatorie o altri esercizi sul nodo corrente. In assenza di richiesta restano la priorità delle review nel budget e la raccomandazione dei nodi successivi; un ripasso suggerito non è un obbligo. Gli esercizi già aperti restano bloccanti fino alla risposta o a "Non lo so" (vedi sotto). Il learner può comunque chiudere la sessione quando vuole.
+Una richiesta esplicita di proseguire non viene dirottata su review obbligatorie o altri esercizi sul nodo corrente. In assenza di richiesta restano la priorità delle review nel budget e la raccomandazione dei nodi successivi; un ripasso suggerito non è un obbligo. Gli esercizi già aperti restano bloccanti fino alla risposta o a "Non lo so" (vedi sotto). Il learner può comunque chiudere la sessione quando vuole con "Termina sessione"; chiudere la scheda o l'app non termina la sessione, e `next(objective_met)` nemmeno.
 
 ### Esito degli esercizi
 
-Dopo l'invio si offre la difficoltà percepita facoltativa (§4.9), senza mostrare voto, soluzione o feedback. Una scelta o "Salta e mostra il risultato" chiude la fase; poi si valuta e si pubblica l'esito appena pronto. Il Tutor riceve l'esito come fatto, non modificabile. In caso di guasto riceve lo stato non valutato; il learner può riprovare o proseguire, conservando risposta e autovalutazione originali.
+Dopo l'invio si offre la difficoltà percepita facoltativa (§4.9), senza mostrare voto, soluzione o feedback. Una scelta o "Non so dirlo" chiude la fase; poi si valuta, con "Valutazione in corso…" e il tempo trascorso, e si pubblica l'esito appena pronto. L'esito si mostra in parole, "Corretta", "In parte" o "Errata" ("Non risposta: hai scelto «Non lo so»" dopo "Non lo so"), con un'icona e mai il solo colore, insieme alla risposta originale; nei formati chiusi segue la soluzione per elemento, nelle risposte aperte il commento resta al Tutor. Il Tutor riceve l'esito come fatto, non modificabile. In caso di guasto il learner vede "Valutazione non disponibile: non è un tuo errore" con "Riprova valutazione", e il Tutor riceve lo stato non valutato e scrive un messaggio breve senza giudicare la risposta; il learner può riprovare o proseguire, conservando risposta e autovalutazione originali.
 
 ### Esercizi bloccanti
 
-Un `exercise` è bloccante fino alla risposta o a "Non lo so". Il Tutor non dà aiuti durante la risposta. Dopo l'invio la risposta è immutabile e viene offerta l'autovalutazione facoltativa, sempre saltabile (§4.9). Anche "Non lo so" segue questa fase prima della pubblicazione del `fail`, calcolato senza Reviewer. La chat torna disponibile dopo l'esito o un errore tecnico; proseguire senza autovalutazione la chiude come `skipped`. Una ripresa della valutazione usa solo risposta e metadati originali, non il dialogo successivo.
+Un `exercise` è bloccante fino alla risposta o a "Non lo so". Il Tutor non dà aiuti durante la risposta. L'esercizio prende il posto della barra di scrittura come pannello dal basso, con "Invia", "Non lo so" e "La domanda non è chiara", mentre la chat resta leggibile sopra. Dopo l'invio la risposta è immutabile e viene offerta l'autovalutazione facoltativa (§4.9). "Non lo so" salta questa fase e pubblica il `fail`, calcolato senza Reviewer. La chat torna disponibile dopo l'esito o un errore tecnico; proseguire senza autovalutazione la chiude come `skipped`. Una ripresa della valutazione usa solo risposta e metadati originali, non il dialogo successivo.
+
+**Chiarimento sul testo.** "La domanda non è chiara" chiede al learner di scrivere che cosa non ha capito; il Tutor risponde con un solo `explain` e l'esercizio torna con gli stessi comandi e la bozza intatta. È una sotto-fase registrata della stessa somministrazione, che resta `awaiting_answer`: i giri si ripetono senza tetto e ognuno salva domanda e spiegazione, collegate all'`exerciseId`. Durante il chiarimento il Tutor riceve il testo dell'esercizio e la domanda del learner, **mai risposta di riferimento né criteri**. La risposta successiva si valuta normalmente ma produce un'evidenza *dopo chiarimento*, che vale come pratica e non come prova (§4.8). L'item resta attivo; i chiarimenti compaiono nella diagnostica del tester con conteggio e testi per item. Il ritiro resta "Contesta il voto" o il ritiro manuale (§7, §9).
 
 Le domande veloci (`ask`) invece non bloccano e non producono evidenze (§7). Anche qui il Tutor incoraggia prima il learner a rispondere da solo, pure con una risposta incompleta; se il learner insiste o resta bloccato, lo aiuta con il minimo necessario per sbloccarlo.
 
 ```mermaid
 flowchart LR
-    Chat["Conversazione: domande veloci, aiuti possibili"] -->|"il Tutor propone un exercise"| Open["Esercizio aperto: solo risposta o Non lo so"]
+    Chat["Conversazione: domande veloci, aiuti possibili"] -->|"il Tutor propone un exercise"| Open["Esercizio aperto: risposta, Non lo so o chiarimento"]
+    Open -->|"La domanda non è chiara"| Clar["Un solo explain sul testo"]
+    Clar --> Open
     Open -->|"risposta salvata"| Effort["Difficoltà percepita facoltativa, prima del voto"]
-    Effort -->|"scelta o salto"| Assess["Valutazione"]
+    Open -->|"Non lo so"| Out
+    Effort -->|"scelta o Non so dirlo"| Assess["Valutazione"]
     Assess -->|"valida"| Out["Esito"]
     Assess -->|"errore tecnico"| Unrated["Nessun voto; ripresa possibile"]
     Out -->|"feedback del Tutor"| Chat
     Unrated -->|"riprendi la chat o prosegui"| Chat
 ```
 
-Così ogni evidenza misura quello che il learner sa da solo, e non serve registrare quanto aiuto ha ricevuto. Un tutor che dà le risposte migliora i risultati durante la pratica ma li peggiora all'esame successivo, fatto senza AI; una versione che non dà le risposte evita il danno (Bastani et al. 2025).
+Così ogni evidenza misura quello che il learner sa da solo; l'unico aiuto ammesso durante la prova, il chiarimento sul testo, è registrato e toglie all'evidenza il valore di prova. Un tutor che dà le risposte migliora i risultati durante la pratica ma li peggiora all'esame successivo, fatto senza AI; una versione che non dà le risposte evita il danno (Bastani et al. 2025).
 
 ### Sessione: formato e contesto
 
@@ -1173,7 +1183,7 @@ Per l'MVP il Tutor può scegliere una sola tra cinque azioni:
 
 ### `ask`
 
-Domanda pedagogica non valutata e non bloccante: il learner può rispondere, chiedere aiuto o lasciarla cadere. Prima di aiutare, il Tutor lo incoraggia a provare da solo (§10). Non produce evidenze.
+Domanda pedagogica non valutata e non bloccante: il learner può rispondere, chiedere aiuto o lasciarla cadere. Prima di aiutare, il Tutor lo incoraggia a provare da solo (§10). Non produce evidenze. Un'`ask` a scelta mostra le opzioni come pulsanti, con la scrittura libera sempre possibile. Il primo messaggio del learner dopo un'`ask` si collega come risposta, anche se chiede aiuto. Un'`ask` è **aperta** se non riceve alcun messaggio prima di un cambio di focus, "Prossimo nodo" o "Termina sessione", oppure se un'altra azione del Tutor la supera. Resta nello storico con l'etichetta discreta "domanda aperta" e "Rispondi", che la cita nella barra di scrittura, ed entra nel contesto di ripresa; senza promemoria né contatori.
 
 Esempi:
 
@@ -1262,13 +1272,13 @@ flowchart LR
     Fix -->|"3 tentativi falliti"| Fallback["Versione più semplice o solo testo"]
 ```
 
-Se un controllo fallisce, chi ha scritto l'artefatto riceve gli errori e corregge, fino a 3 tentativi: il generatore per diagrammi e grafici, il Tutor per i blocchi, come per ogni argomento non valido (§10). Se fallisce ancora, un grafico con slider viene sostituito da un grafico fisso con lo stesso obiettivo, un diagramma o un grafico dal solo testo, un blocco dal solo messaggio del Tutor.
+Se un controllo fallisce, chi ha scritto l'artefatto riceve gli errori e corregge, fino a 3 tentativi: il generatore per diagrammi e grafici, il Tutor per i blocchi, come per ogni argomento non valido (§10). Se fallisce ancora, un grafico con slider viene sostituito da un grafico fisso con lo stesso obiettivo, un diagramma o un grafico dal solo testo, un blocco dal solo messaggio del Tutor. La versione semplice compare con una nota breve ("Il grafico interattivo non è riuscito: ecco una versione fissa"), senza errori tecnici né ripiego silenzioso.
 
 **Descrizione testuale.** Ogni artefatto ha una descrizione testuale (`semanticSummary`), usata dal Tutor per sapere cosa ha visto il learner e dai lettori di schermo. Per i blocchi del Tutor la compone il codice dal contenuto; per diagrammi e grafici la scrive il generatore.
 
 Negli esercizi del pool (§7) si usano solo diagrammi e grafici fissi, generati e controllati insieme all'esercizio: il Reviewer li riceve come testo (§9).
 
-**Tempi e riuso.** Un blocco del Tutor compare insieme al suo messaggio; un grafico con slider o un diagramma richiedono qualche secondo, e intanto l'interfaccia mostra il messaggio del Tutor e uno stato di caricamento. Gli artefatti che superano i controlli restano salvati sul nodo e il Tutor può riusarli; il riuso tra learner è futuro (§15.2).
+**Tempi e riuso.** Un blocco del Tutor compare insieme al suo messaggio; un grafico con slider o un diagramma richiedono qualche secondo, e intanto l'interfaccia mostra il messaggio del Tutor e, al posto dell'artefatto, un riquadro della sua misura con "Sto preparando il diagramma…". Chat e "Riformula" restano attivi: il learner può scrivere. Quando è pronto, l'artefatto compare nel suo messaggio anche se la conversazione è andata avanti, e al turno successivo il Tutor sa se è stato mostrato; nessuna interazione arriva al Tutor prima che il blocco sia comparso. Gli artefatti che superano i controlli restano salvati sul nodo e il Tutor può riusarli; il riuso tra learner è futuro (§15.2).
 
 **Limiti.** I controlli dicono che un artefatto funziona, non che è corretto: una formula sbagliata in un grafico, o un passo sbagliato in una spiegazione, insegnano una cosa sbagliata (§14, "Revisione umana dei contenuti"). Il learner può segnalare con un pulsante un artefatto sbagliato o rotto; un artefatto segnalato non viene più riusato e si rigenera alla richiesta successiva.
 
@@ -1289,7 +1299,7 @@ type BaseArgs = {
 type AskArgs = BaseArgs & {
   response: { kind: "free_text" } | { kind: "choice"; options: string[] }
 }
-type ExplainArgs = BaseArgs // il learner vede il pulsante "Continua"
+type ExplainArgs = BaseArgs // il learner prosegue scrivendo in chat
 type ArtifactArgs = BaseArgs & { artifact: ArtifactSpec }
 type ExerciseArgs = BaseArgs & {
   // bloccante (§10)
@@ -1587,6 +1597,7 @@ classDiagram
         answer
         answeredAt
         evaluationStatus
+        clarifications
         perceivedDifficulty
         difficultyReportedAt
         difficultyStatus
@@ -1603,6 +1614,7 @@ classDiagram
     class Evidence {
         outcome
         validity
+        afterClarification
         targetRevision
         snapshotId
         answeredAt
@@ -1658,11 +1670,11 @@ La padronanza include lo stato Elo per target/livello e la versione della policy
 
 `KnowledgeTarget.requiredLevel` e l'enunciato sono la vista della revisione corrente, identificata da `currentRevision`; le revisioni precedenti restano immutabili (§4.8). `TargetState.learnedAt` e `ConceptState.learnedAt` derivano dalle concessioni storiche. `needsVerification` distingue il progresso acquisito dal supporto valido sulla revisione attuale. Per il progresso non esiste un saldo di mezzi superamenti. `Evidence.validity` deriva dagli eventi di contestazione/invalidazione; escludere un'evidenza dalle stime non revoca le concessioni precedenti. `reviewerVersion` registra modello e versione del prompt; per le risposte chiuse resta vuoto.
 
-Per la prima esplorazione si ricavano dalle evidenze i target distinti con almeno un tentativo reale; ripetere molti esercizi sullo stesso target non sostituisce quelli mancanti. `RelaxedUnlock` registra il nodo aperto, il prerequisito non `learned`, il motivo (`first_pass`, `pretest` o `learner_request`) e i conteggi al momento dell'apertura (`targetCount`, `attemptedTargetCount`, `learnedTargetCount`, `requiredLearnedTargetCount`). La soglia è `Math.ceil(targetCount / 2)`. Il log della sessione conserva la scelta esplicita di proseguire; non è un'evidenza di apprendimento.
+Per la prima esplorazione si ricavano dalle evidenze i target distinti con almeno un tentativo reale; ripetere molti esercizi sullo stesso target non sostituisce quelli mancanti. `RelaxedUnlock` registra il nodo aperto, il prerequisito non `learned`, il motivo (`first_pass`, `pretest` o `learner_request`) e i conteggi al momento dell'apertura (`targetCount`, `attemptedTargetCount`, `learnedTargetCount`, `requiredLearnedTargetCount`). La soglia è `Math.ceil(targetCount / 2)`. Il log della sessione conserva la scelta esplicita di proseguire (`next_node`); non è un'evidenza di apprendimento.
 
 `ExerciseItem` è un esercizio del pool (§7), con versione e stato (`draft`, `validated`, `retired`); un ritiro registra `retiredReason` (`revision_changed`, `contested`, `manual`, `source_archived`) e un sostituto conserva `replacesItemId`. `Exercise` è una sua somministrazione in una learning session o in una review. Conserva `answer` e `answeredAt` dopo l'invio e distingue `evaluationStatus: awaiting_answer | pending | evaluated | error`. Un esercizio aperto inviato è `pending`; solo una valutazione valida lo rende `evaluated` e produce un'evidenza. In caso di guasto diventa `error`, senza evidenza; la ripresa riporta a `pending` la stessa somministrazione e non modifica la risposta. Le risposte chiuse, compreso "Non lo so", sono valutate direttamente dal codice. I dettagli dei tentativi tecnici e delle versioni del Reviewer restano nel log della sessione (§9, §10).
 
-`Exercise.difficultyStatus` distingue `pending`, `recorded`, `skipped`: è indipendente da `evaluationStatus`. La valutazione non parte finché la scelta non è chiusa; `null` non significa "facile". `Evidence` conserva esito didattico, `recallOutcome`, difficoltà percepita e rating FSRS derivato, con la policy che ne permette il replay. `TargetState.difficulty` è invece la stima del modello FSRS, non l'autovalutazione (§4.9). `lastMemoryReviewAt` cambia solo con un rating FSRS applicabile.
+`Exercise.difficultyStatus` distingue `pending`, `recorded`, `skipped`: è indipendente da `evaluationStatus`. La valutazione non parte finché la scelta non è chiusa; `null` non significa "facile". `Exercise.clarifications` conserva in ordine i giri di "La domanda non è chiara" (domanda del learner, spiegazione del Tutor, istanti) mentre la somministrazione resta `awaiting_answer`; se non è vuoto, l'evidenza nasce con `afterClarification: true` (§4.8, §10). `Evidence` conserva esito didattico, `recallOutcome`, difficoltà percepita e rating FSRS derivato, con la policy che ne permette il replay. `TargetState.difficulty` è invece la stima del modello FSRS, non l'autovalutazione (§4.9). `lastMemoryReviewAt` cambia solo con un rating FSRS applicabile.
 
 `RoadmapPatch` registra ogni modifica applicata dopo l'approvazione (§3). Un nodo rimosso non si cancella: resta archiviato (`archivedAt`) insieme ai suoi target e alle sue evidenze. `estimatedMinutes` è la durata stimata usata dalla validazione della roadmap (§3).
 
@@ -2677,7 +2689,7 @@ flowchart LR
 ```
 
 - **Web app:** la roadmap come grafo, la chat con le risposte in streaming, le review, i diagrammi e i blocchi interattivi, che sono componenti dell'app (§11).
-- **API e Tutor:** per ogni evento (un messaggio, "Continua", un esito) l'API carica il log della sessione, ricostruisce il contesto ed esegue il loop di pi fino all'azione pedagogica (§10); poi salva le voci nuove e invia gli eventi al browser.
+- **API e Tutor:** per ogni evento (un messaggio, un esito) l'API carica il log della sessione, ricostruisce il contesto ed esegue il loop di pi fino all'azione pedagogica (§10); poi salva le voci nuove e invia gli eventi al browser.
 - **Engine:** le regole deterministiche della spec (§4, §7, §9): stato, avanzamento consigliato e su richiesta, pretest, coda e budget, pausa e rientro, calcolo dell'esito, misure. Sono funzioni pure, con l'ora passata come parametro.
 - **Worker:** pool di esercizi allo sblocco dei nodi, generazione e controllo di diagrammi e grafici (compilazione ed esecuzioni di prova in Node), download dei dati da internet per i grafici (§11), importazione e aggiornamento dei repository (§3), promemoria, calcolo delle misure.
 - **Postgres:** struttura versionata, proiezioni ricalcolabili e log append-only di evidenze, concessioni, contestazioni, invalidazioni, revisioni, sessioni, patch e piani di review. Eventi, concessioni e stato si salvano atomicamente. Il replay storico e il ricalcolo con una policy nuova sono operazioni distinte (§4.8): entrambi conservano progresso e accessi, e nessuno ricostruisce tutto dalle sole evidenze.
@@ -2686,10 +2698,10 @@ flowchart LR
 
 ### 16.3 Un turno, passo per passo
 
-1. Il learner scrive o preme "Continua": l'API aggiunge l'evento al log della sessione.
+1. Il learner scrive: l'API aggiunge il messaggio al log della sessione.
 2. L'API ricostruisce il contesto del Tutor dal log e dallo stato calcolato dall'engine.
 3. Il Tutor legge quello che gli serve (`read_node`, `list_artifacts`, lo storico con `list_sessions`, `search_history`, `read_history` e, nei progetti con un repository o allegati, `list_files`, `read_file`, `search_code`) e chiama un'azione pedagogica; il codice controlla schema, regole e riferimenti al codice prima di eseguirla (§10, §3).
-4. Se l'azione è un esercizio, l'API lo prende dal pool, o lo genera e valida se manca. Salva la risposta immutabile, offre la difficoltà percepita facoltativa e ne attende scelta o salto prima della valutazione (§4.9). La risposta chiusa la corregge l'engine; quella aperta va al Reviewer con `submit_verdict`, senza autovalutazione nel prompt. Dopo validazione di schema e citazioni, salva una sola evidenza, applica l'eventuale rating FSRS e pubblica l'esito. Restano il limite di una ripetizione automatica e la ripresa senza evidenze inventate in caso di guasto (§9).
+4. Se l'azione è un esercizio, l'API lo prende dal pool, o lo genera e valida se manca. Salva la risposta immutabile, offre la difficoltà percepita facoltativa e ne attende la scelta o "Non so dirlo" prima della valutazione, saltando la fase dopo "Non lo so" (§4.9). La risposta chiusa la corregge l'engine; quella aperta va al Reviewer con `submit_verdict`, senza autovalutazione nel prompt. Dopo validazione di schema e citazioni, salva una sola evidenza, applica l'eventuale rating FSRS e pubblica l'esito. Restano il limite di una ripetizione automatica e la ripresa senza evidenze inventate in caso di guasto (§9).
 5. Se l'azione è un blocco interattivo, il codice ne controlla il contenuto; diagrammi e grafici con slider li genera e controlla il worker, e il browser li mostra appena sono validi (§11).
 
 Tutte le chiamate strutturate (Reviewer, generatori di roadmap, esercizi e artefatti) usano lo stesso schema: uno strumento obbligatorio con argomenti definiti in TypeBox.
@@ -2701,8 +2713,9 @@ Tutte le chiamate strutturate (Reviewer, generatori di roadmap, esercizi e artef
 | Caso | Comportamento richiesto |
 | --- | --- |
 | Due schede inviano la stessa risposta | la prima scrittura atomica salva la risposta; la seconda restituisce lo stato già acquisito, senza nuova valutazione |
-| Due schede inviano risposte differenti | vince la prima scrittura confermata; la seconda riceve un conflitto e ricarica quella conservata, senza sovrascriverla |
-| Difficoltà percepita inviata dopo scelta o salto | stessa scelta è idempotente; una scelta diversa non modifica il metadato ormai chiuso né il rating FSRS |
+| Due schede inviano risposte differenti | vince la prima scrittura confermata; la seconda riceve un conflitto e ricarica quella conservata, senza sovrascriverla; la bozza locale si scarta con un avviso |
+| Una scheda non aggiornata invia un comando superato (cambio nodo, "Prossimo nodo", messaggio a una sessione non più attiva) | rifiutato per versione di attivazione; la scheda mostra "Questa scheda non era aggiornata" e passa alla sessione attiva |
+| Difficoltà percepita inviata dopo la chiusura della fase | stessa scelta è idempotente; una scelta diversa non modifica il metadato ormai chiuso né il rating FSRS |
 | Worker cade prima del salvataggio finale | nessuna evidenza o concessione parziale; il lavoro resta recuperabile sulla stessa somministrazione |
 | Worker cade dopo il commit, prima della conferma alla coda | la riconsegna legge il risultato persistito, non richiama il modello e non applica di nuovo FSRS o progresso |
 | Due worker o un risultato tardivo | un solo tentativo attivo possiede il lavoro; il commit controlla versione e token del tentativo, scartando risultati superati |
@@ -2872,14 +2885,14 @@ Come si usano i dati:
 - **Conservazione e metriche:** dopo 90 giorni i log tecnici scadono senza perdere risposte, progresso o fatti per calcolare le metriche. Archiviare non elimina gli originali ma li esclude dalle attività; cancellare l'account li rimuove e il ripristino di un backup non li rende nuovamente disponibili. Confrontare conteggi di target distinti, riconferme, casi non osservati e revisioni diverse (§4.7, §16.10).
 - **Concorrenza e recupero:** esercitare ogni riga della matrice di §16.3.1, con arresti prima/dopo commit e riconsegna dei lavori. Nessuna risposta sovrascritta, evidenza duplicata, doppio aggiornamento FSRS o chiamata aggiuntiva al risolutore; i risultati tardivi non ricreano account cancellati.
 - **Pausa e pianificazione:** a 48 ore esatte non scatta il rientro, oltre sì; il primo accesso non è un rientro. Dopo sette giorni di assenza le scadenze originali restano, il piano rispetta il budget e un `pass` campionato non aggiorna altri target. Arretrati oltre la capienza di sette giorni restano in coda; un refresh non duplica il piano e una risposta pendente non viene riassegnata. Le metriche usano tempi e denominatori storici (§4.5, §4.7).
-- **FSRS e autovalutazione:** richiamo riuscito molto difficile produce `Hard` e conserva il successo; difficoltà assente produce `Good` solo dopo richiamo riuscito; richiamo fallito produce `Again` anche se dichiarato facile; esercizi non idonei, evidenze contestate ed errori tecnici non aggiornano FSRS. Verificare salto, interruzione prima del voto e retry senza doppio aggiornamento. Confrontare gli intervalli con la libreria/versione fissata, inclusi primo richiamo, ripassi nello stesso giorno e ritardi (§4.9).
+- **FSRS e autovalutazione:** richiamo riuscito molto difficile produce `Hard` e conserva il successo; difficoltà assente o "Non so dirlo" produce `Good` solo dopo richiamo riuscito; richiamo fallito produce `Again` anche se dichiarato facile; esercizi non idonei, evidenze contestate o *dopo chiarimento* ed errori tecnici non aggiornano FSRS. Verificare "Non so dirlo", l'assenza della fase dopo "Non lo so", interruzione prima del voto e retry senza doppio aggiornamento. Confrontare gli intervalli con la libreria/versione fissata, inclusi primo richiamo, ripassi nello stesso giorno e ritardi (§4.9).
 - **Pretest orientativo:** salto o interruzione consentono di proseguire senza evidenze inventate; un errore su un nodo non etichetta tutti i discendenti come ignoti. Inferenze e verifiche dirette restano distinte e rivedibili; una revisione della classificazione non richiude nodi già aperti. Le metriche confrontano soltanto osservazioni compatibili (§4.3).
 - **Grafo pedagogico:** la vista semplificata non modifica gli archi salvati né le decisioni dell'engine. Nel caso A → B → C con anche A → C, B superato tramite test-out e A mai affrontato, nascondere A → C non rende C raccomandato o disponibile automaticamente; il dettaglio di C continua a mostrare A e B.
 - **Schemi:** i JSON di esempio della spec sono casi di test per gli schemi degli strumenti.
 - **Preparazione degli esercizi:** nessuna chiamata al Reviewer; al massimo un tentativo del risolutore e una decisione finale del generatore. Disaccordo, revisione o errore tecnico non producono una seconda soluzione né una rigenerazione automatica. Un esercizio valido può essere mantenuto motivando il disaccordo; un problema sostanziale dichiarato irrisolto resta fuori dal pool. Verificare input senza soluzione, invarianti di target/livello e assenza di effetti sullo stato del learner (§7).
 - **Errori del Reviewer:** citazione inesistente dopo la ripetizione, citazione nulla o vuota per un criterio soddisfatto, schema invalido, timeout ed errore del provider non producono esiti né modificano lo stato del learner. La risposta originale resta recuperabile, la chat si riapre senza voto e una ripresa riuscita applica una sola evidenza.
 - **Verifica dei modelli:** gira ogni notte e su ogni pull request che tocca prompt o regole (§16.7).
-- **Learner simulati:** ogni notte un LLM interpreta learner diversi e verifica le regole del loop (nessun aiuto durante un esercizio, massimo 2 `explain` di fila dopo "Continua", `next` deciso dal codice).
+- **Learner simulati:** ogni notte un LLM interpreta learner diversi e verifica le regole del loop (nessun aiuto durante un esercizio, solo `explain` durante un chiarimento senza risposta di riferimento né criteri nel contesto, al massimo 3 `explain` di fila senza `ask`, `artifact` o `exercise`, `next` deciso dal codice).
 - **Flussi:** test end-to-end con Playwright, dalla creazione della roadmap alla review.
 - **Telemetria:** un test di carico confronta la latenza del turno con telemetria accesa e spenta; la differenza deve restare entro il rumore della misura (§16.9).
 - **Mentat spiega Mentat:** a ogni release il generatore crea la roadmap del repository di Mentat al commit della release; deve superare la validazione (§3), con tutti i riferimenti al codice esistenti.
