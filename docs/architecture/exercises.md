@@ -4,7 +4,7 @@ lastUpdated: 2026-11-12
 knowledge:
   - intent
   - observed
-verified_against_commit: dac3603
+verified_against_commit: 44f62af
 sources:
   - ".scratch/mentat-esercizi/issues/03-selettore-puro-della-difficolta-produttiva.md | 03be7a613bf513e7bfa989776b4a27b3ab16f00e | lines 11-23"
   - "packages/engine/src/selection.ts | 416afaabe853155c55ace13aae434d448585983e | lines 7-52, 217-381"
