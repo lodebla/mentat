@@ -204,7 +204,7 @@ export function waitAfterRejection(input: RejectionWaitInput, parameters: Reject
     return { action: 'requeue', waitMs: Math.max(backoff, input.retryAfterMs ?? 0) };
   }
   const remaining = parameters.interactiveTotalMs - input.waitedMs;
-  const waitMs = input.retryAfterMs ?? Math.min(INTERACTIVE_FIRST_WAIT_MS * 2 ** exponent, remaining);
+  const waitMs = input.retryAfterMs || Math.min(INTERACTIVE_FIRST_WAIT_MS * 2 ** exponent, remaining);
   if (remaining <= 0 || waitMs > remaining) return { action: 'give_up' };
   return { action: 'wait', waitMs };
 }

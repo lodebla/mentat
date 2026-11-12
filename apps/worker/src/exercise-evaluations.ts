@@ -200,6 +200,8 @@ async function runReviewerCycle(
   });
   let consecutiveRejections = job.consecutiveRejections;
   let waitedMs = job.waitedMs;
+  let rejectionStartedAt: number | undefined;
+  const previouslyWaitedMs = job.waitedMs;
 
   while (true) {
     const attempts = await listEvaluationAttempts(database.pool, lease.runId);
@@ -313,6 +315,8 @@ async function runReviewerCycle(
       });
       if (classification.class === 'rejected' && classification.unavailability === 'provider_busy') {
         consecutiveRejections += 1;
+        rejectionStartedAt ??= performance.now();
+        waitedMs = Math.max(waitedMs, previouslyWaitedMs + Math.floor(performance.now() - rejectionStartedAt));
         const wait = waitAfterRejection({
           mode: 'interactive',
           consecutiveRejections,
