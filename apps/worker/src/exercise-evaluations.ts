@@ -245,7 +245,6 @@ async function runReviewerCycle(
     // Keep the selected disclosure and its endpoint stable until the request
     // has finished; an administrator cannot redirect it after authorization.
     const disclosureLock = await database.pool.connect();
-    let session;
     try {
       await disclosureLock.query('BEGIN');
       const disclosure = await getCurrentProviderDisclosure(disclosureLock, 'reviewer', true);
@@ -255,8 +254,6 @@ async function runReviewerCycle(
         disclosureLock.release();
         return 'provider_disclosure_required';
       }
-      const secrets = await readProviderSecrets(input.vault, configuration, lease.accountId, input.now, input.oauth);
-      session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
     } catch (error) {
       await disclosureLock.query('ROLLBACK').catch(() => undefined);
       disclosureLock.release();
@@ -265,21 +262,15 @@ async function runReviewerCycle(
 
 
     const providerAttemptId = randomUUID();
-    try {
+    let attemptCreated = false;
+    const invoke = async (personalLockHeld: boolean) => {
+      const secrets = await readProviderSecrets(input.vault, configuration, lease.accountId, input.now, input.oauth, personalLockHeld);
+      const session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
       await createEvaluationAttempt(database.pool, {
-        providerAttemptId,
-        lease,
-        modelConfigId: active.modelConfigId,
-        role: 'reviewer',
-        attemptNumber: attempts.length + 1,
-        startedAt: input.now(),
+        providerAttemptId, lease, modelConfigId: active.modelConfigId, role: 'reviewer',
+        attemptNumber: attempts.length + 1, startedAt: input.now(),
       });
-    } catch (error) {
-      await disclosureLock.query('ROLLBACK').catch(() => undefined);
-      disclosureLock.release();
-      throw error;
-    }
-    try {
+      attemptCreated = true;
       const response = await invokePiAi({
         ...session,
         input: userMessage,
@@ -293,8 +284,14 @@ async function runReviewerCycle(
           await recordProviderAttemptRequestCapabilities(database.pool, providerAttemptId, session.capabilities);
           return requestPayload;
         },
-      }).finally(async () => {
-        await disclosureLock.query('ROLLBACK');
+      });
+      return { response, session };
+    };
+    try {
+      const { response, session } = await (configuration.accessMode === 'subscription'
+        ? input.vault.withPersonalOAuthLock(lease.accountId, () => invoke(true))
+        : invoke(false)).finally(async () => {
+        await disclosureLock.query('ROLLBACK').catch(() => undefined);
         disclosureLock.release();
       });
       const usage = usageForCost(response.observedUsage);
@@ -328,6 +325,7 @@ async function runReviewerCycle(
         await recordEvaluationRejections(database.pool, lease.runId, 0, waitedMs);
       }
     } catch (error) {
+      if (!attemptCreated) return configurationFailure(error);
       const observation: ProviderObservation = observationForError(error);
       const classification = classifyProviderAttempt(observation);
       const status = error instanceof PiAiInvocationError ? error.status ?? null : null;
