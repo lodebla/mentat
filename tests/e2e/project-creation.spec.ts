@@ -1,8 +1,11 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 test('a self-hosted administrator bootstraps, logs in without SMTP, manages an account, and sees project completion', async ({ page }, testInfo) => {
   const consoleRecords: string[] = [];
   const networkRecords: string[] = [];
+
+  let mirror: Page | undefined;
+  let releaseProjectEvents: () => void = () => undefined;
   const redact = (text: string) => text.replace(/[A-Za-z0-9_-]{32,}/g, '[redacted]');
   page.on('console', (message) => {
     consoleRecords.push(JSON.stringify({ type: message.type(), text: redact(message.text()) }));
@@ -38,8 +41,22 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     await page.getByLabel('Password (almeno 12 caratteri)').fill('a-browser-test-password');
     await page.getByTestId('bootstrap-submit').click();
     await page.waitForURL('/', { timeout: 10_000 });
-    await expect(page.getByRole('heading', { name: 'Crea un progetto vuoto' })).toBeVisible();
+    const mirrorPage = await page.context().newPage();
+    mirror = mirrorPage;
+    await mirrorPage.goto('/');
+    await expect(mirrorPage.getByRole('heading', { name: 'Crea un progetto vuoto' })).toBeVisible();
+    await page.bringToFront();
 
+    let openProjectEvents: () => void = () => undefined;
+    let resolveProjectEventsContinued: () => void = () => undefined;
+    const projectEventsGate = new Promise<void>((resolve) => { openProjectEvents = resolve; });
+    const projectEventsContinued = new Promise<void>((resolve) => { resolveProjectEventsContinued = resolve; });
+    releaseProjectEvents = openProjectEvents;
+    await page.route('**/api/projects/*/events*', async (route) => {
+      await projectEventsGate;
+      await route.continue();
+      resolveProjectEventsContinued();
+    });
     await page.getByLabel('Nome progetto').fill('Progetto Playwright');
     const acceptedResponse = page.waitForResponse((response) =>
       response.url().endsWith('/api/projects') && response.request().method() === 'POST',
@@ -47,9 +64,66 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     await page.getByTestId('create-project').click();
     const response = await acceptedResponse;
     expect(response.status()).toBe(202);
-    expect(await response.json()).toMatchObject({ status: 'accepted', seq: 1 });
+    const receipt = await response.json() as {
+      status: string;
+      commandId: string;
+      projectId: string;
+      refs: { projectId: string };
+      seq: number;
+    };
+    expect(receipt).toMatchObject({ status: 'accepted', refs: { projectId: receipt.projectId }, seq: 1 });
+    await expect(page.getByRole('status')).toContainText('Comando accettato. Creazione del progetto in corso.');
+    await expect(page.getByRole('listitem')).toHaveCount(0);
+
+    openProjectEvents();
+    await projectEventsContinued;
+    await page.unroute('**/api/projects/*/events*');
     await expect(page.getByRole('status')).toContainText('Progetto creato: Progetto Playwright.');
     await expect(page.getByRole('listitem')).toContainText('Pronto');
+    await mirrorPage.bringToFront();
+    await mirrorPage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(mirrorPage.getByRole('listitem')).toContainText('Pronto');
+
+    let forcedResync = false;
+    let detailSnapshotLoaded = false;
+    const streamCursors: string[] = [];
+    mirrorPage.on('response', (snapshotResponse) => {
+      const url = new URL(snapshotResponse.url());
+      if (url.pathname === `/api/projects/${receipt.projectId}`) detailSnapshotLoaded = true;
+    });
+    await mirrorPage.route('**/api/projects/*/events*', async (route) => {
+      const url = new URL(route.request().url());
+      if (!forcedResync) {
+        forcedResync = true;
+        url.searchParams.set('after', '999');
+      }
+      streamCursors.push(url.searchParams.get('after') ?? '');
+      await route.continue({ url: url.toString() });
+    });
+    await mirrorPage.reload();
+    await expect(mirrorPage.getByRole('listitem')).toContainText('Pronto');
+    await expect.poll(() => detailSnapshotLoaded).toBe(true);
+    await expect.poll(() => streamCursors.length).toBeGreaterThan(1);
+    expect(streamCursors[0]).toBe('999');
+    expect(streamCursors.at(-1)).toBe('2');
+    await mirrorPage.unroute('**/api/projects/*/events*');
+
+    await page.bringToFront();
+    await page.getByLabel('Nome progetto').fill('Progetto in conflitto');
+    await page.route('**/api/projects', async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.continue();
+        return;
+      }
+      const input = route.request().postDataJSON() as { commandId: string; name: string };
+      await route.continue({ postData: JSON.stringify({ ...input, commandId: receipt.commandId }) });
+    });
+    await page.getByTestId('create-project').click();
+    await expect(page.getByRole('status')).toContainText('Questo identificatore è già stato usato con dati diversi.');
+    await expect(page.getByRole('listitem')).toHaveCount(1);
+    await page.unroute('**/api/projects');
+    await mirrorPage.close();
+    mirror = undefined;
     await page.context().clearCookies();
     await page.goto('/login');
     await expect(page.getByText(/Servizi email assenti/)).toBeVisible();
@@ -71,6 +145,8 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     await page.getByRole('button', { name: 'Crea account' }).click();
     await expect(page.getByRole('listitem').filter({ hasText: 'learner@example.test' })).toContainText('email non verificata');
   } finally {
+    releaseProjectEvents();
+    await mirror?.close();
     const browserState = await page.evaluate(() => {
       const form = document.querySelector('form');
       const codeInput = document.querySelector<HTMLInputElement>('input[name="code"]');

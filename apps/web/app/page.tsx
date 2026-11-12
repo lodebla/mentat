@@ -1,103 +1,15 @@
-'use client';
+import { headers } from 'next/headers';
+import { authenticatedSession } from '../src/lib/auth';
+import { listProjectSummaries } from '../src/lib/projects';
+import { getRuntime } from '../src/lib/runtime';
+import ProjectDashboard from './project-dashboard';
 
-import { FormEvent, useEffect, useMemo, useState } from 'react';
-import type { ProjectEvent, ProjectSummary, Session } from '@mentat/contract';
-import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
+export const dynamic = 'force-dynamic';
 
-interface PendingCommand {
-  readonly commandId: string;
-  readonly name: string;
-}
-
-export default function HomePage() {
-  const client = useMemo(() => new MentatClient(), []);
-  const [account, setAccount] = useState<Session | null>(null);
-  const [projects, setProjects] = useState<readonly ProjectSummary[]>([]);
-  const [name, setName] = useState('');
-  const [pending, setPending] = useState<PendingCommand | null>(null);
-  const [message, setMessage] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    const streams: EventSource[] = [];
-    void client.getSession().then(async (session) => {
-      const listed = await client.listProjects();
-      if (!active) return;
-      setAccount(session);
-      setProjects(listed);
-      for (const project of listed) {
-        if (project.status === 'creating') {
-          streams.push(client.subscribeProject(project.projectId, project.asOfSeq, (event) => applyEvent(event)));
-        }
-      }
-    }).catch(() => {
-      if (active) setAccount(null);
-    }).finally(() => {
-      if (active) setLoading(false);
-    });
-
-    function applyEvent(event: ProjectEvent) {
-      const summary: ProjectSummary = {
-        projectId: event.data.projectId,
-        name: event.data.name,
-        status: event.data.status,
-        asOfSeq: event.data.asOfSeq,
-      };
-      setProjects((current) => [summary, ...current.filter((project) => project.projectId !== summary.projectId)]);
-      if (event.type === 'project_created') {
-        setMessage(`Progetto creato: ${event.data.name}.`);
-      } else if (event.type === 'project_creation_failed') {
-        setMessage(`Creazione non riuscita: ${event.data.name}.`);
-      }
-    }
-
-    return () => {
-      active = false;
-      for (const stream of streams) stream.close();
-    };
-  }, [client]);
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const command = pending ?? { commandId: newCommandId(), name: name.trim() };
-    if (!command.name) return;
-    setPending(command);
-    setBusy(true);
-    setMessage('Invio del comando…');
-    try {
-      const receipt = await client.createProject(command);
-      setPending(null);
-      setName('');
-      setMessage('Comando accettato. Creazione del progetto in corso.');
-      const stream = client.subscribeProject(receipt.projectId, receipt.seq, (update) => {
-        const summary: ProjectSummary = {
-          projectId: update.data.projectId,
-          name: update.data.name,
-          status: update.data.status,
-          asOfSeq: update.data.asOfSeq,
-        };
-        setProjects((current) => [summary, ...current.filter((project) => project.projectId !== summary.projectId)]);
-        if (update.type === 'project_created') {
-          setMessage(`Progetto creato: ${update.data.name}.`);
-          stream.close();
-        } else if (update.type === 'project_creation_failed') {
-          setMessage(`Creazione non riuscita: ${update.data.name}.`);
-          stream.close();
-        }
-      });
-    } catch (error) {
-      const detail = error instanceof MentatApiError ? error.message : 'Il comando non è stato confermato. Riprova.';
-      setMessage(detail);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  if (loading) {
-    return <main><h1>Mentat</h1><p role="status">Caricamento sessione…</p></main>;
-  }
+export default async function HomePage() {
+  const runtimeState = await getRuntime();
+  const request = new Request('http://mentat.local/', { headers: new Headers(await headers()) });
+  const account = await authenticatedSession(runtimeState, request);
   if (!account) {
     return (
       <main>
@@ -108,38 +20,6 @@ export default function HomePage() {
     );
   }
 
-  return (
-    <main>
-      <h1>Mentat</h1>
-      <p>Accesso effettuato come {account.email}.</p>
-      {account.isAdmin && <p><a href="/admin">Amministrazione</a></p>}
-      <h2>Crea un progetto vuoto</h2>
-      <form onSubmit={submit}>
-        <label htmlFor="project-name">Nome progetto</label>
-        <input
-          id="project-name"
-          name="name"
-          value={pending?.name ?? name}
-          onChange={(event) => setName(event.target.value)}
-          disabled={busy || pending !== null}
-          required
-          maxLength={100}
-        />
-        <button type="submit" data-testid="create-project" disabled={busy}>
-          {pending ? 'Riprova creazione' : 'Crea progetto'}
-        </button>
-      </form>
-      <p role="status" aria-live="polite">{message}</p>
-      <h2>Progetti</h2>
-      {projects.length === 0 ? <p>Nessun progetto.</p> : (
-        <ul>
-          {projects.map((project) => (
-            <li key={project.projectId}>
-              <strong>{project.name}</strong> — {project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}
-            </li>
-          ))}
-        </ul>
-      )}
-    </main>
-  );
+  const projects = await listProjectSummaries(runtimeState.database, account.accountId);
+  return <ProjectDashboard account={account} initialProjects={projects} />;
 }

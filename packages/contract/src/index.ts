@@ -1,4 +1,4 @@
-import { FormatRegistry, Type, type Static } from '@sinclair/typebox';
+import { FormatRegistry, Type, type Static, type TSchema } from '@sinclair/typebox';
 
 FormatRegistry.Set('email', (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value));
 FormatRegistry.Set('uuid', (value) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value));
@@ -10,6 +10,7 @@ FormatRegistry.Set(
 );
 
 export const UuidSchema = Type.String({ format: 'uuid' });
+export const ObjectReferencesSchema = Type.Record(Type.String({ minLength: 1 }), UuidSchema, { minProperties: 1 });
 export const UuidV7Schema = Type.String({ format: 'uuid', pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$', minLength: 36, maxLength: 36 });
 export const IsoDateTimeSchema = Type.String({ format: 'date-time' });
 
@@ -83,6 +84,50 @@ export const ErrorResponseSchema = Type.Object(
   { additionalProperties: false },
 );
 
+export const StaleCommandErrorSchema = Type.Object(
+  {
+    error: Type.Literal('stale'),
+    message: Type.String(),
+    currentVersion: Type.Integer({ minimum: 0 }),
+    snapshotUrl: Type.String({ minLength: 1 }),
+  },
+  { additionalProperties: false },
+);
+
+export const ConflictCommandErrorSchema = Type.Object(
+  {
+    error: Type.Literal('conflict'),
+    message: Type.String(),
+    conflictType: Type.String({ minLength: 1 }),
+    factId: UuidSchema,
+  },
+  { additionalProperties: false },
+);
+
+export const AccountClosingErrorSchema = Type.Object(
+  { error: Type.Literal('account_closing'), message: Type.String() },
+  { additionalProperties: false },
+);
+
+export const CommandIdReusedErrorSchema = Type.Object(
+  { error: Type.Literal('command_id_reused'), message: Type.String() },
+  { additionalProperties: false },
+);
+
+export const NotFoundErrorSchema = Type.Object(
+  { error: Type.Literal('not_found'), message: Type.String() },
+  { additionalProperties: false },
+);
+
+export const CommandErrorSchema = Type.Union([
+  StaleCommandErrorSchema,
+  ConflictCommandErrorSchema,
+  AccountClosingErrorSchema,
+  CommandIdReusedErrorSchema,
+  NotFoundErrorSchema,
+  ErrorResponseSchema,
+]);
+
 export const CreateProjectRequestSchema = Type.Object(
   {
     commandId: UuidV7Schema,
@@ -91,45 +136,190 @@ export const CreateProjectRequestSchema = Type.Object(
   { additionalProperties: false },
 );
 
-export const AcceptedReceiptSchema = Type.Object({
-  status: Type.Literal('accepted'),
-  commandId: UuidV7Schema,
-  workId: UuidSchema,
-  projectId: UuidSchema,
-  seq: Type.Integer({ minimum: 1 }),
-  acceptedAt: IsoDateTimeSchema,
-});
+export const AcceptedReceiptSchema = Type.Union([
+  Type.Object(
+    {
+      status: Type.Literal('accepted'),
+      commandId: UuidV7Schema,
+      projectId: UuidSchema,
+      refs: ObjectReferencesSchema,
+      workId: UuidSchema,
+      evaluationRunId: Type.Optional(UuidSchema),
+      seq: Type.Integer({ minimum: 1 }),
+      acceptedAt: IsoDateTimeSchema,
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      status: Type.Literal('accepted'),
+      commandId: UuidV7Schema,
+      projectId: UuidSchema,
+      refs: ObjectReferencesSchema,
+      evaluationRunId: UuidSchema,
+      workId: Type.Optional(UuidSchema),
+      seq: Type.Integer({ minimum: 1 }),
+      acceptedAt: IsoDateTimeSchema,
+    },
+    { additionalProperties: false },
+  ),
+]);
+
+export const CompletedReceiptSchema = Type.Object(
+  {
+    status: Type.Literal('completed'),
+    commandId: UuidV7Schema,
+    projectId: UuidSchema,
+    refs: ObjectReferencesSchema,
+    seq: Type.Integer({ minimum: 1 }),
+    completedAt: IsoDateTimeSchema,
+  },
+  { additionalProperties: false },
+);
+
+export const CommandReceiptSchema = Type.Union([AcceptedReceiptSchema, CompletedReceiptSchema]);
 
 export const ProjectStateSchema = Type.Union([Type.Literal('creating'), Type.Literal('ready'), Type.Literal('failed')]);
 
-export const ProjectSnapshotSchema = Type.Object({
-  projectId: UuidSchema,
-  name: Type.String({ minLength: 1, maxLength: 100 }),
-  status: ProjectStateSchema,
-  asOfSeq: Type.Integer({ minimum: 0 }),
-  createdAt: IsoDateTimeSchema,
-  updatedAt: IsoDateTimeSchema,
-});
+export const ProjectSnapshotSchema = Type.Object(
+  {
+    projectId: UuidSchema,
+    name: Type.String({ minLength: 1, maxLength: 100 }),
+    status: ProjectStateSchema,
+    asOfSeq: Type.Integer({ minimum: 0 }),
+    createdAt: IsoDateTimeSchema,
+    updatedAt: IsoDateTimeSchema,
+  },
+  { additionalProperties: false },
+);
 
-export const ProjectSummarySchema = Type.Object({
-  projectId: UuidSchema,
-  name: Type.String({ minLength: 1, maxLength: 100 }),
-  status: ProjectStateSchema,
-  asOfSeq: Type.Integer({ minimum: 0 }),
-});
+export const ProjectSummarySchema = Type.Object(
+  {
+    projectId: UuidSchema,
+    name: Type.String({ minLength: 1, maxLength: 100 }),
+    status: ProjectStateSchema,
+    asOfSeq: Type.Integer({ minimum: 0 }),
+  },
+  { additionalProperties: false },
+);
 
 export const ProjectListSchema = Type.Array(ProjectSummarySchema);
 
-export const ProjectEventSchema = Type.Object({
+export const ProjectEventRefsSchema = ObjectReferencesSchema;
+
+const projectEventEnvelopeProperties = {
   v: Type.Literal(1),
   seq: Type.Integer({ minimum: 1 }),
   eventId: UuidSchema,
   projectId: UuidSchema,
-  type: Type.Union([Type.Literal('project_creation_accepted'), Type.Literal('project_created'), Type.Literal('project_creation_failed')]),
+  sessionId: Type.Optional(UuidSchema),
   occurredAt: IsoDateTimeSchema,
-  causedBy: UuidV7Schema,
-  data: ProjectSnapshotSchema,
-});
+  recordedAt: IsoDateTimeSchema,
+  causedBy: Type.Optional(UuidV7Schema),
+  refs: ProjectEventRefsSchema,
+};
+
+function confirmedProjectEventSchema<T extends string, S extends TSchema>(type: T, data: S) {
+  return Type.Object(
+    { ...projectEventEnvelopeProperties, type: Type.Literal(type), data },
+    { additionalProperties: false },
+  );
+}
+
+const projectEventSchemas = [
+  confirmedProjectEventSchema('project_creation_accepted', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('project_created', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('project_creation_failed', ProjectSnapshotSchema),
+] as const;
+
+export const ProjectEventTypeValues = projectEventSchemas.map((event) => event.properties.type.const);
+export const ProjectEventSchema = Type.Union([...projectEventSchemas]);
+
+const ProvisionalTurnEventSchema = Type.Object(
+  {
+    v: Type.Literal(1),
+    projectId: UuidSchema,
+    kind: Type.Union([Type.Literal('tutor_delta'), Type.Literal('tutor_retracted'), Type.Literal('turn_snapshot')]),
+    turnId: UuidSchema,
+    afterSeq: Type.Integer({ minimum: 0 }),
+    position: Type.Integer({ minimum: 0 }),
+    text: Type.String(),
+  },
+  { additionalProperties: false },
+);
+
+const ProvisionalProviderBusyEventSchema = Type.Object(
+  {
+    v: Type.Literal(1),
+    projectId: UuidSchema,
+    kind: Type.Literal('provider_busy'),
+    workId: UuidSchema,
+    afterSeq: Type.Integer({ minimum: 0 }),
+    waitSeconds: Type.Integer({ minimum: 0 }),
+  },
+  { additionalProperties: false },
+);
+
+const ProvisionalWorkProgressEventSchema = Type.Object(
+  {
+    v: Type.Literal(1),
+    projectId: UuidSchema,
+    kind: Type.Literal('work_progress'),
+    workId: UuidSchema,
+    afterSeq: Type.Integer({ minimum: 0 }),
+    elapsedSeconds: Type.Integer({ minimum: 0 }),
+  },
+  { additionalProperties: false },
+);
+
+export const ProvisionalProjectEventSchema = Type.Union([
+  ProvisionalTurnEventSchema,
+  ProvisionalProviderBusyEventSchema,
+  ProvisionalWorkProgressEventSchema,
+]);
+
+export const ResyncEventSchema = Type.Object(
+  {
+    v: Type.Literal(1),
+    reason: Type.Union([
+      Type.Literal('cursor_expired'),
+      Type.Literal('cursor_unknown'),
+      Type.Literal('delivery_gap'),
+      Type.Literal('unknown_event_type'),
+    ]),
+  },
+  { additionalProperties: false },
+);
+
+export const ClientOutdatedEventSchema = Type.Object(
+  {
+    v: Type.Literal(1),
+    reason: Type.Literal('protocol_incompatible'),
+    requiredProtocol: Type.Integer({ minimum: 1 }),
+  },
+  { additionalProperties: false },
+);
+
+export const ClosedEventSchema = Type.Object(
+  { v: Type.Literal(1), reason: Type.Literal('account_closing') },
+  { additionalProperties: false },
+);
+
+export const EventHistoryPageSchema = Type.Object(
+  {
+    projectId: UuidSchema,
+    events: Type.Array(ProjectEventSchema),
+    nextBefore: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
+  },
+  { additionalProperties: false },
+);
+
+export const PageSizeSchema = Type.Integer({ minimum: 1, maximum: 100 });
+
+export const PageCursorSchema = Type.Integer({ minimum: 0 });
+
+export const ProjectEventTypeSchema = Type.Union(projectEventSchemas.map((event) => event.properties.type));
+
 
 export type BootstrapRequest = Static<typeof BootstrapRequestSchema>;
 export type LoginRequest = Static<typeof LoginRequestSchema>;
@@ -151,3 +341,17 @@ export type ProjectList = Static<typeof ProjectListSchema>;
 export type ProjectSnapshot = Static<typeof ProjectSnapshotSchema>;
 export type ProjectSummary = Static<typeof ProjectSummarySchema>;
 export type ProjectEvent = Static<typeof ProjectEventSchema>;
+export type ProjectEventType = ProjectEvent['type'];
+export type StaleCommandError = Static<typeof StaleCommandErrorSchema>;
+export type ConflictCommandError = Static<typeof ConflictCommandErrorSchema>;
+export type AccountClosingError = Static<typeof AccountClosingErrorSchema>;
+export type CommandIdReusedError = Static<typeof CommandIdReusedErrorSchema>;
+export type CommandError = Static<typeof CommandErrorSchema>;
+export type CompletedReceipt = Static<typeof CompletedReceiptSchema>;
+export type CommandReceipt = Static<typeof CommandReceiptSchema>;
+export type ProjectEventRefs = Static<typeof ProjectEventRefsSchema>;
+export type ProvisionalProjectEvent = Static<typeof ProvisionalProjectEventSchema>;
+export type ResyncEvent = Static<typeof ResyncEventSchema>;
+export type ClientOutdatedEvent = Static<typeof ClientOutdatedEventSchema>;
+export type ClosedEvent = Static<typeof ClosedEventSchema>;
+export type EventHistoryPage = Static<typeof EventHistoryPageSchema>;

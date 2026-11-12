@@ -1,6 +1,12 @@
+import { EventEmitter } from 'node:events';
 import { PgBoss } from 'pg-boss';
 import { fixedClock, systemClock, type Clock } from '@mentat/engine';
-import { createDatabase, projectCreationQueue, type DatabaseConnection } from '@mentat/db';
+import {
+  createDatabase,
+  projectCreationQueue,
+  type DatabaseConnection,
+  type DatabaseEventListener,
+} from '@mentat/db';
 import { authConfiguration, type AuthConfiguration } from './config';
 
 export interface WebRuntime {
@@ -8,6 +14,8 @@ export interface WebRuntime {
   readonly boss: PgBoss;
   readonly clock: Clock;
   readonly auth: AuthConfiguration;
+  readonly projectEventNotifications: EventEmitter;
+  readonly eventListener: DatabaseEventListener;
 }
 
 type RuntimeGlobal = typeof globalThis & { mentatWebRuntime?: Promise<WebRuntime> };
@@ -34,13 +42,33 @@ async function startRuntime(): Promise<WebRuntime> {
   }
 
   const boss = new PgBoss({ connectionString });
+  const projectEventNotifications = new EventEmitter();
+  let eventListener: DatabaseEventListener | undefined;
   try {
     await boss.start();
     await boss.createQueue(projectCreationQueue);
-    const runtime: WebRuntime = { database, boss, clock: configuredClock(), auth };
+    eventListener = await database.pool.connect();
+    await eventListener.query('LISTEN mentat_project_events');
+    eventListener.on('notification', (notification) => {
+      if (notification.channel === 'mentat_project_events' && notification.payload) {
+        projectEventNotifications.emit('project', notification.payload);
+      }
+    });
+    eventListener.on('error', (error: unknown) => {
+      console.error('Project event notification connection failed:', error);
+    });
+    const runtime: WebRuntime = {
+      database,
+      boss,
+      clock: configuredClock(),
+      auth,
+      projectEventNotifications,
+      eventListener,
+    };
     await dispatchAcceptedWorks(runtime);
     return runtime;
   } catch (error) {
+    eventListener?.release();
     await boss.stop().catch(() => undefined);
     await database.pool.end();
     throw error;
@@ -71,10 +99,12 @@ export async function closeRuntime(): Promise<void> {
   if (!runtimePromise) {
     return;
   }
-
   const runtime = await runtimePromise.catch(() => undefined);
   if (runtime) {
     await runtime.boss.stop({ graceful: true, timeout: 10_000 });
+    await runtime.eventListener.query('UNLISTEN mentat_project_events').catch(() => undefined);
+    runtime.eventListener.release();
     await runtime.database.pool.end();
   }
 }
+
