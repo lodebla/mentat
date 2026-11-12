@@ -106,7 +106,7 @@ export type NextInvocation =
 
 /**
  * Invocations that count against the limit of one cycle. The Tutor is separate: per turn
- * it has 3 refused-output corrections and 1 automatic repetition after a provider fault.
+ * the third refused response fails the turn, and 1 automatic repetition follows a provider fault.
  */
 export const ROLE_INVOCATION_LIMITS: Readonly<Record<Exclude<ProviderRole, 'tutor'>, number>> = {
   reviewer: 2,
@@ -148,7 +148,7 @@ export function decideNextInvocation(role: ProviderRole, attempts: readonly Cycl
       if (attempt.class === 'failed' && attempt.cause !== 'invalid_output') faults += 1;
       else if (attempt.class === 'failed' || (attempt.class === 'received' && attempt.validation === 'refused')) corrections += 1;
     }
-    if (corrections > TUTOR_CORRECTION_LIMIT || faults > TUTOR_FAULT_REPETITION_LIMIT) return { action: 'stop', reason: 'limit_reached' };
+    if (corrections >= TUTOR_CORRECTION_LIMIT || faults > TUTOR_FAULT_REPETITION_LIMIT) return { action: 'stop', reason: 'limit_reached' };
     if (last.class === 'rejected') return { action: 'send', reason: 'after_rejection' };
     if (last.class === 'failed' && last.cause !== 'invalid_output') return { action: 'send', reason: 'repetition' };
     return { action: 'send', reason: 'correction' };
