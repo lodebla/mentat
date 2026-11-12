@@ -17,6 +17,7 @@ import {
 } from '@mentat/engine';
 import type { ProjectSnapshot, RepositoryImportReport, RepositoryImportState, RepositoryReference } from '@mentat/contract';
 import { appendProjectEvent, readProjectSessionFocus, type DatabaseConnection, type DatabaseEventListener } from '@mentat/db';
+import { createRepositorySilenceTimer, type RepositoryTimer } from './repository-silence';
 
 const maximumPostBytes = 16 * 1024 * 1024;
 const maximumTreeOutputBytes = 64 * 1024 * 1024;
@@ -280,7 +281,7 @@ async function streamResponseBody(
   response.end();
 }
 
-async function startGitBridge(repositoryUrl: string): Promise<GitBridge> {
+async function startGitBridge(repositoryUrl: string, timer?: RepositoryTimer): Promise<GitBridge> {
   const allowedInternalHosts = parseInternalGitHosts();
   const egressPolicy = egressPolicyFor(repositoryUrl, allowedInternalHosts);
   const abortController = new AbortController();
@@ -288,18 +289,14 @@ async function startGitBridge(repositoryUrl: string): Promise<GitBridge> {
   let transferredBytes = 0;
   let bridgeFailure: BridgeFailure | undefined;
   let activeRequests = 0;
-  let silenceTimer: ReturnType<typeof setTimeout> | undefined;
-  const resetSilenceTimer = () => {
-    clearTimeout(silenceTimer);
-    silenceTimer = setTimeout(() => {
-      bridgeFailure = { code: 'repository_silence', message: 'Il server Git non risponde. Riprova.' };
-      abortController.abort();
-    }, repositorySilenceMs);
-  };
+  const silenceTimer = createRepositorySilenceTimer(() => {
+    bridgeFailure = { code: 'repository_silence', message: 'Il server Git non risponde. Riprova.' };
+    abortController.abort();
+  }, repositorySilenceMs, timer);
 
   const server = createServer((request, response) => {
     activeRequests += 1;
-    resetSilenceTimer();
+    silenceTimer.reset();
     void (async () => {
       if (request.method !== 'GET' && request.method !== 'POST') {
         response.writeHead(405).end();
@@ -339,7 +336,7 @@ async function startGitBridge(repositoryUrl: string): Promise<GitBridge> {
       const contentTypeHeader = remote.headers['content-type'];
       response.writeHead(remote.status, typeof contentTypeHeader === 'string' ? { 'content-type': contentTypeHeader } : {});
       await streamResponseBody(remote.body, response, (count) => {
-        resetSilenceTimer();
+        silenceTimer.reset();
         transferredBytes += count;
         if (transferredBytes > maximumTransferredBytes) {
           throw new RepositoryImportFailure('repository_transfer_limit', 'Il repository è troppo grande da scaricare (oltre 1 GB). Le esclusioni non riducono il trasferimento.');
@@ -356,7 +353,7 @@ async function startGitBridge(repositoryUrl: string): Promise<GitBridge> {
       else response.destroy();
     }).finally(() => {
       activeRequests -= 1;
-      if (activeRequests === 0) clearTimeout(silenceTimer);
+      if (activeRequests === 0) silenceTimer.clear();
     });
   });
   const listening = Promise.withResolvers<void>();
@@ -373,7 +370,7 @@ async function startGitBridge(repositoryUrl: string): Promise<GitBridge> {
     url: `http://127.0.0.1:${address.port}/`,
     failure: () => bridgeFailure,
     async close() {
-      clearTimeout(silenceTimer);
+      silenceTimer.clear();
       abortController.abort();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
@@ -785,7 +782,7 @@ async function finishImportWork(
   }
 }
 
-async function performImport(importing: ImportRow): Promise<
+async function performImport(importing: ImportRow, timer?: RepositoryTimer): Promise<
   | { readonly status: 'awaiting_reference'; readonly references: readonly RepositoryReference[] }
   | { readonly status: 'completed'; readonly reference: string; readonly commit: string; readonly report: RepositoryImportReport; readonly entries: readonly IncludedRepositoryEntry[] }
 > {
@@ -799,7 +796,7 @@ async function performImport(importing: ImportRow): Promise<
   try {
     await mkdir(home, { recursive: true });
     await runGit(['init', '--bare', '--quiet', '--template=/dev/null', repositoryDirectory], environment);
-    bridge = await startGitBridge(importing.url);
+    bridge = await startGitBridge(importing.url, timer);
     const remoteRefsOutput = await runGit(['ls-remote', '--heads', '--tags', bridge.url], environment);
     const bridgeFailure = bridge.failure();
     if (bridgeFailure) throw new RepositoryImportFailure(bridgeFailure.code, bridgeFailure.message, bridgeFailure.redirectUrl);
@@ -868,12 +865,13 @@ export async function processRepositoryImport(
   database: DatabaseConnection,
   now: () => Date,
   workId: string,
+  timer?: RepositoryTimer,
 ): Promise<void> {
   const start = await startImportWork(database, workId, now());
   if (!start) return;
   const { work, importing } = start;
   try {
-    const result = await performImport(importing);
+    const result = await performImport(importing, timer);
     if (result.status === 'awaiting_reference') {
       await finishImportWork(database, work, importing, {
         status: 'awaiting_reference',
