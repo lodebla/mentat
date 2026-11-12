@@ -1,0 +1,471 @@
+import { randomUUID } from 'node:crypto';
+import type { Pool, PoolClient } from 'pg';
+import { appendProjectEvent } from './assessment';
+
+export type ErasureObjectType = 'project' | 'session';
+export type ErasureOutcome = 'erased' | 'already_erased' | 'not_found';
+
+interface DeletionRow {
+  id: string;
+}
+
+interface ProjectRow {
+  id: string;
+}
+
+interface SessionFactRow {
+  project_id: string;
+  seq: number;
+  event_id: string;
+  event_type: string;
+  session_id: string | null;
+  caused_by: string | null;
+  refs: Record<string, string>;
+}
+
+const historicalFactTypes = ['target_learned', 'concept_learned', 'access_granted', 'relaxed_unlock'];
+
+async function lockTarget(client: PoolClient, type: ErasureObjectType, id: string): Promise<void> {
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`mentat.erase.${type}.${id}`]);
+}
+
+async function existingDeletion(
+  client: PoolClient,
+  type: ErasureObjectType,
+  id: string,
+): Promise<DeletionRow | null> {
+  const result = await client.query<DeletionRow>(
+    'SELECT id FROM deletion_events WHERE object_type = $1 AND object_id = $2',
+    [type, id],
+  );
+  return result.rows[0] ?? null;
+}
+
+async function recordDeletion(
+  client: PoolClient,
+  type: ErasureObjectType,
+  id: string,
+  now: Date,
+  existing: DeletionRow | null,
+): Promise<DeletionRow> {
+  if (existing) return existing;
+  const eventId = randomUUID();
+  const inserted = await client.query<DeletionRow>(
+    `INSERT INTO deletion_events (id, object_type, object_id, occurred_at)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (object_type, object_id) DO NOTHING
+     RETURNING id`,
+    [eventId, type, id, now],
+  );
+  if (inserted.rows[0]) return inserted.rows[0];
+  const replay = await existingDeletion(client, type, id);
+  if (!replay) throw new Error('The deletion event could not be read after insertion.');
+  return replay;
+}
+
+async function eraseProject(
+  client: PoolClient,
+  projectId: string,
+  now: Date,
+): Promise<ErasureOutcome> {
+  const existing = await existingDeletion(client, 'project', projectId);
+  let project = await client.query<ProjectRow>('SELECT id FROM projects WHERE id = $1', [projectId]);
+  if (project.rowCount === 0) return existing ? 'already_erased' : 'not_found';
+
+  let sourceRows = await readProjectEventRows(client, projectId);
+  let evidenceIds = await projectEvidenceIds(client, projectId);
+  let linkedFacts = await readProjectLinkedFacts(client, projectId, sourceRows, evidenceIds);
+  const lockedProjectIds = new Set<string>();
+  while (true) {
+    const nextProjectIds = [...new Set([projectId, ...linkedFacts.map((row) => row.project_id)])]
+      .filter((id) => !lockedProjectIds.has(id))
+      .sort();
+    if (nextProjectIds.length > 0) {
+      await lockProjects(client, nextProjectIds);
+      for (const id of nextProjectIds) lockedProjectIds.add(id);
+      project = await client.query<ProjectRow>('SELECT id FROM projects WHERE id = $1', [projectId]);
+      if (project.rowCount === 0) return existing ? 'already_erased' : 'not_found';
+      sourceRows = await readProjectEventRows(client, projectId);
+      evidenceIds = await projectEvidenceIds(client, projectId);
+      linkedFacts = await readProjectLinkedFacts(client, projectId, sourceRows, evidenceIds);
+      continue;
+    }
+
+    linkedFacts = await readProjectLinkedFacts(client, projectId, sourceRows, evidenceIds, true);
+    if (linkedFacts.every((row) => lockedProjectIds.has(row.project_id))) break;
+  }
+
+  const sessionIds = [...new Set(sourceRows.flatMap((row) => row.session_id ? [row.session_id] : []))];
+  const references = [...new Set([
+    ...referenceIds(sourceRows, projectId),
+    ...evidenceIds,
+    ...sessionIds,
+  ])];
+  const deletion = await recordDeletion(client, 'project', projectId, now, existing);
+  for (const sessionId of sessionIds) {
+    await recordDeletion(client, 'session', sessionId, now, await existingDeletion(client, 'session', sessionId));
+  }
+
+  const linkedEventIds = [...new Set(linkedFacts.map((row) => row.event_id))];
+  const linkedProjectIds = [...new Set(linkedFacts.map((row) => row.project_id))].sort();
+  await client.query(
+    `UPDATE project_events
+     SET event_type = 'project_support_deleted', schema_version = 1, session_id = NULL,
+         occurred_at = $3, recorded_at = $3, caused_by = NULL,
+         refs = jsonb_build_object('deletionId', $4::text),
+         data = '{"status":"redacted"}'::jsonb, support_deleted = true
+     WHERE event_id = ANY($1::uuid[])
+       AND event_type <> ALL($5::text[])
+       AND (
+         (session_id IS NOT NULL AND session_id = ANY($2::uuid[]))
+         OR starts_with(event_type, 'exercise_')
+         OR starts_with(event_type, 'session_')
+       )`,
+    [linkedEventIds, sessionIds, now, deletion.id, historicalFactTypes],
+  );
+  await client.query(
+    `UPDATE project_events
+     SET session_id = NULL, caused_by = NULL,
+         refs = (
+           SELECT jsonb_object_agg(reference.key,
+             CASE WHEN reference.value = ANY($3::text[]) THEN $4::text ELSE reference.value END)
+           FROM jsonb_each_text(project_events.refs) reference
+         ),
+         support_deleted = true
+     WHERE event_id = ANY($1::uuid[])
+       AND NOT (
+         event_type <> ALL($5::text[])
+         AND (
+           (session_id IS NOT NULL AND session_id = ANY($2::uuid[]))
+           OR starts_with(event_type, 'exercise_')
+           OR starts_with(event_type, 'session_')
+         )
+       )`,
+    [linkedEventIds, sessionIds, references, deletion.id, historicalFactTypes],
+  );
+  await client.query(
+    `UPDATE project_event_deliveries delivery
+     SET event_type = event.event_type, refs = event.refs, recorded_at = event.recorded_at
+     FROM project_events event
+     WHERE event.event_id = ANY($1::uuid[])
+       AND delivery.project_id = event.project_id AND delivery.seq = event.seq`,
+    [linkedEventIds],
+  );
+  for (const linkedProjectId of linkedProjectIds) {
+    await appendProjectEvent(client, {
+      projectId: linkedProjectId,
+      type: 'project_support_deleted',
+      now,
+      refs: { deletionId: deletion.id },
+      data: { status: 'redacted' },
+      supportDeleted: true,
+    });
+  }
+
+  await client.query(
+    `UPDATE commands
+     SET command_type = 'erased', payload = '{}'::jsonb, work_id = NULL, receipt = '{}'::jsonb
+     WHERE project_id = $1`,
+    [projectId],
+  );
+  await client.query(
+    `DELETE FROM provider_attempts attempts
+     USING work_items work
+     WHERE attempts.work_id = work.id AND work.project_id = $1`,
+    [projectId],
+  );
+  await client.query('DELETE FROM exercise_evidences WHERE project_id = $1', [projectId]);
+  await client.query('DELETE FROM work_items WHERE project_id = $1', [projectId]);
+  await client.query('DELETE FROM object_lifecycle_events WHERE project_id = $1', [projectId]);
+  await client.query('DELETE FROM projects WHERE id = $1', [projectId]);
+  return existing ? 'already_erased' : 'erased';
+}
+
+function eventIds(rows: readonly SessionFactRow[]): string[] {
+  return [...new Set(rows.flatMap((row) => [row.event_id, ...(row.caused_by ? [row.caused_by] : [])]))];
+}
+
+function referenceIds(rows: readonly SessionFactRow[], sessionId: string): string[] {
+  const ids = new Set([sessionId]);
+  for (const row of rows) {
+    for (const [key, value] of Object.entries(row.refs)) {
+      if (key !== 'projectId') ids.add(value);
+    }
+  }
+  return [...ids];
+}
+
+function idsForReference(rows: readonly SessionFactRow[], key: string): string[] {
+  return [...new Set(rows.flatMap((row) => Object.entries(row.refs)
+    .filter(([reference]) => reference === key)
+    .map(([, id]) => id)))];
+}
+
+async function evidenceIdsForExercises(
+  client: PoolClient,
+  rows: readonly SessionFactRow[],
+): Promise<string[]> {
+  const exerciseIds = idsForReference(rows, 'exerciseId');
+  if (exerciseIds.length === 0) return [];
+  const result = await client.query<{ id: string }>(
+    'SELECT id FROM exercise_evidences WHERE exercise_id = ANY($1::uuid[])',
+    [exerciseIds],
+  );
+  return result.rows.map((row) => row.id);
+}
+
+async function sessionReferenceIds(
+  client: PoolClient,
+  rows: readonly SessionFactRow[],
+  sessionId: string,
+): Promise<string[]> {
+  return [...new Set([
+    ...referenceIds(rows, sessionId),
+    ...await evidenceIdsForExercises(client, rows),
+  ])];
+}
+
+async function readSessionFacts(
+  client: PoolClient,
+  sessionId: string,
+  commandIds: readonly string[] = [],
+  referenceIdsToFind: readonly string[] = [],
+  lockRows = false,
+): Promise<SessionFactRow[]> {
+  const result = await client.query<SessionFactRow>(
+    `SELECT project_id, seq, event_id, event_type, session_id, caused_by, refs
+     FROM project_events event
+     WHERE event.session_id = $1
+        OR event.caused_by = ANY($2::uuid[])
+        OR EXISTS (
+          SELECT 1 FROM jsonb_each_text(event.refs) reference
+          WHERE reference.value = ANY($3::text[])
+        )
+     ORDER BY project_id, seq${lockRows ? ' FOR UPDATE' : ''}`,
+    [sessionId, commandIds, referenceIdsToFind],
+  );
+  return result.rows;
+}
+
+async function readProjectEventRows(client: PoolClient, projectId: string): Promise<SessionFactRow[]> {
+  const result = await client.query<SessionFactRow>(
+    `SELECT project_id, seq, event_id, event_type, session_id, caused_by, refs
+     FROM project_events WHERE project_id = $1 ORDER BY seq`,
+    [projectId],
+  );
+  return result.rows;
+}
+
+async function projectEvidenceIds(client: PoolClient, projectId: string): Promise<string[]> {
+  const result = await client.query<{ id: string }>(
+    'SELECT id FROM exercise_evidences WHERE project_id = $1',
+    [projectId],
+  );
+  return result.rows.map((row) => row.id);
+}
+
+async function readProjectLinkedFacts(
+  client: PoolClient,
+  projectId: string,
+  sourceRows: readonly SessionFactRow[],
+  evidenceIds: readonly string[],
+  lockRows = false,
+): Promise<SessionFactRow[]> {
+  const sessionIds = [...new Set(sourceRows.flatMap((row) => row.session_id ? [row.session_id] : []))];
+  const references = [...new Set([
+    ...referenceIds(sourceRows, projectId),
+    ...evidenceIds,
+    ...sessionIds,
+  ])];
+  const result = await client.query<SessionFactRow>(
+    `SELECT project_id, seq, event_id, event_type, session_id, caused_by, refs
+     FROM project_events event
+     WHERE event.project_id <> $1
+       AND (
+         (event.session_id IS NOT NULL AND event.session_id = ANY($2::uuid[]))
+         OR event.caused_by = ANY($3::uuid[])
+         OR EXISTS (
+           SELECT 1 FROM jsonb_each_text(event.refs) reference
+           WHERE reference.value = ANY($4::text[])
+         )
+       )
+     ORDER BY project_id, seq${lockRows ? ' FOR UPDATE' : ''}`,
+    [projectId, sessionIds, eventIds(sourceRows), references],
+  );
+  return result.rows;
+}
+
+async function lockProjects(client: PoolClient, projectIds: readonly string[]): Promise<void> {
+  if (projectIds.length === 0) return;
+  await client.query(
+    'SELECT id FROM projects WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE',
+    [projectIds],
+  );
+}
+
+async function eraseSession(
+  client: PoolClient,
+  sessionId: string,
+  now: Date,
+): Promise<ErasureOutcome> {
+  const existing = await existingDeletion(client, 'session', sessionId);
+  const source = await client.query<SessionFactRow>(
+    `SELECT project_id, seq, event_id, event_type, session_id, caused_by, refs
+     FROM project_events WHERE session_id = $1 ORDER BY project_id, seq`,
+    [sessionId],
+  );
+  if (source.rows.length === 0) return (await existingDeletion(client, 'session', sessionId)) ? 'already_erased' : 'not_found';
+
+  const sourceRows = source.rows;
+  let affected = await readSessionFacts(
+    client,
+    sessionId,
+    eventIds(sourceRows),
+    await sessionReferenceIds(client, sourceRows, sessionId),
+  );
+  const lockedProjectIds = new Set<string>();
+  while (true) {
+    const nextProjectIds = [...new Set(affected.map((row) => row.project_id))]
+      .filter((id) => !lockedProjectIds.has(id))
+      .sort();
+    if (nextProjectIds.length === 0) break;
+    await lockProjects(client, nextProjectIds);
+    for (const id of nextProjectIds) lockedProjectIds.add(id);
+    const latestSource = await client.query<SessionFactRow>(
+      `SELECT project_id, seq, event_id, event_type, session_id, caused_by, refs
+       FROM project_events WHERE session_id = $1 ORDER BY project_id, seq`,
+      [sessionId],
+    );
+    affected = await readSessionFacts(
+      client,
+      sessionId,
+      eventIds(latestSource.rows),
+      await sessionReferenceIds(client, latestSource.rows, sessionId),
+    );
+  }
+
+  const latestSource = await client.query<SessionFactRow>(
+    `SELECT project_id, seq, event_id, event_type, session_id, caused_by, refs
+     FROM project_events WHERE session_id = $1 ORDER BY project_id, seq`,
+    [sessionId],
+  );
+  if (latestSource.rows.length === 0) return (await existingDeletion(client, 'session', sessionId)) ? 'already_erased' : 'not_found';
+  affected = await readSessionFacts(
+    client,
+    sessionId,
+    eventIds(latestSource.rows),
+    await sessionReferenceIds(client, latestSource.rows, sessionId),
+    true,
+  );
+  const finalReferences = referenceIds(affected, sessionId);
+
+  const deletion = await recordDeletion(client, 'session', sessionId, now, existing);
+  const projectIds = [...new Set(affected.map((row) => row.project_id))].sort();
+  const affectedEventIds = [...new Set(affected.map((row) => row.event_id))];
+  const exerciseIds = idsForReference(affected, 'exerciseId');
+  const workIds = idsForReference(affected, 'workId');
+  const evaluationRunIds = idsForReference(affected, 'evaluationRunId');
+  const affectedCommandIds = [...new Set(affected.flatMap((row) => row.caused_by ? [row.caused_by] : []))];
+
+  const workRows = await client.query<{ id: string }>(
+    `SELECT id FROM work_items
+     WHERE project_id = ANY($1::uuid[])
+       AND (id = ANY($2::uuid[]) OR command_id = ANY($3::uuid[]) OR exercise_id = ANY($4::uuid[]))`,
+    [projectIds, workIds, affectedCommandIds, exerciseIds],
+  );
+  const allWorkIds = [...new Set([...workIds, ...workRows.rows.map((row) => row.id)])];
+  await client.query(
+    `DELETE FROM provider_attempts
+     WHERE work_id = ANY($1::uuid[]) OR evaluation_run_id = ANY($2::uuid[])`,
+    [allWorkIds, evaluationRunIds],
+  );
+  await client.query(
+    'DELETE FROM exercise_evidences WHERE exercise_id = ANY($1::uuid[])',
+    [exerciseIds],
+  );
+  await client.query(
+    `UPDATE commands
+     SET command_type = 'erased', payload = '{}'::jsonb, work_id = NULL, receipt = '{}'::jsonb
+     WHERE project_id = ANY($1::uuid[]) AND command_id = ANY($2::uuid[])`,
+    [projectIds, affectedCommandIds],
+  );
+  await client.query(
+    `DELETE FROM work_items
+     WHERE project_id = ANY($1::uuid[])
+       AND (id = ANY($2::uuid[]) OR command_id = ANY($3::uuid[]) OR exercise_id = ANY($4::uuid[]))`,
+    [projectIds, allWorkIds, affectedCommandIds, exerciseIds],
+  );
+  await client.query(
+    'DELETE FROM exercise_administrations WHERE project_id = ANY($1::uuid[]) AND id = ANY($2::uuid[])',
+    [projectIds, exerciseIds],
+  );
+
+  await client.query(
+    `UPDATE project_events
+     SET event_type = 'session_support_deleted', schema_version = 1, session_id = NULL,
+         occurred_at = $3, recorded_at = $3, caused_by = NULL,
+         refs = jsonb_build_object('deletionId', $4::text),
+         data = '{"status":"redacted"}'::jsonb, support_deleted = true
+     WHERE event_id = ANY($1::uuid[])
+       AND event_type <> ALL($5::text[])
+       AND (session_id IS NOT DISTINCT FROM $2 OR starts_with(event_type, 'exercise_') OR starts_with(event_type, 'session_'))`,
+    [affectedEventIds, sessionId, now, deletion.id, historicalFactTypes],
+  );
+  await client.query(
+    `UPDATE project_events
+     SET session_id = NULL, caused_by = NULL,
+         refs = (
+           SELECT jsonb_object_agg(reference.key,
+             CASE WHEN reference.value = ANY($3::text[]) THEN $4::text ELSE reference.value END)
+           FROM jsonb_each_text(project_events.refs) reference
+         ),
+         support_deleted = true
+     WHERE event_id = ANY($1::uuid[])
+       AND NOT (
+         event_type <> ALL($5::text[])
+         AND (session_id IS NOT DISTINCT FROM $2 OR starts_with(event_type, 'exercise_') OR starts_with(event_type, 'session_'))
+       )`,
+    [affectedEventIds, sessionId, finalReferences, deletion.id, historicalFactTypes],
+  );
+  await client.query(
+    `UPDATE project_event_deliveries delivery
+     SET event_type = event.event_type, refs = event.refs, recorded_at = event.recorded_at
+     FROM project_events event
+     WHERE event.event_id = ANY($1::uuid[])
+       AND delivery.project_id = event.project_id AND delivery.seq = event.seq`,
+    [affectedEventIds],
+  );
+
+  for (const projectId of projectIds) {
+    await appendProjectEvent(client, {
+      projectId,
+      type: 'session_support_deleted',
+      now,
+      refs: { deletionId: deletion.id },
+      data: { status: 'redacted' },
+      supportDeleted: true,
+    });
+  }
+  return existing ? 'already_erased' : 'erased';
+}
+
+export async function eraseTargetedObject(
+  pool: Pool,
+  input: { readonly objectType: ErasureObjectType; readonly objectId: string; readonly now: Date },
+): Promise<ErasureOutcome> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await lockTarget(client, input.objectType, input.objectId);
+    const outcome = input.objectType === 'project'
+      ? await eraseProject(client, input.objectId, input.now)
+      : await eraseSession(client, input.objectId, input.now);
+    await client.query('COMMIT');
+    return outcome;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
