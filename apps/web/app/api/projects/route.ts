@@ -19,8 +19,8 @@ interface ExistingCommand {
     };
   };
   receipt: AcceptedReceipt;
-  work_id: string;
-  work_status: string;
+  work_id: string | null;
+  work_status: string | null;
   queued_at: Date | null;
 }
 
@@ -100,7 +100,7 @@ export async function POST(request: Request): Promise<Response> {
       const prior = await client.query<ExistingCommand>(
         `SELECT c.command_type, c.payload, c.receipt, c.work_id,
                 w.status AS work_status, w.queued_at
-         FROM commands c JOIN work_items w ON w.id = c.work_id
+         FROM commands c LEFT JOIN work_items w ON w.id = c.work_id
          WHERE c.account_id = $1 AND c.command_id = $2`,
         [session.accountId, input.commandId],
       );
@@ -125,7 +125,7 @@ export async function POST(request: Request): Promise<Response> {
         return errorResponse('command_id_reused', 'This commandId was already used with a different payload.', 409);
       }
       effectiveReceipt = previous.receipt;
-      effectiveWorkId = previous.work_id;
+      effectiveWorkId = previous.work_id ?? workId;
       shouldQueue = previous.work_status === 'accepted' && previous.queued_at === null;
     } else {
       await client.query(

@@ -1,0 +1,378 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { PgBoss } from 'pg-boss';
+import { Value } from '@sinclair/typebox/value';
+import {
+  EXERCISE_ENGINE_VERSION,
+  classifyProviderAttempt,
+  costOfInvocation,
+  decideNextInvocation,
+  evaluateReviewerVerdict,
+  scoreClosedAnswer,
+  waitAfterRejection,
+  type ProviderObservation,
+} from '@mentat/engine';
+import {
+  acquireEvaluationLease,
+  claimWorkForQueue,
+  commitEvaluation,
+  createEvaluationAttempt,
+  exerciseEvaluationQueue,
+  failEvaluation,
+  listActiveModelConfigurations,
+  listEvaluationAttempts,
+  pendingEvaluationWorks,
+  recordEvaluationConfigurationError,
+  recordEvaluationRejections,
+  recordProviderAttemptReceived,
+  recordProviderAttemptRequestCapabilities,
+  recoverRunningEvaluations,
+  releaseWorkQueueClaim,
+  updateProviderAttempt,
+  updateProviderAttemptValidation,
+  type DatabaseConnection,
+  type EvaluationFailureReason,
+  type EvaluationJob,
+  type EvaluationResult,
+  type ProviderAttemptRecord,
+} from '@mentat/db';
+import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
+import {
+  createPiModelSession,
+  invokePiAi,
+  PiAiInvocationError,
+  type PiModelSession,
+  REVIEWER_PROMPT_VERSION,
+  REVIEWER_SYSTEM_PROMPT,
+  REVIEWER_VERDICT_TOOL,
+  REVIEWER_VERDICT_TOOL_NAME,
+  reviewerUserMessage,
+} from '@mentat/llm';
+import {
+  cycleAttempts,
+  failureMessage,
+  observationForError,
+  readProviderSecrets,
+  storedUsage,
+  usageFromMessage,
+  type WorkerCredentialVault,
+} from './provider-verifications';
+
+const EVALUATION_POLICY_VERSION = 'assessment-commit-v1';
+const REVIEWER_SILENCE_TIMEOUT_MS = 60_000;
+
+export interface ExerciseEvaluationWorkerInput {
+  readonly database: DatabaseConnection;
+  readonly boss: PgBoss;
+  readonly vault: WorkerCredentialVault;
+  readonly now: () => Date;
+}
+
+type Answer = EvaluationJob['answer'];
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+/** The single `submit_verdict` call of a stored provider message, with its arguments, or null. */
+function verdictArguments(message: unknown): unknown {
+  const content = record(message)?.content;
+  if (!Array.isArray(content)) return null;
+  const toolCalls = content.filter((entry) => record(entry)?.type === 'toolCall');
+  if (toolCalls.length !== 1) return null;
+  const call = record(toolCalls[0]);
+  if (call?.name !== REVIEWER_VERDICT_TOOL_NAME) return null;
+  if (typeof call.arguments === 'string') {
+    try {
+      return JSON.parse(call.arguments) as unknown;
+    } catch {
+      return null;
+    }
+  }
+  return call.arguments ?? null;
+}
+
+function reviewerResult(job: EvaluationJob, message: unknown, reviewerVersion: string): EvaluationResult | null {
+  const answer = job.answer;
+  if (answer.kind !== 'answer' || typeof answer.response.text !== 'string') return null;
+  const evaluated = evaluateReviewerVerdict(job.item, answer.response.text, verdictArguments(message), reviewerVersion);
+  if (evaluated.status !== 'scored') return null;
+  return {
+    outcome: evaluated.outcome,
+    criteria: evaluated.criteria,
+    detail: { ...evaluated.detail },
+    reviewerVersion: evaluated.reviewerVersion,
+    closedScorerVersion: null,
+    engineVersion: evaluated.engineVersion,
+    policyVersion: EVALUATION_POLICY_VERSION,
+  };
+}
+
+function deterministicResult(job: EvaluationJob): EvaluationResult | EvaluationFailureReason {
+  const { answer } = job;
+  if (answer.kind === 'dont_know') {
+    // «Non lo so» is a deterministic `fail` on the same transaction boundary as any correction.
+    return {
+      outcome: 'fail',
+      criteria: [],
+      detail: { reason: 'dont_know' },
+      reviewerVersion: null,
+      closedScorerVersion: null,
+      engineVersion: EXERCISE_ENGINE_VERSION,
+      policyVersion: EVALUATION_POLICY_VERSION,
+    };
+  }
+  const scored = scoreClosedAnswer(job.item, answer.response);
+  if (scored.status !== 'scored') return 'invalid_item';
+  return {
+    outcome: scored.outcome,
+    criteria: scored.criteria,
+    detail: { ...scored.detail },
+    reviewerVersion: null,
+    closedScorerVersion: scored.closedScorerVersion,
+    engineVersion: scored.engineVersion,
+    policyVersion: EVALUATION_POLICY_VERSION,
+  };
+}
+
+interface OpenExerciseItem {
+  readonly type: 'open_short';
+  readonly prompt: string;
+  readonly referenceAnswer: string;
+  readonly evaluation: { readonly criteria: readonly { readonly id: string; readonly text: string }[] };
+}
+
+function isOpenItem(item: unknown): item is OpenExerciseItem {
+  return record(item)?.type === 'open_short';
+}
+
+async function finishWith(input: ExerciseEvaluationWorkerInput, job: EvaluationJob, outcome: EvaluationResult | EvaluationFailureReason): Promise<void> {
+  const now = input.now();
+  if (typeof outcome === 'string') await failEvaluation(input.database.pool, job.lease, outcome, now);
+  else await commitEvaluation(input.database.pool, job, outcome, now);
+}
+
+async function evaluate(input: ExerciseEvaluationWorkerInput, job: EvaluationJob): Promise<void> {
+  if (job.answer.kind === 'dont_know' || !isOpenItem(job.item)) {
+    await finishWith(input, job, deterministicResult(job));
+    return;
+  }
+  await finishWith(input, job, await runReviewerCycle(input, job, job.item));
+}
+
+async function runReviewerCycle(
+  input: ExerciseEvaluationWorkerInput,
+  job: EvaluationJob,
+  item: OpenExerciseItem,
+): Promise<EvaluationResult | EvaluationFailureReason> {
+  const { database } = input;
+  const { lease } = job;
+  const answer = job.answer as Extract<Answer, { kind: 'answer' }>;
+  const learnerAnswer = typeof answer.response.text === 'string' ? answer.response.text : '';
+
+  const active = (await listActiveModelConfigurations(database.pool)).find(({ role }) => role === 'reviewer');
+  if (!active || active.verificationStatus === 'unsuitable') return 'misconfigured';
+  const reviewerVersion = `${REVIEWER_PROMPT_VERSION}/${active.modelConfigId.slice(0, 12)}`;
+
+  const configurationFailure = async (error: unknown): Promise<EvaluationFailureReason> => {
+    const message = failureMessage(error);
+    const unavailability = /credential|reconnect|api key/i.test(message) ? 'reconnect_required' : 'misconfigured';
+    await recordEvaluationConfigurationError(database.pool, {
+      providerAttemptId: randomUUID(),
+      lease,
+      modelConfigId: active.modelConfigId,
+      role: 'reviewer',
+      attemptNumber: (await listEvaluationAttempts(database.pool, lease.runId)).length + 1,
+      unavailability,
+      message,
+      now: input.now(),
+    });
+    return unavailability;
+  };
+
+  let configuration: ModelConfigurationRequest;
+  let session: PiModelSession;
+  try {
+    const candidate = {
+      role: active.role,
+      provider: active.provider,
+      api: active.api,
+      accessMode: active.accessMode,
+      model: active.model,
+      endpointCredentialId: active.endpointCredentialId,
+      apiKeyCredentialId: active.apiKeyCredentialId,
+      parameters: active.parameters,
+    };
+    if (!Value.Check(ModelConfigurationRequestSchema, candidate)) throw new TypeError('Persisted model configuration is invalid.');
+    configuration = candidate as ModelConfigurationRequest;
+    const secrets = await readProviderSecrets(input.vault, configuration);
+    session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
+  } catch (error) {
+    return configurationFailure(error);
+  }
+
+  const userMessage = reviewerUserMessage({
+    prompt: item.prompt,
+    referenceAnswer: item.referenceAnswer,
+    criteria: item.evaluation.criteria.map(({ id, text }) => ({ id, text })),
+    learnerAnswer,
+  });
+  let consecutiveRejections = job.consecutiveRejections;
+  let waitedMs = job.waitedMs;
+
+  while (true) {
+    const attempts = await listEvaluationAttempts(database.pool, lease.runId);
+    const decision = decideNextInvocation('reviewer', cycleAttempts(attempts));
+    if (decision.action === 'stop') {
+      if (decision.reason === 'completed') {
+        // Validation already accepted a stored output before the crash: recommit it, never call again.
+        const accepted = attempts.at(-1);
+        const result = accepted ? reviewerResult(job, accepted.rawOutput, reviewerVersion) : null;
+        return result ?? 'interrupted';
+      }
+      if (decision.reason === 'configuration_error') return decision.unavailability === 'reconnect_required' ? 'reconnect_required' : 'misconfigured';
+      if (decision.reason === 'quota_exhausted') return 'quota_exhausted';
+      if (decision.reason === 'interrupted') return 'interrupted';
+      return 'limit_reached';
+    }
+    if (decision.action === 'resume_validation') {
+      const received = attempts.at(-1);
+      if (!received) return 'interrupted';
+      const result = await validateReceived(database, job, received, reviewerVersion);
+      if (result) return result;
+      continue;
+    }
+
+    const providerAttemptId = randomUUID();
+    await createEvaluationAttempt(database.pool, {
+      providerAttemptId,
+      lease,
+      modelConfigId: active.modelConfigId,
+      role: 'reviewer',
+      attemptNumber: attempts.length + 1,
+      startedAt: input.now(),
+    });
+    try {
+      const response = await invokePiAi({
+        ...session,
+        input: userMessage,
+        systemPrompt: REVIEWER_SYSTEM_PROMPT,
+        tools: [REVIEWER_VERDICT_TOOL],
+        silenceTimeoutMs: REVIEWER_SILENCE_TIMEOUT_MS,
+        now: input.now,
+        onPayload: async (payload, model) => {
+          const requestPayload = session.onPayload(payload, model);
+          await recordProviderAttemptRequestCapabilities(database.pool, providerAttemptId, session.capabilities);
+          return requestPayload;
+        },
+      });
+      const usage = usageFromMessage(response.message);
+      const cost = costOfInvocation({
+        attemptClass: 'received',
+        accessMode: configuration.accessMode,
+        ...(usage ? { usage } : {}),
+        ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}),
+      });
+      // The raw output is persisted BEFORE validation, so a redelivery resumes without a new call.
+      await recordProviderAttemptReceived(database.pool, {
+        providerAttemptId,
+        rawOutput: response.message,
+        tokenUsage: storedUsage(usage),
+        costUsd: cost.usd,
+        costProvenance: cost.provenance,
+        completedAt: input.now(),
+        durationMs: Math.round(response.durationMs),
+        firstTokenMs: response.firstTokenMs === undefined ? null : Math.round(response.firstTokenMs),
+        providerStatus: response.response?.status ?? null,
+      });
+      if (consecutiveRejections !== 0) {
+        consecutiveRejections = 0;
+        await recordEvaluationRejections(database.pool, lease.runId, 0, waitedMs);
+      }
+    } catch (error) {
+      const observation: ProviderObservation = observationForError(error);
+      const classification = classifyProviderAttempt(observation);
+      const status = error instanceof PiAiInvocationError ? error.status ?? null : null;
+      const retryAfterMs = error instanceof PiAiInvocationError ? error.retryAfterMs ?? null : null;
+      const cost = costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode });
+      await updateProviderAttempt(database.pool, {
+        providerAttemptId,
+        attemptClass: classification.class,
+        cause: classification.cause ?? null,
+        unavailability: classification.unavailability ?? null,
+        providerStatus: status,
+        retryAfterMs,
+        errorMessage: failureMessage(error),
+        costUsd: cost.usd,
+        costProvenance: cost.provenance,
+        completedAt: input.now(),
+        durationMs: error instanceof PiAiInvocationError ? Math.round(error.durationMs ?? 0) : 0,
+        firstTokenMs: error instanceof PiAiInvocationError && error.firstTokenMs !== undefined ? Math.round(error.firstTokenMs) : null,
+      });
+      if (classification.class === 'rejected' && classification.unavailability === 'provider_busy') {
+        consecutiveRejections += 1;
+        const wait = waitAfterRejection({
+          mode: 'interactive',
+          consecutiveRejections,
+          waitedMs,
+          ...(retryAfterMs === null ? {} : { retryAfterMs }),
+        });
+        if (wait.action !== 'wait') {
+          await recordEvaluationRejections(database.pool, lease.runId, consecutiveRejections, waitedMs);
+          return 'provider_busy';
+        }
+        waitedMs += wait.waitMs;
+        await recordEvaluationRejections(database.pool, lease.runId, consecutiveRejections, waitedMs);
+        await delay(wait.waitMs);
+      } else if (consecutiveRejections !== 0) {
+        consecutiveRejections = 0;
+        await recordEvaluationRejections(database.pool, lease.runId, 0, waitedMs);
+      }
+    }
+  }
+}
+
+
+async function validateReceived(
+  database: DatabaseConnection,
+  job: EvaluationJob,
+  attempt: ProviderAttemptRecord,
+  reviewerVersion: string,
+): Promise<EvaluationResult | null> {
+  const result = reviewerResult(job, attempt.rawOutput, reviewerVersion);
+  if (attempt.validation === 'pending') {
+    await updateProviderAttemptValidation(database.pool, attempt.providerAttemptId, result ? 'accepted' : 'refused');
+  }
+  return result;
+}
+
+export async function processExerciseEvaluation(input: ExerciseEvaluationWorkerInput, workId: string): Promise<void> {
+  // Every acquisition renews the possession token; a redelivery after the commit finds nothing to do.
+  const job = await acquireEvaluationLease(input.database.pool, workId, input.now());
+  if (!job) return;
+  try {
+    await evaluate(input, job);
+  } catch (error) {
+    // The work stays `running`; worker recovery or an explicit retry picks it up. Nothing partial exists.
+    console.error('Exercise evaluation stopped before its commit:', error);
+  }
+}
+
+export async function dispatchPendingEvaluations(input: ExerciseEvaluationWorkerInput): Promise<void> {
+  for (const workId of await pendingEvaluationWorks(input.database.pool)) {
+    if (!await claimWorkForQueue(input.database.pool, workId, input.now())) continue;
+    try {
+      await input.boss.send(exerciseEvaluationQueue, { workId }, { id: randomUUID(), retryLimit: 0 });
+    } catch (error) {
+      await releaseWorkQueueClaim(input.database.pool, workId);
+      throw error;
+    }
+  }
+}
+
+export async function startExerciseEvaluationDispatch(input: ExerciseEvaluationWorkerInput): Promise<void> {
+  await recoverRunningEvaluations(input.database.pool, input.now());
+  await dispatchPendingEvaluations(input);
+}
+
+

@@ -41,7 +41,7 @@ interface InstanceCredential {
   readonly provider: string;
 }
 
-interface WorkerCredentialVault {
+export interface WorkerCredentialVault {
   listInstanceCredentials(): Promise<readonly InstanceCredential[]>;
   readSecret(input: { readonly ownerKind: 'instance'; readonly credentialId: string }): Promise<string | null>;
 }
@@ -58,7 +58,7 @@ interface RequestCapabilities {
   readonly parallelToolCallsDisabled: boolean;
 }
 
-function cycleAttempts(attempts: readonly ProviderAttemptRecord[]): CycleAttempt[] {
+export function cycleAttempts(attempts: readonly ProviderAttemptRecord[]): CycleAttempt[] {
   return attempts.flatMap((attempt): CycleAttempt[] => attempt.attemptClass ? [{
     class: attempt.attemptClass as AttemptClass,
     ...(attempt.cause ? { cause: attempt.cause as CycleAttempt['cause'] } : {}),
@@ -82,7 +82,7 @@ function asConfiguration(verification: ModelVerificationRecord): ModelConfigurat
   return candidate as ModelConfigurationRequest;
 }
 
-async function readProviderSecrets(vault: WorkerCredentialVault, configuration: ModelConfigurationRequest): Promise<{ endpoint: string | null; apiKey: string | null }> {
+export async function readProviderSecrets(vault: WorkerCredentialVault, configuration: ModelConfigurationRequest): Promise<{ endpoint: string | null; apiKey: string | null }> {
   const credentials = await vault.listInstanceCredentials();
   const endpointCredential = configuration.endpointCredentialId
     ? credentials.find((credential) => credential.credentialId === configuration.endpointCredentialId && credential.kind === 'provider_endpoint' && credential.provider === configuration.provider)
@@ -144,7 +144,7 @@ function verificationToolResult(message: unknown): { readonly ready: boolean; re
   return parsed.summary.trim() ? { ready: parsed.ready, summary: parsed.summary } : null;
 }
 
-function usageFromMessage(message: unknown): TokenUsage | undefined {
+export function usageFromMessage(message: unknown): TokenUsage | undefined {
   const usage = object(object(message)?.usage);
   if (!usage || typeof usage.input !== 'number' || !Number.isInteger(usage.input) || usage.input < 0 ||
       typeof usage.output !== 'number' || !Number.isInteger(usage.output) || usage.output < 0) return undefined;
@@ -157,11 +157,11 @@ function usageFromMessage(message: unknown): TokenUsage | undefined {
   };
 }
 
-function storedUsage(usage: TokenUsage | undefined): Record<string, number> | null {
+export function storedUsage(usage: TokenUsage | undefined): Record<string, number> | null {
   return usage ? Object.fromEntries(Object.entries(usage).filter((entry): entry is [string, number] => typeof entry[1] === 'number')) : null;
 }
 
-function observationForError(error: unknown): ProviderObservation {
+export function observationForError(error: unknown): ProviderObservation {
   if (error instanceof PiAiInvocationError) {
     if (error.kind === 'silence') return { kind: 'stopped_by_mentat', reason: 'silence' };
     if (error.kind === 'cancelled') return { kind: 'stopped_by_mentat', reason: 'cancelled' };
@@ -176,7 +176,7 @@ function observationForError(error: unknown): ProviderObservation {
   return { kind: 'interrupted_after_send' };
 }
 
-function failureMessage(error: unknown): string {
+export function failureMessage(error: unknown): string {
   return error instanceof Error ? error.message.slice(0, 1_000) : 'Provider invocation failed.';
 }
 

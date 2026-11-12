@@ -1,7 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { PgBoss } from 'pg-boss';
 import { fixedClock, systemClock, type Clock } from '@mentat/engine';
-import { createDatabase, modelVerificationQueue, projectCreationQueue, secretRotationQueue, type DatabaseConnection } from '@mentat/db';
+import {
+  createDatabase,
+  exerciseEvaluationQueue,
+  modelVerificationQueue,
+  projectCreationQueue,
+  secretRotationQueue,
+  type DatabaseConnection,
+} from '@mentat/db';
 import { CredentialVault, CredentialVaultError } from '@mentat/secrets/vault';
 import {
   dispatchPendingProviderVerifications,
@@ -9,6 +16,12 @@ import {
   startProviderVerificationDispatch,
   type ProviderVerificationWorkerInput,
 } from './provider-verifications';
+import {
+  dispatchPendingEvaluations,
+  processExerciseEvaluation,
+  startExerciseEvaluationDispatch,
+  type ExerciseEvaluationWorkerInput,
+} from './exercise-evaluations';
 
 interface CreateProjectJob {
   readonly workId: string;
@@ -37,7 +50,7 @@ async function dispatchPending(database: DatabaseConnection, boss: PgBoss, clock
   const pending = await database.pool.query<{ id: string }>(
     `SELECT w.id FROM work_items w
      JOIN accounts a ON a.id = w.account_id
-     WHERE w.status = 'accepted' AND w.queued_at IS NULL AND a.deactivated_at IS NULL
+     WHERE w.status = 'accepted' AND w.queued_at IS NULL AND a.deactivated_at IS NULL AND w.work_type = 'create_project'
      ORDER BY w.accepted_at`,
   );
   for (const { id } of pending.rows) {
@@ -292,6 +305,7 @@ async function main(): Promise<void> {
   await boss.start();
   await boss.createQueue(projectCreationQueue);
   await boss.createQueue(secretRotationQueue);
+  await boss.createQueue(exerciseEvaluationQueue);
   const providerVerifications: ProviderVerificationWorkerInput = {
     database,
     boss,
@@ -299,6 +313,13 @@ async function main(): Promise<void> {
     now: () => clock.now(),
   };
   await startProviderVerificationDispatch(providerVerifications);
+  const exerciseEvaluations: ExerciseEvaluationWorkerInput = {
+    database,
+    boss,
+    vault,
+    now: () => clock.now(),
+  };
+  await startExerciseEvaluationDispatch(exerciseEvaluations);
   await boss.work<CreateProjectJob>(projectCreationQueue, { localConcurrency: 4 }, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
       await runWork(database, clock, job.data.workId);
@@ -309,6 +330,11 @@ async function main(): Promise<void> {
       await processProviderVerification(providerVerifications, job.data.verificationId);
     }
   });
+  await boss.work<{ readonly workId: string }>(exerciseEvaluationQueue, { localConcurrency: 4 }, async ([job]) => {
+    if (job?.data && typeof job.data.workId === 'string') {
+      await processExerciseEvaluation(exerciseEvaluations, job.data.workId);
+    }
+  });
   await boss.work(secretRotationQueue, { localConcurrency: 1 }, async () => runCredentialRotation(vault));
   if (vaultStatus.rotationInProgress) await enqueueCredentialRotation(boss);
   await dispatchPending(database, boss, clock);
@@ -316,6 +342,7 @@ async function main(): Promise<void> {
     void Promise.all([
       dispatchPending(database, boss, clock),
       dispatchPendingProviderVerifications(providerVerifications),
+      dispatchPendingEvaluations(exerciseEvaluations),
     ]).catch(() => undefined);
   }, 5_000);
   dispatchTimer.unref();
