@@ -106,3 +106,33 @@ export type {
   ReviewerFlag,
   ReviewerVerdict,
 } from './exercises';
+export {
+  ELO_ITEM_K,
+  ELO_LEARNER_K,
+  ELO_POLICY_VERSION,
+  ELO_PRIOR,
+  ELO_SCALE,
+  ELO_SCORE_MAPPING_VERSION,
+  applyEloUpdate,
+  calculateEloPrediction,
+  recalculateElo,
+} from './elo';
+export type {
+  EloDifficultyBand,
+  EloParameters,
+  EloPrediction,
+  EloPredictionInput,
+  EloRatingState,
+  EloLevel,
+} from './elo';
+export type {
+  EloPredictionUsedForUpdate,
+  EloSkipReason,
+  EloUpdateInput,
+  EloUpdateResult,
+} from './elo';
+export type {
+  EloRecalculationInput,
+  EloRecalculationObservation,
+  EloRecalculationResult,
+} from './elo';
