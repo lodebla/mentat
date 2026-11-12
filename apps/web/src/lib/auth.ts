@@ -18,7 +18,17 @@ export interface SessionAccount {
   readonly username: string | null;
   readonly isAdmin: boolean;
   readonly emailVerified: boolean;
+  readonly isTestAccount: boolean;
+  readonly isMinor: boolean;
   readonly passwordChangeRequired: boolean;
+}
+
+export function isMinorBirthYear(birthYear: number | null, now: Date): boolean {
+  return birthYear === null || now.getUTCFullYear() <= birthYear + 18;
+}
+
+export function meetsManagedMinimumAge(birthYear: number, now: Date): boolean {
+  return birthYear <= now.getUTCFullYear() - 14;
 }
 
 interface CreateSessionOptions {
@@ -92,6 +102,7 @@ export async function authenticatedSession(
     return null;
   }
 
+  const now = runtime.clock.now();
   const result = await runtime.database.pool.query<{
     session_id: string;
     account_id: string;
@@ -99,6 +110,8 @@ export async function authenticatedSession(
     username: string | null;
     is_admin: boolean;
     email_verified_at: Date | null;
+    birth_year: number | null;
+    is_test: boolean;
     password_change_required: boolean;
   }>(
     `UPDATE sessions AS s
@@ -109,8 +122,8 @@ export async function authenticatedSession(
        AND a.deactivated_at IS NULL
        AND ($3::boolean OR NOT a.password_change_required)
      RETURNING s.id AS session_id, a.id AS account_id, a.email, a.username, a.is_admin,
-               a.email_verified_at, a.password_change_required`,
-    [tokenHash, runtime.clock.now(), options.allowPasswordChangeRequired === true],
+               a.email_verified_at, a.birth_year, a.is_test, a.password_change_required`,
+    [tokenHash, now, options.allowPasswordChangeRequired === true],
   );
   const account = result.rows[0];
   return account
@@ -120,6 +133,8 @@ export async function authenticatedSession(
         username: account.username,
         isAdmin: account.is_admin,
         emailVerified: account.email_verified_at !== null,
+        isTestAccount: account.is_test,
+        isMinor: isMinorBirthYear(account.birth_year, now),
         passwordChangeRequired: account.password_change_required,
       }
     : null;

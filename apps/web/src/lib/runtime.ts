@@ -16,6 +16,7 @@ export interface WebRuntime {
   readonly boss: PgBoss;
   readonly clock: Clock;
   readonly auth: AuthConfiguration;
+  readonly telemetryDestination: string | null;
   readonly projectEventNotifications: EventEmitter;
   readonly eventListener: DatabaseEventListener;
   readonly vault: CredentialVault;
@@ -28,6 +29,14 @@ function configuredClock(): Clock {
     return fixedClock(new Date(process.env.MENTAT_TEST_NOW));
   }
   return systemClock;
+}
+function configuredTelemetryDestination(): string | null {
+  const destination = process.env.MENTAT_TELEMETRY_DESTINATION?.trim() ?? '';
+  if (!destination) return null;
+  if (destination.length > 200 || /[\r\n]/.test(destination)) {
+    throw new Error('MENTAT_TELEMETRY_DESTINATION must be a short, single-line public destination label.');
+  }
+  return destination;
 }
 
 export function getRuntime(): Promise<WebRuntime> {
@@ -68,6 +77,7 @@ async function startRuntime(): Promise<WebRuntime> {
       boss,
       clock: configuredClock(),
       auth,
+      telemetryDestination: configuredTelemetryDestination(),
       projectEventNotifications,
       eventListener,
       vault,

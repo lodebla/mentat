@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Value } from '@sinclair/typebox/value';
-import { CreateProjectRequestSchema, type AcceptedReceipt } from '@mentat/contract';
+import { CreateProjectRequestSchema, type AcceptedReceipt, type ProjectGoal } from '@mentat/contract';
 import { authenticatedSession } from '../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../src/lib/http';
 import { enqueueWork, getRuntime } from '../../../src/lib/runtime';
@@ -11,7 +11,13 @@ export const dynamic = 'force-dynamic';
 
 interface ExistingCommand {
   command_type: string;
-  payload: { name: string };
+  payload: {
+    topic?: string;
+    goal?: {
+      expectedKnowledge?: string;
+      expectedCapabilities?: string;
+    };
+  };
   receipt: AcceptedReceipt;
   work_id: string;
   work_status: string;
@@ -37,7 +43,7 @@ export async function POST(request: Request): Promise<Response> {
 
   const input: unknown = await readJson(request);
   if (!Value.Check(CreateProjectRequestSchema, input)) {
-    return errorResponse('invalid_request', 'Provide a valid commandId and project name.', 400);
+    return errorResponse('invalid_request', 'Provide a valid commandId, topic, and both goal answers.', 400);
   }
 
   const now = runtimeState.clock.now();
@@ -56,7 +62,8 @@ export async function POST(request: Request): Promise<Response> {
   };
   const initialSnapshot = {
     projectId,
-    name: input.name,
+    topic: input.topic,
+    goal: input.goal,
     status: 'creating' as const,
     asOfSeq: 1,
     createdAt: acceptedAt,
@@ -86,7 +93,7 @@ export async function POST(request: Request): Promise<Response> {
       `INSERT INTO commands (account_id, command_id, command_type, payload, project_id, work_id, seq, receipt, accepted_at)
        VALUES ($1, $2, 'create_project', $3::jsonb, $4, $5, 1, $6::jsonb, $7)
        ON CONFLICT (account_id, command_id) DO NOTHING RETURNING command_id`,
-      [session.accountId, input.commandId, JSON.stringify({ name: input.name }), projectId, workId, JSON.stringify(receipt), now],
+      [session.accountId, input.commandId, JSON.stringify({ topic: input.topic, goal: input.goal }), projectId, workId, JSON.stringify(receipt), now],
     );
 
     if (inserted.rowCount === 0) {
@@ -101,8 +108,20 @@ export async function POST(request: Request): Promise<Response> {
       if (!previous) {
         throw new Error('The existing command could not be read.');
       }
-      await client.query('COMMIT');
-      if (previous.command_type !== 'create_project' || previous.payload.name !== input.name) {
+      const previousGoal: ProjectGoal | undefined = previous.payload.goal
+        && typeof previous.payload.goal.expectedKnowledge === 'string'
+        && typeof previous.payload.goal.expectedCapabilities === 'string'
+        ? {
+            expectedKnowledge: previous.payload.goal.expectedKnowledge,
+            expectedCapabilities: previous.payload.goal.expectedCapabilities,
+          }
+        : undefined;
+      if (
+        previous.command_type !== 'create_project'
+        || previous.payload.topic !== input.topic
+        || previousGoal?.expectedKnowledge !== input.goal.expectedKnowledge
+        || previousGoal?.expectedCapabilities !== input.goal.expectedCapabilities
+      ) {
         return errorResponse('command_id_reused', 'This commandId was already used with a different payload.', 409);
       }
       effectiveReceipt = previous.receipt;
@@ -110,8 +129,8 @@ export async function POST(request: Request): Promise<Response> {
       shouldQueue = previous.work_status === 'accepted' && previous.queued_at === null;
     } else {
       await client.query(
-        'INSERT INTO projects (id, account_id, name, status, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $5)',
-        [projectId, session.accountId, input.name, 'creating', now],
+        'INSERT INTO projects (id, account_id, topic, goal, status, created_at, updated_at) VALUES ($1, $2, $3, $4::jsonb, $5, $6, $6)',
+        [projectId, session.accountId, input.topic, JSON.stringify(input.goal), 'creating', now],
       );
       await client.query(
         `INSERT INTO project_events

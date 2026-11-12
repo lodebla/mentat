@@ -19,6 +19,41 @@ export const EmailSchema = Type.String({ format: 'email', maxLength: 254 });
 export const UsernameSchema = Type.String({ pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,31}$', minLength: 3, maxLength: 32 });
 export const PasswordSchema = Type.String({ minLength: 12, maxLength: 256 });
 export const EmailTokenSchema = Type.String({ minLength: 32, maxLength: 128 });
+export const BirthYearSchema = Type.Integer({ minimum: 1900, maximum: 2200 });
+export const TelemetryInformationVersion = 'telemetry-v1';
+export const TelemetryLevelSchema = Type.Union([
+  Type.Literal('diagnostics'),
+  Type.Literal('quality'),
+  Type.Literal('content'),
+]);
+
+const TelemetryDecisionScopeSchema = Type.Union([Type.Literal('instance'), Type.Literal('account')]);
+const TelemetryDecisionSchema = Type.Object({
+  scope: TelemetryDecisionScopeSchema,
+  accountId: Type.Union([UuidSchema, Type.Null()]),
+  authorAccountId: UuidSchema,
+  level: TelemetryLevelSchema,
+  enabled: Type.Boolean(),
+  destination: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+  informationVersion: Type.String({ minLength: 1 }),
+  decidedAt: IsoDateTimeSchema,
+});
+const TelemetryChoicesSchema = Type.Object({
+  diagnostics: Type.Optional(Type.Boolean()),
+  quality: Type.Boolean(),
+  content: Type.Boolean(),
+}, { additionalProperties: false });
+const TelemetryInstanceChoicesSchema = Type.Object({
+  diagnostics: Type.Boolean(),
+  quality: Type.Boolean(),
+  content: Type.Boolean(),
+}, { additionalProperties: false });
+const NullableTelemetryChoicesSchema = Type.Object({
+  diagnostics: Type.Union([Type.Boolean(), Type.Null()]),
+  quality: Type.Union([Type.Boolean(), Type.Null()]),
+  content: Type.Union([Type.Boolean(), Type.Null()]),
+});
+
 
 export const BootstrapRequestSchema = Type.Object(
   {
@@ -26,6 +61,7 @@ export const BootstrapRequestSchema = Type.Object(
     email: EmailSchema,
     username: Type.Optional(UsernameSchema),
     password: PasswordSchema,
+    birthYear: BirthYearSchema,
   },
   { additionalProperties: false },
 );
@@ -44,6 +80,8 @@ export const SessionSchema = Type.Object({
   username: Type.Union([UsernameSchema, Type.Null()]),
   isAdmin: Type.Boolean(),
   emailVerified: Type.Boolean(),
+  isTestAccount: Type.Boolean(),
+  isMinor: Type.Boolean(),
   passwordChangeRequired: Type.Boolean(),
 });
 
@@ -79,9 +117,12 @@ export const ChangePasswordRequestSchema = Type.Object(
   },
   { additionalProperties: false },
 );
-export const AccountStatusRequestSchema = Type.Object(
-  { active: Type.Boolean() },
-  { additionalProperties: false },
+export const AdminAccountUpdateRequestSchema = Type.Object(
+  {
+    active: Type.Optional(Type.Boolean()),
+    testerViewEnabled: Type.Optional(Type.Boolean()),
+  },
+  { additionalProperties: false, minProperties: 1 },
 );
 
 export const PublicAuthConfigurationSchema = Type.Object({
@@ -92,11 +133,17 @@ export const PublicAuthConfigurationSchema = Type.Object({
 });
 
 export const ManagedRegistrationRequestSchema = Type.Object(
-  { email: EmailSchema, password: PasswordSchema },
+  { email: EmailSchema, password: PasswordSchema, birthYear: BirthYearSchema },
   { additionalProperties: false },
 );
 export const CreateAccountRequestSchema = Type.Object(
-  { email: EmailSchema, username: Type.Optional(UsernameSchema), password: PasswordSchema },
+  {
+    email: EmailSchema,
+    username: Type.Optional(UsernameSchema),
+    password: PasswordSchema,
+    birthYear: BirthYearSchema,
+    isTest: Type.Optional(Type.Boolean()),
+  },
   { additionalProperties: false },
 );
 export const EmailAddressRequestSchema = Type.Object({ email: EmailSchema }, { additionalProperties: false });
@@ -113,6 +160,8 @@ export const AdminAccountSchema = Type.Object({
   username: Type.Union([UsernameSchema, Type.Null()]),
   isAdmin: Type.Boolean(),
   emailVerified: Type.Boolean(),
+  isTest: Type.Boolean(),
+  testerViewEnabled: Type.Boolean(),
   active: Type.Boolean(),
   deactivatedAt: Type.Union([IsoDateTimeSchema, Type.Null()]),
   createdAt: IsoDateTimeSchema,
@@ -186,6 +235,39 @@ export const RecoverSecretsRequestSchema = Type.Union([
   ),
 ]);
 export const CredentialMessageSchema = Type.Object({ message: Type.String() }, { additionalProperties: false });
+export const SaveTelemetryPreferencesRequestSchema = Type.Object(
+  {
+    birthYear: Type.Optional(BirthYearSchema),
+    account: TelemetryChoicesSchema,
+    instance: Type.Optional(TelemetryInstanceChoicesSchema),
+  },
+  { additionalProperties: false },
+);
+export const TelemetryPreferencesSchema = Type.Object({
+  deploymentMode: Type.Union([Type.Literal('self-hosted'), Type.Literal('managed')]),
+  destination: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+  informationVersion: Type.String({ minLength: 1 }),
+  purposes: Type.Object({
+    diagnostics: Type.String({ minLength: 1 }),
+    quality: Type.String({ minLength: 1 }),
+    content: Type.String({ minLength: 1 }),
+  }),
+  isMinor: Type.Boolean(),
+  birthYearRequired: Type.Boolean(),
+  isTestAccount: Type.Boolean(),
+  requiresChoice: Type.Boolean(),
+  canConfigureInstance: Type.Boolean(),
+  choices: Type.Object({
+    account: NullableTelemetryChoicesSchema,
+    instance: Type.Union([NullableTelemetryChoicesSchema, Type.Null()]),
+  }),
+  authorized: Type.Object({
+    diagnostics: Type.Boolean(),
+    quality: Type.Boolean(),
+    content: Type.Boolean(),
+  }),
+  decisions: Type.Array(TelemetryDecisionSchema),
+});
 
 export const ErrorResponseSchema = Type.Object(
   { error: Type.String(), message: Type.String() },
@@ -236,10 +318,19 @@ export const CommandErrorSchema = Type.Union([
   ErrorResponseSchema,
 ]);
 
+export const ProjectGoalSchema = Type.Object(
+  {
+    expectedKnowledge: Type.String({ minLength: 1, maxLength: 5000, pattern: '\\S' }),
+    expectedCapabilities: Type.String({ minLength: 1, maxLength: 5000, pattern: '\\S' }),
+  },
+  { additionalProperties: false },
+);
+
 export const CreateProjectRequestSchema = Type.Object(
   {
     commandId: UuidV7Schema,
-    name: Type.String({ minLength: 1, maxLength: 100 }),
+    topic: Type.String({ minLength: 1, maxLength: 100, pattern: '\\S' }),
+    goal: ProjectGoalSchema,
   },
   { additionalProperties: false },
 );
@@ -292,7 +383,8 @@ export const ProjectStateSchema = Type.Union([Type.Literal('creating'), Type.Lit
 export const ProjectSnapshotSchema = Type.Object(
   {
     projectId: UuidSchema,
-    name: Type.String({ minLength: 1, maxLength: 100 }),
+    topic: Type.String({ minLength: 1, maxLength: 100 }),
+    goal: Type.Union([ProjectGoalSchema, Type.Null()]),
     status: ProjectStateSchema,
     asOfSeq: Type.Integer({ minimum: 0 }),
     createdAt: IsoDateTimeSchema,
@@ -304,10 +396,32 @@ export const ProjectSnapshotSchema = Type.Object(
 export const ProjectSummarySchema = Type.Object(
   {
     projectId: UuidSchema,
-    name: Type.String({ minLength: 1, maxLength: 100 }),
+    topic: Type.String({ minLength: 1, maxLength: 100 }),
     status: ProjectStateSchema,
     asOfSeq: Type.Integer({ minimum: 0 }),
   },
+  { additionalProperties: false },
+);
+
+export const TesterViewPanelSchema = Type.Object(
+  {
+    phase: Type.Literal('projects'),
+    screen: Type.Literal('/'),
+    accountId: UuidSchema,
+    projects: Type.Array(ProjectSummarySchema),
+  },
+  { additionalProperties: false },
+);
+export const TesterViewStateSchema = Type.Object(
+  {
+    enabled: Type.Literal(true),
+    active: Type.Boolean(),
+    panel: Type.Optional(TesterViewPanelSchema),
+  },
+  { additionalProperties: false },
+);
+export const SetTesterViewStateRequestSchema = Type.Object(
+  { active: Type.Boolean() },
   { additionalProperties: false },
 );
 
@@ -436,15 +550,22 @@ export type AccountSession = Static<typeof AccountSessionSchema>;
 export type AccountSecurityEvent = Static<typeof AccountSecurityEventSchema>;
 export type AccountSecurity = Static<typeof AccountSecuritySchema>;
 export type ChangePasswordRequest = Static<typeof ChangePasswordRequestSchema>;
-export type AccountStatusRequest = Static<typeof AccountStatusRequestSchema>;
+export type AdminAccountUpdateRequest = Static<typeof AdminAccountUpdateRequestSchema>;
+export type TesterViewState = Static<typeof TesterViewStateSchema>;
+export type SetTesterViewStateRequest = Static<typeof SetTesterViewStateRequestSchema>;
 export type ErrorResponse = Static<typeof ErrorResponseSchema>;
 export type PublicAuthConfiguration = Static<typeof PublicAuthConfigurationSchema>;
 export type BootstrapResponse = Static<typeof BootstrapResponseSchema>;
 export type ManagedRegistrationRequest = Static<typeof ManagedRegistrationRequestSchema>;
 export type CreateAccountRequest = Static<typeof CreateAccountRequestSchema>;
+export type TelemetryPreferences = Static<typeof TelemetryPreferencesSchema>;
+export type SaveTelemetryPreferencesRequest = Static<typeof SaveTelemetryPreferencesRequestSchema>;
+export type TelemetryDecision = Static<typeof TelemetryDecisionSchema>;
+
 export type EmailAddressRequest = Static<typeof EmailAddressRequestSchema>;
 export type EmailTokenRequest = Static<typeof EmailTokenRequestSchema>;
 export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
+export type ProjectGoal = Static<typeof ProjectGoalSchema>;
 export type PasswordResetRequest = Static<typeof PasswordResetRequestSchema>;
 export type AuthMessage = Static<typeof AuthMessageSchema>;
 export type AdminAccount = Static<typeof AdminAccountSchema>;

@@ -6,6 +6,40 @@ knowledge:
   - observed
   - decision
 sources:
+  - "package.json | 7c460f60009d3a9dee2e7f104ace7972e72f70e707a80b7b966a32b064e43be1 | lines 10-17"
+  - "compose.yaml | 1859fb47bc684da04b30dc287a38ca0c34eddd11eabbd62c3d8b6f37931c4656 | lines 1-64"
+  - "vitest.config.ts | e0b7db62f584c4a879f052b993e4d8b877a382f14886e436fb847743d76eec8a | lines 1-11"
+  - "tests/walking-skeleton.test.ts | 1f8227a86642c16202c8571494f748c0072835c383d7f7acfd18770325490f6c | lines 54-113"
+  - "tests/e2e/project-creation.spec.ts | 39c74873f06dbb2c002372f15441211952487e700d6f0c8844ecc60b61287108 | lines 1-100"
+  - "tests/accounts.test.ts | dd3bd9211fec19aa0ba661fb68a97f2d8fe5c47c2e00440af6309ca0fd220d72"
+  - "packages/testing/src/index.ts | 44fa521e7753d2718f028a06895108a7a36a5d9ed9aa61931260eadefa6c19c8 | lines 17-153"
+  - "apps/cli/src/index.ts | 374d01a3a7f809493055d7e4456481898cf700cac0e3d1fd68981f61674554bd | lines 97-205"
+  - "apps/web/src/lib/config.ts | ff63074dd2e735544121f43df3918e7f293a06641a4b302d73e533983bc071aa | lines 1-72"
+  - "apps/web/src/lib/auth.ts | 275551a65dbfe5ec85b0332fc869871e1582c1d6149729db9f1aee6b276a51b3"
+  - "apps/web/src/lib/email.ts | 4d9e2e596b24b95cf657ee08f4c29eb2a7c4ea3902fe11e4fbcf667923a1896f"
+  - "apps/web/app/api/auth/config/route.ts | a0957f02d42e8b59200ad5df6a3fc0fc7074a88c79a25ede1299ae6519634ea7"
+  - "apps/web/app/api/auth/bootstrap/route.ts | 200b036f065644b8cc7cc18035ae0daa08325cfc1ec505fe3f1d7e88e43e635e"
+  - "apps/web/app/api/auth/login/route.ts | 6301dcdb122a3feaed738dcc0d4c9283078981e7a89c454d58af3c98f795c78d"
+  - "apps/web/app/api/auth/register/route.ts | 7adfed7e698f7937450b605ee774ca9a10f2747dc1822a5686c5260f55ebf100"
+  - "apps/web/app/api/auth/verify-email/route.ts | a3951454dd2e271abca7f64dd556e8c9d0230a87168ece89659e524ca1237112"
+  - "apps/web/app/api/auth/password-reset-requests/route.ts | a4e4ebbd568da15e65d11db682ddbd77d56208962598cc9c753a097e248cfe4d"
+  - "apps/web/app/api/auth/password-resets/route.ts | b2aafba59e6f9203ff0c341cf14d978e133593dd1445e9a70c0d7d9fd86b0a0b"
+  - "apps/web/app/api/admin/accounts/route.ts | c443c77ce154668407610271d5037a94e304e72953012720b4fc2e0677e4b009"
+  - "apps/web/app/admin/page.tsx | 5b5f38cceb575778b31f2d769490fb5b97c2d7611cc1ed1419c3c7a872d2cc37"
+  - "apps/web/app/bootstrap/page.tsx | dad411489a0503112e01a5da260f1a5e1375cb1f59308333170c135485adbd68"
+  - "apps/web/app/register/page.tsx | 06bf9f5188f635e846654b2b44e584d8d45793a9ed232aebe85d95adeec331c5"
+  - "apps/web/app/page.tsx | 99d7df32f3a841337d41f790b5029ba8bf4797be610316dd6c4e7680e6a3be65"
+  - "apps/web/app/telemetry/page.tsx | 1ec69861e4aa6034fb766d430d0bef13a6e5dc57f124b7d99b681d94883f629c"
+  - "apps/web/app/telemetry-settings.tsx | a90a3cf06227712899ee09898ae4b18d0acc429eea56653daf3a75d117dfbdf3"
+  - "apps/web/app/api/telemetry/preferences/route.ts | c4399caa9fff015113e30e27e0a65a465c1309c2be23f265e49cd19e4afb3908"
+  - "apps/web/src/lib/telemetry.ts | 377dee3f1b8de1c5a494f206a31948aa7c75b5ca9e4df8a0522b87ceb8d991a1"
+  - "apps/web/src/lib/runtime.ts | 1face8aaf46ad948561d399f196c53bd9db6aa6a26e782113d78171b21e58fe9"
+  - "packages/db/src/schema.ts | 17b647da4c8b4cd1c0db82671eeb7808bb4d8f5013f0b817c6b1596c5ea5e18c | lines 15-99"
+  - "packages/db/migrations/0004_accounts_telemetry.sql | 1fb34f4ea0339992c6962fc07dc0c14ca4455653af18d26a5c3e984dc59aa6f1"
+  - "packages/contract/src/index.ts | 49892636e234a87f7933dcd6486a314ed02276d22b8e13312af5529564351703"
+  - "packages/sdk/src/index.ts | 6e71c867660c3204e6c9732771855b2072bb6ea9dd54ab969b0f1fa010c868a7"
+  - "packages/db/migrations/0002_accounts_auth.sql | 696a4e9f7d1153840b109ac0fc52dcb0a9ed403d9c7155c3e2a48db0c5e4ff8c | lines 1-24"
+  - "packages/db/migrations/0003_account_security.sql | bb0f85e2e2742751ba4bd393e73dd28628a68add6afb512fb8b43fbd5e0b6e03"
   - "package.json | e65eb7c8b155d3aac6ff0a263da628119dbea06f | lines 10-17"
   - "compose.yaml | 0671511cdb28ad0282bc04b67a372c2915af302f | lines 1-64"
   - "vitest.config.ts | 5467a6656b8a7f8abf7850d9ac2ae38bd7444be5 | lines 1-11"
@@ -90,6 +124,18 @@ La disattivazione invalida gli accessi, impedisce il login e i nuovi lavori; la 
 
 Per abilitare verifica e recupero email, configurare `MENTAT_SMTP_URL`, `MENTAT_SMTP_FROM` e `MENTAT_PUBLIC_URL` nell’ambiente Compose. URL e mittente SMTP devono essere configurati insieme e l’URL pubblico deve essere raggiungibile dal browser del destinatario. Bootstrap, account creati dall’amministratore e registrazione managed richiedono verifica prima del login; i link di verifica/reset sono monouso e scadono dopo 30 minuti. In `MENTAT_DEPLOYMENT_MODE=managed` SMTP e URL pubblico sono obbligatori, la registrazione è aperta e bootstrap/creazione del token iniziale sono disabilitati. Gli invii di registrazione e reset non rivelano se un’email è registrata.
 
+### Account di prova e telemetria
+
+Bootstrap, registrazione managed e creazione amministrativa raccolgono soltanto l’anno di nascita. La registrazione managed rifiuta chi non ha ancora compiuto 14 anni; Qualità e Contenuti non sono attivabili fino al 31 dicembre dell’anno in cui si compiono 18 anni. Da `/admin` l’amministratore può fissare `Account di prova` alla creazione: resta un normale learner con login, proprietà e accessi applicativi ordinari, ma la classificazione è immutabile e ne esclude i dati da Qualità, Contenuti e metriche. Non esistono token personali QA, endpoint di test o accessi diretti al worker; la preparazione ripetibile per CI usa il comando self-hosted:
+
+```sh
+docker compose exec -T app pnpm mentat create-test-account --email qa@example.test --password <password> --birth-year 1995 [--json]
+```
+
+Il comando riusa un account di prova esistente solo se anno e password corrispondono; rifiuta di convertire un account reale. Fornire una password dedicata tramite il canale di segreti usato per i test: CLI e argomenti di processo non sostituiscono la gestione sicura delle credenziali.
+
+Prima dell’accesso alla home browser, admin e learner devono completare una scelta per i livelli di telemetria. Diagnostica e Qualità partono attive con opt-out, Contenuti parte disattivo; l’autorizzazione effettiva combina la scelta dell’istanza self-hosted con quella dell’account, mentre managed usa la scelta dell’account. Minorenni e account di prova non possono attivare Qualità o Contenuti; una revoca blocca subito i nuovi invii e resta distinta dalla cancellazione di copie telemetriche già raccolte, non disponibile in questo MVP senza pipeline di raccolta. `/telemetry` mostra finalità, versione e destinazione configurata. In assenza di `MENTAT_TELEMETRY_DESTINATION` mostra che non è configurata alcuna destinazione e che non si inviano dati; la pipeline di raccolta non è implementata in questo MVP. Simulazioni e vista tester appartengono a Iterazione continua.
+
 Per cambiare la porta host: `MENTAT_PORT=3417 docker compose up --build`; Compose conserva account, progetti e lavori nel volume Postgres. `docker compose down` conserva il volume; `docker compose down -v` lo elimina.
 
 ## Credenziali cifrate e backup
@@ -136,6 +182,8 @@ pnpm test:e2e
 ## Protocollo pubblico di comandi, viste e flussi
 
 `packages/contract/src` è la fonte condivisa degli schemi e dei tipi; `packages/sdk/src` li valida per ogni client pubblico. I ticket che aggiungono comandi, fatti o viste estendono questo contratto, senza introdurre ricevute, cursori o famiglie SSE parallele. Oggi il solo comando di progetto implementato è `POST /api/projects` (`create_project`); i route futuri sotto `/api/projects/{projectId}/commands/{tipo}` seguono le stesse regole.
+
+`create_project` riceve `topic` e `goal` con `expectedKnowledge` e `expectedCapabilities`, le risposte alle due domande iniziali; i fatti SSE e lo snapshot di `GET /api/projects/{projectId}` conservano entrambi i campi. La ricevuta `202 accepted` resta soltanto una conferma del comando e non contiene lo stato del progetto.
 
 ### Comandi e ricevute
 
@@ -192,6 +240,8 @@ Le forme di envelope sono condivise per i ticket successivi, ma le viste oltre l
 3. Implementare il route handler Next in `apps/web/app/api`; autenticare la sessione, controllare la proprietà e persistere comando, ricevuta, fatto e sequenza nella stessa transazione.
 4. La vista browser in `apps/web/app` applica gli oggetti solo da snapshot o eventi SSE. Dare ai controlli un nome accessibile e mostrare gli stati in parole; non trattare la ricevuta `accepted` come completamento.
 5. Aggiungere verifiche al seam API pubblica (Postgres e worker reali) e al flusso Playwright se cambia la vista. Non testare query o gestori interni.
+
+La vista tester usa `GET` e `PATCH /api/account/tester-view`, autenticati con il cookie della sessione e vincolati all'account di quella sessione. Solo l'amministratore self-hosted può cambiare `testerViewEnabled` tramite `PATCH /api/admin/accounts/<accountId>`; l'abilitazione non concede accesso ai dati. La vista è inattiva per default: le risposte inattive contengono solo stato, e il pannello arriva soltanto dopo l'attivazione del titolare. Un eventuale `accountId` nella query deve coincidere con quello della sessione; un altro identificativo riceve 404. POST, snapshot e SSE ordinari non aggiungono diagnostica, e la vista non dipende dalla telemetria esterna.
 
 Per l’account personale, `/account` mostra browser/dispositivo e ultimo utilizzo senza indirizzi IP completi, consente di revocare una singola sessione o tutte e registra i reset e gli accessi con password temporanea. Un cambio password mantiene la sessione corrente e chiude le altre. In self-hosted, `PATCH /api/admin/accounts/<accountId>` sospende o riattiva l’account; l’autenticazione API e il worker controllano lo stato attivo prima di autorizzare una sessione o completare un lavoro.
 

@@ -60,17 +60,39 @@ describe('walking skeleton public API and CLI', () => {
 
     const code = await createBootstrapCode(environment);
     const client = clientAtCurrentAddress();
-    const bootstrapResult = await client.bootstrap({ code, email: 'first@example.test', password: 'a-long-test-password' });
+    const bootstrapResult = await client.bootstrap({ code, email: 'first@example.test', password: 'a-long-test-password', birthYear: 1990 });
     if ('message' in bootstrapResult) throw new Error(bootstrapResult.message);
     const account = bootstrapResult;
     expect(account.email).toBe('first@example.test');
     expect(cookie).toContain('mentat_session=');
     await expect(client.getSession()).resolves.toEqual(account);
+    const initialPreferences = await client.getTelemetryPreferences();
+    expect(initialPreferences).toMatchObject({
+      birthYearRequired: false,
+      destination: null,
+      requiresChoice: true,
+      authorized: { diagnostics: false, quality: false, content: false },
+    });
+    const savedPreferences = await client.saveTelemetryPreferences({
+      account: { quality: true, content: false },
+      instance: { diagnostics: true, quality: true, content: false },
+    });
+    expect(savedPreferences).toMatchObject({
+      requiresChoice: false,
+      destination: null,
+      authorized: { diagnostics: false, quality: false, content: false },
+    });
 
     const commandId = newCommandId();
+    const topic = 'Distributed systems';
+    const goal = {
+      expectedKnowledge: 'How replicated logs remain consistent.',
+      expectedCapabilities: 'Diagnose a split-brain failure.',
+    };
 
     expect(commandId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
-    const receipt = await client.createProject({ commandId, name: 'Walking skeleton' });
+    const command = { commandId, topic, goal };
+    const receipt = await client.createProject(command);
     expect(receipt.status).toBe('accepted');
     expect(receipt.commandId).toBe(commandId);
     expect(receipt.seq).toBe(1);
@@ -85,7 +107,9 @@ describe('walking skeleton public API and CLI', () => {
     const transcript = await waitForSseEvent(stream, controller, 'project_created');
     expect(transcript).toContain('retry: 3000');
     expect(transcript).toContain('"type":"project_created"');
-
+    expect(transcript).toContain('"topic":"Distributed systems"');
+    expect(transcript).toContain('"expectedKnowledge":"How replicated logs remain consistent."');
+    expect(transcript).toContain('"expectedCapabilities":"Diagnose a split-brain failure."');
     const replayController = new AbortController();
     const replay = await authenticatedFetch(
       `${baseUrl}/api/projects/${receipt.projectId}/events?after=0`,
@@ -94,6 +118,7 @@ describe('walking skeleton public API and CLI', () => {
     const replayTranscript = await waitForSseEvent(replay, replayController, 'project_created');
     expect(replayTranscript).toContain('event: project_creation_accepted');
     expect(replayTranscript).toContain('event: project_created');
+    expect(replayTranscript).toContain('"expectedKnowledge":"How replicated logs remain consistent."');
 
     const headerController = new AbortController();
     const headerReplay = await authenticatedFetch(
@@ -121,13 +146,18 @@ describe('walking skeleton public API and CLI', () => {
     expect(outdatedTranscript).toContain('"requiredProtocol":1');
 
     const snapshot = await client.getProject(receipt.projectId);
-    expect(snapshot).toMatchObject({ status: 'ready', asOfSeq: 2, name: 'Walking skeleton' });
-    expect(await client.listProjects()).toHaveLength(1);
+    expect(snapshot).toMatchObject({ status: 'ready', asOfSeq: 2, topic, goal });
+    expect(snapshot).not.toHaveProperty('roadmap');
+    expect(snapshot).not.toHaveProperty('evidence');
+    expect(snapshot).not.toHaveProperty('milestones');
+    expect(snapshot).not.toHaveProperty('concessions');
+    expect(await client.listProjects()).toMatchObject([{ topic }]);
     const recentPage = await client.getProjectEventHistory(receipt.projectId, undefined, 1);
     expect(recentPage.events.map((event) => event.seq)).toEqual([2]);
     expect(recentPage.events[0]).toMatchObject({
       type: 'project_created',
       refs: { projectId: receipt.projectId },
+      data: { topic, goal },
     });
     expect(recentPage.events[0]?.recordedAt).toBeTruthy();
     expect(recentPage.nextBefore).toBe(2);
@@ -135,15 +165,23 @@ describe('walking skeleton public API and CLI', () => {
     if (olderCursor === null) throw new Error('The event history did not offer a previous page.');
     const olderPage = await client.getProjectEventHistory(receipt.projectId, olderCursor, 1);
     expect(olderPage.events.map((event) => event.seq)).toEqual([1]);
-    expect(olderPage.events[0]?.data).toMatchObject({ status: 'ready', asOfSeq: 2 });
+    expect(olderPage.events[0]?.data).toMatchObject({ status: 'ready', asOfSeq: 2, topic, goal });
     expect(olderPage.nextBefore).toBeNull();
+    expect([...recentPage.events, ...olderPage.events].map((event) => event.type).sort()).toEqual([
+      'project_created',
+      'project_creation_accepted',
+    ].sort());
 
     await environment.restart();
     const restartedClient = clientAtCurrentAddress();
-    const retried = await restartedClient.createProject({ commandId, name: 'Walking skeleton' });
+    const retried = await restartedClient.createProject(command);
     expect(retried).toEqual(receipt);
     expect(await restartedClient.listProjects()).toHaveLength(1);
-    await expect(restartedClient.createProject({ commandId, name: 'Different payload' })).rejects.toMatchObject({
+    await expect(restartedClient.getProject(receipt.projectId)).resolves.toMatchObject({ topic, goal });
+    await expect(restartedClient.createProject({
+      ...command,
+      goal: { ...goal, expectedKnowledge: 'Different payload' },
+    })).rejects.toMatchObject({
       status: 409,
       code: 'command_id_reused',
       details: { error: 'command_id_reused', message: 'This commandId was already used with a different payload.' },

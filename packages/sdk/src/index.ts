@@ -22,15 +22,19 @@ import {
   ProjectEventTypeValues,
   ProjectListSchema,
   ProjectSnapshotSchema,
+  SaveTelemetryPreferencesRequestSchema,
   ProvisionalProjectEventSchema,
   ResyncEventSchema,
   SessionSchema,
   AdminAccountSchema,
   AdminAccountsSchema,
+  TesterViewStateSchema,
   AuthMessageSchema,
   BootstrapResponseSchema,
   PublicAuthConfigurationSchema,
+  TelemetryPreferencesSchema,
   type CommandError,
+  type AdminAccountUpdateRequest,
   type AccountSecurity,
   type CredentialMetadata,
   type CredentialVaultStatus,
@@ -49,6 +53,8 @@ import {
   type ProjectSummary,
   type Session,
   type AdminAccount,
+  type SetTesterViewStateRequest,
+  type TesterViewState,
   type AuthMessage,
   type BootstrapResponse,
   type CreateAccountRequest,
@@ -59,6 +65,8 @@ import {
   type ClientOutdatedEvent,
   type ManagedRegistrationRequest,
   type PasswordResetRequest,
+  type SaveTelemetryPreferencesRequest,
+  type TelemetryPreferences,
   type PublicAuthConfiguration,
   type ProvisionalProjectEvent,
   type ResyncEvent,
@@ -124,11 +132,22 @@ export class MentatClient {
     return this.request('/api/admin/accounts', { method: 'GET' }, AdminAccountsSchema);
   }
 
-  async updateAccountStatus(accountId: string, input: AccountStatusRequest): Promise<AdminAccount> {
+  async updateAccount(accountId: string, input: AdminAccountUpdateRequest): Promise<AdminAccount> {
     return this.request(`/api/admin/accounts/${encodeURIComponent(accountId)}`, {
       method: 'PATCH',
       body: JSON.stringify(input),
     }, AdminAccountSchema);
+  }
+
+  async getTesterView(): Promise<TesterViewState> {
+    return this.request('/api/account/tester-view', { method: 'GET' }, TesterViewStateSchema);
+  }
+
+  async setTesterView(input: SetTesterViewStateRequest): Promise<TesterViewState> {
+    return this.request('/api/account/tester-view', {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }, TesterViewStateSchema);
   }
 
   async getAccountSecurity(): Promise<AccountSecurity> {
@@ -218,6 +237,21 @@ export class MentatClient {
   async getSession(): Promise<Session> {
     return this.request('/api/auth/session', { method: 'GET' }, SessionSchema);
   }
+  async getTelemetryPreferences(): Promise<TelemetryPreferences> {
+    return this.request('/api/telemetry/preferences', { method: 'GET' }, TelemetryPreferencesSchema);
+  }
+
+  async saveTelemetryPreferences(input: SaveTelemetryPreferencesRequest): Promise<TelemetryPreferences> {
+    if (!Value.Check(SaveTelemetryPreferencesRequestSchema, input)) {
+      throw new TypeError('Invalid telemetry preference decision.');
+    }
+    return this.request(
+      '/api/telemetry/preferences',
+      { method: 'PUT', body: JSON.stringify(input) },
+      TelemetryPreferencesSchema,
+    );
+  }
+
 
   async createProject(input: CreateProjectRequest): Promise<AcceptedReceipt> {
     if (!Value.Check(CreateProjectRequestSchema, input)) {

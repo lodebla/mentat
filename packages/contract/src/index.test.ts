@@ -7,6 +7,7 @@ import {
   ClosedEventSchema,
   ClientOutdatedEventSchema,
   CompletedReceiptSchema,
+  CreateProjectRequestSchema,
   CommandIdReusedErrorSchema,
   CredentialMetadataSchema,
   CredentialVaultStatusSchema,
@@ -25,13 +26,17 @@ import {
 
 describe('contract formats', () => {
   it('validates email, UUID, and ISO date-time formats', () => {
-    const bootstrap = { code: 'A'.repeat(43), email: 'first@example.test', password: 'a-long-test-password' };
+    const bootstrap = { code: 'A'.repeat(43), email: 'first@example.test', password: 'a-long-test-password', birthYear: 1990 };
     expect(Value.Check(BootstrapRequestSchema, bootstrap)).toBe(true);
     expect(Value.Check(BootstrapRequestSchema, { ...bootstrap, email: 'not-an-email' })).toBe(false);
 
     const snapshot = {
       projectId: '123e4567-e89b-42d3-a456-426614174000',
-      name: 'Walking skeleton',
+      topic: 'Walking skeleton',
+      goal: {
+        expectedKnowledge: 'How replication works.',
+        expectedCapabilities: 'Diagnose a replication failure.',
+      },
       status: 'ready',
       asOfSeq: 1,
       createdAt: '2026-01-02T03:04:05.000Z',
@@ -88,7 +93,11 @@ describe('credential contracts', () => {
 describe('public project protocol', () => {
   const projectSnapshot = {
     projectId: '123e4567-e89b-42d3-a456-426614174000',
-    name: 'Protocol',
+    topic: 'Protocol',
+    goal: {
+      expectedKnowledge: 'How the protocol carries events.',
+      expectedCapabilities: 'Recover a project after reconnecting.',
+    },
     status: 'ready',
     asOfSeq: 2,
     createdAt: '2026-01-02T03:04:05.000Z',
@@ -187,5 +196,22 @@ describe('public project protocol', () => {
       events: [confirmedEvent],
       nextBefore: 2,
     })).toBe(true);
+  });
+});
+describe('initial project goal contract', () => {
+  it('accepts an argument and both non-blank initial answers in the create command', () => {
+    const command = {
+      commandId: '01942f85-ae76-7c2a-8fcf-6d991861209b',
+      topic: 'Distributed systems',
+      goal: {
+        expectedKnowledge: 'How replicated logs remain consistent.',
+        expectedCapabilities: 'Diagnose a split-brain failure.',
+      },
+    };
+    expect(Value.Check(CreateProjectRequestSchema, command)).toBe(true);
+    expect(Value.Check(CreateProjectRequestSchema, {
+      ...command,
+      goal: { ...command.goal, expectedKnowledge: '   ' },
+    })).toBe(false);
   });
 });
