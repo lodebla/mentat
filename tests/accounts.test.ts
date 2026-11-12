@@ -61,19 +61,24 @@ async function createSmtpCapture(): Promise<SmtpCapture> {
     });
   });
 
-  const listening = Promise.withResolvers<void>();
-  server.once('error', listening.reject);
-  server.listen(0, '127.0.0.1', listening.resolve);
-  await listening.promise;
+  let resolveListening!: () => void;
+  let rejectListening!: (error: Error) => void;
+  const listening = new Promise<void>((resolve, reject) => {
+    resolveListening = resolve;
+    rejectListening = reject;
+  });
+  server.once('error', rejectListening);
+  server.listen(0, '127.0.0.1', resolveListening);
+  await listening;
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('The SMTP capture server did not get a TCP port.');
   return {
     url: `smtp://127.0.0.1:${address.port}`,
     messages,
     close: () => {
-      const closed = Promise.withResolvers<void>();
-      server.close((error) => error ? closed.reject(error) : closed.resolve());
-      return closed.promise;
+      return new Promise<void>((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
     },
   };
 }

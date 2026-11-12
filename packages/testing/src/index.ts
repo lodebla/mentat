@@ -226,17 +226,22 @@ async function stopProcesses(processes: readonly ManagedProcess[]): Promise<void
 }
 async function allocatePort(): Promise<number> {
   const server = createServer();
-  const listening = Promise.withResolvers<void>();
-  server.once('error', listening.reject);
-  server.listen(0, '127.0.0.1', listening.resolve);
-  await listening.promise;
+  let resolveListening!: () => void;
+  let rejectListening!: (error: Error) => void;
+  const listening = new Promise<void>((resolve, reject) => {
+    resolveListening = resolve;
+    rejectListening = reject;
+  });
+  server.once('error', rejectListening);
+  server.listen(0, '127.0.0.1', resolveListening);
+  await listening;
   const address = server.address();
   if (!address || typeof address === 'string') {
     throw new Error('The test web server did not get a TCP port.');
   }
 
-  const closed = Promise.withResolvers<void>();
-  server.close((error) => error ? closed.reject(error) : closed.resolve());
-  await closed.promise;
+  await new Promise<void>((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  });
   return address.port;
 }
