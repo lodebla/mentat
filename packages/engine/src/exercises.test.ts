@@ -443,6 +443,10 @@ describe('scoreClosedAnswer', () => {
   });
 
   it('keeps technically invalid items and answers distinct from learner failures', () => {
+    expect(scoreClosedAnswer(openItem, {
+      type: 'multiple_choice',
+      selectedOptionIds: ['o1'],
+    }).status).toBe('invalid_item');
     expect(scoreClosedAnswer({ ...multipleChoiceItem, estimatedDurationSeconds: 0 }, {
       type: 'multiple_choice',
       selectedOptionIds: ['o2'],

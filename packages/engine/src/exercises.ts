@@ -557,12 +557,12 @@ export function scoreClosedAnswer(
   }
 
   const item = itemValidation.item;
-  const answer = answerValue as ClosedAnswer;
-  if (item.type !== answer.type) return invalidAnswer(['answer type does not match item type']);
-
   if (item.type === 'open_short') {
     return { status: 'invalid_item', errors: ['open_short items require Reviewer evaluation'] };
   }
+
+  const answer = answerValue as ClosedAnswer;
+  if (item.type !== answer.type) return invalidAnswer(['answer type does not match item type']);
 
   if (item.type === 'multiple_choice') {
     if (answer.type !== 'multiple_choice') return invalidAnswer(['answer type does not match item type']);

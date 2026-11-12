@@ -15,8 +15,8 @@ sources:
   - "packages/engine/src/evidence.ts | b2ca1c462c7ba481e56e9304ceeb871024b77add | lines 1-100"
   - "packages/engine/src/history.ts | ca056386c4e24422af459ce3ef964254f4d63bb8 | lines 1-349"
   - "packages/engine/src/history.test.ts | 2fd8734da063952fe2e3ca21208a4a041019b732 | lines 1-432"
-  - "packages/engine/src/exercises.ts | 4207ecb815592dd28fca3dead155dabf8ac03f5a | lines 1-800"
-  - "packages/engine/src/exercises.test.ts | d3f51360c09aecc4cb31fae894e85d103358f50b | lines 1-631"
+  - "packages/engine/src/exercises.ts | 38052f6a058abb0d4463c2d522cd0618c90a0887 | lines 1-800"
+  - "packages/engine/src/exercises.test.ts | d1edb47dca974a9c2661e6f676f1b222ef3014a9 | lines 1-635"
   - "packages/engine/package.json | cbac0b7464c7141aa2d72cb6c0ad8d158fd9082d | lines 1-12"
 ---
 
