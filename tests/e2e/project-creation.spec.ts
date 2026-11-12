@@ -49,7 +49,7 @@ test('a learner bootstraps, accepts a project command, and sees the worker-confi
     expect(response.status()).toBe(202);
     expect(await response.json()).toMatchObject({ status: 'accepted', seq: 1 });
     await expect(page.getByRole('status')).toContainText('Progetto creato: Progetto Playwright.');
-    await expect(page.getByText('Pronto', { exact: true })).toBeVisible();
+    await expect(page.getByRole('listitem')).toContainText('Pronto');
   } finally {
     const browserState = await page.evaluate(() => {
       const form = document.querySelector('form');

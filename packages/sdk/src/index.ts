@@ -41,7 +41,7 @@ export class MentatClient {
 
   constructor(options: MentatClientOptions = {}) {
     this.baseUrl = (options.baseUrl ?? '').replace(/\/$/, '');
-    this.fetcher = options.fetch ?? fetch;
+    this.fetcher = (options.fetch ?? globalThis.fetch).bind(globalThis);
   }
 
   async bootstrap(input: BootstrapRequest): Promise<Session> {
