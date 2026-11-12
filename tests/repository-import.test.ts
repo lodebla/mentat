@@ -348,7 +348,26 @@ describe('repository import public API', () => {
     await expect(client.getProject(createReceipt.projectId)).resolves.toMatchObject({
       repositorySource: { snapshot: { commit: repositoryCommit } },
     });
+    if (!environment.baseUrl) throw new Error('The test web server did not start.');
+    const archiveController = new AbortController();
+    const archiveResponse = await authenticatedFetch(
+      `${environment.baseUrl}/api/projects/${createReceipt.projectId}/events?after=${(await client.getProject(createReceipt.projectId)).asOfSeq}`,
+      { signal: archiveController.signal },
+    );
+    expect(archiveResponse.status).toBe(200);
+    const archiveEventPromise = waitForSseEvent(archiveResponse, archiveController, 'project_archived');
     const archived = await client.archiveProject(createReceipt.projectId, { commandId: newCommandId() });
+    const archiveTranscript = await archiveEventPromise;
+    const archiveEventLine = archiveTranscript.split('\n').find((line) => line.startsWith('data: '));
+    if (!archiveEventLine) throw new Error('The project archive stream did not contain event data.');
+    expect(JSON.parse(archiveEventLine.slice('data: '.length))).toMatchObject({
+      type: 'project_archived',
+      data: {
+        archivedAt: archived.lifecycle.occurredAt,
+        repositorySource: { ref: 'refs/heads/main', snapshot: { commit: repositoryCommit } },
+        repositoryImport: { status: 'completed' },
+      },
+    });
     await expect(client.getProject(createReceipt.projectId, { includeArchived: true })).resolves.toMatchObject({
       archivedAt: archived.lifecycle.occurredAt,
       repositorySource: { ref: 'refs/heads/main', snapshot: { commit: repositoryCommit } },
