@@ -226,6 +226,8 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     ]) {
       expect(consoleRecords.join('\n')).not.toContain(secret);
     }
+    await page.goto('/admin');
+    await expect(page.getByRole('heading', { name: 'Amministrazione dell’istanza' })).toBeVisible();
 
     const learnerId = await page.evaluate(async () => {
       const accounts = await (await fetch('/api/admin/accounts')).json() as Array<{ accountId: string; email: string }>;

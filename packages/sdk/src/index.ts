@@ -42,7 +42,6 @@ import {
   type InstanceCredentialRequest,
   type PersonalOAuthCredentialRequest,
   type RecoverSecretsRequest,
-  type AccountStatusRequest,
   type ChangePasswordRequest,
   type AcceptedReceipt,
   type BootstrapRequest,

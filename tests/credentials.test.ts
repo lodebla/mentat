@@ -131,6 +131,7 @@ describe('credential ownership, encryption and recovery', () => {
         code: await createBootstrapCode(environment),
         email: adminEmail,
         password: adminPassword,
+        birthYear: 1990,
       }),
     });
     expect(bootstrap.status, environment.logs).toBe(201);
@@ -141,7 +142,7 @@ describe('credential ownership, encryption and recovery', () => {
       ['credential-other@example.test', 'credential-other-password'],
     ]) {
       const created = await callApi(baseUrl, adminCookie, '/api/admin/accounts', {
-        method: 'POST', body: { email, password },
+        method: 'POST', body: { email, password, birthYear: 1990 },
       });
       expect(created.response.status, JSON.stringify(created.payload)).toBe(201);
     }
@@ -264,6 +265,29 @@ describe('credential ownership, encryption and recovery', () => {
       sourceId,
       origin: 'https://attacker.example.test',
     }))).toBeNull();
+    const tamperedSourceId = randomUUID();
+    const tamperedOrigin = 'https://attacker.example.test';
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      await database.pool.query(
+        'UPDATE secret_credentials SET source_id = $2, source_origin = $3 WHERE id = $1',
+        [gitId, tamperedSourceId, tamperedOrigin],
+      );
+      await expect(new CredentialVault(database.pool, environment.masterKeyFile, () => environment.clock.now()).readSecret({
+        ownerKind: 'account',
+        kind: 'git_token',
+        accountId: ownerAccountId,
+        credentialId: gitId,
+        sourceId: tamperedSourceId,
+        origin: tamperedOrigin,
+      })).rejects.toMatchObject({ code: 'secret_corrupt' });
+      await database.pool.query(
+        'UPDATE secret_credentials SET source_id = $2, source_origin = $3 WHERE id = $1',
+        [gitId, sourceId, 'https://git.example.test'],
+      );
+    } finally {
+      await database.pool.end();
+    }
     const disconnected = await callApi(baseUrl, ownerCookie, `/api/account/git-credentials/${sourceId}`, { method: 'DELETE' });
     expect(disconnected.response.status).toBe(200);
     expect(objectPayload(disconnected.payload).message).toMatch(/Revocalo.*Git/i);
@@ -277,12 +301,18 @@ describe('credential ownership, encryption and recovery', () => {
     }))).toBeNull();
     expect(JSON.stringify(disconnected.payload)).not.toContain(gitSecret);
 
-    const project = await fetch(`${baseUrl}/api/projects`, {
+    const project = await callApi(baseUrl, ownerCookie, '/api/projects', {
       method: 'POST',
-      headers: { cookie: ownerCookie, 'content-type': 'application/json' },
-      body: JSON.stringify({ commandId: newCommandId(), name: 'Preserve this learning project' }),
+      body: {
+        commandId: newCommandId(),
+        topic: 'Preserve this learning project',
+        goal: {
+          expectedKnowledge: 'How a learning project is retained.',
+          expectedCapabilities: 'Recover credentials without losing pedagogical data.',
+        },
+      },
     });
-    expect(project.status, environment.logs).toBe(202);
+    expect(project.response.status, JSON.stringify(project.payload)).toBe(202);
 
     const cliSecret = 'cli-instance-key-3311';
     await expect(environment.runCli([
@@ -408,7 +438,7 @@ describe('credential ownership, encryption and recovery', () => {
     expect(objectPayload(discarded.payload)).toMatchObject({ keyState: 'ready', credentialCount: 0 });
     const retainedProjects = await callApi(discardedBaseUrl, ownerCookie, '/api/projects');
     expect(retainedProjects.response.status).toBe(200);
-    expect(arrayPayload(retainedProjects.payload).some((entry) => objectPayload(entry).name === 'Preserve this learning project')).toBe(true);
+    expect(arrayPayload(retainedProjects.payload).some((entry) => objectPayload(entry).topic === 'Preserve this learning project')).toBe(true);
     const instanceListAfterDiscard = await callApi(discardedBaseUrl, discardedAdminCookie, '/api/admin/credentials');
     expect(arrayPayload(instanceListAfterDiscard.payload)).toEqual([]);
     const personalListAfterDiscard = await callApi(discardedBaseUrl, ownerCookie, '/api/account/credentials');

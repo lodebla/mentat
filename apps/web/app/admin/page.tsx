@@ -210,7 +210,7 @@ export default function AdminPage() {
       <p>Le credenziali sono cifrate sul server. Il browser mostra soltanto tipo, provider, ultime quattro cifre e data di collegamento.</p>
       {vaultStatus && (
         <section aria-label="Stato della chiave master">
-          <p role={vaultStatus.keyState === 'ready' ? 'status' : 'alert'}>
+          <p role={vaultStatus.keyState === 'ready' ? undefined : 'alert'}>
             Chiave master: {vaultStatus.keyState === 'ready' ? 'disponibile' : vaultStatus.keyState === 'missing' ? 'file mancante' : vaultStatus.keyState === 'unreadable' ? 'file illeggibile' : vaultStatus.keyState === 'wrong' ? 'chiave errata' : 'valore di controllo mancante'}.
             {' '}{vaultStatus.credentialCount} credenziali cifrate.
             {vaultStatus.rotationInProgress ? ` Rotazione in corso; ${vaultStatus.rotationPending} credenziali ancora da ricifrare.` : ''}
