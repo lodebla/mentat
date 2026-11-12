@@ -247,6 +247,8 @@ describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => 
     const submitted = await client.submitExerciseAnswer(project.projectId, {
       commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: 'Because.' } },
     });
+    const workId = submitted.refs.workId;
+    if (!workId) throw new Error('The evaluation receipt did not include its work ID.');
     await client.closeExerciseDifficulty(project.projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     const firstRequest = Promise.withResolvers<void>();
     let calls = 0;
@@ -259,7 +261,7 @@ describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => 
           status: 429, headers: { 'content-type': 'application/json', 'retry-after': '2' },
         });
       },
-    }, submitted.workId);
+    }, workId);
     await firstRequest.promise;
     const disconnected = await disconnectPersonalChatGPTCredential(firstAdminId, stored.credentialId, vault, async () => false);
     expect(disconnected).toMatchObject({ revoked: false });
