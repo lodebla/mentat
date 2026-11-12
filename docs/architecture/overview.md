@@ -5,7 +5,7 @@ knowledge:
   - intent
   - decision
   - observed
-verified_against_commit: 44f62af
+verified_against_commit: 19f46ae
 sources:
   - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 311-313, 413-435, 477-506, 511-523"
   - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
@@ -20,7 +20,7 @@ sources:
   - "apps/web/app/api/projects/[projectId]/route.ts | bb79f0ab4509dcf8c082122b6bf0a33724fd07e1"
   - "apps/web/app/api/projects/[projectId]/events/route.ts | 2de3e97592be7674fdd5ea623f240ee83ae50e56"
   - "tests/accounts.test.ts | 8e8180e438a65187d7ac33daa1a6a612e7028b2e"
-  - "packages/engine/src/index.ts | 5274c11df6b126f720ba34306bf797e62312fffc | lines 1-202"
+  - "packages/engine/src/index.ts | 67d083f6722344659c25d39f7deb0a0b37b67eb5 | lines 1-237"
   - "packages/engine/src/progress.ts | 12f091b071ba46f1e2fdc23b57dd47b8a6485ec7 | lines 1-875"
   - "packages/engine/src/progress.test.ts | e35c1c1d00455794c30286605c006d88d70e91f9 | lines 1-1020"
   - "packages/engine/src/evidence.ts | 87a02ff64780b8a85fd81678c4953c33e2000a7d | lines 1-102"
