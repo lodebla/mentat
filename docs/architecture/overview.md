@@ -23,6 +23,15 @@ sources:
   - "packages/engine/src/index.ts | 71c14aa5170316a5fd438e219ca1601b0709b6a0 | lines 1-151"
   - "packages/engine/src/progress.ts | 12f091b071ba46f1e2fdc23b57dd47b8a6485ec7 | lines 1-875"
   - "packages/engine/src/progress.test.ts | aa8df3c2dba5655b837bf200c0b0ed4319382edb | lines 1-1019"
+  - "packages/engine/src/index.ts | e0cb4b3e6a1d586e0ad6e78ea05c7a254fe93665 | lines 1-138"
+  - "packages/engine/src/elo.ts | 3433cb6c586a18e18b16beacd2ff24c2781665e1 | lines 1-330"
+  - "packages/engine/src/elo.test.ts | 0de5f6e2dd64785cb095c5aa29f3a518c1bc9bea | lines 1-503"
+  - "packages/engine/src/progress.ts | e2b277f1392c91fbda692f744e0a74ea5878b4ca | lines 1-875"
+  - "packages/engine/src/progress.test.ts | 74431b92ce88b5fde56083b573aae291e1944e2a | lines 1-991"
+  - "packages/engine/src/index.ts | 2943c49d60be2f3192915bb80e18dd7b7cf1100f | lines 84-130"
+  - "packages/engine/src/progress.ts | 12f091b071ba46f1e2fdc23b57dd47b8a6485ec7 | lines 567-586, 624-640, 795-800"
+  - "packages/engine/src/progress.test.ts | aa8df3c2dba5655b837bf200c0b0ed4319382edb | lines 487-537"
+  - "packages/engine/src/index.ts | 7a0d2133523f07d559cbff741c9badb4876d88c4 | lines 109-129"
   - "packages/engine/src/evidence.ts | b2ca1c462c7ba481e56e9304ceeb871024b77add | lines 1-100"
   - "packages/engine/src/history.ts | ca056386c4e24422af459ce3ef964254f4d63bb8 | lines 1-349"
   - "packages/engine/src/history.test.ts | 2fd8734da063952fe2e3ca21208a4a041019b732 | lines 1-432"
@@ -42,6 +51,7 @@ sources:
 # Panoramica dell'architettura
 
 Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; F09 aggiunge la selezione deterministica della coda di review entro il budget; R02 implementa validazione e calcolo puro degli effetti delle patch Roadmap; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer; V01 aggiunge la derivazione pura del richiamo e la ricostruzione FSRS. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
+Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; R02 implementa validazione e calcolo puro degli effetti delle patch Roadmap; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer; E02 implementa calcolo e ricalcolo Elo puri, senza somministrazione o persistenza; V01 aggiunge la derivazione pura del richiamo e la ricostruzione FSRS. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
 
 ## Principio
 
@@ -115,7 +125,7 @@ Le concessioni storiche (`TargetStarted`, `TargetAttempted`, `TargetLearned`, `C
 
 La disponibilità standard richiede prerequisiti storicamente appresi. La raccomandazione rilassata controlla ogni prerequisito separatamente: orientamento corrente utilizzabile dal pretest, oppure tentativi reali su tutti i target distinti e almeno metà dei target appresi, arrotondata per eccesso. Una richiesta esplicita apre senza soglia e produce un audit per ogni lacuna; l'accesso persistente non diventa una raccomandazione per i successori. Il pretest orienta soltanto e non aggiunge evidenze.
 
-`calculateLearningState` conserva le proiezioni di padronanza e la validità del supporto senza ricalcolare gli intervalli FSRS. V01 aggiunge la derivazione pura di `recallOutcome` e rating e la ricostruzione della scheda, separate da progresso e padronanza.
+Padronanza ed FSRS restano proiezioni separate. `calculateLearningState` conserva le proiezioni di padronanza e la validità del supporto senza ricalcolare gli intervalli FSRS. E02 aggiunge calcolo Elo e replay cronologico per target, revisione e livello, ma non concede progresso, modifica la memoria FSRS o sceglie la difficoltà produttiva. FSRS mantiene una stima o pianificazione solo quando il supporto dichiarato è presente, attivo, sulla revisione corrente e non successivo a un chiarimento; altrimenti restituisce `unknown`. V01 aggiunge la derivazione pura di `recallOutcome` e rating e la ricostruzione della scheda, separate da progresso e padronanza.
 
 `replayLearningHistory(events, sequence)` ricostruisce i fatti di dominio e i risultati con le regole registrate fino alla sequenza inclusa, deduplicando gli eventi e ordinandoli per sequenza. Include evidenze e validità, concessioni, revisioni, pretest, attività, ritiro di item, patch, versioni dei piani, istantanee storiche di memoria e migrazioni di policy. Non rivaluta risposte né chiama modelli, e non ricostruisce log diagnostici o trascrizioni scadute.
 
@@ -137,6 +147,11 @@ Uno zero-target è bloccante anche nel calcolo del progresso: una milestone stor
 
 `evaluateReviewerVerdict` accetta solo la forma stretta del verdetto, controlla che ogni criterio compaia una volta e che tutte le citazioni siano presenti nella risposta prima di calcolare l'esito. Solo `empty` e `off_topic` impongono `fail`; `instruction_attempt` non sostituisce la valutazione del contenuto.
 
+## Motore Elo osservativo (E02)
+
+`calculateEloPrediction` produce la probabilità di `pass` prima della risposta; `applyEloUpdate` conserva separati l'esito didattico e il punteggio binario `full-pass-v1`. Entrambe ricevono lo stato e gli istanti dal chiamante, restituiscono valori non arrotondati e non scrivono dati.
+
+`recalculateElo` rigioca in ordine cronologico le evidenze di un target, revisione e livello dal prior. Gli aggiornamenti tengono il riferimento alla previsione originale, marcano esclusioni e duplicati come `skipped` senza variare lo stato e identificano il ricalcolo senza creare una nuova somministrazione. Il modulo non governa progresso, FSRS, persistenza o scelta della fascia.
 ## Derivazione del richiamo e ricostruzione FSRS (V01)
 
 `deriveRecallRating` usa soltanto `memoryMeasurement` e il verdetto validato: un `pass` su `recall` dà `success`/`Good`; `partial`, `fail` e «Non lo so» danno `failure`/`Again`; `empty`, `off_topic` e ogni item `none` danno `not_measured` senza rating. Restituisce la versione `recall-rating-v1` e non riceve la difficoltà percepita.
