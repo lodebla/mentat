@@ -54,8 +54,9 @@ export interface InvocationCost {
 
 export function costOfInvocation(input: InvocationCostInput): InvocationCost {
   if (input.attemptClass === 'rejected' || input.attemptClass === 'configuration_error') return { usd: 0, provenance: 'not_executed' };
+  if (input.attemptClass === 'uncertain') return { usd: null, provenance: 'unknown' };
   if (input.providerReportedUsd !== undefined) return { usd: input.providerReportedUsd, provenance: 'provider_reported' };
-  if (input.attemptClass === 'uncertain' || !input.usage) return { usd: null, provenance: 'unknown' };
+  if (!input.usage) return { usd: null, provenance: 'unknown' };
   if (input.accessMode === 'local' || !input.catalogPrice) return { usd: null, provenance: 'unavailable' };
   const { usage, catalogPrice: price } = input;
   const usd =

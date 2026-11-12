@@ -112,6 +112,8 @@ describe('provider verification contracts', () => {
         durationMs: 1_000,
         firstTokenMs: 100,
         usage: null,
+        catalogEstimateUsd: null,
+        providerReportedUsd: null,
         cost: { usd: null, provenance: 'unknown' },
       }],
       outcome: null,

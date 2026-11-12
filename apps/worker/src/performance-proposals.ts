@@ -8,7 +8,7 @@ import { appendProjectEvent, getModelConfiguration, listActiveModelConfiguration
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
 import { createPiModelSession, invokePiAi, PiAiInvocationError } from '@mentat/llm';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
-import { failureMessage, observationForError, readProviderSecrets, storedUsage, usageFromMessage, type WorkerCredentialVault } from './provider-verifications';
+import { failureMessage, observationForError, readProviderSecrets, storedUsage, usageForCost, type WorkerCredentialVault } from './provider-verifications';
 
 const argumentsSchema = Type.Object({ performances: Type.Array(Type.String({ minLength: 1, maxLength: 5000, pattern: '\\S' }), { minItems: 2, maxItems: 5 }), estimatedStartingPoint: Type.Optional(Type.String({ maxLength: 5000 })) }, { additionalProperties: false });
 const proposalTool: Tool = { name: 'propose_performances', description: 'Submit two to five concrete target performances.', parameters: argumentsSchema };
@@ -99,9 +99,10 @@ export async function processPerformanceProposal(database: DatabaseConnection, v
           if (inserted.rowCount !== 1) break;
           try {
             const response = await invokePiAi({ ...session, input: JSON.stringify({ context: work.context, diagnostic: work.diagnostic }), systemPrompt: 'From the learner’s topic and goals, suggest two to five concrete target performances. Optional diagnostic answers are context only, never evidence. Estimate the starting point if possible. Call the proposal tool once.', tools: [proposalTool], silenceTimeoutMs: 60_000, now, onPayload: async (payload, model) => { const adjusted = session.onPayload(payload, model); await recordProviderAttemptRequestCapabilities(database.pool, attemptId, session.capabilities); return adjusted; } });
-            const usage = usageFromMessage(response.message);
-            const cost = costOfInvocation({ attemptClass: 'received', accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) });
-            await recordProviderAttemptReceived(database.pool, { providerAttemptId: attemptId, rawOutput: response.message, tokenUsage: storedUsage(usage), costUsd: cost.usd, costProvenance: cost.provenance, completedAt: now(), durationMs: Math.round(response.durationMs), firstTokenMs: response.firstTokenMs === undefined ? null : Math.round(response.firstTokenMs), providerStatus: response.response?.status ?? null });
+            const usage = usageForCost(response.observedUsage);
+            const estimate = costOfInvocation({ attemptClass: 'received', accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) });
+            const cost = response.providerReportedUsd === undefined ? estimate : costOfInvocation({ attemptClass: 'received', accessMode: configuration.accessMode, providerReportedUsd: response.providerReportedUsd });
+            await recordProviderAttemptReceived(database.pool, { providerAttemptId: attemptId, rawOutput: response.message, tokenUsage: storedUsage(response.observedUsage), costUsd: cost.usd, catalogEstimateUsd: estimate.usd, providerReportedUsd: response.providerReportedUsd ?? null, costProvenance: cost.provenance, completedAt: now(), durationMs: Math.round(response.durationMs), firstTokenMs: response.firstTokenMs === undefined ? null : Math.round(response.firstTokenMs), providerStatus: response.response?.status ?? null });
             await database.pool.query('UPDATE performance_proposal_runs SET consecutive_rejections = 0 WHERE work_id = $1', [workId]);
           } catch (error) {
             const classification = classifyProviderAttempt(observationForError(error));

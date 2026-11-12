@@ -129,21 +129,21 @@ export async function enqueueWork(runtime: WebRuntime, workId: string): Promise<
     // Claim first so the API and the worker's dispatcher never queue the same work twice.
     if (!await claimWorkForQueue(runtime.database.pool, workId, runtime.clock.now())) return;
     try {
-      await runtime.boss.send(queue, { workId }, { id: randomUUID(), retryLimit: 0 });
+      await runtime.boss.send(queue, { workId }, { id: randomUUID(), retryLimit: 0, priority: 1 });
     } catch (error) {
       await releaseWorkQueueClaim(runtime.database.pool, workId);
       throw error;
     }
     return;
   }
-  await runtime.boss.send(queue, { workId }, { id: workId, retryLimit: 0 });
+  await runtime.boss.send(queue, { workId }, { id: workId, retryLimit: 0, priority: found.rows[0]?.work_type === 'create_project' ? 1 : -1 });
   await runtime.database.pool.query(
     'UPDATE work_items SET queued_at = COALESCE(queued_at, $2) WHERE id = $1',
     [workId, runtime.clock.now()],
   );
 }
 export async function enqueueCredentialRotation(runtime: WebRuntime): Promise<void> {
-  await runtime.boss.send(secretRotationQueue, {}, { retryLimit: 5, retryDelay: 30, expireInSeconds: 300 });
+  await runtime.boss.send(secretRotationQueue, {}, { retryLimit: 5, retryDelay: 30, expireInSeconds: 300, priority: -1 });
 }
 
 async function dispatchAcceptedWorks(runtime: WebRuntime): Promise<void> {

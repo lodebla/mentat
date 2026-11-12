@@ -54,7 +54,7 @@ import {
   observationForError,
   readProviderSecrets,
   storedUsage,
-  usageFromMessage,
+  usageForCost,
   type ProviderVerificationWorkInput,
   type WorkerCredentialVault,
 } from './provider-verifications';
@@ -268,19 +268,26 @@ async function runReviewerCycle(
           return requestPayload;
         },
       });
-      const usage = usageFromMessage(response.message);
-      const cost = costOfInvocation({
+      const usage = usageForCost(response.observedUsage);
+      const estimate = costOfInvocation({
         attemptClass: 'received',
         accessMode: configuration.accessMode,
         ...(usage ? { usage } : {}),
         ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}),
       });
+      const cost = response.providerReportedUsd === undefined ? estimate : costOfInvocation({
+        attemptClass: 'received',
+        accessMode: configuration.accessMode,
+        providerReportedUsd: response.providerReportedUsd,
+      });
       // The raw output is persisted BEFORE validation, so a redelivery resumes without a new call.
       await recordProviderAttemptReceived(database.pool, {
         providerAttemptId,
         rawOutput: response.message,
-        tokenUsage: storedUsage(usage),
+        tokenUsage: storedUsage(response.observedUsage),
         costUsd: cost.usd,
+        catalogEstimateUsd: estimate.usd,
+        providerReportedUsd: response.providerReportedUsd ?? null,
         costProvenance: cost.provenance,
         completedAt: input.now(),
         durationMs: Math.round(response.durationMs),
@@ -364,7 +371,7 @@ export async function dispatchPendingEvaluations(input: ExerciseEvaluationWorker
   for (const workId of await pendingEvaluationWorks(input.database.pool)) {
     if (!await claimWorkForQueue(input.database.pool, workId, input.now())) continue;
     try {
-      await input.boss.send(exerciseEvaluationQueue, { workId }, { id: randomUUID(), retryLimit: 0 });
+      await input.boss.send(exerciseEvaluationQueue, { workId }, { id: randomUUID(), retryLimit: 0, priority: 1 });
     } catch (error) {
       await releaseWorkQueueClaim(input.database.pool, workId);
       throw error;
