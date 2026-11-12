@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-11-15
+lastUpdated: 2026-11-12
 knowledge:
   - intent
   - observed
@@ -91,6 +91,28 @@ La disattivazione invalida gli accessi, impedisce il login e i nuovi lavori; la 
 Per abilitare verifica e recupero email, configurare `MENTAT_SMTP_URL`, `MENTAT_SMTP_FROM` e `MENTAT_PUBLIC_URL` nell’ambiente Compose. URL e mittente SMTP devono essere configurati insieme e l’URL pubblico deve essere raggiungibile dal browser del destinatario. Bootstrap, account creati dall’amministratore e registrazione managed richiedono verifica prima del login; i link di verifica/reset sono monouso e scadono dopo 30 minuti. In `MENTAT_DEPLOYMENT_MODE=managed` SMTP e URL pubblico sono obbligatori, la registrazione è aperta e bootstrap/creazione del token iniziale sono disabilitati. Gli invii di registrazione e reset non rivelano se un’email è registrata.
 
 Per cambiare la porta host: `MENTAT_PORT=3417 docker compose up --build`; Compose conserva account, progetti e lavori nel volume Postgres. `docker compose down` conserva il volume; `docker compose down -v` lo elimina.
+
+## Credenziali cifrate e backup
+
+Le API key d’istanza si gestiscono da `/admin` o dalla CLI; OAuth e token Git personali si gestiscono da `/account` e sono sempre filtrati per l’account autenticato. API, SDK, UI e CLI restituiscono soltanto metadati. La CLI legge i valori d’istanza da stdin, mai dagli argomenti:
+
+```sh
+printf '%s' "$OPENAI_API_KEY" | docker compose exec -T app pnpm mentat credentials set-instance --kind provider_api_key --provider openai --secret-stdin
+docker compose exec -T app pnpm mentat credentials list-instance
+docker compose exec -T app pnpm mentat credentials disconnect-instance --id <credential-id>
+```
+
+La chiave master è esterna a Postgres, salvata con permessi `0600` nel volume Compose separato `mentat-keyring`. `MENTAT_MASTER_KEY_FILE` indica il percorso condiviso da app e worker; si può montare e fornire un file preesistente allo stesso percorso. La prima chiave si genera solo se il file manca e non esistono credenziali cifrate. Il dump contiene ciphertext e metadati, non la chiave:
+
+```sh
+docker compose exec -T db pg_dump -U mentat mentat > mentat.sql
+```
+
+Il backup deve conservare separatamente dump e volume/file della chiave master, della stessa istanza. Per un restore su un’altra macchina ripristina entrambi prima di usare le credenziali; un dump senza file di chiave si avvia in stato bloccato (`missing` o `unreadable`) e non genera una chiave sostitutiva. Da `/admin` o dall’host, `docker compose exec -T app pnpm mentat secrets status` mostra lo stato; ripristina il file dal backup e usa `secrets recover --reload`. Se il file è irrecuperabile, soltanto l’azione esplicita `secrets recover --discard --confirm=DISCARD_CREDENTIALS` elimina le credenziali e crea una nuova chiave, senza toccare progetti o dati pedagogici. Una chiave `wrong` non è una singola credenziale corrotta: il valore di controllo la distingue dalla corruzione autenticata di un singolo ciphertext.
+
+Avvia la rotazione con `docker compose exec -T app pnpm mentat secrets rotate` oppure da `/admin`; il worker ricifra batch limitati usando la nuova chiave per le scritture e mantenendo le vecchie chiavi leggibili. I job ripetuti sono sicuri e app e worker riaccodano una rotazione interrotta all’avvio. Verifica `secrets status` finché `rotationInProgress` è falso prima di archiviare il file della chiave; durante una rotazione il keyring deve restare insieme al dump.
+
+Scollegare un token lo elimina subito da Mentat. OAuth e Git non eseguono un flusso di autorizzazione né la revoca presso provider: revoca il token/sessione anche sul servizio che lo ha emesso. Un token Git è legato all’ID fonte e all’origine HTTPS canonica; il controllo dell’esistenza e della proprietà della fonte dipende dal successivo modello persistente delle fonti.
 
 I confini amministrativi sono applicativi: l’amministratore non ha viste applicative sui progetti e sui contenuti degli altri learner. Chi controlla host o database può leggere tutti i dati di Postgres; l’isolamento non è una barriera contro l’operatore dell’istanza.
 

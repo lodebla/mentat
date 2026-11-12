@@ -2,7 +2,9 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
-import { resolve } from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Pool } from 'pg';
 import { fixedClock, type Clock } from '@mentat/engine';
@@ -40,7 +42,8 @@ export interface TestEnvironment {
   readonly clock: Clock;
   readonly baseUrl: string | null;
   readonly logs: string;
-  runCli(args: readonly string[]): Promise<string>;
+  readonly masterKeyFile: string;
+  runCli(args: readonly string[], input?: string): Promise<string>;
   restart(): Promise<void>;
   close(): Promise<void>;
 }
@@ -53,6 +56,8 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
 
   const databaseName = `mentat_test_${process.pid}_${randomUUID().replaceAll('-', '')}`;
   const databaseUrl = databaseUrlFor(adminUrl, databaseName);
+  const keyringDirectory = mkdtempSync(join(tmpdir(), `mentat-keyring-${databaseName}-`));
+  const masterKeyFile = join(keyringDirectory, 'master-key.json');
   const clock = options.clock ?? fixedClock(new Date('2026-01-02T03:04:05.000Z'));
   const testNow = clock.now().toISOString();
   const adminPool = new Pool({ connectionString: adminUrl, max: 1, application_name: 'mentat-test-harness' });
@@ -60,6 +65,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   const childEnvironment = { ...process.env };
   delete childEnvironment.MENTAT_TEST_DATABASE_URL;
   childEnvironment.DATABASE_URL = databaseUrl;
+  childEnvironment.MENTAT_MASTER_KEY_FILE = masterKeyFile;
   childEnvironment.MENTAT_TEST_MODE = '1';
   childEnvironment.MENTAT_TEST_NOW = testNow;
   childEnvironment.MENTAT_ALLOW_INSECURE_COOKIES = options.allowInsecureCookies === false ? '0' : '1';
@@ -120,13 +126,15 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
     return {
       databaseName,
       databaseUrl,
+      masterKeyFile,
       clock,
       get baseUrl() { return currentBaseUrl; },
       get logs() { return children.map((managed) => `[${managed.name}]\n${managed.output}`).join('\n'); },
-      async runCli(args) {
+      async runCli(args, input) {
         const result = await runProcess(process.execPath, [tsxCli, cliEntrypoint, ...args], {
           cwd: repositoryRoot,
           env: childEnvironment,
+          input,
         });
         return result.stdout.trim();
       },
@@ -140,14 +148,16 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
         if (closed) return;
         closed = true;
         await stopProcesses(children);
-        await adminPool.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+        await adminPool.query(`DROP DATABASE IF EXISTS \"${databaseName}\" WITH (FORCE)`);
         await adminPool.end();
+        rmSync(keyringDirectory, { recursive: true, force: true });
       },
     };
   } catch (error) {
     await stopProcesses(children);
     await adminPool.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`).catch(() => undefined);
     await adminPool.end();
+    rmSync(keyringDirectory, { recursive: true, force: true });
     throw error;
   }
 }
@@ -194,9 +204,14 @@ async function waitForOutput(managed: ManagedProcess, pattern: RegExp, timeoutMi
 async function runProcess(
   executable: string,
   args: readonly string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv },
+  options: { cwd: string; env: NodeJS.ProcessEnv; input?: string },
 ): Promise<{ stdout: string; stderr: string }> {
-  const child = spawn(executable, [...args], { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(executable, [...args], {
+    cwd: options.cwd,
+    env: options.env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  child.stdin?.end(options.input);
   let stdout = '';
   let stderr = '';
   child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });

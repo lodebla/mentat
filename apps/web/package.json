@@ -13,6 +13,7 @@
     "@mentat/db": "workspace:*",
     "@mentat/engine": "workspace:*",
     "@mentat/sdk": "workspace:*",
+    "@mentat/secrets": "workspace:*",
     "@sinclair/typebox": "0.34.52",
     "argon2": "0.45.2",
     "next": "16.4.6",

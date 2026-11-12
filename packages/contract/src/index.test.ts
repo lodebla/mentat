@@ -8,6 +8,10 @@ import {
   ClientOutdatedEventSchema,
   CompletedReceiptSchema,
   CommandIdReusedErrorSchema,
+  CredentialMetadataSchema,
+  CredentialVaultStatusSchema,
+  InstanceCredentialRequestSchema,
+  RecoverSecretsRequestSchema,
   ConflictCommandErrorSchema,
   EventHistoryPageSchema,
   NotFoundErrorSchema,
@@ -37,6 +41,46 @@ describe('contract formats', () => {
     expect(Value.Check(ProjectSnapshotSchema, { ...snapshot, createdAt: 'not-a-date' })).toBe(false);
     expect(Value.Check(UuidV7Schema, '01942f85-ae76-7c2a-8fcf-6d991861209b')).toBe(true);
     expect(Value.Check(UuidV7Schema, 'not-a-uuid')).toBe(false);
+  });
+});
+
+describe('credential contracts', () => {
+  const metadata = {
+    credentialId: '123e4567-e89b-42d3-a456-426614174000',
+    ownerKind: 'instance',
+    kind: 'provider_api_key',
+    provider: 'openai',
+    sourceId: null,
+    origin: null,
+    lastFour: 'last',
+    linkedAt: '2026-01-02T03:04:05.000Z',
+  };
+
+  it('allows metadata but rejects a returned secret or unexpected properties', () => {
+    expect(Value.Check(CredentialMetadataSchema, metadata)).toBe(true);
+    expect(Value.Check(CredentialMetadataSchema, { ...metadata, value: 'must-not-be-returned' })).toBe(false);
+    expect(Value.Check(InstanceCredentialRequestSchema, {
+      kind: 'provider_api_key',
+      provider: 'openai',
+      value: 'secret-value',
+    })).toBe(true);
+    expect(Value.Check(InstanceCredentialRequestSchema, {
+      kind: 'provider_api_key',
+      provider: 'openai',
+      value: 'secret-value',
+      ownerId: 'someone-else',
+    })).toBe(false);
+  });
+
+  it('requires an explicit credential discard and models locked key states', () => {
+    expect(Value.Check(RecoverSecretsRequestSchema, { action: 'discard', confirmation: 'DISCARD_CREDENTIALS' })).toBe(true);
+    expect(Value.Check(RecoverSecretsRequestSchema, { action: 'discard' })).toBe(false);
+    expect(Value.Check(CredentialVaultStatusSchema, {
+      keyState: 'missing',
+      credentialCount: 2,
+      rotationPending: 2,
+      rotationInProgress: false,
+    })).toBe(true);
   });
 });
 

@@ -5,7 +5,9 @@
   "type": "module",
   "dependencies": {
     "@mentat/db": "workspace:*",
+    "@mentat/secrets": "workspace:*",
     "@mentat/engine": "workspace:*",
-    "argon2": "0.45.2"
+    "argon2": "0.45.2",
+    "pg-boss": "12.38.2"
   }
 }

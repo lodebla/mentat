@@ -159,6 +159,43 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     await expect(page.getByRole('status')).toContainText('nuovi lavori sono sospesi');
     await learnerRow.getByRole('button', { name: 'Riattiva account' }).click();
     await expect(learnerRow).toContainText('account attivo');
+
+    const instanceSecret = 'e2e-instance-key-secret-1001';
+    await page.getByLabel('Credenziale').fill(instanceSecret);
+    await page.getByRole('button', { name: 'Salva credenziale cifrata' }).click();
+    await expect(page.locator('p[aria-live="polite"]')).toContainText('Credenziale d’istanza aggiornata.');
+    await expect(page.getByText('ultime cifre: 1001')).toBeVisible();
+    await expect(page.locator('body')).not.toContainText(instanceSecret);
+    await expect(page.locator('#instance-credential-value')).toHaveValue('');
+
+    await page.goto('/account');
+    await page.getByLabel('Token di accesso').fill('e2e-personal-oauth-secret-2002');
+    await page.getByLabel('Token di rinnovo (opzionale)').fill('e2e-refresh-secret-3003');
+    await page.getByRole('button', { name: 'Collega OAuth' }).click();
+    await expect(page.locator('p[aria-live="polite"]')).toContainText('OAuth collegato.');
+    await expect(page.getByText(/ultime cifre: 2002/)).toBeVisible();
+    await expect(page.locator('body')).not.toContainText('e2e-personal-oauth-secret-2002');
+    await expect(page.locator('body')).not.toContainText('e2e-refresh-secret-3003');
+
+    await page.getByLabel('ID della fonte').fill('11111111-1111-4111-8111-111111111111');
+    await page.getByLabel('Origine HTTPS autorizzata').fill('https://git.example.test');
+    await page.getByLabel('Token Git in sola lettura').fill('e2e-git-secret-4004');
+    await page.getByRole('button', { name: 'Collega token Git' }).click();
+    await expect(page.locator('p[aria-live="polite"]')).toContainText('Token Git collegato');
+    await expect(page.getByText(/ultime cifre: 4004/)).toBeVisible();
+    await expect(page.locator('body')).not.toContainText('e2e-git-secret-4004');
+    await page.getByRole('button', { name: 'Scollega token Git' }).click();
+    await expect(page.locator('p[aria-live="polite"]')).toContainText('Revocalo anche presso il servizio Git');
+    await page.getByRole('button', { name: 'Scollega OAuth' }).click();
+    await expect(page.locator('p[aria-live="polite"]')).toContainText('Revoca la sessione presso il provider');
+    for (const secret of [
+      'e2e-instance-key-secret-1001',
+      'e2e-personal-oauth-secret-2002',
+      'e2e-refresh-secret-3003',
+      'e2e-git-secret-4004',
+    ]) {
+      expect(consoleRecords.join('\n')).not.toContain(secret);
+    }
   } finally {
     releaseProjectEvents();
     await mirror?.close();

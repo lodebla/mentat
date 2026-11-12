@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@mentat/db": "workspace:*",
+    "@mentat/secrets": "workspace:*",
     "@mentat/engine": "workspace:*",
     "pg-boss": "12.38.2"
   }

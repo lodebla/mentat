@@ -4,9 +4,11 @@ import { fixedClock, systemClock, type Clock } from '@mentat/engine';
 import {
   createDatabase,
   projectCreationQueue,
+  secretRotationQueue,
   type DatabaseConnection,
   type DatabaseEventListener,
 } from '@mentat/db';
+import { CredentialVault } from '@mentat/secrets/vault';
 import { authConfiguration, type AuthConfiguration } from './config';
 
 export interface WebRuntime {
@@ -16,6 +18,7 @@ export interface WebRuntime {
   readonly auth: AuthConfiguration;
   readonly projectEventNotifications: EventEmitter;
   readonly eventListener: DatabaseEventListener;
+  readonly vault: CredentialVault;
 }
 
 type RuntimeGlobal = typeof globalThis & { mentatWebRuntime?: Promise<WebRuntime> };
@@ -42,11 +45,14 @@ async function startRuntime(): Promise<WebRuntime> {
   }
 
   const boss = new PgBoss({ connectionString });
+  const vault = new CredentialVault(database.pool);
   const projectEventNotifications = new EventEmitter();
   let eventListener: DatabaseEventListener | undefined;
   try {
+    const vaultStatus = await vault.initialize();
     await boss.start();
     await boss.createQueue(projectCreationQueue);
+    await boss.createQueue(secretRotationQueue);
     eventListener = await database.pool.connect();
     await eventListener.query('LISTEN mentat_project_events');
     eventListener.on('notification', (notification) => {
@@ -64,8 +70,10 @@ async function startRuntime(): Promise<WebRuntime> {
       auth,
       projectEventNotifications,
       eventListener,
+      vault,
     };
     await dispatchAcceptedWorks(runtime);
+    if (vaultStatus.rotationInProgress) await enqueueCredentialRotation(runtime);
     return runtime;
   } catch (error) {
     eventListener?.release();
@@ -81,6 +89,9 @@ export async function enqueueWork(runtime: WebRuntime, workId: string): Promise<
     'UPDATE work_items SET queued_at = COALESCE(queued_at, $2) WHERE id = $1',
     [workId, runtime.clock.now()],
   );
+}
+export async function enqueueCredentialRotation(runtime: WebRuntime): Promise<void> {
+  await runtime.boss.send(secretRotationQueue, {}, { retryLimit: 5, retryDelay: 30, expireInSeconds: 300 });
 }
 
 async function dispatchAcceptedWorks(runtime: WebRuntime): Promise<void> {
