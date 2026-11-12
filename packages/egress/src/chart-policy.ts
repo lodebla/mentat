@@ -1,7 +1,7 @@
 import type { HostPolicy } from './egress';
 
 /** Policy for every hop of chart data downloads; egress still enforces public HTTPS addresses. */
-export function chartDataPolicy(environment: NodeJS.ProcessEnv = process.env): HostPolicy {
+export function chartDataPolicy(environment: Record<string, string | undefined> = process.env): HostPolicy {
   const enabled = environment.MENTAT_CHART_DATA_ENABLED ?? 'true';
   if (enabled !== 'true' && enabled !== 'false') throw new Error('MENTAT_CHART_DATA_ENABLED must be true or false.');
   const configured = environment.MENTAT_CHART_DATA_HOSTS?.trim();

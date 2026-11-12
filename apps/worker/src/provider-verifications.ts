@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { PgBoss } from 'pg-boss';
+import { readLimits } from '../../../packages/instance/src/limits';
 import {
   classifyProviderAttempt,
   costOfInvocation,
@@ -432,7 +433,7 @@ export async function processProviderVerification(input: ProviderVerificationWor
       const result = await invokePiAi({
         ...session,
         input: prompt,
-        silenceTimeoutMs: 60_000,
+        silenceTimeoutMs: readLimits().modelSilenceMs,
         fetch: input.fetch,
         now: input.now,
         onPayload: async (payload, model) => {

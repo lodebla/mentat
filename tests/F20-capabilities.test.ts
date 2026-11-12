@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-function capabilities(environment: NodeJS.ProcessEnv): unknown {
+function capabilities(environment: Record<string, string | undefined>): unknown {
   const output = execFileSync(process.execPath, ['--import', 'tsx', 'apps/cli/src/index.ts', 'capabilities', '--json'], {
     encoding: 'utf8',
     env: { ...process.env, ...environment },

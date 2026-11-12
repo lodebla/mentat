@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { readLimits } from '../../../packages/instance/src/limits';
 import { EgressError, egressRequest, type HostPolicy } from '@mentat/egress';
 import {
   DEFAULT_REPOSITORY_EXCLUSIONS,
@@ -20,8 +21,7 @@ const maximumTransferredBytes = 1_000_000_000;
 const maximumPostBytes = 16 * 1024 * 1024;
 const maximumTreeOutputBytes = 64 * 1024 * 1024;
 const maximumBatchOutputBytes = maximumTransferredBytes + 64 * 1024 * 1024;
-const maximumRepositoryFiles = 20_000;
-const maximumRepositoryTextBytes = 50_000_000;
+const { repositoryMaxFiles: maximumRepositoryFiles, repositoryMaxTextBytes: maximumRepositoryTextBytes, repositorySilenceMs } = readLimits();
 
 interface ImportWorkRow {
   readonly id: string;
@@ -287,8 +287,19 @@ async function startGitBridge(repositoryUrl: string): Promise<GitBridge> {
   let remoteBase = repositoryUrl;
   let transferredBytes = 0;
   let bridgeFailure: BridgeFailure | undefined;
+  let activeRequests = 0;
+  let silenceTimer: ReturnType<typeof setTimeout> | undefined;
+  const resetSilenceTimer = () => {
+    clearTimeout(silenceTimer);
+    silenceTimer = setTimeout(() => {
+      bridgeFailure = { code: 'repository_unavailable', message: 'Il server Git non risponde. Riprova.' };
+      abortController.abort();
+    }, repositorySilenceMs);
+  };
 
   const server = createServer((request, response) => {
+    activeRequests += 1;
+    resetSilenceTimer();
     void (async () => {
       if (request.method !== 'GET' && request.method !== 'POST') {
         response.writeHead(405).end();
@@ -328,6 +339,7 @@ async function startGitBridge(repositoryUrl: string): Promise<GitBridge> {
       const contentTypeHeader = remote.headers['content-type'];
       response.writeHead(remote.status, typeof contentTypeHeader === 'string' ? { 'content-type': contentTypeHeader } : {});
       await streamResponseBody(remote.body, response, (count) => {
+        resetSilenceTimer();
         transferredBytes += count;
         if (transferredBytes > maximumTransferredBytes) {
           throw new RepositoryImportFailure('repository_too_large', 'Il repository supera il limite di trasferimento consentito.');
@@ -341,6 +353,9 @@ async function startGitBridge(repositoryUrl: string): Promise<GitBridge> {
       }
       if (!response.headersSent) response.writeHead(502).end();
       else response.destroy();
+    }).finally(() => {
+      activeRequests -= 1;
+      if (activeRequests === 0) clearTimeout(silenceTimer);
     });
   });
   const listening = Promise.withResolvers<void>();
@@ -357,6 +372,7 @@ async function startGitBridge(repositoryUrl: string): Promise<GitBridge> {
     url: `http://127.0.0.1:${address.port}/`,
     failure: () => bridgeFailure,
     async close() {
+      clearTimeout(silenceTimer);
       abortController.abort();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },

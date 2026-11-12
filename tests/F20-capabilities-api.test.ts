@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { MentatClient } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
@@ -15,7 +16,10 @@ it('reports capabilities only to the instance administrator', async () => {
   });
   expect(response.status).toBe(201);
   const cookie = response.headers.get('set-cookie')!.split(';')[0]!;
-  const result = await fetch(`${base}/api/admin/capabilities`, { headers: { cookie } });
-  expect(result.status).toBe(200);
-  expect(await result.json()).toMatchObject({ email: { available: false, reason: expect.any(String) } });
+  const client = new MentatClient({ baseUrl: base, fetch: (input, init = {}) => {
+    const headers = new Headers(init.headers);
+    headers.set('cookie', cookie);
+    return fetch(input, { ...init, headers });
+  } });
+  expect(await client.getCapabilities()).toMatchObject({ email: { available: false, reason: expect.any(String) } });
 }, 30_000);

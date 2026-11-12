@@ -1,0 +1,9 @@
+{
+  "modelSilenceMs": 60000,
+  "repositorySilenceMs": 60000,
+  "repositoryMaxFiles": 20000,
+  "repositoryMaxTextBytes": 50000000,
+  "roadmapRestarts": 1,
+  "workerConcurrency": 4,
+  "workerInteractiveReserved": 1
+}
