@@ -580,13 +580,18 @@ describe('transactional contracts of evaluative work', () => {
       blocker.release();
     }
     await expect(client.getExercise(projectId, exerciseId)).resolves.toMatchObject({ phase: 'evaluating' });
+    // An open evaluation must retain its received output through retention and recovery.
+    await database.pool.query(
+      `UPDATE provider_attempts SET completed_at = $2
+       WHERE evaluation_run_id = (SELECT cycle_id FROM work_items WHERE exercise_id = $1)`,
+      [exerciseId, new Date(environment.clock.now().getTime() - 91 * 86_400_000)],
+    );
+    expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 0 });
     await client.configureModel({
       role: 'reviewer', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local',
       model: 'replacement-model', endpointCredentialId, apiKeyCredentialId: null,
       parameters: { reasoningEffort: 'high' },
     });
-
-
     const savedKey = `${environment.masterKeyFile}.saved`;
     await rename(environment.masterKeyFile, savedKey);
     try {
@@ -603,6 +608,8 @@ describe('transactional contracts of evaluative work', () => {
         'SELECT reviewer_version FROM exercise_evidences WHERE exercise_id = $1', [exerciseId],
       );
       expect(evidence.rows[0]?.reviewer_version).toContain(originalReviewer.modelConfigId.slice(0, 12));
+      expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 1 });
+      expect(await client.getExercise(projectId, exerciseId)).toEqual(recovered);
     } finally {
       await environment.killWorkers();
       await rename(savedKey, environment.masterKeyFile);

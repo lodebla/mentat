@@ -145,6 +145,10 @@ Il comando riusa un account di prova esistente solo se anno e password corrispon
 
 Prima dell’accesso alla home browser, admin e learner devono completare una scelta per i livelli di telemetria. Diagnostica e Qualità partono attive con opt-out, Contenuti parte disattivo; l’autorizzazione effettiva combina la scelta dell’istanza self-hosted con quella dell’account, mentre managed usa la scelta dell’account. Minorenni e account di prova non possono attivare Qualità o Contenuti; una revoca blocca subito i nuovi invii e resta distinta dalla cancellazione di copie telemetriche già raccolte, non disponibile in questo MVP senza pipeline di raccolta. `/telemetry` mostra finalità, versione e destinazione configurata. In assenza di `MENTAT_TELEMETRY_DESTINATION` mostra che non è configurata alcuna destinazione e che non si inviano dati; la pipeline di raccolta non è implementata in questo MVP. Simulazioni e vista tester appartengono a Iterazione continua.
 
+### Conservazione tecnica
+
+Il worker applica la scadenza all'avvio e poi ogni giorno. L'operatore può applicarla subito con `docker compose exec -T app pnpm mentat retention apply`: il risultato JSON riporta soltanto il numero aggregato `expiredAttempts`, senza identificativi o contenuti. I contenuti tecnici degli attempt conclusi scadono dopo 90 giorni; un output grezzo necessario a un lavoro ancora aperto rimane fino alla sua conclusione. Le misure di invocazione e i fatti, le risposte, le evidenze, le ricevute e i piani pedagogici restano dati del prodotto per la durata dell'account. La copia telemetrica è separata, dipende dalle preferenze e non è necessaria alla registrazione autoritativa; la pipeline di esportazione non è ancora implementata.
+
 Per cambiare la porta host: `MENTAT_PORT=3417 docker compose up --build`; Compose conserva account, progetti e lavori nel volume Postgres. `docker compose down` conserva il volume; `docker compose down -v` lo elimina.
 
 ## Credenziali cifrate e backup
@@ -204,6 +208,8 @@ pnpm test:e2e
 `packages/contract/src` è la fonte condivisa degli schemi e dei tipi; `packages/sdk/src` li valida per ogni client pubblico. I ticket che aggiungono comandi, fatti o viste estendono questo contratto, senza introdurre ricevute, cursori o famiglie SSE parallele. I comandi di progetto implementati sono `POST /api/projects` (`create_project`) e `POST /api/projects/{projectId}/commands/activate_session`.
 
 `create_project` riceve `topic` e `goal` con `expectedKnowledge` e `expectedCapabilities`, le risposte alle due domande iniziali; i fatti SSE e lo snapshot di `GET /api/projects/{projectId}` conservano entrambi i campi. La ricevuta `202 accepted` resta soltanto una conferma del comando e non contiene lo stato del progetto.
+
+`propose_performances` avvia una proposta del Tutor a partire dagli obiettivi e dalle eventuali risposte diagnostiche; il risultato o l'errore arriva come fatto e nello snapshot, non nella ricevuta. `confirm_performances` salva la selezione con `expectedVersion`: lo stesso comando è idempotente e una versione superata richiede il riallineamento. Il vincolo di due–cinque riguarda esclusivamente la proposta, non la selezione del learner. Diagnosi e punto di partenza stimato sono contesto della generazione, non evidenza o progresso.
 
 `activate_session` riceve `commandId`, `expectedActivationVersion` e `nodeId`; per riprendere una sessione sospesa accetta anche `sessionId`. La versione è verificata sotto lock del progetto: nella stessa transazione il focus precedente viene sospeso, la destinazione attivata o ripresa, la versione incrementata e `session_switched` registrato. Un esercizio senza risposta blocca il cambio con `409 conflict`; una versione superata restituisce `409 stale` con lo snapshot da ricaricare. Lo snapshot include focus attivo e sospeso con le attività strutturate e i loro ID; le valutazioni tardive restano associate alla sessione d’origine e non cambiano il focus.
 
@@ -302,3 +308,34 @@ Un operatore self-hosted collega prima le credenziali d’istanza con `mentat cr
 La verifica è esplicita: `mentat models verify [ruolo] [--model-config-id <id>]` accoda la verifica approvata dall’operatore per il ruolo indicato; senza ruolo, accoda una verifica per ciascun ruolo configurato. Non parte all’avvio né viene annullata dalla disconnessione del client. `mentat models status --id <verification-id>` legge lo snapshot. Le API amministrative corrispondenti sono `POST /api/models/configurations`, `GET /api/models/configurations`, `POST /api/models/verify` (con `approved: true`) e `GET /api/models/verify/<verification-id>`. `POST /api/models/verify` accetta opzionalmente `projectId`, soltanto per un progetto dell’amministratore, per trasmettere la preview operativa del lavoro nel flusso di progetto. La preview usa `workId`, non una voce Tutor; `failed` e `uncertain` rendono recuperabile `interruptedResponse` nello snapshot amministrativo. Le configurazioni e gli snapshot non contengono ID delle credenziali; il raw output resta soltanto nell’archivio interno degli attempt.
 
 Il worker crea l’attempt persistito prima della richiesta pi-ai, disattiva i retry SDK e conserva risposta grezza e usage prima della validazione. Il testo parziale viene salvato nell’attempt circa ogni secondo e non ottiene una sequenza di progetto. Una disconnessione del client non passa un segnale di cancellazione al provider. Le risposte con rifiuto certo sono riprogrammate secondo `waitAfterRejection`; i contatori di ruolo derivano dagli attempt persistiti, così una ripartenza non ripete un esito `uncertain`.
+
+## Distribuzione e capacità
+
+L'immagine usa Node 24 e include Git; app e worker condividono la stessa immagine. Per una build rilasciabile passare il commit effettivo, e per un fork il proprio repository:
+
+```sh
+MENTAT_SOURCE_COMMIT="$(git rev-parse HEAD)" \
+MENTAT_SOURCE_URL="https://example.org/organizzazione/fork" docker compose build
+docker compose up -d
+docker compose exec -T app pnpm mentat build-info
+docker compose exec -T app pnpm mentat capabilities --json
+```
+
+Senza `MENTAT_SOURCE_COMMIT` la build dichiara `unknown`, non un commit inventato. Il file `/app/build-info.json` contiene URL, commit e versione; `MENTAT_LEARN_REPOSITORY_URL` sovrascrive l'URL per l'istanza. `GET /api/admin/capabilities` richiede un amministratore self-hosted e, come la CLI, indica disponibilità e motivo delle funzioni disattivate. L'importazione da cartella locale non è ancora disponibile; non montare una radice con permessi di scrittura. `MENTAT_GIT_INTERNAL_HOSTS` contiene host Git interni precisi separati da virgole, eventualmente con porta: sono trattati come fonti private.
+
+La futura importazione di cartelle locali può montare un'unica radice nel solo worker, in sola lettura, con `MENTAT_REPOSITORY_ROOT=/percorso docker compose -f compose.yaml -f compose.local-repositories.yaml up`; deve applicare l'isolamento per sottocartella prima di abilitare la funzione. La policy per i futuri dati dei grafici è configurata con `MENTAT_CHART_DATA_ENABLED=false` per disattivarli, o con `MENTAT_CHART_DATA_HOSTS=uno.example,due.example` per limitarne i siti; senza lista resta valido qualsiasi host HTTPS pubblico. Ogni redirect deve riapplicare la policy e i controlli di rete condivisi.
+
+I valori iniziali reversibili sono in `config/limits.json`: timeout di silenzio per modelli e Git, dimensione e numero dei file importati, ripartenze roadmap e posti worker. Per cambiarli montare un file JSON completo in sola lettura nel worker e impostare `MENTAT_LIMITS_FILE` al percorso nel container; tutti i worker dell'istanza devono usare gli stessi valori. Una configurazione incompleta o incoerente è rifiutata all'avvio. Le ripartenze roadmap sono usate dal relativo flusso quando sarà disponibile.
+
+Postgres e dati applicativi risiedono nel volume `mentat-data`; la chiave master è nel volume separato `mentat-keyring`, escluso dal dump. Il worker usa spazio temporaneo effimero nel container; non usarlo per dati da conservare. I backup richiedono dump e keyring separati, conservati al massimo 90 giorni; seguire la procedura di cancellazione e ripristino prima di riaprire l'istanza. `down` conserva i volumi, `down -v` li elimina.
+
+Dietro un proxy TLS usare HTTP/2 fra browser e proxy per permettere più schede, disabilitare buffering e cache per SSE e lasciare un timeout di lettura superiore ai ping. `nginx.conf.example` mostra una configurazione nginx da adattare a dominio e certificati; l'app invia anche `X-Accel-Buffering: no`. Non pubblicare direttamente la porta applicativa su una rete non fidata. È consigliato limitare l'uscita del worker con un firewall.
+
+Pele è fissato a `1.13.0` per web e worker; verificare il changelog prima di aggiornarlo. Il processo di controllo del worker ha heap V8 di 256 MB, vieta generazione di codice da stringhe e viene terminato dopo 15 secondi: dimensionare la memoria del container includendo il processo figlio. Questi limiti non sostituiscono un limite di memoria del container.
+
+Il codice non ha ancora una licenza: tutti i diritti sono riservati.
+L'operatore self-hosted può leggere i soli aggregati di costo con `docker compose exec -T app pnpm mentat measurements costs`. `spentUsd` somma importi comunicati dai provider e stime a consumo; `subscriptionEquivalentUsd` è un equivalente a consumo, non un addebito. `byProvenance` e `withoutKnownCost` distinguono le chiamate senza costo noto. Gli importi sono in USD, senza conversioni o costi infrastrutturali; la risposta non contiene modelli, richieste o contenuti individuali.
+
+`docker compose exec -T app pnpm mentat measurements jobs` restituisce conteggi per tipo, occupazione, attesa e durate medie; nessun contenuto o identificativo individuale. `worker_executions` conserva per ogni consegna identità lavoro e ciclo, tipo, priorità (`1` interattivo, `-1` background), accodamento, acquisizione, posto, avvio, fine ed esito. La prima acquisizione può precedere l'avvio effettivo in attesa di un posto. Un riavvio marca interrotte le consegne la cui connessione PostgreSQL è scomparsa. Queste misure sono di prodotto e non dipendono dal consenso alla telemetria.
+
+Il worker usa per default quattro posti, di cui uno riservato agli interattivi: `MENTAT_WORKER_SLOTS` e `MENTAT_WORKER_RESERVED_INTERACTIVE` li cambiano nell'ambiente del worker o di Compose; la riserva deve essere non negativa e minore del totale. Tutti i worker collegati allo stesso database devono usare gli stessi valori. Creazione progetto e valutazione sono interattive; importazione repository, verifica modello e rotazione credenziali sono background. Gli interattivi in attesa precedono nuovi background, senza interrompere quelli già avviati. Il runtime Tutor nell'API non acquisisce posti worker.

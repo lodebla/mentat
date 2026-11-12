@@ -28,6 +28,7 @@ describe('costOfInvocation', () => {
 
   it('never turns missing data into zero', () => {
     expect(costOfInvocation({ attemptClass: 'uncertain', accessMode: 'api_key', usage, catalogPrice: price })).toEqual({ usd: null, provenance: 'unknown' });
+    expect(costOfInvocation({ attemptClass: 'uncertain', accessMode: 'api_key', providerReportedUsd: 0.4 })).toEqual({ usd: null, provenance: 'unknown' });
     expect(costOfInvocation({ attemptClass: 'failed', accessMode: 'api_key', catalogPrice: price })).toEqual({ usd: null, provenance: 'unknown' });
     expect(costOfInvocation({ attemptClass: 'received', accessMode: 'local', usage })).toEqual({ usd: null, provenance: 'unavailable' });
     expect(costOfInvocation({ attemptClass: 'received', accessMode: 'api_key', usage })).toEqual({ usd: null, provenance: 'unavailable' });

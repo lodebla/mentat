@@ -386,7 +386,7 @@ export async function listEvaluationAttempts(pool: Pool, runId: string): Promise
   const result = await pool.query<ProviderAttemptRow>(
     `SELECT id, verification_id, work_id, cycle_id, model_config_id, attempt_number, status, attempt_class, cause,
             validation, unavailability, started_at, completed_at, duration_ms, first_token_ms, provider_status,
-            retry_after_ms, request_capabilities, error_message, raw_output, token_usage, cost_usd, cost_provenance
+            retry_after_ms, request_capabilities, error_message, raw_output, token_usage, cost_usd, cost_provenance, catalog_estimate_usd, provider_reported_usd
      FROM provider_attempts WHERE evaluation_run_id = $1 ORDER BY attempt_number`,
     [runId],
   );

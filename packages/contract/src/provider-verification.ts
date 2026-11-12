@@ -171,8 +171,8 @@ const ProviderUnavailabilitySchema = Type.Union([
 ]);
 
 const ProviderUsageSchema = Type.Object({
-  input: Type.Integer({ minimum: 0 }),
-  output: Type.Integer({ minimum: 0 }),
+  input: Type.Optional(Type.Integer({ minimum: 0 })),
+  output: Type.Optional(Type.Integer({ minimum: 0 })),
   cacheRead: Type.Optional(Type.Integer({ minimum: 0 })),
   cacheWrite: Type.Optional(Type.Integer({ minimum: 0 })),
   reasoning: Type.Optional(Type.Integer({ minimum: 0 })),
@@ -212,6 +212,8 @@ export const ProviderAttemptSnapshotSchema = Type.Object({
   durationMs: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
   firstTokenMs: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
   usage: Type.Union([ProviderUsageSchema, Type.Null()]),
+  catalogEstimateUsd: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]),
+  providerReportedUsd: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]),
   cost: InvocationCostSchema,
 }, { additionalProperties: false });
 

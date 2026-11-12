@@ -55,6 +55,8 @@ export interface ProviderAttemptRecord {
   readonly rawOutput: unknown;
   readonly tokenUsage: Record<string, number> | null;
   readonly costUsd: number | null;
+  readonly catalogEstimateUsd: number | null;
+  readonly providerReportedUsd: number | null;
   readonly costProvenance: string;
   readonly partialText: string | null;
   readonly partialTextAt: Date | null;
@@ -129,6 +131,8 @@ export interface ProviderAttemptRow {
   raw_output: unknown;
   token_usage: Record<string, number> | null;
   cost_usd: string | null;
+  catalog_estimate_usd: string | null;
+  provider_reported_usd: string | null;
   partial_text: string | null;
   partial_text_at: Date | null;
   partial_text_retracted: boolean;
@@ -194,6 +198,8 @@ export function mapAttempt(row: ProviderAttemptRow): ProviderAttemptRecord {
     rawOutput: row.raw_output,
     tokenUsage: row.token_usage,
     costUsd: row.cost_usd === null ? null : Number(row.cost_usd),
+    catalogEstimateUsd: row.catalog_estimate_usd === null ? null : Number(row.catalog_estimate_usd),
+    providerReportedUsd: row.provider_reported_usd === null ? null : Number(row.provider_reported_usd),
     costProvenance: row.cost_provenance ?? 'unknown',
     partialText: row.partial_text,
     partialTextAt: row.partial_text_at,
@@ -345,7 +351,7 @@ export async function listProviderAttempts(pool: Pool, verificationId: string): 
   const result = await pool.query<ProviderAttemptRow>(
     `SELECT id, verification_id, work_id, cycle_id, model_config_id, attempt_number, status, attempt_class, cause,
             validation, unavailability, started_at, completed_at, duration_ms, first_token_ms, provider_status,
-            retry_after_ms, request_capabilities, error_message, raw_output, token_usage, cost_usd, cost_provenance,
+            retry_after_ms, request_capabilities, error_message, raw_output, token_usage, cost_usd, cost_provenance, catalog_estimate_usd, provider_reported_usd,
             partial_text, partial_text_at, partial_text_retracted
      FROM provider_attempts WHERE verification_id = $1 ORDER BY attempt_number`,
     [verificationId],
@@ -497,6 +503,8 @@ export async function recordProviderAttemptReceived(
     readonly rawOutput: unknown;
     readonly tokenUsage: Record<string, number> | null;
     readonly costUsd: number | null;
+    readonly catalogEstimateUsd: number | null;
+    readonly providerReportedUsd: number | null;
     readonly costProvenance: string;
     readonly completedAt: Date;
     readonly durationMs: number;
@@ -507,10 +515,10 @@ export async function recordProviderAttemptReceived(
   const result = await pool.query(
     `UPDATE provider_attempts SET status = 'received', attempt_class = 'received', validation = 'pending',
        raw_output = $2, token_usage = $3, cost_usd = $4, cost_provenance = $5, completed_at = $6,
-       duration_ms = $7, first_token_ms = $8, provider_status = $9
+       duration_ms = $7, first_token_ms = $8, provider_status = $9, catalog_estimate_usd = $10, provider_reported_usd = $11
      WHERE id = $1 AND status = 'sending'`,
     [input.providerAttemptId, input.rawOutput, input.tokenUsage, input.costUsd, input.costProvenance,
-      input.completedAt, input.durationMs, input.firstTokenMs, input.providerStatus],
+      input.completedAt, input.durationMs, input.firstTokenMs, input.providerStatus, input.catalogEstimateUsd, input.providerReportedUsd],
   );
   if (result.rowCount !== 1) throw new Error('Received provider output could not be persisted before validation.');
 }

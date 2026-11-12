@@ -1,11 +1,15 @@
 import { randomUUID } from 'node:crypto';
+import { readLimits } from '../../../packages/instance/src/limits';
 import { PgBoss } from 'pg-boss';
 import { fixedClock, systemClock, type Clock } from '@mentat/engine';
 import {
+  applyTechnicalRetention,
+  claimWorkForQueue,
   createDatabase,
   exerciseEvaluationQueue,
   modelVerificationQueue,
   projectCreationQueue,
+  performanceProposalQueue,
   queueForWorkType,
   repositoryImportQueue,
   secretRotationQueue,
@@ -25,6 +29,8 @@ import {
   type ExerciseEvaluationWorkerInput,
 } from './exercise-evaluations';
 import { processRepositoryImport } from './repository-import';
+import { processPerformanceProposal } from './performance-proposals';
+import { WorkerSlots } from './worker-slots';
 
 interface CreateProjectJob {
   readonly workId: string;
@@ -54,11 +60,19 @@ async function dispatchPending(database: DatabaseConnection, boss: PgBoss, clock
     `SELECT w.id, w.work_type FROM work_items w
      JOIN accounts a ON a.id = w.account_id
      WHERE w.status = 'accepted' AND w.queued_at IS NULL AND a.deactivated_at IS NULL
-       AND w.work_type IN ('create_project', 'import_repository')
+       AND w.work_type IN ('create_project', 'import_repository', 'propose_performances')
      ORDER BY w.accepted_at`,
   );
   for (const { id, work_type } of pending.rows) {
-    await boss.send(queueForWorkType(work_type), { workId: id }, { id, retryLimit: 0 });
+    if (work_type === 'propose_performances') {
+      await claimWorkForQueue(database.pool, id, clock.now(), (client) =>
+        boss.send(performanceProposalQueue, { workId: id }, {
+          id: randomUUID(), retryLimit: 0, priority: 1,
+          db: { executeSql: (text, values) => client.query(text, values) },
+        }));
+      continue;
+    }
+    await boss.send(queueForWorkType(work_type), { workId: id }, { id, retryLimit: 0, priority: work_type === 'create_project' ? 1 : -1 });
     await database.pool.query(
       `UPDATE work_items SET queued_at = COALESCE(queued_at, $2) WHERE id = $1`,
       [id, clock.now()],
@@ -304,7 +318,7 @@ async function runWork(database: DatabaseConnection, clock: Clock, workId: strin
 }
 
 async function enqueueCredentialRotation(boss: PgBoss): Promise<void> {
-  await boss.send(secretRotationQueue, {}, { retryLimit: 5, retryDelay: 30, expireInSeconds: 300 });
+  await boss.send(secretRotationQueue, {}, { retryLimit: 5, retryDelay: 30, expireInSeconds: 300, priority: -1 });
 }
 
 async function runCredentialRotation(vault: CredentialVault): Promise<void> {
@@ -329,14 +343,20 @@ async function main(): Promise<void> {
 
   const database = createDatabase(connectionString);
   const clock = configuredClock();
+  const configuredSlots = Number(process.env.MENTAT_WORKER_SLOTS || readLimits().workerConcurrency);
+  const slotsDatabase = createDatabase(connectionString, Number.isSafeInteger(configuredSlots) && configuredSlots > 0 ? Math.max(32, configuredSlots * 4 + 4) : 32);
+  const slots = new WorkerSlots(slotsDatabase, () => clock.now());
+  await slots.recover();
   const vault = new CredentialVault(database.pool);
   const vaultStatus = await vault.initialize();
   const boss = new PgBoss({ connectionString });
   await boss.start();
   await boss.createQueue(projectCreationQueue);
   await boss.createQueue(repositoryImportQueue);
+  await boss.createQueue(performanceProposalQueue);
   await boss.createQueue(secretRotationQueue);
   await boss.createQueue(exerciseEvaluationQueue);
+  await database.pool.query(`UPDATE work_items SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE work_type = 'propose_performances' AND status = 'running'`);
   const providerVerifications: ProviderVerificationWorkerInput = {
     database,
     boss,
@@ -351,32 +371,52 @@ async function main(): Promise<void> {
     now: () => clock.now(),
   };
   await startExerciseEvaluationDispatch(exerciseEvaluations);
-  await boss.work<CreateProjectJob>(projectCreationQueue, { localConcurrency: 4 }, async ([job]) => {
+  await boss.work<CreateProjectJob>(projectCreationQueue, { localConcurrency: slots.capacity }, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
-      await runWork(database, clock, job.data.workId);
+      await slots.run({ jobId: job.id, type: 'create_project', interactive: true, workId: job.data.workId }, () => runWork(database, clock, job.data.workId));
     }
   });
-  await boss.work<CreateProjectJob>(repositoryImportQueue, { localConcurrency: 2 }, async ([job]) => {
+  await boss.work<CreateProjectJob>(repositoryImportQueue, { localConcurrency: slots.capacity }, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
-      await processRepositoryImport(database, () => clock.now(), job.data.workId);
+      await slots.run({ jobId: job.id, type: 'import_repository', interactive: false, workId: job.data.workId }, () => processRepositoryImport(database, () => clock.now(), job.data.workId));
     }
   });
-  await boss.work<ModelVerificationJob>(modelVerificationQueue, { localConcurrency: 1 }, async ([job]) => {
+  await boss.work<ModelVerificationJob>(modelVerificationQueue, { localConcurrency: slots.capacity }, async ([job]) => {
     if (job?.data && typeof job.data.verificationId === 'string') {
-      await processProviderVerification(providerVerifications, job.data.verificationId);
+      await slots.run({ jobId: job.id, type: 'model_verification', interactive: false, verificationId: job.data.verificationId }, () => processProviderVerification(providerVerifications, job.data.verificationId));
     }
   });
-  await boss.work<{ readonly workId: string }>(exerciseEvaluationQueue, { localConcurrency: 4 }, async ([job]) => {
+  await boss.work<{ readonly workId: string }>(exerciseEvaluationQueue, { localConcurrency: slots.capacity }, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
-      await processExerciseEvaluation(exerciseEvaluations, job.data.workId);
+      await slots.run({ jobId: job.id, type: 'evaluate_exercise', interactive: true, workId: job.data.workId }, () => processExerciseEvaluation(exerciseEvaluations, job.data.workId));
     }
   });
-  await boss.work(secretRotationQueue, { localConcurrency: 1 }, async () => runCredentialRotation(vault));
+  await boss.work<CreateProjectJob>(performanceProposalQueue, { localConcurrency: slots.capacity }, async ([job]) => {
+    if (job?.data && typeof job.data.workId === 'string') {
+      await slots.run({ jobId: job.id, type: 'propose_performances', interactive: true, workId: job.data.workId }, () => processPerformanceProposal(database, vault, () => clock.now(), job.data.workId));
+    }
+  });
+  await boss.work(secretRotationQueue, { localConcurrency: 1 }, async ([job]) => {
+    if (job) await slots.run({ jobId: job.id, type: 'secret_rotation', interactive: false }, () => runCredentialRotation(vault));
+  });
   if (vaultStatus.rotationInProgress) await enqueueCredentialRotation(boss);
+  await applyTechnicalRetention(database.pool, clock.now());
   await dispatchPending(database, boss, clock);
   let stopping = false;
   let dispatchRunning = false;
   let dispatchInProgress: Promise<void> = Promise.resolve();
+  let retentionInProgress: Promise<void> = Promise.resolve();
+  let retentionRunning = false;
+  const retain = () => {
+    if (stopping || retentionRunning) return;
+    retentionRunning = true;
+    retentionInProgress = applyTechnicalRetention(database.pool, clock.now())
+      .then(() => undefined)
+      .catch((error: unknown) => { console.error('Technical retention failed:', error); })
+      .finally(() => { retentionRunning = false; });
+  };
+  const retentionTimer = setInterval(retain, 24 * 60 * 60 * 1000);
+  retentionTimer.unref();
   const dispatch = () => {
     if (stopping || dispatchRunning) return;
     dispatchRunning = true;
@@ -397,15 +437,17 @@ async function main(): Promise<void> {
     if (shutdownPromise) return shutdownPromise;
     stopping = true;
     clearInterval(dispatchTimer);
+    clearInterval(retentionTimer);
     console.log('WORKER_DRAINING');
     shutdownPromise = (async () => {
       try {
         await Promise.all([
           boss.stop({ graceful: true, timeout: 60_000 }),
           dispatchInProgress,
+          retentionInProgress,
         ]);
       } finally {
-        await database.pool.end();
+        await Promise.all([database.pool.end(), slotsDatabase.pool.end()]);
       }
     })();
     return shutdownPromise;
