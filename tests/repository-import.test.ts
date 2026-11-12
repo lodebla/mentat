@@ -14,6 +14,7 @@ let fixtureDirectory: string;
 let certificate: string;
 let fixture: Server;
 let repositoryUrl: string;
+let repositoryCommit: string;
 let redirectPath: string | null = null;
 let fixtureProtocol = 'version=0';
 let redirectTarget: string | null = null;
@@ -100,8 +101,11 @@ beforeAll(async () => {
   git(['branch', '-M', 'main'], source);
   git(['remote', 'add', 'origin', bare], source);
   git(['push', 'origin', 'main'], source);
+  git(['tag', 'main'], source);
+  git(['push', 'origin', 'refs/tags/main'], source);
   git(['tag', 'v1.0'], source);
   git(['push', 'origin', 'refs/tags/v1.0'], source);
+  repositoryCommit = git(['rev-parse', 'refs/heads/main'], bare).toString('utf8').trim();
   git(['-C', bare, 'config', 'uploadpack.allowFilter', 'true'], fixtureDirectory);
 
   fixture = createServer({ key: readFileSync(keyPath), cert: certificate }, (request, response) => {
@@ -186,6 +190,7 @@ describe('repository import public API', () => {
     const discovery = await client.importRepository(createReceipt.projectId, {
       commandId: newCommandId(),
       url: sameHostRedirectUrl,
+      reference: 'main',
     });
     await awaitProjectEvent(createReceipt.projectId, discovery.seq, 'repository_reference_selection_required');
     const discovered = await client.getProject(createReceipt.projectId);
@@ -194,7 +199,7 @@ describe('repository import public API', () => {
       status: 'awaiting_reference',
       availableReferences: [
         { name: 'refs/heads/main' },
-        { name: 'refs/tags/v1.0' },
+        { name: 'refs/tags/main' },
       ],
     });
 
@@ -255,15 +260,33 @@ describe('repository import public API', () => {
     const otherImport = await otherClient.importRepository(otherProject.projectId, {
       commandId: newCommandId(),
       url: repositoryUrl,
-      reference: 'refs/heads/main',
+      reference: 'refs/tags/main',
     });
     await awaitProjectEvent(otherProject.projectId, otherImport.seq, 'repository_import_succeeded');
+    await expect(otherClient.getProject(otherProject.projectId)).resolves.toMatchObject({
+      repositorySource: { ref: 'refs/tags/main' },
+    });
     await expect(otherClient.readRepositoryFile(otherProject.projectId, 'README.md')).resolves.toMatchObject({
       content: 'Repository fixture\n',
     });
     await expect(otherClient.getProject(createReceipt.projectId)).rejects.toMatchObject({ status: 404 });
     cookie = ownerCookie;
     await expect(client.getProject(otherProject.projectId)).rejects.toMatchObject({ status: 404 });
+    const commitProject = await client.createProject({
+      commandId: newCommandId(),
+      topic: 'Repository commit reference',
+      goal: { expectedKnowledge: 'How commit references are saved.', expectedCapabilities: 'Read an immutable revision.' },
+    });
+    await awaitProjectEvent(commitProject.projectId, commitProject.seq - 1, 'project_created');
+    const commitImport = await client.importRepository(commitProject.projectId, {
+      commandId: newCommandId(),
+      url: repositoryUrl,
+      reference: repositoryCommit,
+    });
+    await awaitProjectEvent(commitProject.projectId, commitImport.seq, 'repository_import_succeeded');
+    await expect(client.getProject(commitProject.projectId)).resolves.toMatchObject({
+      repositorySource: { ref: repositoryCommit, snapshot: { commit: repositoryCommit } },
+    });
 
     const redirectProject = await client.createProject({
       commandId: newCommandId(),
@@ -286,6 +309,17 @@ describe('repository import public API', () => {
       redirectUrl: 'https://moved.example.test/repository.git/info/refs?service=git-upload-pack',
     });
     await expect(client.getRepositoryImportReport(redirectProject.projectId)).rejects.toMatchObject({ status: 404 });
+    const source = join(fixtureDirectory, 'source');
+    writeFileSync(join(source, 'README.md'), 'Repository fixture changed\n');
+    git(['add', 'README.md'], source);
+    git(['commit', '-m', 'Update fixture after import'], source);
+    git(['push', 'origin', 'main'], source);
+    await expect(client.readRepositoryFile(createReceipt.projectId, 'README.md')).resolves.toMatchObject({
+      content: 'Repository fixture\n',
+    });
+    await expect(client.getProject(createReceipt.projectId)).resolves.toMatchObject({
+      repositorySource: { snapshot: { commit: repositoryCommit } },
+    });
   }, 90_000);
 
 });
