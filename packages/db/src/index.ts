@@ -1,0 +1,22 @@
+import { drizzle } from 'drizzle-orm/node-postgres';
+import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
+import * as schema from './schema';
+
+export { schema };
+export type { NodePgDatabase };
+export const projectCreationQueue = 'project.create';
+
+export interface DatabaseConnection {
+  readonly db: NodePgDatabase<typeof schema>;
+  readonly pool: Pool;
+}
+
+export function createDatabase(connectionString = process.env.DATABASE_URL): DatabaseConnection {
+  if (!connectionString) {
+    throw new Error('DATABASE_URL is required.');
+  }
+
+  const pool = new Pool({ connectionString, max: 10, application_name: 'mentat' });
+  return { db: drizzle(pool, { schema }), pool };
+}

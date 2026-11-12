@@ -1,0 +1,241 @@
+import { randomUUID } from 'node:crypto';
+import { PgBoss } from 'pg-boss';
+import { fixedClock, systemClock, type Clock } from '@mentat/engine';
+import { createDatabase, projectCreationQueue, type DatabaseConnection } from '@mentat/db';
+
+interface CreateProjectJob {
+  readonly workId: string;
+}
+
+interface WorkRow {
+  id: string;
+  project_id: string;
+  command_id: string;
+  status: string;
+}
+
+function configuredClock(): Clock {
+  if (process.env.MENTAT_TEST_MODE === '1' && process.env.MENTAT_TEST_NOW) {
+    return fixedClock(new Date(process.env.MENTAT_TEST_NOW));
+  }
+  return systemClock;
+}
+
+async function dispatchPending(database: DatabaseConnection, boss: PgBoss, clock: Clock): Promise<void> {
+  const pending = await database.pool.query<{ id: string }>(
+    `SELECT id FROM work_items WHERE status = 'accepted' AND queued_at IS NULL ORDER BY accepted_at`,
+  );
+  for (const { id } of pending.rows) {
+    await boss.send(projectCreationQueue, { workId: id }, { id, retryLimit: 0 });
+    await database.pool.query(
+      `UPDATE work_items SET queued_at = COALESCE(queued_at, $2) WHERE id = $1`,
+      [id, clock.now()],
+    );
+  }
+}
+
+async function startWork(database: DatabaseConnection, workId: string, now: Date): Promise<WorkRow | null> {
+  const client = await database.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query<WorkRow>(
+      'SELECT id, project_id, command_id, status FROM work_items WHERE id = $1 FOR UPDATE',
+      [workId],
+    );
+    const work = result.rows[0] ?? null;
+    if (!work || work.status === 'completed' || work.status === 'failed') {
+      await client.query('COMMIT');
+      return null;
+    }
+    await client.query(
+      `UPDATE work_items SET status = 'running', started_at = COALESCE(started_at, $2), attempt_count = attempt_count + 1
+       WHERE id = $1`,
+      [workId, now],
+    );
+    await client.query('COMMIT');
+    return work;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function completeWork(database: DatabaseConnection, work: WorkRow, now: Date): Promise<void> {
+  const client = await database.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const current = await client.query<WorkRow>(
+      'SELECT id, project_id, command_id, status FROM work_items WHERE id = $1 FOR UPDATE',
+      [work.id],
+    );
+    if (current.rows[0]?.status === 'completed') {
+      await client.query('COMMIT');
+      return;
+    }
+    if (!current.rows[0]) {
+      throw new Error('The accepted work no longer exists.');
+    }
+
+    const project = await client.query<{
+      id: string;
+      name: string;
+      created_at: Date;
+    }>('SELECT id, name, created_at FROM projects WHERE id = $1 FOR UPDATE', [work.project_id]);
+    const projectRow = project.rows[0];
+    if (!projectRow) {
+      throw new Error('The accepted project no longer exists.');
+    }
+
+    const sequence = await client.query<{ seq: number }>(
+      'SELECT (COALESCE(max(seq), 0) + 1)::int AS seq FROM project_events WHERE project_id = $1',
+      [work.project_id],
+    );
+    const seq = sequence.rows[0]?.seq ?? 1;
+    const snapshot = {
+      projectId: projectRow.id,
+      name: projectRow.name,
+      status: 'ready',
+      asOfSeq: seq,
+      createdAt: projectRow.created_at.toISOString(),
+      updatedAt: now.toISOString(),
+    };
+    await client.query(
+      `UPDATE projects SET status = 'ready', updated_at = $2 WHERE id = $1`,
+      [work.project_id, now],
+    );
+    await client.query(
+      `INSERT INTO project_events (project_id, seq, event_id, event_type, occurred_at, caused_by, data)
+       VALUES ($1, $2, $3, 'project_created', $4, $5, $6::jsonb)`,
+      [work.project_id, seq, randomUUID(), now, work.command_id, JSON.stringify(snapshot)],
+    );
+    await client.query(
+      `UPDATE work_items SET status = 'completed', completed_seq = $2, completed_at = $3, outcome = $4::jsonb
+       WHERE id = $1`,
+      [work.id, seq, now, JSON.stringify({ status: 'created', projectId: work.project_id })],
+    );
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function failWork(database: DatabaseConnection, work: WorkRow, now: Date): Promise<void> {
+  const client = await database.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const current = await client.query<WorkRow>(
+      'SELECT id, project_id, command_id, status FROM work_items WHERE id = $1 FOR UPDATE',
+      [work.id],
+    );
+    if (!current.rows[0] || current.rows[0].status === 'completed' || current.rows[0].status === 'failed') {
+      await client.query('COMMIT');
+      return;
+    }
+    const project = await client.query<{ id: string; name: string; created_at: Date }>(
+      'SELECT id, name, created_at FROM projects WHERE id = $1 FOR UPDATE',
+      [work.project_id],
+    );
+    const projectRow = project.rows[0];
+    if (!projectRow) {
+      await client.query('UPDATE work_items SET status = $2, completed_at = $3, outcome = $4::jsonb WHERE id = $1', [
+        work.id,
+        'failed',
+        now,
+        JSON.stringify({ status: 'failed', reason: 'project_missing' }),
+      ]);
+      await client.query('COMMIT');
+      return;
+    }
+
+    const sequence = await client.query<{ seq: number }>(
+      'SELECT (COALESCE(max(seq), 0) + 1)::int AS seq FROM project_events WHERE project_id = $1',
+      [work.project_id],
+    );
+    const seq = sequence.rows[0]?.seq ?? 1;
+    const snapshot = {
+      projectId: projectRow.id,
+      name: projectRow.name,
+      status: 'failed',
+      asOfSeq: seq,
+      createdAt: projectRow.created_at.toISOString(),
+      updatedAt: now.toISOString(),
+    };
+    await client.query('UPDATE projects SET status = $2, updated_at = $3 WHERE id = $1', [work.project_id, 'failed', now]);
+    await client.query(
+      `INSERT INTO project_events (project_id, seq, event_id, event_type, occurred_at, caused_by, data)
+       VALUES ($1, $2, $3, 'project_creation_failed', $4, $5, $6::jsonb)`,
+      [work.project_id, seq, randomUUID(), now, work.command_id, JSON.stringify(snapshot)],
+    );
+    await client.query(
+      `UPDATE work_items SET status = 'failed', completed_seq = $2, completed_at = $3, outcome = $4::jsonb
+       WHERE id = $1`,
+      [work.id, seq, now, JSON.stringify({ status: 'failed', reason: 'work_failed' })],
+    );
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function runWork(database: DatabaseConnection, clock: Clock, workId: string): Promise<void> {
+  const work = await startWork(database, workId, clock.now());
+  if (!work) {
+    return;
+  }
+
+  try {
+    await completeWork(database, work, clock.now());
+  } catch (error) {
+    await failWork(database, work, clock.now());
+    throw error;
+  }
+}
+
+async function main(): Promise<void> {
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) {
+    throw new Error('DATABASE_URL is required.');
+  }
+
+  const database = createDatabase(connectionString);
+  const clock = configuredClock();
+  const boss = new PgBoss({ connectionString });
+  await boss.start();
+  await boss.createQueue(projectCreationQueue);
+  await boss.work<CreateProjectJob>(projectCreationQueue, { localConcurrency: 4 }, async ([job]) => {
+    if (job?.data && typeof job.data.workId === 'string') {
+      await runWork(database, clock, job.data.workId);
+    }
+  });
+  await dispatchPending(database, boss, clock);
+  console.log('WORKER_READY');
+
+  let stopping = false;
+  const shutdown = async () => {
+    if (stopping) return;
+    stopping = true;
+    await boss.stop({ graceful: true, timeout: 60_000 });
+    await database.pool.end();
+  };
+  process.once('SIGTERM', () => void shutdown().catch((error: unknown) => {
+    console.error('Worker shutdown failed:', error);
+    process.exitCode = 1;
+  }));
+  process.once('SIGINT', () => void shutdown().catch((error: unknown) => {
+    console.error('Worker shutdown failed:', error);
+    process.exitCode = 1;
+  }));
+}
+
+main().catch((error: unknown) => {
+  console.error('Worker failed to start:', error);
+  process.exitCode = 1;
+});

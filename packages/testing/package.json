@@ -1,0 +1,17 @@
+{
+  "name": "@mentat/testing",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@mentat/db": "workspace:*",
+    "@mentat/engine": "workspace:*",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.0"
+  }
+}

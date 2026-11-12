@@ -1,0 +1,99 @@
+import { FormatRegistry, Type, type Static } from '@sinclair/typebox';
+
+FormatRegistry.Set('email', (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value));
+FormatRegistry.Set('uuid', (value) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value));
+FormatRegistry.Set(
+  'date-time',
+  (value) =>
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
+    Number.isFinite(Date.parse(value)),
+);
+
+export const UuidSchema = Type.String({ format: 'uuid' });
+export const UuidV7Schema = Type.String({ format: 'uuid', pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$', minLength: 36, maxLength: 36 });
+export const IsoDateTimeSchema = Type.String({ format: 'date-time' });
+
+
+export const BootstrapRequestSchema = Type.Object(
+  {
+    code: Type.String({ minLength: 32, maxLength: 128 }),
+    email: Type.String({ format: 'email', maxLength: 254 }),
+    password: Type.String({ minLength: 12, maxLength: 256 }),
+  },
+  { additionalProperties: false },
+);
+
+export const LoginRequestSchema = Type.Object(
+  {
+    email: Type.String({ format: 'email', maxLength: 254 }),
+    password: Type.String({ minLength: 1, maxLength: 256 }),
+  },
+  { additionalProperties: false },
+);
+
+export const SessionSchema = Type.Object({ accountId: UuidSchema, email: Type.String({ format: 'email' }) });
+
+export const ErrorResponseSchema = Type.Object(
+  { error: Type.String(), message: Type.String() },
+  { additionalProperties: false },
+);
+
+export const CreateProjectRequestSchema = Type.Object(
+  {
+    commandId: UuidV7Schema,
+    name: Type.String({ minLength: 1, maxLength: 100 }),
+  },
+  { additionalProperties: false },
+);
+
+export const AcceptedReceiptSchema = Type.Object({
+  status: Type.Literal('accepted'),
+  commandId: UuidV7Schema,
+  workId: UuidSchema,
+  projectId: UuidSchema,
+  seq: Type.Integer({ minimum: 1 }),
+  acceptedAt: IsoDateTimeSchema,
+});
+
+export const ProjectStateSchema = Type.Union([Type.Literal('creating'), Type.Literal('ready'), Type.Literal('failed')]);
+
+export const ProjectSnapshotSchema = Type.Object({
+  projectId: UuidSchema,
+  name: Type.String({ minLength: 1, maxLength: 100 }),
+  status: ProjectStateSchema,
+  asOfSeq: Type.Integer({ minimum: 0 }),
+  createdAt: IsoDateTimeSchema,
+  updatedAt: IsoDateTimeSchema,
+});
+
+export const ProjectSummarySchema = Type.Object({
+  projectId: UuidSchema,
+  name: Type.String({ minLength: 1, maxLength: 100 }),
+  status: ProjectStateSchema,
+  asOfSeq: Type.Integer({ minimum: 0 }),
+});
+
+export const ProjectListSchema = Type.Array(ProjectSummarySchema);
+
+export const ProjectEventSchema = Type.Object({
+  v: Type.Literal(1),
+  seq: Type.Integer({ minimum: 1 }),
+  eventId: UuidSchema,
+  projectId: UuidSchema,
+  type: Type.Union([Type.Literal('project_creation_accepted'), Type.Literal('project_created'), Type.Literal('project_creation_failed')]),
+  occurredAt: IsoDateTimeSchema,
+  causedBy: UuidV7Schema,
+  data: ProjectSnapshotSchema,
+});
+
+export type BootstrapRequest = Static<typeof BootstrapRequestSchema>;
+export type LoginRequest = Static<typeof LoginRequestSchema>;
+export type Session = Static<typeof SessionSchema>;
+export type ErrorResponse = Static<typeof ErrorResponseSchema>;
+export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
+export type AcceptedReceipt = Static<typeof AcceptedReceiptSchema>;
+export type ProjectState = Static<typeof ProjectStateSchema>;
+export type ProjectList = Static<typeof ProjectListSchema>;
+export type ProjectSnapshot = Static<typeof ProjectSnapshotSchema>;
+export type ProjectSummary = Static<typeof ProjectSummarySchema>;
+export type ProjectEvent = Static<typeof ProjectEventSchema>;

@@ -1,0 +1,77 @@
+import { PgBoss } from 'pg-boss';
+import { fixedClock, systemClock, type Clock } from '@mentat/engine';
+import { createDatabase, projectCreationQueue, type DatabaseConnection } from '@mentat/db';
+
+export interface WebRuntime {
+  readonly database: DatabaseConnection;
+  readonly boss: PgBoss;
+  readonly clock: Clock;
+}
+
+type RuntimeGlobal = typeof globalThis & { mentatWebRuntime?: Promise<WebRuntime> };
+
+function configuredClock(): Clock {
+  if (process.env.MENTAT_TEST_MODE === '1' && process.env.MENTAT_TEST_NOW) {
+    return fixedClock(new Date(process.env.MENTAT_TEST_NOW));
+  }
+  return systemClock;
+}
+
+export function getRuntime(): Promise<WebRuntime> {
+  const root = globalThis as RuntimeGlobal;
+  root.mentatWebRuntime ??= startRuntime();
+  return root.mentatWebRuntime;
+}
+
+async function startRuntime(): Promise<WebRuntime> {
+  const database = createDatabase();
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) {
+    throw new Error('DATABASE_URL is required.');
+  }
+
+  const boss = new PgBoss({ connectionString });
+  try {
+    await boss.start();
+    await boss.createQueue(projectCreationQueue);
+    const runtime: WebRuntime = { database, boss, clock: configuredClock() };
+    await dispatchAcceptedWorks(runtime);
+    return runtime;
+  } catch (error) {
+    await boss.stop().catch(() => undefined);
+    await database.pool.end();
+    throw error;
+  }
+}
+
+export async function enqueueWork(runtime: WebRuntime, workId: string): Promise<void> {
+  await runtime.boss.send(projectCreationQueue, { workId }, { id: workId, retryLimit: 0 });
+  await runtime.database.pool.query(
+    'UPDATE work_items SET queued_at = COALESCE(queued_at, $2) WHERE id = $1',
+    [workId, runtime.clock.now()],
+  );
+}
+
+async function dispatchAcceptedWorks(runtime: WebRuntime): Promise<void> {
+  const pending = await runtime.database.pool.query<{ id: string }>(
+    `SELECT id FROM work_items WHERE status = 'accepted' AND queued_at IS NULL ORDER BY accepted_at`,
+  );
+  for (const { id } of pending.rows) {
+    await enqueueWork(runtime, id);
+  }
+}
+
+export async function closeRuntime(): Promise<void> {
+  const root = globalThis as RuntimeGlobal;
+  const runtimePromise = root.mentatWebRuntime;
+  delete root.mentatWebRuntime;
+  if (!runtimePromise) {
+    return;
+  }
+
+  const runtime = await runtimePromise.catch(() => undefined);
+  if (runtime) {
+    await runtime.boss.stop({ graceful: true, timeout: 10_000 });
+    await runtime.database.pool.end();
+  }
+}
