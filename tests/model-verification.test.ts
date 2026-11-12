@@ -12,12 +12,13 @@ let adminCookie = '';
 let providerAddress = '';
 let providerRequests: Record<string, unknown>[] = [];
 let providerAuthorizations: string[] = [];
-let nextProviderResponse: 'success' | 'busy' | 'quota' | 'unauthorized' | 'server_error' | 'invalid_tool' | 'invalid_tool_text' | 'interrupted' | 'delayed_success' = 'success';
+let nextProviderResponse: 'success' | 'reported_cost' | 'missing_usage' | 'busy' | 'quota' | 'unauthorized' | 'server_error' | 'invalid_tool' | 'invalid_tool_text' | 'interrupted' | 'delayed_success' = 'success';
 let server: ReturnType<typeof createServer>;
 let controlledResponseStarted: Promise<void> = Promise.resolve();
 let controlledResponseGate: Promise<void> = Promise.resolve();
 let markControlledResponseStarted: () => void = () => undefined;
 let releaseControlledResponse: () => void = () => undefined;
+let holdAllProviderResponses = false;
 
 function holdNextProviderResponse(): void {
   controlledResponseStarted = new Promise((resolve) => { markControlledResponseStarted = resolve; });
@@ -34,7 +35,7 @@ function writeTextChunk(response: ServerResponse, text: string): void {
   })}\n\n`);
 }
 
-function sendToolResponse(response: ServerResponse, argumentsValue: Record<string, unknown> = { ready: true, summary: 'streamed' }): void {
+function sendToolResponse(response: ServerResponse, argumentsValue: Record<string, unknown> = { ready: true, summary: 'streamed' }, includeUsage = true, cost?: number): void {
   if (!response.headersSent) response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
   response.write(`data: ${JSON.stringify({
     id: 'controlled',
@@ -54,7 +55,7 @@ function sendToolResponse(response: ServerResponse, argumentsValue: Record<strin
       finish_reason: null,
     }],
   })}\n\n`);
-  response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"local-test-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15}}\n\n');
+  response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }], ...(includeUsage ? { usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15, ...(cost === undefined ? {} : { cost_usd: cost }) } } : {}) })}\n\n`);
   response.end('data: [DONE]\n\n');
 }
 
@@ -82,7 +83,7 @@ async function startControlledProvider(): Promise<void> {
         response.end(JSON.stringify({ error: { message } }));
         return;
       }
-      if (responseMode === 'delayed_success') {
+      if (responseMode === 'delayed_success' || holdAllProviderResponses) {
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
         markControlledResponseStarted();
         await controlledResponseGate;
@@ -107,7 +108,7 @@ async function startControlledProvider(): Promise<void> {
       }
       sendToolResponse(response, responseMode === 'invalid_tool'
         ? { ready: true, summary: 'streamed', unapproved: true }
-        : undefined);
+        : undefined, responseMode !== 'missing_usage', responseMode === 'reported_cost' ? 0.123 : undefined);
     })();
   });
   server.listen(0, '127.0.0.1');
@@ -309,6 +310,15 @@ describe('tracked provider model verification', () => {
     expect(snapshot).not.toHaveProperty('rawOutput');
     expect(attempts[0]).not.toHaveProperty('rawOutput');
     expect(await environment.runCli(['models', 'status', '--id', cliReceipt.verificationId])).toContain('"status":"passed"');
+    const aggregate = JSON.parse(await environment.runCli(['measurements', 'costs'])) as Record<string, unknown>;
+    expect(aggregate).toMatchObject({
+      invocations: 1,
+      spentUsd: 0,
+      subscriptionEquivalentUsd: 0,
+      withoutKnownCost: 1,
+      byProvenance: { unavailable: { invocations: 1, usd: null } },
+    });
+    expect(JSON.stringify(aggregate)).not.toContain('local-test-model');
 
     const database = createDatabase(environment.databaseUrl);
     try {
@@ -662,6 +672,52 @@ describe('tracked provider model verification', () => {
         await stopping;
         if (!workerRestarted) await environment.startWorker();
       }
+    }
+  }, 60_000);
+
+  it('does not invent token counts when the provider omits usage', async () => {
+    const config = await configureLocalModel('reviewer');
+    nextProviderResponse = 'missing_usage';
+    const receipt = await apiClient().verifyModel({ role: 'reviewer', modelConfigId: config.modelConfigId, approved: true });
+    const finished = await eventually(() => getSnapshot(receipt.verificationId), (value) => value.status === 'passed', 'Verification did not finish.');
+    expect((finished.attempts as Array<Record<string, unknown>>)[0]).toMatchObject({
+      usage: null,
+      cost: { usd: null, provenance: 'unknown' },
+    });
+  }, 30_000);
+  it('records an amount communicated by the provider without treating pi-ai estimates as reported', async () => {
+    const config = await configureLocalModel('reviewer');
+    nextProviderResponse = 'reported_cost';
+    const receipt = await apiClient().verifyModel({ role: 'reviewer', modelConfigId: config.modelConfigId, approved: true });
+    const finished = await eventually(() => getSnapshot(receipt.verificationId), (value) => value.status === 'passed', 'Verification did not finish.');
+    expect((finished.attempts as Array<Record<string, unknown>>)[0]).toMatchObject({
+      providerReportedUsd: 0.123,
+      catalogEstimateUsd: null,
+      cost: { usd: 0.123, provenance: 'provider_reported' },
+    });
+  }, 30_000);
+
+  it('reserves one worker slot for interactive project creation while three background verifications run', async () => {
+    const roles = ['reviewer', 'solver', 'artifact_generator', 'roadmap_generator'] as const;
+    const configurations = await Promise.all(roles.map((role) => configureLocalModel(role)));
+    const previousRequests = providerRequests.length;
+    holdNextProviderResponse();
+    holdAllProviderResponses = true;
+    try {
+      const first = await Promise.all(roles.slice(0, 3).map((role, index) =>
+        apiClient().verifyModel({ role, modelConfigId: configurations[index]!.modelConfigId, approved: true })));
+      await eventually(async () => providerRequests.length, (count) => count === previousRequests + 3, 'Three background jobs did not start.');
+      await apiClient().verifyModel({ role: roles[3], modelConfigId: configurations[3]!.modelConfigId, approved: true });
+      const project = await createReadyProject();
+      expect(project.projectId).toBeTruthy();
+      expect(providerRequests).toHaveLength(previousRequests + 3);
+      for (const receipt of first) expect((await getSnapshot(receipt.verificationId)).status).toBe('running');
+      const measurements = JSON.parse(await environment.runCli(['measurements', 'jobs'])) as Record<string, unknown>;
+      expect(measurements).toMatchObject({ running: 3, byType: { model_verification: { running: 3 } } });
+      expect(JSON.stringify(measurements)).not.toContain(project.projectId);
+    } finally {
+      holdAllProviderResponses = false;
+      releaseControlledResponse();
     }
   }, 60_000);
 

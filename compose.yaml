@@ -69,6 +69,8 @@ services:
       MENTAT_CHART_DATA_ENABLED: ${MENTAT_CHART_DATA_ENABLED:-true}
       MENTAT_CHART_DATA_HOSTS: ${MENTAT_CHART_DATA_HOSTS:-}
       MENTAT_LIMITS_FILE: ${MENTAT_LIMITS_FILE:-config/limits.json}
+      MENTAT_WORKER_SLOTS: ${MENTAT_WORKER_SLOTS:-}
+      MENTAT_WORKER_RESERVED_INTERACTIVE: ${MENTAT_WORKER_RESERVED_INTERACTIVE:-}
     volumes:
       - mentat-keyring:/var/lib/mentat/keys
     command: ["pnpm", "--filter", "@mentat/worker", "start"]

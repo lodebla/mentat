@@ -19,6 +19,8 @@ interface ProviderAttemptRecord {
   readonly firstTokenMs: number | null;
   readonly tokenUsage: Record<string, number> | null;
   readonly costUsd: number | null;
+  readonly catalogEstimateUsd: number | null;
+  readonly providerReportedUsd: number | null;
   readonly costProvenance: string;
   readonly partialText: string | null;
   readonly partialTextAt: Date | null;
@@ -41,11 +43,10 @@ interface ModelVerificationRecord {
 }
 
 function tokenUsageSnapshot(usage: Record<string, number> | null): ProviderAttemptSnapshot['usage'] {
-  if (!usage || typeof usage.input !== 'number' || !Number.isInteger(usage.input) ||
-    typeof usage.output !== 'number' || !Number.isInteger(usage.output)) return null;
+  if (!usage) return null;
   return {
-    input: usage.input,
-    output: usage.output,
+    ...(typeof usage.input === 'number' && Number.isInteger(usage.input) ? { input: usage.input } : {}),
+    ...(typeof usage.output === 'number' && Number.isInteger(usage.output) ? { output: usage.output } : {}),
     ...(typeof usage.cacheRead === 'number' && Number.isInteger(usage.cacheRead) ? { cacheRead: usage.cacheRead } : {}),
     ...(typeof usage.cacheWrite === 'number' && Number.isInteger(usage.cacheWrite) ? { cacheWrite: usage.cacheWrite } : {}),
     ...(typeof usage.reasoning === 'number' && Number.isInteger(usage.reasoning) ? { reasoning: usage.reasoning } : {}),
@@ -68,6 +69,8 @@ export function providerAttemptSnapshot(attempt: ProviderAttemptRecord): Provide
     durationMs: attempt.durationMs === null ? null : Math.round(attempt.durationMs),
     firstTokenMs: attempt.firstTokenMs === null ? null : Math.round(attempt.firstTokenMs),
     usage: tokenUsageSnapshot(attempt.tokenUsage),
+    catalogEstimateUsd: attempt.catalogEstimateUsd,
+    providerReportedUsd: attempt.providerReportedUsd,
     cost: { usd: attempt.costUsd, provenance: attempt.costProvenance as ProviderAttemptSnapshot['cost']['provenance'] },
   };
 }

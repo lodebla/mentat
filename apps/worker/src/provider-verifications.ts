@@ -225,20 +225,13 @@ function verificationToolResult(message: unknown): { readonly ready: boolean; re
   return parsed.summary.trim() ? { ready: parsed.ready, summary: parsed.summary } : null;
 }
 
-export function usageFromMessage(message: unknown): TokenUsage | undefined {
-  const usage = object(object(message)?.usage);
-  if (!usage || typeof usage.input !== 'number' || !Number.isInteger(usage.input) || usage.input < 0 ||
-      typeof usage.output !== 'number' || !Number.isInteger(usage.output) || usage.output < 0) return undefined;
-  return {
-    input: usage.input,
-    output: usage.output,
-    ...(typeof usage.cacheRead === 'number' && Number.isInteger(usage.cacheRead) && usage.cacheRead >= 0 ? { cacheRead: usage.cacheRead } : {}),
-    ...(typeof usage.cacheWrite === 'number' && Number.isInteger(usage.cacheWrite) && usage.cacheWrite >= 0 ? { cacheWrite: usage.cacheWrite } : {}),
-    ...(typeof usage.reasoning === 'number' && Number.isInteger(usage.reasoning) && usage.reasoning >= 0 ? { reasoning: usage.reasoning } : {}),
-  };
+export function usageForCost(usage: Partial<TokenUsage> | undefined): TokenUsage | undefined {
+  return usage?.input !== undefined && usage.output !== undefined
+    ? { ...usage, input: usage.input, output: usage.output }
+    : undefined;
 }
 
-export function storedUsage(usage: TokenUsage | undefined): Record<string, number> | null {
+export function storedUsage(usage: Partial<TokenUsage> | undefined): Record<string, number> | null {
   return usage ? Object.fromEntries(Object.entries(usage).filter((entry): entry is [string, number] => typeof entry[1] === 'number')) : null;
 }
 
@@ -446,19 +439,26 @@ export async function processProviderVerification(input: ProviderVerificationWor
         },
       });
       await stopPartialSave();
-      const usage = usageFromMessage(result.message);
-      const cost = costOfInvocation({
+      const usage = usageForCost(result.observedUsage);
+      const estimate = costOfInvocation({
         attemptClass: 'received',
         accessMode: configuration.accessMode,
         ...(usage ? { usage } : {}),
         ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}),
       });
+      const cost = result.providerReportedUsd === undefined ? estimate : costOfInvocation({
+        attemptClass: 'received',
+        accessMode: configuration.accessMode,
+        providerReportedUsd: result.providerReportedUsd,
+      });
       const completedAt = input.now();
       await recordProviderAttemptReceived(database.pool, {
         providerAttemptId,
         rawOutput: result.message,
-        tokenUsage: storedUsage(usage),
+        tokenUsage: storedUsage(result.observedUsage),
         costUsd: cost.usd,
+        catalogEstimateUsd: estimate.usd,
+        providerReportedUsd: result.providerReportedUsd ?? null,
         costProvenance: cost.provenance,
         completedAt,
         durationMs: Math.round(result.durationMs),
