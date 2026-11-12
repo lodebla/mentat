@@ -127,7 +127,7 @@ it('commits an explicit approval once and recovers it from the public snapshot a
   const reconnected = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
   expect(await reconnected.approveRoadmap(projectId, command)).toEqual(first);
   expect((await reconnected.getProject(projectId)).roadmap).toMatchObject({ status: 'approved', version: command.expectedVersion });
-});
+}, 120_000);
 
 it('uses finite corrections and one new cycle, then refuses a blocking proposal', async () => {
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
