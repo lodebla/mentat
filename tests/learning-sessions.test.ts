@@ -247,6 +247,33 @@ describe('learner focus and suspended session continuity', () => {
     expect(afterSecond.focus.activationVersion).toBeGreaterThan(afterFirst.focus.activationVersion);
   }, 90_000);
 
+  it('removes erased answers from later session switch history', async () => {
+    const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!disclosure) throw new Error('Missing reviewer disclosure.');
+    await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+    const projectId = await createReadyProject('Erasure of historical focus');
+    const first = await client.activateSession(projectId, {
+      commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a',
+    });
+    const sessionId = first.refs.sessionId;
+    if (!sessionId) throw new Error('Missing session ID.');
+    const exerciseId = await seedExercise(projectId, sessionId);
+    const secret = 'sensitive historical answer 579';
+    await client.submitExerciseAnswer(projectId, {
+      commandId: newCommandId(), exerciseId,
+      answer: { kind: 'answer', response: { type: 'open_short', text: secret } },
+    });
+    await client.activateSession(projectId, {
+      commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b',
+    });
+    await client.activateSession(projectId, {
+      commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'node-c',
+    });
+    expect(JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100))).toContain(secret);
+    expect(await environment.runCli(['erase', '--session', sessionId])).toBe('Session erased.');
+    expect(JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100))).not.toContain(secret);
+  }, 90_000);
+
   it('does not leave an unanswered exercise and keeps pending work on its suspended session', async () => {
     const reviewerDisclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
     if (!reviewerDisclosure) throw new Error('The reviewer provider disclosure was not published.');

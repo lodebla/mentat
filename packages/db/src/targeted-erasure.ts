@@ -414,6 +414,18 @@ async function eraseSession(
       [session.project_id],
     );
   }
+  // Later switches can contain a snapshot of this session without referencing it.
+  await client.query(
+    `UPDATE project_events
+     SET data = jsonb_set(data, '{sessions}',
+       COALESCE((SELECT jsonb_agg(entry.value ORDER BY entry.ordinality)
+                 FROM jsonb_array_elements(data->'sessions') WITH ORDINALITY AS entry(value, ordinality)
+                 WHERE entry.value->>'sessionId' <> $2), '[]'::jsonb))
+     WHERE project_id = ANY($1::uuid[]) AND event_type = 'session_switched'
+       AND jsonb_typeof(data->'sessions') = 'array'
+       AND data->'sessions' @> jsonb_build_array(jsonb_build_object('sessionId', $2::text))`,
+    [projectIds, sessionId],
+  );
 
   await client.query(
     `UPDATE project_events
