@@ -122,7 +122,8 @@ beforeAll(async () => {
         return;
       }
       if (request.method === 'GET' && pathname.includes('/info/refs?service=git-upload-pack')) {
-        const protocol = request.headers['git-protocol'] ?? 'version=0';
+        const protocolHeader = request.headers['git-protocol'];
+        const protocol = (Array.isArray(protocolHeader) ? protocolHeader[0] : protocolHeader) ?? 'version=0';
         fixtureProtocol = protocol;
         const advertisement = git(
           ['upload-pack', '--stateless-rpc', '--advertise-refs', bare],
