@@ -41,11 +41,10 @@ interface ModelVerificationRecord {
 }
 
 function tokenUsageSnapshot(usage: Record<string, number> | null): ProviderAttemptSnapshot['usage'] {
-  if (!usage || typeof usage.input !== 'number' || !Number.isInteger(usage.input) ||
-    typeof usage.output !== 'number' || !Number.isInteger(usage.output)) return null;
+  if (!usage) return null;
   return {
-    input: usage.input,
-    output: usage.output,
+    ...(typeof usage.input === 'number' && Number.isInteger(usage.input) ? { input: usage.input } : {}),
+    ...(typeof usage.output === 'number' && Number.isInteger(usage.output) ? { output: usage.output } : {}),
     ...(typeof usage.cacheRead === 'number' && Number.isInteger(usage.cacheRead) ? { cacheRead: usage.cacheRead } : {}),
     ...(typeof usage.cacheWrite === 'number' && Number.isInteger(usage.cacheWrite) ? { cacheWrite: usage.cacheWrite } : {}),
     ...(typeof usage.reasoning === 'number' && Number.isInteger(usage.reasoning) ? { reasoning: usage.reasoning } : {}),

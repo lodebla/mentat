@@ -120,8 +120,8 @@ const ProviderUnavailabilitySchema = Type.Union([
 ]);
 
 const ProviderUsageSchema = Type.Object({
-  input: Type.Integer({ minimum: 0 }),
-  output: Type.Integer({ minimum: 0 }),
+  input: Type.Optional(Type.Integer({ minimum: 0 })),
+  output: Type.Optional(Type.Integer({ minimum: 0 })),
   cacheRead: Type.Optional(Type.Integer({ minimum: 0 })),
   cacheWrite: Type.Optional(Type.Integer({ minimum: 0 })),
   reasoning: Type.Optional(Type.Integer({ minimum: 0 })),

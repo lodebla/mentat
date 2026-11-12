@@ -54,7 +54,7 @@ import {
   observationForError,
   readProviderSecrets,
   storedUsage,
-  usageFromMessage,
+  usageForCost,
   type WorkerCredentialVault,
 } from './provider-verifications';
 
@@ -266,7 +266,7 @@ async function runReviewerCycle(
           return requestPayload;
         },
       });
-      const usage = usageFromMessage(response.message);
+      const usage = usageForCost(response.observedUsage);
       const cost = costOfInvocation({
         attemptClass: 'received',
         accessMode: configuration.accessMode,
@@ -277,7 +277,7 @@ async function runReviewerCycle(
       await recordProviderAttemptReceived(database.pool, {
         providerAttemptId,
         rawOutput: response.message,
-        tokenUsage: storedUsage(usage),
+        tokenUsage: storedUsage(response.observedUsage),
         costUsd: cost.usd,
         costProvenance: cost.provenance,
         completedAt: input.now(),

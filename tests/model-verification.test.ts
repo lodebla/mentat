@@ -12,7 +12,7 @@ let adminCookie = '';
 let providerAddress = '';
 let providerRequests: Record<string, unknown>[] = [];
 let providerAuthorizations: string[] = [];
-let nextProviderResponse: 'success' | 'busy' | 'quota' | 'unauthorized' | 'server_error' | 'invalid_tool' | 'invalid_tool_text' | 'interrupted' | 'delayed_success' = 'success';
+let nextProviderResponse: 'success' | 'missing_usage' | 'busy' | 'quota' | 'unauthorized' | 'server_error' | 'invalid_tool' | 'invalid_tool_text' | 'interrupted' | 'delayed_success' = 'success';
 let server: ReturnType<typeof createServer>;
 let controlledResponseStarted: Promise<void> = Promise.resolve();
 let controlledResponseGate: Promise<void> = Promise.resolve();
@@ -34,7 +34,7 @@ function writeTextChunk(response: ServerResponse, text: string): void {
   })}\n\n`);
 }
 
-function sendToolResponse(response: ServerResponse, argumentsValue: Record<string, unknown> = { ready: true, summary: 'streamed' }): void {
+function sendToolResponse(response: ServerResponse, argumentsValue: Record<string, unknown> = { ready: true, summary: 'streamed' }, includeUsage = true): void {
   if (!response.headersSent) response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
   response.write(`data: ${JSON.stringify({
     id: 'controlled',
@@ -54,7 +54,7 @@ function sendToolResponse(response: ServerResponse, argumentsValue: Record<strin
       finish_reason: null,
     }],
   })}\n\n`);
-  response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"local-test-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":12,"completion_tokens":3,"total_tokens":15}}\n\n');
+  response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }], ...(includeUsage ? { usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 } } : {}) })}\n\n`);
   response.end('data: [DONE]\n\n');
 }
 
@@ -107,7 +107,7 @@ async function startControlledProvider(): Promise<void> {
       }
       sendToolResponse(response, responseMode === 'invalid_tool'
         ? { ready: true, summary: 'streamed', unapproved: true }
-        : undefined);
+        : undefined, responseMode !== 'missing_usage');
     })();
   });
   server.listen(0, '127.0.0.1');
@@ -672,6 +672,16 @@ describe('tracked provider model verification', () => {
     }
   }, 60_000);
 
+  it('does not invent token counts when the provider omits usage', async () => {
+    const config = await configureLocalModel('reviewer');
+    nextProviderResponse = 'missing_usage';
+    const receipt = await apiClient().verifyModel({ role: 'reviewer', modelConfigId: config.modelConfigId, approved: true });
+    const finished = await eventually(() => getSnapshot(receipt.verificationId), (value) => value.status === 'passed', 'Verification did not finish.');
+    expect((finished.attempts as Array<Record<string, unknown>>)[0]).toMatchObject({
+      usage: null,
+      cost: { usd: null, provenance: 'unknown' },
+    });
+  }, 30_000);
   it('marks readiness false, rejects writes, and closes project streams during web shutdown', async () => {
     const project = await createReadyProject();
     const stream = await openProjectStream(project.projectId, project.afterSeq);
