@@ -27,6 +27,7 @@ export function createDatabase(connectionString = process.env.DATABASE_URL): Dat
 }
 export * from './provider-verifications';
 export * from './assessment';
+export * from './learning-sessions';
 export * from './evaluation-runs';
 
 /** Queue that delivers a work item of this type; one place decides it for the web and the worker. */

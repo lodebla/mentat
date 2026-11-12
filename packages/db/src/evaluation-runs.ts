@@ -248,8 +248,13 @@ export async function commitEvaluation(
   return inTransaction<CommitOutcome>(pool, async (client) => {
     const discarded = await lockForCommit(client, lease);
     if (discarded) return { result: discarded, commit: discarded.reason === 'account_inactive' };
-    const administration = await client.query<{ target_id: string; target_revision: number; snapshot_id: string | null }>(
-      'SELECT target_id, target_revision, snapshot_id FROM exercise_administrations WHERE id = $1',
+    const administration = await client.query<{
+      target_id: string;
+      target_revision: number;
+      snapshot_id: string | null;
+      session_id: string | null;
+    }>(
+      'SELECT target_id, target_revision, snapshot_id, session_id FROM exercise_administrations WHERE id = $1',
       [lease.exerciseId],
     );
     const target = administration.rows[0];
@@ -276,6 +281,7 @@ export async function commitEvaluation(
     if (!view) throw new Error('The exercise view could not be built.');
     const event = await appendProjectEvent(client, {
       projectId: lease.projectId,
+      sessionId: target.session_id,
       type: 'exercise_evaluation_completed',
       now,
       refs: { exerciseId: lease.exerciseId, workId: lease.workId, evaluationRunId: lease.runId },
@@ -308,11 +314,16 @@ export async function failEvaluation(
       `UPDATE exercise_evaluation_runs SET status = 'error', failure_reason = $2, closed_at = $3 WHERE id = $1`,
       [lease.runId, reason, now],
     );
+    const administration = await client.query<{ session_id: string | null }>(
+      'SELECT session_id FROM exercise_administrations WHERE id = $1',
+      [lease.exerciseId],
+    );
     const view = await buildExerciseView(client, lease.exerciseId);
     if (!view) throw new Error('The exercise view could not be built.');
     const event = await appendProjectEvent(client, {
       projectId: lease.projectId,
       type: 'exercise_evaluation_failed',
+      sessionId: administration.rows[0]?.session_id ?? null,
       now,
       refs: { exerciseId: lease.exerciseId, workId: lease.workId, evaluationRunId: lease.runId },
       data: view,

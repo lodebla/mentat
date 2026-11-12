@@ -1,5 +1,6 @@
 import { FormatRegistry, Type, type Static, type TSchema } from '@sinclair/typebox';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
+import { ProjectSessionFocusSchema } from './session-focus';
 
 FormatRegistry.Set('email', (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value));
 FormatRegistry.Set('uuid', (value) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value));
@@ -388,6 +389,7 @@ export const ProjectSnapshotSchema = Type.Object(
     goal: Type.Union([ProjectGoalSchema, Type.Null()]),
     status: ProjectStateSchema,
     asOfSeq: Type.Integer({ minimum: 0 }),
+    focus: ProjectSessionFocusSchema,
     createdAt: IsoDateTimeSchema,
     updatedAt: IsoDateTimeSchema,
   },
@@ -459,6 +461,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('exercise_evaluation_failed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_retried', ExerciseViewSchema),
   confirmedProjectEventSchema('review_budget_reserved', ReviewBudgetReservationViewSchema),
+  confirmedProjectEventSchema('session_switched', ProjectSessionFocusSchema),
 ] as const;
 
 export const ProjectEventTypeValues = projectEventSchemas.map((event) => event.properties.type.const);
@@ -549,6 +552,7 @@ export const PageCursorSchema = Type.Integer({ minimum: 0 });
 
 export const ProjectEventTypeSchema = Type.Union(projectEventSchemas.map((event) => event.properties.type));
 export * from './provider-verification';
+export * from './session-focus';
 export * from './exercise-assessment';
 
 
@@ -588,6 +592,7 @@ export type AcceptedReceipt = Static<typeof AcceptedReceiptSchema>;
 export type ProjectState = Static<typeof ProjectStateSchema>;
 export type ProjectList = Static<typeof ProjectListSchema>;
 export type ProjectSnapshot = Static<typeof ProjectSnapshotSchema>;
+export type { ActivateSessionRequest, LearningSession, LearningSessionStatus, ProjectSessionFocus } from './session-focus';
 export type ProjectSummary = Static<typeof ProjectSummarySchema>;
 export type ProjectEvent = Static<typeof ProjectEventSchema>;
 export type ProjectEventType = ProjectEvent['type'];

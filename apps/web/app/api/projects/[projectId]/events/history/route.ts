@@ -2,6 +2,7 @@ import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { projectEventFromRow, type ProjectEventRow } from '../../../../../../src/lib/project-events';
 import { errorResponse, jsonResponse } from '../../../../../../src/lib/http';
 import { getRuntime } from '../../../../../../src/lib/runtime';
+import { readProjectSnapshot } from '../../../../../../src/lib/projects';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -58,6 +59,13 @@ export async function GET(
 
   const hasOlderPage = result.rows.length > limit;
   const pageRows = result.rows.slice(0, limit);
+  if (pageRows.some((row) => row.event_type.startsWith('project_'))) {
+    const snapshot = await readProjectSnapshot(runtimeState.database, session.accountId, projectId);
+    if (!snapshot) return errorResponse('not_found', 'Project not found.', 404);
+    for (const row of pageRows) {
+      if (row.event_type.startsWith('project_')) row.data = { ...snapshot };
+    }
+  }
   const events = pageRows.reverse().map(projectEventFromRow);
   if (events.some((event) => event === null)) {
     return errorResponse('event_contract_invalid', 'The event history uses an incompatible contract.', 503);

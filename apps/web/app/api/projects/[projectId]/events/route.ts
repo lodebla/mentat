@@ -2,6 +2,7 @@ import { authenticatedSession } from '../../../../../src/lib/auth';
 import { controlEvent, confirmedProjectEvent, projectEventFromRow, type ProjectEventRow } from '../../../../../src/lib/project-events';
 import { errorResponse } from '../../../../../src/lib/http';
 import { getRuntime } from '../../../../../src/lib/runtime';
+import { readProjectSnapshot } from '../../../../../src/lib/projects';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -145,6 +146,13 @@ export async function GET(
             return;
           }
 
+          if (events.rows.some((row) => row.event_type.startsWith('project_'))) {
+            const snapshot = await readProjectSnapshot(runtimeState.database, session.accountId, projectId);
+            if (!snapshot) throw new Error('The authorized project disappeared while projecting an event.');
+            for (const row of events.rows) {
+              if (row.event_type.startsWith('project_')) row.data = { ...snapshot };
+            }
+          }
           let expectedSeq = cursor + 1;
           for (const row of events.rows) {
             if (row.seq !== expectedSeq) {

@@ -55,6 +55,16 @@ export async function handleAssessmentCommand<S extends TSchema>(
       );
     case 'command_id_reused':
       return errorResponse('command_id_reused', 'This commandId was already used with a different payload.', 409);
+    case 'stale':
+      return jsonResponse(
+        {
+          error: 'stale',
+          message: 'This command was based on an older session activation.',
+          currentVersion: outcome.currentVersion,
+          snapshotUrl: `/api/projects/${projectId}`,
+        },
+        409,
+      );
     case 'invalid_answer':
       return errorResponse('invalid_answer', outcome.message, 400);
     case 'invalid_request':
