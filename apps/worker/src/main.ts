@@ -106,20 +106,42 @@ async function completeWork(database: DatabaseConnection, work: WorkRow, now: Da
   const client = await database.pool.connect();
   try {
     await client.query('BEGIN');
+    const candidateResult = await client.query<WorkRow>(
+      'SELECT id, account_id, project_id, command_id, status FROM work_items WHERE id = $1',
+      [work.id],
+    );
+    const candidate = candidateResult.rows[0];
+    if (!candidate) {
+      await client.query('COMMIT');
+      return;
+    }
+    const project = await client.query<{
+      id: string;
+      topic: string;
+      goal: { expectedKnowledge: string; expectedCapabilities: string } | null;
+      created_at: Date;
+    }>('SELECT id, topic, goal, created_at FROM projects WHERE id = $1 FOR UPDATE', [candidate.project_id]);
     const current = await client.query<WorkRow>(
       'SELECT id, account_id, project_id, command_id, status FROM work_items WHERE id = $1 FOR UPDATE',
       [work.id],
     );
-    if (current.rows[0]?.status === 'completed') {
+    const currentWork = current.rows[0];
+    if (!currentWork || currentWork.status === 'completed' || currentWork.status === 'failed') {
       await client.query('COMMIT');
       return;
     }
-    if (!current.rows[0]) {
-      throw new Error('The accepted work no longer exists.');
+    const projectRow = project.rows[0];
+    if (!projectRow) {
+      await client.query(
+        `UPDATE work_items SET status = 'failed', completed_at = $2, outcome = $3::jsonb WHERE id = $1`,
+        [work.id, now, JSON.stringify({ status: 'failed', reason: 'project_missing' })],
+      );
+      await client.query('COMMIT');
+      return;
     }
     const activeAccount = await client.query(
       'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
-      [work.account_id],
+      [currentWork.account_id],
     );
     if (activeAccount.rowCount === 0) {
       await client.query(
@@ -130,20 +152,9 @@ async function completeWork(database: DatabaseConnection, work: WorkRow, now: Da
       return;
     }
 
-    const project = await client.query<{
-      id: string;
-      topic: string;
-      goal: { expectedKnowledge: string; expectedCapabilities: string } | null;
-      created_at: Date;
-    }>('SELECT id, topic, goal, created_at FROM projects WHERE id = $1 FOR UPDATE', [work.project_id]);
-    const projectRow = project.rows[0];
-    if (!projectRow) {
-      throw new Error('The accepted project no longer exists.');
-    }
-
     const sequence = await client.query<{ seq: number }>(
       'SELECT (COALESCE(max(seq), 0) + 1)::int AS seq FROM project_events WHERE project_id = $1',
-      [work.project_id],
+      [currentWork.project_id],
     );
     const seq = sequence.rows[0]?.seq ?? 1;
     const snapshot = {
@@ -157,19 +168,19 @@ async function completeWork(database: DatabaseConnection, work: WorkRow, now: Da
       updatedAt: now.toISOString(),
     };
     await client.query(
-      `UPDATE projects SET status = 'ready', updated_at = $2 WHERE id = $1`,
-      [work.project_id, now],
+      'UPDATE projects SET status = $2, updated_at = $3 WHERE id = $1',
+      [currentWork.project_id, 'ready', now],
     );
     await client.query(
       `INSERT INTO project_events
          (project_id, seq, event_id, schema_version, event_type, occurred_at, caused_by, refs, data)
        VALUES ($1, $2, $3, 1, 'project_created', $4, $5, $6::jsonb, $7::jsonb)`,
-      [work.project_id, seq, randomUUID(), now, work.command_id, JSON.stringify({ projectId: work.project_id }), JSON.stringify(snapshot)],
+      [currentWork.project_id, seq, randomUUID(), now, currentWork.command_id, JSON.stringify({ projectId: currentWork.project_id }), JSON.stringify(snapshot)],
     );
     await client.query(
       `UPDATE work_items SET status = 'completed', completed_seq = $2, completed_at = $3, outcome = $4::jsonb
        WHERE id = $1`,
-      [work.id, seq, now, JSON.stringify({ status: 'created', projectId: work.project_id })],
+      [work.id, seq, now, JSON.stringify({ status: 'created', projectId: currentWork.project_id })],
     );
     await client.query('COMMIT');
   } catch (error) {
@@ -184,23 +195,12 @@ async function failWork(database: DatabaseConnection, work: WorkRow, now: Date):
   const client = await database.pool.connect();
   try {
     await client.query('BEGIN');
-    const current = await client.query<WorkRow>(
-      'SELECT id, account_id, project_id, command_id, status FROM work_items WHERE id = $1 FOR UPDATE',
+    const candidateResult = await client.query<WorkRow>(
+      'SELECT id, account_id, project_id, command_id, status FROM work_items WHERE id = $1',
       [work.id],
     );
-    if (!current.rows[0] || current.rows[0].status === 'completed' || current.rows[0].status === 'failed') {
-      await client.query('COMMIT');
-      return;
-    }
-    const activeAccount = await client.query(
-      'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
-      [work.account_id],
-    );
-    if (activeAccount.rowCount === 0) {
-      await client.query(
-        `UPDATE work_items SET status = 'accepted', queued_at = NULL WHERE id = $1`,
-        [work.id],
-      );
+    const candidate = candidateResult.rows[0];
+    if (!candidate) {
       await client.query('COMMIT');
       return;
     }
@@ -211,23 +211,42 @@ async function failWork(database: DatabaseConnection, work: WorkRow, now: Date):
       created_at: Date;
     }>(
       'SELECT id, topic, goal, created_at FROM projects WHERE id = $1 FOR UPDATE',
-      [work.project_id],
+      [candidate.project_id],
     );
+    const current = await client.query<WorkRow>(
+      'SELECT id, account_id, project_id, command_id, status FROM work_items WHERE id = $1 FOR UPDATE',
+      [work.id],
+    );
+    const currentWork = current.rows[0];
+    if (!currentWork || currentWork.status === 'completed' || currentWork.status === 'failed') {
+      await client.query('COMMIT');
+      return;
+    }
     const projectRow = project.rows[0];
     if (!projectRow) {
-      await client.query('UPDATE work_items SET status = $2, completed_at = $3, outcome = $4::jsonb WHERE id = $1', [
-        work.id,
-        'failed',
-        now,
-        JSON.stringify({ status: 'failed', reason: 'project_missing' }),
-      ]);
+      await client.query(
+        `UPDATE work_items SET status = 'failed', completed_at = $2, outcome = $3::jsonb WHERE id = $1`,
+        [work.id, now, JSON.stringify({ status: 'failed', reason: 'project_missing' })],
+      );
+      await client.query('COMMIT');
+      return;
+    }
+    const activeAccount = await client.query(
+      'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
+      [currentWork.account_id],
+    );
+    if (activeAccount.rowCount === 0) {
+      await client.query(
+        `UPDATE work_items SET status = 'accepted', queued_at = NULL WHERE id = $1`,
+        [work.id],
+      );
       await client.query('COMMIT');
       return;
     }
 
     const sequence = await client.query<{ seq: number }>(
       'SELECT (COALESCE(max(seq), 0) + 1)::int AS seq FROM project_events WHERE project_id = $1',
-      [work.project_id],
+      [currentWork.project_id],
     );
     const seq = sequence.rows[0]?.seq ?? 1;
     const snapshot = {
@@ -240,12 +259,12 @@ async function failWork(database: DatabaseConnection, work: WorkRow, now: Date):
       createdAt: projectRow.created_at.toISOString(),
       updatedAt: now.toISOString(),
     };
-    await client.query('UPDATE projects SET status = $2, updated_at = $3 WHERE id = $1', [work.project_id, 'failed', now]);
+    await client.query('UPDATE projects SET status = $2, updated_at = $3 WHERE id = $1', [currentWork.project_id, 'failed', now]);
     await client.query(
       `INSERT INTO project_events
          (project_id, seq, event_id, schema_version, event_type, occurred_at, caused_by, refs, data)
        VALUES ($1, $2, $3, 1, 'project_creation_failed', $4, $5, $6::jsonb, $7::jsonb)`,
-      [work.project_id, seq, randomUUID(), now, work.command_id, JSON.stringify({ projectId: work.project_id }), JSON.stringify(snapshot)],
+      [currentWork.project_id, seq, randomUUID(), now, currentWork.command_id, JSON.stringify({ projectId: currentWork.project_id }), JSON.stringify(snapshot)],
     );
     await client.query(
       `UPDATE work_items SET status = 'failed', completed_seq = $2, completed_at = $3, outcome = $4::jsonb
@@ -260,6 +279,7 @@ async function failWork(database: DatabaseConnection, work: WorkRow, now: Date):
     client.release();
   }
 }
+
 
 async function runWork(database: DatabaseConnection, clock: Clock, workId: string): Promise<void> {
   const work = await startWork(database, workId, clock.now());

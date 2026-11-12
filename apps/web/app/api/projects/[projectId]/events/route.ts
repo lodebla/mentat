@@ -269,8 +269,8 @@ export async function GET(
           if (cursor < latestSeq) {
             const events = await runtimeState.database.pool.query<ProjectEventRow>(
               `SELECT e.seq, e.event_id, e.project_id, e.schema_version, e.session_id, e.event_type,
-                      e.occurred_at, e.recorded_at, e.caused_by, e.refs,
-                      CASE WHEN starts_with(e.event_type, 'project_') THEN jsonb_build_object(
+                      e.occurred_at, e.recorded_at, e.caused_by, e.refs, e.support_deleted,
+                      CASE WHEN e.event_type IN ('project_creation_accepted', 'project_created', 'project_archived', 'project_creation_failed') THEN jsonb_build_object(
                         'projectId', p.id,
                         'topic', p.topic,
                         'goal', p.goal,
@@ -292,38 +292,47 @@ export async function GET(
               return;
             }
 
-
-          if (events.rows.some((row) => row.event_type.startsWith('project_'))) {
-            const snapshot = await readProjectSnapshot(runtimeState.database, session.accountId, projectId);
-            if (!snapshot) throw new Error('The authorized project disappeared while projecting an event.');
+            if (events.rows.some((row) =>
+              row.event_type === 'project_creation_accepted'
+              || row.event_type === 'project_created'
+              || row.event_type === 'project_archived'
+              || row.event_type === 'project_creation_failed'
+            )) {
+              const snapshot = await readProjectSnapshot(runtimeState.database, session.accountId, projectId, true);
+              if (!snapshot) throw new Error('The authorized project disappeared while projecting an event.');
+              for (const row of events.rows) {
+                if (
+                  row.event_type === 'project_creation_accepted'
+                  || row.event_type === 'project_created'
+                  || row.event_type === 'project_archived'
+                  || row.event_type === 'project_creation_failed'
+                ) row.data = { ...snapshot };
+              }
+            }
+            let expectedSeq = cursor + 1;
             for (const row of events.rows) {
-              if (row.event_type.startsWith('project_')) row.data = { ...snapshot };
+              if (row.seq !== expectedSeq) {
+                sendControl('resync', { v: 1, reason: 'delivery_gap' });
+                return;
+              }
+              if (row.schema_version > projectStreamProtocolVersion) {
+                sendControl('client_outdated', {
+                  v: 1,
+                  reason: 'protocol_incompatible',
+                  requiredProtocol: row.schema_version,
+                });
+                return;
+              }
+              const event = projectEventFromRow(row);
+              if (!event) {
+                sendControl('resync', { v: 1, reason: 'unknown_event_type' });
+                return;
+              }
+              send(confirmedProjectEvent(event));
+              cursor = row.seq;
+              expectedSeq += 1;
             }
           }
-          let expectedSeq = cursor + 1;
-          for (const row of events.rows) {
-            if (row.seq !== expectedSeq) {
-              sendControl('resync', { v: 1, reason: 'delivery_gap' });
-              return;
-            }
-            if (row.schema_version > projectStreamProtocolVersion) {
-              sendControl('client_outdated', {
-                v: 1,
-                reason: 'protocol_incompatible',
-                requiredProtocol: row.schema_version,
-              });
-              return;
-            }
-            const event = projectEventFromRow(row);
-            if (!event) {
-              sendControl('resync', { v: 1, reason: 'unknown_event_type' });
-              return;
-            }
-            send(confirmedProjectEvent(event));
-            cursor = row.seq;
-            expectedSeq += 1;
-          }
-            }
           await pollWork();
         } catch (error) {
           console.error('Project event stream polling failed:', error);
