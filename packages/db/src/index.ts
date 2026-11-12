@@ -29,6 +29,7 @@ export function createDatabase(connectionString = process.env.DATABASE_URL): Dat
 export * from './provider-verifications';
 export * from './assessment';
 export * from './evaluation-runs';
+export * from './object-lifecycle';
 
 /** Queue that delivers a work item of this type; one place decides it for the web and the worker. */
 export function queueForWorkType(workType: string): string {
