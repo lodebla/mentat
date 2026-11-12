@@ -9,7 +9,7 @@ sources:
   - "package.json | e65eb7c8b155d3aac6ff0a263da628119dbea06f | lines 10-17"
   - "compose.yaml | a181e4b7eb00963f98fe542b0b4ede152ad766d0 | lines 1-59"
   - "vitest.config.ts | 5467a6656b8a7f8abf7850d9ac2ae38bd7444be5 | lines 1-11"
-  - "tests/walking-skeleton.test.ts | 62d23a650e5f9fda2c8d4e0e7ff47ef79d8a25da | lines 45-100"
+  - "tests/walking-skeleton.test.ts | a0e97c6bcc5217a75f66b885456e95e95928fbef | lines 45-100"
   - "tests/e2e/project-creation.spec.ts | e0df718001c9efa89a3b7fcbd1dfd7b922b72f67 | lines 1-78"
   - "packages/testing/src/index.ts | b758f332ea49da7948f64cfba2da6d5398079b24 | lines 39-204"
   - "apps/cli/src/index.ts | c0d7e6ab7ed30d6364e1e5023392b98c557b2a03 | lines 1-53"
