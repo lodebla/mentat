@@ -381,7 +381,14 @@ async function eraseSession(
   const deletion = await recordDeletion(client, 'session', sessionId, now, existing);
   const projectIds = [...new Set([...affected.map((row) => row.project_id), ...(learningProjectId ? [learningProjectId] : [])])].sort();
   const affectedEventIds = [...new Set(affected.map((row) => row.event_id))];
-  const exerciseIds = idsForReference(affected, 'exerciseId');
+  const sessionExercises = await client.query<{ id: string }>(
+    'SELECT id FROM exercise_administrations WHERE session_id = $1',
+    [sessionId],
+  );
+  const exerciseIds = [...new Set([
+    ...idsForReference(affected, 'exerciseId'),
+    ...sessionExercises.rows.map((row) => row.id),
+  ])];
   const workIds = idsForReference(affected, 'workId');
   const evaluationRunIds = idsForReference(affected, 'evaluationRunId');
   const affectedCommandIds = [...new Set(affected.flatMap((row) => row.caused_by ? [row.caused_by] : []))];

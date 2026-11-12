@@ -230,6 +230,7 @@ describe('learner focus and suspended session continuity', () => {
     });
     const secondId = second.refs.sessionId;
     if (!secondId) throw new Error('Missing second session ID.');
+    const secondExerciseId = await seedExercise(projectId, secondId);
 
     expect(await environment.runCli(['erase', '--session', firstId])).toBe('Session erased.');
     const afterFirst = await client.getProject(projectId);
@@ -241,6 +242,7 @@ describe('learner focus and suspended session continuity', () => {
     })).rejects.toMatchObject({ status: 404 });
 
     expect(await environment.runCli(['erase', '--session', secondId])).toBe('Session erased.');
+    await expect(client.getExercise(projectId, secondExerciseId)).rejects.toMatchObject({ status: 404 });
     const afterSecond = await client.getProject(projectId);
     expect(afterSecond.focus.sessions).toEqual([]);
     expect(afterSecond.focus.activeSessionId).toBeNull();
