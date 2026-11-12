@@ -216,6 +216,19 @@ export const projects = pgTable(
   ],
 );
 
+export const projectPerformanceSelections = pgTable('project_performance_selections', {
+  projectId: uuid('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),
+  version: integer('version').notNull(),
+  confirmed: jsonb('confirmed').$type<Array<{ id: string; statement: string }>>().notNull(),
+  proposed: jsonb('proposed').$type<Array<{ id: string; statement: string }>>().notNull().default([]),
+  diagnostic: jsonb('diagnostic').$type<Array<{ question: string; answer: string }>>().notNull().default([]),
+  estimatedStartingPoint: text('estimated_starting_point'),
+  proposalStatus: text('proposal_status'),
+}, (table) => [
+  check('project_performance_selections_version_check', sql`${table.version} >= 0`),
+  check('project_performance_selections_confirmed_check', sql`jsonb_typeof(${table.confirmed}) = 'array'`),
+]);
+
 export const learningSessions = pgTable(
   'learning_sessions',
   {
@@ -331,6 +344,28 @@ export const workItems = pgTable(
     uniqueIndex('work_items_command_unique').on(table.accountId, table.commandId),
   ],
 );
+
+export const workerExecutions = pgTable('worker_executions', {
+  id: uuid('id').primaryKey(),
+  jobId: uuid('job_id').notNull(),
+  workId: uuid('work_id'),
+  cycleId: uuid('cycle_id'),
+  projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+  accountId: uuid('account_id').references(() => accounts.id, { onDelete: 'cascade' }),
+  workType: text('work_type').notNull(),
+  priority: integer('priority').notNull(),
+  slot: integer('slot'),
+  backendPid: integer('backend_pid').notNull(),
+  backendStartedAt: timestamp('backend_started_at', { withTimezone: true, mode: 'date' }).notNull(),
+  queuedAt: timestamp('queued_at', { withTimezone: true, mode: 'date' }),
+  claimedAt: timestamp('claimed_at', { withTimezone: true, mode: 'date' }).notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }),
+  completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }),
+  outcome: text('outcome'),
+}, (table) => [
+  check('worker_executions_slot_check', sql`${table.slot} IS NULL OR ${table.slot} > 0`),
+  index('worker_executions_work_id_idx').on(table.workId),
+]);
 
 export const projectEvents = pgTable(
   'project_events',
@@ -571,6 +606,21 @@ export const modelVerifications = pgTable(
   ],
 );
 
+export const performanceProposalRuns = pgTable('performance_proposal_runs', {
+  workId: uuid('work_id').primaryKey().references(() => workItems.id, { onDelete: 'cascade' }),
+  projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  diagnostic: jsonb('diagnostic').notNull(),
+  context: jsonb('context').notNull(),
+  contextVersion: text('context_version').notNull(),
+  selectionVersion: integer('selection_version').notNull(),
+  leaseToken: uuid('lease_token'),
+  consecutiveRejections: integer('consecutive_rejections').notNull().default(0),
+  waitedMs: integer('waited_ms').notNull().default(0),
+  modelConfigId: text('model_config_id').references(() => modelConfigurations.modelConfigId),
+  startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }),
+  completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }),
+}, (table) => [uniqueIndex('performance_proposal_one_active').on(table.projectId).where(sql`${table.completedAt} IS NULL`)]);
+
 export const providerAttempts = pgTable(
   'provider_attempts',
   {
@@ -579,6 +629,7 @@ export const providerAttempts = pgTable(
     workId: uuid('work_id').notNull(),
     cycleId: uuid('cycle_id').notNull(),
     evaluationRunId: uuid('evaluation_run_id').references(() => exerciseEvaluationRuns.id, { onDelete: 'cascade' }),
+    performanceProposalWorkId: uuid('performance_proposal_work_id').references(() => performanceProposalRuns.workId, { onDelete: 'cascade' }),
     modelConfigId: text('model_config_id').notNull().references(() => modelConfigurations.modelConfigId),
     role: text('role').notNull(),
     attemptNumber: integer('attempt_number').notNull(),
@@ -598,6 +649,8 @@ export const providerAttempts = pgTable(
     rawOutput: jsonb('raw_output').$type<Record<string, unknown>>(),
     tokenUsage: jsonb('token_usage').$type<Record<string, number>>(),
     costUsd: numeric('cost_usd'),
+    catalogEstimateUsd: numeric('catalog_estimate_usd'),
+    providerReportedUsd: numeric('provider_reported_usd'),
     costProvenance: text('cost_provenance'),
     partialText: text('partial_text'),
     partialTextAt: timestamp('partial_text_at', { withTimezone: true, mode: 'date' }),
@@ -620,11 +673,12 @@ export const providerAttempts = pgTable(
     ),
     check('provider_attempts_cost_usd_check', sql`${table.costUsd} IS NULL OR ${table.costUsd} >= 0`),
     check('provider_attempts_cost_provenance_check', sql`${table.costProvenance} IS NULL OR ${table.costProvenance} in ('provider_reported', 'catalog_estimate', 'subscription_equivalent', 'not_executed', 'unavailable', 'unknown')`),
-    check('provider_attempts_one_owner_check', sql`(${table.verificationId} IS NOT NULL) <> (${table.evaluationRunId} IS NOT NULL)`),
+    check('provider_attempts_one_owner_check', sql`num_nonnulls(${table.verificationId}, ${table.evaluationRunId}, ${table.performanceProposalWorkId}) = 1`),
     uniqueIndex('provider_attempts_verification_number_unique').on(table.verificationId, table.attemptNumber),
     uniqueIndex('provider_attempts_run_number_idx')
       .on(table.evaluationRunId, table.attemptNumber)
       .where(sql`${table.evaluationRunId} IS NOT NULL`),
+    uniqueIndex('provider_attempts_performance_proposal_number_idx').on(table.performanceProposalWorkId, table.attemptNumber).where(sql`${table.performanceProposalWorkId} IS NOT NULL`),
     index('provider_attempts_verification_idx').on(table.verificationId, table.attemptNumber),
   ],
 );

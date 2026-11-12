@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, RepositoryImportReportView, Session, TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
+import { PerformanceEditor } from './performance-editor';
 
 interface PendingCommand {
   readonly commandId: string;
@@ -197,6 +198,10 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       || event.type === 'repository_redirect_required'
       || event.type === 'repository_import_failed'
       || event.type === 'repository_import_succeeded'
+      || event.type === 'performances_confirmed'
+      || event.type === 'performance_proposal_accepted'
+      || event.type === 'performance_proposal_completed'
+      || event.type === 'performance_proposal_failed'
     ) {
       applySnapshot(event.data);
       const confirmedTurnId = event.refs.turnId;
@@ -223,6 +228,14 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
         setMessage('Il repository si è spostato. Scegli se usare il nuovo indirizzo.');
       } else if (event.type === 'repository_import_failed') {
         setMessage(event.data.repositoryImport?.message ?? 'Importazione del repository non riuscita.');
+      } else if (event.type === 'performances_confirmed') {
+        setMessage('Prestazioni confermate.');
+      } else if (event.type === 'performance_proposal_accepted') {
+        setMessage('Proposta di prestazioni in corso.');
+      } else if (event.type === 'performance_proposal_completed') {
+        setMessage('Il Tutor ha proposto le prestazioni.');
+      } else if (event.type === 'performance_proposal_failed') {
+        setMessage('La proposta non è disponibile per un errore tecnico.');
       } else {
         setMessage('Repository importato e snapshot disponibile.');
       }
@@ -717,6 +730,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                       <p><strong>Mentat:</strong> Cosa ti aspetti di saper fare?</p>
                       <p><strong>Tu:</strong> {snapshot.goal?.expectedCapabilities ?? 'Risposta non registrata.'}</p>
                     </section>
+                    <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
                       <h3>Focus didattico</h3>
                       <p>Versione di attivazione: <span data-testid={`activation-version-${snapshot.projectId}`}>{snapshot.focus.activationVersion}</span>.</p>

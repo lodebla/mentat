@@ -10,6 +10,7 @@ import {
   type ThinkingLevel,
   type Tool,
 } from '@earendil-works/pi-ai';
+import { ProviderUsageObserver, type ObservedUsage } from './provider-usage';
 
 export interface PiAiInvocationInput {
   readonly provider: Provider;
@@ -29,6 +30,8 @@ export interface PiAiInvocationInput {
 
 export interface PiAiInvocationResult {
   readonly message: AssistantMessage;
+  readonly observedUsage?: ObservedUsage;
+  readonly providerReportedUsd?: number;
   readonly response?: ProviderResponse;
   readonly firstTokenMs?: number;
   readonly durationMs: number;
@@ -115,6 +118,7 @@ export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvoca
   let firstTokenMs: number | undefined;
   let response: ProviderResponse | undefined;
   let message: AssistantMessage | undefined;
+  const usageObserver = new ProviderUsageObserver();
   const controller = new AbortController();
   const abortFromParent = (): void => controller.abort(input.signal?.reason);
   input.signal?.addEventListener('abort', abortFromParent, { once: true });
@@ -123,7 +127,15 @@ export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvoca
     const providerFetch: FetchFunction = async (...args) => {
       const result = await (input.fetch ?? globalThis.fetch)(...args);
       response = { status: result.status, headers: Object.fromEntries(result.headers.entries()) };
-      return result;
+      if (!result.body || !result.headers.get('content-type')?.includes('text/event-stream')) return result;
+      const body = result.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, stream) {
+          usageObserver.push(chunk);
+          stream.enqueue(chunk);
+        },
+        flush() { usageObserver.finish(); },
+      }));
+      return new Response(body, { status: result.status, statusText: result.statusText, headers: result.headers });
     };
     const stream = input.provider.streamSimple(
       input.model,
@@ -187,6 +199,8 @@ export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvoca
     }
     return {
       message,
+      ...(usageObserver.value() ? { observedUsage: usageObserver.value() } : {}),
+      ...(usageObserver.providerReportedUsd() === undefined ? {} : { providerReportedUsd: usageObserver.providerReportedUsd() }),
       ...(response === undefined ? {} : { response }),
       ...(firstTokenMs === undefined ? {} : { firstTokenMs }),
       durationMs: performance.now() - started,

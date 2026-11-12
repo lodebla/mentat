@@ -1,0 +1,102 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { DatabaseConnection } from '@mentat/db';
+import { readLimits } from '../../../packages/instance/src/limits';
+
+interface ScheduledWork {
+  readonly jobId: string;
+  readonly type: string;
+  readonly interactive: boolean;
+  readonly workId?: string;
+  readonly verificationId?: string;
+}
+
+/** A job holds its own connection; PostgreSQL releases its advisory slot after a crash. */
+export class WorkerSlots {
+  private readonly total: number;
+  private readonly reserved: number;
+
+  constructor(private readonly database: DatabaseConnection, private readonly now: () => Date, environment: NodeJS.ProcessEnv = process.env) {
+    const limits = readLimits();
+    this.total = Number(environment.MENTAT_WORKER_SLOTS || limits.workerConcurrency);
+    this.reserved = Number(environment.MENTAT_WORKER_RESERVED_INTERACTIVE || limits.workerInteractiveReserved);
+    if (!Number.isSafeInteger(this.total) || this.total < 1 || !Number.isSafeInteger(this.reserved) || this.reserved < 0 || this.reserved >= this.total) {
+      throw new RangeError('Worker slots must be positive integers, with fewer reserved than total slots.');
+    }
+  }
+  get capacity(): number { return this.total; }
+
+
+  async recover(): Promise<void> {
+    await this.database.pool.query(
+      `UPDATE worker_executions e SET completed_at = $1, outcome = 'interrupted'
+       WHERE completed_at IS NULL AND NOT EXISTS
+         (SELECT 1 FROM pg_stat_activity a WHERE a.pid = e.backend_pid AND a.backend_start = e.backend_started_at)`,
+      [this.now()],
+    );
+  }
+
+  async run(work: ScheduledWork, operation: (slot: number) => Promise<void>): Promise<void> {
+    const executionId = randomUUID();
+    const client = await this.database.pool.connect();
+    let selected: number | undefined;
+    let inserted = false;
+    try {
+      await client.query(
+        `INSERT INTO worker_executions
+           (id, job_id, work_id, cycle_id, project_id, account_id, work_type, priority, queued_at, claimed_at, backend_pid, backend_started_at)
+         SELECT $1, $2, COALESCE(w.id, v.work_id), COALESCE(w.cycle_id, v.cycle_id),
+                COALESCE(w.project_id, v.project_id), COALESCE(w.account_id, v.requested_by_account_id),
+                $3, $4, COALESCE(w.queued_at, v.queued_at, w.accepted_at, v.accepted_at, $5), $5,
+                pg_backend_pid(), (SELECT backend_start FROM pg_stat_activity WHERE pid = pg_backend_pid())
+         FROM (SELECT 1) source
+         LEFT JOIN work_items w ON w.id = $6
+         LEFT JOIN model_verifications v ON v.id = $7`,
+        [executionId, work.jobId, work.type, work.interactive ? 1 : -1, this.now(), work.workId ?? null, work.verificationId ?? null],
+      );
+      inserted = true;
+      const general = this.total - this.reserved;
+      const candidates = work.interactive
+        ? [...Array.from({ length: this.reserved }, (_, index) => general + index + 1), ...Array.from({ length: general }, (_, index) => index + 1)]
+        : Array.from({ length: general }, (_, index) => index + 1);
+      while (selected === undefined) {
+        for (const slot of candidates) {
+          const result = await client.query<{ acquired: boolean }>('SELECT pg_try_advisory_lock($1, $2) AS acquired', [1296389185, slot]);
+          if (result.rows[0]?.acquired) { selected = slot; break; }
+        }
+        if (selected !== undefined && !work.interactive) {
+          const waiting = await client.query<{ waiting: boolean }>(
+            `SELECT EXISTS (SELECT 1 FROM work_items w JOIN accounts a ON a.id = w.account_id
+             WHERE w.status = 'accepted' AND a.deactivated_at IS NULL
+               AND w.work_type IN ('create_project', 'evaluate_exercise')) AS waiting`,
+          );
+          if (waiting.rows[0]?.waiting) {
+            await client.query('SELECT pg_advisory_unlock($1, $2)', [1296389185, selected]);
+            selected = undefined;
+          }
+        }
+        if (selected === undefined) await delay(100);
+      }
+      await client.query('UPDATE worker_executions SET slot = $2, started_at = $3 WHERE id = $1', [executionId, selected, this.now()]);
+      await operation(selected);
+      await client.query(
+        `UPDATE worker_executions SET completed_at = $2,
+           outcome = COALESCE((SELECT status FROM work_items WHERE id = $3),
+                              (SELECT status FROM model_verifications WHERE id = $4), 'completed')
+         WHERE id = $1`,
+        [executionId, this.now(), work.workId ?? null, work.verificationId ?? null],
+      );
+    } catch (error) {
+      if (inserted) await client.query(`UPDATE worker_executions SET completed_at = $2, outcome = 'failed' WHERE id = $1`, [executionId, this.now()]);
+      throw error;
+    } finally {
+      try {
+        if (selected !== undefined) await client.query('SELECT pg_advisory_unlock($1, $2)', [1296389185, selected]);
+        client.release();
+      } catch (error) {
+        client.release(true);
+        throw error;
+      }
+    }
+  }
+}

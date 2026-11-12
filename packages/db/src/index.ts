@@ -12,18 +12,19 @@ export type DatabaseEventListener = PoolClient;
 export const projectCreationQueue = 'project.create';
 export const repositoryImportQueue = 'repository.import';
 export const repositoryImportWorkType = 'import_repository';
+export const performanceProposalQueue = 'performance.propose';
 export const secretRotationQueue = 'secret.rotate';
 export interface DatabaseConnection {
   readonly db: NodePgDatabase<typeof schema>;
   readonly pool: Pool;
 }
 
-export function createDatabase(connectionString = process.env.DATABASE_URL): DatabaseConnection {
+export function createDatabase(connectionString = process.env.DATABASE_URL, maxConnections = 10): DatabaseConnection {
   if (!connectionString) {
     throw new Error('DATABASE_URL is required.');
   }
 
-  const pool = new Pool({ connectionString, max: 10, application_name: 'mentat' });
+  const pool = new Pool({ connectionString, max: maxConnections, application_name: 'mentat' });
   return { db: drizzle(pool, { schema }), pool };
 }
 export * from './provider-verifications';
@@ -36,10 +37,12 @@ export * from './provider-status';
 export * from './provider-disclosures';
 export * from './object-lifecycle';
 export * from './targeted-erasure';
+export * from './technical-retention';
 
 /** Queue that delivers a work item of this type; one place decides it for the web and the worker. */
 export function queueForWorkType(workType: string): string {
   if (workType === evaluateExerciseWorkType) return exerciseEvaluationQueue;
+  if (workType === 'propose_performances') return performanceProposalQueue;
   if (workType === repositoryImportWorkType) return repositoryImportQueue;
   return projectCreationQueue;
 }

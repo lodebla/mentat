@@ -400,6 +400,7 @@ async function eraseSession(
     [projectIds, workIds, affectedCommandIds, exerciseIds],
   );
   const allWorkIds = [...new Set([...workIds, ...workRows.rows.map((row) => row.id)])];
+  await client.query('DELETE FROM worker_executions WHERE work_id = ANY($1::uuid[]) OR cycle_id = ANY($2::uuid[])', [allWorkIds, evaluationRunIds]);
   await client.query(
     `DELETE FROM provider_attempts
      WHERE work_id = ANY($1::uuid[]) OR evaluation_run_id = ANY($2::uuid[])`,

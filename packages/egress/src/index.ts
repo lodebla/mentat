@@ -1,4 +1,5 @@
 export { classifyAddress, type AddressVerdict } from './addresses';
+export { chartDataPolicy } from './chart-policy';
 export {
   approveUrl,
   egressGet,

@@ -121,6 +121,7 @@ beforeAll(async () => {
         response.writeHead(302, { location: redirectTarget }).end();
         return;
       }
+      if (pathname.startsWith('/silent.git/')) return;
       if (pathname.startsWith('/unavailable.git/')) {
         response.writeHead(503).end();
         return;
@@ -457,3 +458,41 @@ describe('repository import public API', () => {
   }, 90_000);
 
 });
+
+it('stops a silent Git server using the configured silence limit', async () => {
+  const originalEnvironment = environment;
+  const originalCookie = cookie;
+  const previousLimits = process.env.MENTAT_LIMITS_FILE;
+  const limitsFile = join(fixtureDirectory, 'limits.json');
+  const limits = JSON.parse(readFileSync('config/limits.json', 'utf8')) as Record<string, number>;
+  writeFileSync(limitsFile, JSON.stringify({ ...limits, repositorySilenceMs: 500 }));
+  process.env.MENTAT_LIMITS_FILE = limitsFile;
+  let isolated: TestEnvironment | undefined;
+  try {
+    isolated = await createTestEnvironment({ startWeb: true, startWorker: true });
+    environment = isolated;
+    cookie = '';
+    const client = clientAtCurrentAddress();
+    const code = await createBootstrapCode(isolated);
+    await client.bootstrap({ code, email: 'silent@example.test', password: 'a-long-test-password', birthYear: 1990 });
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Silent Git',
+      goal: { expectedKnowledge: 'Repository structure', expectedCapabilities: 'Read a file' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const receipt = await client.importRepository(project.projectId, {
+      commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/silent.git'), reference: 'refs/heads/main',
+    });
+    await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_failed');
+    expect(await client.getProject(project.projectId)).toMatchObject({
+      repositorySource: null,
+      repositoryImport: { status: 'failed', message: expect.stringContaining('non risponde') },
+    });
+  } finally {
+    await isolated?.close();
+    environment = originalEnvironment;
+    cookie = originalCookie;
+    if (previousLimits === undefined) delete process.env.MENTAT_LIMITS_FILE;
+    else process.env.MENTAT_LIMITS_FILE = previousLimits;
+  }
+}, 90_000);
