@@ -4,6 +4,7 @@ import { PgBoss } from 'pg-boss';
 import { fixedClock, systemClock } from '@mentat/engine';
 import { createDatabase, secretRotationQueue } from '@mentat/db';
 import { CredentialVault } from '@mentat/secrets/vault';
+import { runModelsCommand } from './models';
 
 const bootstrapLifetimeMilliseconds = 15 * 60 * 1000;
 
@@ -345,6 +346,11 @@ async function runCredentialsCommand(args: readonly string[]): Promise<void> {
 }
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
+
+  if (command === 'models') {
+    await runModelsCommand(args);
+    return;
+  }
   if (command === 'secrets') {
     await runSecretsCommand(args);
     return;
@@ -374,7 +380,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.error('Usage: mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance>');
+  console.error('Usage: mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance> | mentat models <list|configure|verify|status>');
   process.exitCode = 2;
 }
 

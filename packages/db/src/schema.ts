@@ -6,6 +6,7 @@ import {
   index,
   integer,
   jsonb,
+  numeric,
   pgTable,
   primaryKey,
   text,
@@ -269,5 +270,136 @@ export const projectEventDeliveries = pgTable(
     }).onDelete('cascade'),
     index('project_event_deliveries_retention_idx').on(table.recordedAt),
     uniqueIndex('project_event_deliveries_event_id_unique').on(table.eventId),
+  ],
+);
+
+export const modelConfigurations = pgTable(
+  'model_configurations',
+  {
+    modelConfigId: text('model_config_id').primaryKey(),
+    role: text('role').notNull(),
+    provider: text('provider').notNull(),
+    api: text('api').notNull(),
+    accessMode: text('access_mode').notNull(),
+    model: text('model').notNull(),
+    endpointCredentialId: uuid('endpoint_credential_id'),
+    apiKeyCredentialId: uuid('api_key_credential_id'),
+    parameters: jsonb('parameters').$type<Record<string, unknown>>().notNull(),
+    promptVersion: text('prompt_version').notNull(),
+    piAiVersion: text('pi_ai_version').notNull(),
+    createdByAccountId: uuid('created_by_account_id').references(() => accounts.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [
+    check('model_configurations_id_check', sql`${table.modelConfigId} ~ '^[a-f0-9]{64}$'`),
+    check('model_configurations_role_check', sql`${table.role} in ('tutor', 'reviewer', 'solver', 'exercise_generator', 'roadmap_generator', 'artifact_generator', 'continuity_summary')`),
+    check('model_configurations_provider_check', sql`${table.provider} in ('openai', 'openai-compatible', 'anthropic')`),
+    check('model_configurations_api_check', sql`${table.api} in ('openai-responses', 'openai-completions', 'anthropic-messages')`),
+    check('model_configurations_access_mode_check', sql`${table.accessMode} in ('api_key', 'local')`),
+    check(
+      'model_configurations_access_credentials_check',
+      sql`(${table.accessMode} = 'local' AND ${table.apiKeyCredentialId} IS NULL) OR (${table.accessMode} = 'api_key' AND ${table.apiKeyCredentialId} IS NOT NULL)`,
+    ),
+  ],
+);
+
+export const modelRoleConfigurations = pgTable(
+  'model_role_configurations',
+  {
+    role: text('role').primaryKey(),
+    modelConfigId: text('model_config_id').notNull().references(() => modelConfigurations.modelConfigId),
+    verificationStatus: text('verification_status').notNull(),
+    verificationOutcome: jsonb('verification_outcome').$type<Record<string, unknown>>(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [
+    check('model_role_configurations_role_check', sql`${table.role} in ('tutor', 'reviewer', 'solver', 'exercise_generator', 'roadmap_generator', 'artifact_generator', 'continuity_summary')`),
+    check('model_role_configurations_status_check', sql`${table.verificationStatus} in ('experimental', 'verified', 'limited', 'unsuitable')`),
+  ],
+);
+
+export const modelVerifications = pgTable(
+  'model_verifications',
+  {
+    id: uuid('id').primaryKey(),
+    workId: uuid('work_id').notNull().unique(),
+    cycleId: uuid('cycle_id').notNull().unique(),
+    requestedByAccountId: uuid('requested_by_account_id').references(() => accounts.id, { onDelete: 'set null' }),
+    role: text('role').notNull(),
+    modelConfigId: text('model_config_id').notNull().references(() => modelConfigurations.modelConfigId),
+    status: text('status').notNull(),
+    approvedAt: timestamp('approved_at', { withTimezone: true, mode: 'date' }).notNull(),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true, mode: 'date' }).notNull(),
+    queuedAt: timestamp('queued_at', { withTimezone: true, mode: 'date' }),
+    availableAt: timestamp('available_at', { withTimezone: true, mode: 'date' }).notNull(),
+    startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }),
+    completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }),
+    consecutiveRejections: integer('consecutive_rejections').notNull().default(0),
+    waitedMs: integer('waited_ms').notNull().default(0),
+    outcome: jsonb('outcome').$type<Record<string, unknown>>(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [
+    check('model_verifications_role_check', sql`${table.role} in ('tutor', 'reviewer', 'solver', 'exercise_generator', 'roadmap_generator', 'artifact_generator', 'continuity_summary')`),
+    check('model_verifications_status_check', sql`${table.status} in ('queued', 'running', 'passed', 'unsuitable', 'failed', 'rejected', 'configuration_error', 'uncertain', 'quota_exhausted')`),
+    check('model_verifications_rejections_check', sql`${table.consecutiveRejections} >= 0`),
+    check('model_verifications_waited_ms_check', sql`${table.waitedMs} >= 0`),
+    uniqueIndex('model_verifications_one_active_role_idx')
+      .on(table.role)
+      .where(sql`${table.status} in ('queued', 'running')`),
+    index('model_verifications_queue_idx')
+      .on(table.availableAt)
+      .where(sql`${table.status} = 'queued' AND ${table.queuedAt} IS NULL`),
+    index('model_verifications_requester_idx').on(table.requestedByAccountId, table.acceptedAt),
+  ],
+);
+
+export const providerAttempts = pgTable(
+  'provider_attempts',
+  {
+    id: uuid('id').primaryKey(),
+    verificationId: uuid('verification_id').notNull().references(() => modelVerifications.id, { onDelete: 'cascade' }),
+    workId: uuid('work_id').notNull().references(() => modelVerifications.workId, { onDelete: 'cascade' }),
+    cycleId: uuid('cycle_id').notNull().references(() => modelVerifications.cycleId, { onDelete: 'cascade' }),
+    modelConfigId: text('model_config_id').notNull().references(() => modelConfigurations.modelConfigId),
+    role: text('role').notNull(),
+    attemptNumber: integer('attempt_number').notNull(),
+    status: text('status').notNull(),
+    attemptClass: text('attempt_class'),
+    cause: text('cause'),
+    validation: text('validation'),
+    unavailability: text('unavailability'),
+    startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }).notNull(),
+    completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }),
+    durationMs: integer('duration_ms'),
+    firstTokenMs: integer('first_token_ms'),
+    providerStatus: integer('provider_status'),
+    retryAfterMs: integer('retry_after_ms'),
+    requestCapabilities: jsonb('request_capabilities').$type<{ strictTools: boolean; parallelToolCallsDisabled: boolean }>(),
+    errorMessage: text('error_message'),
+    rawOutput: jsonb('raw_output').$type<Record<string, unknown>>(),
+    tokenUsage: jsonb('token_usage').$type<Record<string, number>>(),
+    costUsd: numeric('cost_usd'),
+    costProvenance: text('cost_provenance'),
+  },
+  (table) => [
+    check('provider_attempts_role_check', sql`${table.role} in ('tutor', 'reviewer', 'solver', 'exercise_generator', 'roadmap_generator', 'artifact_generator', 'continuity_summary')`),
+    check('provider_attempts_number_check', sql`${table.attemptNumber} >= 1`),
+    check('provider_attempts_status_check', sql`${table.status} in ('sending', 'rejected', 'configuration_error', 'failed', 'uncertain', 'received')`),
+    check('provider_attempts_class_check', sql`${table.attemptClass} IS NULL OR ${table.attemptClass} in ('rejected', 'configuration_error', 'failed', 'uncertain', 'received')`),
+    check('provider_attempts_cause_check', sql`${table.cause} IS NULL OR ${table.cause} in ('provider_fault', 'invalid_output', 'stopped')`),
+    check('provider_attempts_validation_check', sql`${table.validation} IS NULL OR ${table.validation} in ('pending', 'accepted', 'refused')`),
+    check('provider_attempts_unavailability_check', sql`${table.unavailability} IS NULL OR ${table.unavailability} in ('provider_busy', 'quota_exhausted', 'reconnect_required', 'misconfigured')`),
+    check('provider_attempts_duration_check', sql`${table.durationMs} IS NULL OR ${table.durationMs} >= 0`),
+    check('provider_attempts_first_token_check', sql`${table.firstTokenMs} IS NULL OR ${table.firstTokenMs} >= 0`),
+    check('provider_attempts_retry_after_check', sql`${table.retryAfterMs} IS NULL OR ${table.retryAfterMs} >= 0`),
+    check(
+      'provider_attempts_request_capabilities_check',
+      sql`${table.requestCapabilities} IS NULL OR (jsonb_typeof(${table.requestCapabilities}) = 'object' AND jsonb_typeof(${table.requestCapabilities}->'strictTools') = 'boolean' AND jsonb_typeof(${table.requestCapabilities}->'parallelToolCallsDisabled') = 'boolean')`,
+    ),
+    check('provider_attempts_cost_usd_check', sql`${table.costUsd} IS NULL OR ${table.costUsd} >= 0`),
+    check('provider_attempts_cost_provenance_check', sql`${table.costProvenance} IS NULL OR ${table.costProvenance} in ('provider_reported', 'catalog_estimate', 'subscription_equivalent', 'not_executed', 'unavailable', 'unknown')`),
+    uniqueIndex('provider_attempts_verification_number_unique').on(table.verificationId, table.attemptNumber),
+    index('provider_attempts_verification_idx').on(table.verificationId, table.attemptNumber),
   ],
 );

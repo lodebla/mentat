@@ -1,0 +1,90 @@
+import { Type } from '@sinclair/typebox';
+import type { Tool } from '@earendil-works/pi-ai';
+import type { ProviderApi, ProviderRole } from '@mentat/contract';
+import { roleRequiresToolVerification } from './model-configurations';
+
+export const MODEL_VERIFICATION_TOOL_NAME = 'mentat_model_verification';
+
+export const ModelVerificationToolArgumentsSchema = Type.Object(
+  {
+    ready: Type.Boolean(),
+    summary: Type.String({ minLength: 1, maxLength: 500 }),
+  },
+  { additionalProperties: false },
+);
+
+export const MODEL_VERIFICATION_TOOL: Tool = {
+  name: MODEL_VERIFICATION_TOOL_NAME,
+  description: 'Report a brief technical verification result for the configured model role.',
+  parameters: ModelVerificationToolArgumentsSchema,
+};
+
+export interface ProviderRequestCapabilities {
+  strictTools: boolean;
+  parallelToolCallsDisabled: boolean;
+}
+
+export interface PolicyAppliedPayload {
+  readonly payload: unknown;
+  readonly capabilities: ProviderRequestCapabilities;
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+function strictTool(tool: unknown): { readonly tool: unknown; readonly strict: boolean } {
+  const outer = record(tool);
+  if (!outer) return { tool, strict: false };
+  const nested = record(outer.function);
+  if (nested) {
+    const functionTool = { ...nested, strict: true };
+    return { tool: { ...outer, function: functionTool }, strict: true };
+  }
+  return { tool: { ...outer, strict: true }, strict: true };
+}
+
+export function applyModelVerificationPayloadPolicy(
+  payload: unknown,
+  api: ProviderApi,
+  role: ProviderRole,
+): PolicyAppliedPayload {
+  const source = record(payload);
+  if (!source || !roleRequiresToolVerification(role)) {
+    return { payload, capabilities: { strictTools: false, parallelToolCallsDisabled: false } };
+  }
+  if (api === 'anthropic-messages') {
+    return {
+      payload: { ...source, tool_choice: { type: 'any', disable_parallel_tool_use: true } },
+      capabilities: { strictTools: false, parallelToolCallsDisabled: true },
+    };
+  }
+  const tools = Array.isArray(source.tools) ? source.tools : [];
+  const strict = tools.map(strictTool);
+  const next: Record<string, unknown> = { ...source, tools: strict.map(({ tool }) => tool) };
+  next.tool_choice = 'required';
+  next.parallel_tool_calls = false;
+  return {
+    payload: next,
+    capabilities: {
+      strictTools: strict.length > 0 && strict.every(({ strict: isStrict }) => isStrict),
+      parallelToolCallsDisabled: next.parallel_tool_calls === false,
+    },
+  };
+}
+
+export function createModelVerificationPayloadHook(
+  api: ProviderApi,
+  role: ProviderRole,
+  observed: ProviderRequestCapabilities,
+): (payload: unknown) => unknown {
+  return (payload) => {
+    const result = applyModelVerificationPayloadPolicy(payload, api, role);
+    observed.strictTools = result.capabilities.strictTools;
+    observed.parallelToolCallsDisabled = result.capabilities.parallelToolCallsDisabled;
+    return result.payload;
+  };
+}
+

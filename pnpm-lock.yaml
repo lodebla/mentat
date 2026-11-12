@@ -41,15 +41,24 @@ importers:
 
   apps/cli:
     dependencies:
+      '@mentat/contract':
+        specifier: workspace:*
+        version: link:../../packages/contract
       '@mentat/db':
         specifier: workspace:*
         version: link:../../packages/db
       '@mentat/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@mentat/llm':
+        specifier: workspace:*
+        version: link:../../packages/llm
       '@mentat/secrets':
         specifier: workspace:*
         version: link:../../packages/secrets
+      '@sinclair/typebox':
+        specifier: 0.34.52
+        version: 0.34.52
       argon2:
         specifier: 0.45.2
         version: 0.45.2
@@ -68,6 +77,9 @@ importers:
       '@mentat/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@mentat/llm':
+        specifier: workspace:*
+        version: link:../../packages/llm
       '@mentat/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
@@ -105,15 +117,24 @@ importers:
 
   apps/worker:
     dependencies:
+      '@mentat/contract':
+        specifier: workspace:*
+        version: link:../../packages/contract
       '@mentat/db':
         specifier: workspace:*
         version: link:../../packages/db
       '@mentat/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@mentat/llm':
+        specifier: workspace:*
+        version: link:../../packages/llm
       '@mentat/secrets':
         specifier: workspace:*
         version: link:../../packages/secrets
+      '@sinclair/typebox':
+        specifier: 0.34.52
+        version: 0.34.52
       pg-boss:
         specifier: 12.38.2
         version: 12.38.2(@opentelemetry/api@1.10.0)
@@ -158,6 +179,9 @@ importers:
       '@earendil-works/pi-ai':
         specifier: 1.5.2
         version: 1.5.2(@aws-sdk/credential-provider-node@3.972.97)(@smithy/signature-v4@5.7.5)(ws@8.22.2)
+      '@mentat/contract':
+        specifier: workspace:*
+        version: link:../contract
       '@mentat/engine':
         specifier: workspace:*
         version: link:../engine

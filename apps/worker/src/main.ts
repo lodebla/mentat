@@ -1,11 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { PgBoss } from 'pg-boss';
 import { fixedClock, systemClock, type Clock } from '@mentat/engine';
-import { createDatabase, projectCreationQueue, secretRotationQueue, type DatabaseConnection } from '@mentat/db';
+import { createDatabase, modelVerificationQueue, projectCreationQueue, secretRotationQueue, type DatabaseConnection } from '@mentat/db';
 import { CredentialVault, CredentialVaultError } from '@mentat/secrets/vault';
+import {
+  dispatchPendingProviderVerifications,
+  processProviderVerification,
+  startProviderVerificationDispatch,
+  type ProviderVerificationWorkerInput,
+} from './provider-verifications';
 
 interface CreateProjectJob {
   readonly workId: string;
+}
+
+interface ModelVerificationJob {
+  readonly verificationId: string;
 }
 
 interface WorkRow {
@@ -282,16 +292,31 @@ async function main(): Promise<void> {
   await boss.start();
   await boss.createQueue(projectCreationQueue);
   await boss.createQueue(secretRotationQueue);
+  const providerVerifications: ProviderVerificationWorkerInput = {
+    database,
+    boss,
+    vault,
+    now: () => clock.now(),
+  };
+  await startProviderVerificationDispatch(providerVerifications);
   await boss.work<CreateProjectJob>(projectCreationQueue, { localConcurrency: 4 }, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
       await runWork(database, clock, job.data.workId);
+    }
+  });
+  await boss.work<ModelVerificationJob>(modelVerificationQueue, { localConcurrency: 1 }, async ([job]) => {
+    if (job?.data && typeof job.data.verificationId === 'string') {
+      await processProviderVerification(providerVerifications, job.data.verificationId);
     }
   });
   await boss.work(secretRotationQueue, { localConcurrency: 1 }, async () => runCredentialRotation(vault));
   if (vaultStatus.rotationInProgress) await enqueueCredentialRotation(boss);
   await dispatchPending(database, boss, clock);
   const dispatchTimer = setInterval(() => {
-    void dispatchPending(database, boss, clock).catch(() => undefined);
+    void Promise.all([
+      dispatchPending(database, boss, clock),
+      dispatchPendingProviderVerifications(providerVerifications),
+    ]).catch(() => undefined);
   }, 5_000);
   dispatchTimer.unref();
   console.log('WORKER_READY');

@@ -541,6 +541,7 @@ export const PageSizeSchema = Type.Integer({ minimum: 1, maximum: 100 });
 export const PageCursorSchema = Type.Integer({ minimum: 0 });
 
 export const ProjectEventTypeSchema = Type.Union(projectEventSchemas.map((event) => event.properties.type));
+export * from './provider-verification';
 
 
 export type BootstrapRequest = Static<typeof BootstrapRequestSchema>;
