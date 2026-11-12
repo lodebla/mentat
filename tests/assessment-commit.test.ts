@@ -400,10 +400,20 @@ describe('transactional contracts of evaluative work', () => {
     expect(evaluated).toMatchObject({ difficulty: { status: 'recorded', value: 'easy' }, answer: openAnswer });
     expect(providerRequests).toBe(3);
 
-    const afterEvaluation = await client.retryExerciseEvaluation(projectId, { commandId: newCommandId(), exerciseId });
+    const retryCommandId = newCommandId();
+    const afterEvaluation = await client.retryExerciseEvaluation(projectId, { commandId: retryCommandId, exerciseId });
     expect(afterEvaluation.status).toBe('completed');
+    await expect(client.retryExerciseEvaluation(projectId, { commandId: retryCommandId, exerciseId })).resolves.toEqual(afterEvaluation);
     expect(providerRequests).toBe(3);
     expect(await eventsOf(projectId, 'exercise_evaluation_completed')).toHaveLength(1);
+    const savedEvaluation = await client.getExercise(projectId, exerciseId);
+    await environment.restart();
+    baseUrl = environment.baseUrl ?? '';
+    client = clientAt();
+    await expect(client.retryExerciseEvaluation(projectId, { commandId: retryCommandId, exerciseId })).resolves.toEqual(afterEvaluation);
+    expect(providerRequests).toBe(3);
+    expect(await eventsOf(projectId, 'exercise_evaluation_completed')).toHaveLength(1);
+    await expect(client.getExercise(projectId, exerciseId)).resolves.toEqual(savedEvaluation);
   }, 120_000);
 
   it('waits out a certain provider rejection without resetting the cycle counters', async () => {

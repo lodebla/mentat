@@ -183,7 +183,7 @@ pnpm test:e2e
 ```
 
 - `pnpm test` usa Vitest: funzioni pure dell’engine e percorso API/CLI attraverso HTTP reale, Postgres reale e worker pg-boss reale.
-- `pnpm test:e2e` avvia app e worker reali e prova il flusso browser con Playwright. Installare Chromium prima del primo avvio con `pnpm exec playwright install chromium` (CI usa `--with-deps`).
+- `pnpm test:e2e` esegue ogni file `tests/e2e/*.spec.ts` in sequenza con un harness isolato (database, app, worker e codice bootstrap dedicati), così ciascun flusso browser è autosufficiente. Installare Chromium prima del primo avvio con `pnpm exec playwright install chromium` (CI usa `--with-deps`).
 - `@mentat/testing` offre lo stesso harness per API, CLI e Playwright. Richiede `MENTAT_TEST_DATABASE_URL`, una URL amministrativa Postgres (ad esempio `postgres://postgres:postgres@127.0.0.1:5432/postgres`). Ogni harness crea un database PostgreSQL univoco (PID del processo e UUID), applica le migrazioni e lo elimina alla chiusura; non usa mai il database amministrativo per i test. Porte assegnate da `0` e directory Next distinte isolano processi paralleli sulla stessa sandbox.
 - Il clock di test si passa a `createTestEnvironment({ clock })`; il valore viene fissato per i processi web, worker e CLI. In produzione viene usato l’orologio di sistema.
 - Un test CLI standalone usa `createTestEnvironment({ startWeb: false, startWorker: false })` e `environment.runCli(...)`. Il test API usa il client SDK e cookie di sessione, non query private al database.
@@ -267,6 +267,14 @@ Per l’account personale, `/account` mostra browser/dispositivo e ultimo utiliz
 Registrare nel comando uno stato di lavoro persistente e la sua identità prima dell’invio. Aggiungere il nome di coda e il dispatcher in `apps/web/src/lib/runtime.ts`, quindi il gestore idempotente in `apps/worker/src/main.ts`. Il gestore registra avvio, tentativi, esito e sequenza nella stessa transazione che conferma il fatto; una riconsegna non deve ripetere effetti già committati. L’app accoda anche i lavori accettati non ancora inviati dopo un riavvio. Verificare l’intero percorso dal comando API, non invocare il worker direttamente nel test.
 
 La coda si sceglie per `work_type` (`queueForWorkType` in `packages/db`): un nuovo tipo non rientra in `dispatchPending` di `create_project`. I lavori di valutazione si reclamano con `claimWorkForQueue` prima di `boss.send`, rinnovano il token di possesso a ogni acquisizione e confermano il risultato solo se token, ciclo e versione coincidono; vedi `docs/architecture/assessment-commit.md`. Chi estende il worker ai test di crash usa `environment.killWorkers()` e `environment.startWorker()`.
+
+## Fermare, aggiornare e riprendere
+
+Prima di aggiornare l’istanza, creare un dump e usare il fermo completo: `docker compose pull && docker compose down && docker compose up -d`. La app riceve `SIGTERM`/`SIGINT`, registra `WEB_DRAINING`, resta raggiungibile per un secondo per smaltire i controlli operativi, poi chiude le connessioni e le risorse. Durante il drain `/health` continua a rispondere `200` finché il processo è vivo, `/ready` risponde `503` e le richieste che modificano `/api/...` ricevono `503 server_draining`. Gli SSE attivi ricevono `closed` con `reason: server_shutdown`; alla riconnessione il browser legge uno snapshot e riapre il flusso dal suo `asOfSeq`.
+
+Il worker registra `WORKER_DRAINING`, interrompe il dispatcher e chiede a pg-boss di completare i lavori attivi con un limite di 60 secondi. Compose concede 70 secondi al worker e 20 alla app prima dell’arresto forzato. Un arresto forzato lascia i lavori recuperabili: gli attempt `sending` diventano `uncertain` (nessuna evidenza parziale e nessun rilancio automatico quando vietato dal ruolo); gli output `received` riprendono la validazione/commit senza una nuova richiesta provider; il lavoro già completato riusa il commit e non riapplica evidenze o progresso. Risposte e difficoltà già persistite si riprendono dallo snapshot. Un comando browser senza ricevuta conserva in storage locale payload e `commandId`; il retry dopo il riavvio riusa quell’identità, così un commit già avvenuto restituisce la stessa ricevuta.
+
+Per controllare una verifica di modello interrotta o ripresa, usare `docker compose exec -T app pnpm mentat models status --id <verification-id>` oppure `GET /api/models/verify/<verification-id>`. Attesi nei log: `WEB_DRAINING`/`WORKER_DRAINING` al segnale e i rispettivi `WEB_READY`/`WORKER_READY` dopo il riavvio.
 
 ## Aggiungere una migrazione
 

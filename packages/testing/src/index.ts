@@ -48,6 +48,10 @@ export interface TestEnvironment {
   restart(): Promise<void>;
   /** Kills every worker process without a graceful stop (a crash). */
   killWorkers(): Promise<void>;
+  /** Sends SIGTERM to worker processes and waits for their graceful shutdown. */
+  stopWorkersGracefully(): Promise<void>;
+  /** Sends SIGTERM to the web process and waits until it has entered draining mode. */
+  beginWebShutdown(): Promise<void>;
   /** Starts one more worker process against the same database, even beside a running one. */
   startWorker(): Promise<void>;
   close(): Promise<void>;
@@ -161,6 +165,25 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
           }
           children.splice(children.indexOf(managed), 1);
         }
+      },
+      async stopWorkersGracefully() {
+        for (const managed of [...children].filter(({ name }) => name === 'worker')) {
+          const child = managed.child;
+          if (child.exitCode === null && child.signalCode === null) {
+            const exit = once(child, 'exit');
+            child.kill('SIGTERM');
+            await waitForOutput(managed, /WORKER_DRAINING/);
+            await exit;
+          }
+          children.splice(children.indexOf(managed), 1);
+        }
+      },
+      async beginWebShutdown() {
+        const web = [...children].reverse().find(({ name }) => name === 'web');
+        if (!web) throw new Error('The web process is not running.');
+        if (web.child.exitCode !== null || web.child.signalCode !== null) return;
+        web.child.kill('SIGTERM');
+        await waitForOutput(web, /WEB_DRAINING/);
       },
       async startWorker() {
         await startWorker(true);

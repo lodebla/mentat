@@ -167,6 +167,7 @@ describe('public project protocol', () => {
     }
     expect(Value.Check(ResyncEventSchema, { v: 1, reason: 'cursor_expired' })).toBe(true);
     expect(Value.Check(ClosedEventSchema, { v: 1, reason: 'account_closing' })).toBe(true);
+    expect(Value.Check(ClosedEventSchema, { v: 1, reason: 'server_shutdown' })).toBe(true);
     expect(Value.Check(ClientOutdatedEventSchema, {
       v: 1,
       reason: 'protocol_incompatible',
