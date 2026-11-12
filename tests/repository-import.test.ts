@@ -347,6 +347,19 @@ describe('repository import public API', () => {
     await expect(client.getProject(createReceipt.projectId)).resolves.toMatchObject({
       repositorySource: { snapshot: { commit: repositoryCommit } },
     });
+    const archived = await client.archiveProject(createReceipt.projectId, { commandId: newCommandId() });
+    await expect(client.getProject(createReceipt.projectId, { includeArchived: true })).resolves.toMatchObject({
+      archivedAt: archived.lifecycle.occurredAt,
+      repositorySource: { ref: 'refs/heads/main', snapshot: { commit: repositoryCommit } },
+      repositoryImport: { status: 'completed' },
+    });
+    const archivedHistory = await client.getProjectEventHistory(createReceipt.projectId, undefined, 50, { includeArchived: true });
+    expect(archivedHistory.events.find((event) => event.type === 'project_archived')).toMatchObject({
+      data: {
+        archivedAt: archived.lifecycle.occurredAt,
+        repositorySource: { ref: 'refs/heads/main', snapshot: { commit: repositoryCommit } },
+      },
+    });
   }, 90_000);
 
 });
