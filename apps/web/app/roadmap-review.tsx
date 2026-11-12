@@ -46,7 +46,7 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
 
   return <section aria-label={`Roadmap per ${snapshot.topic}`}>
     <h3>Roadmap</h3>
-    {!roadmap && <p>Genera il percorso a partire dalle prestazioni confermate.</p>}
+    {!roadmap && <p>Genera il percorso sulla base dei risultati scelti.</p>}
     {roadmap?.status === 'pending' && <p>Generazione in corso. Puoi disconnetterti: il lavoro continuerà.</p>}
     {roadmap?.status === 'failed' && <p role="alert">Generazione non riuscita: {roadmap.failure}. Nessuna proposta utilizzabile.</p>}
     {roadmap?.proposal && <>
