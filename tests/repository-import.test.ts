@@ -223,8 +223,15 @@ describe('repository import public API', () => {
       url: sameHostRedirectUrl,
       reference: 'refs/heads/main',
     });
-    await awaitProjectEvent(createReceipt.projectId, selected.seq, 'repository_import_succeeded');
+    const successStream = await awaitProjectEvent(createReceipt.projectId, selected.seq, 'repository_import_succeeded');
     const snapshot = await client.getProject(createReceipt.projectId);
+    const successData = successStream.split('\n').find((line) => line.startsWith('data: '));
+    if (!successData) throw new Error('Missing import success payload.');
+    const successEvent: unknown = JSON.parse(successData.slice(6));
+    if (!successEvent || typeof successEvent !== 'object' || !('data' in successEvent)) {
+      throw new Error('Invalid import success payload.');
+    }
+    expect(successEvent.data).toEqual(snapshot);
     expect(snapshot.repositoryImport).toMatchObject({ status: 'completed' });
     expect(snapshot.repositorySource).toMatchObject({
       url: sameHostRedirectUrl,
@@ -495,6 +502,29 @@ describe('repository import public API', () => {
       heldImport = null;
       gate.release.resolve();
     }
+  }, 90_000);
+
+  it('blocks a repository resolving to a forbidden address at the worker boundary', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      const account = await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-egress@example.test',
+        password: 'a-long-egress-password', birthYear: 1990,
+      });
+      if ('message' in account) throw new Error(account.message);
+    }
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Blocked repository address',
+      goal: { expectedKnowledge: 'Understand egress.', expectedCapabilities: 'Reject private addresses.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const receipt = await client.importRepository(project.projectId, {
+      commandId: newCommandId(), url: 'https://169.254.169.254/repository.git', reference: 'refs/heads/main',
+    });
+    await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_failed');
+    expect(await client.getProject(project.projectId)).toMatchObject({
+      repositorySource: null, repositoryImport: { status: 'failed', errorCode: 'address_blocked' },
+    });
   }, 90_000);
 
 });
