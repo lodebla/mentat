@@ -72,6 +72,41 @@ describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => 
     await environment?.close();
   }, 30_000);
 
+  it('records a subscription estimate as equivalent consumption rather than a charge', async () => {
+    const client = adminClient();
+    const config = await client.configureModel({
+      role: 'solver', provider: 'openai', api: 'openai-responses', accessMode: 'subscription',
+      model: 'gpt-4o', endpointCredentialId: null, apiKeyCredentialId: null, parameters: {},
+    });
+    const receipt = await client.verifyModel({ role: 'solver', modelConfigId: config.modelConfigId, approved: true });
+    const events = [
+      { type: 'response.output_item.added', output_index: 0, item: { type: 'message', id: 'msg-1', role: 'assistant', content: [] } },
+      { type: 'response.output_text.delta', output_index: 0, delta: 'Ready.' },
+      { type: 'response.completed', response: { id: 'resp-1', status: 'completed', output: [], usage: { input_tokens: 1000, output_tokens: 100, total_tokens: 1100 } } },
+    ];
+    const fetchProvider: NonNullable<ProviderVerificationWorkerInput['fetch']> = async () => new Response(
+      `${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')}data: [DONE]\n\n`,
+      { status: 200, headers: { 'content-type': 'text/event-stream' } },
+    );
+    const oauth = {
+      refresh: async (credential: Record<string, unknown>) => ({ ...credential, access: 'fresh-first', expires: environment.clock.now().getTime() + 60_000 }),
+    } as unknown as NonNullable<ProviderVerificationWorkerInput['oauth']>;
+    try {
+      await processProviderVerification({ database, vault, now: () => environment.clock.now(), oauth, fetch: fetchProvider }, receipt.verificationId);
+      const snapshot = await client.getModelVerification(receipt.verificationId);
+      expect(snapshot.attempts[0]).toMatchObject({
+        usage: { input: 1000, output: 100 },
+        catalogEstimateUsd: 0.0035,
+        providerReportedUsd: null,
+        cost: { usd: 0.0035, provenance: 'subscription_equivalent' },
+      });
+      const aggregate = JSON.parse(await environment.runCli(['measurements', 'costs'])) as Record<string, unknown>;
+      expect(aggregate).toMatchObject({ spentUsd: 0, subscriptionEquivalentUsd: 0.0035 });
+    } finally {
+      await vault.store({ ownerKind: 'account', kind: 'provider_oauth', accountId: firstAdminId, provider: 'openai', oauthCredential: expiredCredential('first', environment.clock.now().getTime()) });
+    }
+  }, 30_000);
+
   it('isolates API and CLI requesters and serializes concurrent refreshes per account', async () => {
     const client = adminClient();
     const configurations: ModelConfigurationRequest[] = [

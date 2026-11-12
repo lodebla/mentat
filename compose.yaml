@@ -58,6 +58,8 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgres://mentat:${MENTAT_POSTGRES_PASSWORD:-mentat}@db:5432/mentat
       MENTAT_MASTER_KEY_FILE: ${MENTAT_MASTER_KEY_FILE:-/var/lib/mentat/keys/master-key.json}
+      MENTAT_WORKER_SLOTS: ${MENTAT_WORKER_SLOTS:-4}
+      MENTAT_WORKER_RESERVED_INTERACTIVE: ${MENTAT_WORKER_RESERVED_INTERACTIVE:-1}
     volumes:
       - mentat-keyring:/var/lib/mentat/keys
     command: ["pnpm", "--filter", "@mentat/worker", "start"]
