@@ -206,6 +206,7 @@ describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => 
     expect(secondAccountAuthorizations.every((authorization) => authorization === 'Bearer fresh-second')).toBe(true);
   }, 60_000);
   it('does not reuse a disconnected personal token after the reviewer is busy', async () => {
+    await database.pool.query('UPDATE accounts SET is_admin = false WHERE id = $1', [secondAdminId]);
     await database.pool.query('UPDATE accounts SET is_admin = true WHERE id = $1', [firstAdminId]);
     const client = adminClient();
     const stored = await vault.store({
