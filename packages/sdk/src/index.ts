@@ -19,6 +19,7 @@ import {
   RecoverSecretsRequestSchema,
   CreateProjectRequestSchema,
   ConfirmPerformancesRequestSchema,
+  ProposePerformancesRequestSchema,
   ImportRepositoryRequestSchema,
   RepositoryFileSchema,
   RepositoryImportReportViewSchema,
@@ -72,6 +73,7 @@ import {
   type BootstrapRequest,
   type CreateProjectRequest,
   type ConfirmPerformancesRequest,
+  type ProposePerformancesRequest,
   type ActivateSessionRequest,
   type LoginRequest,
   type ProjectEvent,
@@ -376,6 +378,12 @@ export class MentatClient {
     if (!Value.Check(ConfirmPerformancesRequestSchema, input)) throw new TypeError('Invalid performance selection.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/confirm_performances`,
       { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+
+  async proposePerformances(projectId: string, input: ProposePerformancesRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(ProposePerformancesRequestSchema, input)) throw new TypeError('Invalid diagnostic context.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/propose_performances`,
+      { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
   }
 
   async listProjects(options: { readonly includeArchived?: boolean } = {}): Promise<readonly ProjectSummary[]> {

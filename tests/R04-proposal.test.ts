@@ -1,0 +1,79 @@
+import { createServer, type Server } from 'node:http';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+
+let environment: TestEnvironment;
+let server: Server;
+let cookie = '';
+let providerAddress = '';
+let providerFailed = false;
+let requestBody = '';
+const authenticatedFetch: typeof fetch = async (input, init = {}) => {
+  const headers = new Headers(init.headers);
+  if (cookie) headers.set('cookie', cookie);
+  const response = await fetch(input, { ...init, headers });
+  const setCookie = response.headers.get('set-cookie');
+  if (setCookie) cookie = setCookie.split(';', 1)[0] ?? '';
+  return response;
+};
+beforeAll(async () => {
+  server = createServer((request, response) => {
+    request.on('data', (chunk: Buffer) => { requestBody += chunk.toString('utf8'); });
+    if (providerFailed) {
+      response.writeHead(500, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: 'technical failure' } }));
+      return;
+    }
+    response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+    response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: 'propose_performances', arguments: JSON.stringify({ performances: ['Spiegare una join', 'Scrivere una query con join'], estimatedStartingPoint: 'Conosce SELECT' }) } }] }, finish_reason: null }] })}\n\n`);
+    response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"local-test-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":40,"completion_tokens":9,"total_tokens":49}}\n\n');
+    response.end('data: [DONE]\n\n');
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Provider not listening');
+  providerAddress = `http://127.0.0.1:${address.port}/v1`;
+  environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+}, 90_000);
+afterAll(async () => { await environment?.close(); if (server) await new Promise<void>((resolve) => server.close(() => resolve())); }, 30_000);
+
+it('produces a concrete proposal from the two initial answers via the provider', async () => {
+  const baseUrl = environment.baseUrl!;
+  const client = new MentatClient({ baseUrl, fetch: authenticatedFetch });
+  await client.bootstrap({ code: await createBootstrapCode(environment), email: 'proposal@example.test', password: 'a-long-test-password', birthYear: 1990 });
+  await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `${providerAddress}\n`);
+  const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
+  const endpoint = credentials.find(({ kind }) => kind === 'provider_endpoint')!;
+  await client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} });
+  const project = await client.createProject({ commandId: newCommandId(), topic: 'SQL', goal: { expectedKnowledge: 'Joins', expectedCapabilities: 'Query data' } });
+  // The project and proposal are processed by real independent worker processes.
+  while ((await client.getProject(project.projectId)).status !== 'ready') await delay(100);
+  const diagnostic = [{ question: 'Quale esperienza hai con SQL?', answer: 'Conosco SELECT.' }];
+  const start = await authenticatedFetch(`${baseUrl}/api/projects/${project.projectId}/commands/propose_performances`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ commandId: newCommandId(), diagnostic }) });
+  expect(start.status).toBe(202);
+  const deadline = Date.now() + 30_000;
+  let snapshot = await client.getProject(project.projectId);
+  while (Date.now() < deadline && !snapshot.performances?.proposed?.length && snapshot.performances?.proposalStatus !== 'failed') {
+    await delay(200);
+    snapshot = await client.getProject(project.projectId);
+  }
+  expect(snapshot, `${JSON.stringify(snapshot)}\n${environment.logs.split('\n').filter((line) => !line.includes(' GET /api/projects/')).join('\n')}`).toMatchObject({ performances: { proposed: [{ statement: 'Spiegare una join' }, { statement: 'Scrivere una query con join' }] } });
+  expect(requestBody).toContain('Conosco SELECT.');
+  expect(snapshot.performances).toMatchObject({ diagnostic, estimatedStartingPoint: 'Conosce SELECT' });
+  expect(snapshot).not.toHaveProperty('evidence');
+  expect(snapshot).not.toHaveProperty('milestones');
+  expect(snapshot).not.toHaveProperty('roadmap');
+  const history = await client.getProjectEventHistory(project.projectId, undefined, 100);
+  expect(history.events.map(({ type }) => type)).toEqual(['project_creation_accepted', 'project_created', 'performance_proposal_accepted', 'performance_proposal_completed']);
+  const confirmed = snapshot.performances?.proposed ?? [];
+  await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: confirmed });
+  providerFailed = true;
+  await client.proposePerformances(project.projectId, { commandId: newCommandId(), diagnostic: [] });
+  const failureDeadline = Date.now() + 30_000;
+  do { await delay(200); snapshot = await client.getProject(project.projectId); } while (snapshot.performances?.proposalStatus !== 'failed' && Date.now() < failureDeadline);
+  expect(snapshot.performances).toMatchObject({ proposalStatus: 'failed', confirmed });
+}, 90_000);

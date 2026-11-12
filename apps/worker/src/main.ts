@@ -2,11 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { PgBoss } from 'pg-boss';
 import { fixedClock, systemClock, type Clock } from '@mentat/engine';
 import {
+  claimWorkForQueue,
   createDatabase,
   exerciseEvaluationQueue,
   modelVerificationQueue,
   projectCreationQueue,
+  performanceProposalQueue,
   queueForWorkType,
+  releaseWorkQueueClaim,
   repositoryImportQueue,
   secretRotationQueue,
   type DatabaseConnection,
@@ -25,6 +28,7 @@ import {
   type ExerciseEvaluationWorkerInput,
 } from './exercise-evaluations';
 import { processRepositoryImport } from './repository-import';
+import { processPerformanceProposal } from './performance-proposals';
 
 interface CreateProjectJob {
   readonly workId: string;
@@ -54,10 +58,20 @@ async function dispatchPending(database: DatabaseConnection, boss: PgBoss, clock
     `SELECT w.id, w.work_type FROM work_items w
      JOIN accounts a ON a.id = w.account_id
      WHERE w.status = 'accepted' AND w.queued_at IS NULL AND a.deactivated_at IS NULL
-       AND w.work_type IN ('create_project', 'import_repository')
+       AND w.work_type IN ('create_project', 'import_repository', 'propose_performances')
      ORDER BY w.accepted_at`,
   );
   for (const { id, work_type } of pending.rows) {
+    if (work_type === 'propose_performances') {
+      if (!await claimWorkForQueue(database.pool, id, clock.now())) continue;
+      try {
+        await boss.send(performanceProposalQueue, { workId: id }, { id: randomUUID(), retryLimit: 0 });
+      } catch (error) {
+        await releaseWorkQueueClaim(database.pool, id);
+        throw error;
+      }
+      continue;
+    }
     await boss.send(queueForWorkType(work_type), { workId: id }, { id, retryLimit: 0 });
     await database.pool.query(
       `UPDATE work_items SET queued_at = COALESCE(queued_at, $2) WHERE id = $1`,
@@ -335,8 +349,10 @@ async function main(): Promise<void> {
   await boss.start();
   await boss.createQueue(projectCreationQueue);
   await boss.createQueue(repositoryImportQueue);
+  await boss.createQueue(performanceProposalQueue);
   await boss.createQueue(secretRotationQueue);
   await boss.createQueue(exerciseEvaluationQueue);
+  await database.pool.query(`UPDATE work_items SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE work_type = 'propose_performances' AND status = 'running'`);
   const providerVerifications: ProviderVerificationWorkerInput = {
     database,
     boss,
@@ -369,6 +385,16 @@ async function main(): Promise<void> {
   await boss.work<{ readonly workId: string }>(exerciseEvaluationQueue, { localConcurrency: 4 }, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
       await processExerciseEvaluation(exerciseEvaluations, job.data.workId);
+    }
+  });
+  await boss.work<CreateProjectJob>(performanceProposalQueue, { localConcurrency: 2 }, async ([job]) => {
+    if (job?.data && typeof job.data.workId === 'string') {
+      try {
+        await processPerformanceProposal(database, vault, () => clock.now(), job.data.workId);
+      } catch (error) {
+        console.error('Performance proposal work failed:', error);
+        throw error;
+      }
     }
   });
   await boss.work(secretRotationQueue, { localConcurrency: 1 }, async () => runCredentialRotation(vault));

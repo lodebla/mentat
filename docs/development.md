@@ -205,6 +205,8 @@ pnpm test:e2e
 
 `create_project` riceve `topic` e `goal` con `expectedKnowledge` e `expectedCapabilities`, le risposte alle due domande iniziali; i fatti SSE e lo snapshot di `GET /api/projects/{projectId}` conservano entrambi i campi. La ricevuta `202 accepted` resta soltanto una conferma del comando e non contiene lo stato del progetto.
 
+`propose_performances` avvia una proposta del Tutor a partire dagli obiettivi e dalle eventuali risposte diagnostiche; il risultato o l'errore arriva come fatto e nello snapshot, non nella ricevuta. `confirm_performances` salva la selezione con `expectedVersion`: lo stesso comando è idempotente e una versione superata richiede il riallineamento. Il vincolo di due–cinque riguarda esclusivamente la proposta, non la selezione del learner. Diagnosi e punto di partenza stimato sono contesto della generazione, non evidenza o progresso.
+
 `activate_session` riceve `commandId`, `expectedActivationVersion` e `nodeId`; per riprendere una sessione sospesa accetta anche `sessionId`. La versione è verificata sotto lock del progetto: nella stessa transazione il focus precedente viene sospeso, la destinazione attivata o ripresa, la versione incrementata e `session_switched` registrato. Un esercizio senza risposta blocca il cambio con `409 conflict`; una versione superata restituisce `409 stale` con lo snapshot da ricaricare. Lo snapshot include focus attivo e sospeso con le attività strutturate e i loro ID; le valutazioni tardive restano associate alla sessione d’origine e non cambiano il focus.
 
 ### Comandi e ricevute

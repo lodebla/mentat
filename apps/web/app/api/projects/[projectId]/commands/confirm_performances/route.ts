@@ -46,6 +46,10 @@ export async function POST(request: Request, context: { params: Promise<{ projec
     const snapshotBefore = await readProjectSnapshot(client, session.accountId, projectId);
     if (!snapshotBefore) { await client.query('ROLLBACK'); return errorResponse('not_found', 'Project not found.', 404); }
     const now = state.clock.now();
+    if (snapshotBefore.status !== 'ready') {
+      await client.query('ROLLBACK');
+      return jsonResponse({ error: 'conflict', message: 'Project is not ready.', conflictType: 'project_not_ready', factId: projectId }, 409);
+    }
     await client.query(`INSERT INTO project_performance_selections (project_id, version, confirmed) VALUES ($1, $2, $3::jsonb)
       ON CONFLICT (project_id) DO UPDATE SET version = EXCLUDED.version, confirmed = EXCLUDED.confirmed`, [projectId, version + 1, JSON.stringify(input.performances)]);
     const snapshot = await readProjectSnapshot(client, session.accountId, projectId);

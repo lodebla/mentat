@@ -36,6 +36,10 @@ interface ProjectSnapshotRow {
   archived_at: Date | null;
   performance_version: number | null;
   performance_confirmed: NonNullable<ProjectSnapshot['performances']>['confirmed'] | null;
+  performance_proposed: NonNullable<ProjectSnapshot['performances']>['proposed'] | null;
+  performance_diagnostic: NonNullable<ProjectSnapshot['performances']>['diagnostic'] | null;
+  performance_starting_point: string | null;
+  performance_proposal_status: NonNullable<ProjectSnapshot['performances']>['proposalStatus'] | null;
 }
 
 type ProjectSnapshotExecutor = Parameters<typeof readProjectSessionFocus>[0];
@@ -103,7 +107,9 @@ export async function readProjectSnapshot(
               latest.reference AS import_reference, latest.available_references AS import_available_references,
               latest.redirect_url AS import_redirect_url, latest.error_code AS import_error_code,
               latest.message AS import_message, performances.version AS performance_version,
-              performances.confirmed AS performance_confirmed
+              performances.confirmed AS performance_confirmed, performances.proposed AS performance_proposed,
+              performances.diagnostic AS performance_diagnostic, performances.estimated_starting_point AS performance_starting_point,
+              performances.proposal_status AS performance_proposal_status
        FROM projects p
        LEFT JOIN project_performance_selections performances ON performances.project_id = p.id
        LEFT JOIN LATERAL (
@@ -182,7 +188,13 @@ export async function readProjectSnapshot(
       repositorySource,
       repositoryImport,
       ...(project.performance_version !== null && project.performance_confirmed !== null
-        ? { performances: { version: project.performance_version, confirmed: project.performance_confirmed } }
+        ? { performances: {
+            version: project.performance_version, confirmed: project.performance_confirmed,
+            ...(project.performance_proposal_status ? {
+              proposed: project.performance_proposed ?? [], diagnostic: project.performance_diagnostic ?? [],
+              estimatedStartingPoint: project.performance_starting_point, proposalStatus: project.performance_proposal_status,
+            } : {}),
+          } }
         : {}),
     };
     if (ownsConnection) await client.query('COMMIT');

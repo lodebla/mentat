@@ -520,11 +520,25 @@ export const TargetPerformanceSchema = Type.Object({
 export const PerformanceSelectionSchema = Type.Object({
   version: Type.Integer({ minimum: 0 }),
   confirmed: Type.Array(TargetPerformanceSchema),
+  proposed: Type.Optional(Type.Array(TargetPerformanceSchema)),
+  diagnostic: Type.Optional(Type.Array(Type.Object({
+    question: Type.String({ minLength: 1, maxLength: 1000, pattern: '\\S' }),
+    answer: Type.String({ minLength: 1, maxLength: 5000, pattern: '\\S' }),
+  }, { additionalProperties: false }), { maxItems: 5 })),
+  estimatedStartingPoint: Type.Optional(Type.Union([Type.String({ maxLength: 5000 }), Type.Null()])),
+  proposalStatus: Type.Optional(Type.Union([Type.Literal('pending'), Type.Literal('completed'), Type.Literal('failed')])),
 }, { additionalProperties: false });
 export const ConfirmPerformancesRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   expectedVersion: Type.Integer({ minimum: 0 }),
   performances: Type.Array(TargetPerformanceSchema),
+}, { additionalProperties: false });
+export const ProposePerformancesRequestSchema = Type.Object({
+  commandId: UuidV7Schema,
+  diagnostic: Type.Array(Type.Object({
+    question: Type.String({ minLength: 1, maxLength: 1000, pattern: '\\S' }),
+    answer: Type.String({ minLength: 1, maxLength: 5000, pattern: '\\S' }),
+  }, { additionalProperties: false }), { maxItems: 5 }),
 }, { additionalProperties: false });
 
 export const ProjectStateSchema = Type.Union([Type.Literal('creating'), Type.Literal('ready'), Type.Literal('failed')]);
@@ -615,6 +629,9 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('repository_import_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('repository_import_succeeded', ProjectSnapshotSchema),
   confirmedProjectEventSchema('performances_confirmed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('performance_proposal_accepted', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('performance_proposal_completed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('performance_proposal_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_answer_submitted', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_difficulty_closed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_completed', ExerciseViewSchema),
@@ -767,6 +784,7 @@ export type TelemetryDecision = Static<typeof TelemetryDecisionSchema>;
 
 export type EmailAddressRequest = Static<typeof EmailAddressRequestSchema>;
 export type ConfirmPerformancesRequest = Static<typeof ConfirmPerformancesRequestSchema>;
+export type ProposePerformancesRequest = Static<typeof ProposePerformancesRequestSchema>;
 export type TargetPerformance = Static<typeof TargetPerformanceSchema>;
 export type EmailTokenRequest = Static<typeof EmailTokenRequestSchema>;
 export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
