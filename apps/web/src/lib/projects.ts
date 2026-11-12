@@ -85,7 +85,10 @@ export async function readProjectSnapshot(
   const ownsConnection = 'pool' in database;
   const client: ProjectSnapshotExecutor = ownsConnection ? await database.pool.connect() : database;
   try {
-    if (ownsConnection) await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    if (ownsConnection) {
+      await client.query('ROLLBACK');
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    }
     const result = await client.query<ProjectSnapshotRow>(
       `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at,
               COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq,
