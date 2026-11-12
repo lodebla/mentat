@@ -17,7 +17,16 @@ export async function GET(
   }
 
   const { projectId } = await context.params;
-  const project = await readProjectSnapshot(runtimeState.database, session.accountId, projectId);
+  const includeArchivedText = new URL(request.url).searchParams.get('includeArchived');
+  if (includeArchivedText !== null && includeArchivedText !== 'true' && includeArchivedText !== 'false') {
+    return errorResponse('invalid_request', 'includeArchived must be true or false.', 400);
+  }
+  const project = await readProjectSnapshot(
+    runtimeState.database,
+    session.accountId,
+    projectId,
+    includeArchivedText === 'true',
+  );
   if (!project) {
     return errorResponse('not_found', 'Project not found.', 404);
   }
