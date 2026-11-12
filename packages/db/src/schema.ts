@@ -1,0 +1,112 @@
+import {
+  boolean,
+  check,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+
+export const accounts = pgTable(
+  'accounts',
+  {
+    id: uuid('id').primaryKey(),
+    email: text('email').notNull(),
+    passwordHash: text('password_hash').notNull(),
+    isAdmin: boolean('is_admin').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [
+    uniqueIndex('accounts_email_unique').on(sql`lower(${table.email})`),
+    uniqueIndex('accounts_single_admin_unique').on(table.isAdmin).where(sql`${table.isAdmin} = true`),
+  ],
+);
+
+export const bootstrapCodes = pgTable('bootstrap_codes', {
+  tokenHash: text('token_hash').primaryKey(),
+  issuedAt: timestamp('issued_at', { withTimezone: true, mode: 'date' }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
+  consumedAt: timestamp('consumed_at', { withTimezone: true, mode: 'date' }),
+});
+
+export const sessions = pgTable('sessions', {
+  tokenHash: text('token_hash').primaryKey(),
+  accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+  issuedAt: timestamp('issued_at', { withTimezone: true, mode: 'date' }).notNull(),
+  expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
+  revokedAt: timestamp('revoked_at', { withTimezone: true, mode: 'date' }),
+});
+
+export const projects = pgTable(
+  'projects',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    status: text('status').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [
+    check('projects_status_check', sql`${table.status} in ('creating', 'ready', 'failed')`),
+  ],
+);
+
+export const commands = pgTable(
+  'commands',
+  {
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    commandId: uuid('command_id').notNull(),
+    commandType: text('command_type').notNull(),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+    projectId: uuid('project_id').notNull(),
+    workId: uuid('work_id').notNull(),
+    seq: integer('seq').notNull(),
+    receipt: jsonb('receipt').$type<Record<string, unknown>>().notNull(),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.accountId, table.commandId] })],
+);
+
+export const workItems = pgTable(
+  'work_items',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    commandId: uuid('command_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    workType: text('work_type').notNull(),
+    status: text('status').notNull(),
+    acceptedSeq: integer('accepted_seq').notNull(),
+    completedSeq: integer('completed_seq'),
+    attemptCount: integer('attempt_count').notNull().default(0),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true, mode: 'date' }).notNull(),
+    queuedAt: timestamp('queued_at', { withTimezone: true, mode: 'date' }),
+    startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }),
+    completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }),
+    outcome: jsonb('outcome').$type<Record<string, unknown>>(),
+  },
+  (table) => [
+    check('work_items_status_check', sql`${table.status} in ('accepted', 'running', 'completed', 'failed')`),
+    uniqueIndex('work_items_command_unique').on(table.accountId, table.commandId),
+  ],
+);
+
+export const projectEvents = pgTable(
+  'project_events',
+  {
+    projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    eventId: uuid('event_id').notNull().unique(),
+    eventType: text('event_type').notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true, mode: 'date' }).notNull(),
+    causedBy: uuid('caused_by').notNull(),
+    data: jsonb('data').$type<Record<string, unknown>>().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.projectId, table.seq] })],
+);

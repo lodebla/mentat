@@ -1,9 +1,10 @@
 ---
 title: Panoramica dell'architettura
-lastUpdated: 2026-11-11
+lastUpdated: 2026-11-12
 knowledge:
   - intent
   - decision
+  - observed
 sources:
   - "learning-harness-mvp-spec.md | 949fb2efae510f58b668a891428b348ec4ae6b50 | lines 2771-2808, 2954-3009"
   - ".scratch/mentat-mvp/specs.md | 13e0b96aca3f1706a2ba5f6c0ae369d506275256"
@@ -11,7 +12,7 @@ sources:
 
 # Panoramica dell'architettura
 
-Architettura **prevista**: nessun componente è ancora implementato. Dettagli e motivazioni in §16 della [specifica](../../learning-harness-mvp-spec.md).
+Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui. I flussi pedagogici restano architettura prevista; dettagli di avvio e test in [Sviluppo](../development.md).
 
 ## Principio
 
@@ -56,5 +57,9 @@ Decisione dell'autore: quattro seam soltanto.
 2. **API pubblica:** comandi POST con `commandId`, stream SSE per progetto e snapshot GET, con Postgres e worker reali.
 3. **Browser:** pochi flussi Playwright su account di prova, con le simulazioni QA.
 4. **CLI `mentat`.**
+
+## Implementazione F01
+
+`apps/web` valida il contratto TypeBox e usa `packages/sdk`; la creazione di un progetto è una ricevuta `accepted`, completata dal worker e confermata da SSE/snapshot. `packages/db` contiene schema Drizzle e migrazioni SQL incrementali. `apps/cli` emette il codice monouso iniziale. I test API ed e2e avviano web e worker reali con database temporanei Postgres.
 
 Sostituti ammessi solo ai confini del sistema: provider controllato al confine di pi-ai, orologio iniettato, origini Git/HTTP e DNS locali di test, cattura di email e push. Nessun seam sul worker e nessun test degli interni.

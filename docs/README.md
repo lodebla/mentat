@@ -1,13 +1,13 @@
 ---
 title: Mentat — documentazione
-lastUpdated: 2026-11-11
+lastUpdated: 2026-11-12
 knowledge:
   - intent
----
+  - observed
 
 # Mentat — documentazione
 
-Indice per persone e agenti. Il repository contiene ancora solo progettazione: nessun codice, quindi nessuna pagina `observed`.
+Indice per persone e agenti. F01 aggiunge il primo percorso eseguibile; `observed` indica ciò che codice e test dimostrano.
 
 ## Fonti canoniche
 
@@ -18,4 +18,5 @@ Indice per persone e agenti. Il repository contiene ancora solo progettazione: n
 ## Pagine
 
 - [Panoramica dell'architettura](architecture/overview.md): stack, struttura prevista, ordine di costruzione e seam di test.
+- [Sviluppo](development.md): avvio, seam di test e procedure per estendere API, worker e migrazioni.
 - [Decisione: FSRS riceve solo `Good`/`Again`](decisions/fsrs-solo-good-again.md).

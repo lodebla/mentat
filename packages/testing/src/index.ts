@@ -1,0 +1,204 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { Pool } from 'pg';
+import { fixedClock, type Clock } from '@mentat/engine';
+
+const repositoryRoot = process.cwd();
+const tsxCli = resolve(repositoryRoot, 'node_modules/tsx/dist/cli.mjs');
+const webServer = resolve(repositoryRoot, 'apps/web/src/server.ts');
+const workerServer = resolve(repositoryRoot, 'apps/worker/src/main.ts');
+const cliEntrypoint = resolve(repositoryRoot, 'apps/cli/src/index.ts');
+const migrationCommand = ['db:migrate'];
+
+export interface TestEnvironmentOptions {
+  readonly clock?: Clock;
+  readonly startWeb?: boolean;
+  readonly startWorker?: boolean;
+}
+
+interface ManagedProcess {
+  readonly child: ChildProcess;
+  readonly name: string;
+  output: string;
+}
+
+export interface TestEnvironment {
+  readonly databaseName: string;
+  readonly databaseUrl: string;
+  readonly clock: Clock;
+  readonly baseUrl: string | null;
+  readonly logs: string;
+  runCli(args: readonly string[]): Promise<string>;
+  restart(): Promise<void>;
+  close(): Promise<void>;
+}
+
+export async function createTestEnvironment(options: TestEnvironmentOptions = {}): Promise<TestEnvironment> {
+  const adminUrl = process.env.MENTAT_TEST_DATABASE_URL;
+  if (!adminUrl) {
+    throw new Error('Set MENTAT_TEST_DATABASE_URL to a PostgreSQL admin URL before running integration tests.');
+  }
+
+  const databaseName = `mentat_test_${process.pid}_${randomUUID().replaceAll('-', '')}`;
+  const databaseUrl = databaseUrlFor(adminUrl, databaseName);
+  const clock = options.clock ?? fixedClock(new Date('2026-01-02T03:04:05.000Z'));
+  const testNow = clock.now().toISOString();
+  const adminPool = new Pool({ connectionString: adminUrl, max: 1, application_name: 'mentat-test-harness' });
+  const children: ManagedProcess[] = [];
+  const childEnvironment = { ...process.env };
+  delete childEnvironment.MENTAT_TEST_DATABASE_URL;
+  childEnvironment.DATABASE_URL = databaseUrl;
+  childEnvironment.MENTAT_TEST_MODE = '1';
+  childEnvironment.MENTAT_TEST_NOW = testNow;
+  childEnvironment.MENTAT_ALLOW_INSECURE_COOKIES = '1';
+  childEnvironment.NEXT_DIST_DIR = `.next-test-${databaseName}`;
+
+  let currentBaseUrl: string | null = null;
+  let closed = false;
+
+  try {
+    await adminPool.query(`CREATE DATABASE "${databaseName}"`);
+    await runProcess('pnpm', migrationCommand, { cwd: repositoryRoot, env: childEnvironment });
+
+    async function startWorker(): Promise<void> {
+      if (!options.startWorker) return;
+      const workerProcess = startManaged('worker', process.execPath, [tsxCli, workerServer], childEnvironment);
+      children.push(workerProcess);
+      await waitForOutput(workerProcess, /WORKER_READY/);
+    }
+
+    async function startWeb(): Promise<void> {
+      if (!options.startWeb) return;
+      const webEnvironment: NodeJS.ProcessEnv = {
+        ...childEnvironment,
+        NODE_ENV: 'development',
+        HOST: '127.0.0.1',
+        PORT: '0',
+      };
+      const webProcess = startManaged('web', process.execPath, [tsxCli, webServer], webEnvironment);
+      children.push(webProcess);
+      const address = await waitForOutput(webProcess, /WEB_READY http:\/\/127\.0\.0\.1:(\d+)/);
+      const match = address.match(/WEB_READY http:\/\/127\.0\.0\.1:(\d+)/);
+      if (!match?.[1]) {
+        throw new Error(`The web process did not report its ephemeral port. Output:\\n${webProcess.output}`);
+      }
+      currentBaseUrl = `http://127.0.0.1:${match[1]}`;
+    }
+
+    async function startServices(): Promise<void> {
+      await startWorker();
+      await startWeb();
+    }
+
+    await startServices();
+
+    return {
+      databaseName,
+      databaseUrl,
+      clock,
+      get baseUrl() { return currentBaseUrl; },
+      get logs() { return children.map((managed) => `[${managed.name}]\n${managed.output}`).join('\n'); },
+      async runCli(args) {
+        const result = await runProcess(process.execPath, [tsxCli, cliEntrypoint, ...args], {
+          cwd: repositoryRoot,
+          env: childEnvironment,
+        });
+        return result.stdout.trim();
+      },
+      async restart() {
+        await stopProcesses(children);
+        children.length = 0;
+        currentBaseUrl = null;
+        await startServices();
+      },
+      async close() {
+        if (closed) return;
+        closed = true;
+        await stopProcesses(children);
+        await adminPool.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+        await adminPool.end();
+      },
+    };
+  } catch (error) {
+    await stopProcesses(children);
+    await adminPool.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`).catch(() => undefined);
+    await adminPool.end();
+    throw error;
+  }
+}
+
+export async function createBootstrapCode(environment: TestEnvironment): Promise<string> {
+  const output = await environment.runCli(['bootstrap-token', '--json']);
+  const payload: unknown = JSON.parse(output);
+  if (!payload || typeof payload !== 'object' || !('code' in payload) || typeof payload.code !== 'string') {
+    throw new Error('The CLI returned an invalid bootstrap token response.');
+  }
+  return payload.code;
+}
+
+function databaseUrlFor(adminUrl: string, databaseName: string): string {
+  const url = new URL(adminUrl);
+  url.pathname = `/${databaseName}`;
+  return url.toString();
+}
+
+function startManaged(name: string, executable: string, args: readonly string[], env: NodeJS.ProcessEnv): ManagedProcess {
+  const child = spawn(executable, [...args], {
+    cwd: repositoryRoot,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const managed: ManagedProcess = { child, name, output: '' };
+  child.stdout?.on('data', (chunk: Buffer) => { managed.output += chunk.toString(); });
+  child.stderr?.on('data', (chunk: Buffer) => { managed.output += chunk.toString(); });
+  return managed;
+}
+
+async function waitForOutput(managed: ManagedProcess, pattern: RegExp, timeoutMilliseconds = 60_000): Promise<string> {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMilliseconds) {
+    if (pattern.test(managed.output)) return managed.output;
+    if (managed.child.exitCode !== null || managed.child.signalCode !== null) {
+      throw new Error(`${managed.name} exited before becoming ready. Output:\n${managed.output}`);
+    }
+    await delay(50);
+  }
+  throw new Error(`${managed.name} did not become ready within ${timeoutMilliseconds}ms. Output:\n${managed.output}`);
+}
+
+async function runProcess(
+  executable: string,
+  args: readonly string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv },
+): Promise<{ stdout: string; stderr: string }> {
+  const child = spawn(executable, [...args], { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '';
+  let stderr = '';
+  child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
+  child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+  const [code, signal] = await once(child, 'exit') as [number | null, NodeJS.Signals | null];
+  if (code !== 0) {
+    throw new Error(`${executable} ${args.join(' ')} failed (${signal ?? code}).\n${stderr || stdout}`);
+  }
+  return { stdout, stderr };
+}
+
+async function stopProcesses(processes: readonly ManagedProcess[]): Promise<void> {
+  for (const managed of [...processes].reverse()) {
+    const child = managed.child;
+    if (child.exitCode !== null || child.signalCode !== null) continue;
+    const exit = once(child, 'exit');
+    child.kill('SIGTERM');
+    const completed = await Promise.race([
+      exit.then(() => true),
+      delay(12_000).then(() => false),
+    ]);
+    if (!completed) {
+      child.kill('SIGKILL');
+      await exit;
+    }
+  }
+}

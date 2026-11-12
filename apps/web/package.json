@@ -1,0 +1,26 @@
+{
+  "name": "@mentat/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/server.ts",
+    "build": "next build",
+    "start": "tsx src/server.ts"
+  },
+  "dependencies": {
+    "@mentat/contract": "workspace:*",
+    "@mentat/db": "workspace:*",
+    "@mentat/engine": "workspace:*",
+    "@mentat/sdk": "workspace:*",
+    "@sinclair/typebox": "0.34.52",
+    "argon2": "0.45.2",
+    "next": "16.4.6",
+    "pg-boss": "12.38.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@mentat/testing": "workspace:*"
+  }
+}
