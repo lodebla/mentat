@@ -2,6 +2,12 @@ export { fixedClock, systemClock } from './clock';
 export type { Clock } from './clock';
 export { planReviewQueue, planWithinBudget } from './budget';
 export type { BudgetCandidate, BudgetPlan, ReviewQueueCandidate } from './budget';
+export { calculateReturnPlan, RETURN_PLAN_VERSION } from './pause';
+export type {
+  CalculateReturnPlanInput,
+  ReturnPlanDecision,
+  ReturnPlanTargetReason,
+} from './pause';
 export { calculateLearningState } from './progress';
 export type {
   AccessGrantedConcession,
