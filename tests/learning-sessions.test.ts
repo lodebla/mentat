@@ -218,6 +218,35 @@ describe('learner focus and suspended session continuity', () => {
     expect(await client.activateSession(projectId, competingCommands[winnerIndex]!)).toEqual(winner.receipt);
   });
 
+  it('erases suspended and active sessions from focus and refuses to resume them', async () => {
+    const projectId = await createReadyProject('Erase learner focus');
+    const first = await client.activateSession(projectId, {
+      commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a',
+    });
+    const firstId = first.refs.sessionId;
+    if (!firstId) throw new Error('Missing first session ID.');
+    const second = await client.activateSession(projectId, {
+      commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b',
+    });
+    const secondId = second.refs.sessionId;
+    if (!secondId) throw new Error('Missing second session ID.');
+
+    expect(await environment.runCli(['erase', '--session', firstId])).toBe('Session erased.');
+    const afterFirst = await client.getProject(projectId);
+    expect(afterFirst.focus.sessions.map((session) => session.sessionId)).not.toContain(firstId);
+    expect(afterFirst.focus.activeSessionId).toBe(secondId);
+    await expect(client.activateSession(projectId, {
+      commandId: newCommandId(), expectedActivationVersion: afterFirst.focus.activationVersion,
+      nodeId: 'node-a', sessionId: firstId,
+    })).rejects.toMatchObject({ status: 404 });
+
+    expect(await environment.runCli(['erase', '--session', secondId])).toBe('Session erased.');
+    const afterSecond = await client.getProject(projectId);
+    expect(afterSecond.focus.sessions).toEqual([]);
+    expect(afterSecond.focus.activeSessionId).toBeNull();
+    expect(afterSecond.focus.activationVersion).toBeGreaterThan(afterFirst.focus.activationVersion);
+  }, 90_000);
+
   it('does not leave an unanswered exercise and keeps pending work on its suspended session', async () => {
     const reviewerDisclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
     if (!reviewerDisclosure) throw new Error('The reviewer provider disclosure was not published.');

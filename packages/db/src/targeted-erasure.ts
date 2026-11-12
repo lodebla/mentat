@@ -309,12 +309,17 @@ async function eraseSession(
   now: Date,
 ): Promise<ErasureOutcome> {
   const existing = await existingDeletion(client, 'session', sessionId);
+  const learningSession = await client.query<{ project_id: string }>(
+    'SELECT project_id FROM learning_sessions WHERE id = $1',
+    [sessionId],
+  );
+  const learningProjectId = learningSession.rows[0]?.project_id;
   const source = await client.query<SessionFactRow>(
     `SELECT project_id, seq, event_id, event_type, session_id, caused_by, refs
      FROM project_events WHERE session_id = $1 ORDER BY project_id, seq`,
     [sessionId],
   );
-  if (source.rows.length === 0) return (await existingDeletion(client, 'session', sessionId)) ? 'already_erased' : 'not_found';
+  if (source.rows.length === 0 && !learningProjectId) return (await existingDeletion(client, 'session', sessionId)) ? 'already_erased' : 'not_found';
 
   const sourceRows = source.rows;
   let affected = await readSessionFacts(
@@ -325,7 +330,7 @@ async function eraseSession(
   );
   const lockedProjectIds = new Set<string>();
   while (true) {
-    const nextProjectIds = [...new Set(affected.map((row) => row.project_id))]
+    const nextProjectIds = [...new Set([...affected.map((row) => row.project_id), ...(learningProjectId ? [learningProjectId] : [])])]
       .filter((id) => !lockedProjectIds.has(id))
       .sort();
     if (nextProjectIds.length === 0) break;
@@ -349,7 +354,7 @@ async function eraseSession(
      FROM project_events WHERE session_id = $1 ORDER BY project_id, seq`,
     [sessionId],
   );
-  if (latestSource.rows.length === 0) return (await existingDeletion(client, 'session', sessionId)) ? 'already_erased' : 'not_found';
+  if (latestSource.rows.length === 0 && !learningProjectId) return (await existingDeletion(client, 'session', sessionId)) ? 'already_erased' : 'not_found';
   affected = await readSessionFacts(
     client,
     sessionId,
@@ -360,7 +365,7 @@ async function eraseSession(
   const finalReferences = referenceIds(affected, sessionId);
 
   const deletion = await recordDeletion(client, 'session', sessionId, now, existing);
-  const projectIds = [...new Set(affected.map((row) => row.project_id))].sort();
+  const projectIds = [...new Set([...affected.map((row) => row.project_id), ...(learningProjectId ? [learningProjectId] : [])])].sort();
   const affectedEventIds = [...new Set(affected.map((row) => row.event_id))];
   const exerciseIds = idsForReference(affected, 'exerciseId');
   const workIds = idsForReference(affected, 'workId');
@@ -399,6 +404,16 @@ async function eraseSession(
     'DELETE FROM exercise_administrations WHERE project_id = ANY($1::uuid[]) AND id = ANY($2::uuid[])',
     [projectIds, exerciseIds],
   );
+  const removedSessions = await client.query<{ project_id: string }>(
+    'DELETE FROM learning_sessions WHERE id = $1 RETURNING project_id',
+    [sessionId],
+  );
+  for (const session of removedSessions.rows) {
+    await client.query(
+      'UPDATE projects SET activation_version = activation_version + 1 WHERE id = $1',
+      [session.project_id],
+    );
+  }
 
   await client.query(
     `UPDATE project_events
