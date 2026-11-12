@@ -2,7 +2,7 @@ import { Value } from '@sinclair/typebox/value';
 import { listProjectModelVerificationWorks, type ProjectModelVerificationWorkRecord } from '@mentat/db';
 import { ProvisionalProjectEventSchema, type ProvisionalProjectEvent } from '@mentat/contract';
 import { authenticatedSession } from '../../../../../src/lib/auth';
-import { controlEvent, confirmedProjectEvent, projectEventFromRow, type ProjectEventRow } from '../../../../../src/lib/project-events';
+import { controlEvent, confirmedProjectEvent, isProjectSnapshotEventType, projectEventFromRow, type ProjectEventRow } from '../../../../../src/lib/project-events';
 import { errorResponse } from '../../../../../src/lib/http';
 import { getRuntime } from '../../../../../src/lib/runtime';
 import { readProjectSnapshot } from '../../../../../src/lib/projects';
@@ -292,21 +292,11 @@ export async function GET(
               return;
             }
 
-            if (events.rows.some((row) =>
-              row.event_type === 'project_creation_accepted'
-              || row.event_type === 'project_created'
-              || row.event_type === 'project_archived'
-              || row.event_type === 'project_creation_failed'
-            )) {
+            if (events.rows.some((row) => isProjectSnapshotEventType(row.event_type))) {
               const snapshot = await readProjectSnapshot(runtimeState.database, session.accountId, projectId, true);
               if (!snapshot) throw new Error('The authorized project disappeared while projecting an event.');
               for (const row of events.rows) {
-                if (
-                  row.event_type === 'project_creation_accepted'
-                  || row.event_type === 'project_created'
-                  || row.event_type === 'project_archived'
-                  || row.event_type === 'project_creation_failed'
-                ) row.data = { ...snapshot };
+                if (isProjectSnapshotEventType(row.event_type)) row.data = { ...snapshot };
               }
             }
             let expectedSeq = cursor + 1;
