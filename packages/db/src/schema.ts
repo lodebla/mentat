@@ -25,6 +25,8 @@ export const accounts = pgTable(
     isAdmin: boolean('is_admin').notNull().default(false),
     emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true, mode: 'date' }),
     deactivatedAt: timestamp('deactivated_at', { withTimezone: true, mode: 'date' }),
+    testerViewEnabled: boolean('tester_view_enabled').notNull().default(false),
+    testerViewActive: boolean('tester_view_active').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
   },
   (table) => [

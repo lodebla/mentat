@@ -74,13 +74,29 @@ export default function AdminPage() {
     setBusy(true);
     setMessage(active ? 'Riattivazione dell’account…' : 'Disattivazione dell’account…');
     try {
-      const updated = await client.updateAccountStatus(account.accountId, { active });
+      const updated = await client.updateAccount(account.accountId, { active });
       setAccounts((current) => current.map((entry) => entry.accountId === updated.accountId ? updated : entry));
       setMessage(active
         ? 'Account riattivato. I dati e le scadenze restano invariati; gli accessi precedenti non tornano validi.'
         : 'Account disattivato. Accessi e nuovi lavori sono sospesi; i dati e le scadenze restano invariati.');
     } catch (error) {
       setMessage(error instanceof MentatApiError ? error.message : 'Impossibile cambiare lo stato dell’account.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function changeTesterViewAccess(account: AdminAccount, enabled: boolean) {
+    setBusy(true);
+    setMessage(enabled ? 'Abilitazione della vista tester…' : 'Disabilitazione della vista tester…');
+    try {
+      const updated = await client.updateAccount(account.accountId, { testerViewEnabled: enabled });
+      setAccounts((current) => current.map((entry) => entry.accountId === updated.accountId ? updated : entry));
+      setMessage(enabled
+        ? 'Vista tester abilitata per il titolare; l’amministrazione non può consultarla.'
+        : 'Vista tester disabilitata; il pannello è spento.');
+    } catch (error) {
+      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile cambiare l’abilitazione della vista tester.');
     } finally {
       setBusy(false);
     }
@@ -138,6 +154,15 @@ export default function AdminPage() {
                 onClick={() => void changeAccountStatus(account, !account.active)}
               >
                 {account.active ? 'Disattiva account' : 'Riattiva account'}
+              </button>
+
+              <button
+                type="button"
+                aria-label={`${account.testerViewEnabled ? 'Disabilita' : 'Abilita'} vista tester per ${account.email}`}
+                disabled={busy}
+                onClick={() => void changeTesterViewAccess(account, !account.testerViewEnabled)}
+              >
+                {account.testerViewEnabled ? 'Disabilita vista tester' : 'Abilita vista tester'}
               </button>
             </li>
           ))}
