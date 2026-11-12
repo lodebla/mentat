@@ -11,7 +11,7 @@ import {
   listProviderAttempts,
   modelVerificationQueue,
   saveModelConfiguration,
-  updateVerificationQueue,
+  enqueueModelVerification,
 } from '@mentat/db';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type ModelVerificationReceipt } from '@mentat/contract';
 import { createImmutableModelConfiguration, modelVerificationSnapshot } from '@mentat/llm';
@@ -149,12 +149,11 @@ async function verifyModel(role?: string, modelConfigId?: string): Promise<void>
       await boss.start();
       await boss.createQueue(modelVerificationQueue);
       for (const receipt of receipts) {
-        const jobId = await boss.send(
-          modelVerificationQueue,
-          { verificationId: receipt.verificationId },
-          { id: randomUUID(), retryLimit: 0, priority: -1 },
-        );
-        if (jobId) await updateVerificationQueue(pool, receipt.verificationId, acceptedAt);
+        await enqueueModelVerification(pool, receipt.verificationId, acceptedAt, (client) =>
+          boss.send(modelVerificationQueue, { verificationId: receipt.verificationId }, {
+            id: randomUUID(), retryLimit: 0, priority: -1,
+            db: { executeSql: (text, values) => client.query(text, values) },
+          }));
       }
     } finally {
       await boss.stop({ graceful: true, timeout: 10_000 });

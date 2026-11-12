@@ -341,6 +341,26 @@ describe('tracked provider model verification', () => {
       cost: { usd: 0, provenance: 'not_executed' },
     });
     expect(providerRequests).toHaveLength(2);
+    const duplicateDatabase = createDatabase(environment.databaseUrl);
+    try {
+      const duplicate = await duplicateDatabase.pool.query<{ id: string }>(
+        `UPDATE pgboss.job SET state = 'created'
+         WHERE name = 'models.verify' AND data->>'verificationId' = $1 RETURNING id`,
+        [receipt.verificationId],
+      );
+      const duplicateId = duplicate.rows[0]?.id;
+      if (!duplicateId) throw new Error('The duplicate queue message was not sent.');
+      await eventually(async () => {
+        const result = await duplicateDatabase.pool.query<{ state: string }>('SELECT state FROM pgboss.job WHERE id = $1', [duplicateId]);
+        return result.rows[0]?.state;
+      }, (state) => state === 'completed', 'The duplicate queue message was not consumed.');
+      const afterDuplicate = await getSnapshot(receipt.verificationId);
+      expect(afterDuplicate.status).toBe('queued');
+      expect(afterDuplicate.attempts).toHaveLength(1);
+      expect(providerRequests).toHaveLength(2);
+    } finally {
+      await duplicateDatabase.pool.end();
+    }
 
 
     await environment.restart();

@@ -17,7 +17,7 @@ import {
   listProviderAttempts,
   modelVerificationQueue,
   saveModelConfiguration,
-  updateVerificationQueue,
+  enqueueModelVerification,
 } from '@mentat/db';
 import { createImmutableModelConfiguration, modelVerificationSnapshot } from '@mentat/llm';
 import type { WebRuntime } from './runtime';
@@ -163,8 +163,11 @@ export async function approveProviderModelVerification(
   }
   try {
     await runtime.boss.createQueue(modelVerificationQueue);
-    const jobId = await runtime.boss.send(modelVerificationQueue, { verificationId }, { id: randomUUID(), retryLimit: 0, priority: -1 });
-    if (jobId) await updateVerificationQueue(runtime.database.pool, verificationId, now);
+    await enqueueModelVerification(runtime.database.pool, verificationId, now, (client) =>
+      runtime.boss.send(modelVerificationQueue, { verificationId }, {
+        id: randomUUID(), retryLimit: 0, priority: -1,
+        db: { executeSql: (text, values) => client.query(text, values) },
+      }));
   } catch (error) {
     console.error('Provider verification accepted for durable dispatch:', error);
   }

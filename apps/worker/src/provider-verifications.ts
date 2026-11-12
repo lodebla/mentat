@@ -27,7 +27,7 @@ import {
   startModelVerification,
   updateProviderAttempt,
   updateProviderAttemptValidation,
-  updateVerificationQueue,
+  enqueueModelVerification,
   type DatabaseConnection,
   type ModelVerificationRecord,
   type ProviderAttemptRecord,
@@ -328,8 +328,11 @@ async function validateReceived(
 
 export async function dispatchPendingProviderVerifications(input: ProviderVerificationWorkerInput): Promise<void> {
   for (const verificationId of await pendingModelVerifications(input.database.pool, input.now())) {
-    const jobId = await input.boss.send(modelVerificationQueue, { verificationId }, { id: randomUUID(), retryLimit: 0, priority: -1 });
-    if (jobId) await updateVerificationQueue(input.database.pool, verificationId, input.now());
+    await enqueueModelVerification(input.database.pool, verificationId, input.now(), (client) =>
+      input.boss.send(modelVerificationQueue, { verificationId }, {
+        id: randomUUID(), retryLimit: 0, priority: -1,
+        db: { executeSql: (text, values) => client.query(text, values) },
+      }));
   }
 }
 
