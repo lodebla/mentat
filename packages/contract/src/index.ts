@@ -3,6 +3,17 @@ import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
 import { ProjectSessionFocusSchema } from './session-focus';
 
+const CapabilitySchema = Type.Union([
+  Type.Object({ available: Type.Literal(true), reason: Type.Null() }, { additionalProperties: false }),
+  Type.Object({ available: Type.Literal(false), reason: Type.String({ minLength: 1 }) }, { additionalProperties: false }),
+]);
+export const InstanceCapabilitiesSchema = Type.Object({
+  email: CapabilitySchema,
+  localRepositories: CapabilitySchema,
+  gitRepositories: CapabilitySchema,
+}, { additionalProperties: false });
+export type InstanceCapabilities = Static<typeof InstanceCapabilitiesSchema>;
+
 export const UuidSchema = Type.String({ format: 'uuid' });
 export const ObjectReferencesSchema = Type.Record(Type.String({ minLength: 1 }), UuidSchema, { minProperties: 1 });
 export const UuidV7Schema = Type.String({ format: 'uuid', pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$', minLength: 36, maxLength: 36 });

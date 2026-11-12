@@ -307,6 +307,31 @@ La verifica è esplicita: `mentat models verify [ruolo] [--model-config-id <id>]
 
 Il worker crea l’attempt persistito prima della richiesta pi-ai, disattiva i retry SDK e conserva risposta grezza e usage prima della validazione. Il testo parziale viene salvato nell’attempt circa ogni secondo e non ottiene una sequenza di progetto. Una disconnessione del client non passa un segnale di cancellazione al provider. Le risposte con rifiuto certo sono riprogrammate secondo `waitAfterRejection`; i contatori di ruolo derivano dagli attempt persistiti, così una ripartenza non ripete un esito `uncertain`.
 
+## Distribuzione e capacità
+
+L'immagine usa Node 24 e include Git; app e worker condividono la stessa immagine. Per una build rilasciabile passare il commit effettivo, e per un fork il proprio repository:
+
+```sh
+MENTAT_SOURCE_COMMIT="$(git rev-parse HEAD)" \
+MENTAT_SOURCE_URL="https://example.org/organizzazione/fork" docker compose build
+docker compose up -d
+docker compose exec -T app pnpm mentat build-info
+docker compose exec -T app pnpm mentat capabilities --json
+```
+
+Senza `MENTAT_SOURCE_COMMIT` la build dichiara `unknown`, non un commit inventato. Il file `/app/build-info.json` contiene URL, commit e versione; `MENTAT_LEARN_REPOSITORY_URL` sovrascrive l'URL per l'istanza. `GET /api/admin/capabilities` richiede un amministratore self-hosted e, come la CLI, indica disponibilità e motivo delle funzioni disattivate. L'importazione da cartella locale non è ancora disponibile; non montare una radice con permessi di scrittura. `MENTAT_GIT_INTERNAL_HOSTS` contiene host Git interni precisi separati da virgole, eventualmente con porta: sono trattati come fonti private.
+
+La futura importazione di cartelle locali può montare un'unica radice nel solo worker, in sola lettura, con `MENTAT_REPOSITORY_ROOT=/percorso docker compose -f compose.yaml -f compose.local-repositories.yaml up`; deve applicare l'isolamento per sottocartella prima di abilitare la funzione. La policy per i futuri dati dei grafici è configurata con `MENTAT_CHART_DATA_ENABLED=false` per disattivarli, o con `MENTAT_CHART_DATA_HOSTS=uno.example,due.example` per limitarne i siti; senza lista resta valido qualsiasi host HTTPS pubblico. Ogni redirect deve riapplicare la policy e i controlli di rete condivisi.
+
+I valori iniziali reversibili sono in `config/limits.json`: timeout di silenzio per modelli e Git, dimensione e numero dei file importati, ripartenze roadmap e posti worker. Per cambiarli montare un file JSON completo in sola lettura nel worker e impostare `MENTAT_LIMITS_FILE` al percorso nel container; tutti i worker dell'istanza devono usare gli stessi valori. Una configurazione incompleta o incoerente è rifiutata all'avvio. Le ripartenze roadmap sono usate dal relativo flusso quando sarà disponibile.
+
+Postgres e dati applicativi risiedono nel volume `mentat-data`; la chiave master è nel volume separato `mentat-keyring`, escluso dal dump. Il worker usa spazio temporaneo effimero nel container; non usarlo per dati da conservare. I backup richiedono dump e keyring separati, conservati al massimo 90 giorni; seguire la procedura di cancellazione e ripristino prima di riaprire l'istanza. `down` conserva i volumi, `down -v` li elimina.
+
+Dietro un proxy TLS usare HTTP/2 fra browser e proxy per permettere più schede, disabilitare buffering e cache per SSE e lasciare un timeout di lettura superiore ai ping. `nginx.conf.example` mostra una configurazione nginx da adattare a dominio e certificati; l'app invia anche `X-Accel-Buffering: no`. Non pubblicare direttamente la porta applicativa su una rete non fidata. È consigliato limitare l'uscita del worker con un firewall.
+
+Pele è fissato a `1.13.0` per web e worker; verificare il changelog prima di aggiornarlo. Il processo di controllo del worker ha heap V8 di 256 MB, vieta generazione di codice da stringhe e viene terminato dopo 15 secondi: dimensionare la memoria del container includendo il processo figlio. Questi limiti non sostituiscono un limite di memoria del container.
+
+Il codice non ha ancora una licenza: tutti i diritti sono riservati.
 L'operatore self-hosted può leggere i soli aggregati di costo con `docker compose exec -T app pnpm mentat measurements costs`. `spentUsd` somma importi comunicati dai provider e stime a consumo; `subscriptionEquivalentUsd` è un equivalente a consumo, non un addebito. `byProvenance` e `withoutKnownCost` distinguono le chiamate senza costo noto. Gli importi sono in USD, senza conversioni o costi infrastrutturali; la risposta non contiene modelli, richieste o contenuti individuali.
 
 `docker compose exec -T app pnpm mentat measurements jobs` restituisce conteggi per tipo, occupazione, attesa e durate medie; nessun contenuto o identificativo individuale. `worker_executions` conserva per ogni consegna identità lavoro e ciclo, tipo, priorità (`1` interattivo, `-1` background), accodamento, acquisizione, posto, avvio, fine ed esito. La prima acquisizione può precedere l'avvio effettivo in attesa di un posto. Un riavvio marca interrotte le consegne la cui connessione PostgreSQL è scomparsa. Queste misure sono di prodotto e non dipendono dal consenso alla telemetria.

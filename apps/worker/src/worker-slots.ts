@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { DatabaseConnection } from '@mentat/db';
+import { readLimits } from '../../../packages/instance/src/limits';
 
 interface ScheduledWork {
   readonly jobId: string;
@@ -16,8 +17,9 @@ export class WorkerSlots {
   private readonly reserved: number;
 
   constructor(private readonly database: DatabaseConnection, private readonly now: () => Date, environment: NodeJS.ProcessEnv = process.env) {
-    this.total = Number(environment.MENTAT_WORKER_SLOTS ?? '4');
-    this.reserved = Number(environment.MENTAT_WORKER_RESERVED_INTERACTIVE ?? '1');
+    const limits = readLimits();
+    this.total = Number(environment.MENTAT_WORKER_SLOTS || limits.workerConcurrency);
+    this.reserved = Number(environment.MENTAT_WORKER_RESERVED_INTERACTIVE || limits.workerInteractiveReserved);
     if (!Number.isSafeInteger(this.total) || this.total < 1 || !Number.isSafeInteger(this.reserved) || this.reserved < 0 || this.reserved >= this.total) {
       throw new RangeError('Worker slots must be positive integers, with fewer reserved than total slots.');
     }

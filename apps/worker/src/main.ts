@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readLimits } from '../../../packages/instance/src/limits';
 import { PgBoss } from 'pg-boss';
 import { fixedClock, systemClock, type Clock } from '@mentat/engine';
 import {
@@ -331,7 +332,7 @@ async function main(): Promise<void> {
 
   const database = createDatabase(connectionString);
   const clock = configuredClock();
-  const configuredSlots = Number(process.env.MENTAT_WORKER_SLOTS ?? '4');
+  const configuredSlots = Number(process.env.MENTAT_WORKER_SLOTS || readLimits().workerConcurrency);
   const slotsDatabase = createDatabase(connectionString, Number.isSafeInteger(configuredSlots) && configuredSlots > 0 ? Math.max(32, configuredSlots * 4 + 4) : 32);
   const slots = new WorkerSlots(slotsDatabase, () => clock.now());
   await slots.recover();

@@ -5,6 +5,8 @@ import { fixedClock, systemClock } from '@mentat/engine';
 import { applyTechnicalRetention, createDatabase, eraseTargetedObject, secretRotationQueue } from '@mentat/db';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { runModelsCommand } from './models';
+import { instanceCapabilities } from '../../../packages/instance/src/capabilities';
+import { readBuildInfo } from '../../../packages/instance/src/build-info';
 
 const bootstrapLifetimeMilliseconds = 15 * 60 * 1000;
 
@@ -437,6 +439,16 @@ async function showJobMeasurements(): Promise<void> {
 
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
+  if (command === 'build-info' && args.length === 0) {
+    console.log(JSON.stringify(readBuildInfo()));
+    return;
+  }
+  if (command === 'capabilities' && (args.length === 0 || (args.length === 1 && args[0] === '--json'))) {
+    const capabilities = instanceCapabilities();
+    if (args.includes('--json')) console.log(JSON.stringify(capabilities));
+    else for (const [name, capability] of Object.entries(capabilities)) console.log(`${name}: ${capability.available ? 'available' : capability.reason}`);
+    return;
+  }
   if (command === 'retention' && args.length === 1 && args[0] === 'apply') {
     const database = createDatabase();
     try {
