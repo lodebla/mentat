@@ -58,17 +58,43 @@ export type FailureOutcome =
   | { readonly status: 'recorded'; readonly seq: number }
   | { readonly status: 'discarded'; readonly reason: 'stale_lease' | 'superseded' | 'account_inactive' };
 
-/** Claims a work for queueing exactly once; a lost claim means another dispatcher already queued it. */
-export async function claimWorkForQueue(pool: Pool, workId: string, now: Date): Promise<boolean> {
-  const result = await pool.query(
-    `UPDATE work_items SET queued_at = $2 WHERE id = $1 AND status = 'accepted' AND queued_at IS NULL`,
-    [workId, now],
-  );
-  return result.rowCount === 1;
+/** Atomically claim and enqueue a work, so a crash cannot leave an orphaned claim. */
+export async function claimWorkForQueue(
+  pool: Pool,
+  workId: string,
+  now: Date,
+  enqueue: (client: PoolClient) => Promise<unknown>,
+): Promise<boolean> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query(
+      `UPDATE work_items SET queued_at = $2 WHERE id = $1 AND status = 'accepted' AND queued_at IS NULL`,
+      [workId, now],
+    );
+    if (result.rowCount === 1) await enqueue(client);
+    await client.query('COMMIT');
+    return result.rowCount === 1;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
-export async function releaseWorkQueueClaim(pool: Pool, workId: string): Promise<void> {
-  await pool.query(`UPDATE work_items SET queued_at = NULL WHERE id = $1 AND status = 'accepted'`, [workId]);
+/** Recover claims left by older versions that could crash before creating a queue message. */
+export async function recoverOrphanedEvaluationClaims(pool: Pool): Promise<void> {
+  await pool.query(
+    `UPDATE work_items w SET queued_at = NULL
+     WHERE w.work_type = $1 AND w.status = 'accepted' AND w.queued_at IS NOT NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM pgboss.job j
+         WHERE j.name = $2 AND j.data->>'workId' = w.id::text
+           AND j.state IN ('created', 'retry', 'active')
+       )`,
+    [evaluateExerciseWorkType, exerciseEvaluationQueue],
+  );
 }
 
 /** Evaluation works ready to dispatch: enabled (metadata closed), never queued. */

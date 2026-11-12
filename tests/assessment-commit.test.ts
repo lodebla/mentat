@@ -478,6 +478,40 @@ describe('transactional contracts of evaluative work', () => {
     expect(providerRequests).toBe(2);
   }, 90_000);
 
+  it('recovers an accepted evaluation whose queue claim outlived the enqueue process', async () => {
+    providerRequests = 0;
+    providerScript = [];
+    const reviewer = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!reviewer) throw new Error('The reviewer provider disclosure was not published.');
+    await client.acknowledgeProviderDisclosure({ role: reviewer.role, disclosureId: reviewer.disclosureId });
+    const projectId = await createReadyProject('Lost queue claim');
+    const exerciseId = await seedExercise(projectId, openItem);
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: openAnswer });
+    await environment.killWorkers();
+    try {
+      await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+      const work = await database.pool.query<{ id: string }>(
+        `SELECT id FROM work_items WHERE exercise_id = $1 AND status = 'accepted'`,
+        [exerciseId],
+      );
+      const workId = work.rows[0]?.id;
+      if (!workId) throw new Error('No accepted evaluation work.');
+      // Reproduce a crash after the durable claim and before the queue message was persisted.
+      await database.pool.query(`DELETE FROM pgboss.job WHERE name = 'exercise.evaluate' AND data->>'workId' = $1`, [workId]);
+      await database.pool.query('UPDATE work_items SET queued_at = now() WHERE id = $1', [workId]);
+    } finally {
+      await environment.startWorker();
+    }
+    const recovered = await eventually(
+      () => client.getExercise(projectId, exerciseId),
+      (view) => view.phase === 'evaluated',
+      'The evaluation with a lost queue message was not recovered.',
+      8_000,
+    );
+    expect(recovered).toMatchObject({ evidence: { outcome: 'partial' } });
+    expect(providerRequests).toBe(1);
+  }, 120_000);
+
   it('recovers a stored output after a crash without a new provider call and commits once', async () => {
     providerRequests = 0;
     providerScript = [];

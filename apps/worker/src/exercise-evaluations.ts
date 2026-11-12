@@ -27,7 +27,7 @@ import {
   recordProviderAttemptReceived,
   recordProviderAttemptRequestCapabilities,
   recoverRunningEvaluations,
-  releaseWorkQueueClaim,
+  recoverOrphanedEvaluationClaims,
   updateProviderAttempt,
   updateProviderAttemptValidation,
   type DatabaseConnection,
@@ -362,18 +362,18 @@ export async function processExerciseEvaluation(input: ExerciseEvaluationWorkerI
 
 export async function dispatchPendingEvaluations(input: ExerciseEvaluationWorkerInput): Promise<void> {
   for (const workId of await pendingEvaluationWorks(input.database.pool)) {
-    if (!await claimWorkForQueue(input.database.pool, workId, input.now())) continue;
-    try {
-      await input.boss.send(exerciseEvaluationQueue, { workId }, { id: randomUUID(), retryLimit: 0 });
-    } catch (error) {
-      await releaseWorkQueueClaim(input.database.pool, workId);
-      throw error;
-    }
+    await claimWorkForQueue(input.database.pool, workId, input.now(), (client) =>
+      input.boss.send(exerciseEvaluationQueue, { workId }, {
+        id: randomUUID(),
+        retryLimit: 0,
+        db: { executeSql: (text, values) => client.query(text, values) },
+      }));
   }
 }
 
 export async function startExerciseEvaluationDispatch(input: ExerciseEvaluationWorkerInput): Promise<void> {
   await recoverRunningEvaluations(input.database.pool, input.now());
+  await recoverOrphanedEvaluationClaims(input.database.pool);
   await dispatchPendingEvaluations(input);
 }
 

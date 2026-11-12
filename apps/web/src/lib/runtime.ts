@@ -8,7 +8,6 @@ import {
   exerciseEvaluationQueue,
   projectCreationQueue,
   queueForWorkType,
-  releaseWorkQueueClaim,
   repositoryImportQueue,
   secretRotationQueue,
   type DatabaseConnection,
@@ -124,14 +123,12 @@ export async function enqueueWork(runtime: WebRuntime, workId: string): Promise<
   );
   const queue = queueForWorkType(found.rows[0]?.work_type ?? '');
   if (queue === exerciseEvaluationQueue) {
-    // Claim first so the API and the worker's dispatcher never queue the same work twice.
-    if (!await claimWorkForQueue(runtime.database.pool, workId, runtime.clock.now())) return;
-    try {
-      await runtime.boss.send(queue, { workId }, { id: randomUUID(), retryLimit: 0 });
-    } catch (error) {
-      await releaseWorkQueueClaim(runtime.database.pool, workId);
-      throw error;
-    }
+    await claimWorkForQueue(runtime.database.pool, workId, runtime.clock.now(), (client) =>
+      runtime.boss.send(queue, { workId }, {
+        id: randomUUID(),
+        retryLimit: 0,
+        db: { executeSql: (text, values) => client.query(text, values) },
+      }));
     return;
   }
   await runtime.boss.send(queue, { workId }, { id: workId, retryLimit: 0 });
