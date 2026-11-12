@@ -5,7 +5,7 @@ knowledge:
   - intent
   - decision
   - observed
-verified_against_commit: ccf05b98b5099c3490d3e61cc81892180839e700
+verified_against_commit: ed72fe736fef33f776908bad281779d0c4c64849
 sources:
   - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 311-313, 413-435, 477-506, 511-523"
   - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
@@ -20,18 +20,13 @@ sources:
   - "apps/web/app/api/projects/[projectId]/route.ts | bb79f0ab4509dcf8c082122b6bf0a33724fd07e1"
   - "apps/web/app/api/projects/[projectId]/events/route.ts | 2de3e97592be7674fdd5ea623f240ee83ae50e56"
   - "tests/accounts.test.ts | 8e8180e438a65187d7ac33daa1a6a612e7028b2e"
-  - "packages/engine/src/index.ts | 71c14aa5170316a5fd438e219ca1601b0709b6a0 | lines 1-151"
+  - "packages/engine/src/index.ts | ebab44640870001460fa9f48755067b57e80b48c | lines 1-181"
   - "packages/engine/src/progress.ts | 12f091b071ba46f1e2fdc23b57dd47b8a6485ec7 | lines 1-875"
   - "packages/engine/src/progress.test.ts | aa8df3c2dba5655b837bf200c0b0ed4319382edb | lines 1-1019"
-  - "packages/engine/src/index.ts | e0cb4b3e6a1d586e0ad6e78ea05c7a254fe93665 | lines 1-138"
   - "packages/engine/src/elo.ts | 3433cb6c586a18e18b16beacd2ff24c2781665e1 | lines 1-330"
   - "packages/engine/src/elo.test.ts | 0de5f6e2dd64785cb095c5aa29f3a518c1bc9bea | lines 1-503"
-  - "packages/engine/src/progress.ts | e2b277f1392c91fbda692f744e0a74ea5878b4ca | lines 1-875"
-  - "packages/engine/src/progress.test.ts | 74431b92ce88b5fde56083b573aae291e1944e2a | lines 1-991"
-  - "packages/engine/src/index.ts | 2943c49d60be2f3192915bb80e18dd7b7cf1100f | lines 84-130"
   - "packages/engine/src/progress.ts | 12f091b071ba46f1e2fdc23b57dd47b8a6485ec7 | lines 567-586, 624-640, 795-800"
   - "packages/engine/src/progress.test.ts | aa8df3c2dba5655b837bf200c0b0ed4319382edb | lines 487-537"
-  - "packages/engine/src/index.ts | 7a0d2133523f07d559cbff741c9badb4876d88c4 | lines 109-129"
   - "packages/engine/src/evidence.ts | b2ca1c462c7ba481e56e9304ceeb871024b77add | lines 1-100"
   - "packages/engine/src/history.ts | ca056386c4e24422af459ce3ef964254f4d63bb8 | lines 1-349"
   - "packages/engine/src/history.test.ts | 2fd8734da063952fe2e3ca21208a4a041019b732 | lines 1-432"
@@ -50,8 +45,7 @@ sources:
 
 # Panoramica dell'architettura
 
-Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; F09 aggiunge la selezione deterministica della coda di review entro il budget; R02 implementa validazione e calcolo puro degli effetti delle patch Roadmap; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer; V01 aggiunge la derivazione pura del richiamo e la ricostruzione FSRS. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
-Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; R02 implementa validazione e calcolo puro degli effetti delle patch Roadmap; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer; E02 implementa calcolo e ricalcolo Elo puri, senza somministrazione o persistenza; V01 aggiunge la derivazione pura del richiamo e la ricostruzione FSRS. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
+Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; F09 aggiunge la selezione deterministica della coda di review entro il budget; R02 implementa validazione e calcolo puro degli effetti delle patch Roadmap; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer; E02 implementa calcolo e ricalcolo Elo puri, senza somministrazione o persistenza; V01 aggiunge la derivazione pura del richiamo e la ricostruzione FSRS. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
 
 ## Principio
 
