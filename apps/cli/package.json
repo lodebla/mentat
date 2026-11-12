@@ -5,6 +5,7 @@
   "type": "module",
   "dependencies": {
     "@mentat/db": "workspace:*",
-    "@mentat/engine": "workspace:*"
+    "@mentat/engine": "workspace:*",
+    "argon2": "0.45.2"
   }
 }

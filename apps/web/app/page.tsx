@@ -112,6 +112,7 @@ export default function HomePage() {
     <main>
       <h1>Mentat</h1>
       <p>Accesso effettuato come {account.email}.</p>
+      {account.isAdmin && <p><a href="/admin">Amministrazione</a></p>}
       <h2>Crea un progetto vuoto</h2>
       <form onSubmit={submit}>
         <label htmlFor="project-name">Nome progetto</label>

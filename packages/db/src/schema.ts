@@ -1,6 +1,7 @@
 import {
   boolean,
   check,
+  index,
   integer,
   jsonb,
   pgTable,
@@ -17,23 +18,26 @@ export const accounts = pgTable(
   {
     id: uuid('id').primaryKey(),
     email: text('email').notNull(),
+    username: text('username'),
     passwordHash: text('password_hash').notNull(),
     isAdmin: boolean('is_admin').notNull().default(false),
+    emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true, mode: 'date' }),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
   },
   (table) => [
     uniqueIndex('accounts_email_unique').on(sql`lower(${table.email})`),
+    uniqueIndex('accounts_username_unique').on(sql`lower(${table.username})`).where(sql`${table.username} IS NOT NULL`),
     uniqueIndex('accounts_single_admin_unique').on(table.isAdmin).where(sql`${table.isAdmin} = true`),
   ],
 );
-
+ 
 export const bootstrapCodes = pgTable('bootstrap_codes', {
   tokenHash: text('token_hash').primaryKey(),
   issuedAt: timestamp('issued_at', { withTimezone: true, mode: 'date' }).notNull(),
   expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
   consumedAt: timestamp('consumed_at', { withTimezone: true, mode: 'date' }),
 });
-
+ 
 export const sessions = pgTable('sessions', {
   tokenHash: text('token_hash').primaryKey(),
   accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
@@ -41,6 +45,33 @@ export const sessions = pgTable('sessions', {
   expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
   revokedAt: timestamp('revoked_at', { withTimezone: true, mode: 'date' }),
 });
+ 
+export const accountEmailTokens = pgTable(
+  'account_email_tokens',
+  {
+    tokenHash: text('token_hash').primaryKey(),
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    purpose: text('purpose').notNull(),
+    issuedAt: timestamp('issued_at', { withTimezone: true, mode: 'date' }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
+    consumedAt: timestamp('consumed_at', { withTimezone: true, mode: 'date' }),
+  },
+  (table) => [
+    check('account_email_tokens_purpose_check', sql`${table.purpose} in ('verify_email', 'reset_password')`),
+    index('account_email_tokens_account_purpose_idx').on(table.accountId, table.purpose),
+    index('account_email_tokens_expires_at_idx').on(table.expiresAt),
+  ],
+);
+ 
+export const authRateLimits = pgTable(
+  'auth_rate_limits',
+  {
+    keyHash: text('key_hash').primaryKey(),
+    windowStartedAt: timestamp('window_started_at', { withTimezone: true, mode: 'date' }).notNull(),
+    attempts: integer('attempts').notNull(),
+  },
+  (table) => [index('auth_rate_limits_window_started_at_idx').on(table.windowStartedAt)],
+);
 
 export const projects = pgTable(
   'projects',
