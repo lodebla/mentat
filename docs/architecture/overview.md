@@ -9,17 +9,20 @@ sources:
   - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 311-313, 477-506"
   - ".scratch/mentat-fondamenta/issues/07-engine-di-validita-e-riconferma.md | 17eade8e27465b8db1da73a5a023e08e894eced8 | lines 11-28"
   - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
-  - "packages/engine/src/index.ts | 76cf48e3cb685860a015fb9df18df0b0e3898e86 | lines 1-65"
+  - "packages/engine/src/index.ts | 4f06e39e10ab77f42a4fa833aab8fc27459e3a16 | lines 1-108"
   - "packages/engine/src/progress.ts | e2b277f1392c91fbda692f744e0a74ea5878b4ca | lines 1-875"
   - "packages/engine/src/progress.test.ts | 74431b92ce88b5fde56083b573aae291e1944e2a | lines 1-991"
   - "packages/engine/src/evidence.ts | b2ca1c462c7ba481e56e9304ceeb871024b77add | lines 1-100"
   - "packages/engine/src/history.ts | ca056386c4e24422af459ce3ef964254f4d63bb8 | lines 1-349"
   - "packages/engine/src/history.test.ts | 2fd8734da063952fe2e3ca21208a4a041019b732 | lines 1-432"
+  - "packages/engine/src/exercises.ts | 38052f6a058abb0d4463c2d522cd0618c90a0887 | lines 1-800"
+  - "packages/engine/src/exercises.test.ts | d1edb47dca974a9c2661e6f676f1b222ef3014a9 | lines 1-635"
+  - "packages/engine/package.json | cbac0b7464c7141aa2d72cb6c0ad8d158fd9082d | lines 1-12"
 ---
 
 # Panoramica dell'architettura
 
-Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico. Le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
+Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
 
 ## Principio
 
@@ -86,3 +89,11 @@ Padronanza ed FSRS restano proiezioni separate: l'engine non ricalcola Elo o int
 `replayLearningHistory(events, sequence)` ricostruisce i fatti di dominio e i risultati con le regole registrate fino alla sequenza inclusa, deduplicando gli eventi e ordinandoli per sequenza. Include evidenze e validità, concessioni, revisioni, pretest, attività, ritiro di item, patch, versioni dei piani, istantanee storiche di memoria e migrazioni di policy. Non rivaluta risposte né chiama modelli, e non ricostruisce log diagnostici o trascrizioni scadute.
 
 `recalculateCurrentLearningState` ricalcola sulle evidenze valide e sulle revisioni fornite come correnti, ordinate per `answeredAt` e poi sequenza; conserva concessioni e accessi storici e sostituisce soltanto piani `proposed`, aggiungendo le proposte fornite dal chiamante. Un cambio di policy richiede una migrazione esplicita e versionata. Le istantanee di memoria sono contratti storici: FSRS e la migrazione pedagogica restano fuori da F07.
+
+## Regole pure degli esercizi (E01)
+
+`ExerciseItemSchema` e `validateExerciseItem` validano item TypeBox strict, coerenza fra tipo e livello, durata stimata, riferimenti al repository e requisiti di `memoryMeasurement`. `recall` è riservato a L2 senza opzioni o suggerimenti, con ogni criterio o spazio dichiarato `measurement: recall`; i completamenti richiedono `ordered: true` e il controllo rifiuta prompt che chiedono un sottoinsieme senza ordine.
+
+`scoreClosedAnswer` distingue item o risposte tecnicamente invalidi da un esito learner, crea criteri con ID stabili e include dettaglio, `closedScorerVersion` e `engineVersion`. I completamenti ignorano maiuscole, spazi e accenti ma non refusi; la scelta multipla con più risposte usa le selezioni corrette meno quelle errate prima della conversione unica.
+
+`evaluateReviewerVerdict` accetta solo la forma stretta del verdetto, controlla che ogni criterio compaia una volta e che tutte le citazioni siano presenti nella risposta prima di calcolare l'esito. Solo `empty` e `off_topic` impongono `fail`; `instruction_attempt` non sostituisce la valutazione del contenuto.
