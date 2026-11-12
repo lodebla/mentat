@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MentatClient, type ProjectSubscriptionHandlers } from './index';
 
 class ControlledEventSource extends EventTarget {
-  static instance: ControlledEventSource | undefined;
+  static instances: ControlledEventSource[] = [];
+
   readonly url: string;
   readonly withCredentials: boolean;
   closed = false;
@@ -14,7 +15,7 @@ class ControlledEventSource extends EventTarget {
     super();
     this.url = String(url);
     this.withCredentials = options?.withCredentials ?? false;
-    ControlledEventSource.instance = this;
+    ControlledEventSource.instances.push(this);
   }
 
   close(): void {
@@ -62,14 +63,14 @@ function handlers(): ProjectSubscriptionHandlers {
 describe('project subscription transport', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
-    ControlledEventSource.instance = undefined;
+    ControlledEventSource.instances.length = 0;
   });
 
   it('routes confirmed facts, provisional updates, and controls to separate handlers', () => {
     vi.stubGlobal('EventSource', ControlledEventSource);
     const callbacks = handlers();
     new MentatClient().subscribeProject(projectId, 0, callbacks);
-    const source = ControlledEventSource.instance;
+    const source = ControlledEventSource.instances.at(-1);
     if (!source) throw new Error('The project subscription did not create an event source.');
 
     source.emit('project_created', projectFact);
@@ -104,7 +105,7 @@ describe('project subscription transport', () => {
     vi.stubGlobal('EventSource', ControlledEventSource);
     const callbacks = handlers();
     new MentatClient().subscribeProject(projectId, 0, callbacks);
-    const source = ControlledEventSource.instance;
+    const source = ControlledEventSource.instances.at(-1);
     if (!source) throw new Error('The project subscription did not create an event source.');
 
     source.emit('provisional', {
@@ -119,10 +120,10 @@ describe('project subscription transport', () => {
     expect(callbacks.onResync).toHaveBeenCalledWith({ v: 1, reason: 'unknown_event_type' });
     expect(source.closed).toBe(true);
 
-    ControlledEventSource.instance = undefined;
+    ControlledEventSource.instances.length = 0;
     const newerCallbacks = handlers();
     new MentatClient().subscribeProject(projectId, 0, newerCallbacks);
-    const newerSource = ControlledEventSource.instance;
+    const newerSource = ControlledEventSource.instances.at(-1);
     if (!newerSource) throw new Error('The newer project subscription did not create an event source.');
     newerSource.emit('provisional', {
       v: 2,

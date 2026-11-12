@@ -64,7 +64,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   }, []);
 
   const applyEvent = useCallback((event: ProjectEvent) => {
-    if (!event.type.startsWith('project_')) return;
+    if (event.type !== 'project_creation_accepted' && event.type !== 'project_created' && event.type !== 'project_creation_failed') return;
     applySnapshot(event.data);
     const confirmedTurnId = event.refs.turnId;
     if (confirmedTurnId) {
