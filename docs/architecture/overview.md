@@ -6,9 +6,9 @@ knowledge:
   - decision
   - observed
 sources:
-  - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 311-313, 477-506"
+  - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 311-313, 413-435, 477-506"
   - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
-  - ".scratch/mentat-fondamenta/spec.md | 26adaa02513cfe8bd9b0ae1b01c76a16b0d48384 | lines 306-318"
+  - ".scratch/mentat-fondamenta/spec.md | 26adaa02513cfe8bd9b0ae1b01c76a16b0d48384 | lines 221-233, 306-318"
   - ".scratch/mentat-mvp/issues/16-account-segreti-consensi-cancellazione.md | ea2f722b787b994f7762ba76066a0e546382e66e | lines 119-125"
   - "apps/web/src/lib/config.ts | b3a02765609be9e3c2cd6b1aeb19128701d75982"
   - "apps/web/src/lib/auth.ts | a3cf15a4317d5710a345d5ad496f930e2f9ccdd7"
@@ -17,7 +17,7 @@ sources:
   - "apps/web/app/api/projects/[projectId]/events/route.ts | 2de3e97592be7674fdd5ea623f240ee83ae50e56"
   - "tests/accounts.test.ts | 8e8180e438a65187d7ac33daa1a6a612e7028b2e"
   - ".scratch/mentat-fondamenta/issues/07-engine-di-validita-e-riconferma.md | b3251eee0659febb46dd3f49def0cae0c191c33a | lines 11-28"
-  - "packages/engine/src/index.ts | 4f06e39e10ab77f42a4fa833aab8fc27459e3a16 | lines 1-108"
+  - "packages/engine/src/index.ts | 0f694960406870576a9558b539d452373fdfbee9 | lines 1-108"
   - "packages/engine/src/progress.ts | e2b277f1392c91fbda692f744e0a74ea5878b4ca | lines 1-875"
   - "packages/engine/src/progress.test.ts | 74431b92ce88b5fde56083b573aae291e1944e2a | lines 1-991"
   - "packages/engine/src/evidence.ts | b2ca1c462c7ba481e56e9304ceeb871024b77add | lines 1-100"
@@ -26,11 +26,14 @@ sources:
   - "packages/engine/src/exercises.ts | 38052f6a058abb0d4463c2d522cd0618c90a0887 | lines 1-800"
   - "packages/engine/src/exercises.test.ts | d1edb47dca974a9c2661e6f676f1b222ef3014a9 | lines 1-635"
   - "packages/engine/package.json | cbac0b7464c7141aa2d72cb6c0ad8d158fd9082d | lines 1-12"
+  - ".scratch/mentat-fondamenta/issues/09-engine-di-coda-e-budget-in-minuti.md | 134ea91e41182810797ab0e5c3cf310684ec4826 | lines 11-22"
+  - "packages/engine/src/budget.ts | bb0257da3e9031998bdf951ec1069f85c553cd73 | lines 47-130"
+  - "packages/engine/src/budget.test.ts | ecb985e9ec70d6158af57e924071c97706a189ba | lines 1-139"
 ---
 
 # Panoramica dell'architettura
 
-Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
+Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; F09 aggiunge la selezione deterministica della coda di review entro il budget; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
 
 ## Principio
 
