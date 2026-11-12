@@ -268,6 +268,36 @@ describe('transactional contracts of evaluative work', () => {
     ]);
   }, 30_000);
 
+  it('requires the current disclosure when an accepted answer is evaluated or retried', async () => {
+    const projectId = await createReadyProject('Changed reviewer disclosure');
+    const exerciseId = await seedExercise(projectId, openItem);
+    const prior = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!prior) throw new Error('Missing reviewer disclosure.');
+    await client.acknowledgeProviderDisclosure({ role: prior.role, disclosureId: prior.disclosureId });
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: openAnswer });
+    await client.configureModel({
+      role: 'reviewer', provider: 'openai-compatible', api: 'openai-completions',
+      accessMode: 'local', model: 'different-reviewer', endpointCredentialId,
+      apiKeyCredentialId: null, parameters: { reasoningEffort: 'high' },
+    });
+    const current = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!current) throw new Error('Missing changed reviewer disclosure.');
+    const requests = providerRequests;
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+    await eventually(
+      () => client.getExercise(projectId, exerciseId),
+      (view) => view.phase === 'error',
+      'The evaluation did not stop for changed provider information.',
+    );
+    expect(providerRequests).toBe(requests);
+    await expectApiError(client.retryExerciseEvaluation(projectId, {
+      commandId: newCommandId(), exerciseId,
+    }), 428, 'provider_disclosure_required');
+    await client.acknowledgeProviderDisclosure({ role: current.role, disclosureId: current.disclosureId });
+    await client.retryExerciseEvaluation(projectId, { commandId: newCommandId(), exerciseId });
+    await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not resume.');
+  }, 90_000);
+
   it('keeps the submitted answer immutable: repeats return one work item, a different answer conflicts', async () => {
     providerScript = [];
     const projectId = await createReadyProject('Immutable answers');
