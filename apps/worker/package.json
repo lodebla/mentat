@@ -9,8 +9,10 @@
   "dependencies": {
     "@mentat/contract": "workspace:*",
     "@mentat/db": "workspace:*",
+    "@mentat/secrets": "workspace:*",
     "@mentat/engine": "workspace:*",
     "@mentat/llm": "workspace:*",
+    "@sinclair/typebox": "0.34.52",
     "pg-boss": "12.38.2"
   }
 }

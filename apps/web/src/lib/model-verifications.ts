@@ -150,7 +150,7 @@ export async function approveProviderModelVerification(
   }
   try {
     await runtime.boss.createQueue(modelVerificationQueue);
-    const jobId = await runtime.boss.send(modelVerificationQueue, { verificationId }, { id: randomUUID(), retryLimit: 0 });
+    const jobId = await runtime.boss.send(modelVerificationQueue, { verificationId }, { id: randomUUID(), retryLimit: 0, priority: -1 });
     if (jobId) await updateVerificationQueue(runtime.database.pool, verificationId, now);
   } catch (error) {
     console.error('Provider verification accepted for durable dispatch:', error);

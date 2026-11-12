@@ -1,10 +1,11 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
-test('a self-hosted administrator bootstraps, logs in without SMTP, manages an account, and sees project completion', async ({ page }, testInfo) => {
+test('a self-hosted administrator manages an account and only an enabled owner sees the tester panel', async ({ page, browser }, testInfo) => {
   const consoleRecords: string[] = [];
   const networkRecords: string[] = [];
 
   let mirror: Page | undefined;
+  let learnerContext: BrowserContext | undefined;
   let releaseProjectEvents: () => void = () => undefined;
   const redact = (text: string) => text.replace(/[A-Za-z0-9_-]{32,}/g, '[redacted]');
   page.on('console', (message) => {
@@ -38,9 +39,19 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     await expect(page.getByTestId('bootstrap-submit')).toBeEnabled();
     await page.getByLabel('Codice monouso').fill(code);
     await page.getByLabel('Email').fill('browser@example.test');
+    await page.getByLabel('Anno di nascita (raccogliamo solo l’anno)').fill('1990');
     await page.getByLabel('Password (almeno 12 caratteri)').fill('a-browser-test-password');
     await page.getByTestId('bootstrap-submit').click();
     await page.waitForURL('/', { timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Prima scelta sulla telemetria' })).toBeVisible();
+    await expect(page.getByText(/Informativa telemetry-v1/)).toBeVisible();
+    await expect(page.getByText(/Errori ed eccezioni/)).toBeVisible();
+    await expect(page.getByText(/Dati aggregati senza testi/)).toBeVisible();
+    await expect(page.getByText(/Risposte con verdetto/)).toBeVisible();
+    await expect(page.getByText(/nessuna configurata; nessun dato telemetrico viene inviato/)).toBeVisible();
+    await page.getByTestId('telemetry-choice-submit').click();
+    await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
+
     const mirrorPage = await page.context().newPage();
     mirror = mirrorPage;
     await mirrorPage.goto('/');
@@ -149,6 +160,8 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     await page.waitForURL('/', { timeout: 10_000 });
     await expect(page.getByRole('link', { name: 'Amministrazione' })).toBeVisible();
     await page.keyboard.press('Tab');
+    await expect(page.getByRole('link', { name: 'Preferenze telemetriche' })).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(page.getByRole('link', { name: 'Account e accessi' })).toBeFocused();
     await page.keyboard.press('Enter');
     await page.waitForURL('/account');
@@ -164,16 +177,140 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     await expect(page.getByText(/non i contenuti o i progressi dei learner/)).toBeVisible();
     await page.getByLabel('Email', { exact: true }).fill('learner@example.test');
     await page.getByLabel('Password iniziale (almeno 12 caratteri)').fill('a-learner-test-password');
+    await page.getByLabel('Anno di nascita (raccogliamo solo l’anno)').fill('1995');
+    await page.getByLabel(/Account di prova \(fissato alla creazione/).check();
     await page.getByRole('button', { name: 'Crea account' }).click();
     const learnerRow = page.getByRole('listitem').filter({ hasText: 'learner@example.test' });
-    await expect(learnerRow).toContainText('account attivo');
     await expect(learnerRow).toContainText('email non verificata');
+    await expect(learnerRow).toContainText('account di prova');
+    await expect(learnerRow).toContainText('account attivo');
     await learnerRow.getByRole('button', { name: 'Disattiva account' }).click();
     await expect(learnerRow).toContainText('account disattivato');
     await expect(page.getByRole('status')).toContainText('nuovi lavori sono sospesi');
     await learnerRow.getByRole('button', { name: 'Riattiva account' }).click();
     await expect(learnerRow).toContainText('account attivo');
+
+    const instanceSecret = 'e2e-instance-key-secret-1001';
+    await page.getByLabel('Credenziale').fill(instanceSecret);
+    await page.getByRole('button', { name: 'Salva credenziale cifrata' }).click();
+    await expect(page.locator('p[aria-live="polite"]')).toContainText('Credenziale d’istanza aggiornata.');
+    await expect(page.getByText('ultime cifre: 1001')).toBeVisible();
+    await expect(page.locator('body')).not.toContainText(instanceSecret);
+    await expect(page.locator('#instance-credential-value')).toHaveValue('');
+
+    await page.goto('/account');
+    await page.getByLabel('Token di accesso').fill('e2e-personal-oauth-secret-2002');
+    await page.getByLabel('Token di rinnovo (opzionale)').fill('e2e-refresh-secret-3003');
+    await page.getByRole('button', { name: 'Collega OAuth' }).click();
+    await expect(page.locator('p[aria-live="polite"]')).toContainText('OAuth collegato.');
+    await expect(page.getByText(/ultime cifre: 2002/)).toBeVisible();
+    await expect(page.locator('body')).not.toContainText('e2e-personal-oauth-secret-2002');
+    await expect(page.locator('body')).not.toContainText('e2e-refresh-secret-3003');
+
+    await page.getByLabel('ID della fonte').fill('11111111-1111-4111-8111-111111111111');
+    await page.getByLabel('Origine HTTPS autorizzata').fill('https://git.example.test');
+    await page.getByLabel('Token Git in sola lettura').fill('e2e-git-secret-4004');
+    await page.getByRole('button', { name: 'Collega token Git' }).click();
+    await expect(page.locator('p[aria-live="polite"]')).toContainText('Token Git collegato');
+    await expect(page.getByText(/ultime cifre: 4004/)).toBeVisible();
+    await expect(page.locator('body')).not.toContainText('e2e-git-secret-4004');
+    await page.getByRole('button', { name: 'Scollega token Git' }).click();
+    await expect(page.locator('p[aria-live="polite"]')).toContainText('Revocalo anche presso il servizio Git');
+    await page.getByRole('button', { name: 'Scollega OAuth' }).click();
+    await expect(page.locator('p[aria-live="polite"]')).toContainText('Revoca la sessione presso il provider');
+    for (const secret of [
+      'e2e-instance-key-secret-1001',
+      'e2e-personal-oauth-secret-2002',
+      'e2e-refresh-secret-3003',
+      'e2e-git-secret-4004',
+    ]) {
+      expect(consoleRecords.join('\n')).not.toContain(secret);
+    }
+    await page.goto('/admin');
+    await expect(page.getByRole('heading', { name: 'Amministrazione dell’istanza' })).toBeVisible();
+
+    const learnerId = await page.evaluate(async () => {
+      const accounts = await (await fetch('/api/admin/accounts')).json() as Array<{ accountId: string; email: string }>;
+      return accounts.find((account) => account.email === 'learner@example.test')?.accountId ?? null;
+    });
+    if (!learnerId) throw new Error('The administrator account list did not include the learner.');
+
+    learnerContext = await browser.newContext();
+    const learnerPage = await learnerContext.newPage();
+    const baseUrl = new URL('/', page.url());
+    await learnerPage.goto(new URL('/login', baseUrl).toString());
+    await learnerPage.getByLabel('Email').fill('learner@example.test');
+    await learnerPage.getByLabel('Password').fill('a-learner-test-password');
+    const disabledViewResponse = learnerPage.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/account/tester-view',
+    );
+    await learnerPage.getByTestId('login-submit').click();
+    await learnerPage.waitForURL(baseUrl.toString());
+    await expect(learnerPage.getByRole('heading', { name: 'Prima scelta sulla telemetria' })).toBeVisible();
+    await expect(learnerPage.getByText(/resta escluso da Qualità, Contenuti e metriche di prodotto/)).toBeVisible();
+    await expect(learnerPage.getByLabel(/Includi il mio account in Qualità/)).toBeDisabled();
+    await expect(learnerPage.getByLabel(/Autorizzo l’invio dei contenuti del mio account/)).toBeDisabled();
+    await learnerPage.getByTestId('telemetry-choice-submit').click();
+    await expect(learnerPage.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
+    expect((await disabledViewResponse).status()).toBe(403);
+    await expect(learnerPage.getByTestId('tester-view-toggle')).toHaveCount(0);
+
+    await learnerPage.getByLabel('Argomento').fill('Progetto account di prova');
+    await learnerPage.getByLabel('Cosa ti aspetti di sapere?').fill('Verificare che l’account di prova possa creare un progetto.');
+    await learnerPage.getByLabel('Cosa ti aspetti di saper fare?').fill('Usare lo stesso flusso del learner normale.');
+    const testProjectResponse = learnerPage.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/projects' && response.request().method() === 'POST',
+    );
+    await learnerPage.getByTestId('create-project').click();
+    expect((await testProjectResponse).status()).toBe(202);
+    const testReceipt = await (await testProjectResponse).json() as { projectId: string };
+    await expect(learnerPage.getByRole('status')).toContainText('Progetto creato: Progetto account di prova.');
+
+    await learnerRow.getByRole('button', { name: 'Abilita vista tester per learner@example.test' }).click();
+    await expect(page.getByRole('status')).toContainText('Vista tester abilitata per il titolare');
+    const enabledViewResponse = learnerPage.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/account/tester-view',
+    );
+    await learnerPage.reload();
+    expect((await enabledViewResponse).status()).toBe(200);
+    const adminRead = await page.evaluate(async (accountId) =>
+      (await fetch(`/api/account/tester-view?accountId=${accountId}`)).status,
+    learnerId);
+    expect(adminRead).toBe(403);
+
+    const toggle = learnerPage.getByTestId('tester-view-toggle');
+    await expect(toggle).toHaveText('Accendi vista tester');
+    await toggle.click();
+    const panel = learnerPage.getByTestId('tester-view-panel');
+    await expect(panel.getByRole('status')).toHaveText('Vista tester accesa.');
+    await expect(panel).toContainText('projects');
+    await expect(panel).toContainText('/');
+    await expect(panel).toContainText(learnerId);
+    await expect(panel).toContainText(testReceipt.projectId);
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+
+    const activeAdminRead = await page.evaluate(async (accountId) =>
+      (await fetch(`/api/account/tester-view?accountId=${accountId}`)).status,
+    learnerId);
+    expect(activeAdminRead).toBe(403);
+
+    const createProjectResponse = learnerPage.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/projects' && response.request().method() === 'POST',
+    );
+    await learnerPage.getByLabel('Argomento').fill('Tester panel project');
+    await learnerPage.getByLabel('Cosa ti aspetti di sapere?').fill('How the tester panel remains owner-only.');
+    await learnerPage.getByLabel('Cosa ti aspetti di saper fare?').fill('Read the active owner-only view.');
+    await learnerPage.getByTestId('create-project').click();
+    const testerReceipt = await (await createProjectResponse).json() as { projectId: string };
+    await expect(panel).toContainText(testerReceipt.projectId);
+
+    await toggle.click();
+    await expect(panel.getByRole('status')).toHaveText('Vista tester spenta.');
+    await expect(panel).not.toContainText(learnerId);
+    await expect(panel).not.toContainText(testReceipt.projectId);
+    await expect(panel).not.toContainText(testerReceipt.projectId);
   } finally {
+    await learnerContext?.close();
     releaseProjectEvents();
     await mirror?.close();
     const browserState = await page.evaluate(() => {

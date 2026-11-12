@@ -11,6 +11,7 @@ export default function BootstrapPage() {
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [birthYear, setBirthYear] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [hydrated, setHydrated] = useState(false);
@@ -37,6 +38,7 @@ export default function BootstrapPage() {
         email,
         ...(configuration?.usernameLoginEnabled && username ? { username } : {}),
         password,
+        birthYear: Number(birthYear),
       });
       if ('message' in result) {
         setMessage(result.message);
@@ -68,6 +70,18 @@ export default function BootstrapPage() {
             <input id="username" name="username" value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" minLength={3} maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9_.-]{2,31}" />
           </>
         )}
+        <label htmlFor="bootstrap-birth-year">Anno di nascita (raccogliamo solo l’anno)</label>
+        <input
+          id="bootstrap-birth-year"
+          name="birthYear"
+          type="number"
+          min={1900}
+          max={new Date().getUTCFullYear()}
+          step={1}
+          value={birthYear}
+          onChange={(event) => setBirthYear(event.target.value)}
+          required
+        />
         <label htmlFor="password">Password (almeno 12 caratteri)</label>
         <input id="password" name="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} required minLength={12} autoComplete="new-password" />
         <button type="submit" data-testid="bootstrap-submit" disabled={busy || !hydrated || !configuration}>Crea account</button>

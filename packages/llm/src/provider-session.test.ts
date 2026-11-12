@@ -65,4 +65,56 @@ describe('pi-ai provider requests', () => {
       await once(server, 'close');
     }
   });
+
+  it('preserves an authentication rejection status for Mentat classification', async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(401, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: 'invalid_api_key' } }));
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('The controlled provider did not bind a TCP port.');
+
+    try {
+      const session = createPiModelSession({
+        configuration: localConfiguration,
+        endpoint: `http://127.0.0.1:${address.port}/v1`,
+      });
+      await expect(invokePiAi({
+        ...session,
+        input: 'Verifica il rifiuto della credenziale.',
+        silenceTimeoutMs: 1_000,
+      })).rejects.toMatchObject({ status: 401 });
+    } finally {
+      server.close();
+      await once(server, 'close');
+    }
+  });
+
+  it('preserves a certain rate-limit rejection and Retry-After', async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(429, { 'content-type': 'application/json', 'retry-after': '45' });
+      response.end(JSON.stringify({ error: { message: 'Rate limit reached' } }));
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('The controlled provider did not bind a TCP port.');
+
+    try {
+      const session = createPiModelSession({
+        configuration: localConfiguration,
+        endpoint: `http://127.0.0.1:${address.port}/v1`,
+      });
+      await expect(invokePiAi({
+        ...session,
+        input: 'Verifica il limite del provider.',
+        silenceTimeoutMs: 1_000,
+      })).rejects.toMatchObject({ status: 429, retryAfterMs: 45_000 });
+    } finally {
+      server.close();
+      await once(server, 'close');
+    }
+  });
 });

@@ -33,7 +33,7 @@ import {
 } from '@mentat/db';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
 import { Value } from '@sinclair/typebox/value';
-import { createPiModelSession, invokePiAi, PiAiInvocationError, roleRequiresToolVerification } from '@mentat/llm';
+import { createPiModelSession, invokePiAi, ModelVerificationToolArgumentsSchema, PiAiInvocationError, roleRequiresToolVerification } from '@mentat/llm';
 
 interface InstanceCredential {
   readonly credentialId: string;
@@ -127,23 +127,21 @@ function textFromMessage(message: unknown): string {
 function verificationToolResult(message: unknown): { readonly ready: boolean; readonly summary: string } | null {
   const content = object(message)?.content;
   if (!Array.isArray(content)) return null;
-  for (const entry of content) {
-    const toolCall = object(entry);
-    if (toolCall?.type !== 'toolCall' || toolCall.name !== 'mentat_model_verification') continue;
-    const rawArguments = toolCall.arguments;
-    let args = object(rawArguments);
-    if (!args && typeof rawArguments === 'string') {
-      try {
-        args = object(JSON.parse(rawArguments));
-      } catch {
-        args = undefined;
-      }
-    }
-    if (args && typeof args.ready === 'boolean' && typeof args.summary === 'string' && args.summary.trim()) {
-      return { ready: args.ready, summary: args.summary };
+  const toolCalls = content.filter((entry) => object(entry)?.type === 'toolCall');
+  if (toolCalls.length !== 1) return null;
+  const toolCall = object(toolCalls[0]);
+  if (toolCall?.name !== 'mentat_model_verification') return null;
+  let args = object(toolCall.arguments);
+  if (!args && typeof toolCall.arguments === 'string') {
+    try {
+      args = object(JSON.parse(toolCall.arguments));
+    } catch {
+      args = undefined;
     }
   }
-  return null;
+  if (!args || !Value.Check(ModelVerificationToolArgumentsSchema, args)) return null;
+  const parsed = args as { readonly ready: boolean; readonly summary: string };
+  return parsed.summary.trim() ? { ready: parsed.ready, summary: parsed.summary } : null;
 }
 
 function usageFromMessage(message: unknown): TokenUsage | undefined {
@@ -251,7 +249,7 @@ async function validateReceived(
 
 export async function dispatchPendingProviderVerifications(input: ProviderVerificationWorkerInput): Promise<void> {
   for (const verificationId of await pendingModelVerifications(input.database.pool, input.now())) {
-    const jobId = await input.boss.send(modelVerificationQueue, { verificationId }, { id: randomUUID(), retryLimit: 0 });
+    const jobId = await input.boss.send(modelVerificationQueue, { verificationId }, { id: randomUUID(), retryLimit: 0, priority: -1 });
     if (jobId) await updateVerificationQueue(input.database.pool, verificationId, input.now());
   }
 }
@@ -377,7 +375,7 @@ export async function processProviderVerification(input: ProviderVerificationWor
             retryAfterMs,
             errorMessage: message,
             completedAt,
-            durationMs: 0,
+            durationMs: error instanceof PiAiInvocationError ? Math.round(error.durationMs ?? 0) : 0,
             consecutiveRejections: verification.consecutiveRejections + 1,
             waitedMs: verification.waitedMs + wait.waitMs,
             delayMs: wait.waitMs,
@@ -398,10 +396,11 @@ export async function processProviderVerification(input: ProviderVerificationWor
         costUsd: cost.usd,
         costProvenance: cost.provenance,
         completedAt,
-        durationMs: 0,
+        durationMs: error instanceof PiAiInvocationError ? Math.round(error.durationMs ?? 0) : 0,
+        firstTokenMs: error instanceof PiAiInvocationError && error.firstTokenMs !== undefined ? Math.round(error.firstTokenMs) : null,
       });
+    }
   }
-}
 }
 
 export async function recoverProviderVerifications(input: ProviderVerificationWorkerInput): Promise<void> {

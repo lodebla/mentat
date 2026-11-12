@@ -41,7 +41,7 @@ describe('invokePiAi', () => {
       model: fake.getModel(),
       input: 'Silenzio controllato.',
       silenceTimeoutMs: 10,
-    })).rejects.toMatchObject({ kind: 'silence' });
+    })).rejects.toMatchObject({ kind: 'silence', durationMs: expect.any(Number) });
 
     expect(fake.state.callCount).toBe(1);
   });

@@ -1,7 +1,10 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
+import { PgBoss } from 'pg-boss';
 import { fixedClock, systemClock } from '@mentat/engine';
-import { createDatabase } from '@mentat/db';
+import { createDatabase, secretRotationQueue } from '@mentat/db';
+import { CredentialVault } from '@mentat/secrets/vault';
+import { runModelsCommand } from './models';
 
 const bootstrapLifetimeMilliseconds = 15 * 60 * 1000;
 
@@ -102,6 +105,98 @@ async function resetPassword(emailInput: string): Promise<void> {
 
   console.log(`New password: ${temporaryPassword}`);
 }
+async function createTestAccount(args: readonly string[]): Promise<void> {
+  assertSelfHosted();
+  const options = new Map<string, string>();
+  let json = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const option = args[index];
+    if (option === '--json') {
+      if (json) throw new Error('Do not repeat --json.');
+      json = true;
+      continue;
+    }
+    if (option !== '--email' && option !== '--password' && option !== '--birth-year') {
+      throw new Error(`Unknown option: ${option}`);
+    }
+    if (options.has(option)) throw new Error(`Do not repeat ${option}.`);
+    const value = args[index + 1];
+    if (value === undefined || value === '') throw new Error(`Provide a value for ${option}.`);
+    options.set(option, value);
+    index += 1;
+  }
+
+  const email = options.get('--email')?.trim().toLowerCase();
+  const password = options.get('--password');
+  const birthYearInput = options.get('--birth-year');
+  if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error('Provide a valid account email.');
+  }
+  if (!password || password.length < 12 || password.length > 256) {
+    throw new Error('Provide a password between 12 and 256 characters.');
+  }
+  if (!birthYearInput || !/^\d{4}$/.test(birthYearInput)) {
+    throw new Error('Provide the four-digit year of birth.');
+  }
+  const birthYear = Number(birthYearInput);
+  const now = currentTime();
+  if (birthYear < 1900 || birthYear > now.getUTCFullYear()) {
+    throw new Error('Provide a valid year of birth.');
+  }
+
+  const database = createDatabase();
+  let accountId = '';
+  try {
+    const client = await database.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const administrators = await client.query('SELECT id FROM accounts WHERE is_admin = true LIMIT 1');
+      if (administrators.rowCount === 0) throw new Error('Create the instance administrator before preparing test accounts.');
+
+      const existing = await client.query<{
+        id: string;
+        birth_year: number | null;
+        is_test: boolean;
+        password_hash: string;
+      }>('SELECT id, birth_year, is_test, password_hash FROM accounts WHERE lower(email) = $1 FOR UPDATE', [email]);
+      const account = existing.rows[0];
+      if (account) {
+        if (!account.is_test) throw new Error('A real account already uses that email; it cannot be converted to a test account.');
+        if (account.birth_year !== birthYear || !(await argon2.verify(account.password_hash, password))) {
+          throw new Error('The existing test account does not match the requested year of birth and password.');
+        }
+        accountId = account.id;
+      } else {
+        accountId = randomUUID();
+        const passwordHash = await argon2.hash(password, {
+          type: argon2.argon2id,
+          memoryCost: 19_456,
+          timeCost: 2,
+          parallelism: 1,
+        });
+        await client.query(
+          'INSERT INTO accounts (id, email, password_hash, is_admin, birth_year, is_test, created_at) VALUES ($1, $2, $3, false, $4, true, $5)',
+          [accountId, email, passwordHash, birthYear, now],
+        );
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      const errorCode = error && typeof error === 'object' && 'code' in error ? error.code : null;
+      if (errorCode === '23505') throw new Error('An account with that email already exists.');
+      throw error;
+    } finally {
+      client.release();
+    }
+  } finally {
+    await database.pool.end();
+  }
+
+  const result = { accountId, email, birthYear, isTest: true };
+  console.log(json ? JSON.stringify(result) : `Account di prova pronto: ${email}`);
+}
+
+
 async function setAccountActive(emailInput: string, active: boolean): Promise<void> {
   assertSelfHosted();
   const email = emailInput.trim().toLowerCase();
@@ -148,19 +243,132 @@ async function setAccountActive(emailInput: string, active: boolean): Promise<vo
   } finally {
     await database.pool.end();
   }
-
   console.log(active ? 'Account reactivated.' : 'Account deactivated.');
 }
 
 
+async function withVault<T>(operation: (vault: CredentialVault) => Promise<T>): Promise<T> {
+  const database = createDatabase();
+  try {
+    return await operation(new CredentialVault(database.pool));
+  } finally {
+    await database.pool.end();
+  }
+}
+
+async function readSecretInput(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  const value = Buffer.concat(chunks).toString('utf8').replace(/\r?\n$/, '');
+  if (!value) throw new Error('Provide the credential on standard input; secrets are not accepted in command arguments.');
+  return value;
+}
+
+async function enqueueRotation(): Promise<void> {
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) throw new Error('DATABASE_URL is required.');
+  const boss = new PgBoss({ connectionString });
+  try {
+    await boss.start();
+    await boss.createQueue(secretRotationQueue);
+    await boss.send(secretRotationQueue, {}, { retryLimit: 5, retryDelay: 30, expireInSeconds: 300 });
+  } finally {
+    await boss.stop({ graceful: true, timeout: 10_000 }).catch(() => undefined);
+  }
+}
+
+async function runSecretsCommand(args: readonly string[]): Promise<void> {
+  const [subcommand, ...options] = args;
+  if (subcommand === 'status' && options.length === 0) {
+    const status = await withVault((vault) => vault.initialize());
+    console.log(JSON.stringify(status));
+    return;
+  }
+  if (subcommand === 'rotate' && options.length === 0) {
+    await withVault(async (vault) => {
+      let status = await vault.initialize();
+      if (!status.rotationInProgress) status = await vault.beginRotation();
+      await enqueueRotation();
+      console.log(JSON.stringify(status));
+    });
+    return;
+  }
+  if (subcommand === 'recover' && options.length === 1 && options[0] === '--reload') {
+    await withVault(async (vault) => {
+      const status = await vault.reloadKeyring();
+      if (status.rotationInProgress) await enqueueRotation();
+      console.log(JSON.stringify(status));
+    });
+    return;
+  }
+  if (subcommand === 'recover' && options.length === 2 && options[0] === '--discard' && options[1] === '--confirm=DISCARD_CREDENTIALS') {
+    await withVault(async (vault) => {
+      const status = await vault.discardCredentialsAndGenerateKey();
+      console.log(JSON.stringify(status));
+    });
+    return;
+  }
+  throw new Error('Usage: mentat secrets status | rotate | recover --reload | recover --discard --confirm=DISCARD_CREDENTIALS');
+}
+
+async function runCredentialsCommand(args: readonly string[]): Promise<void> {
+  const [subcommand, ...options] = args;
+  if (subcommand === 'list-instance' && options.length === 0) {
+    await withVault(async (vault) => {
+      console.log(JSON.stringify(await vault.listInstanceCredentials()));
+    });
+    return;
+  }
+  if (subcommand === 'set-instance' && options.length === 5 &&
+    options[0] === '--kind' && options[2] === '--provider' && options[4] === '--secret-stdin') {
+    const kind = options[1];
+    const provider = options[3];
+    if ((kind !== 'provider_api_key' && kind !== 'provider_endpoint') || !provider || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(provider)) {
+      throw new Error('Choose a supported instance credential kind and provider.');
+    }
+    const value = await readSecretInput();
+    await withVault(async (vault) => {
+      await vault.store({ ownerKind: 'instance', kind, provider, value });
+    });
+    console.log('Instance credential stored.');
+    return;
+  }
+  if (subcommand === 'disconnect-instance' && options.length === 2 && options[0] === '--id' && options[1]) {
+    await withVault(async (vault) => {
+      const removed = await vault.deleteInstanceCredential(options[1]!);
+      console.log(removed ? 'Instance credential removed.' : 'Instance credential not found.');
+    });
+    return;
+  }
+  throw new Error('Usage: mentat credentials list-instance | set-instance --kind <provider_api_key|provider_endpoint> --provider <name> --secret-stdin | disconnect-instance --id <credential-id>');
+}
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
+
+  if (command === 'models') {
+    await runModelsCommand(args);
+    return;
+  }
+  if (command === 'secrets') {
+    await runSecretsCommand(args);
+    return;
+  }
+  if (command === 'credentials') {
+    await runCredentialsCommand(args);
+    return;
+  }
   if (command === 'bootstrap-token' && args.every((arg) => arg === '--json')) {
     await createBootstrapToken(args.includes('--json'));
     return;
   }
   if (command === 'reset-password' && args.length === 2 && args[0] === '--email' && args[1]) {
     await resetPassword(args[1]);
+    return;
+  }
+  if (command === 'create-test-account') {
+    await createTestAccount(args);
     return;
   }
   if (command === 'deactivate-account' && args.length === 2 && args[0] === '--email' && args[1]) {
@@ -172,7 +380,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.error('Usage: mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat deactivate-account --email <email> | mentat reactivate-account --email <email>');
+  console.error('Usage: mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance> | mentat models <list|configure|verify|status>');
   process.exitCode = 2;
 }
 

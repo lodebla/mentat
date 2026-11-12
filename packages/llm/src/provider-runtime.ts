@@ -1,6 +1,6 @@
 import {
   normalizeContext,
-  type AssistantMessage,
+  type FetchFunction,
   type AssistantMessageEvent,
   type Model,
   type Provider,
@@ -40,6 +40,8 @@ export class PiAiInvocationError extends Error {
     readonly status?: number,
     readonly retryAfterMs?: number,
     readonly code?: string,
+    readonly durationMs?: number,
+    readonly firstTokenMs?: number,
   ) {
     super(message);
   }
@@ -49,6 +51,36 @@ function errorCode(error: unknown): string | undefined {
   if (!error || typeof error !== 'object') return undefined;
   if ('code' in error && typeof error.code === 'string') return error.code;
   return 'cause' in error ? errorCode(error.cause) : undefined;
+}
+
+function errorStatus(error: unknown): number | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  if ('status' in error && typeof error.status === 'number' && Number.isInteger(error.status) && error.status >= 100 && error.status <= 599) {
+    return error.status;
+  }
+  if ('statusCode' in error && typeof error.statusCode === 'number' && Number.isInteger(error.statusCode) && error.statusCode >= 100 && error.statusCode <= 599) {
+    return error.statusCode;
+  }
+  if ('response' in error && error.response && typeof error.response === 'object' &&
+      'status' in error.response && typeof error.response.status === 'number') {
+    return error.response.status;
+  }
+  if ('cause' in error) {
+    const causeStatus = errorStatus(error.cause);
+    if (causeStatus !== undefined) return causeStatus;
+  }
+  const message = error instanceof Error
+    ? error.message
+    : 'message' in error && typeof error.message === 'string'
+      ? error.message
+      : 'errorMessage' in error && typeof error.errorMessage === 'string'
+        ? error.errorMessage
+        : undefined;
+  if (message !== undefined) {
+    const match = /^(?:HTTP[ ]+)?([0-9]{3}):/.exec(message);
+    if (match) return Number(match[1]);
+  }
+  return undefined;
 }
 
 function assertUtf8(text: string): void {
@@ -85,6 +117,11 @@ export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvoca
   input.signal?.addEventListener('abort', abortFromParent, { once: true });
 
   try {
+    const providerFetch: FetchFunction = async (...args) => {
+      const result = await globalThis.fetch(...args);
+      response = { status: result.status, headers: Object.fromEntries(result.headers.entries()) };
+      return result;
+    };
     const stream = input.provider.streamSimple(
       input.model,
       normalizeContext({
@@ -94,6 +131,7 @@ export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvoca
       }),
       {
         ...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
+        fetch: providerFetch,
         signal: controller.signal,
         maxRetries: 0,
         timeoutMs: 2_147_483_647,
@@ -129,7 +167,7 @@ export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvoca
         throw new PiAiInvocationError(
           item.value.reason === 'aborted' ? 'cancelled' : 'provider_error',
           item.value.error.errorMessage ?? 'Provider invocation failed.',
-          response?.status,
+          response?.status ?? errorStatus(item.value.error),
           retryAfterMilliseconds(response, input.now?.() ?? new Date()),
           errorCode(item.value.error),
         );
@@ -140,7 +178,7 @@ export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvoca
       throw new PiAiInvocationError(
         message.stopReason === 'aborted' ? 'cancelled' : 'provider_error',
         message.errorMessage ?? 'Provider invocation failed.',
-        response?.status,
+        response?.status ?? errorStatus(message),
         retryAfterMilliseconds(response, input.now?.() ?? new Date()),
       );
     }
@@ -151,15 +189,30 @@ export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvoca
       durationMs: performance.now() - started,
     };
   } catch (error) {
-    if (error instanceof PiAiInvocationError) throw error;
-    if (input.signal?.aborted) throw new PiAiInvocationError('cancelled', 'Provider invocation was cancelled.', response?.status, retryAfterMilliseconds(response, input.now?.() ?? new Date()));
-    const status = response?.status;
+    const durationMs = performance.now() - started;
+    if (error instanceof PiAiInvocationError) {
+      throw new PiAiInvocationError(error.kind, error.message, error.status, error.retryAfterMs, error.code, durationMs, firstTokenMs);
+    }
+    if (input.signal?.aborted) {
+      throw new PiAiInvocationError(
+        'cancelled',
+        'Provider invocation was cancelled.',
+        response?.status ?? errorStatus(error),
+        retryAfterMilliseconds(response, input.now?.() ?? new Date()),
+        undefined,
+        durationMs,
+        firstTokenMs,
+      );
+    }
+    const status = response?.status ?? errorStatus(error);
     throw new PiAiInvocationError(
       'provider_error',
       error instanceof Error ? error.message : 'Provider invocation failed.',
       status,
       retryAfterMilliseconds(response, input.now?.() ?? new Date()),
       errorCode(error),
+      durationMs,
+      firstTokenMs,
     );
   } finally {
     input.signal?.removeEventListener('abort', abortFromParent);

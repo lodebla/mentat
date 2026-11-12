@@ -6,6 +6,14 @@ import {
   ClosedEventSchema,
   CommandErrorSchema,
   AccountSecuritySchema,
+  CredentialMessageSchema,
+  CredentialMetadataListSchema,
+  CredentialMetadataSchema,
+  CredentialVaultStatusSchema,
+  GitCredentialRequestSchema,
+  InstanceCredentialRequestSchema,
+  PersonalOAuthCredentialRequestSchema,
+  RecoverSecretsRequestSchema,
   CreateProjectRequestSchema,
   EventHistoryPageSchema,
   PageCursorSchema,
@@ -14,11 +22,13 @@ import {
   ProjectEventTypeValues,
   ProjectListSchema,
   ProjectSnapshotSchema,
+  SaveTelemetryPreferencesRequestSchema,
   ProvisionalProjectEventSchema,
   ResyncEventSchema,
   SessionSchema,
   AdminAccountSchema,
   AdminAccountsSchema,
+  TesterViewStateSchema,
   AuthMessageSchema,
   BootstrapResponseSchema,
   PublicAuthConfigurationSchema,
@@ -26,9 +36,16 @@ import {
   ModelConfigurationReceiptSchema,
   ModelVerificationReceiptSchema,
   ModelVerificationSnapshotSchema,
+  TelemetryPreferencesSchema,
   type CommandError,
+  type AdminAccountUpdateRequest,
   type AccountSecurity,
-  type AccountStatusRequest,
+  type CredentialMetadata,
+  type CredentialVaultStatus,
+  type GitCredentialRequest,
+  type InstanceCredentialRequest,
+  type PersonalOAuthCredentialRequest,
+  type RecoverSecretsRequest,
   type ChangePasswordRequest,
   type AcceptedReceipt,
   type BootstrapRequest,
@@ -39,6 +56,8 @@ import {
   type ProjectSummary,
   type Session,
   type AdminAccount,
+  type SetTesterViewStateRequest,
+  type TesterViewState,
   type AuthMessage,
   type BootstrapResponse,
   type CreateAccountRequest,
@@ -55,6 +74,8 @@ import {
   type ModelVerificationRequest,
   type ModelVerificationSnapshot,
   type PasswordResetRequest,
+  type SaveTelemetryPreferencesRequest,
+  type TelemetryPreferences,
   type PublicAuthConfiguration,
   type ProvisionalProjectEvent,
   type ResyncEvent,
@@ -140,11 +161,22 @@ export class MentatClient {
     );
   }
 
-  async updateAccountStatus(accountId: string, input: AccountStatusRequest): Promise<AdminAccount> {
+  async updateAccount(accountId: string, input: AdminAccountUpdateRequest): Promise<AdminAccount> {
     return this.request(`/api/admin/accounts/${encodeURIComponent(accountId)}`, {
       method: 'PATCH',
       body: JSON.stringify(input),
     }, AdminAccountSchema);
+  }
+
+  async getTesterView(): Promise<TesterViewState> {
+    return this.request('/api/account/tester-view', { method: 'GET' }, TesterViewStateSchema);
+  }
+
+  async setTesterView(input: SetTesterViewStateRequest): Promise<TesterViewState> {
+    return this.request('/api/account/tester-view', {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }, TesterViewStateSchema);
   }
 
   async getAccountSecurity(): Promise<AccountSecurity> {
@@ -161,6 +193,58 @@ export class MentatClient {
 
   async revokeAllSessions(): Promise<AuthMessage> {
     return this.request('/api/account/sessions', { method: 'DELETE' }, AuthMessageSchema);
+  }
+
+  async getInstanceCredentials(): Promise<readonly CredentialMetadata[]> {
+    return this.request('/api/admin/credentials', { method: 'GET' }, CredentialMetadataListSchema);
+  }
+
+  async saveInstanceCredential(input: InstanceCredentialRequest): Promise<CredentialMetadata> {
+    if (!Value.Check(InstanceCredentialRequestSchema, input)) throw new TypeError('Invalid instance credential.');
+    return this.request('/api/admin/credentials', { method: 'PUT', body: JSON.stringify(input) }, CredentialMetadataSchema);
+  }
+
+  async removeInstanceCredential(credentialId: string): Promise<AuthMessage> {
+    return this.request(`/api/admin/credentials/${encodeURIComponent(credentialId)}`, { method: 'DELETE' }, CredentialMessageSchema);
+  }
+
+  async getPersonalCredentials(): Promise<readonly CredentialMetadata[]> {
+    return this.request('/api/account/credentials', { method: 'GET' }, CredentialMetadataListSchema);
+  }
+
+  async savePersonalOAuthCredential(input: PersonalOAuthCredentialRequest): Promise<CredentialMetadata> {
+    if (!Value.Check(PersonalOAuthCredentialRequestSchema, input)) throw new TypeError('Invalid personal OAuth credential.');
+    return this.request('/api/account/credentials', { method: 'PUT', body: JSON.stringify(input) }, CredentialMetadataSchema);
+  }
+
+  async disconnectPersonalCredential(credentialId: string): Promise<AuthMessage> {
+    return this.request(`/api/account/credentials/${encodeURIComponent(credentialId)}`, { method: 'DELETE' }, CredentialMessageSchema);
+  }
+
+  async getGitCredentials(): Promise<readonly CredentialMetadata[]> {
+    return this.request('/api/account/git-credentials', { method: 'GET' }, CredentialMetadataListSchema);
+  }
+
+  async saveGitCredential(input: GitCredentialRequest): Promise<CredentialMetadata> {
+    if (!Value.Check(GitCredentialRequestSchema, input)) throw new TypeError('Invalid Git credential.');
+    return this.request('/api/account/git-credentials', { method: 'PUT', body: JSON.stringify(input) }, CredentialMetadataSchema);
+  }
+
+  async disconnectGitCredential(sourceId: string): Promise<AuthMessage> {
+    return this.request(`/api/account/git-credentials/${encodeURIComponent(sourceId)}`, { method: 'DELETE' }, CredentialMessageSchema);
+  }
+
+  async getCredentialVaultStatus(): Promise<CredentialVaultStatus> {
+    return this.request('/api/admin/secrets', { method: 'GET' }, CredentialVaultStatusSchema);
+  }
+
+  async rotateCredentialKey(): Promise<CredentialVaultStatus> {
+    return this.request('/api/admin/secrets/rotate', { method: 'POST' }, CredentialVaultStatusSchema);
+  }
+
+  async recoverCredentialKey(input: RecoverSecretsRequest): Promise<CredentialVaultStatus> {
+    if (!Value.Check(RecoverSecretsRequestSchema, input)) throw new TypeError('Invalid master-key recovery request.');
+    return this.request('/api/admin/secrets/recover', { method: 'POST', body: JSON.stringify(input) }, CredentialVaultStatusSchema);
   }
 
   async requestEmailVerification(input: EmailAddressRequest): Promise<AuthMessage> {
@@ -182,6 +266,21 @@ export class MentatClient {
   async getSession(): Promise<Session> {
     return this.request('/api/auth/session', { method: 'GET' }, SessionSchema);
   }
+  async getTelemetryPreferences(): Promise<TelemetryPreferences> {
+    return this.request('/api/telemetry/preferences', { method: 'GET' }, TelemetryPreferencesSchema);
+  }
+
+  async saveTelemetryPreferences(input: SaveTelemetryPreferencesRequest): Promise<TelemetryPreferences> {
+    if (!Value.Check(SaveTelemetryPreferencesRequestSchema, input)) {
+      throw new TypeError('Invalid telemetry preference decision.');
+    }
+    return this.request(
+      '/api/telemetry/preferences',
+      { method: 'PUT', body: JSON.stringify(input) },
+      TelemetryPreferencesSchema,
+    );
+  }
+
 
   async createProject(input: CreateProjectRequest): Promise<AcceptedReceipt> {
     if (!Value.Check(CreateProjectRequestSchema, input)) {

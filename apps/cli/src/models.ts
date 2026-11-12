@@ -12,7 +12,7 @@ import {
   saveModelConfiguration,
   updateVerificationQueue,
 } from '@mentat/db';
-import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
+import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type ModelVerificationReceipt } from '@mentat/contract';
 import { createImmutableModelConfiguration, modelVerificationSnapshot } from '@mentat/llm';
 import { fixedClock, systemClock } from '@mentat/engine';
 import { CredentialVault } from '@mentat/secrets/vault';
@@ -94,35 +94,68 @@ async function configureModel(json: string): Promise<void> {
   });
 }
 
-async function verifyModel(role: string, modelConfigId?: string): Promise<void> {
+async function verifyModel(role?: string, modelConfigId?: string): Promise<void> {
   await withDatabase(async (pool) => {
-    const configuration = await getModelConfiguration(pool, role, modelConfigId);
-    if (!configuration) throw new Error('No model configuration is linked to that role.');
-    if (await findActiveModelVerification(pool, role)) throw new Error('A verification for this role is already queued or running.');
+    const configurations = role
+      ? [await getModelConfiguration(pool, role, modelConfigId)].filter((configuration) => configuration !== null)
+      : await listActiveModelConfigurations(pool);
+    if (configurations.length === 0) throw new Error(role ? 'No model configuration is linked to that role.' : 'No model configurations are linked to any role.');
+
+    for (const configuration of configurations) {
+      if (await findActiveModelVerification(pool, configuration.role)) {
+        throw new Error(`A verification for ${configuration.role} is already queued or running.`);
+      }
+    }
+
     const acceptedAt = now();
-    const verificationId = randomUUID();
-    const workId = randomUUID();
-    await createModelVerification(pool, {
-      verificationId,
-      workId,
-      cycleId: randomUUID(),
-      requestedByAccountId: null,
-      configuration,
-      approvedAt: acceptedAt,
-      acceptedAt,
-    });
+    const receipts: ModelVerificationReceipt[] = [];
+    for (const configuration of configurations) {
+      const verificationId = randomUUID();
+      const workId = randomUUID();
+      try {
+        await createModelVerification(pool, {
+          verificationId,
+          workId,
+          cycleId: randomUUID(),
+          requestedByAccountId: null,
+          configuration,
+          approvedAt: acceptedAt,
+          acceptedAt,
+        });
+      } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error && error.code === '23505') {
+          throw new Error(`A verification for ${configuration.role} is already queued or running.`);
+        }
+        throw error;
+      }
+      receipts.push({
+        status: 'accepted',
+        verificationId,
+        workId,
+        role: configuration.role as ModelVerificationReceipt['role'],
+        modelConfigId: configuration.modelConfigId,
+        acceptedAt: acceptedAt.toISOString(),
+      });
+    }
+
     const connectionString = process.env.DATABASE_URL;
     if (!connectionString) throw new Error('DATABASE_URL is required.');
     const boss = new PgBoss({ connectionString });
     try {
       await boss.start();
       await boss.createQueue(modelVerificationQueue);
-      const jobId = await boss.send(modelVerificationQueue, { verificationId }, { id: randomUUID(), retryLimit: 0 });
-      if (jobId) await updateVerificationQueue(pool, verificationId, acceptedAt);
+      for (const receipt of receipts) {
+        const jobId = await boss.send(
+          modelVerificationQueue,
+          { verificationId: receipt.verificationId },
+          { id: randomUUID(), retryLimit: 0, priority: -1 },
+        );
+        if (jobId) await updateVerificationQueue(pool, receipt.verificationId, acceptedAt);
+      }
     } finally {
       await boss.stop({ graceful: true, timeout: 10_000 });
     }
-    console.log(JSON.stringify({ status: 'accepted', verificationId, workId, role, modelConfigId: configuration.modelConfigId, acceptedAt: acceptedAt.toISOString() }));
+    console.log(JSON.stringify(role ? receipts[0] : receipts));
   });
 }
 
@@ -138,10 +171,12 @@ export async function runModelsCommand(args: readonly string[]): Promise<void> {
   const [subcommand, ...options] = args;
   if (subcommand === 'list' && options.length === 0) return listModels();
   if (subcommand === 'configure' && options.length === 2 && options[0] === '--request-json' && options[1]) return configureModel(options[1]);
-  if (subcommand === 'verify' && options.length >= 2 && options[0] === '--role' && options[1]) {
-    if (options.length === 2) return verifyModel(options[1]);
-    if (options.length === 4 && options[2] === '--model-config-id' && options[3]) return verifyModel(options[1], options[3]);
+  if (subcommand === 'verify' && options.length === 0) return verifyModel();
+  if (subcommand === 'verify' && options.length === 1 && options[0]) return verifyModel(options[0]);
+  if (subcommand === 'verify' && options.length === 3 && options[0] && options[1] === '--model-config-id' && options[2]) {
+    return verifyModel(options[0], options[2]);
   }
   if (subcommand === 'status' && options.length === 2 && options[0] === '--id' && options[1]) return showStatus(options[1]);
-  throw new Error('Usage: mentat models list | configure --request-json <json> | verify --role <role> [--model-config-id <id>] | status --id <verification-id>');
+  throw new Error('Usage: mentat models list | configure --request-json <json> | verify [role] [--model-config-id <id>] | status --id <verification-id>');
 }
+

@@ -6,8 +6,11 @@
   "dependencies": {
     "@mentat/contract": "workspace:*",
     "@mentat/db": "workspace:*",
+    "@mentat/secrets": "workspace:*",
     "@mentat/engine": "workspace:*",
     "@mentat/llm": "workspace:*",
-    "argon2": "0.45.2"
+    "@sinclair/typebox": "0.34.52",
+    "argon2": "0.45.2",
+    "pg-boss": "12.38.2"
   }
 }

@@ -490,7 +490,7 @@ export async function recordProviderRejectionAndRequeue(
     if (attempt.rowCount !== 1) throw new Error('Provider rejection could not be persisted.');
     const verification = await client.query(
       `UPDATE model_verifications SET status = 'queued', queued_at = NULL,
-         available_at = $4 + ($5::bigint * interval '1 millisecond'),
+         available_at = $4::timestamptz + ($5::bigint * interval '1 millisecond'),
          consecutive_rejections = $2, waited_ms = $3, updated_at = $4
        WHERE id = $1 AND status = 'running'`,
       [input.verificationId, input.consecutiveRejections, input.waitedMs, input.now, input.delayMs],
