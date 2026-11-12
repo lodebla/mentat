@@ -1,8 +1,11 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 test('a self-hosted administrator bootstraps, logs in without SMTP, manages an account, and sees project completion', async ({ page }, testInfo) => {
   const consoleRecords: string[] = [];
   const networkRecords: string[] = [];
+
+  let mirror: Page | undefined;
+  let releaseProjectEvents: () => void = () => undefined;
   const redact = (text: string) => text.replace(/[A-Za-z0-9_-]{32,}/g, '[redacted]');
   page.on('console', (message) => {
     consoleRecords.push(JSON.stringify({ type: message.type(), text: redact(message.text()) }));
@@ -46,17 +49,105 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     await expect(page.getByText(/Risposte con verdetto/)).toBeVisible();
     await expect(page.getByText(/nessuna configurata; nessun dato telemetrico viene inviato/)).toBeVisible();
     await page.getByTestId('telemetry-choice-submit').click();
-    await expect(page.getByRole('heading', { name: 'Crea un progetto vuoto' })).toBeVisible();
-    await page.getByLabel('Nome progetto').fill('Progetto Playwright');
+    await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
+
+    const mirrorPage = await page.context().newPage();
+    mirror = mirrorPage;
+    await mirrorPage.goto('/');
+    await expect(mirrorPage.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
+    await page.bringToFront();
+
+    let openProjectEvents: () => void = () => undefined;
+    let resolveProjectEventsContinued: () => void = () => undefined;
+    const projectEventsGate = new Promise<void>((resolve) => { openProjectEvents = resolve; });
+    const projectEventsContinued = new Promise<void>((resolve) => { resolveProjectEventsContinued = resolve; });
+    releaseProjectEvents = openProjectEvents;
+    await page.route('**/api/projects/*/events*', async (route) => {
+      await projectEventsGate;
+      await route.continue();
+      resolveProjectEventsContinued();
+    });
+    await page.getByLabel('Argomento').fill('Progetto Playwright');
+    await page.getByLabel('Cosa ti aspetti di sapere?').fill('Come un log replicato resta coerente.');
+    await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Diagnosticare uno split brain.');
     const acceptedResponse = page.waitForResponse((response) =>
       response.url().endsWith('/api/projects') && response.request().method() === 'POST',
     );
     await page.getByTestId('create-project').click();
     const response = await acceptedResponse;
     expect(response.status()).toBe(202);
-    expect(await response.json()).toMatchObject({ status: 'accepted', seq: 1 });
+    const receipt = await response.json() as {
+      status: string;
+      commandId: string;
+      projectId: string;
+      refs: { projectId: string };
+      seq: number;
+    };
+    expect(receipt).toMatchObject({ status: 'accepted', refs: { projectId: receipt.projectId }, seq: 1 });
+    await expect(page.getByRole('status')).toContainText('Comando accettato. Creazione del progetto in corso.');
+    await expect(page.getByRole('listitem')).toHaveCount(0);
+
+    openProjectEvents();
+    await projectEventsContinued;
+    await page.unroute('**/api/projects/*/events*');
     await expect(page.getByRole('status')).toContainText('Progetto creato: Progetto Playwright.');
     await expect(page.getByRole('listitem')).toContainText('Pronto');
+    await expect(page.getByRole('listitem')).toContainText('Come un log replicato resta coerente.');
+    await expect(page.getByRole('listitem')).toContainText('Diagnosticare uno split brain.');
+    await mirrorPage.bringToFront();
+    await mirrorPage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(mirrorPage.getByRole('listitem')).toContainText('Pronto');
+    await expect(mirrorPage.getByRole('listitem')).toContainText('Come un log replicato resta coerente.');
+    await expect(mirrorPage.getByRole('listitem')).toContainText('Diagnosticare uno split brain.');
+
+    let forcedResync = false;
+    let detailSnapshotLoaded = false;
+    const streamCursors: string[] = [];
+    mirrorPage.on('response', (snapshotResponse) => {
+      const url = new URL(snapshotResponse.url());
+      if (url.pathname === `/api/projects/${receipt.projectId}`) detailSnapshotLoaded = true;
+    });
+    await mirrorPage.route('**/api/projects/*/events*', async (route) => {
+      const url = new URL(route.request().url());
+      if (!forcedResync) {
+        forcedResync = true;
+        url.searchParams.set('after', '999');
+      }
+      streamCursors.push(url.searchParams.get('after') ?? '');
+      await route.continue({ url: url.toString() });
+    });
+    await mirrorPage.reload();
+    await expect(mirrorPage.getByRole('listitem')).toContainText('Pronto');
+    await expect(mirrorPage.getByRole('listitem')).toContainText('Come un log replicato resta coerente.');
+    await expect(mirrorPage.getByRole('listitem')).toContainText('Diagnosticare uno split brain.');
+    await expect.poll(() => detailSnapshotLoaded).toBe(true);
+    await expect.poll(() => streamCursors.length).toBeGreaterThan(1);
+    expect(streamCursors[0]).toBe('999');
+    expect(streamCursors.at(-1)).toBe('2');
+    await mirrorPage.unroute('**/api/projects/*/events*');
+
+    await page.bringToFront();
+    await page.getByLabel('Argomento').fill('Progetto in conflitto');
+    await page.getByLabel('Cosa ti aspetti di sapere?').fill('Una risposta diversa non va applicata.');
+    await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Verificare che esista un solo progetto.');
+    await page.route('**/api/projects', async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.continue();
+        return;
+      }
+      const input = route.request().postDataJSON() as {
+        commandId: string;
+        topic: string;
+        goal: { expectedKnowledge: string; expectedCapabilities: string };
+      };
+      await route.continue({ postData: JSON.stringify({ ...input, commandId: receipt.commandId }) });
+    });
+    await page.getByTestId('create-project').click();
+    await expect(page.getByRole('status')).toContainText('Questo identificatore è già stato usato con dati diversi.');
+    await expect(page.getByRole('listitem')).toHaveCount(1);
+    await page.unroute('**/api/projects');
+    await mirrorPage.close();
+    mirror = undefined;
     await page.context().clearCookies();
     await page.goto('/login');
     await expect(page.getByText(/Servizi email assenti/)).toBeVisible();
@@ -109,8 +200,10 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     await expect(page.getByLabel(/Includi il mio account in Qualità/)).toBeDisabled();
     await expect(page.getByLabel(/Autorizzo l’invio dei contenuti del mio account/)).toBeDisabled();
     await page.getByTestId('telemetry-choice-submit').click();
-    await expect(page.getByRole('heading', { name: 'Crea un progetto vuoto' })).toBeVisible();
-    await page.getByLabel('Nome progetto').fill('Progetto account di prova');
+    await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
+    await page.getByLabel('Argomento').fill('Progetto account di prova');
+    await page.getByLabel('Cosa ti aspetti di sapere?').fill('Verificare che l’account di prova possa creare un progetto.');
+    await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Usare lo stesso flusso del learner normale.');
     const testProjectResponse = page.waitForResponse((response) =>
       response.url().endsWith('/api/projects') && response.request().method() === 'POST',
     );
@@ -118,6 +211,8 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     expect((await testProjectResponse).status()).toBe(202);
     await expect(page.getByRole('status')).toContainText('Progetto creato: Progetto account di prova.');
   } finally {
+    releaseProjectEvents();
+    await mirror?.close();
     const browserState = await page.evaluate(() => {
       const form = document.querySelector('form');
       const codeInput = document.querySelector<HTMLInputElement>('input[name="code"]');

@@ -56,7 +56,8 @@ export function TelemetrySettings({ initial, required = false, onSaved }: Teleme
       setMessage(saved.requiresChoice
         ? 'Scelte dell’account registrate. L’amministratore deve ancora completare le decisioni dell’istanza.'
         : 'Scelte registrate. Puoi modificarle in qualsiasi momento da questa pagina.');
-      onSaved?.(saved);
+      if (onSaved) onSaved(saved);
+      else if (required && !saved.requiresChoice) window.location.reload();
     } catch (error) {
       setMessage(error instanceof MentatApiError ? error.message : 'Impossibile salvare le scelte.');
     } finally {
