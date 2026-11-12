@@ -332,6 +332,7 @@ describe('repository import public API', () => {
     });
     const failureHistory = await client.getProjectEventHistory(failedProject.projectId);
     expect(failureHistory.events.map((event) => event.type)).toEqual([
+      'project_creation_accepted',
       'project_created',
       'repository_import_accepted',
       'repository_import_failed',
