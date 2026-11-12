@@ -172,10 +172,19 @@ export const CommandErrorSchema = Type.Union([
   ErrorResponseSchema,
 ]);
 
+export const ProjectGoalSchema = Type.Object(
+  {
+    expectedKnowledge: Type.String({ minLength: 1, maxLength: 5000, pattern: '\\S' }),
+    expectedCapabilities: Type.String({ minLength: 1, maxLength: 5000, pattern: '\\S' }),
+  },
+  { additionalProperties: false },
+);
+
 export const CreateProjectRequestSchema = Type.Object(
   {
     commandId: UuidV7Schema,
-    name: Type.String({ minLength: 1, maxLength: 100 }),
+    topic: Type.String({ minLength: 1, maxLength: 100, pattern: '\\S' }),
+    goal: ProjectGoalSchema,
   },
   { additionalProperties: false },
 );
@@ -228,7 +237,8 @@ export const ProjectStateSchema = Type.Union([Type.Literal('creating'), Type.Lit
 export const ProjectSnapshotSchema = Type.Object(
   {
     projectId: UuidSchema,
-    name: Type.String({ minLength: 1, maxLength: 100 }),
+    topic: Type.String({ minLength: 1, maxLength: 100 }),
+    goal: Type.Union([ProjectGoalSchema, Type.Null()]),
     status: ProjectStateSchema,
     asOfSeq: Type.Integer({ minimum: 0 }),
     createdAt: IsoDateTimeSchema,
@@ -240,7 +250,7 @@ export const ProjectSnapshotSchema = Type.Object(
 export const ProjectSummarySchema = Type.Object(
   {
     projectId: UuidSchema,
-    name: Type.String({ minLength: 1, maxLength: 100 }),
+    topic: Type.String({ minLength: 1, maxLength: 100 }),
     status: ProjectStateSchema,
     asOfSeq: Type.Integer({ minimum: 0 }),
   },
@@ -405,6 +415,7 @@ export type CreateAccountRequest = Static<typeof CreateAccountRequestSchema>;
 export type EmailAddressRequest = Static<typeof EmailAddressRequestSchema>;
 export type EmailTokenRequest = Static<typeof EmailTokenRequestSchema>;
 export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
+export type ProjectGoal = Static<typeof ProjectGoalSchema>;
 export type PasswordResetRequest = Static<typeof PasswordResetRequestSchema>;
 export type AuthMessage = Static<typeof AuthMessageSchema>;
 export type AdminAccount = Static<typeof AdminAccountSchema>;

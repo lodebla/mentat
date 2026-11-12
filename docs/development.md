@@ -115,6 +115,8 @@ pnpm test:e2e
 
 `packages/contract/src` è la fonte condivisa degli schemi e dei tipi; `packages/sdk/src` li valida per ogni client pubblico. I ticket che aggiungono comandi, fatti o viste estendono questo contratto, senza introdurre ricevute, cursori o famiglie SSE parallele. Oggi il solo comando di progetto implementato è `POST /api/projects` (`create_project`); i route futuri sotto `/api/projects/{projectId}/commands/{tipo}` seguono le stesse regole.
 
+`create_project` riceve `topic` e `goal` con `expectedKnowledge` e `expectedCapabilities`, le risposte alle due domande iniziali; i fatti SSE e lo snapshot di `GET /api/projects/{projectId}` conservano entrambi i campi. La ricevuta `202 accepted` resta soltanto una conferma del comando e non contiene lo stato del progetto.
+
 ### Comandi e ricevute
 
 - Un client genera un `commandId` UUID v7 quando il learner agisce e conserva ID e payload per ripetere la richiesta dopo un esito di rete incerto. L’identità è univoca per learner; lo stesso ID con la stessa operazione e payload restituisce la ricevuta salvata senza ripetere effetti, mentre operazione o payload diversi restituiscono `409 command_id_reused`. Controllare prima la ricevuta idempotente, poi le versioni attese.

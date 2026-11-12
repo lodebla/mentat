@@ -45,7 +45,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     const mirrorPage = await page.context().newPage();
     mirror = mirrorPage;
     await mirrorPage.goto('/');
-    await expect(mirrorPage.getByRole('heading', { name: 'Crea un progetto vuoto' })).toBeVisible();
+    await expect(mirrorPage.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
     await page.bringToFront();
 
     let openProjectEvents: () => void = () => undefined;
@@ -58,7 +58,9 @@ test('a self-hosted administrator manages an account and only an enabled owner s
       await route.continue();
       resolveProjectEventsContinued();
     });
-    await page.getByLabel('Nome progetto').fill('Progetto Playwright');
+    await page.getByLabel('Argomento').fill('Progetto Playwright');
+    await page.getByLabel('Cosa ti aspetti di sapere?').fill('Come un log replicato resta coerente.');
+    await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Diagnosticare uno split brain.');
     const acceptedResponse = page.waitForResponse((response) =>
       response.url().endsWith('/api/projects') && response.request().method() === 'POST',
     );
@@ -81,9 +83,13 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await page.unroute('**/api/projects/*/events*');
     await expect(page.getByRole('status')).toContainText('Progetto creato: Progetto Playwright.');
     await expect(page.getByRole('listitem')).toContainText('Pronto');
+    await expect(page.getByRole('listitem')).toContainText('Come un log replicato resta coerente.');
+    await expect(page.getByRole('listitem')).toContainText('Diagnosticare uno split brain.');
     await mirrorPage.bringToFront();
     await mirrorPage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await expect(mirrorPage.getByRole('listitem')).toContainText('Pronto');
+    await expect(mirrorPage.getByRole('listitem')).toContainText('Come un log replicato resta coerente.');
+    await expect(mirrorPage.getByRole('listitem')).toContainText('Diagnosticare uno split brain.');
 
     let forcedResync = false;
     let detailSnapshotLoaded = false;
@@ -103,6 +109,8 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     });
     await mirrorPage.reload();
     await expect(mirrorPage.getByRole('listitem')).toContainText('Pronto');
+    await expect(mirrorPage.getByRole('listitem')).toContainText('Come un log replicato resta coerente.');
+    await expect(mirrorPage.getByRole('listitem')).toContainText('Diagnosticare uno split brain.');
     await expect.poll(() => detailSnapshotLoaded).toBe(true);
     await expect.poll(() => streamCursors.length).toBeGreaterThan(1);
     expect(streamCursors[0]).toBe('999');
@@ -110,13 +118,19 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await mirrorPage.unroute('**/api/projects/*/events*');
 
     await page.bringToFront();
-    await page.getByLabel('Nome progetto').fill('Progetto in conflitto');
+    await page.getByLabel('Argomento').fill('Progetto in conflitto');
+    await page.getByLabel('Cosa ti aspetti di sapere?').fill('Una risposta diversa non va applicata.');
+    await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Verificare che esista un solo progetto.');
     await page.route('**/api/projects', async (route) => {
       if (route.request().method() !== 'POST') {
         await route.continue();
         return;
       }
-      const input = route.request().postDataJSON() as { commandId: string; name: string };
+      const input = route.request().postDataJSON() as {
+        commandId: string;
+        topic: string;
+        goal: { expectedKnowledge: string; expectedCapabilities: string };
+      };
       await route.continue({ postData: JSON.stringify({ ...input, commandId: receipt.commandId }) });
     });
     await page.getByTestId('create-project').click();

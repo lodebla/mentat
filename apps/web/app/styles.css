@@ -20,8 +20,11 @@ main {
 h1, h2 { line-height: 1.2; }
 form { display: grid; gap: 0.75rem; margin-block: 1.5rem; }
 label { font-weight: 650; }
-input, button { font: inherit; padding: 0.65rem 0.8rem; }
-input { border: 1px solid #7b8792; border-radius: 0.3rem; }
+input, textarea, button { font: inherit; padding: 0.65rem 0.8rem; }
+input, textarea { border: 1px solid #7b8792; border-radius: 0.3rem; }
+textarea { min-height: 8rem; resize: vertical; }
+fieldset { display: grid; gap: 0.75rem; border: 1px solid #d7dce1; border-radius: 0.4rem; }
+legend { font-weight: 650; }
 button { width: fit-content; border: 0; border-radius: 0.3rem; background: #173f62; color: white; cursor: pointer; }
 button:disabled { opacity: 0.65; cursor: wait; }
 a { color: #064b83; }

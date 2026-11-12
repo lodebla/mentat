@@ -125,7 +125,8 @@ export async function GET(
                     e.occurred_at, e.recorded_at, e.caused_by, e.refs,
                     jsonb_build_object(
                       'projectId', p.id,
-                      'name', p.name,
+                      'topic', p.topic,
+                      'goal', p.goal,
                       'status', p.status,
                       'asOfSeq', (SELECT COALESCE(max(current_event.seq), 0)::int
                                   FROM project_events current_event WHERE current_event.project_id = p.id),

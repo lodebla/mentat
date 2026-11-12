@@ -1,12 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { ProjectEvent, ProjectSnapshot, ProjectSummary, Session, TesterViewState } from '@mentat/contract';
+import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, Session, TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 
 interface PendingCommand {
   readonly commandId: string;
-  readonly name: string;
+  readonly topic: string;
+  readonly goal: ProjectGoal;
 }
 
 interface ProjectDashboardProps {
@@ -17,7 +18,7 @@ interface ProjectDashboardProps {
 function summaryFromSnapshot(snapshot: ProjectSnapshot): ProjectSummary {
   return {
     projectId: snapshot.projectId,
-    name: snapshot.name,
+    topic: snapshot.topic,
     status: snapshot.status,
     asOfSeq: snapshot.asOfSeq,
   };
@@ -27,7 +28,10 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   const client = useMemo(() => new MentatClient(), []);
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
   const [testerView, setTesterView] = useState<TesterViewState | null>(null);
-  const [name, setName] = useState('');
+  const [projectSnapshots, setProjectSnapshots] = useState<ReadonlyMap<string, ProjectSnapshot>>(() => new Map());
+  const [topic, setTopic] = useState('');
+  const [expectedKnowledge, setExpectedKnowledge] = useState('');
+  const [expectedCapabilities, setExpectedCapabilities] = useState('');
   const [pending, setPending] = useState<PendingCommand | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -36,19 +40,36 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
 
   const applySnapshot = useCallback((snapshot: ProjectSnapshot) => {
     const summary = summaryFromSnapshot(snapshot);
-    setProjects((current) => [summary, ...current.filter((project) => project.projectId !== summary.projectId)]);
+    setProjects((current) => {
+      const existing = current.find((project) => project.projectId === summary.projectId);
+      return existing && existing.asOfSeq > summary.asOfSeq
+        ? current
+        : [summary, ...current.filter((project) => project.projectId !== summary.projectId)];
+    });
+    setProjectSnapshots((current) => {
+      const existing = current.get(snapshot.projectId);
+      if (existing && existing.asOfSeq > snapshot.asOfSeq) return current;
+      return new Map(current).set(snapshot.projectId, snapshot);
+    });
   }, []);
 
   const applyEvent = useCallback((event: ProjectEvent) => {
     applySnapshot(event.data);
     if (event.type === 'project_creation_accepted') {
-      setMessage(`Progetto in creazione: ${event.data.name}.`);
+      setMessage(`Progetto in creazione: ${event.data.topic}.`);
     } else if (event.type === 'project_created') {
-      setMessage(`Progetto creato: ${event.data.name}.`);
+      setMessage(`Progetto creato: ${event.data.topic}.`);
     } else if (event.type === 'project_creation_failed') {
-      setMessage(`Creazione non riuscita: ${event.data.name}.`);
+      setMessage(`Creazione non riuscita: ${event.data.topic}.`);
     }
   }, [applySnapshot]);
+  const loadSnapshot = useCallback((projectId: string) => {
+    void client.getProject(projectId).then((snapshot) => {
+      if (active.current) applySnapshot(snapshot);
+    }).catch(() => {
+      if (active.current) setMessage('Non è stato possibile recuperare gli obiettivi del progetto. Ricarica la pagina.');
+    });
+  }, [applySnapshot, client]);
 
   const refreshTesterView = useCallback(async () => {
     try {
@@ -100,6 +121,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
     active.current = true;
     for (const project of initialProjects) {
       subscribeProject(project.projectId, project.asOfSeq);
+      loadSnapshot(project.projectId);
     }
     const refreshProjects = () => {
       if (document.visibilityState !== 'visible') return;
@@ -115,6 +137,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
         });
         for (const project of listed) {
           subscribeProject(project.projectId, project.asOfSeq);
+          loadSnapshot(project.projectId);
         }
       }).catch(() => undefined);
     };
@@ -125,7 +148,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       for (const stream of streams.current.values()) stream.close();
       streams.current.clear();
     };
-  }, [client, initialProjects, refreshTesterView, subscribeProject]);
+  }, [client, initialProjects, loadSnapshot, refreshTesterView, subscribeProject]);
 
 
   async function toggleTesterView() {
@@ -141,15 +164,24 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const command = pending ?? { commandId: newCommandId(), name: name.trim() };
-    if (!command.name) return;
+    const command = pending ?? {
+      commandId: newCommandId(),
+      topic: topic.trim(),
+      goal: {
+        expectedKnowledge: expectedKnowledge.trim(),
+        expectedCapabilities: expectedCapabilities.trim(),
+      },
+    };
+    if (!command.topic || !command.goal.expectedKnowledge || !command.goal.expectedCapabilities) return;
     setPending(command);
     setBusy(true);
     setMessage('Invio del comando…');
     try {
       const receipt = await client.createProject(command);
       setPending(null);
-      setName('');
+      setTopic('');
+      setExpectedKnowledge('');
+      setExpectedCapabilities('');
       setMessage('Comando accettato. Creazione del progetto in corso.');
       subscribeProject(receipt.projectId, receipt.seq - 1);
     } catch (error) {
@@ -215,18 +247,39 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
           )}
         </section>
       )}
-      <h2>Crea un progetto vuoto</h2>
+      <h2>Inizia un progetto</h2>
       <form onSubmit={submit}>
-        <label htmlFor="project-name">Nome progetto</label>
+        <label htmlFor="project-topic">Argomento</label>
         <input
-          id="project-name"
-          name="name"
-          value={pending?.name ?? name}
-          onChange={(event) => setName(event.target.value)}
+          id="project-topic"
+          name="topic"
+          value={pending?.topic ?? topic}
+          onChange={(event) => setTopic(event.target.value)}
           disabled={busy || pending !== null}
           required
           maxLength={100}
         />
+        <fieldset disabled={busy || pending !== null}>
+          <legend>Conversazione iniziale</legend>
+          <label htmlFor="expected-knowledge">Cosa ti aspetti di sapere?</label>
+          <textarea
+            id="expected-knowledge"
+            name="expectedKnowledge"
+            value={pending?.goal.expectedKnowledge ?? expectedKnowledge}
+            onChange={(event) => setExpectedKnowledge(event.target.value)}
+            required
+            maxLength={5000}
+          />
+          <label htmlFor="expected-capabilities">Cosa ti aspetti di saper fare?</label>
+          <textarea
+            id="expected-capabilities"
+            name="expectedCapabilities"
+            value={pending?.goal.expectedCapabilities ?? expectedCapabilities}
+            onChange={(event) => setExpectedCapabilities(event.target.value)}
+            required
+            maxLength={5000}
+          />
+        </fieldset>
         <button type="submit" data-testid="create-project" disabled={busy}>
           {pending ? 'Riprova creazione' : 'Crea progetto'}
         </button>
@@ -235,11 +288,22 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       <h2>Progetti</h2>
       {projects.length === 0 ? <p>Nessun progetto.</p> : (
         <ul>
-          {projects.map((project) => (
-            <li key={project.projectId}>
-              <strong>{project.name}</strong> — {project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}
-            </li>
-          ))}
+          {projects.map((project) => {
+            const snapshot = projectSnapshots.get(project.projectId);
+            return (
+              <li key={project.projectId}>
+                <strong>{project.topic}</strong> — {project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}
+                {snapshot && (
+                  <section aria-label={`Conversazione iniziale per ${snapshot.topic}`}>
+                    <p><strong>Mentat:</strong> Cosa ti aspetti di sapere?</p>
+                    <p><strong>Tu:</strong> {snapshot.goal?.expectedKnowledge ?? 'Risposta non registrata.'}</p>
+                    <p><strong>Mentat:</strong> Cosa ti aspetti di saper fare?</p>
+                    <p><strong>Tu:</strong> {snapshot.goal?.expectedCapabilities ?? 'Risposta non registrata.'}</p>
+                  </section>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </main>
