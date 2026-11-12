@@ -29,7 +29,7 @@ beforeAll(async () => {
     }
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
     response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: 'propose_performances', arguments: JSON.stringify({ performances: ['Spiegare una join', 'Scrivere una query con join'], estimatedStartingPoint: 'Conosce SELECT' }) } }] }, finish_reason: null }] })}\n\n`);
-    response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"local-test-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":40,"completion_tokens":9,"total_tokens":49}}\n\n');
+    response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"local-test-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":40,"completion_tokens":9,"total_tokens":49,"cost_usd":0.123}}\n\n');
     response.end('data: [DONE]\n\n');
   });
   server.listen(0, '127.0.0.1');
@@ -69,6 +69,8 @@ it('produces a concrete proposal from the two initial answers via the provider',
   expect(snapshot).not.toHaveProperty('roadmap');
   const history = await client.getProjectEventHistory(project.projectId, undefined, 100);
   expect(history.events.map(({ type }) => type)).toEqual(['project_creation_accepted', 'project_created', 'performance_proposal_accepted', 'performance_proposal_completed']);
+  const costs = JSON.parse(await environment.runCli(['measurements', 'costs'])) as Record<string, unknown>;
+  expect(costs).toMatchObject({ invocations: 1, spentUsd: 0.123, byProvenance: { provider_reported: { invocations: 1, usd: 0.123 } } });
   const confirmed = snapshot.performances?.proposed ?? [];
   await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: confirmed });
   providerFailed = true;
@@ -76,4 +78,7 @@ it('produces a concrete proposal from the two initial answers via the provider',
   const failureDeadline = Date.now() + 30_000;
   do { await delay(200); snapshot = await client.getProject(project.projectId); } while (snapshot.performances?.proposalStatus !== 'failed' && Date.now() < failureDeadline);
   expect(snapshot.performances).toMatchObject({ proposalStatus: 'failed', confirmed });
+  const failedCosts = JSON.parse(await environment.runCli(['measurements', 'costs'])) as { byProvenance: { unknown: { invocations: number; usd: number | null } } };
+  expect(failedCosts.byProvenance.unknown.invocations).toBeGreaterThan(0);
+  expect(failedCosts.byProvenance.unknown.usd).toBeNull();
 }, 90_000);
