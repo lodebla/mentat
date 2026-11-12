@@ -145,7 +145,14 @@ describe('tester view access', () => {
     const createProject = await request(baseUrl, '/api/projects', learnerCookie, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ commandId: newCommandId(), name: 'Tester API project' }),
+      body: JSON.stringify({
+        commandId: newCommandId(),
+        topic: 'Tester API project',
+        goal: {
+          expectedKnowledge: 'How project creation is authorized.',
+          expectedCapabilities: 'Create a project through the public API.',
+        },
+      }),
     });
     expect(createProject.status).toBe(202);
     const receipt = await createProject.json() as { projectId: string };
