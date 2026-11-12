@@ -65,17 +65,17 @@ Decisione dell'autore: quattro seam soltanto.
 3. **Browser:** pochi flussi Playwright su account di prova, con le simulazioni QA.
 4. **CLI `mentat`.**
 
+## Coda di review e budget (F09)
+
+`planReviewQueue(candidates, now, budgetSeconds)` è una funzione pura dell’engine: considera scaduti i target con `dueAt <= now` e aggiunge quelli con `needsVerification`, anche senza `dueAt`; esclude target archiviati, con esercizio attivo o in valutazione. Ordina prima le riconferme, poi per ritardo relativo (`max(0, now - dueAt) / (dueAt - lastRecallAt)`), infine per `targetId`. Somma `estimatedDurationSeconds` entro il budget in secondi ricevuto esplicitamente; la preferenza iniziale di Review vale 10 minuti.
+
+Il risultato contiene gli ID selezionati e quelli idonei esclusi dalla capienza; gli esclusi restano pendenti e non ricevono esiti impliciti. Il planner non modifica `dueAt`, ultima risposta o tempo trascorso. Review integra FSRS e persiste il piano versionato con `plannedFor`: spostare la proposta non sposta la scadenza di memoria.
+
 ## Implementazione F01
 
 `apps/web` valida il contratto TypeBox e usa `packages/sdk`; la creazione di un progetto è una ricevuta `accepted`, completata dal worker e confermata da SSE/snapshot. `packages/db` contiene schema Drizzle e migrazioni SQL incrementali. `apps/cli` emette il codice monouso iniziale. I test API ed e2e avviano web e worker reali con database temporanei Postgres.
 
 Sostituti ammessi solo ai confini del sistema: provider controllato al confine di pi-ai, orologio iniettato, origini Git/HTTP e DNS locali di test, cattura di email e push. Nessun seam sul worker e nessun test degli interni.
-
-## Coda di review e budget (F09)
-
-`planReviewQueue(candidates, now, budgetSeconds)` è una funzione pura dell’engine: considera scaduti i target con `dueAt <= now` e aggiunge quelli con `needsVerification`, anche senza `dueAt`; esclude target archiviati, con esercizio attivo o in valutazione. Ordina prima le riconferme, poi per ritardo relativo (`now - dueAt` rispetto all’intervallo corrente), infine per `targetId`. Il budget in secondi è sempre esplicito; la preferenza iniziale di Review vale 10 minuti.
-
-Il risultato contiene gli ID selezionati e quelli idonei esclusi dalla capienza; gli esclusi restano pendenti e non ricevono esiti impliciti. Il planner non modifica `dueAt`, ultima risposta o tempo trascorso. Review integra FSRS e persiste il piano versionato con `plannedFor`: spostare la proposta non sposta la scadenza di memoria.
 
 ## Engine del progresso e dello storico (F03/F07)
 

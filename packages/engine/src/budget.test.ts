@@ -112,15 +112,15 @@ describe('planReviewQueue', () => {
       queueCandidate('unknown-memory', null, null),
       queueCandidate('future', '2026-11-13T12:00:00.000Z', '2026-11-12T12:00:00.000Z'),
       {
-        ...queueCandidate('archived', '2026-11-11T12:00:00.000Z', '2026-11-10T12:00:00.000Z'),
+        ...queueCandidate('archived', '2026-11-11T12:00:00.000Z', '2026-11-10T12:00:00.000Z', true),
         archived: true,
       },
       {
-        ...queueCandidate('active', '2026-11-11T12:00:00.000Z', '2026-11-10T12:00:00.000Z'),
+        ...queueCandidate('active', '2026-11-11T12:00:00.000Z', '2026-11-10T12:00:00.000Z', true),
         hasActiveExercise: true,
       },
       {
-        ...queueCandidate('evaluating', '2026-11-11T12:00:00.000Z', '2026-11-10T12:00:00.000Z'),
+        ...queueCandidate('evaluating', '2026-11-11T12:00:00.000Z', '2026-11-10T12:00:00.000Z', true),
         isBeingEvaluated: true,
       },
     ];
