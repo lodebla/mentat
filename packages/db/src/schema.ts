@@ -189,6 +189,36 @@ export const projects = pgTable(
     check('projects_status_check', sql`${table.status} in ('creating', 'ready', 'failed')`),
   ],
 );
+export const objectLifecycleEvents = pgTable(
+  'object_lifecycle_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    transitionOrder: bigserial('transition_order', { mode: 'number' }).notNull().unique(),
+    // The reference survives hard deletion so a restore can reapply the recorded lifecycle state.
+    projectId: uuid('project_id').notNull(),
+    objectType: text('object_type').notNull(),
+    objectId: text('object_id').notNull(),
+    transition: text('transition').notNull(),
+    commandId: uuid('command_id').notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [
+    check(
+      'object_lifecycle_events_type_check',
+      sql`${table.objectType} in ('project', 'roadmap_concept', 'roadmap_target', 'source', 'attachment')`,
+    ),
+    check(
+      'object_lifecycle_events_id_check',
+      sql`length(${table.objectId}) between 1 and 200 AND ${table.objectId} ~ '[^[:space:]]'`,
+    ),
+    check('object_lifecycle_events_transition_check', sql`${table.transition} in ('archived', 'restored')`),
+    uniqueIndex('object_lifecycle_events_command_unique')
+      .on(table.projectId, table.objectType, table.objectId, table.commandId, table.transition),
+    index('object_lifecycle_events_latest_idx')
+      .on(table.projectId, table.objectType, table.objectId, table.transitionOrder),
+  ],
+);
+
 
 export const commands = pgTable(
   'commands',

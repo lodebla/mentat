@@ -21,7 +21,15 @@ export async function GET(
 
   const { projectId } = await context.params;
   const owner = await runtimeState.database.pool.query(
-    'SELECT 1 FROM projects WHERE id = $1 AND account_id = $2',
+    `SELECT 1
+     FROM projects p
+     LEFT JOIN LATERAL (
+       SELECT transition
+       FROM object_lifecycle_events
+       WHERE project_id = p.id AND object_type = 'project' AND object_id = p.id::text
+       ORDER BY transition_order DESC LIMIT 1
+     ) lifecycle ON true
+     WHERE p.id = $1 AND p.account_id = $2 AND lifecycle.transition IS DISTINCT FROM 'archived'`,
     [projectId, session.accountId],
   );
   if (owner.rowCount === 0) {
