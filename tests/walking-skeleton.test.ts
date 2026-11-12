@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId, type MentatApiError } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -171,6 +172,23 @@ describe('walking skeleton public API and CLI', () => {
       'project_created',
       'project_creation_accepted',
     ].sort());
+
+    // Losing the delivery index forces resynchronization but does not erase domain history.
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      await database.pool.query('DELETE FROM project_event_deliveries WHERE project_id = $1', [receipt.projectId]);
+    } finally {
+      await database.pool.end();
+    }
+    const expiredController = new AbortController();
+    const expiredStream = await authenticatedFetch(
+      `${baseUrl}/api/projects/${receipt.projectId}/events?after=1`,
+      { signal: expiredController.signal },
+    );
+    const expiredTranscript = await waitForSseEvent(expiredStream, expiredController, 'resync');
+    expect(expiredTranscript).toContain('"reason":"cursor_expired"');
+    await expect(client.getProject(receipt.projectId)).resolves.toMatchObject({ status: 'ready', topic, goal });
+    expect((await client.getProjectEventHistory(receipt.projectId, undefined, 100)).events.map((event) => event.seq)).toEqual([1, 2]);
 
     await environment.restart();
     const restartedClient = clientAtCurrentAddress();
