@@ -46,6 +46,7 @@ export type EvaluationFailureReason =
   | 'quota_exhausted'
   | 'reconnect_required'
   | 'misconfigured'
+  | 'provider_disclosure_required'
   | 'limit_reached'
   | 'interrupted'
   | 'invalid_item';

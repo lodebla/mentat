@@ -93,6 +93,7 @@ export const ExerciseFailureReasonSchema = Type.Union([
   Type.Literal('quota_exhausted'),
   Type.Literal('reconnect_required'),
   Type.Literal('misconfigured'),
+  Type.Literal('provider_disclosure_required'),
   Type.Literal('limit_reached'),
   Type.Literal('interrupted'),
   Type.Literal('invalid_item'),
