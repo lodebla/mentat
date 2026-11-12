@@ -5,7 +5,7 @@ import {
   type AcceptedReceipt,
   type ProjectSnapshot,
 } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, readProjectSessionFocus, repositoryImportWorkType } from '@mentat/db';
+import { appendProjectEvent, canonicalJson, readObjectLifecycleEvent, readProjectSessionFocus, repositoryImportWorkType } from '@mentat/db';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
 import { enqueueWork, getRuntime } from '../../../../../../src/lib/runtime';
@@ -97,6 +97,13 @@ export async function POST(
     );
     const project = projectResult.rows[0];
     if (!project) {
+      await poolClient.query('ROLLBACK');
+      return errorResponse('not_found', 'Project not found.', 404);
+    }
+    const lifecycle = await readObjectLifecycleEvent(poolClient, {
+      projectId, objectType: 'project', objectId: projectId,
+    });
+    if (lifecycle?.transition === 'archived') {
       await poolClient.query('ROLLBACK');
       return errorResponse('not_found', 'Project not found.', 404);
     }

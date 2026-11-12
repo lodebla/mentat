@@ -374,6 +374,17 @@ describe('repository import public API', () => {
       repositorySource: { ref: 'refs/heads/main', snapshot: { commit: repositoryCommit } },
       repositoryImport: { status: 'completed' },
     });
+    await expect(client.readRepositoryFile(createReceipt.projectId, 'README.md')).rejects.toMatchObject({ status: 404 });
+    await expect(client.getRepositoryImportReport(createReceipt.projectId)).rejects.toMatchObject({ status: 404 });
+    const archivedEmpty = await client.createProject({
+      commandId: newCommandId(), topic: 'Archived empty repository',
+      goal: { expectedKnowledge: 'Archive an empty project.', expectedCapabilities: 'Keep it inactive.' },
+    });
+    await awaitProjectEvent(archivedEmpty.projectId, archivedEmpty.seq - 1, 'project_created');
+    await client.archiveProject(archivedEmpty.projectId, { commandId: newCommandId() });
+    await expect(client.importRepository(archivedEmpty.projectId, {
+      commandId: newCommandId(), url: repositoryUrl,
+    })).rejects.toMatchObject({ status: 404 });
     const archivedHistory = await client.getProjectEventHistory(createReceipt.projectId, undefined, 50, { includeArchived: true });
     expect(archivedHistory.events.find((event) => event.type === 'project_archived')).toMatchObject({
       data: {
