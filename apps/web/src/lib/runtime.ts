@@ -27,7 +27,23 @@ export interface WebRuntime {
   readonly vault: CredentialVault;
 }
 
-type RuntimeGlobal = typeof globalThis & { mentatWebRuntime?: Promise<WebRuntime> };
+type RuntimeGlobal = typeof globalThis & { mentatWebRuntime?: Promise<WebRuntime>; mentatWebDraining?: boolean };
+
+export function isWebDraining(): boolean {
+  return (globalThis as RuntimeGlobal).mentatWebDraining === true;
+}
+
+export function beginWebShutdown(): void {
+  const root = globalThis as RuntimeGlobal;
+  if (root.mentatWebDraining) return;
+  root.mentatWebDraining = true;
+  const runtimePromise = root.mentatWebRuntime;
+  if (runtimePromise) {
+    void runtimePromise.then((runtime) => {
+      runtime.projectEventNotifications.emit('draining');
+    }).catch(() => undefined);
+  }
+}
 
 function configuredClock(): Clock {
   if (process.env.MENTAT_TEST_MODE === '1' && process.env.MENTAT_TEST_NOW) {

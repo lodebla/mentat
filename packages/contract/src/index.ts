@@ -603,7 +603,7 @@ export const ClientOutdatedEventSchema = Type.Object(
 );
 
 export const ClosedEventSchema = Type.Object(
-  { v: Type.Literal(1), reason: Type.Literal('account_closing') },
+  { v: Type.Literal(1), reason: Type.Union([Type.Literal('account_closing'), Type.Literal('server_shutdown')]) },
   { additionalProperties: false },
 );
 
