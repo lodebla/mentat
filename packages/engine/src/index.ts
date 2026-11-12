@@ -143,3 +143,24 @@ export type {
 } from './selection';
 export type { ExerciseDifficultyBand } from './exercises';
 export type { PerceivedDifficulty } from './evidence';
+export {
+  deriveRecallRating,
+  getInitialMemorySchedulerPolicy,
+  reconstructMemory,
+  FSRS_ALGORITHM_VERSION,
+  FSRS_LIBRARY_VERSION,
+  INITIAL_MEMORY_SCHEDULER_POLICY_VERSION,
+  RECALL_RULE_VERSION,
+} from './memory';
+export type {
+  DeriveRecallRatingInput,
+  MemoryObservation,
+  MemoryRating,
+  MemoryReconstructionInput,
+  MemoryReconstructionResult,
+  MemorySchedulerPolicy,
+  RecallOutcome,
+  RecallRatingDerivation,
+  RecallVerdict,
+  ReconstructedMemoryState,
+} from './memory';
