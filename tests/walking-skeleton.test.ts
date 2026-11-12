@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MentatClient, newCommandId, type MentatApiError } from '@mentat/sdk';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '@mentat/testing';
+import { MentatClient, newCommandId, type MentatApiError } from '../packages/sdk/src/index';
+import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
 let cookie = '';
