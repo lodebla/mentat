@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 
-export type PersonalProviderState = 'not_connected' | 'unknown' | 'available' | 'provider_busy' | 'quota_exhausted' | 'reconnect_required';
+export type PersonalProviderState = 'not_connected' | 'unknown' | 'available' | 'provider_busy' | 'quota_exhausted' | 'reconnect_required'
+  | 'key_missing' | 'key_unreadable' | 'key_wrong' | 'key_check_missing' | 'secret_corrupt';
 
 interface ProviderAttemptStatusRow {
   role: string;
@@ -60,6 +61,8 @@ export async function getPersonalProviderStatus(pool: Pool, accountId: string, n
   }
 
   const state: PersonalProviderState = attempt.unavailability === 'provider_busy' || attempt.unavailability === 'quota_exhausted' || attempt.unavailability === 'reconnect_required'
+    || attempt.unavailability === 'key_missing' || attempt.unavailability === 'key_unreadable' || attempt.unavailability === 'key_wrong'
+    || attempt.unavailability === 'key_check_missing' || attempt.unavailability === 'secret_corrupt'
     ? attempt.unavailability
     : attempt.attempt_class === 'received' ? 'available' : 'unknown';
   const retryAtMs = attempt.completed_at && attempt.retry_after_ms !== null

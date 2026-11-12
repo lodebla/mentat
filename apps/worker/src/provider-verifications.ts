@@ -36,7 +36,7 @@ import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from 
 import { Value } from '@sinclair/typebox/value';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import type { FetchFunction, OAuthAuth, OAuthCredential } from '@earendil-works/pi-ai';
-import type { CredentialWrite } from '@mentat/secrets/vault';
+import { CredentialVaultError, type CredentialWrite } from '@mentat/secrets/vault';
 import { createPiModelSession, invokePiAi, ModelVerificationToolArgumentsSchema, PiAiInvocationError, roleRequiresToolVerification, type ProviderRequestCapabilities } from '@mentat/llm';
 
 interface InstanceCredential {
@@ -260,6 +260,23 @@ export function failureMessage(error: unknown): string {
   return error instanceof Error ? error.message.slice(0, 1_000) : 'Provider invocation failed.';
 }
 
+export function configurationUnavailability(error: unknown):
+  'reconnect_required' | 'misconfigured' | 'key_missing' | 'key_unreadable' | 'key_wrong' | 'key_check_missing' | 'secret_corrupt' {
+  if (error instanceof CredentialVaultError) {
+    switch (error.code) {
+      case 'key_missing':
+      case 'key_unreadable':
+      case 'key_wrong':
+      case 'key_check_missing':
+      case 'secret_corrupt':
+        return error.code;
+      default:
+        return 'misconfigured';
+    }
+  }
+  return /credential|reconnect|api key/i.test(failureMessage(error)) ? 'reconnect_required' : 'misconfigured';
+}
+
 function outcomeFor(
   verification: ModelVerificationRecord,
   message: unknown,
@@ -377,7 +394,7 @@ export async function processProviderVerification(input: ProviderVerificationWor
       session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
     } catch (error) {
       const message = failureMessage(error);
-      const unavailability = /credential|reconnect|api key/i.test(message) ? 'reconnect_required' : 'misconfigured';
+      const unavailability = configurationUnavailability(error);
       await recordModelConfigurationErrorAttempt(database.pool, {
         providerAttemptId: randomUUID(),
         verification,

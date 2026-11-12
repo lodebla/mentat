@@ -610,7 +610,7 @@ export const providerAttempts = pgTable(
     check('provider_attempts_class_check', sql`${table.attemptClass} IS NULL OR ${table.attemptClass} in ('rejected', 'configuration_error', 'failed', 'uncertain', 'received')`),
     check('provider_attempts_cause_check', sql`${table.cause} IS NULL OR ${table.cause} in ('provider_fault', 'invalid_output', 'stopped')`),
     check('provider_attempts_validation_check', sql`${table.validation} IS NULL OR ${table.validation} in ('pending', 'accepted', 'refused')`),
-    check('provider_attempts_unavailability_check', sql`${table.unavailability} IS NULL OR ${table.unavailability} in ('provider_busy', 'quota_exhausted', 'reconnect_required', 'misconfigured')`),
+    check('provider_attempts_unavailability_check', sql`${table.unavailability} IS NULL OR ${table.unavailability} in ('provider_busy', 'quota_exhausted', 'reconnect_required', 'misconfigured', 'key_missing', 'key_unreadable', 'key_wrong', 'key_check_missing', 'secret_corrupt')`),
     check('provider_attempts_duration_check', sql`${table.durationMs} IS NULL OR ${table.durationMs} >= 0`),
     check('provider_attempts_first_token_check', sql`${table.firstTokenMs} IS NULL OR ${table.firstTokenMs} >= 0`),
     check('provider_attempts_retry_after_check', sql`${table.retryAfterMs} IS NULL OR ${table.retryAfterMs} >= 0`),

@@ -25,6 +25,11 @@ const providerStateLabels: Record<PersonalProviderStatus['state'], string> = {
   provider_busy: 'Il provider ha segnalato occupazione o un limite temporaneo.',
   quota_exhausted: 'Il provider ha segnalato una quota esaurita.',
   reconnect_required: 'Il provider richiede di ricollegare ChatGPT.',
+  key_missing: 'La chiave principale dell’istanza non è disponibile. Contatta l’amministratore.',
+  key_unreadable: 'La chiave principale dell’istanza non è leggibile. Contatta l’amministratore.',
+  key_wrong: 'La chiave principale dell’istanza non è corretta. Contatta l’amministratore.',
+  key_check_missing: 'Il controllo della chiave principale non è disponibile. Contatta l’amministratore.',
+  secret_corrupt: 'La credenziale salvata è danneggiata. Contatta l’amministratore.',
 };
 
 const providerRoleLabels: Record<ProviderRole, string> = {

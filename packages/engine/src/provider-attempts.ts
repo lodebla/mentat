@@ -16,7 +16,8 @@ export type ProviderRole =
 export type AttemptClass = 'rejected' | 'configuration_error' | 'failed' | 'uncertain' | 'received';
 
 /** Why the provider cannot serve the role right now; shown as distinct states, never mixed. */
-export type ProviderUnavailability = 'provider_busy' | 'quota_exhausted' | 'reconnect_required' | 'misconfigured';
+export type ProviderUnavailability = 'provider_busy' | 'quota_exhausted' | 'reconnect_required' | 'misconfigured'
+  | 'key_missing' | 'key_unreadable' | 'key_wrong' | 'key_check_missing' | 'secret_corrupt';
 
 export type ProviderObservation =
   /** DNS failure, refused connection or TLS failure before the request body was sent. */

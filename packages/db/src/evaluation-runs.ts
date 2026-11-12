@@ -45,6 +45,11 @@ export type EvaluationFailureReason =
   | 'provider_busy'
   | 'quota_exhausted'
   | 'reconnect_required'
+  | 'key_missing'
+  | 'key_unreadable'
+  | 'key_wrong'
+  | 'key_check_missing'
+  | 'secret_corrupt'
   | 'misconfigured'
   | 'limit_reached'
   | 'interrupted'
@@ -416,7 +421,7 @@ export async function recordEvaluationConfigurationError(
     readonly modelConfigId: string | null;
     readonly role: string;
     readonly attemptNumber: number;
-    readonly unavailability: 'reconnect_required' | 'misconfigured';
+    readonly unavailability: 'reconnect_required' | 'misconfigured' | 'key_missing' | 'key_unreadable' | 'key_wrong' | 'key_check_missing' | 'secret_corrupt';
     readonly message: string;
     readonly now: Date;
   },

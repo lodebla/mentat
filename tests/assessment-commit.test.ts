@@ -424,6 +424,31 @@ describe('transactional contracts of evaluative work', () => {
     });
     expect(providerRequests).toBe(0);
   }, 90_000);
+  it('reports a missing instance master key rather than asking to reconnect a provider', async () => {
+    const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (disclosure) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+    const projectId = await createReadyProject('Locked provider vault');
+    const exerciseId = await seedExercise(projectId, openItem);
+    await environment.killWorkers();
+    const savedKey = `${environment.masterKeyFile}.saved`;
+    await rename(environment.masterKeyFile, savedKey);
+    try {
+      await environment.startWorker();
+      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: openAnswer });
+      await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+      const failed = await eventually(
+        () => client.getExercise(projectId, exerciseId),
+        (view) => view.phase === 'error',
+        'The locked credential store did not surface an error.',
+      );
+      expect(failed).toMatchObject({ failure: { reason: 'key_missing' } });
+    } finally {
+      await environment.killWorkers();
+      await rename(savedKey, environment.masterKeyFile);
+      await environment.startWorker();
+    }
+  }, 90_000);
+
 
   it('turns technical failures into an error without evidence, then retries on the same answer', async () => {
     providerRequests = 0;

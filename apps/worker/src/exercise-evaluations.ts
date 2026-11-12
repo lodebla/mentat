@@ -52,6 +52,7 @@ import {
 } from '@mentat/llm';
 import {
   cycleAttempts,
+  configurationUnavailability,
   failureMessage,
   observationForError,
   readProviderSecrets,
@@ -183,7 +184,7 @@ async function runReviewerCycle(
 
   const configurationFailure = async (error: unknown): Promise<EvaluationFailureReason> => {
     const message = failureMessage(error);
-    const unavailability = /credential|reconnect|api key/i.test(message) ? 'reconnect_required' : 'misconfigured';
+    const unavailability = configurationUnavailability(error);
     await recordEvaluationConfigurationError(database.pool, {
       providerAttemptId: randomUUID(),
       lease,
@@ -219,7 +220,10 @@ async function runReviewerCycle(
         const result = accepted ? reviewerResult(job, accepted.rawOutput, reviewerVersion) : null;
         return result ?? 'interrupted';
       }
-      if (decision.reason === 'configuration_error') return decision.unavailability === 'reconnect_required' ? 'reconnect_required' : 'misconfigured';
+      if (decision.reason === 'configuration_error') {
+        const reason = decision.unavailability;
+        return reason === 'provider_busy' || reason === 'quota_exhausted' || !reason ? 'misconfigured' : reason;
+      }
       if (decision.reason === 'quota_exhausted') return 'quota_exhausted';
       if (decision.reason === 'interrupted') return 'interrupted';
       return 'limit_reached';

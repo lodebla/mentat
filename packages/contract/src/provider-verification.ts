@@ -162,6 +162,11 @@ const ProviderUnavailabilitySchema = Type.Union([
   Type.Literal('provider_busy'),
   Type.Literal('quota_exhausted'),
   Type.Literal('reconnect_required'),
+  Type.Literal('key_missing'),
+  Type.Literal('key_unreadable'),
+  Type.Literal('key_wrong'),
+  Type.Literal('key_check_missing'),
+  Type.Literal('secret_corrupt'),
   Type.Literal('misconfigured'),
 ]);
 

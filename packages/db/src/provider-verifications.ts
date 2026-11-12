@@ -449,7 +449,7 @@ export async function recordModelConfigurationErrorAttempt(
     readonly verification: ModelVerificationRecord;
     readonly attemptNumber: number;
     readonly now: Date;
-    readonly unavailability: 'reconnect_required' | 'misconfigured';
+    readonly unavailability: 'reconnect_required' | 'misconfigured' | 'key_missing' | 'key_unreadable' | 'key_wrong' | 'key_check_missing' | 'secret_corrupt';
     readonly message: string;
   },
 ): Promise<void> {
