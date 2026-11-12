@@ -206,3 +206,17 @@ export type {
   RejectionWaitInput,
   RejectionWaitParameters,
 } from './provider-attempts';
+export {
+  DEFAULT_TUTOR_TURN_LIMITS,
+  explainCountAfter,
+  judgeTutorResponse,
+} from './tutor-turn';
+export type {
+  PedagogicalAction,
+  TutorRejectionReason,
+  TutorToolCall,
+  TutorTurnDecision,
+  TutorTurnLimits,
+  TutorTurnMode,
+  TutorTurnState,
+} from './tutor-turn';

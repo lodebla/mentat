@@ -112,19 +112,19 @@ describe('decideNextInvocation', () => {
     expect(decideNextInvocation('roadmap_generator', [refused, refused, fault, refused, invalid])).toEqual({ action: 'stop', reason: 'limit_reached' });
   });
 
-  it('gives a Tutor turn three corrections and one fault repetition as separate budgets', () => {
+  it('fails a Tutor turn at the third refused response and keeps one fault repetition as a separate budget', () => {
     expect(decideNextInvocation('tutor', [invalid])).toEqual({ action: 'send', reason: 'correction' });
-    expect(decideNextInvocation('tutor', [refused, invalid, refused])).toEqual({ action: 'send', reason: 'correction' });
-    expect(decideNextInvocation('tutor', [refused, invalid, refused, refused])).toEqual({ action: 'stop', reason: 'limit_reached' });
+    expect(decideNextInvocation('tutor', [refused, invalid])).toEqual({ action: 'send', reason: 'correction' });
+    expect(decideNextInvocation('tutor', [refused, invalid, refused])).toEqual({ action: 'stop', reason: 'limit_reached' });
 
     expect(decideNextInvocation('tutor', [fault])).toEqual({ action: 'send', reason: 'repetition' });
     expect(decideNextInvocation('tutor', [fault, fault])).toEqual({ action: 'stop', reason: 'limit_reached' });
     expect(decideNextInvocation('tutor', [{ class: 'failed', cause: 'stopped' }])).toEqual({ action: 'send', reason: 'repetition' });
 
     // The fault repetition does not eat corrections and vice versa.
-    expect(decideNextInvocation('tutor', [refused, fault, refused, refused])).toEqual({ action: 'send', reason: 'correction' });
-    expect(decideNextInvocation('tutor', [refused, refused, refused, fault])).toEqual({ action: 'send', reason: 'repetition' });
-    expect(decideNextInvocation('tutor', [refused, fault, refused, refused, refused])).toEqual({ action: 'stop', reason: 'limit_reached' });
+    expect(decideNextInvocation('tutor', [refused, fault, refused])).toEqual({ action: 'send', reason: 'correction' });
+    expect(decideNextInvocation('tutor', [refused, refused, fault])).toEqual({ action: 'send', reason: 'repetition' });
+    expect(decideNextInvocation('tutor', [refused, fault, refused, refused])).toEqual({ action: 'stop', reason: 'limit_reached' });
   });
 
   it('never repeats a Tutor turn automatically after an uncertain invocation', () => {
