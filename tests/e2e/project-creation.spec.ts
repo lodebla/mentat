@@ -40,6 +40,10 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     await page.getByTestId('bootstrap-submit').click();
     await page.waitForURL('/', { timeout: 10_000 });
     await expect(page.getByRole('heading', { name: 'Prima scelta sulla telemetria' })).toBeVisible();
+    await expect(page.getByText(/Informativa telemetry-v1/)).toBeVisible();
+    await expect(page.getByText(/Errori ed eccezioni/)).toBeVisible();
+    await expect(page.getByText(/Dati aggregati senza testi/)).toBeVisible();
+    await expect(page.getByText(/Risposte con verdetto/)).toBeVisible();
     await expect(page.getByText(/nessuna configurata; nessun dato telemetrico viene inviato/)).toBeVisible();
     await page.getByTestId('telemetry-choice-submit').click();
     await expect(page.getByRole('heading', { name: 'Crea un progetto vuoto' })).toBeVisible();
@@ -63,6 +67,8 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     await page.getByTestId('login-submit').click();
     await page.waitForURL('/', { timeout: 10_000 });
     await expect(page.getByRole('link', { name: 'Amministrazione' })).toBeVisible();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('link', { name: 'Preferenze telemetriche' })).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(page.getByRole('link', { name: 'Account e accessi' })).toBeFocused();
     await page.keyboard.press('Enter');

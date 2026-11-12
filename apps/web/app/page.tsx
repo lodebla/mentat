@@ -42,6 +42,7 @@ export default function HomePage() {
         for (const project of listed) {
           if (project.status === 'creating') {
             streams.push(client.subscribeProject(project.projectId, project.asOfSeq, (event) => applyEvent(event)));
+          }
         }
       } catch {
         if (active && !authenticated) setAccount(null);

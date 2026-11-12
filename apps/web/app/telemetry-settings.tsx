@@ -91,7 +91,7 @@ export function TelemetrySettings({ initial, required = false, onSaved }: Teleme
       {(preferences.isMinor || preferences.isTestAccount) && (
         <p>
           {preferences.isTestAccount
-            ? 'Questo account di prova resta escluso da Qualità e Contenuti, anche se viene tentato l’opt-in.'
+            ? 'Questo account di prova resta escluso da Qualità, Contenuti e metriche di prodotto, anche se viene tentato l’opt-in.'
             : 'Per gli account minorenni Qualità e Contenuti restano disattivati e non attivabili.'}
         </p>
       )}

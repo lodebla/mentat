@@ -34,11 +34,12 @@ export async function PATCH(
       email: string;
       username: string | null;
       is_admin: boolean;
+      is_test: boolean;
       email_verified_at: Date | null;
       deactivated_at: Date | null;
       created_at: Date;
     }>(
-      `SELECT id, email, username, is_admin, email_verified_at, deactivated_at, created_at
+      `SELECT id, email, username, is_admin, email_verified_at, is_test, deactivated_at, created_at
        FROM accounts WHERE id = $1 FOR UPDATE`,
       [accountId],
     );
@@ -72,6 +73,7 @@ export async function PATCH(
       email: account.email,
       username: account.username,
       isAdmin: account.is_admin,
+      isTest: account.is_test,
       emailVerified: account.email_verified_at !== null,
       active: input.active,
       deactivatedAt: input.active ? null : (account.deactivated_at?.toISOString() ?? now.toISOString()),

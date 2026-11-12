@@ -10,6 +10,8 @@ let telemetryCapture: { destination: string; requestCount(): number; close(): Pr
 let adminCookie = '';
 let adminEmail = '';
 let adminPassword = '';
+const apiTestInstant = new Date('2026-12-31T23:59:59.000Z');
+const apiTestClock = { now: () => new Date(apiTestInstant) };
 interface SmtpCapture {
   readonly url: string;
   readonly messages: string[];
@@ -90,20 +92,19 @@ async function createTelemetryCapture(): Promise<{ destination: string; requestC
     requestCount += 1;
     response.writeHead(204).end();
   });
-  const { promise, resolve, reject } = Promise.withResolvers<void>();
-  server.once('error', reject);
-  server.listen(0, '127.0.0.1', resolve);
-  await promise;
+  const listening = new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  await listening;
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('The telemetry capture server did not get a TCP port.');
   return {
     destination: `http://127.0.0.1:${address.port}/otlp`,
     requestCount: () => requestCount,
-    close: () => {
-      const completion = Promise.withResolvers<void>();
-      server.close((error) => error ? completion.reject(error) : completion.resolve());
-      return completion.promise;
-    },
+    close: () => new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve());
+    }),
   };
 }
 
@@ -113,6 +114,7 @@ describe('account bootstrap and ownership', () => {
     telemetryCapture = capture;
     try {
       environment = await createTestEnvironment({
+        clock: apiTestClock,
         telemetryDestination: capture.destination,
         startWeb: true,
         startWorker: true,
@@ -179,7 +181,8 @@ describe('account bootstrap and ownership', () => {
       }),
     });
     expect(created.status, environment.logs).toBe(201);
-    expect(await created.json()).toMatchObject({ email: 'qa-account@example.test', isTest: true });
+    const createdAccount = await created.json() as { accountId: string; email: string; isTest: boolean };
+    expect(createdAccount).toMatchObject({ email: 'qa-account@example.test', isTest: true });
 
     const login = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
@@ -232,12 +235,12 @@ describe('account bootstrap and ownership', () => {
     });
     expect(learnerAdministration.status).toBe(403);
 
-    const markerMutation = await fetch(`${baseUrl}/api/admin/accounts`, {
+    const markerMutation = await fetch(`${baseUrl}/api/admin/accounts/${createdAccount.accountId}`, {
       method: 'PATCH',
       headers: { 'content-type': 'application/json', cookie: adminCookie },
-      body: JSON.stringify({ email: 'qa-account@example.test', isTest: false }),
+      body: JSON.stringify({ active: true, isTest: false }),
     });
-    expect(markerMutation.status).toBe(405);
+    expect(markerMutation.status).toBe(400);
   });
   it('records scoped telemetry choices, applies effective policy, and revokes quality/content immediately', async () => {
     const baseUrl = environment.baseUrl;
@@ -309,6 +312,36 @@ describe('account bootstrap and ownership', () => {
       authorized: { diagnostics: true, quality: true, content: true },
     });
 
+    const instanceOptOut = await fetch(`${baseUrl}/api/telemetry/preferences`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({
+        account: { quality: true, content: false },
+        instance: { diagnostics: true, quality: false, content: false },
+      }),
+    });
+    expect(instanceOptOut.status, environment.logs).toBe(200);
+    const combinedPreferences = await fetch(`${baseUrl}/api/telemetry/preferences`, {
+      headers: { cookie: learnerCookie },
+    });
+    expect(await combinedPreferences.json()).toMatchObject({
+      authorized: { diagnostics: true, quality: false, content: false },
+    });
+    const instanceOptIn = await fetch(`${baseUrl}/api/telemetry/preferences`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({
+        account: { quality: true, content: false },
+        instance: { diagnostics: true, quality: true, content: true },
+      }),
+    });
+    expect(instanceOptIn.status, environment.logs).toBe(200);
+    const restoredPreferences = await fetch(`${baseUrl}/api/telemetry/preferences`, {
+      headers: { cookie: learnerCookie },
+    });
+    expect(await restoredPreferences.json()).toMatchObject({
+      authorized: { diagnostics: true, quality: true, content: true },
+    });
     const revoked = await fetch(`${baseUrl}/api/telemetry/preferences`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json', cookie: learnerCookie },
@@ -380,6 +413,30 @@ describe('account bootstrap and ownership', () => {
     expect(await minorOptOut.json()).toMatchObject({
       requiresChoice: false,
       authorized: { diagnostics: true, quality: false, content: false },
+    });
+    expect(telemetryCapture?.requestCount()).toBe(0);
+    apiTestInstant.setTime(Date.parse('2027-01-01T00:00:00.000Z'));
+    await environment.restart();
+    const nextYearBaseUrl = environment.baseUrl;
+    if (!nextYearBaseUrl) throw new Error('The test web server did not restart.');
+    const newlyAdultLogin = await fetch(`${nextYearBaseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'minor@example.test', password: 'a-minor-test-password' }),
+    });
+    expect(newlyAdultLogin.status, environment.logs).toBe(200);
+    expect(await newlyAdultLogin.json()).toMatchObject({ isMinor: false, isTestAccount: false });
+    const newlyAdultCookie = newlyAdultLogin.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    const newlyAdultOptIn = await fetch(`${nextYearBaseUrl}/api/telemetry/preferences`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie: newlyAdultCookie },
+      body: JSON.stringify({ account: { quality: true, content: true } }),
+    });
+    expect(newlyAdultOptIn.status, environment.logs).toBe(200);
+    expect(await newlyAdultOptIn.json()).toMatchObject({
+      requiresChoice: false,
+      isMinor: false,
+      authorized: { diagnostics: true, quality: true, content: true },
     });
     expect(telemetryCapture?.requestCount()).toBe(0);
   });
@@ -588,7 +645,7 @@ describe('account bootstrap and ownership', () => {
     const account = await fetch(`${baseUrl}/api/admin/accounts`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: adminCookie },
-      body: JSON.stringify({ email: 'session-owner@example.test', password: 'a-session-test-password' }),
+      body: JSON.stringify({ email: 'session-owner@example.test', password: 'a-session-test-password', birthYear: 1990 }),
     });
     expect(account.status).toBe(201);
 
@@ -679,7 +736,7 @@ describe('account bootstrap and ownership', () => {
     const account = await fetch(`${baseUrl}/api/admin/accounts`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: adminCookie },
-      body: JSON.stringify({ email: 'reset-owner@example.test', password: 'a-reset-test-password' }),
+      body: JSON.stringify({ email: 'reset-owner@example.test', password: 'a-reset-test-password', birthYear: 1990 }),
     });
     expect(account.status).toBe(201);
 
@@ -753,7 +810,7 @@ describe('account bootstrap and ownership', () => {
     const account = await fetch(`${baseUrl}/api/admin/accounts`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: adminCookie },
-      body: JSON.stringify({ email: 'deactivation-owner@example.test', password: 'a-deactivation-test-password' }),
+      body: JSON.stringify({ email: 'deactivation-owner@example.test', password: 'a-deactivation-test-password', birthYear: 1990 }),
     });
     expect(account.status).toBe(201);
     const accountId = (await account.json() as { accountId: string }).accountId;
@@ -786,7 +843,7 @@ describe('account bootstrap and ownership', () => {
       body: JSON.stringify({ active: false }),
     });
     expect(deactivated.status).toBe(200);
-    expect(await deactivated.json()).toMatchObject({ active: false, deactivatedAt: expect.any(String) });
+    expect(await deactivated.json()).toMatchObject({ active: false, isTest: false, deactivatedAt: expect.any(String) });
     expect((await fetch(`${baseUrl}/api/auth/session`, { headers: { cookie: initialLogin.cookie } })).status).toBe(401);
     expect((await signIn()).response.status).toBe(403);
     const rejectedWork = await fetch(`${baseUrl}/api/projects`, {
@@ -912,6 +969,18 @@ describe('account bootstrap and ownership', () => {
       });
       expect(underageRegistration.status).toBe(400);
 
+      const attemptedTestRegistration = await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: 'managed-test-flag@example.test',
+          password: 'a-managed-test-password',
+          birthYear: 1990,
+          isTest: true,
+        }),
+      });
+      expect(attemptedTestRegistration.status).toBe(400);
+
       const registration = await fetch(`${baseUrl}/api/auth/register`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -973,6 +1042,16 @@ describe('account bootstrap and ownership', () => {
       expect(await managedOptOut.json()).toMatchObject({
         requiresChoice: false,
         authorized: { diagnostics: true, quality: false, content: false },
+      });
+      const managedOptIn = await fetch(`${baseUrl}/api/telemetry/preferences`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', cookie: managedCookie },
+        body: JSON.stringify({ account: { diagnostics: true, quality: true, content: true } }),
+      });
+      expect(managedOptIn.status, managedEnvironment.logs).toBe(200);
+      expect(await managedOptIn.json()).toMatchObject({
+        requiresChoice: false,
+        authorized: { diagnostics: true, quality: true, content: true },
       });
       await expect(managedEnvironment.runCli([
         'create-test-account',
