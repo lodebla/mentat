@@ -243,7 +243,7 @@ function egressFailure(error: unknown, repositoryUrl: string): BridgeFailure {
         return {
           code: 'redirect_required',
           message: `Il repository è stato spostato a: ${target}`,
-          redirectUrl: target,
+          redirectUrl: repositoryBaseFromFinalUrl(target),
         };
       }
     }

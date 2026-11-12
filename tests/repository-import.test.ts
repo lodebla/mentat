@@ -83,7 +83,7 @@ beforeAll(async () => {
   const certificatePath = join(fixtureDirectory, 'cert.pem');
   execFileSync('openssl', [
     'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=127.0.0.1',
-    '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', keyPath, '-out', certificatePath,
+    '-addext', 'subjectAltName=IP:127.0.0.1,IP:127.0.0.2', '-keyout', keyPath, '-out', certificatePath,
   ], { stdio: 'ignore' });
   certificate = readFileSync(certificatePath, 'utf8');
 
@@ -153,10 +153,10 @@ beforeAll(async () => {
       response.writeHead(500).end();
     });
   });
-  await new Promise<void>((resolve) => fixture.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => fixture.listen(0, '0.0.0.0', resolve));
   const port = (fixture.address() as AddressInfo).port;
   repositoryUrl = `https://127.0.0.1:${port}/repository.git`;
-  process.env.MENTAT_GIT_INTERNAL_HOSTS = `127.0.0.1:${port}`;
+  process.env.MENTAT_GIT_INTERNAL_HOSTS = `127.0.0.1:${port},127.0.0.2:${port}`;
   process.env.NODE_EXTRA_CA_CERTS = certificatePath;
   environment = await createTestEnvironment({ startWeb: true, startWorker: true });
 }, 90_000);
@@ -301,7 +301,7 @@ describe('repository import public API', () => {
     });
     await awaitProjectEvent(redirectProject.projectId, redirectProject.seq - 1, 'project_created');
     redirectPath = '/redirect-cross.git/info/refs?service=git-upload-pack';
-    redirectTarget = 'https://moved.example.test/repository.git/info/refs?service=git-upload-pack';
+    redirectTarget = repositoryUrl.replace('127.0.0.1', '127.0.0.2') + '/info/refs?service=git-upload-pack';
     const moved = await client.importRepository(redirectProject.projectId, {
       commandId: newCommandId(),
       url: repositoryUrl.replace('/repository.git', '/redirect-cross.git'),
@@ -312,9 +312,21 @@ describe('repository import public API', () => {
     expect(redirected.repositorySource).toBeNull();
     expect(redirected.repositoryImport).toMatchObject({
       status: 'redirect_required',
-      redirectUrl: 'https://moved.example.test/repository.git/info/refs?service=git-upload-pack',
+      redirectUrl: repositoryUrl.replace('127.0.0.1', '127.0.0.2'),
     });
     await expect(client.getRepositoryImportReport(redirectProject.projectId)).rejects.toMatchObject({ status: 404 });
+    redirectPath = null;
+    redirectTarget = null;
+    const followed = await client.importRepository(redirectProject.projectId, {
+      commandId: newCommandId(),
+      url: repositoryUrl.replace('127.0.0.1', '127.0.0.2'),
+      reference: 'refs/heads/main',
+    });
+    await awaitProjectEvent(redirectProject.projectId, followed.seq, 'repository_import_succeeded');
+    await expect(client.readRepositoryFile(redirectProject.projectId, 'README.md')).resolves.toMatchObject({
+      content: 'Repository fixture\n',
+    });
+    expect(await environment.runCli(['erase', '--project', redirectProject.projectId])).toBe('Project erased.');
     const failedProject = await client.createProject({
       commandId: newCommandId(),
       topic: 'Repository unavailable',
