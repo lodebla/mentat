@@ -5,8 +5,7 @@ knowledge:
   - intent
   - decision
   - observed
-verified_against_commit: e4f88ba
-verified_against_commit: ed72fe736fef33f776908bad281779d0c4c64849
+verified_against_commit: dac3603
 sources:
   - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 311-313, 413-435, 477-506, 511-523"
   - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
@@ -21,7 +20,7 @@ sources:
   - "apps/web/app/api/projects/[projectId]/route.ts | bb79f0ab4509dcf8c082122b6bf0a33724fd07e1"
   - "apps/web/app/api/projects/[projectId]/events/route.ts | 2de3e97592be7674fdd5ea623f240ee83ae50e56"
   - "tests/accounts.test.ts | 8e8180e438a65187d7ac33daa1a6a612e7028b2e"
-  - "packages/engine/src/index.ts | b94ea7a8b138df505c60750c58dd88672bb812d4 | lines 1-166"
+  - "packages/engine/src/index.ts | 5274c11df6b126f720ba34306bf797e62312fffc | lines 1-202"
   - "packages/engine/src/progress.ts | 12f091b071ba46f1e2fdc23b57dd47b8a6485ec7 | lines 1-875"
   - "packages/engine/src/progress.test.ts | e35c1c1d00455794c30286605c006d88d70e91f9 | lines 1-1020"
   - "packages/engine/src/evidence.ts | 87a02ff64780b8a85fd81678c4953c33e2000a7d | lines 1-102"
@@ -29,35 +28,24 @@ sources:
   - "packages/engine/src/history.test.ts | f9f1d9e2c56913fa5300acad85439eedcb4f010b | lines 1-433"
   - "packages/engine/src/exercises.ts | c19c4f1cda6995c4f607a874d44dff044a98e904 | lines 1-808"
   - "packages/engine/src/exercises.test.ts | bc71c8992e10c51328625294d3fc3c1c692fab6a | lines 1-640"
-  - "packages/engine/src/selection.ts | ae20c3d535348fa7924fa47cf0973dcc54592869 | lines 1-380"
+  - "packages/engine/src/selection.ts | 416afaabe853155c55ace13aae434d448585983e | lines 1-381"
   - "packages/engine/src/selection.test.ts | 755cecd6fbd0fb71a524aa0114bd1c90804ddfd7 | lines 1-464"
-  - "packages/engine/src/index.ts | ebab44640870001460fa9f48755067b57e80b48c | lines 1-181"
-  - "packages/engine/src/progress.ts | 12f091b071ba46f1e2fdc23b57dd47b8a6485ec7 | lines 1-875"
-  - "packages/engine/src/progress.test.ts | aa8df3c2dba5655b837bf200c0b0ed4319382edb | lines 1-1019"
   - "packages/engine/src/elo.ts | 3433cb6c586a18e18b16beacd2ff24c2781665e1 | lines 1-330"
   - "packages/engine/src/elo.test.ts | 0de5f6e2dd64785cb095c5aa29f3a518c1bc9bea | lines 1-503"
-  - "packages/engine/src/progress.ts | 12f091b071ba46f1e2fdc23b57dd47b8a6485ec7 | lines 567-586, 624-640, 795-800"
-  - "packages/engine/src/progress.test.ts | aa8df3c2dba5655b837bf200c0b0ed4319382edb | lines 487-537"
-  - "packages/engine/src/evidence.ts | b2ca1c462c7ba481e56e9304ceeb871024b77add | lines 1-100"
-  - "packages/engine/src/history.ts | ca056386c4e24422af459ce3ef964254f4d63bb8 | lines 1-349"
-  - "packages/engine/src/history.test.ts | 2fd8734da063952fe2e3ca21208a4a041019b732 | lines 1-432"
-  - "packages/engine/src/exercises.ts | 38052f6a058abb0d4463c2d522cd0618c90a0887 | lines 1-800"
-  - "packages/engine/src/exercises.test.ts | d1edb47dca974a9c2661e6f676f1b222ef3014a9 | lines 1-635"
   - ".scratch/mentat-fondamenta/issues/09-engine-di-coda-e-budget-in-minuti.md | 134ea91e41182810797ab0e5c3cf310684ec4826 | lines 11-22"
-  - "packages/engine/src/budget.ts | bb0257da3e9031998bdf951ec1069f85c553cd73 | lines 47-130"
+  - "packages/engine/src/budget.ts | bb0257da3e9031998bdf951ec1069f85c553cd73 | lines 1-130"
   - "packages/engine/src/budget.test.ts | ecb985e9ec70d6158af57e924071c97706a189ba | lines 1-139"
   - "packages/engine/src/roadmap.ts | 65e94ff1abf7e240c6b20a557da6f108765ce5d6 | lines 1-200, 264-732, 734-1214"
   - "packages/engine/src/roadmap.test.ts | 74f4c6da9df6478d68f3d5e27e4520e35f739fd0 | lines 66-496"
   - "packages/engine/src/memory.ts | ab054b9af39d8a4a736f4c9bae62999367c3aab1 | lines 1-197"
-  - "packages/engine/src/memory.test.ts | 01dd24a205e045f37adcf48c62871ee1ca2f9599 | lines 1-324"
+  - "packages/engine/src/memory.test.ts | 46a56fd505aa225582fed93818ff5479e8121e60 | lines 1-324"
   - "packages/engine/package.json | 42783ad6d21715e9f197d46dfb46d7d602cd710d | lines 1-13"
   - "pnpm-lock.yaml | f3bd5b2cef3110d28f42a41f59c79c55d506bbe0 | lines 1885-1888, 3614-3617"
 ---
 
 # Panoramica dell'architettura
 
-Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; R02 implementa validazione e calcolo puro degli effetti delle patch Roadmap; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer; V01 aggiunge la derivazione pura del richiamo e la ricostruzione FSRS; E03 implementa il selettore puro e versionato della difficoltà produttiva. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
-Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; F09 aggiunge la selezione deterministica della coda di review entro il budget; R02 implementa validazione e calcolo puro degli effetti delle patch Roadmap; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer; E02 implementa calcolo e ricalcolo Elo puri, senza somministrazione o persistenza; V01 aggiunge la derivazione pura del richiamo e la ricostruzione FSRS. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
+Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; F09 aggiunge la selezione deterministica della coda di review entro il budget; R02 implementa validazione e calcolo puro degli effetti delle patch Roadmap; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer; E02 implementa calcolo e ricalcolo Elo puri, senza somministrazione o persistenza; V01 aggiunge la derivazione pura del richiamo e la ricostruzione FSRS; E03 implementa il selettore puro e versionato della difficoltà produttiva. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
 
 ## Principio
 
@@ -153,17 +141,12 @@ Uno zero-target è bloccante anche nel calcolo del progresso: una milestone stor
 
 `evaluateReviewerVerdict` accetta solo la forma stretta del verdetto, controlla che ogni criterio compaia una volta e che tutte le citazioni siano presenti nella risposta prima di calcolare l'esito. Solo `empty` e `off_topic` impongono `fail`; `instruction_attempt` non sostituisce la valutazione del contenuto.
 
-## Selettore della difficoltà produttiva (E03)
-
-`selectProductiveExercise` riceve item validati e versioni storiche ritirate, evidenze e validità, messaggi learner con sequenze, richiesta citata, aiuti collegati all'evidenza precedente, stato della review, Elo osservativo e `now`. Calcola la finestra delle tre evidenze attive pertinenti senza limite temporale, verifica le citazioni con la stessa normalizzazione del Reviewer e applica la policy versionata `productive-difficulty-v1`.
-
-La funzione restituisce l'item completo con `poolItemVersion` e regola applicata, un blocco dopo due esiti consecutivi non `pass` durante `tutor_study`, oppure la richiesta di preparazione interattiva/background quando manca un item. Le fasce seguono esito e difficoltà dichiarata o una richiesta learner verificata; Elo non sposta la fascia. In L2 con review scaduta si preferiscono item `recall`, altrimenti si registra `recall_not_measured`; lo spareggio fra item usa ultima somministrazione e ID.
-
 ## Motore Elo osservativo (E02)
 
 `calculateEloPrediction` produce la probabilità di `pass` prima della risposta; `applyEloUpdate` conserva separati l'esito didattico e il punteggio binario `full-pass-v1`. Entrambe ricevono lo stato e gli istanti dal chiamante, restituiscono valori non arrotondati e non scrivono dati.
 
 `recalculateElo` rigioca in ordine cronologico le evidenze di un target, revisione e livello dal prior. Gli aggiornamenti tengono il riferimento alla previsione originale, marcano esclusioni e duplicati come `skipped` senza variare lo stato e identificano il ricalcolo senza creare una nuova somministrazione. Il modulo non governa progresso, FSRS, persistenza o scelta della fascia.
+
 ## Derivazione del richiamo e ricostruzione FSRS (V01)
 
 `deriveRecallRating` usa soltanto `memoryMeasurement` e il verdetto validato: un `pass` su `recall` dà `success`/`Good`; `partial`, `fail` e «Non lo so» danno `failure`/`Again`; `empty`, `off_topic` e ogni item `none` danno `not_measured` senza rating. Restituisce la versione `recall-rating-v1` e non riceve la difficoltà percepita.
