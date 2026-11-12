@@ -629,7 +629,7 @@ export function calculateLearningState(input: LearningInput): LearningResult {
       const targetIds = new Set(prerequisiteTargets.map(({ id }) => id));
       const attemptedTargetCount = [...targetIds].filter((targetId) => attemptedTargetIds.has(targetId)).length;
       const learnedTargetCount = [...targetIds].filter((targetId) => learnedTargetIds.has(targetId)).length;
-      const learned = existingConceptLearned.has(prerequisiteId);
+      const learned = prerequisiteTargets.length > 0 && existingConceptLearned.has(prerequisiteId);
       const known = knownFromPretest(prerequisiteId);
       const requiredLearnedTargetCount = Math.ceil(prerequisiteTargets.length / 2);
       const firstPassReady =
@@ -793,7 +793,7 @@ export function calculateLearningState(input: LearningInput): LearningResult {
 
   const conceptProjections: ConceptProgressProjection[] = roadmap.concepts.map((concept) => {
     const conceptTargets = uniqueBy(targetsByConcept.get(concept.id) ?? [], ({ id }) => id);
-    const learned = existingConceptLearned.get(concept.id);
+    const learned = conceptTargets.length === 0 ? undefined : existingConceptLearned.get(concept.id);
     const targetProjectionsForConcept = conceptTargets.map(({ id }) => targetProjectionById.get(id)!);
     const derivedProgress: TargetProgress =
       targetProjectionsForConcept.some(({ progress }) => progress !== 'unseen') ? 'learning' : 'unseen';

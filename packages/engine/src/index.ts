@@ -1,7 +1,7 @@
 export { fixedClock, systemClock } from './clock';
 export type { Clock } from './clock';
-export { planWithinBudget } from './budget';
-export type { BudgetCandidate, BudgetPlan } from './budget';
+export { planReviewQueue, planWithinBudget } from './budget';
+export type { BudgetCandidate, BudgetPlan, ReviewQueueCandidate } from './budget';
 export { calculateLearningState } from './progress';
 export type {
   AccessGrantedConcession,
@@ -81,6 +81,28 @@ export type {
 } from './repository-content';
 export { compareRepositoryCodeRef, validateRepositoryCodeRef } from './repository-references';
 export type { CodeRef, CodeRefComparison, CodeRefValidation } from './repository-references';
+export { calculateRoadmapPatch, validateRoadmap } from './roadmap';
+export type {
+  ArchivedRoadmapConcept,
+  ArchivedRoadmapTarget,
+  CalculateRoadmapPatchInput,
+  RoadmapCodeRefFact,
+  RoadmapConceptDraft,
+  RoadmapIssue,
+  RoadmapIssueLocation,
+  RoadmapIssueSeverity,
+  RoadmapPatchEffect,
+  RoadmapPatchOperation,
+  RoadmapPatchResult,
+  RoadmapPerformance,
+  RoadmapProposal,
+  RoadmapProposalTarget,
+  RoadmapTargetAssignment,
+  RoadmapReferenceRewrite,
+  RoadmapTargetRevision,
+  RoadmapValidationOptions,
+  RoadmapValidationResult,
+} from './roadmap';
 export {
   CLOSED_SCORER_VERSION,
   ClosedAnswerSchema,
@@ -106,3 +128,54 @@ export type {
   ReviewerFlag,
   ReviewerVerdict,
 } from './exercises';
+export {
+  ELO_ITEM_K,
+  ELO_LEARNER_K,
+  ELO_POLICY_VERSION,
+  ELO_PRIOR,
+  ELO_SCALE,
+  ELO_SCORE_MAPPING_VERSION,
+  applyEloUpdate,
+  calculateEloPrediction,
+  recalculateElo,
+} from './elo';
+export type {
+  EloDifficultyBand,
+  EloParameters,
+  EloPrediction,
+  EloPredictionInput,
+  EloRatingState,
+  EloLevel,
+} from './elo';
+export type {
+  EloPredictionUsedForUpdate,
+  EloSkipReason,
+  EloUpdateInput,
+  EloUpdateResult,
+} from './elo';
+export type {
+  EloRecalculationInput,
+  EloRecalculationObservation,
+  EloRecalculationResult,
+} from './elo';
+export {
+  deriveRecallRating,
+  getInitialMemorySchedulerPolicy,
+  reconstructMemory,
+  FSRS_ALGORITHM_VERSION,
+  FSRS_LIBRARY_VERSION,
+  INITIAL_MEMORY_SCHEDULER_POLICY_VERSION,
+  RECALL_RULE_VERSION,
+} from './memory';
+export type {
+  DeriveRecallRatingInput,
+  MemoryObservation,
+  MemoryRating,
+  MemoryReconstructionInput,
+  MemoryReconstructionResult,
+  MemorySchedulerPolicy,
+  RecallOutcome,
+  RecallRatingDerivation,
+  RecallVerdict,
+  ReconstructedMemoryState,
+} from './memory';
