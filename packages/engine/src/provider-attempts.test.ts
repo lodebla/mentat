@@ -1,0 +1,163 @@
+import { describe, expect, it } from 'vitest';
+import {
+  classifyProviderAttempt,
+  decideNextInvocation,
+  waitAfterRejection,
+  type CycleAttempt,
+  type ProviderObservation,
+} from './provider-attempts';
+
+const fault: CycleAttempt = { class: 'failed', cause: 'provider_fault' };
+const invalid: CycleAttempt = { class: 'failed', cause: 'invalid_output' };
+const uncertain: CycleAttempt = { class: 'uncertain' };
+const busy: CycleAttempt = { class: 'rejected', unavailability: 'provider_busy' };
+const pending: CycleAttempt = { class: 'received', validation: 'pending' };
+const refused: CycleAttempt = { class: 'received', validation: 'refused' };
+const accepted: CycleAttempt = { class: 'received', validation: 'accepted' };
+
+describe('classifyProviderAttempt', () => {
+  it.each<[ProviderObservation, string, boolean, string | undefined]>([
+    [{ kind: 'connection_not_established' }, 'rejected', false, 'provider_busy'],
+    [{ kind: 'http_error', status: 429 }, 'rejected', false, 'provider_busy'],
+    [{ kind: 'http_error', status: 529 }, 'rejected', false, 'provider_busy'],
+    [{ kind: 'http_error', status: 429, quotaExhausted: true }, 'rejected', false, 'quota_exhausted'],
+    [{ kind: 'http_error', status: 400 }, 'configuration_error', false, 'misconfigured'],
+    [{ kind: 'http_error', status: 404 }, 'configuration_error', false, 'misconfigured'],
+    [{ kind: 'model_not_found' }, 'configuration_error', false, 'misconfigured'],
+    [{ kind: 'http_error', status: 401 }, 'configuration_error', false, 'reconnect_required'],
+    [{ kind: 'http_error', status: 403 }, 'configuration_error', false, 'reconnect_required'],
+    [{ kind: 'credential_refresh_refused' }, 'configuration_error', false, 'reconnect_required'],
+    [{ kind: 'http_error', status: 500 }, 'failed', true, undefined],
+    [{ kind: 'http_error', status: 503 }, 'failed', true, undefined],
+    [{ kind: 'invalid_output' }, 'failed', true, undefined],
+    [{ kind: 'stopped_by_mentat', reason: 'silence' }, 'failed', true, undefined],
+    [{ kind: 'stopped_by_mentat', reason: 'cancelled' }, 'failed', true, undefined],
+    [{ kind: 'interrupted_after_send' }, 'failed', true, undefined],
+    [{ kind: 'sending_without_response' }, 'uncertain', true, undefined],
+    [{ kind: 'output_received' }, 'received', true, undefined],
+  ])('classifies %j as %s', (observation, expectedClass, consumes, unavailability) => {
+    const result = classifyProviderAttempt(observation);
+    expect(result.class).toBe(expectedClass);
+    expect(result.consumesRoleLimit).toBe(consumes);
+    expect(result.unavailability).toBe(unavailability);
+  });
+});
+
+describe('decideNextInvocation', () => {
+  it('sends the first invocation of every role', () => {
+    for (const role of ['tutor', 'reviewer', 'solver', 'exercise_generator', 'roadmap_generator', 'artifact_generator', 'continuity_summary'] as const) {
+      expect(decideNextInvocation(role, [])).toEqual({ action: 'send', reason: 'first' });
+    }
+  });
+
+  it('resumes validation of a stored output instead of calling again, for every role', () => {
+    for (const role of ['tutor', 'reviewer', 'solver', 'exercise_generator'] as const) {
+      expect(decideNextInvocation(role, [pending])).toEqual({ action: 'resume_validation' });
+      expect(decideNextInvocation(role, [accepted])).toEqual({ action: 'stop', reason: 'completed' });
+    }
+  });
+
+  it('stops at once on a configuration error and asks to reconnect on 401/403', () => {
+    expect(decideNextInvocation('reviewer', [{ class: 'configuration_error', unavailability: 'reconnect_required' }])).toEqual({
+      action: 'stop',
+      reason: 'configuration_error',
+      unavailability: 'reconnect_required',
+    });
+    expect(decideNextInvocation('tutor', [{ class: 'configuration_error', unavailability: 'misconfigured' }])).toMatchObject({
+      action: 'stop',
+      reason: 'configuration_error',
+    });
+  });
+
+  it('never counts certain rejections against a role, however many arrive', () => {
+    expect(decideNextInvocation('solver', [busy, busy, busy, busy, busy, busy])).toEqual({ action: 'send', reason: 'first' });
+    expect(decideNextInvocation('reviewer', [fault, busy, busy, busy])).toEqual({ action: 'send', reason: 'after_rejection' });
+    expect(decideNextInvocation('tutor', [busy, busy, busy, busy, busy])).toEqual({ action: 'send', reason: 'after_rejection' });
+  });
+
+  it('does not wait on an exhausted quota', () => {
+    expect(decideNextInvocation('reviewer', [{ class: 'rejected', unavailability: 'quota_exhausted' }])).toEqual({
+      action: 'stop',
+      reason: 'quota_exhausted',
+      unavailability: 'quota_exhausted',
+    });
+  });
+
+  it('gives the Reviewer two sent invocations per cycle, whatever consumed them', () => {
+    for (const first of [fault, invalid, uncertain, refused]) {
+      expect(decideNextInvocation('reviewer', [first])).toEqual({ action: 'send', reason: 'repetition' });
+      for (const second of [fault, invalid, uncertain, refused]) {
+        expect(decideNextInvocation('reviewer', [first, second])).toEqual({ action: 'stop', reason: 'limit_reached' });
+      }
+    }
+  });
+
+  it('never relaunches the solver or the exercise generator', () => {
+    for (const role of ['solver', 'exercise_generator'] as const) {
+      for (const only of [fault, invalid, uncertain, refused]) {
+        expect(decideNextInvocation(role, [only])).toEqual({ action: 'stop', reason: 'limit_reached' });
+      }
+    }
+  });
+
+  it('repeats the continuity summary once', () => {
+    expect(decideNextInvocation('continuity_summary', [fault])).toEqual({ action: 'send', reason: 'repetition' });
+    expect(decideNextInvocation('continuity_summary', [fault, uncertain])).toEqual({ action: 'stop', reason: 'limit_reached' });
+  });
+
+  it('makes generator faults consume the attempts they already have', () => {
+    expect(decideNextInvocation('artifact_generator', [invalid, fault])).toEqual({ action: 'send', reason: 'correction' });
+    expect(decideNextInvocation('artifact_generator', [invalid, fault, uncertain])).toEqual({ action: 'stop', reason: 'limit_reached' });
+    expect(decideNextInvocation('roadmap_generator', [refused, refused, fault, refused])).toEqual({ action: 'send', reason: 'correction' });
+    expect(decideNextInvocation('roadmap_generator', [refused, refused, fault, refused, invalid])).toEqual({ action: 'stop', reason: 'limit_reached' });
+  });
+
+  it('gives a Tutor turn three corrections and one fault repetition as separate budgets', () => {
+    expect(decideNextInvocation('tutor', [invalid])).toEqual({ action: 'send', reason: 'correction' });
+    expect(decideNextInvocation('tutor', [refused, invalid, refused])).toEqual({ action: 'send', reason: 'correction' });
+    expect(decideNextInvocation('tutor', [refused, invalid, refused, refused])).toEqual({ action: 'stop', reason: 'limit_reached' });
+
+    expect(decideNextInvocation('tutor', [fault])).toEqual({ action: 'send', reason: 'repetition' });
+    expect(decideNextInvocation('tutor', [fault, fault])).toEqual({ action: 'stop', reason: 'limit_reached' });
+    expect(decideNextInvocation('tutor', [{ class: 'failed', cause: 'stopped' }])).toEqual({ action: 'send', reason: 'repetition' });
+
+    // The fault repetition does not eat corrections and vice versa.
+    expect(decideNextInvocation('tutor', [refused, fault, refused, refused])).toEqual({ action: 'send', reason: 'correction' });
+    expect(decideNextInvocation('tutor', [refused, refused, refused, fault])).toEqual({ action: 'send', reason: 'repetition' });
+    expect(decideNextInvocation('tutor', [refused, fault, refused, refused, refused])).toEqual({ action: 'stop', reason: 'limit_reached' });
+  });
+
+  it('never repeats a Tutor turn automatically after an uncertain invocation', () => {
+    expect(decideNextInvocation('tutor', [uncertain])).toEqual({ action: 'stop', reason: 'interrupted' });
+    expect(decideNextInvocation('tutor', [refused, uncertain])).toEqual({ action: 'stop', reason: 'interrupted' });
+  });
+});
+
+describe('waitAfterRejection', () => {
+  it('keeps interactive waiting within sixty seconds overall', () => {
+    expect(waitAfterRejection({ mode: 'interactive', consecutiveRejections: 1, waitedMs: 0 })).toEqual({ action: 'wait', waitMs: 2_000 });
+    expect(waitAfterRejection({ mode: 'interactive', consecutiveRejections: 3, waitedMs: 6_000 })).toEqual({ action: 'wait', waitMs: 8_000 });
+    expect(waitAfterRejection({ mode: 'interactive', consecutiveRejections: 6, waitedMs: 50_000 })).toEqual({ action: 'wait', waitMs: 10_000 });
+    expect(waitAfterRejection({ mode: 'interactive', consecutiveRejections: 7, waitedMs: 60_000 })).toEqual({ action: 'give_up' });
+  });
+
+  it('honours Retry-After interactively and gives up at once when it does not fit', () => {
+    expect(waitAfterRejection({ mode: 'interactive', consecutiveRejections: 1, waitedMs: 10_000, retryAfterMs: 50_000 })).toEqual({ action: 'wait', waitMs: 50_000 });
+    expect(waitAfterRejection({ mode: 'interactive', consecutiveRejections: 1, waitedMs: 10_000, retryAfterMs: 50_001 })).toEqual({ action: 'give_up' });
+    expect(waitAfterRejection({ mode: 'interactive', consecutiveRejections: 1, waitedMs: 0, retryAfterMs: 120_000 })).toEqual({ action: 'give_up' });
+  });
+
+  it('requeues background work with a growing wait between thirty seconds and fifteen minutes', () => {
+    const waits = [1, 2, 3, 4, 5, 6, 7, 50].map((consecutiveRejections) => waitAfterRejection({ mode: 'background', consecutiveRejections, waitedMs: 0 }));
+    expect(waits).toEqual([30_000, 60_000, 120_000, 240_000, 480_000, 900_000, 900_000, 900_000].map((waitMs) => ({ action: 'requeue', waitMs })));
+  });
+
+  it('uses Retry-After in background only when it is longer than the backoff', () => {
+    expect(waitAfterRejection({ mode: 'background', consecutiveRejections: 1, waitedMs: 0, retryAfterMs: 10_000 })).toEqual({ action: 'requeue', waitMs: 30_000 });
+    expect(waitAfterRejection({ mode: 'background', consecutiveRejections: 1, waitedMs: 0, retryAfterMs: 3_600_000 })).toEqual({ action: 'requeue', waitMs: 3_600_000 });
+  });
+
+  it('rejects a call without any rejection observed', () => {
+    expect(() => waitAfterRejection({ mode: 'interactive', consecutiveRejections: 0, waitedMs: 0 })).toThrow(RangeError);
+  });
+});
