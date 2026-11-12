@@ -169,10 +169,20 @@ describe('evidence validity and learning history', () => {
       orientation: {
         id: 'p1',
         conceptId: 'c',
+        origin: 'inferred',
         status: 'presumed_known',
         roadmapVersion: 'roadmap-v1',
         targetRevisions: [{ targetId: 't1', revision: 'r1' }],
         supportEvidenceIds: ['e1'],
+        supportOrientationIds: ['source-orientation'],
+        supportResponses: [{
+          evidenceId: 'e1',
+          targetId: 't1',
+          targetRevision: 'r1',
+          response: answered.response,
+          verdict: answered.verdict,
+          occurredAt: answered.answeredAt,
+        }],
         occurredAt: '2026-01-04T00:00:00.000Z',
       },
     };

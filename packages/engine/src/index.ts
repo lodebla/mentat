@@ -26,6 +26,8 @@ export type {
   MasterySnapshot,
   MemorySnapshot,
   PretestOrientation,
+  PretestOrientationOrigin,
+  PretestSupportResponse,
   ProgressParameters,
   PrerequisiteReadiness,
   RelaxedUnlockFact,
@@ -109,6 +111,8 @@ export type {
   RoadmapValidationOptions,
   RoadmapValidationResult,
 } from './roadmap';
+export { classifyPretest, selectPretestConcept } from './pretest';
+export type { ClassifyPretestInput, PretestResponseObservation } from './pretest';
 export {
   CLOSED_SCORER_VERSION,
   ClosedAnswerSchema,
@@ -237,3 +241,5 @@ export type {
 } from './tutor-turn';
 export { decideReminder, DEFAULT_REMINDER_LIMITS } from './reminders';
 export type { ReminderChannel, ReminderDecision, ReminderInput, ReminderLimits } from './reminders';
+export { aggregateCosts, costOfInvocation } from './invocation-cost';
+export type { CatalogPrice, CostAggregate, CostProvenance, InvocationCost, InvocationCostInput, TokenUsage } from './invocation-cost';

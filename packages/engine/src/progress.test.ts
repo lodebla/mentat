@@ -785,23 +785,59 @@ describe('calculateLearningState availability', () => {
         { id: 'pre', prerequisiteIds: [] },
         { id: 'c', prerequisiteIds: ['pre'] },
         { id: 'd', prerequisiteIds: ['c'] },
+        { id: 'support', prerequisiteIds: ['pre'] },
       ],
       targets: [
         { id: 'pre-target', conceptId: 'pre', revision: 'r1', requiredLevel: 2 },
         { id: 'c-target', conceptId: 'c', revision: 'r1', requiredLevel: 2 },
         { id: 'd-target', conceptId: 'd', revision: 'r1', requiredLevel: 2 },
+        { id: 'support-target', conceptId: 'support', revision: 'r1', requiredLevel: 3 },
+        { id: 'support-unqueried-target', conceptId: 'support', revision: 'r1', requiredLevel: 3 },
       ],
+    };
+    const supportResponse = {
+      evidenceId: 'orientation-support',
+      targetId: 'support-target',
+      targetRevision: 'r1',
+      response: 'I can explain the support concept.',
+      verdict: 'pass' as const,
+      occurredAt: '2026-01-01T00:00:00.000Z',
+    };
+    const supportOrientation = {
+      id: 'support-verified',
+      conceptId: 'support',
+      origin: 'direct' as const,
+      status: 'verified_l2' as const,
+      roadmapVersion: 'roadmap-v1',
+      targetRevisions: [{ targetId: 'support-target', revision: 'r1' }],
+      supportEvidenceIds: ['orientation-support'],
+      supportOrientationIds: [],
+      supportResponses: [supportResponse],
+      occurredAt: '2026-01-01T00:00:00.000Z',
     };
     const pretestOrientation = {
       id: 'pretest-1',
       conceptId: 'pre',
+      origin: 'inferred' as const,
       status: 'presumed_known' as const,
       roadmapVersion: 'roadmap-v1',
       targetRevisions: [{ targetId: 'pre-target', revision: 'r1' }],
       supportEvidenceIds: ['orientation-support'],
+      supportOrientationIds: ['support-verified'],
+      supportResponses: [supportResponse],
       occurredAt: '2026-01-01T00:00:00.000Z',
     };
-    const facts: LearningFacts = { evidence: [], validityEvents: [], pretestOrientations: [pretestOrientation] };
+    const facts: LearningFacts = {
+      evidence: [exercise({
+        id: 'orientation-support',
+        targetId: 'support-target',
+        outcome: 'pass',
+        response: supportResponse.response,
+        answeredAt: supportResponse.occurredAt,
+      })],
+      validityEvents: [],
+      pretestOrientations: [supportOrientation, pretestOrientation],
+    };
     const result = evaluate(roadmapInput, facts);
     const opened = evaluate(roadmapInput, {
       ...facts,
@@ -828,8 +864,10 @@ describe('calculateLearningState availability', () => {
       availability: 'locked',
       recommendation: null,
     });
-    expect(result.projections.targets.every(({ progress }) => progress === 'unseen')).toBe(true);
-    expect(result.concessions.targetAttempted).toEqual([]);
+    expect(result.projections.targets.find(({ targetId }) => targetId === 'pre-target')?.progress).toBe('unseen');
+    expect(result.projections.targets.find(({ targetId }) => targetId === 'support-target')?.progress).toBe('learning');
+    expect(result.projections.targets.find(({ targetId }) => targetId === 'support-unqueried-target')?.progress).toBe('unseen');
+    expect(result.concessions.targetAttempted.map(({ targetId }) => targetId)).toEqual(['support-target']);
     expect(result.concessions.targetLearned).toEqual([]);
     expect(result.concessions.conceptLearned).toEqual([]);
     expect(opened.concessions.relaxedUnlocks).toEqual([
@@ -965,10 +1003,13 @@ describe('calculateLearningState availability', () => {
       pretestOrientations: [{
         id: 'stale-pretest',
         conceptId: 'pre',
+        origin: 'direct',
         status: 'verified_l2',
         roadmapVersion: 'roadmap-v1',
         targetRevisions: [{ targetId: 'pre-target', revision: 'r1' }],
         supportEvidenceIds: ['old-support'],
+        supportOrientationIds: [],
+        supportResponses: [],
         occurredAt: '2026-01-01T00:00:00.000Z',
       }],
     });
@@ -993,17 +1034,23 @@ describe('calculateLearningState availability', () => {
             id: 'known',
             conceptId: 'pre',
             status: 'verified_l2',
+            origin: 'direct',
             roadmapVersion: 'roadmap-v1',
             targetRevisions: [{ targetId: 'pre-target', revision: 'r1' }],
             supportEvidenceIds: ['pass-support'],
+            supportOrientationIds: [],
+            supportResponses: [],
             occurredAt: '2026-01-01T00:00:00.000Z',
           },
           {
             id: 'needs-check',
             conceptId: 'pre',
+            origin: 'direct',
             status: 'needs_check',
             roadmapVersion: 'roadmap-v1',
             targetRevisions: [{ targetId: 'pre-target', revision: 'r1' }],
+            supportOrientationIds: [],
+            supportResponses: [],
             supportEvidenceIds: ['fail-support'],
             occurredAt: '2026-01-02T00:00:00.000Z',
           },
@@ -1016,5 +1063,56 @@ describe('calculateLearningState availability', () => {
       recommendation: null,
       prerequisites: [{ knownFromPretest: false, qualifies: false }],
     });
+  });
+  it('rejects inferred orientations when their direct support is missing', () => {
+    const support = {
+      evidenceId: 'source-pass',
+      targetId: 'c-target',
+      targetRevision: 'r1',
+      response: 'I can explain the concept.',
+      verdict: 'pass' as const,
+      occurredAt: '2026-01-01T00:00:00.000Z',
+    };
+    const source = {
+      id: 'source-orientation',
+      conceptId: 'c',
+      origin: 'direct' as const,
+      status: 'verified_l2' as const,
+      roadmapVersion: 'roadmap-v1',
+      targetRevisions: [{ targetId: 'c-target', revision: 'r1' }],
+      supportEvidenceIds: ['source-pass'],
+      supportOrientationIds: [],
+      supportResponses: [support],
+      occurredAt: '2026-01-01T00:00:00.000Z',
+    };
+    const inferred = {
+      id: 'inferred-pre',
+      conceptId: 'pre',
+      origin: 'inferred' as const,
+      status: 'presumed_known' as const,
+      roadmapVersion: 'roadmap-v1',
+      targetRevisions: [{ targetId: 'pre-target', revision: 'r1' }],
+      supportEvidenceIds: ['source-pass'],
+      supportOrientationIds: ['source-orientation'],
+      supportResponses: [support],
+      occurredAt: '2026-01-01T00:00:00.000Z',
+    };
+    const result = calculate(
+      [
+        { id: 'pre-target', conceptId: 'pre', revision: 'r1', requiredLevel: 2 },
+        { id: 'c-target', conceptId: 'c', revision: 'r1', requiredLevel: 3 },
+      ],
+      [],
+      { prerequisites: ['pre'], pretestOrientations: [source, inferred] },
+    );
+
+    expect(result.projections.availability.find(({ conceptId }) => conceptId === 'c')).toMatchObject({
+      availability: 'locked',
+      recommendation: null,
+      prerequisites: [{ knownFromPretest: false, qualifies: false }],
+    });
+    expect(result.projections.targets.every(({ progress }) => progress === 'unseen')).toBe(true);
+    expect(result.concessions.targetAttempted).toEqual([]);
+    expect(result.concessions.targetLearned).toEqual([]);
   });
 });
