@@ -21,7 +21,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
   if (!Value.Check(GenerateRoadmapRequestSchema, input)) return errorResponse('invalid_request', 'Provide a valid performance version.', 400);
   const payload = { expectedPerformanceVersion: input.expectedPerformanceVersion, ...(input.modification ? { modification: input.modification } : {}) };
   const client = await state.database.pool.connect();
-  let workId = randomUUID();
+  let workId: string = randomUUID();
   let receipt: AcceptedReceipt;
   try {
     await client.query('BEGIN');

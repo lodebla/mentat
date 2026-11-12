@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, RepositoryImportReportView, Session, TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
+import { RoadmapReview } from './roadmap-review';
 
 interface PendingCommand {
   readonly commandId: string;
@@ -151,6 +152,10 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       || event.type === 'performance_proposal_accepted'
       || event.type === 'performance_proposal_completed'
       || event.type === 'performance_proposal_failed'
+      || event.type === 'roadmap_generation_accepted'
+      || event.type === 'roadmap_generation_completed'
+      || event.type === 'roadmap_generation_failed'
+      || event.type === 'roadmap_approved'
     ) {
       applySnapshot(event.data);
       const confirmedTurnId = event.refs.turnId;
@@ -185,6 +190,14 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
         setMessage('Il Tutor ha proposto le prestazioni.');
       } else if (event.type === 'performance_proposal_failed') {
         setMessage('La proposta non è disponibile per un errore tecnico.');
+      } else if (event.type === 'roadmap_generation_accepted') {
+        setMessage('Generazione della roadmap in corso.');
+      } else if (event.type === 'roadmap_generation_completed') {
+        setMessage('La proposta di roadmap è pronta da esaminare.');
+      } else if (event.type === 'roadmap_generation_failed') {
+        setMessage('La generazione della roadmap non è riuscita.');
+      } else if (event.type === 'roadmap_approved') {
+        setMessage('Roadmap approvata e confermata.');
       } else {
         setMessage('Repository importato e snapshot disponibile.');
       }
@@ -680,6 +693,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                       <p><strong>Tu:</strong> {snapshot.goal?.expectedCapabilities ?? 'Risposta non registrata.'}</p>
                     </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
                       <h3>Focus didattico</h3>
                       <p>Versione di attivazione: <span data-testid={`activation-version-${snapshot.projectId}`}>{snapshot.focus.activationVersion}</span>.</p>

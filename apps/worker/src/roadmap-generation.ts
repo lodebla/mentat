@@ -43,8 +43,18 @@ export async function processRoadmapGeneration(database: DatabaseConnection, vau
   await database.pool.query(`UPDATE provider_attempts SET status = 'uncertain', attempt_class = 'uncertain', completed_at = $2, cost_provenance = 'unknown' WHERE roadmap_generation_work_id = $1 AND status = 'sending'`, [workId, now()]);
   let result: RoadmapValidationResult | null = null;
   let failure = 'misconfigured';
+  const stored = await database.pool.query<Attempt>('SELECT id, attempt_class, cause, validation, unavailability, retry_after_ms, raw_output, cycle_id FROM provider_attempts WHERE roadmap_generation_work_id = $1 ORDER BY attempt_number DESC LIMIT 1', [workId]);
+  const saved = stored.rows[0];
+  if (saved?.attempt_class === 'received' && saved.cycle_id === work.cycle_id) {
+    const checked = check(saved.raw_output, work);
+    await database.pool.query('UPDATE provider_attempts SET roadmap_validation_issues = $2::jsonb WHERE id = $1', [saved.id, JSON.stringify(checked.issues)]);
+    if (checked.status === 'usable') {
+      if (saved.validation !== 'accepted') await updateProviderAttemptValidation(database.pool, saved.id, 'accepted');
+      result = checked;
+    }
+  }
   const active = work.model_config_id ? await getModelConfiguration(database.pool, 'roadmap_generator', work.model_config_id) : (await listActiveModelConfigurations(database.pool)).find(({ role, verificationStatus }) => role === 'roadmap_generator' && verificationStatus !== 'unsuitable');
-  if (active) {
+  if (!result && active) {
     const candidate = { role: active.role, provider: active.provider, api: active.api, accessMode: active.accessMode, model: active.model, endpointCredentialId: active.endpointCredentialId, apiKeyCredentialId: active.apiKeyCredentialId, parameters: active.parameters };
     if (Value.Check(ModelConfigurationRequestSchema, candidate)) {
       const configuration: ModelConfigurationRequest = candidate;
@@ -60,6 +70,7 @@ export async function processRoadmapGeneration(database: DatabaseConnection, vau
           const decision = decideNextInvocation('roadmap_generator', attempts);
           if (decision.action === 'resume_validation') {
             const checked = check(last?.raw_output, work);
+            if (last) await database.pool.query('UPDATE provider_attempts SET roadmap_validation_issues = $2::jsonb WHERE id = $1', [last.id, JSON.stringify(checked.issues)]);
             if (last) await updateProviderAttemptValidation(database.pool, last.id, checked.status === 'usable' ? 'accepted' : 'refused');
             if (checked.status === 'usable') { result = checked; break; }
             continue;
@@ -73,7 +84,7 @@ export async function processRoadmapGeneration(database: DatabaseConnection, vau
               continue;
             }
             if (decision.reason === 'limit_reached') {
-              const received = [...history.rows].reverse().find((a) => a.attempt_class === 'received');
+              const received = [...history.rows].reverse().find((a) => a.raw_output != null);
               const checked = check(received?.raw_output, work);
               if (checked.usable && checked.proposal) result = checked;
             }
@@ -97,8 +108,12 @@ export async function processRoadmapGeneration(database: DatabaseConnection, vau
             WHERE w.id = $2 AND w.status = 'running' AND w.lease_token = $7 AND a.deactivated_at IS NULL AND r.current_work_id = w.id
               AND EXISTS (SELECT 1 FROM projects p WHERE p.id = w.project_id AND p.account_id = w.account_id)
               AND COALESCE((SELECT transition FROM object_lifecycle_events WHERE project_id = w.project_id AND object_type = 'project' AND object_id = w.project_id::text ORDER BY transition_order DESC LIMIT 1), '') <> 'archived'`, [attemptId, workId, work.cycle_id, active.modelConfigId, history.rows.length + 1, now(), token]);
-          if (inserted.rowCount !== 1) return;
-          const feedback = last?.attempt_class === 'received' ? check(last.raw_output, work).issues : [];
+          if (inserted.rowCount !== 1) {
+            const stopped = await database.pool.query(`UPDATE work_items SET status = 'failed', completed_at = $3, outcome = '{"status":"superseded"}'::jsonb WHERE id = $1 AND status = 'running' AND lease_token = $2`, [workId, token, now()]);
+            if (stopped.rowCount) await database.pool.query('UPDATE roadmap_generation_runs SET completed_at = $2 WHERE work_id = $1', [workId, now()]);
+            return;
+          }
+          const feedback = last?.raw_output != null ? check(last.raw_output, work).issues : [];
           try {
             const response = await invokePiAi({ ...session, input: JSON.stringify({ context: work.context, previousOutput: last?.raw_output, validationErrors: feedback }), systemPrompt: 'Design backwards from the confirmed performances to the estimated starting point. Do not create exercises. Return the complete roadmap using the tool, preserving the exact confirmed performance IDs and descriptions. Correct all reported deterministic checks.', tools: [proposalTool], silenceTimeoutMs: 60_000, now, onPayload: async (payload, model) => { const adjusted = session.onPayload(payload, model); await recordProviderAttemptRequestCapabilities(database.pool, attemptId, session.capabilities); return adjusted; } });
             const usage = usageForCost(response.observedUsage);
@@ -123,10 +138,14 @@ export async function processRoadmapGeneration(database: DatabaseConnection, vau
     const account = await client.query('SELECT id FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE', [work.account_id]);
     const snapshot = project.rowCount && account.rowCount ? await readProjectSnapshot(client, work.account_id, work.project_id) : null;
     if (!snapshot || current.rows[0]?.status !== 'running' || current.rows[0].lease_token !== token) { await client.query('ROLLBACK'); return; }
-    if (snapshot.roadmap?.version !== work.roadmap_version || snapshot.performances?.version !== work.performance_version) {
+    if (snapshot.roadmap?.version !== work.roadmap_version) {
       await client.query("UPDATE work_items SET status = 'failed', completed_at = $2, outcome = '{\"status\":\"superseded\"}'::jsonb WHERE id = $1", [workId, now()]);
       await client.query('UPDATE roadmap_generation_runs SET completed_at = $2 WHERE work_id = $1', [workId, now()]);
       await client.query('COMMIT'); return;
+    }
+    if (snapshot.performances?.version !== work.performance_version) {
+      result = null;
+      failure = 'performances_changed';
     }
     await client.query(`UPDATE project_roadmaps SET status = $2, proposal = $3::jsonb, issues = $4::jsonb, failure = $5 WHERE project_id = $1 AND current_work_id = $6`, [work.project_id, result ? 'proposed' : 'failed', JSON.stringify(result?.proposal ?? null), JSON.stringify(result?.issues ?? []), result ? null : failure, workId]);
     const next = await readProjectSnapshot(client, work.account_id, work.project_id);
