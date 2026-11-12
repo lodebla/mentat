@@ -60,7 +60,15 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     await page.getByTestId('login-submit').click();
     await page.waitForURL('/', { timeout: 10_000 });
     await expect(page.getByRole('link', { name: 'Amministrazione' })).toBeVisible();
-
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('link', { name: 'Account e accessi' })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await page.waitForURL('/account');
+    await expect(page.getByRole('heading', { name: 'Account e accessi' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Accessi attivi' })).toBeVisible();
+    await expect(page.getByRole('listitem').filter({ hasText: 'Chrome' })).toContainText('Ultimo utilizzo');
+    await expect(page.getByRole('button', { name: 'Revoca tutti gli accessi' })).toBeEnabled();
+    await page.goto('/');
     await page.getByRole('link', { name: 'Amministrazione' }).click();
     await page.waitForURL('/admin');
     await expect(page.getByRole('heading', { name: 'Amministrazione dell’istanza' })).toBeVisible();
@@ -69,7 +77,14 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     await page.getByLabel('Email', { exact: true }).fill('learner@example.test');
     await page.getByLabel('Password iniziale (almeno 12 caratteri)').fill('a-learner-test-password');
     await page.getByRole('button', { name: 'Crea account' }).click();
-    await expect(page.getByRole('listitem').filter({ hasText: 'learner@example.test' })).toContainText('email non verificata');
+    const learnerRow = page.getByRole('listitem').filter({ hasText: 'learner@example.test' });
+    await expect(learnerRow).toContainText('account attivo');
+    await expect(learnerRow).toContainText('email non verificata');
+    await learnerRow.getByRole('button', { name: 'Disattiva account' }).click();
+    await expect(learnerRow).toContainText('account disattivato');
+    await expect(page.getByRole('status')).toContainText('nuovi lavori sono sospesi');
+    await learnerRow.getByRole('button', { name: 'Riattiva account' }).click();
+    await expect(learnerRow).toContainText('account attivo');
   } finally {
     const browserState = await page.evaluate(() => {
       const form = document.querySelector('form');

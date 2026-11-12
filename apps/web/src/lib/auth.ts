@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import argon2 from 'argon2';
 import type { Session } from '@mentat/contract';
@@ -18,6 +18,12 @@ export interface SessionAccount {
   readonly username: string | null;
   readonly isAdmin: boolean;
   readonly emailVerified: boolean;
+  readonly passwordChangeRequired: boolean;
+}
+
+interface CreateSessionOptions {
+  readonly client?: PoolClient;
+  readonly userAgent?: string | null;
 }
 
 export function hashSecret(secret: string): string {
@@ -58,14 +64,15 @@ export async function issueEmailToken(
 export async function createSession(
   runtime: WebRuntime,
   account: SessionAccount,
-  client?: PoolClient,
+  options: CreateSessionOptions = {},
 ): Promise<{ session: Session; cookie: string }> {
   const token = randomBytes(32).toString('base64url');
   const issuedAt = runtime.clock.now();
   const expiresAt = new Date(issuedAt.getTime() + sessionLifetimeSeconds * 1000);
-  await (client ?? runtime.database.pool).query(
-    'INSERT INTO sessions (token_hash, account_id, issued_at, expires_at) VALUES ($1, $2, $3, $4)',
-    [hashSecret(token), account.accountId, issuedAt, expiresAt],
+  await (options.client ?? runtime.database.pool).query(
+    `INSERT INTO sessions (id, token_hash, account_id, user_agent, issued_at, last_used_at, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $5, $6)`,
+    [randomUUID(), hashSecret(token), account.accountId, options.userAgent?.slice(0, 512) ?? null, issuedAt, expiresAt],
   );
 
   const secure = process.env.MENTAT_ALLOW_INSECURE_COOKIES === '1' && process.env.NODE_ENV !== 'production' ? '' : '; Secure';
@@ -75,23 +82,35 @@ export async function createSession(
   };
 }
 
-export async function authenticatedSession(runtime: WebRuntime, request: Request): Promise<Session | null> {
-  const token = readCookie(request.headers.get('cookie'), sessionCookieName);
-  if (!token) {
+export async function authenticatedSession(
+  runtime: WebRuntime,
+  request: Request,
+  options: { readonly allowPasswordChangeRequired?: boolean } = {},
+): Promise<Session | null> {
+  const tokenHash = currentSessionTokenHash(request);
+  if (!tokenHash) {
     return null;
   }
 
   const result = await runtime.database.pool.query<{
+    session_id: string;
     account_id: string;
     email: string;
     username: string | null;
     is_admin: boolean;
     email_verified_at: Date | null;
+    password_change_required: boolean;
   }>(
-    `SELECT a.id AS account_id, a.email, a.username, a.is_admin, a.email_verified_at
-     FROM sessions s JOIN accounts a ON a.id = s.account_id
-     WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2`,
-    [hashSecret(token), runtime.clock.now()],
+    `UPDATE sessions AS s
+     SET last_used_at = $2
+     FROM accounts AS a
+     WHERE s.account_id = a.id AND s.token_hash = $1
+       AND s.revoked_at IS NULL AND s.expires_at > $2
+       AND a.deactivated_at IS NULL
+       AND ($3::boolean OR NOT a.password_change_required)
+     RETURNING s.id AS session_id, a.id AS account_id, a.email, a.username, a.is_admin,
+               a.email_verified_at, a.password_change_required`,
+    [tokenHash, runtime.clock.now(), options.allowPasswordChangeRequired === true],
   );
   const account = result.rows[0];
   return account
@@ -101,9 +120,33 @@ export async function authenticatedSession(runtime: WebRuntime, request: Request
         username: account.username,
         isAdmin: account.is_admin,
         emailVerified: account.email_verified_at !== null,
+        passwordChangeRequired: account.password_change_required,
       }
     : null;
 }
+
+export function currentSessionTokenHash(request: Request): string | null {
+  const token = readCookie(request.headers.get('cookie'), sessionCookieName);
+  return token ? hashSecret(token) : null;
+}
+export function describeUserAgent(userAgent: string | null): { readonly browser: string; readonly device: string } {
+  const value = userAgent ?? '';
+  const browser = /\bEdg\//i.test(value) ? 'Edge'
+    : /\bOPR\//i.test(value) ? 'Opera'
+      : /\bFirefox\//i.test(value) ? 'Firefox'
+        : /\bChrome\//i.test(value) ? 'Chrome'
+          : /\bSafari\//i.test(value) ? 'Safari'
+            : 'Browser non identificato';
+  const device = /\b(?:iPhone|iPad|iPod)\b/i.test(value) ? 'iOS'
+    : /\bAndroid\b/i.test(value) ? 'Android'
+      : /\bWindows\b/i.test(value) ? 'Windows'
+        : /\bMacintosh\b|\bMac OS X\b/i.test(value) ? 'macOS'
+          : /\bLinux\b/i.test(value) ? 'Linux'
+            : /\bCrOS\b/i.test(value) ? 'ChromeOS'
+              : 'Dispositivo non identificato';
+  return { browser, device };
+}
+
 
 export async function consumeLoginAttempt(runtime: WebRuntime, identifier: string): Promise<boolean> {
   const now = runtime.clock.now();
