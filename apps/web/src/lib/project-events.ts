@@ -16,6 +16,10 @@ export interface ProjectEventRow {
   support_deleted: boolean;
 }
 
+export function isProjectSnapshotEvent(eventType: string): boolean {
+  return eventType.startsWith('project_') && eventType !== 'project_support_deleted';
+}
+
 export function projectEventFromRow(row: ProjectEventRow): ProjectEvent | null {
   const event: unknown = {
     v: row.schema_version,

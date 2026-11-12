@@ -1,5 +1,5 @@
 import { authenticatedSession } from '../../../../../../src/lib/auth';
-import { projectEventFromRow, type ProjectEventRow } from '../../../../../../src/lib/project-events';
+import { isProjectSnapshotEvent, projectEventFromRow, type ProjectEventRow } from '../../../../../../src/lib/project-events';
 import { errorResponse, jsonResponse } from '../../../../../../src/lib/http';
 import { getRuntime } from '../../../../../../src/lib/runtime';
 import { readProjectSnapshot } from '../../../../../../src/lib/projects';
@@ -59,12 +59,12 @@ export async function GET(
   );
 
   const hasOlderPage = result.rows.length > limit;
-  const snapshot = result.rows.some((row) => row.event_type.startsWith('project_'))
+  const snapshot = result.rows.some((row) => isProjectSnapshotEvent(row.event_type))
     ? await readProjectSnapshot(runtimeState.database, session.accountId, projectId, includeArchivedText === 'true')
     : null;
   const pageRows = result.rows.slice(0, limit);
   const events = pageRows.reverse().map((row) => projectEventFromRow(
-    snapshot && row.event_type.startsWith('project_') ? { ...row, data: snapshot } : row,
+    snapshot && isProjectSnapshotEvent(row.event_type) ? { ...row, data: snapshot } : row,
   ));
   if (events.some((event) => event === null)) {
     return errorResponse('event_contract_invalid', 'The event history uses an incompatible contract.', 503);

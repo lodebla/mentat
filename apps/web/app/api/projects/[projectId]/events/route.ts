@@ -2,7 +2,7 @@ import { Value } from '@sinclair/typebox/value';
 import { listProjectModelVerificationWorks, type ProjectModelVerificationWorkRecord } from '@mentat/db';
 import { ProvisionalProjectEventSchema, type ProvisionalProjectEvent } from '@mentat/contract';
 import { authenticatedSession } from '../../../../../src/lib/auth';
-import { controlEvent, confirmedProjectEvent, projectEventFromRow, type ProjectEventRow } from '../../../../../src/lib/project-events';
+import { controlEvent, confirmedProjectEvent, isProjectSnapshotEvent, projectEventFromRow, type ProjectEventRow } from '../../../../../src/lib/project-events';
 import { errorResponse } from '../../../../../src/lib/http';
 import { getRuntime } from '../../../../../src/lib/runtime';
 import { readProjectSnapshot } from '../../../../../src/lib/projects';
@@ -284,7 +284,7 @@ export async function GET(
             }
 
             const includeArchived = events.rows.some((row) => row.event_type === 'project_archived');
-            const projectSnapshot = events.rows.some((row) => row.event_type.startsWith('project_'))
+            const projectSnapshot = events.rows.some((row) => isProjectSnapshotEvent(row.event_type))
               ? await readProjectSnapshot(runtimeState.database, session.accountId, projectId, includeArchived)
               : null;
             let expectedSeq = cursor + 1;
@@ -301,7 +301,7 @@ export async function GET(
                 });
                 return;
               }
-              const eventRow = projectSnapshot && row.event_type.startsWith('project_')
+              const eventRow = projectSnapshot && isProjectSnapshotEvent(row.event_type)
                 ? { ...row, data: projectSnapshot }
                 : row;
               const event = projectEventFromRow(eventRow);
