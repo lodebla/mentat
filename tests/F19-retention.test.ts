@@ -54,6 +54,16 @@ describe('technical retention', () => {
       expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 0 });
       await database.pool.query(`UPDATE model_verifications SET status = 'passed' WHERE id = $1`, [active]);
       expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 1 });
+      await database.pool.query(
+        `UPDATE provider_attempts SET completed_at = $2 WHERE verification_id = $1 AND attempt_number = 2`,
+        [closed, old],
+      );
+      await environment.startWorker();
+      expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 0 });
+      const afterStartup = await database.pool.query(
+        'SELECT raw_output FROM provider_attempts WHERE verification_id = $1 AND attempt_number = 2', [closed],
+      );
+      expect(afterStartup.rows[0]?.raw_output).toBeNull();
     } finally {
       await database.pool.end();
     }
