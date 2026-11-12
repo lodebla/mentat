@@ -63,7 +63,7 @@ export function applyModelVerificationPayloadPolicy(
   }
   const tools = Array.isArray(source.tools) ? source.tools : [];
   const strict = tools.map(strictTool);
-  const next = { ...source, tools: strict.map(({ tool }) => tool) };
+  const next: Record<string, unknown> = { ...source, tools: strict.map(({ tool }) => tool) };
   next.tool_choice = 'required';
   next.parallel_tool_calls = false;
   return {

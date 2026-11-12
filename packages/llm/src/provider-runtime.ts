@@ -1,5 +1,7 @@
 import {
   normalizeContext,
+  type Api,
+  type AssistantMessage,
   type FetchFunction,
   type AssistantMessageEvent,
   type Model,
@@ -11,7 +13,7 @@ import {
 
 export interface PiAiInvocationInput {
   readonly provider: Provider;
-  readonly model: Model;
+  readonly model: Model<Api>;
   readonly input: string;
   readonly apiKey?: string;
   readonly silenceTimeoutMs: number;
@@ -20,7 +22,7 @@ export interface PiAiInvocationInput {
   readonly tools?: readonly Tool[];
   readonly reasoning?: ThinkingLevel;
   readonly onEvent?: (event: AssistantMessageEvent) => void;
-  readonly onPayload?: (payload: unknown, model: Model) => unknown | undefined | Promise<unknown | undefined>;
+  readonly onPayload?: (payload: unknown, model: Model<Api>) => unknown | undefined | Promise<unknown | undefined>;
   readonly now?: () => Date;
 }
 

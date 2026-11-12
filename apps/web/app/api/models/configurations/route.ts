@@ -11,16 +11,16 @@ export const dynamic = 'force-dynamic';
 async function requireOperator(request: Request) {
   const runtimeState = await getRuntime();
   const session = await authenticatedSession(runtimeState, request);
-  if (!session) return { response: errorResponse('unauthorized', 'Sign in to continue.', 401) };
+  if (!session) return { authorized: false as const, response: errorResponse('unauthorized', 'Sign in to continue.', 401) };
   if (!session.isAdmin || runtimeState.auth.deploymentMode !== 'self-hosted') {
-    return { response: errorResponse('forbidden', 'Administrator access is required.', 403) };
+    return { authorized: false as const, response: errorResponse('forbidden', 'Administrator access is required.', 403) };
   }
-  return { runtimeState, session };
+  return { authorized: true as const, runtimeState, session };
 }
 
 export async function GET(request: Request): Promise<Response> {
   const authorized = await requireOperator(request);
-  if ('response' in authorized) return authorized.response;
+  if (!authorized.authorized) return authorized.response;
   const configurations = await listProviderModelConfigurations(authorized.runtimeState);
   return Value.Check(ModelConfigurationListSchema, configurations)
     ? jsonResponse(configurations)
@@ -29,7 +29,7 @@ export async function GET(request: Request): Promise<Response> {
 
 export async function POST(request: Request): Promise<Response> {
   const authorized = await requireOperator(request);
-  if ('response' in authorized) return authorized.response;
+  if (!authorized.authorized) return authorized.response;
   try {
     const receipt = await saveProviderModelConfiguration(
       authorized.runtimeState,

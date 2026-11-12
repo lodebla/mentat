@@ -7,6 +7,7 @@ import {
   type ThinkingLevel,
 } from '@earendil-works/pi-ai';
 import type { CatalogPrice } from '@mentat/engine';
+import type { ModelConfigurationRequest, ProviderApi } from '@mentat/contract';
 import { anthropicProvider } from '@earendil-works/pi-ai/providers/anthropic';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import * as anthropicMessages from '@earendil-works/pi-ai/api/anthropic-messages';
