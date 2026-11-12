@@ -606,6 +606,38 @@ describe('transactional contracts of evaluative work', () => {
     await environment.startWorker();
   }, 120_000);
 
+  it('returns command_id_reused for concurrent reuse across projects', async () => {
+    const projectA = await createReadyProject('Command collision A');
+    const projectB = await createReadyProject('Command collision B');
+    const exerciseA = await seedExercise(projectA, choiceItem);
+    const exerciseB = await seedExercise(projectB, choiceItem);
+    const commandId = newCommandId();
+    const blocker = await database.pool.connect();
+    let results: PromiseSettledResult<unknown>[];
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query('LOCK TABLE commands IN SHARE MODE');
+      const pending = Promise.allSettled([
+        client.submitExerciseAnswer(projectA, { commandId, exerciseId: exerciseA, answer: choiceAnswer }),
+        client.submitExerciseAnswer(projectB, { commandId, exerciseId: exerciseB, answer: choiceAnswer }),
+      ]);
+      await eventually(async () => {
+        const result = await database.pool.query<{ count: string }>(
+          `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+        );
+        return Number(result.rows[0]?.count ?? 0);
+      }, (count) => count >= 2, 'Both concurrent commands did not reach the lock barrier.');
+      await blocker.query('COMMIT');
+      results = await pending;
+    } finally {
+      await blocker.query('ROLLBACK').catch(() => undefined);
+      blocker.release();
+    }
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+    expect(rejected?.reason).toMatchObject({ status: 409, code: 'command_id_reused' });
+  }, 90_000);
+
   it('reserves the learner budget atomically across projects without serialising their jobs', async () => {
     providerRequests = 0;
     providerScript = [];
