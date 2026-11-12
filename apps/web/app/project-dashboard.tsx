@@ -10,6 +10,58 @@ interface PendingCommand {
   readonly goal: ProjectGoal;
 }
 
+interface PendingFocusCommand {
+  readonly commandId: string;
+  readonly expectedActivationVersion: number;
+  readonly nodeId: string;
+  readonly sessionId?: string;
+}
+
+function isPendingCommand(value: unknown): value is PendingCommand {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  const goal = candidate.goal;
+  if (typeof goal !== 'object' || goal === null) return false;
+  const values = goal as Record<string, unknown>;
+  return typeof candidate.commandId === 'string'
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(candidate.commandId)
+    && typeof candidate.topic === 'string'
+    && typeof values.expectedKnowledge === 'string'
+    && typeof values.expectedCapabilities === 'string';
+}
+
+function restorePendingCommand(storageKey: string): PendingCommand | null {
+  try {
+    const stored = localStorage.getItem(storageKey);
+    if (!stored) return null;
+    const value: unknown = JSON.parse(stored);
+    if (isPendingCommand(value)) return value;
+    localStorage.removeItem(storageKey);
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function savePendingCommand(storageKey: string, command: PendingCommand): void {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(command));
+  } catch {
+    // The current page can still retry the in-memory command if browser storage is unavailable.
+  }
+}
+
+function clearPendingCommand(storageKey: string): void {
+  try {
+    localStorage.removeItem(storageKey);
+  } catch {
+    // The persisted copy is best-effort; command receipts remain authoritative on the server.
+  }
+}
+
+function pendingCommandStorageKey(accountId: string): string {
+  return `mentat.pending-project-command.${accountId}`;
+}
 interface ProvisionalDisplay {
   readonly turnId: string | null;
   readonly workId: string | null;
@@ -42,11 +94,26 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   const [topic, setTopic] = useState('');
   const [expectedKnowledge, setExpectedKnowledge] = useState('');
   const [expectedCapabilities, setExpectedCapabilities] = useState('');
+  const [nodeIds, setNodeIds] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [pending, setPending] = useState<PendingCommand | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const streams = useRef(new Map<string, EventSource>());
+  const pendingFocusCommands = useRef(new Map<string, PendingFocusCommand>());
+  const staleFocusProjects = useRef(new Set<string>());
   const active = useRef(false);
+  const pendingStorageKey = pendingCommandStorageKey(account.accountId);
+
+  useEffect(() => {
+    const restored = restorePendingCommand(pendingStorageKey);
+    if (restored) {
+      setPending(restored);
+      setTopic(restored.topic);
+      setExpectedKnowledge(restored.goal.expectedKnowledge);
+      setExpectedCapabilities(restored.goal.expectedCapabilities);
+      setMessage('Il comando precedente non è stato confermato. Puoi riprenderlo con lo stesso identificatore.');
+    }
+  }, [pendingStorageKey]);
 
   const applySnapshot = useCallback((snapshot: ProjectSnapshot) => {
     const summary = summaryFromSnapshot(snapshot);
@@ -64,26 +131,50 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   }, []);
 
   const applyEvent = useCallback((event: ProjectEvent) => {
-    if (event.type !== 'project_creation_accepted' && event.type !== 'project_created' && event.type !== 'project_creation_failed') return;
-    applySnapshot(event.data);
-    const confirmedTurnId = event.refs.turnId;
-    if (confirmedTurnId) {
-      setProvisionalTurns((current) => {
+    if (event.type === 'project_creation_accepted' || event.type === 'project_created' || event.type === 'project_creation_failed') {
+      applySnapshot(event.data);
+      const confirmedTurnId = event.refs.turnId;
+      if (confirmedTurnId) {
+        setProvisionalTurns((current) => {
+          const existing = current.get(event.projectId);
+          if (existing?.turnId !== confirmedTurnId) return current;
+          const next = new Map(current);
+          next.delete(event.projectId);
+          return next;
+        });
+      }
+      if (event.type === 'project_creation_accepted') {
+        setMessage(`Progetto in creazione: ${event.data.topic}.`);
+      } else if (event.type === 'project_created') {
+        setMessage(`Progetto creato: ${event.data.topic}.`);
+      } else {
+        setMessage(`Creazione non riuscita: ${event.data.topic}.`);
+      }
+      return;
+    }
+    if (event.type === 'session_switched') {
+      setProjects((current) => current.map((project) => project.projectId === event.projectId
+        ? { ...project, asOfSeq: Math.max(project.asOfSeq, event.seq) }
+        : project));
+      setProjectSnapshots((current) => {
         const existing = current.get(event.projectId);
-        if (existing?.turnId !== confirmedTurnId) return current;
-        const next = new Map(current);
-        next.delete(event.projectId);
-        return next;
+        if (!existing || existing.asOfSeq > event.seq) return current;
+        return new Map(current).set(event.projectId, { ...existing, focus: event.data, asOfSeq: event.seq });
+      });
+      const activeSession = event.data.sessions.find((session) => session.sessionId === event.data.activeSessionId);
+      if (!staleFocusProjects.current.has(event.projectId)) {
+        setMessage(activeSession ? `Sessione attiva sul nodo ${activeSession.nodeId}.` : 'Sessione didattica aggiornata.');
+      }
+      return;
+    }
+    if (event.type.startsWith('exercise_')) {
+      void client.getProject(event.projectId).then((snapshot) => {
+        if (active.current) applySnapshot(snapshot);
+      }).catch(() => {
+        if (active.current) setMessage('L’attività è stata aggiornata; ricarica per riallineare la sessione sospesa.');
       });
     }
-    if (event.type === 'project_creation_accepted') {
-      setMessage(`Progetto in creazione: ${event.data.topic}.`);
-    } else if (event.type === 'project_created') {
-      setMessage(`Progetto creato: ${event.data.topic}.`);
-    } else if (event.type === 'project_creation_failed') {
-      setMessage(`Creazione non riuscita: ${event.data.topic}.`);
-    }
-  }, [applySnapshot]);
+  }, [applySnapshot, client]);
   const applyProvisional = useCallback((event: ProvisionalProjectEvent) => {
     setProvisionalTurns((current) => {
       const next = new Map(current);
@@ -248,10 +339,14 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
         streams.current.delete(projectId);
         if (active.current) setMessage('È disponibile una nuova versione. Ricarica la pagina per continuare.');
       },
-      onClosed: () => {
+      onClosed: (event) => {
         source.close();
         streams.current.delete(projectId);
-        if (active.current) setMessage('L’account è in chiusura; il flusso è stato terminato.');
+        if (active.current) {
+          setMessage(event.reason === 'server_shutdown'
+            ? 'Il server si sta arrestando. Il flusso sarà riallineato al prossimo accesso.'
+            : 'L’account è in chiusura; il flusso è stato terminato.');
+        }
       },
       onError: () => markStreamReconnecting(projectId),
     });
@@ -310,6 +405,57 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       setBusy(false);
     }
   }
+
+  async function changeFocus(projectId: string, nodeId: string, sessionId?: string) {
+    const snapshot = projectSnapshots.get(projectId);
+    const destinationNodeId = nodeId.trim();
+    if (!snapshot || !destinationNodeId) return;
+    staleFocusProjects.current.delete(projectId);
+
+    const previous = pendingFocusCommands.current.get(projectId);
+    const command = previous && previous.nodeId === destinationNodeId && previous.sessionId === sessionId
+      ? previous
+      : {
+          commandId: newCommandId(),
+          expectedActivationVersion: snapshot.focus.activationVersion,
+          nodeId: destinationNodeId,
+          ...(sessionId ? { sessionId } : {}),
+        };
+    pendingFocusCommands.current.set(projectId, command);
+    setBusy(true);
+    setMessage(`Attivazione del nodo ${destinationNodeId}…`);
+    try {
+      await client.activateSession(projectId, command);
+      pendingFocusCommands.current.delete(projectId);
+      setMessage('Cambio richiesto; la sessione attiva si aggiorna dal flusso del progetto.');
+    } catch (error) {
+      if (error instanceof MentatApiError && error.code === 'stale') {
+        pendingFocusCommands.current.delete(projectId);
+        staleFocusProjects.current.add(projectId);
+        setMessage('Questa scheda non era aggiornata. La sessione precedente è in sola lettura; riallineamento in corso.');
+        try {
+          applySnapshot(await client.getProject(projectId));
+        } catch {
+          setMessage('Questa scheda non era aggiornata. Ricarica per riallineare la sessione attiva.');
+        }
+      } else if (error instanceof MentatApiError && error.code === 'conflict') {
+        pendingFocusCommands.current.delete(projectId);
+        const conflictType = error.details && 'conflictType' in error.details ? error.details.conflictType : null;
+        setMessage(conflictType === 'exercise_answer_required'
+          ? 'Rispondi all’esercizio aperto o scegli «Non lo so» prima di cambiare nodo.'
+          : error.message);
+      } else {
+        setMessage(error instanceof MentatApiError ? error.message : 'Il cambio non è stato confermato. Riprova lo stesso comando.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function submitNodeFocus(event: FormEvent<HTMLFormElement>, projectId: string) {
+    event.preventDefault();
+    void changeFocus(projectId, nodeIds.get(projectId) ?? '');
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const command = pending ?? {
@@ -321,11 +467,13 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       },
     };
     if (!command.topic || !command.goal.expectedKnowledge || !command.goal.expectedCapabilities) return;
+    savePendingCommand(pendingStorageKey, command);
     setPending(command);
     setBusy(true);
     setMessage('Invio del comando…');
     try {
       const receipt = await client.createProject(command);
+      clearPendingCommand(pendingStorageKey);
       setPending(null);
       setTopic('');
       setExpectedKnowledge('');
@@ -334,6 +482,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       subscribeProject(receipt.projectId, receipt.seq - 1);
     } catch (error) {
       if (error instanceof MentatApiError && (error.code === 'stale' || error.code === 'conflict' || error.code === 'command_id_reused')) {
+        clearPendingCommand(pendingStorageKey);
         setPending(null);
         setMessage(error.code === 'stale'
           ? 'Questa scheda non era aggiornata. Lo stato è stato rifiutato; ricarica prima di riprovare.'
@@ -445,12 +594,67 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
               <li key={project.projectId}>
                 <strong>{project.topic}</strong> — {project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}
                 {snapshot && (
-                  <section aria-label={`Conversazione iniziale per ${snapshot.topic}`}>
-                    <p><strong>Mentat:</strong> Cosa ti aspetti di sapere?</p>
-                    <p><strong>Tu:</strong> {snapshot.goal?.expectedKnowledge ?? 'Risposta non registrata.'}</p>
-                    <p><strong>Mentat:</strong> Cosa ti aspetti di saper fare?</p>
-                    <p><strong>Tu:</strong> {snapshot.goal?.expectedCapabilities ?? 'Risposta non registrata.'}</p>
-                  </section>
+                  <>
+                    <section aria-label={`Conversazione iniziale per ${snapshot.topic}`}>
+                      <p><strong>Mentat:</strong> Cosa ti aspetti di sapere?</p>
+                      <p><strong>Tu:</strong> {snapshot.goal?.expectedKnowledge ?? 'Risposta non registrata.'}</p>
+                      <p><strong>Mentat:</strong> Cosa ti aspetti di saper fare?</p>
+                      <p><strong>Tu:</strong> {snapshot.goal?.expectedCapabilities ?? 'Risposta non registrata.'}</p>
+                    </section>
+                    <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
+                      <h3>Focus didattico</h3>
+                      <p>Versione di attivazione: <span data-testid={`activation-version-${snapshot.projectId}`}>{snapshot.focus.activationVersion}</span>.</p>
+                      {snapshot.focus.activeSessionId ? (
+                        <p data-testid={`active-session-${snapshot.projectId}`}>
+                          Sessione attiva sul nodo {snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId ?? 'sconosciuto'}.
+                        </p>
+                      ) : <p>Nessuna sessione didattica attiva.</p>}
+                      <form onSubmit={(event) => submitNodeFocus(event, snapshot.projectId)}>
+                        <label htmlFor={`focus-node-${snapshot.projectId}`}>ID del nodo per {snapshot.topic}</label>
+                        <input
+                          id={`focus-node-${snapshot.projectId}`}
+                          value={nodeIds.get(snapshot.projectId) ?? ''}
+                          onChange={(event) => setNodeIds((current) => new Map(current).set(snapshot.projectId, event.target.value))}
+                          disabled={busy || project.status !== 'ready'}
+                          required
+                          maxLength={128}
+                        />
+                        <button type="submit" data-testid={`activate-node-${snapshot.projectId}`} disabled={busy || project.status !== 'ready'}>
+                          Attiva nodo
+                        </button>
+                      </form>
+                      {snapshot.focus.sessions.length > 0 && (
+                        <ul aria-label={`Sessioni didattiche per ${snapshot.topic}`}>
+                          {snapshot.focus.sessions.map((learningSession) => (
+                            <li key={learningSession.sessionId} data-testid={`learning-session-${learningSession.sessionId}`}>
+                              <p>{learningSession.status === 'active' ? 'Sessione attiva' : 'Sessione sospesa'} sul nodo {learningSession.nodeId}.</p>
+                              {learningSession.status === 'suspended' && (
+                                <p aria-readonly="true" data-testid={`session-readonly-${learningSession.sessionId}`}>
+                                  Questa sessione è sospesa e in sola lettura.
+                                </p>
+                              )}
+                              {learningSession.activities.length > 0 && (
+                                <ul aria-label={`Attività conservate sul nodo ${learningSession.nodeId}`}>
+                                  {learningSession.activities.map((activity) => (
+                                    <li key={activity.exerciseId}>Esercizio {activity.exerciseId}: {activity.phase}.</li>
+                                  ))}
+                                </ul>
+                              )}
+                              {learningSession.status === 'suspended' && (
+                                <button
+                                  type="button"
+                                  disabled={busy || project.status !== 'ready'}
+                                  onClick={() => void changeFocus(snapshot.projectId, learningSession.nodeId, learningSession.sessionId)}
+                                >
+                                  Riprendi nodo {learningSession.nodeId}
+                                </button>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </section>
+                  </>
                 )}
                 {provisional && (
                   <section

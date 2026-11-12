@@ -1,8 +1,9 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { createServer } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import next from 'next';
-import { closeRuntime, getRuntime } from './lib/runtime.js';
+import { beginWebShutdown, closeRuntime, getRuntime, isWebDraining } from './lib/runtime.js';
 
 const appDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dev = process.env.NODE_ENV !== 'production';
@@ -14,7 +15,26 @@ const app = next({
 await app.prepare();
 await getRuntime();
 
-const server = createServer(app.getRequestHandler());
+const requestHandler = app.getRequestHandler();
+const server = createServer((request, response) => {
+  const method = request.method;
+  if (
+    isWebDraining()
+    && request.url?.startsWith('/api/')
+    && (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE')
+  ) {
+    response.writeHead(503, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    });
+    response.end(JSON.stringify({
+      error: 'server_draining',
+      message: 'The server is stopping and cannot accept changes.',
+    }));
+    return;
+  }
+  void requestHandler(request, response);
+});
 const upgradeHandler = app.getUpgradeHandler();
 server.on('upgrade', (request, socket, head) => {
   void upgradeHandler(request, socket, head).catch((error: unknown) => {
@@ -30,11 +50,16 @@ server.listen(port, host, () => {
   console.log(`WEB_READY http://${host}:${actualPort}`);
 });
 
+const shutdownDrainMilliseconds = 1_000;
 let closing = false;
 const shutdown = () => {
   if (closing) return;
   closing = true;
-  const serverClosed = new Promise<void>((resolveServerClose) => {
+  beginWebShutdown();
+  console.log('WEB_DRAINING');
+  void (async () => {
+    await delay(shutdownDrainMilliseconds);
+    const { promise: serverClosed, resolve: resolveServerClose } = Promise.withResolvers<void>();
     server.close((error) => {
       if (error) {
         console.error('Web server did not close cleanly:', error);
@@ -42,9 +67,9 @@ const shutdown = () => {
       }
       resolveServerClose();
     });
-  });
-  server.closeAllConnections();
-  void (async () => {
+    const forceCloseTimer = setTimeout(() => server.closeAllConnections(), 5_000);
+    await serverClosed;
+    clearTimeout(forceCloseTimer);
     try {
       await app.close();
     } catch (error) {
@@ -57,7 +82,6 @@ const shutdown = () => {
       console.error('Web runtime did not close cleanly:', error);
       process.exitCode = 1;
     }
-    await serverClosed;
   })();
 };
 process.once('SIGTERM', shutdown);

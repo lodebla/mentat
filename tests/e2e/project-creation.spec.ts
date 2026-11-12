@@ -1,6 +1,6 @@
 import { createServer, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
 
 interface ControlledProvider {
   readonly endpoint: string;
@@ -150,6 +150,74 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(mirrorPage.getByRole('listitem')).toContainText('Come un log replicato resta coerente.');
     await expect(mirrorPage.getByRole('listitem')).toContainText('Diagnosticare uno split brain.');
 
+    const focusVersionTestId = `activation-version-${receipt.projectId}`;
+    const activeFocusTestId = `active-session-${receipt.projectId}`;
+    await page.getByLabel('ID del nodo per Progetto Playwright').fill('node-base');
+    await page.getByTestId(`activate-node-${receipt.projectId}`).click();
+    await expect(page.getByTestId(focusVersionTestId)).toHaveText('1');
+    await expect(page.getByTestId(activeFocusTestId)).toContainText('node-base');
+    await expect(mirrorPage.getByTestId(focusVersionTestId)).toHaveText('1');
+    await expect(mirrorPage.getByTestId(activeFocusTestId)).toContainText('node-base');
+
+    let activationRequests = 0;
+    const activationBarrier = Promise.withResolvers<void>();
+    const holdActivation = async (route: Route) => {
+      if (route.request().method() !== 'POST') {
+        await route.continue();
+        return;
+      }
+      activationRequests += 1;
+      if (activationRequests === 2) activationBarrier.resolve();
+      await activationBarrier.promise;
+      await route.continue();
+    };
+    await page.route('**/api/projects/*/commands/activate_session', holdActivation);
+    await mirrorPage.route('**/api/projects/*/commands/activate_session', holdActivation);
+    const pageActivationResponse = page.waitForResponse((response) =>
+      response.url().endsWith('/commands/activate_session') && response.request().method() === 'POST',
+    );
+    const mirrorActivationResponse = mirrorPage.waitForResponse((response) =>
+      response.url().endsWith('/commands/activate_session') && response.request().method() === 'POST',
+    );
+    await page.getByLabel('ID del nodo per Progetto Playwright').fill('node-b');
+    await mirrorPage.getByLabel('ID del nodo per Progetto Playwright').fill('node-c');
+    await Promise.all([
+      page.getByTestId(`activate-node-${receipt.projectId}`).click(),
+      mirrorPage.getByTestId(`activate-node-${receipt.projectId}`).click(),
+    ]);
+    const [pageResponse, mirrorResponse] = await Promise.all([pageActivationResponse, mirrorActivationResponse]);
+    await page.unroute('**/api/projects/*/commands/activate_session');
+    await mirrorPage.unroute('**/api/projects/*/commands/activate_session');
+    expect([pageResponse.status(), mirrorResponse.status()].sort()).toEqual([200, 409]);
+    const winnerNode = pageResponse.status() === 200 ? 'node-b' : 'node-c';
+    const losingPage = pageResponse.status() === 409 ? page : mirrorPage;
+    await expect(losingPage.getByRole('status')).toContainText('Questa scheda non era aggiornata.');
+    await expect(page.getByTestId(focusVersionTestId)).toHaveText('2');
+    await expect(mirrorPage.getByTestId(focusVersionTestId)).toHaveText('2');
+    await expect(page.getByTestId(activeFocusTestId)).toContainText(winnerNode);
+    await expect(mirrorPage.getByTestId(activeFocusTestId)).toContainText(winnerNode);
+    const originalSessionMarker = page.locator('[data-testid^="session-readonly-"]');
+    const originalSessionTestId = await originalSessionMarker.getAttribute('data-testid');
+    expect(originalSessionTestId).toMatch(/^session-readonly-/);
+    const originalSessionId = originalSessionTestId?.replace('session-readonly-', '');
+    if (!originalSessionId) throw new Error('The previous session ID was not shown as suspended.');
+    await expect(page.getByTestId(originalSessionTestId!)).toHaveText('Questa sessione è sospesa e in sola lettura.');
+    await expect(mirrorPage.getByTestId(`session-readonly-${originalSessionId}`)).toHaveText('Questa sessione è sospesa e in sola lettura.');
+    await expect(page.getByTestId(`learning-session-${originalSessionId}`)).toContainText('node-base');
+    await expect(mirrorPage.getByTestId(`learning-session-${originalSessionId}`)).toContainText('node-base');
+
+    let forcedResync = false;
+    const streamCursors: string[] = [];
+    await mirrorPage.route('**/api/projects/*/events*', async (route) => {
+      const url = new URL(route.request().url());
+      if (!forcedResync) {
+        forcedResync = true;
+        url.searchParams.set('after', '999');
+      }
+      streamCursors.push(url.searchParams.get('after') ?? '');
+      await route.continue({ url: url.toString() });
+    });
+
     controlledProvider = await startInterruptedProvider();
     const setup = await page.evaluate(async ({ endpoint, projectId }) => {
       const credentialResponse = await fetch('/api/admin/credentials', {
@@ -201,6 +269,9 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(mirrorPage.getByText('Browser partial response survives reconnect.')).toBeVisible();
     await mirrorPage.reload();
     await expect(mirrorPage.getByText('Browser partial response survives reconnect.')).toBeVisible();
+    await expect.poll(() => streamCursors.length).toBeGreaterThan(1);
+    expect(streamCursors[0]).toBe('999');
+    expect(streamCursors).toContain(String(setup.projectAsOfSeq));
 
     controlledProvider.release();
     await expect(mirrorPage.getByRole('status').filter({ hasText: 'Risposta interrotta. Ultimo testo salvato e recuperabile.' })).toBeVisible();
@@ -250,7 +321,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     const reused = await reusedResponse;
     expect(reused.status()).toBe(409);
     expect(await reused.json()).toMatchObject({ error: 'command_id_reused' });
-    await expect(page.getByRole('listitem')).toHaveCount(1);
+    await expect(page.locator('[data-testid^="project-focus-"]')).toHaveCount(1);
     await page.unroute('**/api/projects');
     await mirrorPage.close();
     mirror = undefined;

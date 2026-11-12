@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
 import { PgBoss } from 'pg-boss';
 import { fixedClock, systemClock } from '@mentat/engine';
-import { createDatabase, secretRotationQueue } from '@mentat/db';
+import { createDatabase, eraseTargetedObject, secretRotationQueue } from '@mentat/db';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { runModelsCommand } from './models';
 
@@ -351,8 +351,38 @@ async function runCredentialsCommand(args: readonly string[]): Promise<void> {
   }
   throw new Error('Usage: mentat credentials list-instance | set-instance --kind <provider_api_key|provider_endpoint> --provider <name> [--conditions-summary <text>] --secret-stdin | disconnect-instance --id <credential-id>');
 }
+const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+async function eraseTarget(args: readonly string[]): Promise<void> {
+  if (args.length !== 2 || (args[0] !== '--project' && args[0] !== '--session')) {
+    throw new Error('Usage: mentat erase --project <id> | --session <id>');
+  }
+  const [option, objectId] = args;
+  if (!objectId || !uuidPattern.test(objectId)) throw new Error('Provide a valid UUID.');
+  const objectType = option === '--project' ? 'project' : 'session';
+  const database = createDatabase();
+  try {
+    const result = await eraseTargetedObject(database.pool, {
+      objectType,
+      objectId,
+      now: currentTime(),
+    });
+    if (result === 'not_found') {
+      throw new Error(`${objectType === 'project' ? 'Project' : 'Session'} not found.`);
+    }
+    const label = objectType === 'project' ? 'Project' : 'Session';
+    console.log(result === 'erased' ? `${label} erased.` : `${label} already erased.`);
+  } finally {
+    await database.pool.end();
+  }
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
+  if (command === 'erase') {
+    await eraseTarget(args);
+    return;
+  }
 
   if (command === 'models') {
     await runModelsCommand(args);
@@ -387,7 +417,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.error('Usage: mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance> | mentat models <list|configure|verify|status>');
+  console.error('Usage: mentat erase --project <id> | --session <id> | mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance> | mentat models <list|configure|verify|status>');
   process.exitCode = 2;
 }
 

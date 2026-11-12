@@ -1,6 +1,7 @@
 import './formats';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
+import { ProjectSessionFocusSchema } from './session-focus';
 
 export const UuidSchema = Type.String({ format: 'uuid' });
 export const ObjectReferencesSchema = Type.Record(Type.String({ minLength: 1 }), UuidSchema, { minProperties: 1 });
@@ -413,6 +414,7 @@ export const ProjectSnapshotSchema = Type.Object(
     goal: Type.Union([ProjectGoalSchema, Type.Null()]),
     status: ProjectStateSchema,
     asOfSeq: Type.Integer({ minimum: 0 }),
+    focus: ProjectSessionFocusSchema,
     createdAt: IsoDateTimeSchema,
     updatedAt: IsoDateTimeSchema,
     archivedAt: Type.Optional(Type.Union([IsoDateTimeSchema, Type.Null()])),
@@ -467,6 +469,7 @@ const projectEventEnvelopeProperties = {
   recordedAt: IsoDateTimeSchema,
   causedBy: Type.Optional(UuidV7Schema),
   refs: ProjectEventRefsSchema,
+  supportDeletionNote: Type.Optional(Type.Literal('supporto cancellato su richiesta')),
 };
 
 function confirmedProjectEventSchema<T extends string, S extends TSchema>(type: T, data: S) {
@@ -487,6 +490,15 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('exercise_evaluation_failed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_retried', ExerciseViewSchema),
   confirmedProjectEventSchema('review_budget_reserved', ReviewBudgetReservationViewSchema),
+  confirmedProjectEventSchema('session_switched', ProjectSessionFocusSchema),
+  confirmedProjectEventSchema(
+    'session_support_deleted',
+    Type.Object({ status: Type.Literal('redacted') }, { additionalProperties: false }),
+  ),
+  confirmedProjectEventSchema(
+    'project_support_deleted',
+    Type.Object({ status: Type.Literal('redacted') }, { additionalProperties: false }),
+  ),
 ] as const;
 
 export const ProjectEventTypeValues = projectEventSchemas.map((event) => event.properties.type.const);
@@ -577,7 +589,7 @@ export const ClientOutdatedEventSchema = Type.Object(
 );
 
 export const ClosedEventSchema = Type.Object(
-  { v: Type.Literal(1), reason: Type.Literal('account_closing') },
+  { v: Type.Literal(1), reason: Type.Union([Type.Literal('account_closing'), Type.Literal('server_shutdown')]) },
   { additionalProperties: false },
 );
 
@@ -597,6 +609,7 @@ export const PageCursorSchema = Type.Integer({ minimum: 0 });
 export const ProjectEventTypeSchema = Type.Union(projectEventSchemas.map((event) => event.properties.type));
 export * from './provider-verification';
 export * from './chatgpt-oauth';
+export * from './session-focus';
 export * from './exercise-assessment';
 export * from './provider-status';
 export * from './provider-disclosure';
@@ -637,6 +650,7 @@ export type AcceptedReceipt = Static<typeof AcceptedReceiptSchema>;
 export type ProjectState = Static<typeof ProjectStateSchema>;
 export type ProjectList = Static<typeof ProjectListSchema>;
 export type ProjectSnapshot = Static<typeof ProjectSnapshotSchema>;
+export type { ActivateSessionRequest, LearningSession, LearningSessionStatus, ProjectSessionFocus } from './session-focus';
 export type ProjectSummary = Static<typeof ProjectSummarySchema>;
 export type ProjectEvent = Static<typeof ProjectEventSchema>;
 export type ProjectEventType = ProjectEvent['type'];

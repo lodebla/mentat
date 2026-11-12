@@ -29,10 +29,12 @@ export * from './provider-verifications';
 export * from './instance-identity';
 export * from './accounts';
 export * from './assessment';
+export * from './learning-sessions';
 export * from './evaluation-runs';
 export * from './provider-status';
 export * from './provider-disclosures';
 export * from './object-lifecycle';
+export * from './targeted-erasure';
 
 /** Queue that delivers a work item of this type; one place decides it for the web and the worker. */
 export function queueForWorkType(workType: string): string {

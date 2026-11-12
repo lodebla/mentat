@@ -13,6 +13,14 @@ export interface ProjectEventRow {
   caused_by: string | null;
   refs: Record<string, string>;
   data: Record<string, unknown>;
+  support_deleted: boolean;
+}
+
+export function isProjectSnapshotEventType(type: string): boolean {
+  return type === 'project_creation_accepted'
+    || type === 'project_created'
+    || type === 'project_archived'
+    || type === 'project_creation_failed';
 }
 
 export function projectEventFromRow(row: ProjectEventRow): ProjectEvent | null {
@@ -27,6 +35,7 @@ export function projectEventFromRow(row: ProjectEventRow): ProjectEvent | null {
     recordedAt: row.recorded_at.toISOString(),
     ...(row.caused_by ? { causedBy: row.caused_by } : {}),
     refs: row.refs,
+    ...(row.support_deleted ? { supportDeletionNote: 'supporto cancellato su richiesta' } : {}),
     data: row.data,
   };
   return Value.Check(ProjectEventSchema, event) ? (event as ProjectEvent) : null;
