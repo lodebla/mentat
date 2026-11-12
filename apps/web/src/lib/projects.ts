@@ -1,4 +1,11 @@
-import type { ProjectSnapshot, ProjectSummary } from '@mentat/contract';
+import type {
+  ProjectSnapshot,
+  ProjectSummary,
+  RepositoryImportCounts,
+  RepositoryImportReport,
+  RepositoryImportState,
+  RepositoryReference,
+} from '@mentat/contract';
 import type { DatabaseConnection } from '@mentat/db';
 
 interface ProjectSnapshotRow {
@@ -9,6 +16,23 @@ interface ProjectSnapshotRow {
   created_at: Date;
   updated_at: Date;
   as_of_seq: number;
+  source_id: string | null;
+  source_url: string | null;
+  source_ref: string | null;
+  snapshot_id: string | null;
+  snapshot_commit: string | null;
+  snapshot_ref: string | null;
+  snapshot_created_at: Date | null;
+  snapshot_counts: RepositoryImportCounts | null;
+  snapshot_report: RepositoryImportReport | null;
+  import_id: string | null;
+  import_status: string | null;
+  import_url: string | null;
+  import_reference: string | null;
+  import_available_references: RepositoryReference[] | null;
+  import_redirect_url: string | null;
+  import_error_code: string | null;
+  import_message: string | null;
 }
 
 interface ProjectSummaryRow {
@@ -43,20 +67,78 @@ export async function readProjectSnapshot(
 ): Promise<ProjectSnapshot | null> {
   const result = await database.pool.query<ProjectSnapshotRow>(
     `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at,
-            COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq
-     FROM projects p WHERE p.id = $1 AND p.account_id = $2`,
+            COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq,
+            source.id AS source_id, source.url AS source_url, source.ref AS source_ref,
+            snapshot.id AS snapshot_id, snapshot.commit_id AS snapshot_commit, snapshot.ref AS snapshot_ref,
+            snapshot.created_at AS snapshot_created_at, snapshot.counts AS snapshot_counts,
+            snapshot.import_report AS snapshot_report,
+            latest.id AS import_id, latest.status AS import_status, latest.url AS import_url,
+            latest.reference AS import_reference, latest.available_references AS import_available_references,
+            latest.redirect_url AS import_redirect_url, latest.error_code AS import_error_code,
+            latest.message AS import_message
+     FROM projects p
+     LEFT JOIN repository_sources source ON source.project_id = p.id AND source.account_id = p.account_id
+     LEFT JOIN repository_snapshots snapshot ON snapshot.id = source.current_snapshot_id
+       AND snapshot.account_id = source.account_id
+     LEFT JOIN LATERAL (
+       SELECT i.* FROM repository_imports i
+       JOIN work_items import_work ON import_work.id = i.work_id
+       WHERE i.project_id = p.id AND i.account_id = p.account_id
+       ORDER BY i.accepted_at DESC, import_work.accepted_seq DESC LIMIT 1
+     ) latest ON true
+     WHERE p.id = $1 AND p.account_id = $2`,
     [projectId, accountId],
   );
   const project = result.rows[0];
-  return project
+  if (!project) return null;
+
+  const repositorySource = project.source_id && project.source_url && project.source_ref
+    && project.snapshot_id && project.snapshot_commit && project.snapshot_ref
+    && project.snapshot_created_at && project.snapshot_counts && project.snapshot_report
     ? {
-        projectId: project.id,
-        topic: project.topic,
-        goal: project.goal,
-        status: project.status,
-        asOfSeq: project.as_of_seq,
-        createdAt: project.created_at.toISOString(),
-        updatedAt: project.updated_at.toISOString(),
+        sourceId: project.source_id,
+        url: project.source_url,
+        ref: project.source_ref,
+        snapshot: {
+          snapshotId: project.snapshot_id,
+          commit: project.snapshot_commit,
+          ref: project.snapshot_ref,
+          createdAt: project.snapshot_created_at.toISOString(),
+          counts: project.snapshot_counts,
+          importReport: project.snapshot_report,
+        },
       }
     : null;
+  const importStatuses: Record<string, RepositoryImportState['status']> = {
+    accepted: 'importing',
+    running: 'importing',
+    awaiting_reference: 'awaiting_reference',
+    redirect_required: 'redirect_required',
+    failed: 'failed',
+    completed: 'completed',
+    replaced: 'failed',
+  };
+  const importStatus = project.import_status === null ? undefined : importStatuses[project.import_status];
+  const repositoryImport = project.import_id && project.import_url && importStatus
+    ? {
+        status: importStatus,
+        url: project.import_url,
+        reference: project.import_reference,
+        availableReferences: project.import_available_references ?? [],
+        ...(project.import_redirect_url ? { redirectUrl: project.import_redirect_url } : {}),
+        ...(project.import_error_code ? { errorCode: project.import_error_code } : {}),
+        ...(project.import_message ? { message: project.import_message } : {}),
+      }
+    : null;
+  return {
+    projectId: project.id,
+    topic: project.topic,
+    goal: project.goal,
+    status: project.status,
+    asOfSeq: project.as_of_seq,
+    createdAt: project.created_at.toISOString(),
+    updatedAt: project.updated_at.toISOString(),
+    repositorySource,
+    repositoryImport,
+  };
 }

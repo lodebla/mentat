@@ -379,6 +379,114 @@ export const CompletedReceiptSchema = Type.Object(
 
 export const CommandReceiptSchema = Type.Union([AcceptedReceiptSchema, CompletedReceiptSchema]);
 
+export const ImportRepositoryRequestSchema = Type.Object(
+  {
+    commandId: UuidV7Schema,
+    url: Type.String({ minLength: 1, maxLength: 2048 }),
+    reference: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
+  },
+  { additionalProperties: false },
+);
+
+export const RepositoryReferenceSchema = Type.Object(
+  {
+    name: Type.String({ minLength: 1, maxLength: 1024 }),
+    commit: Type.String({ pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' }),
+  },
+  { additionalProperties: false },
+);
+
+export const RepositoryImportCountsSchema = Type.Object(
+  {
+    files: Type.Integer({ minimum: 0 }),
+    bytes: Type.Integer({ minimum: 0 }),
+    excluded: Type.Integer({ minimum: 0 }),
+  },
+  { additionalProperties: false },
+);
+
+export const RepositoryExcludedEntrySchema = Type.Object(
+  {
+    path: Type.String({ minLength: 1 }),
+    reason: Type.String({ minLength: 1, maxLength: 80 }),
+    commit: Type.Optional(Type.String({ pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' })),
+  },
+  { additionalProperties: false },
+);
+
+export const RepositoryImportReportSchema = Type.Object(
+  {
+    counts: RepositoryImportCountsSchema,
+    excluded: Type.Array(RepositoryExcludedEntrySchema),
+    excludedByReason: Type.Record(Type.String({ minLength: 1 }), Type.Integer({ minimum: 0 })),
+  },
+  { additionalProperties: false },
+);
+
+export const RepositorySnapshotSchema = Type.Object(
+  {
+    snapshotId: UuidSchema,
+    commit: Type.String({ pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' }),
+    ref: Type.String({ minLength: 1, maxLength: 1024 }),
+    createdAt: IsoDateTimeSchema,
+    counts: RepositoryImportCountsSchema,
+    importReport: RepositoryImportReportSchema,
+  },
+  { additionalProperties: false },
+);
+
+export const RepositorySourceSchema = Type.Object(
+  {
+    sourceId: UuidSchema,
+    url: Type.String({ minLength: 1, maxLength: 2048 }),
+    ref: Type.String({ minLength: 1, maxLength: 1024 }),
+    snapshot: RepositorySnapshotSchema,
+  },
+  { additionalProperties: false },
+);
+
+export const RepositoryImportStateSchema = Type.Object(
+  {
+    status: Type.Union([
+      Type.Literal('importing'),
+      Type.Literal('awaiting_reference'),
+      Type.Literal('redirect_required'),
+      Type.Literal('failed'),
+      Type.Literal('completed'),
+    ]),
+    url: Type.String({ minLength: 1, maxLength: 2048 }),
+    reference: Type.Union([Type.String({ minLength: 1, maxLength: 1024 }), Type.Null()]),
+    availableReferences: Type.Array(RepositoryReferenceSchema),
+    redirectUrl: Type.Optional(Type.String({ minLength: 9, maxLength: 2048 })),
+    errorCode: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+    message: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+  },
+  { additionalProperties: false },
+);
+
+export const RepositoryImportReportViewSchema = Type.Object(
+  {
+    snapshotId: UuidSchema,
+    commit: Type.String({ pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' }),
+    counts: RepositoryImportCountsSchema,
+    excludedByReason: Type.Record(Type.String({ minLength: 1 }), Type.Integer({ minimum: 0 })),
+    entries: Type.Array(RepositoryExcludedEntrySchema),
+  },
+  { additionalProperties: false },
+);
+
+export const RepositoryFileSchema = Type.Object(
+  {
+    path: Type.String({ minLength: 1 }),
+    kind: Type.Union([Type.Literal('file'), Type.Literal('alias')]),
+    content: Type.String(),
+    targetPath: Type.Optional(Type.String({ minLength: 1 })),
+  },
+  { additionalProperties: false },
+);
+
+export const RepositoryImportReportReasonSchema = Type.String({ minLength: 1, maxLength: 80 });
+
 export const ProjectStateSchema = Type.Union([Type.Literal('creating'), Type.Literal('ready'), Type.Literal('failed')]);
 
 export const ProjectSnapshotSchema = Type.Object(
@@ -390,6 +498,8 @@ export const ProjectSnapshotSchema = Type.Object(
     asOfSeq: Type.Integer({ minimum: 0 }),
     createdAt: IsoDateTimeSchema,
     updatedAt: IsoDateTimeSchema,
+    repositorySource: Type.Union([RepositorySourceSchema, Type.Null()]),
+    repositoryImport: Type.Union([RepositoryImportStateSchema, Type.Null()]),
   },
   { additionalProperties: false },
 );
@@ -453,6 +563,11 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('project_creation_accepted', ProjectSnapshotSchema),
   confirmedProjectEventSchema('project_created', ProjectSnapshotSchema),
   confirmedProjectEventSchema('project_creation_failed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('repository_import_accepted', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('repository_reference_selection_required', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('repository_redirect_required', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('repository_import_failed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('repository_import_succeeded', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_answer_submitted', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_difficulty_closed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_completed', ExerciseViewSchema),
@@ -574,6 +689,16 @@ export type TelemetryDecision = Static<typeof TelemetryDecisionSchema>;
 export type EmailAddressRequest = Static<typeof EmailAddressRequestSchema>;
 export type EmailTokenRequest = Static<typeof EmailTokenRequestSchema>;
 export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
+export type ImportRepositoryRequest = Static<typeof ImportRepositoryRequestSchema>;
+export type RepositoryReference = Static<typeof RepositoryReferenceSchema>;
+export type RepositoryImportCounts = Static<typeof RepositoryImportCountsSchema>;
+export type RepositoryExcludedEntry = Static<typeof RepositoryExcludedEntrySchema>;
+export type RepositoryImportReport = Static<typeof RepositoryImportReportSchema>;
+export type RepositorySnapshot = Static<typeof RepositorySnapshotSchema>;
+export type RepositorySource = Static<typeof RepositorySourceSchema>;
+export type RepositoryImportState = Static<typeof RepositoryImportStateSchema>;
+export type RepositoryImportReportView = Static<typeof RepositoryImportReportViewSchema>;
+export type RepositoryFile = Static<typeof RepositoryFileSchema>;
 export type ProjectGoal = Static<typeof ProjectGoalSchema>;
 export type PasswordResetRequest = Static<typeof PasswordResetRequestSchema>;
 export type AuthMessage = Static<typeof AuthMessageSchema>;

@@ -2,6 +2,7 @@ import { authenticatedSession } from '../../../../../src/lib/auth';
 import { controlEvent, confirmedProjectEvent, projectEventFromRow, type ProjectEventRow } from '../../../../../src/lib/project-events';
 import { errorResponse } from '../../../../../src/lib/http';
 import { getRuntime } from '../../../../../src/lib/runtime';
+import { readProjectSnapshot } from '../../../../../src/lib/projects';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -122,17 +123,7 @@ export async function GET(
 
           const events = await runtimeState.database.pool.query<ProjectEventRow>(
             `SELECT e.seq, e.event_id, e.project_id, e.schema_version, e.session_id, e.event_type,
-                    e.occurred_at, e.recorded_at, e.caused_by, e.refs,
-                    CASE WHEN starts_with(e.event_type, 'project_') THEN jsonb_build_object(
-                      'projectId', p.id,
-                      'topic', p.topic,
-                      'goal', p.goal,
-                      'status', p.status,
-                      'asOfSeq', (SELECT COALESCE(max(current_event.seq), 0)::int
-                                  FROM project_events current_event WHERE current_event.project_id = p.id),
-                      'createdAt', p.created_at,
-                      'updatedAt', p.updated_at
-                    ) ELSE e.data END AS data
+                    e.occurred_at, e.recorded_at, e.caused_by, e.refs, e.data AS data
              FROM project_event_deliveries d
              JOIN project_events e ON e.project_id = d.project_id AND e.seq = d.seq
              JOIN projects p ON p.id = e.project_id
@@ -140,6 +131,9 @@ export async function GET(
              ORDER BY d.seq LIMIT 100`,
             [projectId, session.accountId, cursor],
           );
+          const projectSnapshot = events.rows.some((row) => row.event_type.startsWith('project_'))
+            ? await readProjectSnapshot(runtimeState.database, session.accountId, projectId)
+            : null;
           if (events.rows.length === 0 || events.rows[0]?.seq !== cursor + 1) {
             sendControl('resync', { v: 1, reason: 'cursor_expired' });
             return;
@@ -159,7 +153,10 @@ export async function GET(
               });
               return;
             }
-            const event = projectEventFromRow(row);
+            const eventRow = projectSnapshot && row.event_type.startsWith('project_')
+              ? { ...row, data: projectSnapshot }
+              : row;
+            const event = projectEventFromRow(eventRow);
             if (!event) {
               sendControl('resync', { v: 1, reason: 'unknown_event_type' });
               return;

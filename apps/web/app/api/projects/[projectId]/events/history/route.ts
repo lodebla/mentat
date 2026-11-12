@@ -2,6 +2,7 @@ import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { projectEventFromRow, type ProjectEventRow } from '../../../../../../src/lib/project-events';
 import { errorResponse, jsonResponse } from '../../../../../../src/lib/http';
 import { getRuntime } from '../../../../../../src/lib/runtime';
+import { readProjectSnapshot } from '../../../../../../src/lib/projects';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -32,17 +33,7 @@ export async function GET(
 
   const result = await runtimeState.database.pool.query<ProjectEventRow>(
     `SELECT e.seq, e.event_id, e.project_id, e.schema_version, e.session_id, e.event_type,
-            e.occurred_at, e.recorded_at, e.caused_by, e.refs,
-            CASE WHEN starts_with(e.event_type, 'project_') THEN jsonb_build_object(
-              'projectId', p.id,
-              'topic', p.topic,
-              'goal', p.goal,
-              'status', p.status,
-              'asOfSeq', (SELECT COALESCE(max(current_event.seq), 0)::int
-                          FROM project_events current_event WHERE current_event.project_id = p.id),
-              'createdAt', p.created_at,
-              'updatedAt', p.updated_at
-            ) ELSE e.data END AS data
+            e.occurred_at, e.recorded_at, e.caused_by, e.refs, e.data AS data
      FROM project_events e JOIN projects p ON p.id = e.project_id
      WHERE e.project_id = $1 AND p.account_id = $2 AND ($3::int IS NULL OR e.seq < $3)
      ORDER BY e.seq DESC LIMIT $4`,
@@ -57,8 +48,13 @@ export async function GET(
   }
 
   const hasOlderPage = result.rows.length > limit;
+  const snapshot = result.rows.some((row) => row.event_type.startsWith('project_'))
+    ? await readProjectSnapshot(runtimeState.database, session.accountId, projectId)
+    : null;
   const pageRows = result.rows.slice(0, limit);
-  const events = pageRows.reverse().map(projectEventFromRow);
+  const events = pageRows.reverse().map((row) => projectEventFromRow(
+    snapshot && row.event_type.startsWith('project_') ? { ...row, data: snapshot } : row,
+  ));
   if (events.some((event) => event === null)) {
     return errorResponse('event_contract_invalid', 'The event history uses an incompatible contract.', 503);
   }

@@ -68,6 +68,8 @@ export async function POST(request: Request): Promise<Response> {
     asOfSeq: 1,
     createdAt: acceptedAt,
     updatedAt: acceptedAt,
+    repositorySource: null,
+    repositoryImport: null,
   };
   const client = await runtimeState.database.pool.connect();
   let effectiveReceipt: AcceptedReceipt = receipt;

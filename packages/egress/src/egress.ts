@@ -82,6 +82,8 @@ export type EgressResponse = {
 };
 
 export type EgressRequest = EgressOptions & {
+  readonly method?: 'GET' | 'POST';
+  readonly body?: Uint8Array;
   /** Headers evaluated per hop so a consumer can bind credentials to an exact origin. */
   readonly headers?: (url: URL, context: HostPolicyContext) => Readonly<Record<string, string>>;
 };
@@ -127,7 +129,9 @@ export async function approveUrl(input: string | URL, options: EgressOptions, co
     throw new EgressError('port_not_allowed', original, `Port ${port} is not allowed.`);
   }
   const decision = options.hostPolicy(url, context);
-  if (!decision.allow) throw new EgressError('host_not_allowed', original, decision.reason);
+  if (!decision.allow) {
+    throw new EgressError('host_not_allowed', original, decision.reason, context.hop > 0 ? original : undefined);
+  }
 
   const hostname = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '');
   if (hostname === '') throw new EgressError('invalid_url', original, 'The address has no host.');
@@ -157,43 +161,61 @@ export async function approveUrl(input: string | URL, options: EgressOptions, co
   return { url, hostname, port, addresses };
 }
 
-function requestOnce(target: ApprovedTarget, address: string, headers: Record<string, string>, options: EgressOptions): Promise<IncomingMessage> {
+function requestOnce(
+  target: ApprovedTarget,
+  address: string,
+  headers: Record<string, string>,
+  method: 'GET' | 'POST',
+  body: Uint8Array | undefined,
+  options: EgressOptions,
+): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const host = isIP(target.hostname) === 6 ? `[${target.hostname}]` : target.hostname;
     // A single-use agent whose only socket is bound to the verified IP: no pooling,
     // no proxy from the environment and no second resolution.
     const agent = new HttpsAgent({ keepAlive: false, maxSockets: 1 });
     agent.createConnection = () => (options.dialer ?? systemDialer)({ address, port: target.port, servername: target.hostname });
+    const requestHeaders = {
+      ...headers,
+      host: target.port === 443 ? host : `${host}:${target.port}`,
+      'user-agent': USER_AGENT,
+      ...(body === undefined ? {} : { 'content-length': String(body.byteLength) }),
+    };
     const request = httpsRequest({
-      method: 'GET',
+      method,
       agent,
       host: address,
       port: target.port,
       path: `${target.url.pathname}${target.url.search}`,
       setHost: false,
-      headers: { ...headers, host: target.port === 443 ? host : `${host}:${target.port}`, 'user-agent': USER_AGENT },
+      headers: requestHeaders,
       signal: options.signal,
     });
     request.once('response', resolve);
     request.once('error', reject);
-    request.end();
+    request.end(body);
   });
 }
 
 /**
- * GET through the single egress path. Every hop repeats {@link approveUrl}, connects to
- * a verified IP with TLS on the host name, and redirects are followed by hand.
+ * Sends a GET or POST through the single egress path. Every hop repeats
+ * {@link approveUrl}, connects to a verified IP with TLS on the host name, and
+ * redirects are followed by hand.
  */
-export async function egressGet(input: string | URL, request: EgressRequest): Promise<EgressResponse> {
+export async function egressRequest(input: string | URL, request: EgressRequest): Promise<EgressResponse> {
   const hops: EgressHop[] = [];
   let context: HostPolicyContext = { hop: 0 };
   let next: string | URL = input;
+  let method = request.method ?? 'GET';
+  let body = request.body;
   for (;;) {
     const target = await approveUrl(next, request, context);
     const current = target.url.href;
     const headers: Record<string, string> = {};
     for (const [name, value] of Object.entries(request.headers?.(target.url, context) ?? {})) {
-      if (FORBIDDEN_REQUEST_HEADERS[name.toLowerCase()] !== true) headers[name.toLowerCase()] = value;
+      if (FORBIDDEN_REQUEST_HEADERS[name.toLowerCase()] !== true && name.toLowerCase() !== 'content-length') {
+        headers[name.toLowerCase()] = value;
+      }
     }
 
     let response: IncomingMessage | undefined;
@@ -201,7 +223,7 @@ export async function egressGet(input: string | URL, request: EgressRequest): Pr
     let used = '';
     for (const address of target.addresses) {
       try {
-        response = await requestOnce(target, address, headers, request);
+        response = await requestOnce(target, address, headers, method, body, request);
         used = address;
         break;
       } catch (cause) {
@@ -236,7 +258,15 @@ export async function egressGet(input: string | URL, request: EgressRequest): Pr
     if (context.hop >= MAX_REDIRECTS) {
       throw new EgressError('too_many_redirects', current, `More than ${MAX_REDIRECTS} redirects.`, redirected.href);
     }
+    if ((status === 301 || status === 302 || status === 303) && method === 'POST') {
+      method = 'GET';
+      body = undefined;
+    }
     context = { hop: context.hop + 1, previous: target.url };
     next = redirected;
   }
+}
+
+export function egressGet(input: string | URL, request: EgressRequest): Promise<EgressResponse> {
+  return egressRequest(input, { ...request, method: 'GET', body: undefined });
 }

@@ -6,6 +6,8 @@ import {
   exerciseEvaluationQueue,
   modelVerificationQueue,
   projectCreationQueue,
+  queueForWorkType,
+  repositoryImportQueue,
   secretRotationQueue,
   type DatabaseConnection,
 } from '@mentat/db';
@@ -22,6 +24,7 @@ import {
   startExerciseEvaluationDispatch,
   type ExerciseEvaluationWorkerInput,
 } from './exercise-evaluations';
+import { processRepositoryImport } from './repository-import';
 
 interface CreateProjectJob {
   readonly workId: string;
@@ -47,14 +50,15 @@ function configuredClock(): Clock {
 }
 
 async function dispatchPending(database: DatabaseConnection, boss: PgBoss, clock: Clock): Promise<void> {
-  const pending = await database.pool.query<{ id: string }>(
-    `SELECT w.id FROM work_items w
+  const pending = await database.pool.query<{ id: string; work_type: string }>(
+    `SELECT w.id, w.work_type FROM work_items w
      JOIN accounts a ON a.id = w.account_id
-     WHERE w.status = 'accepted' AND w.queued_at IS NULL AND a.deactivated_at IS NULL AND w.work_type = 'create_project'
+     WHERE w.status = 'accepted' AND w.queued_at IS NULL AND a.deactivated_at IS NULL
+       AND w.work_type IN ('create_project', 'import_repository')
      ORDER BY w.accepted_at`,
   );
-  for (const { id } of pending.rows) {
-    await boss.send(projectCreationQueue, { workId: id }, { id, retryLimit: 0 });
+  for (const { id, work_type } of pending.rows) {
+    await boss.send(queueForWorkType(work_type), { workId: id }, { id, retryLimit: 0 });
     await database.pool.query(
       `UPDATE work_items SET queued_at = COALESCE(queued_at, $2) WHERE id = $1`,
       [id, clock.now()],
@@ -154,6 +158,8 @@ async function completeWork(database: DatabaseConnection, work: WorkRow, now: Da
       asOfSeq: seq,
       createdAt: projectRow.created_at.toISOString(),
       updatedAt: now.toISOString(),
+      repositorySource: null,
+      repositoryImport: null,
     };
     await client.query(
       `UPDATE projects SET status = 'ready', updated_at = $2 WHERE id = $1`,
@@ -237,6 +243,8 @@ async function failWork(database: DatabaseConnection, work: WorkRow, now: Date):
       asOfSeq: seq,
       createdAt: projectRow.created_at.toISOString(),
       updatedAt: now.toISOString(),
+      repositorySource: null,
+      repositoryImport: null,
     };
     await client.query('UPDATE projects SET status = $2, updated_at = $3 WHERE id = $1', [work.project_id, 'failed', now]);
     await client.query(
@@ -304,6 +312,7 @@ async function main(): Promise<void> {
   const boss = new PgBoss({ connectionString });
   await boss.start();
   await boss.createQueue(projectCreationQueue);
+  await boss.createQueue(repositoryImportQueue);
   await boss.createQueue(secretRotationQueue);
   await boss.createQueue(exerciseEvaluationQueue);
   const providerVerifications: ProviderVerificationWorkerInput = {
@@ -323,6 +332,11 @@ async function main(): Promise<void> {
   await boss.work<CreateProjectJob>(projectCreationQueue, { localConcurrency: 4 }, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
       await runWork(database, clock, job.data.workId);
+    }
+  });
+  await boss.work<CreateProjectJob>(repositoryImportQueue, { localConcurrency: 2 }, async ([job]) => {
+    if (job?.data && typeof job.data.workId === 'string') {
+      await processRepositoryImport(database, () => clock.now(), job.data.workId);
     }
   });
   await boss.work<ModelVerificationJob>(modelVerificationQueue, { localConcurrency: 1 }, async ([job]) => {

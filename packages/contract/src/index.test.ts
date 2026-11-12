@@ -41,6 +41,8 @@ describe('contract formats', () => {
       asOfSeq: 1,
       createdAt: '2026-01-02T03:04:05.000Z',
       updatedAt: '2026-01-02T03:04:05.000Z',
+      repositorySource: null,
+      repositoryImport: null,
     };
     expect(Value.Check(ProjectSnapshotSchema, snapshot)).toBe(true);
     expect(Value.Check(ProjectSnapshotSchema, { ...snapshot, createdAt: 'not-a-date' })).toBe(false);
@@ -102,6 +104,8 @@ describe('public project protocol', () => {
     asOfSeq: 2,
     createdAt: '2026-01-02T03:04:05.000Z',
     updatedAt: '2026-01-02T03:04:06.000Z',
+    repositorySource: null,
+    repositoryImport: null,
   };
   const confirmedEvent = {
     v: 1,

@@ -95,6 +95,56 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.getByRole('listitem')).toContainText('Pronto');
     await expect(page.getByRole('listitem')).toContainText('Come un log replicato resta coerente.');
     await expect(page.getByRole('listitem')).toContainText('Diagnosticare uno split brain.');
+    const movedRepositoryUrl = 'https://new-host.example.test/group/repository.git';
+    const importCommands: Array<{ commandId: string; url: string; reference?: string }> = [];
+    await page.route(`**/api/projects/${receipt.projectId}`, async (route) => {
+      const responseSnapshot = await route.fetch();
+      const snapshot = await responseSnapshot.json() as Record<string, unknown>;
+      await route.fulfill({
+        response: responseSnapshot,
+        body: JSON.stringify({
+          ...snapshot,
+          repositoryImport: {
+            status: 'redirect_required',
+            url: 'https://old-host.example.test/group/repository.git',
+            reference: null,
+            availableReferences: [],
+            redirectUrl: movedRepositoryUrl,
+            errorCode: 'redirect_required',
+            message: 'Choose the new repository URL.',
+          },
+        }),
+      });
+    });
+    await page.route(`**/api/projects/${receipt.projectId}/commands/import_repository`, async (route) => {
+      const input = route.request().postDataJSON() as { commandId: string; url: string; reference?: string };
+      importCommands.push(input);
+      await route.fulfill({
+        status: 202,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          status: 'accepted',
+          commandId: input.commandId,
+          workId: '11111111-1111-4111-8111-111111111111',
+          projectId: receipt.projectId,
+          refs: { projectId: receipt.projectId, repositoryImportId: '22222222-2222-4222-8222-222222222222' },
+          seq: receipt.seq + 2,
+          acceptedAt: '2026-01-02T03:04:05.000Z',
+        }),
+      });
+    });
+    await page.reload();
+    const repositoryPanel = page.getByRole('region', { name: 'Repository Git per Progetto Playwright' });
+    await expect(repositoryPanel).toContainText('Usa il nuovo indirizzo');
+    await page.getByRole('button', { name: 'Usa il nuovo indirizzo' }).click();
+    await expect(page.getByLabel('URL HTTPS del repository')).toHaveValue(movedRepositoryUrl);
+    expect(importCommands).toHaveLength(0);
+    await repositoryPanel.getByRole('button', { name: 'Importa repository' }).click();
+    await expect(page.getByRole('status')).toContainText('Importazione accettata.');
+    expect(importCommands).toHaveLength(1);
+    expect(importCommands[0]?.url).toBe(movedRepositoryUrl);
+    await page.unroute(`**/api/projects/${receipt.projectId}`);
+    await page.unroute(`**/api/projects/${receipt.projectId}/commands/import_repository`);
     await mirrorPage.bringToFront();
     await mirrorPage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await expect(mirrorPage.getByRole('listitem')).toContainText('Pronto');
