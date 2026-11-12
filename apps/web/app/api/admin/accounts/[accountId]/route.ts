@@ -1,6 +1,6 @@
 import { Value } from '@sinclair/typebox/value';
 import { randomUUID } from 'node:crypto';
-import { AccountStatusRequestSchema, UuidSchema, type AdminAccount } from '@mentat/contract';
+import { AdminAccountUpdateRequestSchema, UuidSchema, type AdminAccount } from '@mentat/contract';
 import { authenticatedSession } from '../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../src/lib/http';
 import { getRuntime } from '../../../../../src/lib/runtime';
@@ -21,8 +21,8 @@ export async function PATCH(
   const { accountId } = await context.params;
   if (!Value.Check(UuidSchema, accountId)) return errorResponse('not_found', 'Account not found.', 404);
   const input: unknown = await readJson(request);
-  if (!Value.Check(AccountStatusRequestSchema, input)) {
-    return errorResponse('invalid_request', 'Choose whether the account is active.', 400);
+  if (!Value.Check(AdminAccountUpdateRequestSchema, input)) {
+    return errorResponse('invalid_request', 'Choose at least one account setting to change.', 400);
   }
 
   const now = runtimeState.clock.now();
@@ -37,9 +37,10 @@ export async function PATCH(
       is_test: boolean;
       email_verified_at: Date | null;
       deactivated_at: Date | null;
+      tester_view_enabled: boolean;
       created_at: Date;
     }>(
-      `SELECT id, email, username, is_admin, email_verified_at, is_test, deactivated_at, created_at
+      `SELECT id, email, username, is_admin, email_verified_at, is_test, deactivated_at, tester_view_enabled, created_at
        FROM accounts WHERE id = $1 FOR UPDATE`,
       [accountId],
     );
@@ -50,7 +51,7 @@ export async function PATCH(
     }
 
     const isActive = account.deactivated_at === null;
-    if (input.active !== isActive) {
+    if (input.active !== undefined && input.active !== isActive) {
       if (input.active) {
         await client.query('UPDATE accounts SET deactivated_at = NULL WHERE id = $1', [accountId]);
       } else {
@@ -67,6 +68,17 @@ export async function PATCH(
       );
     }
 
+    const testerViewEnabled = input.testerViewEnabled ?? account.tester_view_enabled;
+    if (input.testerViewEnabled !== undefined && input.testerViewEnabled !== account.tester_view_enabled) {
+      await client.query(
+        `UPDATE accounts
+         SET tester_view_enabled = $2,
+             tester_view_active = CASE WHEN $2 THEN tester_view_active ELSE false END
+         WHERE id = $1`,
+        [accountId, testerViewEnabled],
+      );
+    }
+
     await client.query('COMMIT');
     const updated: AdminAccount = {
       accountId: account.id,
@@ -75,14 +87,17 @@ export async function PATCH(
       isAdmin: account.is_admin,
       isTest: account.is_test,
       emailVerified: account.email_verified_at !== null,
-      active: input.active,
-      deactivatedAt: input.active ? null : (account.deactivated_at?.toISOString() ?? now.toISOString()),
+      testerViewEnabled,
+      active: input.active ?? isActive,
+      deactivatedAt: input.active === true
+        ? null
+        : account.deactivated_at?.toISOString() ?? (input.active === false ? now.toISOString() : null),
       createdAt: account.created_at.toISOString(),
     };
     return jsonResponse(updated);
   } catch {
     await client.query('ROLLBACK').catch(() => undefined);
-    return errorResponse('account_status_failed', 'The account status could not be changed.', 500);
+    return errorResponse('account_settings_failed', 'The account settings could not be changed.', 500);
   } finally {
     client.release();
   }

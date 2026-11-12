@@ -20,13 +20,14 @@ import {
   SessionSchema,
   AdminAccountSchema,
   AdminAccountsSchema,
+  TesterViewStateSchema,
   AuthMessageSchema,
   BootstrapResponseSchema,
   PublicAuthConfigurationSchema,
   TelemetryPreferencesSchema,
   type CommandError,
+  type AdminAccountUpdateRequest,
   type AccountSecurity,
-  type AccountStatusRequest,
   type ChangePasswordRequest,
   type AcceptedReceipt,
   type BootstrapRequest,
@@ -37,6 +38,8 @@ import {
   type ProjectSummary,
   type Session,
   type AdminAccount,
+  type SetTesterViewStateRequest,
+  type TesterViewState,
   type AuthMessage,
   type BootstrapResponse,
   type CreateAccountRequest,
@@ -114,11 +117,22 @@ export class MentatClient {
     return this.request('/api/admin/accounts', { method: 'GET' }, AdminAccountsSchema);
   }
 
-  async updateAccountStatus(accountId: string, input: AccountStatusRequest): Promise<AdminAccount> {
+  async updateAccount(accountId: string, input: AdminAccountUpdateRequest): Promise<AdminAccount> {
     return this.request(`/api/admin/accounts/${encodeURIComponent(accountId)}`, {
       method: 'PATCH',
       body: JSON.stringify(input),
     }, AdminAccountSchema);
+  }
+
+  async getTesterView(): Promise<TesterViewState> {
+    return this.request('/api/account/tester-view', { method: 'GET' }, TesterViewStateSchema);
+  }
+
+  async setTesterView(input: SetTesterViewStateRequest): Promise<TesterViewState> {
+    return this.request('/api/account/tester-view', {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }, TesterViewStateSchema);
   }
 
   async getAccountSecurity(): Promise<AccountSecurity> {

@@ -24,9 +24,10 @@ export async function GET(request: Request): Promise<Response> {
     email_verified_at: Date | null;
     is_test: boolean;
     deactivated_at: Date | null;
+    tester_view_enabled: boolean;
     created_at: Date;
   }>(
-    `SELECT id, email, username, is_admin, email_verified_at, is_test, deactivated_at, created_at
+    `SELECT id, email, username, is_admin, email_verified_at, is_test, deactivated_at, tester_view_enabled, created_at
      FROM accounts ORDER BY created_at, id`,
   );
   const accounts: AdminAccount[] = result.rows.map((account) => ({
@@ -36,6 +37,7 @@ export async function GET(request: Request): Promise<Response> {
     isAdmin: account.is_admin,
     emailVerified: account.email_verified_at !== null,
     isTest: account.is_test,
+    testerViewEnabled: account.tester_view_enabled,
     active: account.deactivated_at === null,
     deactivatedAt: account.deactivated_at?.toISOString() ?? null,
     createdAt: account.created_at.toISOString(),
@@ -106,6 +108,7 @@ export async function POST(request: Request): Promise<Response> {
     isAdmin: false,
     emailVerified: false,
     isTest: input.isTest ?? false,
+    testerViewEnabled: false,
     active: true,
     deactivatedAt: null,
     createdAt: now.toISOString(),

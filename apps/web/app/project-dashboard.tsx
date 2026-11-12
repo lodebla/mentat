@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, Session } from '@mentat/contract';
+import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, Session, TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 
 interface PendingCommand {
@@ -27,6 +27,7 @@ function summaryFromSnapshot(snapshot: ProjectSnapshot): ProjectSummary {
 export default function ProjectDashboard({ account, initialProjects }: ProjectDashboardProps) {
   const client = useMemo(() => new MentatClient(), []);
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
+  const [testerView, setTesterView] = useState<TesterViewState | null>(null);
   const [projectSnapshots, setProjectSnapshots] = useState<ReadonlyMap<string, ProjectSnapshot>>(() => new Map());
   const [topic, setTopic] = useState('');
   const [expectedKnowledge, setExpectedKnowledge] = useState('');
@@ -70,6 +71,14 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
     });
   }, [applySnapshot, client]);
 
+  const refreshTesterView = useCallback(async () => {
+    try {
+      setTesterView(await client.getTesterView());
+    } catch {
+      setTesterView(null);
+    }
+  }, [client]);
+
   const subscribeProject = useCallback((projectId: string, after: number) => {
     if (!active.current || streams.current.has(projectId)) return;
     const source = client.subscribeProject(projectId, after, {
@@ -102,6 +111,13 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   }, [applyEvent, applySnapshot, client]);
 
   useEffect(() => {
+    void refreshTesterView();
+  }, [refreshTesterView]);
+
+  useEffect(() => {
+    if (testerView?.active) void refreshTesterView();
+  }, [projects, refreshTesterView, testerView?.active]);
+  useEffect(() => {
     active.current = true;
     for (const project of initialProjects) {
       subscribeProject(project.projectId, project.asOfSeq);
@@ -109,6 +125,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
     }
     const refreshProjects = () => {
       if (document.visibilityState !== 'visible') return;
+      void refreshTesterView();
       void client.listProjects().then((listed) => {
         if (!active.current) return;
         setProjects((current) => {
@@ -131,8 +148,20 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       for (const stream of streams.current.values()) stream.close();
       streams.current.clear();
     };
-  }, [client, initialProjects, loadSnapshot, subscribeProject]);
+  }, [client, initialProjects, loadSnapshot, refreshTesterView, subscribeProject]);
 
+
+  async function toggleTesterView() {
+    if (!testerView) return;
+    setBusy(true);
+    try {
+      setTesterView(await client.setTesterView({ active: !testerView.active }));
+    } catch (error) {
+      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile cambiare la vista tester.');
+    } finally {
+      setBusy(false);
+    }
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const command = pending ?? {
@@ -180,6 +209,46 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       <p><a href="/telemetry">Preferenze telemetriche</a></p>
       <p><a href="/account">Account e accessi</a></p>
       {account.isAdmin && <p><a href="/admin">Amministrazione</a></p>}
+
+      {testerView && (
+        <section aria-label="Vista tester" data-testid="tester-view-panel">
+          <h2>Vista tester</h2>
+          <p role="status">{testerView.active ? 'Vista tester accesa.' : 'Vista tester spenta.'}</p>
+          <button
+            type="button"
+            aria-label={testerView.active ? 'Spegni vista tester' : 'Accendi vista tester'}
+            aria-pressed={testerView.active}
+            data-testid="tester-view-toggle"
+            disabled={busy}
+            onClick={() => void toggleTesterView()}
+          >
+            {testerView.active ? 'Spegni vista tester' : 'Accendi vista tester'}
+          </button>
+          {testerView.panel && (
+            <div>
+              <h3>Diagnostica per la schermata</h3>
+              <dl>
+                <dt>Fase</dt>
+                <dd><code>{testerView.panel.phase}</code></dd>
+                <dt>Schermata</dt>
+                <dd><code>{testerView.panel.screen}</code></dd>
+                <dt>Account titolare</dt>
+                <dd><code>{testerView.panel.accountId}</code></dd>
+              </dl>
+              <h4>Progetti della schermata</h4>
+              {testerView.panel.projects.length === 0 ? <p>Nessun progetto.</p> : (
+                <ul>
+                  {testerView.panel.projects.map((project) => (
+                    <li key={project.projectId}>
+                      <code>{project.projectId}</code> — {project.status} — sequenza {project.asOfSeq}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </section>
+      )}
       <h2>Inizia un progetto</h2>
       <form onSubmit={submit}>
         <label htmlFor="project-topic">Argomento</label>

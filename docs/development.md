@@ -219,6 +219,8 @@ Le forme di envelope sono condivise per i ticket successivi, ma le viste oltre l
 4. La vista browser in `apps/web/app` applica gli oggetti solo da snapshot o eventi SSE. Dare ai controlli un nome accessibile e mostrare gli stati in parole; non trattare la ricevuta `accepted` come completamento.
 5. Aggiungere verifiche al seam API pubblica (Postgres e worker reali) e al flusso Playwright se cambia la vista. Non testare query o gestori interni.
 
+La vista tester usa `GET` e `PATCH /api/account/tester-view`, autenticati con il cookie della sessione e vincolati all'account di quella sessione. Solo l'amministratore self-hosted può cambiare `testerViewEnabled` tramite `PATCH /api/admin/accounts/<accountId>`; l'abilitazione non concede accesso ai dati. La vista è inattiva per default: le risposte inattive contengono solo stato, e il pannello arriva soltanto dopo l'attivazione del titolare. Un eventuale `accountId` nella query deve coincidere con quello della sessione; un altro identificativo riceve 404. POST, snapshot e SSE ordinari non aggiungono diagnostica, e la vista non dipende dalla telemetria esterna.
+
 Per l’account personale, `/account` mostra browser/dispositivo e ultimo utilizzo senza indirizzi IP completi, consente di revocare una singola sessione o tutte e registra i reset e gli accessi con password temporanea. Un cambio password mantiene la sessione corrente e chiude le altre. In self-hosted, `PATCH /api/admin/accounts/<accountId>` sospende o riattiva l’account; l’autenticazione API e il worker controllano lo stato attivo prima di autorizzare una sessione o completare un lavoro.
 
 ## Aggiungere un lavoro worker
