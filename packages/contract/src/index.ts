@@ -81,7 +81,45 @@ export const SessionSchema = Type.Object({
   emailVerified: Type.Boolean(),
   isTestAccount: Type.Boolean(),
   isMinor: Type.Boolean(),
+  passwordChangeRequired: Type.Boolean(),
 });
+
+export const AccountSessionSchema = Type.Object({
+  sessionId: UuidSchema,
+  browser: Type.String({ minLength: 1, maxLength: 80 }),
+  device: Type.String({ minLength: 1, maxLength: 80 }),
+  issuedAt: IsoDateTimeSchema,
+  lastUsedAt: IsoDateTimeSchema,
+  current: Type.Boolean(),
+});
+export const AccountSecurityEventSchema = Type.Object({
+  eventId: UuidSchema,
+  eventType: Type.Union([
+    Type.Literal('operator_password_reset'),
+    Type.Literal('temporary_password_login'),
+    Type.Literal('password_reset_by_email'),
+    Type.Literal('password_changed'),
+    Type.Literal('sessions_revoked'),
+    Type.Literal('account_deactivated'),
+    Type.Literal('account_reactivated'),
+  ]),
+  occurredAt: IsoDateTimeSchema,
+});
+export const AccountSecuritySchema = Type.Object({
+  sessions: Type.Array(AccountSessionSchema),
+  events: Type.Array(AccountSecurityEventSchema),
+});
+export const ChangePasswordRequestSchema = Type.Object(
+  {
+    currentPassword: Type.String({ minLength: 1, maxLength: 256 }),
+    newPassword: PasswordSchema,
+  },
+  { additionalProperties: false },
+);
+export const AccountStatusRequestSchema = Type.Object(
+  { active: Type.Boolean() },
+  { additionalProperties: false },
+);
 
 export const PublicAuthConfigurationSchema = Type.Object({
   deploymentMode: Type.Union([Type.Literal('self-hosted'), Type.Literal('managed')]),
@@ -119,6 +157,8 @@ export const AdminAccountSchema = Type.Object({
   isAdmin: Type.Boolean(),
   emailVerified: Type.Boolean(),
   isTest: Type.Boolean(),
+  active: Type.Boolean(),
+  deactivatedAt: Type.Union([IsoDateTimeSchema, Type.Null()]),
   createdAt: IsoDateTimeSchema,
 });
 export const AdminAccountsSchema = Type.Array(AdminAccountSchema);
@@ -213,6 +253,11 @@ export const ProjectEventSchema = Type.Object({
 export type BootstrapRequest = Static<typeof BootstrapRequestSchema>;
 export type LoginRequest = Static<typeof LoginRequestSchema>;
 export type Session = Static<typeof SessionSchema>;
+export type AccountSession = Static<typeof AccountSessionSchema>;
+export type AccountSecurityEvent = Static<typeof AccountSecurityEventSchema>;
+export type AccountSecurity = Static<typeof AccountSecuritySchema>;
+export type ChangePasswordRequest = Static<typeof ChangePasswordRequestSchema>;
+export type AccountStatusRequest = Static<typeof AccountStatusRequestSchema>;
 export type ErrorResponse = Static<typeof ErrorResponseSchema>;
 export type PublicAuthConfiguration = Static<typeof PublicAuthConfigurationSchema>;
 export type BootstrapResponse = Static<typeof BootstrapResponseSchema>;
@@ -224,10 +269,10 @@ export type TelemetryDecision = Static<typeof TelemetryDecisionSchema>;
 
 export type EmailAddressRequest = Static<typeof EmailAddressRequestSchema>;
 export type EmailTokenRequest = Static<typeof EmailTokenRequestSchema>;
+export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
 export type PasswordResetRequest = Static<typeof PasswordResetRequestSchema>;
 export type AuthMessage = Static<typeof AuthMessageSchema>;
 export type AdminAccount = Static<typeof AdminAccountSchema>;
-export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
 export type AcceptedReceipt = Static<typeof AcceptedReceiptSchema>;
 export type ProjectState = Static<typeof ProjectStateSchema>;
 export type ProjectList = Static<typeof ProjectListSchema>;

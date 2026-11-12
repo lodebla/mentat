@@ -569,6 +569,267 @@ describe('account bootstrap and ownership', () => {
     });
     expect(resetLogin.status).toBe(200);
   });
+  it('lets a learner inspect and revoke browser sessions and change their password', async () => {
+    const baseUrl = environment.baseUrl;
+    if (!baseUrl) throw new Error('The test web server did not start.');
+    if (!adminCookie) {
+      const bootstrap = await fetch(`${baseUrl}/api/auth/bootstrap`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          code: await createBootstrapCode(environment),
+          email: 'session-test-admin@example.test',
+          password: 'a-session-test-admin-password',
+        }),
+      });
+      expect(bootstrap.status).toBe(201);
+      adminCookie = bootstrap.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    }
+    const account = await fetch(`${baseUrl}/api/admin/accounts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ email: 'session-owner@example.test', password: 'a-session-test-password' }),
+    });
+    expect(account.status).toBe(201);
+
+    async function signIn(userAgent: string, password = 'a-session-test-password') {
+      const response = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'user-agent': userAgent },
+        body: JSON.stringify({ identifier: 'session-owner@example.test', password }),
+      });
+      return {
+        response,
+        cookie: response.headers.get('set-cookie')?.split(';', 1)[0] ?? '',
+      };
+    }
+
+    const first = await signIn('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/135.0.0.0 Safari/537.36');
+    const second = await signIn('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Firefox/136.0');
+    expect([first.response.status, second.response.status]).toEqual([200, 200]);
+
+    const securityResponse = await fetch(`${baseUrl}/api/account/security`, { headers: { cookie: first.cookie } });
+    expect(securityResponse.status).toBe(200);
+    const security = await securityResponse.json() as {
+      sessions: Array<Record<string, unknown>>;
+      events: Array<Record<string, unknown>>;
+    };
+    expect(security.sessions).toHaveLength(2);
+    expect(security.sessions).toContainEqual(expect.objectContaining({
+      browser: 'Firefox',
+      device: 'Windows',
+      current: false,
+    }));
+    expect(security.sessions).toContainEqual(expect.objectContaining({
+      browser: 'Chrome',
+      device: 'Linux',
+      current: true,
+    }));
+    expect(security.sessions.every((entry) => !('ipAddress' in entry))).toBe(true);
+
+    const secondSession = security.sessions.find((entry) => entry.browser === 'Firefox');
+    if (typeof secondSession?.sessionId !== 'string') throw new Error('The browser session did not include its public identifier.');
+    const revoked = await fetch(`${baseUrl}/api/account/sessions/${secondSession.sessionId}`, {
+      method: 'DELETE',
+      headers: { cookie: first.cookie },
+    });
+    expect(revoked.status).toBe(200);
+    const revokedAccess = await fetch(`${baseUrl}/api/auth/session`, { headers: { cookie: second.cookie } });
+    expect(revokedAccess.status).toBe(401);
+
+    const third = await signIn('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Safari/605.1.15');
+    expect(third.response.status).toBe(200);
+    const changed = await fetch(`${baseUrl}/api/account/password`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: first.cookie },
+      body: JSON.stringify({ currentPassword: 'a-session-test-password', newPassword: 'a-session-new-password' }),
+    });
+    expect(changed.status).toBe(200);
+    expect((await fetch(`${baseUrl}/api/auth/session`, { headers: { cookie: first.cookie } })).status).toBe(200);
+    expect((await fetch(`${baseUrl}/api/auth/session`, { headers: { cookie: third.cookie } })).status).toBe(401);
+    expect((await signIn('Mozilla/5.0 Chrome/135.0.0.0')).response.status).toBe(401);
+    const newLogin = await signIn('Mozilla/5.0 Chrome/135.0.0.0', 'a-session-new-password');
+    expect(newLogin.response.status).toBe(200);
+
+    const revokeAll = await fetch(`${baseUrl}/api/account/sessions`, {
+      method: 'DELETE',
+      headers: { cookie: first.cookie },
+    });
+    expect(revokeAll.status).toBe(200);
+    expect(revokeAll.headers.get('set-cookie')).toContain('Max-Age=0');
+    expect((await fetch(`${baseUrl}/api/auth/session`, { headers: { cookie: first.cookie } })).status).toBe(401);
+    expect((await fetch(`${baseUrl}/api/auth/session`, { headers: { cookie: newLogin.cookie } })).status).toBe(401);
+  });
+  it('shows administrative resets and temporary-password access, then requires a new password', async () => {
+    const baseUrl = environment.baseUrl;
+    if (!baseUrl) throw new Error('The test web server did not start.');
+    if (!adminCookie) {
+      const bootstrap = await fetch(`${baseUrl}/api/auth/bootstrap`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          code: await createBootstrapCode(environment),
+          email: 'reset-test-admin@example.test',
+          password: 'a-reset-test-admin-password',
+        }),
+      });
+      expect(bootstrap.status).toBe(201);
+      adminCookie = bootstrap.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    }
+    const account = await fetch(`${baseUrl}/api/admin/accounts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ email: 'reset-owner@example.test', password: 'a-reset-test-password' }),
+    });
+    expect(account.status).toBe(201);
+
+    const originalLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'reset-owner@example.test', password: 'a-reset-test-password' }),
+    });
+    const originalCookie = originalLogin.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    expect(originalLogin.status).toBe(200);
+    const resetOutput = await environment.runCli(['reset-password', '--email', 'reset-owner@example.test']);
+    const temporaryPassword = resetOutput.match(/New password: ([A-Za-z0-9_-]{32})/)?.[1];
+    if (!temporaryPassword) throw new Error('The CLI did not print a valid temporary password.');
+
+    expect((await fetch(`${baseUrl}/api/auth/session`, { headers: { cookie: originalCookie } })).status).toBe(401);
+    const temporaryLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'user-agent': 'Mozilla/5.0 Chrome/135.0.0.0' },
+      body: JSON.stringify({ identifier: 'reset-owner@example.test', password: temporaryPassword }),
+    });
+    expect(temporaryLogin.status).toBe(200);
+    expect(await temporaryLogin.json()).toMatchObject({ passwordChangeRequired: true });
+    const temporaryCookie = temporaryLogin.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    expect((await fetch(`${baseUrl}/api/projects`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: temporaryCookie },
+      body: JSON.stringify({ commandId: newCommandId(), name: 'Bloccato' }),
+    })).status).toBe(401);
+
+    const securityResponse = await fetch(`${baseUrl}/api/account/security`, { headers: { cookie: temporaryCookie } });
+    expect(securityResponse.status).toBe(200);
+    const security = await securityResponse.json() as { events: Array<{ eventType: string }> };
+    expect(security.events.map((entry) => entry.eventType)).toEqual(expect.arrayContaining([
+      'temporary_password_login',
+      'operator_password_reset',
+    ]));
+
+    const passwordChange = await fetch(`${baseUrl}/api/account/password`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: temporaryCookie },
+      body: JSON.stringify({ currentPassword: temporaryPassword, newPassword: 'a-reset-owner-new-password' }),
+    });
+    expect(passwordChange.status).toBe(200);
+    expect(await (await fetch(`${baseUrl}/api/auth/session`, { headers: { cookie: temporaryCookie } })).json())
+      .toMatchObject({ passwordChangeRequired: false });
+    expect((await fetch(`${baseUrl}/api/projects`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: temporaryCookie },
+      body: JSON.stringify({ commandId: newCommandId(), name: 'Attività dopo il cambio' }),
+    })).status).toBe(202);
+    expect(environment.logs).not.toContain('reset-owner@example.test');
+    expect(environment.logs).not.toContain('a-reset-test-password');
+    expect(environment.logs).not.toContain(temporaryPassword);
+  });
+  it('deactivates accounts through the API and CLI without deleting learner projects', async () => {
+    const baseUrl = environment.baseUrl;
+    if (!baseUrl) throw new Error('The test web server did not start.');
+    if (!adminCookie) {
+      const bootstrap = await fetch(`${baseUrl}/api/auth/bootstrap`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          code: await createBootstrapCode(environment),
+          email: 'deactivation-test-admin@example.test',
+          password: 'a-deactivation-test-admin-password',
+        }),
+      });
+      expect(bootstrap.status).toBe(201);
+      adminCookie = bootstrap.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    }
+    const account = await fetch(`${baseUrl}/api/admin/accounts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ email: 'deactivation-owner@example.test', password: 'a-deactivation-test-password' }),
+    });
+    expect(account.status).toBe(201);
+    const accountId = (await account.json() as { accountId: string }).accountId;
+
+    async function signIn() {
+      const response = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ identifier: 'deactivation-owner@example.test', password: 'a-deactivation-test-password' }),
+      });
+      return {
+        response,
+        cookie: response.headers.get('set-cookie')?.split(';', 1)[0] ?? '',
+      };
+    }
+
+    const initialLogin = await signIn();
+    expect(initialLogin.response.status).toBe(200);
+    const createdProject = await fetch(`${baseUrl}/api/projects`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: initialLogin.cookie },
+      body: JSON.stringify({ commandId: newCommandId(), name: 'Progetto da conservare' }),
+    });
+    expect(createdProject.status).toBe(202);
+    const projectId = (await createdProject.json() as { projectId: string }).projectId;
+
+    const deactivated = await fetch(`${baseUrl}/api/admin/accounts/${accountId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ active: false }),
+    });
+    expect(deactivated.status).toBe(200);
+    expect(await deactivated.json()).toMatchObject({ active: false, deactivatedAt: expect.any(String) });
+    expect((await fetch(`${baseUrl}/api/auth/session`, { headers: { cookie: initialLogin.cookie } })).status).toBe(401);
+    expect((await signIn()).response.status).toBe(403);
+    const rejectedWork = await fetch(`${baseUrl}/api/projects`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: initialLogin.cookie },
+      body: JSON.stringify({ commandId: newCommandId(), name: 'Attività durante la disattivazione' }),
+    });
+    expect(rejectedWork.status).toBe(401);
+
+    const reactivatedByApi = await fetch(`${baseUrl}/api/admin/accounts/${accountId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ active: true }),
+    });
+    expect(reactivatedByApi.status).toBe(200);
+    expect(await reactivatedByApi.json()).toMatchObject({ active: true, deactivatedAt: null });
+    expect((await fetch(`${baseUrl}/api/auth/session`, { headers: { cookie: initialLogin.cookie } })).status).toBe(401);
+    const afterApiReactivation = await signIn();
+    expect(afterApiReactivation.response.status).toBe(200);
+    const projectsAfterApiReactivation = await fetch(`${baseUrl}/api/projects`, {
+      headers: { cookie: afterApiReactivation.cookie },
+    });
+    expect(await projectsAfterApiReactivation.json()).toEqual([
+      expect.objectContaining({ projectId }),
+    ]);
+
+    expect(await environment.runCli(['deactivate-account', '--email', 'deactivation-owner@example.test']))
+      .toBe('Account deactivated.');
+    expect((await fetch(`${baseUrl}/api/auth/session`, { headers: { cookie: afterApiReactivation.cookie } })).status).toBe(401);
+    expect((await signIn()).response.status).toBe(403);
+    expect(await environment.runCli(['reactivate-account', '--email', 'deactivation-owner@example.test']))
+      .toBe('Account reactivated.');
+    const afterCliReactivation = await signIn();
+    expect(afterCliReactivation.response.status).toBe(200);
+    expect(await (await fetch(`${baseUrl}/api/projects`, {
+      headers: { cookie: afterCliReactivation.cookie },
+    })).json()).toEqual([expect.objectContaining({ projectId })]);
+    expect(environment.logs).not.toContain('deactivation-owner@example.test');
+    expect(environment.logs).not.toContain('a-deactivation-test-password');
+  });
+
+
+
   it('allows self-hosted username aliases only when configured', async () => {
     const usernameEnvironment = await createTestEnvironment({
       allowUsernames: true,
@@ -618,6 +879,10 @@ describe('account bootstrap and ownership', () => {
         body: JSON.stringify({ identifier: 'learner', password: 'a-learner-test-password' }),
       });
       expect(learnerLogin.status).toBe(200);
+      expect(usernameEnvironment.logs).not.toContain('owner@example.test');
+      expect(usernameEnvironment.logs).not.toContain('learner@example.test');
+      expect(usernameEnvironment.logs).not.toContain('a-bootstrap-test-password');
+      expect(usernameEnvironment.logs).not.toContain('a-learner-test-password');
     } finally {
       await usernameEnvironment.close();
     }

@@ -2,6 +2,7 @@ import { Value } from '@sinclair/typebox/value';
 import type { Static, TSchema } from '@sinclair/typebox';
 import {
   AcceptedReceiptSchema,
+  AccountSecuritySchema,
   CreateProjectRequestSchema,
   ErrorResponseSchema,
   ProjectEventSchema,
@@ -15,6 +16,9 @@ import {
   BootstrapResponseSchema,
   PublicAuthConfigurationSchema,
   TelemetryPreferencesSchema,
+  type AccountSecurity,
+  type AccountStatusRequest,
+  type ChangePasswordRequest,
   type AcceptedReceipt,
   type BootstrapRequest,
   type CreateProjectRequest,
@@ -84,6 +88,29 @@ export class MentatClient {
 
   async listAccounts(): Promise<readonly AdminAccount[]> {
     return this.request('/api/admin/accounts', { method: 'GET' }, AdminAccountsSchema);
+  }
+
+  async updateAccountStatus(accountId: string, input: AccountStatusRequest): Promise<AdminAccount> {
+    return this.request(`/api/admin/accounts/${encodeURIComponent(accountId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }, AdminAccountSchema);
+  }
+
+  async getAccountSecurity(): Promise<AccountSecurity> {
+    return this.request('/api/account/security', { method: 'GET' }, AccountSecuritySchema);
+  }
+
+  async changePassword(input: ChangePasswordRequest): Promise<AuthMessage> {
+    return this.request('/api/account/password', { method: 'POST', body: JSON.stringify(input) }, AuthMessageSchema);
+  }
+
+  async revokeSession(sessionId: string): Promise<AuthMessage> {
+    return this.request(`/api/account/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }, AuthMessageSchema);
+  }
+
+  async revokeAllSessions(): Promise<AuthMessage> {
+    return this.request('/api/account/sessions', { method: 'DELETE' }, AuthMessageSchema);
   }
 
   async requestEmailVerification(input: EmailAddressRequest): Promise<AuthMessage> {

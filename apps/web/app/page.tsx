@@ -31,6 +31,7 @@ export default function HomePage() {
         authenticated = true;
         if (!active) return;
         setAccount(session);
+        if (session.passwordChangeRequired) return;
         const choices = await client.getTelemetryPreferences();
         if (!active) return;
         setTelemetry(choices);
@@ -41,7 +42,6 @@ export default function HomePage() {
         for (const project of listed) {
           if (project.status === 'creating') {
             streams.push(client.subscribeProject(project.projectId, project.asOfSeq, (event) => applyEvent(event)));
-          }
         }
       } catch {
         if (active && !authenticated) setAccount(null);
@@ -120,6 +120,17 @@ export default function HomePage() {
       </main>
     );
   }
+  if (account.passwordChangeRequired) {
+    return (
+      <main>
+        <h1>Mentat</h1>
+        <h2>È richiesta una nuova password</h2>
+        <p>La password temporanea consente solo di aggiornare la password. Gli altri accessi sono stati chiusi.</p>
+        <a href="/account">Scegli una nuova password e controlla gli accessi</a>
+      </main>
+    );
+  }
+
 
   if (!telemetry) {
     return <main><h1>Mentat</h1><p role="status">{message || 'Le scelte telemetriche non sono disponibili.'}</p><a href="/telemetry">Apri le preferenze telemetriche</a></main>;
@@ -143,6 +154,7 @@ export default function HomePage() {
       <p>Accesso effettuato come {account.email}.</p>
       {account.isTestAccount && <p>Account di prova: resta escluso da Qualità, Contenuti e metriche di prodotto.</p>}
       <p><a href="/telemetry">Preferenze telemetriche</a></p>
+      <p><a href="/account">Account e accessi</a></p>
       {account.isAdmin && <p><a href="/admin">Amministrazione</a></p>}
       <h2>Crea un progetto vuoto</h2>
       <form onSubmit={submit}>

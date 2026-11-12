@@ -90,6 +90,7 @@ export async function POST(request: Request): Promise<Response> {
     emailVerified: false,
     isTestAccount: false,
     isMinor: isMinorBirthYear(input.birthYear, now),
-  });
+    passwordChangeRequired: false,
+  }, { userAgent: request.headers.get('user-agent') });
   return jsonResponse(created.session, 201, { 'set-cookie': created.cookie });
 }
