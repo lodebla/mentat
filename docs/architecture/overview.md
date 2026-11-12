@@ -5,10 +5,14 @@ knowledge:
   - intent
   - decision
   - observed
+verified_against_commit: ccf05b98b5099c3490d3e61cc81892180839e700
 sources:
   - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 311-313, 413-435, 477-506"
   - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
+  - ".scratch/mentat-roadmap/spec.md | 15cbf64bbcbcb83fdc0fd240dd688ee464c597f7 | lines 136-159, 254-268"
+  - ".scratch/mentat-roadmap/issues/02-validare-deterministicamente-una-struttura-proposta.md | 4154716328ca10c220bd4b1af4c7e93cb8ac6cff | lines 11-25"
   - ".scratch/mentat-fondamenta/spec.md | 26adaa02513cfe8bd9b0ae1b01c76a16b0d48384 | lines 221-233, 306-318"
+  - ".scratch/mentat-fondamenta/issues/07-engine-di-validita-e-riconferma.md | b3251eee0659febb46dd3f49def0cae0c191c33a | lines 11-28"
   - ".scratch/mentat-mvp/issues/16-account-segreti-consensi-cancellazione.md | ea2f722b787b994f7762ba76066a0e546382e66e | lines 119-125"
   - "apps/web/src/lib/config.ts | b3a02765609be9e3c2cd6b1aeb19128701d75982"
   - "apps/web/src/lib/auth.ts | a3cf15a4317d5710a345d5ad496f930e2f9ccdd7"
@@ -16,10 +20,9 @@ sources:
   - "apps/web/app/api/projects/[projectId]/route.ts | bb79f0ab4509dcf8c082122b6bf0a33724fd07e1"
   - "apps/web/app/api/projects/[projectId]/events/route.ts | 2de3e97592be7674fdd5ea623f240ee83ae50e56"
   - "tests/accounts.test.ts | 8e8180e438a65187d7ac33daa1a6a612e7028b2e"
-  - ".scratch/mentat-fondamenta/issues/07-engine-di-validita-e-riconferma.md | b3251eee0659febb46dd3f49def0cae0c191c33a | lines 11-28"
-  - "packages/engine/src/index.ts | 0f694960406870576a9558b539d452373fdfbee9 | lines 1-108"
-  - "packages/engine/src/progress.ts | e2b277f1392c91fbda692f744e0a74ea5878b4ca | lines 1-875"
-  - "packages/engine/src/progress.test.ts | 74431b92ce88b5fde56083b573aae291e1944e2a | lines 1-991"
+  - "packages/engine/src/index.ts | d5f0ff76b00c7aae139feeab47d9028b09c3dfd1 | lines 1-130"
+  - "packages/engine/src/progress.ts | 12f091b071ba46f1e2fdc23b57dd47b8a6485ec7 | lines 1-875"
+  - "packages/engine/src/progress.test.ts | aa8df3c2dba5655b837bf200c0b0ed4319382edb | lines 1-1019"
   - "packages/engine/src/evidence.ts | b2ca1c462c7ba481e56e9304ceeb871024b77add | lines 1-100"
   - "packages/engine/src/history.ts | ca056386c4e24422af459ce3ef964254f4d63bb8 | lines 1-349"
   - "packages/engine/src/history.test.ts | 2fd8734da063952fe2e3ca21208a4a041019b732 | lines 1-432"
@@ -29,11 +32,13 @@ sources:
   - ".scratch/mentat-fondamenta/issues/09-engine-di-coda-e-budget-in-minuti.md | 134ea91e41182810797ab0e5c3cf310684ec4826 | lines 11-22"
   - "packages/engine/src/budget.ts | bb0257da3e9031998bdf951ec1069f85c553cd73 | lines 47-130"
   - "packages/engine/src/budget.test.ts | ecb985e9ec70d6158af57e924071c97706a189ba | lines 1-139"
+  - "packages/engine/src/roadmap.ts | 65e94ff1abf7e240c6b20a557da6f108765ce5d6 | lines 1-200, 264-732, 734-1214"
+  - "packages/engine/src/roadmap.test.ts | 74f4c6da9df6478d68f3d5e27e4520e35f739fd0 | lines 66-496"
 ---
 
 # Panoramica dell'architettura
 
-Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; F09 aggiunge la selezione deterministica della coda di review entro il budget; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
+Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; F09 aggiunge la selezione deterministica della coda di review entro il budget; R02 implementa validazione e calcolo puro degli effetti delle patch Roadmap; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
 
 ## Principio
 
@@ -99,7 +104,7 @@ SMTP è facoltativo nel self-hosted e obbligatorio in modalità managed. Quando 
 
 ## Engine del progresso e dello storico (F03/F07)
 
-`calculateLearningState` riceve separatamente la struttura immutabile della roadmap (`concepts`, prerequisiti, target, revisione e `requiredLevel`), lo stato personale già persistito, nuovi fatti, parametri con versioni esplicite e l'ora. Non legge database, provider o orologio globale: Roadmap possiede grafo e revisioni, l'engine li consuma senza applicare patch.
+`calculateLearningState` riceve separatamente la struttura immutabile della roadmap (`concepts`, prerequisiti, target, revisione e `requiredLevel`), lo stato personale già persistito, nuovi fatti, parametri con versioni esplicite e l'ora. Non legge database, provider o orologio globale; il calcolo di progresso consuma il grafo e non applica patch.
 
 `Evidence` conserva somministrazione, item/versione, target/revisione, snapshot, risposta originale, verdetto, `answeredAt` e versioni applicate. Contestazione e invalidazione sono eventi separati con motivo; `projectEvidenceValidity` ne proietta lo stato senza riscrivere l'evidenza. Il ritiro di un item non ne cambia la validità. Le evidenze `afterClarification` possono registrare un tentativo reale ma non sostengono una nuova milestone `learned`, padronanza o memoria.
 
@@ -112,6 +117,14 @@ Padronanza ed FSRS restano proiezioni separate: l'engine non ricalcola Elo o int
 `replayLearningHistory(events, sequence)` ricostruisce i fatti di dominio e i risultati con le regole registrate fino alla sequenza inclusa, deduplicando gli eventi e ordinandoli per sequenza. Include evidenze e validità, concessioni, revisioni, pretest, attività, ritiro di item, patch, versioni dei piani, istantanee storiche di memoria e migrazioni di policy. Non rivaluta risposte né chiama modelli, e non ricostruisce log diagnostici o trascrizioni scadute.
 
 `recalculateCurrentLearningState` ricalcola sulle evidenze valide e sulle revisioni fornite come correnti, ordinate per `answeredAt` e poi sequenza; conserva concessioni e accessi storici e sostituisce soltanto piani `proposed`, aggiungendo le proposte fornite dal chiamante. Un cambio di policy richiede una migrazione esplicita e versionata. Le istantanee di memoria sono contratti storici: FSRS e la migrazione pedagogica restano fuori da F07.
+
+## Validazione e anteprima Roadmap (R02)
+
+`validateRoadmap` restituisce stato utilizzabile, utilizzabile con avvisi o bloccato, con problemi che identificano controlli e posizioni degli elementi interessati. Zero target e violazioni strutturali bloccano; conteggi non nulli fuori 3–7, utilità, copertura, titoli duplicati dopo normalizzazione e durate fuori 20–45 minuti producono avvisi. Conserva gli archi pedagogici espliciti e mantiene soltanto i `CodeRef` verificati dai fatti forniti da Repository; quelli non verificati o invalidi sono rimossi e segnalati.
+
+`calculateRoadmapPatch` applica in ordine le operazioni a una copia, rivalida l'intero risultato e restituisce anteprima, validazione ed effetti strutturati senza applicare il commit. Un errore di operazione non lascia candidato né effetti parziali; un risultato strutturalmente bloccato resta visibile come anteprima con `committable: false`. La funzione richiede l'ora esplicita e incrementa la versione una volta. Divisioni e unioni conservano gli ID dei target e rendono esplicita la riscrittura dei riferimenti; la revisione dello stesso obiettivo conserva la versione precedente, mentre un obiettivo diverso archivia il target precedente e usa un nuovo ID senza ereditarne le evidenze.
+
+Uno zero-target è bloccante anche nel calcolo del progresso: una milestone storica `ConceptLearned` non rende appreso un nodo che ora non ha target né soddisfa i prerequisiti dei successori.
 
 ## Regole pure degli esercizi (E01)
 

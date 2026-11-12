@@ -81,6 +81,28 @@ export type {
 } from './repository-content';
 export { compareRepositoryCodeRef, validateRepositoryCodeRef } from './repository-references';
 export type { CodeRef, CodeRefComparison, CodeRefValidation } from './repository-references';
+export { calculateRoadmapPatch, validateRoadmap } from './roadmap';
+export type {
+  ArchivedRoadmapConcept,
+  ArchivedRoadmapTarget,
+  CalculateRoadmapPatchInput,
+  RoadmapCodeRefFact,
+  RoadmapConceptDraft,
+  RoadmapIssue,
+  RoadmapIssueLocation,
+  RoadmapIssueSeverity,
+  RoadmapPatchEffect,
+  RoadmapPatchOperation,
+  RoadmapPatchResult,
+  RoadmapPerformance,
+  RoadmapProposal,
+  RoadmapProposalTarget,
+  RoadmapTargetAssignment,
+  RoadmapReferenceRewrite,
+  RoadmapTargetRevision,
+  RoadmapValidationOptions,
+  RoadmapValidationResult,
+} from './roadmap';
 export {
   CLOSED_SCORER_VERSION,
   ClosedAnswerSchema,
