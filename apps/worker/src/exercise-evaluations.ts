@@ -19,9 +19,11 @@ import {
   createEvaluationAttempt,
   exerciseEvaluationQueue,
   failEvaluation,
+  getModelConfiguration,
   listActiveModelConfigurations,
   listEvaluationAttempts,
   pendingEvaluationWorks,
+  pinEvaluationReviewer,
   recordEvaluationConfigurationError,
   recordEvaluationRejections,
   recordProviderAttemptReceived,
@@ -171,8 +173,12 @@ async function runReviewerCycle(
   const answer = job.answer as Extract<Answer, { kind: 'answer' }>;
   const learnerAnswer = typeof answer.response.text === 'string' ? answer.response.text : '';
 
-  const active = (await listActiveModelConfigurations(database.pool)).find(({ role }) => role === 'reviewer');
-  if (!active || active.verificationStatus === 'unsuitable') return 'misconfigured';
+  const current = (await listActiveModelConfigurations(database.pool)).find(({ role }) => role === 'reviewer');
+  const pinnedId = await pinEvaluationReviewer(
+    database.pool, lease.runId, current && current.verificationStatus !== 'unsuitable' ? current.modelConfigId : null,
+  );
+  const active = pinnedId ? await getModelConfiguration(database.pool, 'reviewer', pinnedId) : null;
+  if (!active) return 'misconfigured';
   const reviewerVersion = `${REVIEWER_PROMPT_VERSION}/${active.modelConfigId.slice(0, 12)}`;
 
   const configurationFailure = async (error: unknown): Promise<EvaluationFailureReason> => {

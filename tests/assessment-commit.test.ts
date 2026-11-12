@@ -531,6 +531,10 @@ describe('transactional contracts of evaluative work', () => {
   it('recovers a stored output after a crash without a new provider call and commits once', async () => {
     providerRequests = 0;
     providerScript = [];
+    const originalReviewer = (await client.listModelConfigurations()).find((entry) => entry.role === 'reviewer');
+    if (!originalReviewer) throw new Error('Missing reviewer configuration.');
+    const initialDisclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (initialDisclosure) await client.acknowledgeProviderDisclosure({ role: initialDisclosure.role, disclosureId: initialDisclosure.disclosureId });
     const projectId = await createReadyProject('Crash recovery');
     const exerciseId = await seedExercise(projectId, openItem);
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: openAnswer });
@@ -551,6 +555,12 @@ describe('transactional contracts of evaluative work', () => {
       blocker.release();
     }
     await expect(client.getExercise(projectId, exerciseId)).resolves.toMatchObject({ phase: 'evaluating' });
+    await client.configureModel({
+      role: 'reviewer', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local',
+      model: 'replacement-model', endpointCredentialId, apiKeyCredentialId: null,
+      parameters: { reasoningEffort: 'high' },
+    });
+
 
     const savedKey = `${environment.masterKeyFile}.saved`;
     await rename(environment.masterKeyFile, savedKey);
@@ -564,9 +574,20 @@ describe('transactional contracts of evaluative work', () => {
       expect(recovered).toMatchObject({ evidence: { outcome: 'partial' } });
       expect(providerRequests).toBe(1);
       expect(await eventsOf(projectId, 'exercise_evaluation_completed')).toHaveLength(1);
+      const evidence = await database.pool.query<{ reviewer_version: string }>(
+        'SELECT reviewer_version FROM exercise_evidences WHERE exercise_id = $1', [exerciseId],
+      );
+      expect(evidence.rows[0]?.reviewer_version).toContain(originalReviewer.modelConfigId.slice(0, 12));
     } finally {
       await environment.killWorkers();
       await rename(savedKey, environment.masterKeyFile);
+      await client.configureModel({
+        role: 'reviewer', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local',
+        model: originalReviewer.model, endpointCredentialId, apiKeyCredentialId: null,
+        parameters: { reasoningEffort: 'high' },
+      });
+      const reviewer = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+      if (reviewer) await client.acknowledgeProviderDisclosure({ role: reviewer.role, disclosureId: reviewer.disclosureId });
       await environment.startWorker();
     }
   }, 120_000);

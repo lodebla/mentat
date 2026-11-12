@@ -97,6 +97,21 @@ export async function recoverOrphanedEvaluationClaims(pool: Pool): Promise<void>
   );
 }
 
+/** Pin the reviewer once per cycle, including cycles started before this column existed. */
+export async function pinEvaluationReviewer(pool: Pool, runId: string, candidateId: string | null): Promise<string | null> {
+  const result = await pool.query<{ reviewer_model_config_id: string | null }>(
+    `UPDATE exercise_evaluation_runs r
+     SET reviewer_model_config_id = COALESCE(
+       r.reviewer_model_config_id,
+       (SELECT model_config_id FROM provider_attempts WHERE evaluation_run_id = r.id ORDER BY attempt_number LIMIT 1),
+       $2
+     )
+     WHERE r.id = $1 RETURNING reviewer_model_config_id`,
+    [runId, candidateId],
+  );
+  return result.rows[0]?.reviewer_model_config_id ?? null;
+}
+
 /** Evaluation works ready to dispatch: enabled (metadata closed), never queued. */
 export async function pendingEvaluationWorks(pool: Pool): Promise<readonly string[]> {
   const result = await pool.query<{ id: string }>(
