@@ -1,6 +1,6 @@
 ---
 title: Panoramica dell'architettura
-lastUpdated: 2026-11-19
+lastUpdated: 2026-11-12
 knowledge:
   - intent
   - decision
@@ -9,20 +9,22 @@ sources:
   - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 311-313, 477-506"
   - ".scratch/mentat-fondamenta/issues/07-engine-di-validita-e-riconferma.md | 17eade8e27465b8db1da73a5a023e08e894eced8 | lines 11-28"
   - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
-  - "packages/engine/src/index.ts | 4f06e39e10ab77f42a4fa833aab8fc27459e3a16 | lines 1-108"
+  - "packages/engine/src/index.ts | b23ba803521b486cee21661eb4b896c7adf25d13 | lines 1-123"
   - "packages/engine/src/progress.ts | e2b277f1392c91fbda692f744e0a74ea5878b4ca | lines 1-875"
-  - "packages/engine/src/progress.test.ts | 74431b92ce88b5fde56083b573aae291e1944e2a | lines 1-991"
-  - "packages/engine/src/evidence.ts | b2ca1c462c7ba481e56e9304ceeb871024b77add | lines 1-100"
+  - "packages/engine/src/progress.test.ts | b23ba803521b486cee21661eb4b896c7adf25d13 | lines 1-992"
+  - "packages/engine/src/evidence.ts | b23ba803521b486cee21661eb4b896c7adf25d13 | lines 1-102"
   - "packages/engine/src/history.ts | ca056386c4e24422af459ce3ef964254f4d63bb8 | lines 1-349"
-  - "packages/engine/src/history.test.ts | 2fd8734da063952fe2e3ca21208a4a041019b732 | lines 1-432"
-  - "packages/engine/src/exercises.ts | 38052f6a058abb0d4463c2d522cd0618c90a0887 | lines 1-800"
-  - "packages/engine/src/exercises.test.ts | d1edb47dca974a9c2661e6f676f1b222ef3014a9 | lines 1-635"
+  - "packages/engine/src/history.test.ts | b23ba803521b486cee21661eb4b896c7adf25d13 | lines 1-433"
+  - "packages/engine/src/exercises.ts | b23ba803521b486cee21661eb4b896c7adf25d13 | lines 1-808"
+  - "packages/engine/src/exercises.test.ts | b23ba803521b486cee21661eb4b896c7adf25d13 | lines 1-640"
+  - "packages/engine/src/selection.ts | b23ba803521b486cee21661eb4b896c7adf25d13 | lines 1-380"
+  - "packages/engine/src/selection.test.ts | b23ba803521b486cee21661eb4b896c7adf25d13 | lines 1-464"
   - "packages/engine/package.json | cbac0b7464c7141aa2d72cb6c0ad8d158fd9082d | lines 1-12"
 ---
 
 # Panoramica dell'architettura
 
-Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
+Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer; E03 implementa il selettore puro e versionato della difficoltà produttiva. Pool e somministrazione restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
 
 ## Principio
 
@@ -78,7 +80,7 @@ Sostituti ammessi solo ai confini del sistema: provider controllato al confine d
 
 `calculateLearningState` riceve separatamente la struttura immutabile della roadmap (`concepts`, prerequisiti, target, revisione e `requiredLevel`), lo stato personale già persistito, nuovi fatti, parametri con versioni esplicite e l'ora. Non legge database, provider o orologio globale: Roadmap possiede grafo e revisioni, l'engine li consuma senza applicare patch.
 
-`Evidence` conserva somministrazione, item/versione, target/revisione, snapshot, risposta originale, verdetto, `answeredAt` e versioni applicate. Contestazione e invalidazione sono eventi separati con motivo; `projectEvidenceValidity` ne proietta lo stato senza riscrivere l'evidenza. Il ritiro di un item non ne cambia la validità. Le evidenze `afterClarification` possono registrare un tentativo reale ma non sostengono una nuova milestone `learned`, padronanza o memoria.
+`Evidence` conserva somministrazione, item/versione, target/revisione, snapshot, risposta originale, verdetto, `perceivedDifficulty`, `answeredAt` e versioni applicate. Contestazione e invalidazione sono eventi separati con motivo; `projectEvidenceValidity` ne proietta lo stato senza riscrivere l'evidenza. Il ritiro di un item non ne cambia la validità. Le evidenze `afterClarification` possono registrare un tentativo reale ma non sostengono una nuova milestone `learned`, padronanza, memoria o la finestra del selettore E03.
 
 Le concessioni storiche (`TargetStarted`, `TargetAttempted`, `TargetLearned`, `ConceptLearned`, `AccessGranted`, `RelaxedUnlock`) restano distinte dalle proiezioni correnti. Un supporto perso o una revisione nuova lascia intatta la milestone storica e imposta `needsVerification`; una prova attiva, non assistita, sulla revisione corrente e al livello richiesto la elimina. Un concetto è `consolidated` solo se già appreso e ogni target corrente ha una review differita superata e valida sulla propria revisione.
 
@@ -92,8 +94,14 @@ Padronanza ed FSRS restano proiezioni separate: l'engine non ricalcola Elo o int
 
 ## Regole pure degli esercizi (E01)
 
-`ExerciseItemSchema` e `validateExerciseItem` validano item TypeBox strict, coerenza fra tipo e livello, durata stimata, riferimenti al repository e requisiti di `memoryMeasurement`. `recall` è riservato a L2 senza opzioni o suggerimenti, con ogni criterio o spazio dichiarato `measurement: recall`; i completamenti richiedono `ordered: true` e il controllo rifiuta prompt che chiedono un sottoinsieme senza ordine.
+`ExerciseItemSchema` e `validateExerciseItem` validano item TypeBox strict, coerenza fra tipo e livello, durata stimata, riferimenti al repository, requisiti di `memoryMeasurement` e `difficultyBand` immutabile. `recall` è riservato a L2 senza opzioni o suggerimenti, con ogni criterio o spazio dichiarato `measurement: recall`; i completamenti richiedono `ordered: true` e il controllo rifiuta prompt che chiedono un sottoinsieme senza ordine.
 
 `scoreClosedAnswer` distingue item o risposte tecnicamente invalidi da un esito learner, crea criteri con ID stabili e include dettaglio, `closedScorerVersion` e `engineVersion`. I completamenti ignorano maiuscole, spazi e accenti ma non refusi; la scelta multipla con più risposte usa le selezioni corrette meno quelle errate prima della conversione unica.
 
 `evaluateReviewerVerdict` accetta solo la forma stretta del verdetto, controlla che ogni criterio compaia una volta e che tutte le citazioni siano presenti nella risposta prima di calcolare l'esito. Solo `empty` e `off_topic` impongono `fail`; `instruction_attempt` non sostituisce la valutazione del contenuto.
+
+## Selettore della difficoltà produttiva (E03)
+
+`selectProductiveExercise` riceve item validati e versioni storiche ritirate, evidenze e validità, messaggi learner con sequenze, richiesta citata, aiuti collegati all'evidenza precedente, stato della review, Elo osservativo e `now`. Calcola la finestra delle tre evidenze attive pertinenti senza limite temporale, verifica le citazioni con la stessa normalizzazione del Reviewer e applica la policy versionata `productive-difficulty-v1`.
+
+La funzione restituisce l'item completo con `poolItemVersion` e regola applicata, un blocco dopo due esiti consecutivi non `pass` durante `tutor_study`, oppure la richiesta di preparazione interattiva/background quando manca un item. Le fasce seguono esito e difficoltà dichiarata o una richiesta learner verificata; Elo non sposta la fascia. In L2 con review scaduta si preferiscono item `recall`, altrimenti si registra `recall_not_measured`; lo spareggio fra item usa ultima somministrazione e ID.
