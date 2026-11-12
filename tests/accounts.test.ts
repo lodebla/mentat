@@ -298,7 +298,7 @@ describe('account bootstrap and ownership', () => {
       };
     }
 
-    const first = await signIn('Mozilla/5.0 (X11; Linux x86_64) Chrome/135.0.0.0');
+    const first = await signIn('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/135.0.0.0 Safari/537.36');
     const second = await signIn('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Firefox/136.0');
     expect([first.response.status, second.response.status]).toEqual([200, 200]);
 

@@ -134,7 +134,7 @@ export function describeUserAgent(userAgent: string | null): { readonly browser:
   const browser = /\bEdg\//i.test(value) ? 'Edge'
     : /\bOPR\//i.test(value) ? 'Opera'
       : /\bFirefox\//i.test(value) ? 'Firefox'
-        : /\bChrome\//i.test(value) ? 'Chrome'
+        : /Chrome\//i.test(value) ? 'Chrome'
           : /\bSafari\//i.test(value) ? 'Safari'
             : 'Browser non identificato';
   const device = /\b(?:iPhone|iPad|iPod)\b/i.test(value) ? 'iOS'
