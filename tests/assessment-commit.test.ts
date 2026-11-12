@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
+import { rename } from 'node:fs/promises';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ExerciseView, ModelConfigurationRequest } from '../packages/contract/src/index';
@@ -551,15 +552,23 @@ describe('transactional contracts of evaluative work', () => {
     }
     await expect(client.getExercise(projectId, exerciseId)).resolves.toMatchObject({ phase: 'evaluating' });
 
-    await environment.startWorker();
-    const recovered = await eventually(
-      () => client.getExercise(projectId, exerciseId),
-      (view) => view.phase === 'evaluated',
-      'The recovered output was not committed.',
-    );
-    expect(recovered).toMatchObject({ evidence: { outcome: 'partial' } });
-    expect(providerRequests).toBe(1);
-    expect(await eventsOf(projectId, 'exercise_evaluation_completed')).toHaveLength(1);
+    const savedKey = `${environment.masterKeyFile}.saved`;
+    await rename(environment.masterKeyFile, savedKey);
+    try {
+      await environment.startWorker();
+      const recovered = await eventually(
+        () => client.getExercise(projectId, exerciseId),
+        (view) => view.phase === 'evaluated',
+        'The recovered output was not committed without the master key.',
+      );
+      expect(recovered).toMatchObject({ evidence: { outcome: 'partial' } });
+      expect(providerRequests).toBe(1);
+      expect(await eventsOf(projectId, 'exercise_evaluation_completed')).toHaveLength(1);
+    } finally {
+      await environment.killWorkers();
+      await rename(savedKey, environment.masterKeyFile);
+      await environment.startWorker();
+    }
   }, 120_000);
 
   it('discards a late result from a superseded possession token', async () => {

@@ -191,26 +191,6 @@ async function runReviewerCycle(
     return unavailability;
   };
 
-  let configuration: ModelConfigurationRequest;
-  let session: PiModelSession;
-  try {
-    const candidate = {
-      role: active.role,
-      provider: active.provider,
-      api: active.api,
-      accessMode: active.accessMode,
-      model: active.model,
-      endpointCredentialId: active.endpointCredentialId,
-      apiKeyCredentialId: active.apiKeyCredentialId,
-      parameters: active.parameters,
-    };
-    if (!Value.Check(ModelConfigurationRequestSchema, candidate)) throw new TypeError('Persisted model configuration is invalid.');
-    configuration = candidate as ModelConfigurationRequest;
-    const secrets = await readProviderSecrets(input.vault, configuration, lease.accountId, input.now, input.oauth);
-    session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
-  } catch (error) {
-    return configurationFailure(error);
-  }
 
   const userMessage = reviewerUserMessage({
     prompt: item.prompt,
@@ -242,6 +222,26 @@ async function runReviewerCycle(
       const result = await validateReceived(database, job, received, reviewerVersion);
       if (result) return result;
       continue;
+    }
+    let configuration: ModelConfigurationRequest;
+    let session: PiModelSession;
+    try {
+      const candidate = {
+        role: active.role,
+        provider: active.provider,
+        api: active.api,
+        accessMode: active.accessMode,
+        model: active.model,
+        endpointCredentialId: active.endpointCredentialId,
+        apiKeyCredentialId: active.apiKeyCredentialId,
+        parameters: active.parameters,
+      };
+      if (!Value.Check(ModelConfigurationRequestSchema, candidate)) throw new TypeError('Persisted model configuration is invalid.');
+      configuration = candidate as ModelConfigurationRequest;
+      const secrets = await readProviderSecrets(input.vault, configuration, lease.accountId, input.now, input.oauth);
+      session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
+    } catch (error) {
+      return configurationFailure(error);
     }
 
     const providerAttemptId = randomUUID();

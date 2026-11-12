@@ -284,8 +284,8 @@ function outcomeFor(
   };
 }
 
-function capabilitiesFor(attempt: ProviderAttemptRecord | undefined, live: ProviderRequestCapabilities): ProviderRequestCapabilities {
-  return attempt?.requestCapabilities ?? live;
+function capabilitiesFor(attempt: ProviderAttemptRecord): ProviderRequestCapabilities {
+  return attempt.requestCapabilities ?? { strictTools: false, parallelToolCallsDisabled: false };
 }
 
 async function finish(
@@ -309,10 +309,9 @@ async function validateReceived(
   database: DatabaseConnection,
   verification: ModelVerificationRecord,
   attempt: ProviderAttemptRecord,
-  liveCapabilities: ProviderRequestCapabilities,
   now: Date,
 ): Promise<boolean> {
-  const outcome = outcomeFor(verification, attempt.rawOutput, capabilitiesFor(attempt, liveCapabilities), attempt.firstTokenMs ?? undefined);
+  const outcome = outcomeFor(verification, attempt.rawOutput, capabilitiesFor(attempt), attempt.firstTokenMs ?? undefined);
   if (attempt.validation === 'pending') {
     await updateProviderAttemptValidation(database.pool, attempt.providerAttemptId, outcome.result === 'passed' ? 'accepted' : 'refused');
   }
@@ -339,26 +338,6 @@ export async function processProviderVerification(input: ProviderVerificationWor
   if (!await startModelVerification(database.pool, verificationId, input.now())) return;
   const verification = await getModelVerification(database.pool, verificationId);
   if (!verification) return;
-  let configuration: ModelConfigurationRequest;
-  let session: ReturnType<typeof createPiModelSession>;
-  try {
-    configuration = asConfiguration(verification);
-    const secrets = await readProviderSecrets(input.vault, configuration, verification.requestedByAccountId, input.now, input.oauth);
-    session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
-  } catch (error) {
-    const message = failureMessage(error);
-    const unavailability = /credential|reconnect|api key/i.test(message) ? 'reconnect_required' : 'misconfigured';
-    await recordModelConfigurationErrorAttempt(database.pool, {
-      providerAttemptId: randomUUID(),
-      verification,
-      attemptNumber: (await listProviderAttempts(database.pool, verificationId)).length + 1,
-      now: input.now(),
-      unavailability,
-      message,
-    });
-    await finish(database, verification, 'configuration_error', null, input.now());
-    return;
-  }
 
   while (true) {
     const attempts = await listProviderAttempts(database.pool, verificationId);
@@ -372,7 +351,7 @@ export async function processProviderVerification(input: ProviderVerificationWor
             : decision.reason === 'completed' ? 'passed'
               : unsuitable ? 'unsuitable' : 'failed';
       const outcome = last && (decision.reason === 'completed' || unsuitable)
-        ? outcomeFor(verification, last.rawOutput, capabilitiesFor(last, session.capabilities), last.firstTokenMs ?? undefined)
+        ? outcomeFor(verification, last.rawOutput, capabilitiesFor(last), last.firstTokenMs ?? undefined)
         : null;
       await finish(database, verification, status, outcome, input.now());
       return;
@@ -383,8 +362,29 @@ export async function processProviderVerification(input: ProviderVerificationWor
         await finish(database, verification, 'failed', null, input.now());
         return;
       }
-      if (await validateReceived(database, verification, last, session.capabilities, input.now())) return;
+      if (await validateReceived(database, verification, last, input.now())) return;
       continue;
+    }
+
+    let configuration: ModelConfigurationRequest;
+    let session: ReturnType<typeof createPiModelSession>;
+    try {
+      configuration = asConfiguration(verification);
+      const secrets = await readProviderSecrets(input.vault, configuration, verification.requestedByAccountId, input.now, input.oauth);
+      session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
+    } catch (error) {
+      const message = failureMessage(error);
+      const unavailability = /credential|reconnect|api key/i.test(message) ? 'reconnect_required' : 'misconfigured';
+      await recordModelConfigurationErrorAttempt(database.pool, {
+        providerAttemptId: randomUUID(),
+        verification,
+        attemptNumber: attempts.length + 1,
+        now: input.now(),
+        unavailability,
+        message,
+      });
+      await finish(database, verification, 'configuration_error', null, input.now());
+      return;
     }
 
     const providerAttemptId = randomUUID();
@@ -467,7 +467,7 @@ export async function processProviderVerification(input: ProviderVerificationWor
       const saved = await listProviderAttempts(database.pool, verificationId);
       const received = saved.at(-1);
       if (!received) throw new Error('Provider response was not persisted.');
-      if (await validateReceived(database, verification, received, session.capabilities, completedAt)) return;
+      if (await validateReceived(database, verification, received, completedAt)) return;
     } catch (error) {
       if (!partialSaveStopped) await stopPartialSave();
       const observation = observationForError(error);
