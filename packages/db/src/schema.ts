@@ -216,6 +216,15 @@ export const projects = pgTable(
   ],
 );
 
+export const projectPerformanceSelections = pgTable('project_performance_selections', {
+  projectId: uuid('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),
+  version: integer('version').notNull(),
+  confirmed: jsonb('confirmed').$type<Array<{ id: string; statement: string }>>().notNull(),
+}, (table) => [
+  check('project_performance_selections_version_check', sql`${table.version} > 0`),
+  check('project_performance_selections_confirmed_check', sql`jsonb_typeof(${table.confirmed}) = 'array'`),
+]);
+
 export const learningSessions = pgTable(
   'learning_sessions',
   {

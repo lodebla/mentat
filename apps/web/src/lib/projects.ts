@@ -34,6 +34,8 @@ interface ProjectSnapshotRow {
   import_error_code: string | null;
   import_message: string | null;
   archived_at: Date | null;
+  performance_version: number | null;
+  performance_confirmed: NonNullable<ProjectSnapshot['performances']>['confirmed'] | null;
 }
 
 type ProjectSnapshotExecutor = Parameters<typeof readProjectSessionFocus>[0];
@@ -100,8 +102,10 @@ export async function readProjectSnapshot(
               latest.id AS import_id, latest.status AS import_status, latest.url AS import_url,
               latest.reference AS import_reference, latest.available_references AS import_available_references,
               latest.redirect_url AS import_redirect_url, latest.error_code AS import_error_code,
-              latest.message AS import_message
+              latest.message AS import_message, performances.version AS performance_version,
+              performances.confirmed AS performance_confirmed
        FROM projects p
+       LEFT JOIN project_performance_selections performances ON performances.project_id = p.id
        LEFT JOIN LATERAL (
          SELECT transition, occurred_at
          FROM object_lifecycle_events
@@ -177,6 +181,9 @@ export async function readProjectSnapshot(
       ...(project.archived_at ? { archivedAt: project.archived_at.toISOString() } : {}),
       repositorySource,
       repositoryImport,
+      ...(project.performance_version !== null && project.performance_confirmed !== null
+        ? { performances: { version: project.performance_version, confirmed: project.performance_confirmed } }
+        : {}),
     };
     if (ownsConnection) await client.query('COMMIT');
     return snapshot;

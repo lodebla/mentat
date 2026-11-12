@@ -18,6 +18,7 @@ import {
   ChatGPTOAuthLoginStartedSchema,
   RecoverSecretsRequestSchema,
   CreateProjectRequestSchema,
+  ConfirmPerformancesRequestSchema,
   ImportRepositoryRequestSchema,
   RepositoryFileSchema,
   RepositoryImportReportViewSchema,
@@ -70,6 +71,7 @@ import {
   type AcceptedReceipt,
   type BootstrapRequest,
   type CreateProjectRequest,
+  type ConfirmPerformancesRequest,
   type ActivateSessionRequest,
   type LoginRequest,
   type ProjectEvent,
@@ -368,6 +370,12 @@ export class MentatClient {
       throw new TypeError('Invalid create-project command.');
     }
     return this.request('/api/projects', { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
+  }
+
+  async confirmPerformances(projectId: string, input: ConfirmPerformancesRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(ConfirmPerformancesRequestSchema, input)) throw new TypeError('Invalid performance selection.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/confirm_performances`,
+      { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
   }
 
   async listProjects(options: { readonly includeArchived?: boolean } = {}): Promise<readonly ProjectSummary[]> {
