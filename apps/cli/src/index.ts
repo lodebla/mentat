@@ -1,7 +1,9 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
+import { PgBoss } from 'pg-boss';
 import { fixedClock, systemClock } from '@mentat/engine';
-import { createDatabase } from '@mentat/db';
+import { createDatabase, secretRotationQueue } from '@mentat/db';
+import { CredentialVault } from '@mentat/secrets/vault';
 
 const bootstrapLifetimeMilliseconds = 15 * 60 * 1000;
 
@@ -243,8 +245,114 @@ async function setAccountActive(emailInput: string, active: boolean): Promise<vo
   console.log(active ? 'Account reactivated.' : 'Account deactivated.');
 }
 
+
+async function withVault<T>(operation: (vault: CredentialVault) => Promise<T>): Promise<T> {
+  const database = createDatabase();
+  try {
+    return await operation(new CredentialVault(database.pool));
+  } finally {
+    await database.pool.end();
+  }
+}
+
+async function readSecretInput(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  const value = Buffer.concat(chunks).toString('utf8').replace(/\r?\n$/, '');
+  if (!value) throw new Error('Provide the credential on standard input; secrets are not accepted in command arguments.');
+  return value;
+}
+
+async function enqueueRotation(): Promise<void> {
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) throw new Error('DATABASE_URL is required.');
+  const boss = new PgBoss({ connectionString });
+  try {
+    await boss.start();
+    await boss.createQueue(secretRotationQueue);
+    await boss.send(secretRotationQueue, {}, { retryLimit: 5, retryDelay: 30, expireInSeconds: 300 });
+  } finally {
+    await boss.stop({ graceful: true, timeout: 10_000 }).catch(() => undefined);
+  }
+}
+
+async function runSecretsCommand(args: readonly string[]): Promise<void> {
+  const [subcommand, ...options] = args;
+  if (subcommand === 'status' && options.length === 0) {
+    const status = await withVault((vault) => vault.initialize());
+    console.log(JSON.stringify(status));
+    return;
+  }
+  if (subcommand === 'rotate' && options.length === 0) {
+    await withVault(async (vault) => {
+      let status = await vault.initialize();
+      if (!status.rotationInProgress) status = await vault.beginRotation();
+      await enqueueRotation();
+      console.log(JSON.stringify(status));
+    });
+    return;
+  }
+  if (subcommand === 'recover' && options.length === 1 && options[0] === '--reload') {
+    await withVault(async (vault) => {
+      const status = await vault.reloadKeyring();
+      if (status.rotationInProgress) await enqueueRotation();
+      console.log(JSON.stringify(status));
+    });
+    return;
+  }
+  if (subcommand === 'recover' && options.length === 2 && options[0] === '--discard' && options[1] === '--confirm=DISCARD_CREDENTIALS') {
+    await withVault(async (vault) => {
+      const status = await vault.discardCredentialsAndGenerateKey();
+      console.log(JSON.stringify(status));
+    });
+    return;
+  }
+  throw new Error('Usage: mentat secrets status | rotate | recover --reload | recover --discard --confirm=DISCARD_CREDENTIALS');
+}
+
+async function runCredentialsCommand(args: readonly string[]): Promise<void> {
+  const [subcommand, ...options] = args;
+  if (subcommand === 'list-instance' && options.length === 0) {
+    await withVault(async (vault) => {
+      console.log(JSON.stringify(await vault.listInstanceCredentials()));
+    });
+    return;
+  }
+  if (subcommand === 'set-instance' && options.length === 5 &&
+    options[0] === '--kind' && options[2] === '--provider' && options[4] === '--secret-stdin') {
+    const kind = options[1];
+    const provider = options[3];
+    if ((kind !== 'provider_api_key' && kind !== 'provider_endpoint') || !provider || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(provider)) {
+      throw new Error('Choose a supported instance credential kind and provider.');
+    }
+    const value = await readSecretInput();
+    await withVault(async (vault) => {
+      await vault.store({ ownerKind: 'instance', kind, provider, value });
+    });
+    console.log('Instance credential stored.');
+    return;
+  }
+  if (subcommand === 'disconnect-instance' && options.length === 2 && options[0] === '--id' && options[1]) {
+    await withVault(async (vault) => {
+      const removed = await vault.deleteInstanceCredential(options[1]!);
+      console.log(removed ? 'Instance credential removed.' : 'Instance credential not found.');
+    });
+    return;
+  }
+  throw new Error('Usage: mentat credentials list-instance | set-instance --kind <provider_api_key|provider_endpoint> --provider <name> --secret-stdin | disconnect-instance --id <credential-id>');
+}
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
+  if (command === 'secrets') {
+    await runSecretsCommand(args);
+    return;
+  }
+  if (command === 'credentials') {
+    await runCredentialsCommand(args);
+    return;
+  }
   if (command === 'bootstrap-token' && args.every((arg) => arg === '--json')) {
     await createBootstrapToken(args.includes('--json'));
     return;
@@ -266,7 +374,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.error('Usage: mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email>');
+  console.error('Usage: mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance>');
   process.exitCode = 2;
 }
 

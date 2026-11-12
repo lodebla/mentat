@@ -8,6 +8,7 @@ export { schema };
 export type { NodePgDatabase };
 export type DatabaseEventListener = PoolClient;
 export const projectCreationQueue = 'project.create';
+export const secretRotationQueue = 'secret.rotate';
 
 export interface DatabaseConnection {
   readonly db: NodePgDatabase<typeof schema>;

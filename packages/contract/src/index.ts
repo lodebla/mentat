@@ -168,6 +168,73 @@ export const AdminAccountSchema = Type.Object({
 });
 export const AdminAccountsSchema = Type.Array(AdminAccountSchema);
 
+export const CredentialKindSchema = Type.Union([
+  Type.Literal('provider_api_key'),
+  Type.Literal('provider_endpoint'),
+  Type.Literal('provider_oauth'),
+  Type.Literal('git_token'),
+]);
+export const CredentialMetadataSchema = Type.Object(
+  {
+    credentialId: UuidSchema,
+    ownerKind: Type.Union([Type.Literal('instance'), Type.Literal('account')]),
+    kind: CredentialKindSchema,
+    provider: Type.String({ minLength: 1, maxLength: 64 }),
+    sourceId: Type.Union([UuidSchema, Type.Null()]),
+    origin: Type.Union([Type.String({ minLength: 1, maxLength: 255 }), Type.Null()]),
+    lastFour: Type.Union([Type.String({ maxLength: 4 }), Type.Null()]),
+    linkedAt: IsoDateTimeSchema,
+  },
+  { additionalProperties: false },
+);
+export const CredentialMetadataListSchema = Type.Array(CredentialMetadataSchema);
+export const InstanceCredentialRequestSchema = Type.Object(
+  {
+    kind: Type.Union([Type.Literal('provider_api_key'), Type.Literal('provider_endpoint')]),
+    provider: Type.String({ pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$' }),
+    value: Type.String({ minLength: 1, maxLength: 32768 }),
+  },
+  { additionalProperties: false },
+);
+export const PersonalOAuthCredentialRequestSchema = Type.Object(
+  {
+    provider: Type.String({ pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$' }),
+    accessToken: Type.String({ minLength: 1, maxLength: 16384 }),
+    refreshToken: Type.Optional(Type.String({ minLength: 1, maxLength: 16384 })),
+  },
+  { additionalProperties: false },
+);
+export const GitCredentialRequestSchema = Type.Object(
+  {
+    sourceId: UuidSchema,
+    origin: Type.String({ minLength: 9, maxLength: 255, pattern: '^https://' }),
+    token: Type.String({ minLength: 1, maxLength: 16384 }),
+  },
+  { additionalProperties: false },
+);
+export const CredentialVaultStatusSchema = Type.Object(
+  {
+    keyState: Type.Union([
+      Type.Literal('ready'),
+      Type.Literal('missing'),
+      Type.Literal('unreadable'),
+      Type.Literal('wrong'),
+      Type.Literal('check_missing'),
+    ]),
+    credentialCount: Type.Integer({ minimum: 0 }),
+    rotationPending: Type.Integer({ minimum: 0 }),
+    rotationInProgress: Type.Boolean(),
+  },
+  { additionalProperties: false },
+);
+export const RecoverSecretsRequestSchema = Type.Union([
+  Type.Object({ action: Type.Literal('reload') }, { additionalProperties: false }),
+  Type.Object(
+    { action: Type.Literal('discard'), confirmation: Type.Literal('DISCARD_CREDENTIALS') },
+    { additionalProperties: false },
+  ),
+]);
+export const CredentialMessageSchema = Type.Object({ message: Type.String() }, { additionalProperties: false });
 export const SaveTelemetryPreferencesRequestSchema = Type.Object(
   {
     birthYear: Type.Optional(BirthYearSchema),
@@ -502,6 +569,12 @@ export type ProjectGoal = Static<typeof ProjectGoalSchema>;
 export type PasswordResetRequest = Static<typeof PasswordResetRequestSchema>;
 export type AuthMessage = Static<typeof AuthMessageSchema>;
 export type AdminAccount = Static<typeof AdminAccountSchema>;
+export type CredentialMetadata = Static<typeof CredentialMetadataSchema>;
+export type InstanceCredentialRequest = Static<typeof InstanceCredentialRequestSchema>;
+export type PersonalOAuthCredentialRequest = Static<typeof PersonalOAuthCredentialRequestSchema>;
+export type GitCredentialRequest = Static<typeof GitCredentialRequestSchema>;
+export type CredentialVaultStatus = Static<typeof CredentialVaultStatusSchema>;
+export type RecoverSecretsRequest = Static<typeof RecoverSecretsRequestSchema>;
 export type AcceptedReceipt = Static<typeof AcceptedReceiptSchema>;
 export type ProjectState = Static<typeof ProjectStateSchema>;
 export type ProjectList = Static<typeof ProjectListSchema>;

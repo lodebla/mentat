@@ -38,6 +38,52 @@ export const accounts = pgTable(
     uniqueIndex('accounts_single_admin_unique').on(table.isAdmin).where(sql`${table.isAdmin} = true`),
   ],
 );
+export const secretCredentials = pgTable(
+  'secret_credentials',
+  {
+    id: uuid('id').primaryKey(),
+    ownerKind: text('owner_kind').notNull(),
+    accountId: uuid('account_id').references(() => accounts.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    provider: text('provider').notNull(),
+    sourceId: uuid('source_id'),
+    sourceOrigin: text('source_origin'),
+    lastFour: text('last_four'),
+    linkedAt: timestamp('linked_at', { withTimezone: true, mode: 'date' }).notNull(),
+    keyId: text('key_id').notNull(),
+    ciphertext: text('ciphertext').notNull(),
+  },
+  (table) => [
+    check(
+      'secret_credentials_owner_kind_check',
+      sql`(${table.ownerKind} = 'instance' AND ${table.accountId} IS NULL AND ${table.kind} IN ('provider_api_key', 'provider_endpoint'))
+        OR (${table.ownerKind} = 'account' AND ${table.accountId} IS NOT NULL AND ${table.kind} IN ('provider_oauth', 'git_token'))`,
+    ),
+    check(
+      'secret_credentials_source_scope_check',
+      sql`(${table.kind} = 'git_token' AND ${table.sourceId} IS NOT NULL AND ${table.sourceOrigin} IS NOT NULL)
+        OR (${table.kind} <> 'git_token' AND ${table.sourceId} IS NULL AND ${table.sourceOrigin} IS NULL)`,
+    ),
+    check('secret_credentials_last_four_check', sql`${table.lastFour} IS NULL OR length(${table.lastFour}) <= 4`),
+    index('secret_credentials_owner_idx').on(table.ownerKind, table.accountId, table.kind, table.provider),
+    index('secret_credentials_key_idx').on(table.keyId),
+    uniqueIndex('secret_credentials_instance_provider_unique')
+      .on(table.kind, table.provider)
+      .where(sql`${table.ownerKind} = 'instance'`),
+    uniqueIndex('secret_credentials_account_oauth_unique')
+      .on(table.accountId, table.provider)
+      .where(sql`${table.kind} = 'provider_oauth'`),
+    uniqueIndex('secret_credentials_account_git_unique')
+      .on(table.accountId, table.sourceId)
+      .where(sql`${table.kind} = 'git_token'`),
+  ],
+);
+
+export const secretKeyChecks = pgTable('secret_key_checks', {
+  keyId: text('key_id').primaryKey(),
+  value: text('value').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
+});
  
 export const bootstrapCodes = pgTable('bootstrap_codes', {
   tokenHash: text('token_hash').primaryKey(),

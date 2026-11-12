@@ -36,6 +36,9 @@ services:
       MENTAT_SMTP_URL: ${MENTAT_SMTP_URL:-}
       MENTAT_SMTP_FROM: ${MENTAT_SMTP_FROM:-}
       MENTAT_PUBLIC_URL: ${MENTAT_PUBLIC_URL:-}
+      MENTAT_MASTER_KEY_FILE: ${MENTAT_MASTER_KEY_FILE:-/var/lib/mentat/keys/master-key.json}
+    volumes:
+      - mentat-keyring:/var/lib/mentat/keys
     ports:
       - "${MENTAT_PORT:-3000}:3000"
     depends_on:
@@ -53,6 +56,9 @@ services:
     environment:
       NODE_ENV: production
       DATABASE_URL: postgres://mentat:${MENTAT_POSTGRES_PASSWORD:-mentat}@db:5432/mentat
+      MENTAT_MASTER_KEY_FILE: ${MENTAT_MASTER_KEY_FILE:-/var/lib/mentat/keys/master-key.json}
+    volumes:
+      - mentat-keyring:/var/lib/mentat/keys
     command: ["pnpm", "--filter", "@mentat/worker", "start"]
     depends_on:
       migrate:
@@ -62,3 +68,4 @@ services:
 
 volumes:
   mentat-data:
+  mentat-keyring:
