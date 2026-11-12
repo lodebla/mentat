@@ -235,3 +235,5 @@ export type {
   TutorTurnMode,
   TutorTurnState,
 } from './tutor-turn';
+export { decideReminder, DEFAULT_REMINDER_LIMITS } from './reminders';
+export type { ReminderChannel, ReminderDecision, ReminderInput, ReminderLimits } from './reminders';
