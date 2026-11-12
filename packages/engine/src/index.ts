@@ -20,6 +20,8 @@ export type {
   MasterySnapshot,
   MemorySnapshot,
   PretestOrientation,
+  PretestOrientationOrigin,
+  PretestSupportResponse,
   ProgressParameters,
   PrerequisiteReadiness,
   RelaxedUnlockFact,
@@ -103,6 +105,8 @@ export type {
   RoadmapValidationOptions,
   RoadmapValidationResult,
 } from './roadmap';
+export { classifyPretest, selectPretestConcept } from './pretest';
+export type { ClassifyPretestInput, PretestResponseObservation } from './pretest';
 export {
   CLOSED_SCORER_VERSION,
   ClosedAnswerSchema,
