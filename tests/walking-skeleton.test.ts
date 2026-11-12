@@ -60,12 +60,28 @@ describe('walking skeleton public API and CLI', () => {
 
     const code = await createBootstrapCode(environment);
     const client = clientAtCurrentAddress();
-    const bootstrapResult = await client.bootstrap({ code, email: 'first@example.test', password: 'a-long-test-password' });
+    const bootstrapResult = await client.bootstrap({ code, email: 'first@example.test', password: 'a-long-test-password', birthYear: 1990 });
     if ('message' in bootstrapResult) throw new Error(bootstrapResult.message);
     const account = bootstrapResult;
     expect(account.email).toBe('first@example.test');
     expect(cookie).toContain('mentat_session=');
     await expect(client.getSession()).resolves.toEqual(account);
+    const initialPreferences = await client.getTelemetryPreferences();
+    expect(initialPreferences).toMatchObject({
+      birthYearRequired: false,
+      destination: null,
+      requiresChoice: true,
+      authorized: { diagnostics: false, quality: false, content: false },
+    });
+    const savedPreferences = await client.saveTelemetryPreferences({
+      account: { quality: true, content: false },
+      instance: { diagnostics: true, quality: true, content: false },
+    });
+    expect(savedPreferences).toMatchObject({
+      requiresChoice: false,
+      destination: null,
+      authorized: { diagnostics: false, quality: false, content: false },
+    });
 
     const commandId = newCommandId();
     const topic = 'Distributed systems';

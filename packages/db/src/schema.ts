@@ -1,4 +1,5 @@
 import {
+  bigserial,
   boolean,
   check,
   foreignKey,
@@ -23,6 +24,8 @@ export const accounts = pgTable(
     passwordHash: text('password_hash').notNull(),
     passwordChangeRequired: boolean('password_change_required').notNull().default(false),
     isAdmin: boolean('is_admin').notNull().default(false),
+    birthYear: integer('birth_year'),
+    isTest: boolean('is_test').notNull().default(false),
     emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true, mode: 'date' }),
     deactivatedAt: timestamp('deactivated_at', { withTimezone: true, mode: 'date' }),
     testerViewEnabled: boolean('tester_view_enabled').notNull().default(false),
@@ -97,6 +100,31 @@ export const authRateLimits = pgTable(
   },
   (table) => [index('auth_rate_limits_window_started_at_idx').on(table.windowStartedAt)],
 );
+export const telemetryDecisions = pgTable(
+  'telemetry_decisions',
+  {
+    id: uuid('id').primaryKey(),
+    decisionOrder: bigserial('decision_order', { mode: 'number' }).notNull().unique(),
+    scope: text('scope').notNull(),
+    accountId: uuid('account_id').references(() => accounts.id, { onDelete: 'cascade' }),
+    authorAccountId: uuid('author_account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    level: text('level').notNull(),
+    enabled: boolean('enabled').notNull(),
+    destination: text('destination'),
+    informationVersion: text('information_version').notNull(),
+    decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [
+    check('telemetry_decisions_scope_check', sql`${table.scope} in ('instance', 'account')`),
+    check('telemetry_decisions_level_check', sql`${table.level} in ('diagnostics', 'quality', 'content')`),
+    check(
+      'telemetry_decisions_scope_account_check',
+      sql`(${table.scope} = 'instance' AND ${table.accountId} IS NULL) OR (${table.scope} = 'account' AND ${table.accountId} IS NOT NULL)`,
+    ),
+    index('telemetry_decisions_latest_idx').on(table.scope, table.accountId, table.level, table.decidedAt, table.decisionOrder),
+  ],
+);
+
 
 export const projects = pgTable(
   'projects',

@@ -60,7 +60,12 @@ describe('tester view access', () => {
     const bootstrap = await request(baseUrl, '/api/auth/bootstrap', undefined, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ code, email: 'admin@example.test', password: 'a-long-admin-password' }),
+      body: JSON.stringify({
+        code,
+        email: 'admin@example.test',
+        password: 'a-long-admin-password',
+        birthYear: 1990,
+      }),
     });
     expect(bootstrap.status, environment.logs).toBe(201);
     const admin = await bootstrap.json() as { accountId: string };
@@ -69,14 +74,15 @@ describe('tester view access', () => {
     const created = await request(baseUrl, '/api/admin/accounts', adminCookie, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email: 'learner@example.test', password: 'a-long-learner-password' }),
+      body: JSON.stringify({ email: 'learner@example.test', password: 'a-long-learner-password', birthYear: 1990 }),
     });
     expect(created.status, environment.logs).toBe(201);
-    const learner = await created.json() as { accountId: string; testerViewEnabled: boolean };
+    const learner = await created.json() as { accountId: string; testerViewEnabled: boolean; isTest: boolean };
+    expect(learner).toMatchObject({ testerViewEnabled: false, isTest: false });
     const accounts = await request(baseUrl, '/api/admin/accounts', adminCookie);
-    expect((await accounts.json() as Array<{ accountId: string; testerViewEnabled: boolean }>).find(
+    expect((await accounts.json() as Array<{ accountId: string; testerViewEnabled: boolean; isTest: boolean }>).find(
       (account) => account.accountId === learner.accountId,
-    )?.testerViewEnabled).toBe(false);
+    )).toMatchObject({ testerViewEnabled: false, isTest: false });
 
     const login = await request(baseUrl, '/api/auth/login', undefined, {
       method: 'POST',
@@ -103,7 +109,11 @@ describe('tester view access', () => {
       body: JSON.stringify({ testerViewEnabled: true }),
     });
     expect(enabled.status, environment.logs).toBe(200);
-    expect(await enabled.json()).toMatchObject({ accountId: learner.accountId, testerViewEnabled: true });
+    expect(await enabled.json()).toMatchObject({
+      accountId: learner.accountId,
+      testerViewEnabled: true,
+      isTest: false,
+    });
 
     const attemptedTestConversion = await request(baseUrl, `/api/admin/accounts/${learner.accountId}`, adminCookie, {
       method: 'PATCH',
@@ -111,6 +121,8 @@ describe('tester view access', () => {
       body: JSON.stringify({ testerViewEnabled: true, isTest: true }),
     });
     expect(attemptedTestConversion.status).toBe(400);
+    const ownerSession = await request(baseUrl, '/api/auth/session', learnerCookie);
+    expect(await ownerSession.json()).toMatchObject({ isTestAccount: false });
 
     const initialState = await request(baseUrl, '/api/account/tester-view', learnerCookie);
     expect(initialState.status).toBe(200);

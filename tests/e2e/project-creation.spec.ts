@@ -39,9 +39,19 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.getByTestId('bootstrap-submit')).toBeEnabled();
     await page.getByLabel('Codice monouso').fill(code);
     await page.getByLabel('Email').fill('browser@example.test');
+    await page.getByLabel('Anno di nascita (raccogliamo solo l’anno)').fill('1990');
     await page.getByLabel('Password (almeno 12 caratteri)').fill('a-browser-test-password');
     await page.getByTestId('bootstrap-submit').click();
     await page.waitForURL('/', { timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Prima scelta sulla telemetria' })).toBeVisible();
+    await expect(page.getByText(/Informativa telemetry-v1/)).toBeVisible();
+    await expect(page.getByText(/Errori ed eccezioni/)).toBeVisible();
+    await expect(page.getByText(/Dati aggregati senza testi/)).toBeVisible();
+    await expect(page.getByText(/Risposte con verdetto/)).toBeVisible();
+    await expect(page.getByText(/nessuna configurata; nessun dato telemetrico viene inviato/)).toBeVisible();
+    await page.getByTestId('telemetry-choice-submit').click();
+    await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
+
     const mirrorPage = await page.context().newPage();
     mirror = mirrorPage;
     await mirrorPage.goto('/');
@@ -150,6 +160,8 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await page.waitForURL('/', { timeout: 10_000 });
     await expect(page.getByRole('link', { name: 'Amministrazione' })).toBeVisible();
     await page.keyboard.press('Tab');
+    await expect(page.getByRole('link', { name: 'Preferenze telemetriche' })).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(page.getByRole('link', { name: 'Account e accessi' })).toBeFocused();
     await page.keyboard.press('Enter');
     await page.waitForURL('/account');
@@ -165,10 +177,13 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.getByText(/non i contenuti o i progressi dei learner/)).toBeVisible();
     await page.getByLabel('Email', { exact: true }).fill('learner@example.test');
     await page.getByLabel('Password iniziale (almeno 12 caratteri)').fill('a-learner-test-password');
+    await page.getByLabel('Anno di nascita (raccogliamo solo l’anno)').fill('1995');
+    await page.getByLabel(/Account di prova \(fissato alla creazione/).check();
     await page.getByRole('button', { name: 'Crea account' }).click();
     const learnerRow = page.getByRole('listitem').filter({ hasText: 'learner@example.test' });
-    await expect(learnerRow).toContainText('account attivo');
     await expect(learnerRow).toContainText('email non verificata');
+    await expect(learnerRow).toContainText('account di prova');
+    await expect(learnerRow).toContainText('account attivo');
     await learnerRow.getByRole('button', { name: 'Disattiva account' }).click();
     await expect(learnerRow).toContainText('account disattivato');
     await expect(page.getByRole('status')).toContainText('nuovi lavori sono sospesi');
@@ -192,8 +207,25 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     );
     await learnerPage.getByTestId('login-submit').click();
     await learnerPage.waitForURL(baseUrl.toString());
+    await expect(learnerPage.getByRole('heading', { name: 'Prima scelta sulla telemetria' })).toBeVisible();
+    await expect(learnerPage.getByText(/resta escluso da Qualità, Contenuti e metriche di prodotto/)).toBeVisible();
+    await expect(learnerPage.getByLabel(/Includi il mio account in Qualità/)).toBeDisabled();
+    await expect(learnerPage.getByLabel(/Autorizzo l’invio dei contenuti del mio account/)).toBeDisabled();
+    await learnerPage.getByTestId('telemetry-choice-submit').click();
+    await expect(learnerPage.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
     expect((await disabledViewResponse).status()).toBe(403);
     await expect(learnerPage.getByTestId('tester-view-toggle')).toHaveCount(0);
+
+    await learnerPage.getByLabel('Argomento').fill('Progetto account di prova');
+    await learnerPage.getByLabel('Cosa ti aspetti di sapere?').fill('Verificare che l’account di prova possa creare un progetto.');
+    await learnerPage.getByLabel('Cosa ti aspetti di saper fare?').fill('Usare lo stesso flusso del learner normale.');
+    const testProjectResponse = learnerPage.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/projects' && response.request().method() === 'POST',
+    );
+    await learnerPage.getByTestId('create-project').click();
+    expect((await testProjectResponse).status()).toBe(202);
+    const testReceipt = await (await testProjectResponse).json() as { projectId: string };
+    await expect(learnerPage.getByRole('status')).toContainText('Progetto creato: Progetto account di prova.');
 
     await learnerRow.getByRole('button', { name: 'Abilita vista tester per learner@example.test' }).click();
     await expect(page.getByRole('status')).toContainText('Vista tester abilitata per il titolare');
@@ -215,6 +247,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(panel).toContainText('projects');
     await expect(panel).toContainText('/');
     await expect(panel).toContainText(learnerId);
+    await expect(panel).toContainText(testReceipt.projectId);
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
 
     const activeAdminRead = await page.evaluate(async (accountId) =>
@@ -235,6 +268,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await toggle.click();
     await expect(panel.getByRole('status')).toHaveText('Vista tester spenta.');
     await expect(panel).not.toContainText(learnerId);
+    await expect(panel).not.toContainText(testReceipt.projectId);
     await expect(panel).not.toContainText(testerReceipt.projectId);
   } finally {
     await learnerContext?.close();

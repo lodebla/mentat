@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Value } from '@sinclair/typebox/value';
 import { ManagedRegistrationRequestSchema } from '@mentat/contract';
-import { hashPassword, issueEmailToken } from '../../../../src/lib/auth';
+import { hashPassword, issueEmailToken, meetsManagedMinimumAge } from '../../../../src/lib/auth';
 import { logAuthenticationEmailFailure, sendAuthenticationEmail } from '../../../../src/lib/email';
 import { errorResponse, jsonResponse, readJson } from '../../../../src/lib/http';
 import { getRuntime } from '../../../../src/lib/runtime';
@@ -23,23 +23,32 @@ export async function POST(request: Request): Promise<Response> {
 
   const email = input.email.trim().toLowerCase();
   const now = runtimeState.clock.now();
+  if (input.birthYear > now.getUTCFullYear()) {
+    return errorResponse('invalid_request', 'Enter a valid year of birth.', 400);
+  }
+  if (!meetsManagedMinimumAge(input.birthYear, now)) {
+    return errorResponse('minimum_age', 'Managed accounts are available from age 14.', 400);
+  }
   const client = await runtimeState.database.pool.connect();
   let verificationToken: string | null = null;
   try {
     await client.query('BEGIN');
-    const existing = await client.query<{ id: string; email_verified_at: Date | null }>(
-      'SELECT id, email_verified_at FROM accounts WHERE lower(email) = $1 FOR UPDATE',
+    const existing = await client.query<{ id: string; email_verified_at: Date | null; birth_year: number | null }>(
+      'SELECT id, email_verified_at, birth_year FROM accounts WHERE lower(email) = $1 FOR UPDATE',
       [email],
     );
     const account = existing.rows[0];
-    if (account && !account.email_verified_at) {
-      verificationToken = await issueEmailToken(client, account.id, 'verify_email', now);
-    } else if (!account) {
+    if (account) {
+      if (!account.email_verified_at &&
+        (account.birth_year === null || meetsManagedMinimumAge(account.birth_year, now))) {
+        verificationToken = await issueEmailToken(client, account.id, 'verify_email', now);
+      }
+    } else {
       const accountId = randomUUID();
       const passwordHash = await hashPassword(input.password);
       await client.query(
-        'INSERT INTO accounts (id, email, password_hash, is_admin, created_at) VALUES ($1, $2, $3, false, $4)',
-        [accountId, email, passwordHash, now],
+        'INSERT INTO accounts (id, email, password_hash, is_admin, birth_year, created_at) VALUES ($1, $2, $3, false, $4, $5)',
+        [accountId, email, passwordHash, input.birthYear, now],
       );
       verificationToken = await issueEmailToken(client, accountId, 'verify_email', now);
     }

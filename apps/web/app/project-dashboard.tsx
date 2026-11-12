@@ -205,6 +205,8 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
     <main>
       <h1>Mentat</h1>
       <p>Accesso effettuato come {account.email}.</p>
+      {account.isTestAccount && <p>Account di prova: resta escluso da Qualità, Contenuti e metriche di prodotto.</p>}
+      <p><a href="/telemetry">Preferenze telemetriche</a></p>
       <p><a href="/account">Account e accessi</a></p>
       {account.isAdmin && <p><a href="/admin">Amministrazione</a></p>}
 

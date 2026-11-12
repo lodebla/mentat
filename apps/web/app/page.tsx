@@ -1,8 +1,10 @@
 import { headers } from 'next/headers';
 import { authenticatedSession } from '../src/lib/auth';
 import { listProjectSummaries } from '../src/lib/projects';
+import { readTelemetryPreferences } from '../src/lib/telemetry';
 import { getRuntime } from '../src/lib/runtime';
 import ProjectDashboard from './project-dashboard';
+import { TelemetrySettings } from './telemetry-settings';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,6 +32,13 @@ export default async function HomePage() {
     );
   }
 
+  const preferences = await readTelemetryPreferences(runtimeState, account.accountId, account.isAdmin);
+  if (!preferences) {
+    return <main><h1>Mentat</h1><p role="status">Le scelte telemetriche non sono disponibili.</p><a href="/telemetry">Apri le preferenze telemetriche</a></main>;
+  }
+  if (preferences.requiresChoice) {
+    return <TelemetrySettings initial={preferences} required />;
+  }
   const projects = await listProjectSummaries(runtimeState.database, account.accountId);
   return <ProjectDashboard account={account} initialProjects={projects} />;
 }
