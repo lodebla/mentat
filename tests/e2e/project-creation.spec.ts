@@ -1,4 +1,51 @@
+import { createServer, type ServerResponse } from 'node:http';
+import { once } from 'node:events';
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
+
+interface ControlledProvider {
+  readonly endpoint: string;
+  readonly started: Promise<void>;
+  release(): void;
+  close(): Promise<void>;
+}
+
+async function startInterruptedProvider(): Promise<ControlledProvider> {
+  let markStarted: () => void = () => undefined;
+  let release: () => void = () => undefined;
+  const started = new Promise<void>((resolve) => { markStarted = resolve; });
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const server = createServer((request, response: ServerResponse) => {
+    void (async () => {
+      for await (const chunk of request) void chunk;
+      response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+      response.write(`data: ${JSON.stringify({
+        id: 'browser-controlled',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'browser-test-model',
+        choices: [{ index: 0, delta: { content: 'Browser partial response survives reconnect.' }, finish_reason: null }],
+      })}\n\n`);
+      markStarted();
+      await gate;
+      response.destroy();
+    })();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('The browser provider did not bind a TCP port.');
+  return {
+    endpoint: `http://127.0.0.1:${address.port}/v1`,
+    started,
+    release,
+    close: async () => {
+      release();
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
+    },
+  };
+}
 
 test('a self-hosted administrator manages an account and only an enabled owner sees the tester panel', async ({ page, browser }, testInfo) => {
   const consoleRecords: string[] = [];
@@ -7,6 +54,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
   let mirror: Page | undefined;
   let learnerContext: BrowserContext | undefined;
   let releaseProjectEvents: () => void = () => undefined;
+  let controlledProvider: ControlledProvider | undefined;
   const redact = (text: string) => text.replace(/[A-Za-z0-9_-]{32,}/g, '[redacted]');
   page.on('console', (message) => {
     consoleRecords.push(JSON.stringify({ type: message.type(), text: redact(message.text()) }));
@@ -147,7 +195,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(mirrorPage.getByTestId(focusVersionTestId)).toHaveText('2');
     await expect(page.getByTestId(activeFocusTestId)).toContainText(winnerNode);
     await expect(mirrorPage.getByTestId(activeFocusTestId)).toContainText(winnerNode);
-    const originalSessionMarker = page.locator('[data-testid^=\"session-readonly-\"]');
+    const originalSessionMarker = page.locator('[data-testid^="session-readonly-"]');
     const originalSessionTestId = await originalSessionMarker.getAttribute('data-testid');
     expect(originalSessionTestId).toMatch(/^session-readonly-/);
     const originalSessionId = originalSessionTestId?.replace('session-readonly-', '');
@@ -158,12 +206,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(mirrorPage.getByTestId(`learning-session-${originalSessionId}`)).toContainText('node-base');
 
     let forcedResync = false;
-    let detailSnapshotLoaded = false;
     const streamCursors: string[] = [];
-    mirrorPage.on('response', (snapshotResponse) => {
-      const url = new URL(snapshotResponse.url());
-      if (url.pathname === `/api/projects/${receipt.projectId}`) detailSnapshotLoaded = true;
-    });
     await mirrorPage.route('**/api/projects/*/events*', async (route) => {
       const url = new URL(route.request().url());
       if (!forcedResync) {
@@ -173,15 +216,86 @@ test('a self-hosted administrator manages an account and only an enabled owner s
       streamCursors.push(url.searchParams.get('after') ?? '');
       await route.continue({ url: url.toString() });
     });
+
+    controlledProvider = await startInterruptedProvider();
+    const setup = await page.evaluate(async ({ endpoint, projectId }) => {
+      const credentialResponse = await fetch('/api/admin/credentials', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'provider_endpoint', provider: 'openai-compatible', value: endpoint }),
+      });
+      const credential = await credentialResponse.json() as { credentialId: string };
+      const configurationResponse = await fetch('/api/models/configurations', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          role: 'solver',
+          provider: 'openai-compatible',
+          api: 'openai-completions',
+          accessMode: 'local',
+          model: 'browser-test-model',
+          endpointCredentialId: credential.credentialId,
+          apiKeyCredentialId: null,
+          parameters: { reasoningEffort: 'medium' },
+        }),
+      });
+      const configuration = await configurationResponse.json() as { modelConfigId: string };
+      const projectResponse = await fetch(`/api/projects/${projectId}`);
+      const project = await projectResponse.json() as { asOfSeq: number };
+      const verificationResponse = await fetch('/api/models/verify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          role: 'solver',
+          modelConfigId: configuration.modelConfigId,
+          approved: true,
+          projectId,
+        }),
+      });
+      const verification = await verificationResponse.json() as { verificationId: string };
+      return {
+        credentialStatus: credentialResponse.status,
+        configurationStatus: configurationResponse.status,
+        verificationStatus: verificationResponse.status,
+        verificationId: verification.verificationId,
+        projectAsOfSeq: project.asOfSeq,
+      };
+    }, { endpoint: controlledProvider.endpoint, projectId: receipt.projectId });
+    expect(setup).toMatchObject({ credentialStatus: 200, configurationStatus: 201, verificationStatus: 202 });
+
+    await controlledProvider.started;
+    await expect(mirrorPage.getByRole('status').filter({ hasText: /Lavoro in corso da/ })).toBeVisible();
+    await expect(mirrorPage.getByText('Browser partial response survives reconnect.')).toBeVisible();
     await mirrorPage.reload();
-    await expect(mirrorPage.getByRole('listitem')).toContainText('Pronto');
-    await expect(mirrorPage.getByRole('listitem')).toContainText('Come un log replicato resta coerente.');
-    await expect(mirrorPage.getByRole('listitem')).toContainText('Diagnosticare uno split brain.');
-    await expect.poll(() => detailSnapshotLoaded).toBe(true);
+    await expect(mirrorPage.getByText('Browser partial response survives reconnect.')).toBeVisible();
     await expect.poll(() => streamCursors.length).toBeGreaterThan(1);
     expect(streamCursors[0]).toBe('999');
-    expect(streamCursors.at(-1)).toBe('2');
-    await mirrorPage.unroute('**/api/projects/*/events*');
+    expect(streamCursors).toContain(String(setup.projectAsOfSeq));
+
+    controlledProvider.release();
+    await expect(mirrorPage.getByRole('status').filter({ hasText: 'Risposta interrotta. Ultimo testo salvato e recuperabile.' })).toBeVisible();
+    await expect.poll(async () => page.evaluate(async (verificationId) => {
+      const response = await fetch(`/api/models/verify/${verificationId}`);
+      return (await response.json() as { status: string }).status;
+    }, setup.verificationId)).toMatch(/^(failed|uncertain)$/);
+    const interruption = await page.evaluate(async (verificationId) => {
+      const response = await fetch(`/api/models/verify/${verificationId}`);
+      return await response.json() as { interruptedResponse: { text: string } | null };
+    }, setup.verificationId);
+    expect(interruption.interruptedResponse).toEqual({
+      workId: expect.any(String),
+      text: 'Browser partial response survives reconnect.',
+      savedAt: expect.any(String),
+    });
+    const finalProject = await page.evaluate(async (projectId) => {
+      const response = await fetch(`/api/projects/${projectId}`);
+      return await response.json() as { asOfSeq: number };
+    }, receipt.projectId);
+    expect(finalProject.asOfSeq).toBe(setup.projectAsOfSeq);
+    await controlledProvider.close();
+    controlledProvider = undefined;
+
+    await page.unroute('**/api/projects/*/events*');
 
     await page.bringToFront();
     await page.getByLabel('Argomento').fill('Progetto in conflitto');
@@ -199,9 +313,14 @@ test('a self-hosted administrator manages an account and only an enabled owner s
       };
       await route.continue({ postData: JSON.stringify({ ...input, commandId: receipt.commandId }) });
     });
+    const reusedResponse = page.waitForResponse((response) =>
+      response.url().endsWith('/api/projects') && response.request().method() === 'POST',
+    );
     await page.getByTestId('create-project').click();
-    await expect(page.getByRole('status')).toContainText('Questo identificatore è già stato usato con dati diversi.');
-    await expect(page.getByRole('listitem')).toHaveCount(1);
+    const reused = await reusedResponse;
+    expect(reused.status()).toBe(409);
+    expect(await reused.json()).toMatchObject({ error: 'command_id_reused' });
+    await expect(page.locator('[data-testid^="project-focus-"]')).toHaveCount(1);
     await page.unroute('**/api/projects');
     await mirrorPage.close();
     mirror = undefined;
@@ -367,6 +486,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(panel).not.toContainText(testerReceipt.projectId);
   } finally {
     await learnerContext?.close();
+    await controlledProvider?.close();
     releaseProjectEvents();
     await mirror?.close();
     const browserState = await page.evaluate(() => {

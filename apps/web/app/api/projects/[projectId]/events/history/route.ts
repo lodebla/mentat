@@ -20,6 +20,10 @@ export async function GET(
 
   const { projectId } = await context.params;
   const url = new URL(request.url);
+  const includeArchivedText = url.searchParams.get('includeArchived');
+  if (includeArchivedText !== null && includeArchivedText !== 'true' && includeArchivedText !== 'false') {
+    return errorResponse('invalid_request', 'includeArchived must be true or false.', 400);
+  }
   const beforeText = url.searchParams.get('before');
   const before = beforeText === null ? null : Number(beforeText);
   if (before !== null && (!Number.isSafeInteger(before) || before < 1)) {
@@ -30,6 +34,19 @@ export async function GET(
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > maximumPageSize) {
     return errorResponse('invalid_page_size', 'The history page size must be between 1 and 100.', 400);
   }
+  const accessibleProject = await runtimeState.database.pool.query(
+    `SELECT 1 FROM projects p
+     LEFT JOIN LATERAL (
+       SELECT transition
+       FROM object_lifecycle_events
+       WHERE project_id = p.id AND object_type = 'project' AND object_id = p.id::text
+       ORDER BY transition_order DESC LIMIT 1
+     ) lifecycle ON true
+     WHERE p.id = $1 AND p.account_id = $2
+       AND ($3::boolean OR lifecycle.transition IS DISTINCT FROM 'archived')`,
+    [projectId, session.accountId, includeArchivedText === 'true'],
+  );
+  if (accessibleProject.rowCount === 0) return errorResponse('not_found', 'Project not found.', 404);
 
   const result = await runtimeState.database.pool.query<ProjectEventRow>(
     `SELECT e.seq, e.event_id, e.project_id, e.schema_version, e.session_id, e.event_type,
@@ -42,25 +59,29 @@ export async function GET(
               'asOfSeq', (SELECT COALESCE(max(current_event.seq), 0)::int
                           FROM project_events current_event WHERE current_event.project_id = p.id),
               'createdAt', p.created_at,
-              'updatedAt', p.updated_at
+              'updatedAt', p.updated_at,
+              'archivedAt', (
+                SELECT CASE WHEN lifecycle.transition = 'archived' THEN lifecycle.occurred_at ELSE NULL END
+                FROM object_lifecycle_events lifecycle
+                WHERE lifecycle.project_id = p.id AND lifecycle.object_type = 'project' AND lifecycle.object_id = p.id::text
+                ORDER BY lifecycle.transition_order DESC LIMIT 1
+              )
             ) ELSE e.data END AS data
      FROM project_events e JOIN projects p ON p.id = e.project_id
      WHERE e.project_id = $1 AND p.account_id = $2 AND ($3::int IS NULL OR e.seq < $3)
      ORDER BY e.seq DESC LIMIT $4`,
     [projectId, session.accountId, before, limit + 1],
   );
-  if (result.rowCount === 0) {
-    const project = await runtimeState.database.pool.query(
-      'SELECT 1 FROM projects WHERE id = $1 AND account_id = $2',
-      [projectId, session.accountId],
-    );
-    if (project.rowCount === 0) return errorResponse('not_found', 'Project not found.', 404);
-  }
 
   const hasOlderPage = result.rows.length > limit;
   const pageRows = result.rows.slice(0, limit);
   if (pageRows.some((row) => row.event_type.startsWith('project_'))) {
-    const snapshot = await readProjectSnapshot(runtimeState.database, session.accountId, projectId);
+    const snapshot = await readProjectSnapshot(
+      runtimeState.database,
+      session.accountId,
+      projectId,
+      includeArchivedText === 'true',
+    );
     if (!snapshot) return errorResponse('not_found', 'Project not found.', 404);
     for (const row of pageRows) {
       if (row.event_type.startsWith('project_')) row.data = { ...snapshot };

@@ -250,7 +250,16 @@ describe('learner focus and suspended session continuity', () => {
     });
     const pending = await client.getProject(projectId);
     const suspended = pending.focus.sessions.find((session) => session.sessionId === sessionId);
-    expect(suspended).toMatchObject({ status: 'suspended', activities: [expect.objectContaining({ exerciseId, phase: 'evaluating' })] });
+    expect(suspended).toMatchObject({
+      status: 'suspended',
+      activities: [expect.objectContaining({
+        exerciseId,
+        targetId: 'replication-lag',
+        targetRevision: 1,
+        version: 3,
+        phase: 'evaluating',
+      })],
+    });
     const pendingExercise = suspended?.activities.find((activity) => activity.exerciseId === exerciseId);
     expect(pendingExercise).toMatchObject({
       answer: { kind: 'answer', response: { type: 'open_short', text: 'La replica può mostrare il valore precedente.' } },
@@ -270,7 +279,11 @@ describe('learner focus and suspended session continuity', () => {
     const completedSession = completed.focus.sessions.find((session) => session.sessionId === sessionId);
     expect(completedSession?.activities.find((activity) => activity.exerciseId === exerciseId)).toMatchObject({
       exerciseId,
+      targetId: 'replication-lag',
+      targetRevision: 1,
+      version: 4,
       phase: 'evaluated',
+      evaluationRunId: pendingExercise && 'evaluationRunId' in pendingExercise ? pendingExercise.evaluationRunId : null,
     });
     expect(completed.focus.activeSessionId).toBe(switched.refs.sessionId);
     const history = await client.getProjectEventHistory(projectId, undefined, 100);

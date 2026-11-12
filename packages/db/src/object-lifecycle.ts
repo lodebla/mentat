@@ -1,0 +1,94 @@
+import type { Pool, PoolClient } from 'pg';
+import type { LifecycleObjectType, ObjectLifecycleTransition } from '@mentat/contract';
+
+type Queryable = Pool | PoolClient;
+export type LifecycleTransition = ObjectLifecycleTransition;
+
+export interface ObjectLifecycleRecord {
+  readonly eventId: string;
+  readonly projectId: string;
+  readonly objectType: LifecycleObjectType;
+  readonly objectId: string;
+  readonly transition: LifecycleTransition;
+  readonly commandId: string;
+  readonly occurredAt: Date;
+}
+
+interface ObjectLifecycleRow {
+  id: string;
+  project_id: string;
+  object_type: LifecycleObjectType;
+  object_id: string;
+  transition: LifecycleTransition;
+  command_id: string;
+  occurred_at: Date;
+}
+
+function fromRow(row: ObjectLifecycleRow): ObjectLifecycleRecord {
+  return {
+    eventId: row.id,
+    projectId: row.project_id,
+    objectType: row.object_type,
+    objectId: row.object_id,
+    transition: row.transition,
+    commandId: row.command_id,
+    occurredAt: row.occurred_at,
+  };
+}
+
+export async function readObjectLifecycleEvent(
+  database: Queryable,
+  input: { readonly projectId: string; readonly objectType: LifecycleObjectType; readonly objectId: string },
+): Promise<ObjectLifecycleRecord | null> {
+  const result = await database.query<ObjectLifecycleRow>(
+    `SELECT id, project_id, object_type, object_id, transition, command_id, occurred_at
+     FROM object_lifecycle_events
+     WHERE project_id = $1 AND object_type = $2 AND object_id = $3
+     ORDER BY transition_order DESC
+     LIMIT 1`,
+    [input.projectId, input.objectType, input.objectId],
+  );
+  const row = result.rows[0];
+  return row ? fromRow(row) : null;
+}
+
+/** The caller MUST hold a transaction; advisory locking serializes transitions on this object. */
+export async function recordObjectLifecycleTransition(
+  client: PoolClient,
+  input: {
+    readonly projectId: string;
+    readonly objectType: LifecycleObjectType;
+    readonly objectId: string;
+    readonly transition: LifecycleTransition;
+    readonly commandId: string;
+    readonly occurredAt: Date;
+  },
+): Promise<{ readonly record: ObjectLifecycleRecord | null; readonly changed: boolean }> {
+  const lockKey = JSON.stringify([input.projectId, input.objectType, input.objectId]);
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [lockKey]);
+  const current = await readObjectLifecycleEvent(client, input);
+  const isArchived = current?.transition === 'archived';
+  const alreadyAtRequestedState = input.transition === 'archived' ? isArchived : !isArchived;
+  if (alreadyAtRequestedState) return { record: current, changed: false };
+
+  const inserted = await client.query<ObjectLifecycleRow>(
+    `INSERT INTO object_lifecycle_events
+       (project_id, object_type, object_id, transition, command_id, occurred_at)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (project_id, object_type, object_id, command_id, transition) DO NOTHING
+     RETURNING id, project_id, object_type, object_id, transition, command_id, occurred_at`,
+    [input.projectId, input.objectType, input.objectId, input.transition, input.commandId, input.occurredAt],
+  );
+  const row = inserted.rows[0];
+  if (row) return { record: fromRow(row), changed: true };
+
+  const replay = await client.query<ObjectLifecycleRow>(
+    `SELECT id, project_id, object_type, object_id, transition, command_id, occurred_at
+     FROM object_lifecycle_events
+     WHERE project_id = $1 AND object_type = $2 AND object_id = $3 AND command_id = $4 AND transition = $5`,
+    [input.projectId, input.objectType, input.objectId, input.commandId, input.transition],
+  );
+  const replayedRow = replay.rows[0];
+  if (!replayedRow) throw new Error('The lifecycle transition could not be read after insertion.');
+  return { record: fromRow(replayedRow), changed: false };
+}

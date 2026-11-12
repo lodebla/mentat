@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, Session, TesterViewState } from '@mentat/contract';
+import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, Session, TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 
 interface PendingCommand {
@@ -15,6 +15,14 @@ interface PendingFocusCommand {
   readonly expectedActivationVersion: number;
   readonly nodeId: string;
   readonly sessionId?: string;
+}
+interface ProvisionalDisplay {
+  readonly turnId: string | null;
+  readonly workId: string | null;
+  readonly position: number;
+  readonly state: 'streaming' | 'revising' | 'retracted' | 'interrupted' | 'provider_busy' | 'work_progress' | 'reconnecting';
+  readonly text: string;
+  readonly progressText?: string;
 }
 
 interface ProjectDashboardProps {
@@ -36,6 +44,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
   const [testerView, setTesterView] = useState<TesterViewState | null>(null);
   const [projectSnapshots, setProjectSnapshots] = useState<ReadonlyMap<string, ProjectSnapshot>>(() => new Map());
+  const [provisionalTurns, setProvisionalTurns] = useState<ReadonlyMap<string, ProvisionalDisplay>>(() => new Map());
   const [topic, setTopic] = useState('');
   const [expectedKnowledge, setExpectedKnowledge] = useState('');
   const [expectedCapabilities, setExpectedCapabilities] = useState('');
@@ -45,6 +54,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   const [busy, setBusy] = useState(false);
   const streams = useRef(new Map<string, EventSource>());
   const pendingFocusCommands = useRef(new Map<string, PendingFocusCommand>());
+  const staleFocusProjects = useRef(new Set<string>());
   const active = useRef(false);
 
   const applySnapshot = useCallback((snapshot: ProjectSnapshot) => {
@@ -65,6 +75,16 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   const applyEvent = useCallback((event: ProjectEvent) => {
     if (event.type === 'project_creation_accepted' || event.type === 'project_created' || event.type === 'project_creation_failed') {
       applySnapshot(event.data);
+      const confirmedTurnId = event.refs.turnId;
+      if (confirmedTurnId) {
+        setProvisionalTurns((current) => {
+          const existing = current.get(event.projectId);
+          if (existing?.turnId !== confirmedTurnId) return current;
+          const next = new Map(current);
+          next.delete(event.projectId);
+          return next;
+        });
+      }
       if (event.type === 'project_creation_accepted') {
         setMessage(`Progetto in creazione: ${event.data.topic}.`);
       } else if (event.type === 'project_created') {
@@ -84,7 +104,9 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
         return new Map(current).set(event.projectId, { ...existing, focus: event.data, asOfSeq: event.seq });
       });
       const activeSession = event.data.sessions.find((session) => session.sessionId === event.data.activeSessionId);
-      setMessage(activeSession ? `Sessione attiva sul nodo ${activeSession.nodeId}.` : 'Sessione didattica aggiornata.');
+      if (!staleFocusProjects.current.has(event.projectId)) {
+        setMessage(activeSession ? `Sessione attiva sul nodo ${activeSession.nodeId}.` : 'Sessione didattica aggiornata.');
+      }
       return;
     }
     if (event.type.startsWith('exercise_')) {
@@ -95,6 +117,132 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       });
     }
   }, [applySnapshot, client]);
+  const applyProvisional = useCallback((event: ProvisionalProjectEvent) => {
+    setProvisionalTurns((current) => {
+      const next = new Map(current);
+      const previous = current.get(event.projectId);
+      switch (event.kind) {
+        case 'tutor_delta': {
+          if (previous?.turnId === event.turnId) {
+            if (previous.position !== event.position) return current;
+            next.set(event.projectId, {
+              turnId: event.turnId,
+              workId: null,
+              position: event.position + event.text.length,
+              state: 'streaming',
+              text: previous.text + event.text,
+            });
+          } else if (event.position === 0) {
+            next.set(event.projectId, {
+              turnId: event.turnId,
+              workId: null,
+              position: event.text.length,
+              state: 'streaming',
+              text: event.text,
+            });
+          }
+          break;
+        }
+        case 'tutor_retracted':
+          next.set(event.projectId, {
+            turnId: event.turnId,
+            workId: null,
+            position: 0,
+            state: 'revising',
+            text: '',
+          });
+          break;
+        case 'turn_snapshot':
+          next.set(event.projectId, {
+            turnId: event.turnId,
+            workId: null,
+            position: event.position,
+            state: 'streaming',
+            text: event.text,
+          });
+          break;
+        case 'work_delta': {
+          if (previous?.workId === event.workId && previous.state === 'streaming') {
+            if (previous.position !== event.position) return current;
+            next.set(event.projectId, {
+              turnId: null,
+              workId: event.workId,
+              position: event.position + event.text.length,
+              state: 'streaming',
+              text: previous.text + event.text,
+            });
+          } else if (event.position === 0) {
+            next.set(event.projectId, {
+              turnId: null,
+              workId: event.workId,
+              position: event.text.length,
+              state: 'streaming',
+              text: event.text,
+            });
+          }
+          break;
+        }
+        case 'work_retracted':
+          next.set(event.projectId, {
+            turnId: null,
+            workId: event.workId,
+            position: 0,
+            state: 'retracted',
+            text: '',
+          });
+          break;
+        case 'work_snapshot':
+          next.set(event.projectId, {
+            turnId: null,
+            workId: event.workId,
+            position: event.position,
+            state: 'streaming',
+            text: event.text,
+          });
+          break;
+        case 'work_interrupted':
+          next.set(event.projectId, {
+            turnId: null,
+            workId: event.workId,
+            position: event.position,
+            state: 'interrupted',
+            text: event.text,
+          });
+          break;
+        case 'provider_busy':
+          next.set(event.projectId, {
+            turnId: null,
+            workId: event.workId,
+            position: 0,
+            state: 'provider_busy',
+            text: `Il provider è occupato. Nuovo tentativo fra ${event.waitSeconds} secondi.`,
+          });
+          break;
+        case 'work_progress': {
+          const previousWork = previous?.workId === event.workId ? previous : null;
+          next.set(event.projectId, {
+            turnId: null,
+            workId: event.workId,
+            position: previousWork?.position ?? 0,
+            state: previousWork?.text ? 'streaming' : 'work_progress',
+            text: previousWork?.text ?? '',
+            progressText: `Lavoro in corso da ${event.elapsedSeconds} secondi.`,
+          });
+          break;
+        }
+      }
+      return next;
+    });
+  }, []);
+  const markStreamReconnecting = useCallback((projectId: string) => {
+    setProvisionalTurns((current) => {
+      const previous = current.get(projectId);
+      if (!previous) return current;
+      const next = new Map(current);
+      next.set(projectId, { ...previous, state: 'reconnecting' });
+      return next;
+    });
+  }, []);
   const loadSnapshot = useCallback((projectId: string) => {
     void client.getProject(projectId).then((snapshot) => {
       if (active.current) applySnapshot(snapshot);
@@ -115,7 +263,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
     if (!active.current || streams.current.has(projectId)) return;
     const source = client.subscribeProject(projectId, after, {
       onFact: applyEvent,
-      onProvisional: () => undefined,
+      onProvisional: applyProvisional,
       onResync: () => {
         if (streams.current.get(projectId) !== source) return;
         source.close();
@@ -138,9 +286,10 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
         streams.current.delete(projectId);
         if (active.current) setMessage('L’account è in chiusura; il flusso è stato terminato.');
       },
+      onError: () => markStreamReconnecting(projectId),
     });
     streams.current.set(projectId, source);
-  }, [applyEvent, applySnapshot, client]);
+  }, [applyEvent, applyProvisional, applySnapshot, client, markStreamReconnecting]);
 
   useEffect(() => {
     void refreshTesterView();
@@ -199,6 +348,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
     const snapshot = projectSnapshots.get(projectId);
     const destinationNodeId = nodeId.trim();
     if (!snapshot || !destinationNodeId) return;
+    staleFocusProjects.current.delete(projectId);
 
     const previous = pendingFocusCommands.current.get(projectId);
     const command = previous && previous.nodeId === destinationNodeId && previous.sessionId === sessionId
@@ -219,6 +369,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
     } catch (error) {
       if (error instanceof MentatApiError && error.code === 'stale') {
         pendingFocusCommands.current.delete(projectId);
+        staleFocusProjects.current.add(projectId);
         setMessage('Questa scheda non era aggiornata. La sessione precedente è in sola lettura; riallineamento in corso.');
         try {
           applySnapshot(await client.getProject(projectId));
@@ -373,6 +524,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
         <ul>
           {projects.map((project) => {
             const snapshot = projectSnapshots.get(project.projectId);
+            const provisional = provisionalTurns.get(project.projectId);
             return (
               <li key={project.projectId}>
                 <strong>{project.topic}</strong> — {project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}
@@ -438,6 +590,36 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                       )}
                     </section>
                   </>
+                )}
+                {provisional && (
+                  <section
+                    aria-label={provisional.workId ? `Stato del lavoro per ${project.topic}` : `Stato provvisorio del Tutor per ${project.topic}`}
+                    data-testid="provisional-response"
+                  >
+                    <p role="status" aria-live="polite">
+                      {provisional.state === 'revising'
+                        ? 'Il Tutor sta riformulando…'
+                        : provisional.state === 'retracted'
+                          ? 'Il testo provvisorio è stato ritirato; non è un fatto confermato.'
+                          : provisional.state === 'interrupted'
+                            ? 'Risposta interrotta. Ultimo testo salvato e recuperabile.'
+                            : provisional.state === 'provider_busy'
+                              ? provisional.text
+                              : provisional.state === 'work_progress'
+                                ? provisional.progressText ?? 'Il lavoro è in corso.'
+                                : provisional.state === 'reconnecting'
+                                  ? 'Connessione interrotta; il testo salvato verrà recuperato alla riconnessione.'
+                                  : provisional.workId
+                                    ? 'Output operativo provvisorio; non è un messaggio confermato.'
+                                    : 'Risposta provvisoria del Tutor.'}
+                    </p>
+                    {provisional.progressText && provisional.state !== 'work_progress' && (
+                      <p role="status" aria-live="polite">{provisional.progressText}</p>
+                    )}
+                    {provisional.text && provisional.state !== 'provider_busy' && (
+                      <p>{provisional.text}</p>
+                    )}
+                  </section>
                 )}
               </li>
             );

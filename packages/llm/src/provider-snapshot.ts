@@ -20,6 +20,8 @@ interface ProviderAttemptRecord {
   readonly tokenUsage: Record<string, number> | null;
   readonly costUsd: number | null;
   readonly costProvenance: string;
+  readonly partialText: string | null;
+  readonly partialTextAt: Date | null;
 }
 
 interface ModelVerificationRecord {
@@ -28,6 +30,8 @@ interface ModelVerificationRecord {
   readonly cycleId: string;
   readonly role: string;
   readonly modelConfigId: string;
+  readonly projectId: string | null;
+  readonly projectAfterSeq: number | null;
   readonly status: string;
   readonly approvedAt: Date;
   readonly acceptedAt: Date;
@@ -72,12 +76,26 @@ export function modelVerificationSnapshot(
   verification: ModelVerificationRecord,
   attempts: readonly ProviderAttemptRecord[],
 ): ModelVerificationSnapshot {
+  const latestAttempt = attempts.at(-1);
+  const interruptedResponse =
+    (verification.status === 'failed' || verification.status === 'uncertain') &&
+    latestAttempt?.partialText &&
+    latestAttempt.partialTextAt &&
+    latestAttempt.validation !== 'refused'
+      ? {
+          workId: verification.workId,
+          text: latestAttempt.partialText,
+          savedAt: latestAttempt.partialTextAt.toISOString(),
+        }
+      : null;
   return {
     verificationId: verification.verificationId,
     workId: verification.workId,
     cycleId: verification.cycleId,
     role: verification.role as ModelVerificationSnapshot['role'],
     modelConfigId: verification.modelConfigId,
+    projectId: verification.projectId,
+    afterSeq: verification.projectId === null ? null : verification.projectAfterSeq,
     status: verification.status as ModelVerificationSnapshot['status'],
     approvedAt: verification.approvedAt.toISOString(),
     acceptedAt: verification.acceptedAt.toISOString(),
@@ -85,5 +103,6 @@ export function modelVerificationSnapshot(
     completedAt: verification.completedAt?.toISOString() ?? null,
     attempts: attempts.map(providerAttemptSnapshot),
     outcome: verification.outcome as ModelVerificationSnapshot['outcome'],
+    interruptedResponse,
   };
 }

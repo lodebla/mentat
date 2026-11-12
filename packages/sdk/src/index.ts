@@ -2,6 +2,7 @@ import { Value } from '@sinclair/typebox/value';
 import type { Static, TSchema } from '@sinclair/typebox';
 import {
   AcceptedReceiptSchema,
+  ArchiveProjectRequestSchema,
   ClientOutdatedEventSchema,
   ClosedEventSchema,
   CommandErrorSchema,
@@ -38,7 +39,9 @@ import {
   ModelVerificationReceiptSchema,
   ModelVerificationSnapshotSchema,
   TelemetryPreferencesSchema,
+  ProjectArchiveResponseSchema,
   type CommandError,
+  type ArchiveProjectRequest,
   type AdminAccountUpdateRequest,
   type AccountSecurity,
   type CredentialMetadata,
@@ -68,6 +71,7 @@ import {
   type EventHistoryPage,
   type ClosedEvent,
   type ClientOutdatedEvent,
+  type ProjectArchiveResponse,
   type ManagedRegistrationRequest,
   type ModelConfigurationList,
   type ModelConfigurationReceipt,
@@ -307,12 +311,30 @@ export class MentatClient {
     return this.request('/api/projects', { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
   }
 
-  async listProjects(): Promise<readonly ProjectSummary[]> {
-    return this.request('/api/projects', { method: 'GET' }, ProjectListSchema);
+  async listProjects(options: { readonly includeArchived?: boolean } = {}): Promise<readonly ProjectSummary[]> {
+    const query = options.includeArchived ? '?includeArchived=true' : '';
+    return this.request(`/api/projects${query}`, { method: 'GET' }, ProjectListSchema);
   }
 
-  async getProject(projectId: string): Promise<ProjectSnapshot> {
-    return this.request(`/api/projects/${encodeURIComponent(projectId)}`, { method: 'GET' }, ProjectSnapshotSchema);
+  async getProject(
+    projectId: string,
+    options: { readonly includeArchived?: boolean } = {},
+  ): Promise<ProjectSnapshot> {
+    const query = options.includeArchived ? '?includeArchived=true' : '';
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}${query}`,
+      { method: 'GET' },
+      ProjectSnapshotSchema,
+    );
+  }
+
+  async archiveProject(projectId: string, input: ArchiveProjectRequest): Promise<ProjectArchiveResponse> {
+    if (!Value.Check(ArchiveProjectRequestSchema, input)) throw new TypeError('Invalid archive-project command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/archive`,
+      { method: 'POST', body: JSON.stringify(input) },
+      ProjectArchiveResponseSchema,
+    );
   }
 
   async activateSession(projectId: string, input: ActivateSessionRequest): Promise<CompletedReceipt> {
@@ -359,7 +381,12 @@ export class MentatClient {
     );
   }
 
-  async getProjectEventHistory(projectId: string, before?: number, limit = 50): Promise<EventHistoryPage> {
+  async getProjectEventHistory(
+    projectId: string,
+    before?: number,
+    limit = 50,
+    options: { readonly includeArchived?: boolean } = {},
+  ): Promise<EventHistoryPage> {
     if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) {
       throw new RangeError('The history cursor must be a positive sequence.');
     }
@@ -368,6 +395,7 @@ export class MentatClient {
     }
     const query = new URLSearchParams({ limit: String(limit) });
     if (before !== undefined) query.set('before', String(before));
+    if (options.includeArchived) query.set('includeArchived', 'true');
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/events/history?${query.toString()}`,
       { method: 'GET' },

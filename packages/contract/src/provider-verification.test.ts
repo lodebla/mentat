@@ -45,8 +45,10 @@ describe('provider verification contracts', () => {
     expect(Value.Check(ModelConfigurationRequestSchema, { ...configuration, apiKey: 'not-public' })).toBe(false);
   });
 
-  it('requires an explicit approval and returns a receipt separate from verification state', () => {
+  it('requires explicit approval and scopes an optional project-owned verification', () => {
     expect(Value.Check(ModelVerificationRequestSchema, { role: 'reviewer', approved: true })).toBe(true);
+    expect(Value.Check(ModelVerificationRequestSchema, { role: 'reviewer', approved: true, projectId: uuid })).toBe(true);
+    expect(Value.Check(ModelVerificationRequestSchema, { role: 'reviewer', approved: true, projectId: 'not-a-uuid' })).toBe(false);
     expect(Value.Check(ModelVerificationRequestSchema, { role: 'reviewer', approved: false })).toBe(false);
 
     const receipt = {
@@ -55,20 +57,23 @@ describe('provider verification contracts', () => {
       workId: uuid,
       role: 'reviewer',
       modelConfigId,
+      projectId: uuid,
       acceptedAt: '2026-01-02T03:04:05.000Z',
     };
     expect(Value.Check(ModelVerificationReceiptSchema, receipt)).toBe(true);
     expect(Value.Check(ModelVerificationReceiptSchema, { ...receipt, result: 'passed' })).toBe(false);
   });
 
-  it('publishes attempt facts and the verification outcome without exposing raw provider output', () => {
+  it('publishes attempt facts and durable interrupted text without raw provider output', () => {
     const snapshot = {
       verificationId: uuid,
       workId: uuid,
       cycleId: uuid,
       role: 'reviewer',
       modelConfigId,
-      status: 'passed',
+      projectId: uuid,
+      afterSeq: 4,
+      status: 'uncertain',
       approvedAt: '2026-01-02T03:04:05.000Z',
       acceptedAt: '2026-01-02T03:04:05.000Z',
       startedAt: '2026-01-02T03:04:06.000Z',
@@ -79,27 +84,29 @@ describe('provider verification contracts', () => {
         cycleId: uuid,
         modelConfigId,
         attemptNumber: 1,
-        status: 'received',
-        class: 'received',
-        validation: 'accepted',
+        status: 'uncertain',
+        class: 'uncertain',
+        validation: null,
         unavailability: null,
         startedAt: '2026-01-02T03:04:06.000Z',
         completedAt: '2026-01-02T03:04:07.000Z',
         durationMs: 1_000,
         firstTokenMs: 100,
-        usage: { input: 12, output: 3 },
-        cost: { usd: null, provenance: 'unavailable' },
+        usage: null,
+        cost: { usd: null, provenance: 'unknown' },
       }],
-      outcome: {
-        result: 'passed',
-        streaming: 'passed',
-        strictTools: 'passed',
-        parallelToolCallsDisabled: 'passed',
-        sdkRetriesDisabled: 'passed',
-        textUtf8: 'passed',
+      outcome: null,
+      interruptedResponse: {
+        workId: uuid,
+        text: 'Persisted partial response',
+        savedAt: '2026-01-02T03:04:06.500Z',
       },
     };
     expect(Value.Check(ModelVerificationSnapshotSchema, snapshot)).toBe(true);
+    expect(Value.Check(ModelVerificationSnapshotSchema, {
+      ...snapshot,
+      interruptedResponse: { ...snapshot.interruptedResponse, rawOutput: 'provider text' },
+    })).toBe(false);
     expect(Value.Check(ModelVerificationSnapshotSchema, { ...snapshot, rawOutput: 'provider text' })).toBe(false);
   });
 });

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { readObjectLifecycleEvent } from './object-lifecycle';
 
 /**
  * Transactional contracts for evaluative work.
@@ -80,6 +81,15 @@ export async function runCommand(
       [input.projectId, input.accountId],
     );
     if (project.rowCount === 0) {
+      await client.query('ROLLBACK');
+      return { kind: 'not_found' };
+    }
+    const lifecycle = await readObjectLifecycleEvent(client, {
+      projectId: input.projectId,
+      objectType: 'project',
+      objectId: input.projectId,
+    });
+    if (lifecycle?.transition === 'archived') {
       await client.query('ROLLBACK');
       return { kind: 'not_found' };
     }
@@ -265,7 +275,16 @@ export async function readExerciseView(
   exerciseId: string,
 ): Promise<JsonObject | null> {
   const owner = await pool.query(
-    'SELECT 1 FROM exercise_administrations WHERE id = $1 AND project_id = $2 AND account_id = $3',
+    `SELECT 1 FROM exercise_administrations e
+     JOIN projects p ON p.id = e.project_id
+     LEFT JOIN LATERAL (
+       SELECT transition
+       FROM object_lifecycle_events
+       WHERE project_id = p.id AND object_type = 'project' AND object_id = p.id::text
+       ORDER BY transition_order DESC LIMIT 1
+     ) lifecycle ON true
+     WHERE e.id = $1 AND e.project_id = $2 AND e.account_id = $3 AND p.account_id = $3
+       AND lifecycle.transition IS DISTINCT FROM 'archived'`,
     [exerciseId, projectId, accountId],
   );
   return owner.rowCount === 1 ? buildExerciseView(pool, exerciseId) : null;

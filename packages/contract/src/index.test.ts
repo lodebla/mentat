@@ -127,7 +127,22 @@ describe('public project protocol', () => {
   });
 
   it('keeps provisional updates and stream controls separate from confirmed facts', () => {
-    const provisional = {
+    const turnUpdate = {
+      v: 1,
+      projectId: projectSnapshot.projectId,
+      turnId: projectSnapshot.projectId,
+      afterSeq: 2,
+      position: 0,
+      text: 'Partial reply',
+    };
+    for (const kind of ['tutor_delta', 'tutor_retracted', 'turn_snapshot'] as const) {
+      const provisional = { ...turnUpdate, kind };
+      expect(Value.Check(ProvisionalProjectEventSchema, provisional)).toBe(true);
+      expect(Value.Check(ProvisionalProjectEventSchema, { ...provisional, id: 3 })).toBe(false);
+      expect(Value.Check(ProvisionalProjectEventSchema, { ...provisional, seq: 3 })).toBe(false);
+    }
+    expect(Value.Check(ProvisionalProjectEventSchema, { ...turnUpdate, kind: 'future_tutor_event' })).toBe(false);
+    const progress = {
       v: 1,
       projectId: projectSnapshot.projectId,
       kind: 'work_progress',
@@ -135,8 +150,23 @@ describe('public project protocol', () => {
       afterSeq: 2,
       elapsedSeconds: 1,
     };
-    expect(Value.Check(ProvisionalProjectEventSchema, provisional)).toBe(true);
-    expect(Value.Check(ProvisionalProjectEventSchema, { ...provisional, seq: 3 })).toBe(false);
+    expect(Value.Check(ProvisionalProjectEventSchema, progress)).toBe(true);
+    expect(Value.Check(ProvisionalProjectEventSchema, { ...progress, seq: 3 })).toBe(false);
+    const workUpdate = {
+      v: 1,
+      projectId: projectSnapshot.projectId,
+      workId: projectSnapshot.projectId,
+      afterSeq: 2,
+      position: 0,
+      text: 'Partial provider response',
+    };
+    for (const kind of ['work_delta', 'work_retracted', 'work_snapshot', 'work_interrupted'] as const) {
+      const provisional = { ...workUpdate, kind };
+      expect(Value.Check(ProvisionalProjectEventSchema, provisional)).toBe(true);
+      expect(Value.Check(ProvisionalProjectEventSchema, { ...provisional, id: 3 })).toBe(false);
+      expect(Value.Check(ProvisionalProjectEventSchema, { ...provisional, seq: 3 })).toBe(false);
+      expect(Value.Check(ProvisionalProjectEventSchema, { ...provisional, turnId: projectSnapshot.projectId })).toBe(false);
+    }
     expect(Value.Check(ResyncEventSchema, { v: 1, reason: 'cursor_expired' })).toBe(true);
     expect(Value.Check(ClosedEventSchema, { v: 1, reason: 'account_closing' })).toBe(true);
     expect(Value.Check(ClientOutdatedEventSchema, {
