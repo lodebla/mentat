@@ -27,9 +27,13 @@ export function createDatabase(connectionString = process.env.DATABASE_URL): Dat
   return { db: drizzle(pool, { schema }), pool };
 }
 export * from './provider-verifications';
+export * from './instance-identity';
+export * from './accounts';
 export * from './assessment';
 export * from './learning-sessions';
 export * from './evaluation-runs';
+export * from './provider-status';
+export * from './provider-disclosures';
 export * from './object-lifecycle';
 export * from './targeted-erasure';
 

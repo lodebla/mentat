@@ -61,6 +61,7 @@ describe('credential contracts', () => {
     sourceId: null,
     origin: null,
     lastFour: 'last',
+    conditionsSummary: null,
     linkedAt: '2026-01-02T03:04:05.000Z',
   };
 

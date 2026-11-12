@@ -321,16 +321,23 @@ async function runCredentialsCommand(args: readonly string[]): Promise<void> {
     });
     return;
   }
-  if (subcommand === 'set-instance' && options.length === 5 &&
-    options[0] === '--kind' && options[2] === '--provider' && options[4] === '--secret-stdin') {
+  const ordinaryInstanceSet = options.length === 5 && options[0] === '--kind' &&
+    options[2] === '--provider' && options[4] === '--secret-stdin';
+  const describedEndpointSet = options.length === 7 && options[0] === '--kind' &&
+    options[2] === '--provider' && options[4] === '--conditions-summary' && options[6] === '--secret-stdin';
+  if (subcommand === 'set-instance' && (ordinaryInstanceSet || describedEndpointSet)) {
     const kind = options[1];
     const provider = options[3];
+    const conditionsSummary = describedEndpointSet ? options[5] : undefined;
     if ((kind !== 'provider_api_key' && kind !== 'provider_endpoint') || !provider || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(provider)) {
       throw new Error('Choose a supported instance credential kind and provider.');
     }
+    if (describedEndpointSet && kind !== 'provider_endpoint') throw new Error('Only provider endpoints may declare conditions.');
     const value = await readSecretInput();
     await withVault(async (vault) => {
-      await vault.store({ ownerKind: 'instance', kind, provider, value });
+      await vault.store(kind === 'provider_endpoint'
+        ? { ownerKind: 'instance', kind, provider, value, ...(conditionsSummary === undefined ? {} : { conditionsSummary }) }
+        : { ownerKind: 'instance', kind, provider, value });
     });
     console.log('Instance credential stored.');
     return;
@@ -342,7 +349,7 @@ async function runCredentialsCommand(args: readonly string[]): Promise<void> {
     });
     return;
   }
-  throw new Error('Usage: mentat credentials list-instance | set-instance --kind <provider_api_key|provider_endpoint> --provider <name> --secret-stdin | disconnect-instance --id <credential-id>');
+  throw new Error('Usage: mentat credentials list-instance | set-instance --kind <provider_api_key|provider_endpoint> --provider <name> [--conditions-summary <text>] --secret-stdin | disconnect-instance --id <credential-id>');
 }
 const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 

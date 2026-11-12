@@ -44,6 +44,25 @@ describe('provider verification contracts', () => {
     expect(Value.Check(ModelConfigurationRequestSchema, configuration)).toBe(true);
     expect(Value.Check(ModelConfigurationRequestSchema, { ...configuration, apiKey: 'not-public' })).toBe(false);
   });
+  it('accepts ChatGPT subscription configurations only on OpenAI Responses', () => {
+    const configuration = {
+      role: 'tutor',
+      provider: 'openai',
+      api: 'openai-responses',
+      accessMode: 'subscription',
+      model: 'gpt-6.1-sol',
+      endpointCredentialId: null,
+      apiKeyCredentialId: null,
+      parameters: { reasoningEffort: 'low' },
+    };
+
+    expect(Value.Check(ModelConfigurationRequestSchema, configuration)).toBe(true);
+    expect(Value.Check(ModelConfigurationRequestSchema, {
+      ...configuration,
+      provider: 'anthropic',
+      api: 'anthropic-messages',
+    })).toBe(false);
+  });
 
   it('requires explicit approval and scopes an optional project-owned verification', () => {
     expect(Value.Check(ModelVerificationRequestSchema, { role: 'reviewer', approved: true })).toBe(true);

@@ -66,6 +66,58 @@ describe('pi-ai provider requests', () => {
     }
   });
 
+  it('streams strict reviewer requests without unsupported ChatGPT output or sampling fields', async () => {
+    const requestObserved = Promise.withResolvers<Record<string, unknown>>();
+    let requestCount = 0;
+    const controlledFetch = async (request: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      requestCount += 1;
+      const outbound = new Request(request, init);
+      requestObserved.resolve(await outbound.json() as Record<string, unknown>);
+      return new Response(JSON.stringify({ error: { message: 'invalid_api_key' } }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const session = createPiModelSession({
+      configuration: {
+        role: 'reviewer',
+        provider: 'openai',
+        api: 'openai-responses',
+        accessMode: 'subscription',
+        model: 'gpt-6.1-sol',
+        endpointCredentialId: null,
+        apiKeyCredentialId: null,
+        parameters: { reasoningEffort: 'high' },
+      },
+      apiKey: 'controlled-access-token',
+    });
+    await expect(invokePiAi({
+      ...session,
+      fetch: controlledFetch,
+      input: 'Verifica i controlli del payload Responses.',
+      silenceTimeoutMs: 1_000,
+    })).rejects.toMatchObject({ status: 401 });
+    const payload = await requestObserved.promise;
+
+    expect(requestCount).toBe(1);
+    expect(payload.stream).toBe(true);
+    expect(payload.tool_choice).toBe('required');
+    expect(payload.parallel_tool_calls).toBe(false);
+    expect(payload.input).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        type: 'additional_tools',
+        tools: expect.arrayContaining([expect.objectContaining({ name: 'mentat_model_verification', strict: true })]),
+      }),
+    ]));
+    expect(session.capabilities).toEqual({ strictTools: true, parallelToolCallsDisabled: true });
+    expect(payload).not.toHaveProperty('max_output_tokens');
+    expect(payload).not.toHaveProperty('temperature');
+    expect(payload.reasoning).toMatchObject({ effort: 'high', summary: 'auto' });
+  });
+
+
+
   it('preserves an authentication rejection status for Mentat classification', async () => {
     const server = createServer((_request, response) => {
       response.writeHead(401, { 'content-type': 'application/json' });

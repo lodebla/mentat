@@ -13,7 +13,9 @@ import {
   CredentialVaultStatusSchema,
   GitCredentialRequestSchema,
   InstanceCredentialRequestSchema,
-  PersonalOAuthCredentialRequestSchema,
+  ChatGPTOAuthCallbackRequestSchema,
+  ChatGPTOAuthLoginSnapshotSchema,
+  ChatGPTOAuthLoginStartedSchema,
   RecoverSecretsRequestSchema,
   CreateProjectRequestSchema,
   ImportRepositoryRequestSchema,
@@ -45,16 +47,24 @@ import {
   type ImportRepositoryRequest,
   type RepositoryFile,
   type RepositoryImportReportView,
+  PersonalProviderStatusSchema,
+  ProviderDisclosureListSchema,
+  AcknowledgeProviderDisclosureRequestSchema,
   ProjectArchiveResponseSchema,
   type CommandError,
   type ArchiveProjectRequest,
   type AdminAccountUpdateRequest,
+  type PersonalProviderStatus,
   type AccountSecurity,
+  type ProviderDisclosure,
+  type AcknowledgeProviderDisclosureRequest,
   type CredentialMetadata,
   type CredentialVaultStatus,
   type GitCredentialRequest,
   type InstanceCredentialRequest,
-  type PersonalOAuthCredentialRequest,
+  type ChatGPTOAuthCallbackRequest,
+  type ChatGPTOAuthLoginSnapshot,
+  type ChatGPTOAuthLoginStarted,
   type RecoverSecretsRequest,
   type ChangePasswordRequest,
   type AcceptedReceipt,
@@ -240,9 +250,52 @@ export class MentatClient {
     return this.request('/api/account/credentials', { method: 'GET' }, CredentialMetadataListSchema);
   }
 
-  async savePersonalOAuthCredential(input: PersonalOAuthCredentialRequest): Promise<CredentialMetadata> {
-    if (!Value.Check(PersonalOAuthCredentialRequestSchema, input)) throw new TypeError('Invalid personal OAuth credential.');
-    return this.request('/api/account/credentials', { method: 'PUT', body: JSON.stringify(input) }, CredentialMetadataSchema);
+  async getPersonalProviderStatus(): Promise<PersonalProviderStatus> {
+    return this.request('/api/account/provider-status', { method: 'GET' }, PersonalProviderStatusSchema);
+  }
+
+  async getProviderDisclosures(): Promise<readonly ProviderDisclosure[]> {
+    return this.request('/api/account/provider-disclosures', { method: 'GET' }, ProviderDisclosureListSchema);
+  }
+
+  async acknowledgeProviderDisclosure(input: AcknowledgeProviderDisclosureRequest): Promise<AuthMessage> {
+    if (!Value.Check(AcknowledgeProviderDisclosureRequestSchema, input)) {
+      throw new TypeError('Invalid provider information acknowledgement.');
+    }
+    return this.request('/api/account/provider-disclosures', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }, AuthMessageSchema);
+  }
+
+  async beginChatGPTOAuthLogin(): Promise<ChatGPTOAuthLoginStarted> {
+    return this.request('/api/account/chatgpt-oauth', { method: 'POST' }, ChatGPTOAuthLoginStartedSchema);
+  }
+
+  async submitChatGPTOAuthCallback(loginId: string, callbackUrl: string): Promise<AuthMessage> {
+    const input: ChatGPTOAuthCallbackRequest = { callbackUrl };
+    if (!Value.Check(ChatGPTOAuthCallbackRequestSchema, input)) throw new TypeError('Invalid ChatGPT OAuth callback URL.');
+    return this.request(
+      `/api/account/chatgpt-oauth/${encodeURIComponent(loginId)}`,
+      { method: 'POST', body: JSON.stringify(input) },
+      CredentialMessageSchema,
+    );
+  }
+
+  async getChatGPTOAuthLogin(loginId: string): Promise<ChatGPTOAuthLoginSnapshot> {
+    return this.request(
+      `/api/account/chatgpt-oauth/${encodeURIComponent(loginId)}`,
+      { method: 'GET' },
+      ChatGPTOAuthLoginSnapshotSchema,
+    );
+  }
+
+  async cancelChatGPTOAuthLogin(loginId: string): Promise<AuthMessage> {
+    return this.request(
+      `/api/account/chatgpt-oauth/${encodeURIComponent(loginId)}`,
+      { method: 'DELETE' },
+      CredentialMessageSchema,
+    );
   }
 
   async disconnectPersonalCredential(credentialId: string): Promise<AuthMessage> {

@@ -42,9 +42,6 @@ export function createPiModelSession(input: {
   readonly apiKey?: string | null;
 }): PiModelSession {
   const { configuration } = input;
-  const isAnthropic = configuration.api === 'anthropic-messages' && configuration.provider === 'anthropic';
-  const isOpenAi = configuration.api !== 'anthropic-messages' && configuration.provider !== 'anthropic';
-  if (!isAnthropic && !isOpenAi) throw new TypeError('Provider and pi-ai API are incompatible.');
   if (configuration.provider === 'openai-compatible' && !input.endpoint) {
     throw new TypeError('OpenAI-compatible model configuration requires an endpoint credential.');
   }
@@ -73,6 +70,16 @@ export function createPiModelSession(input: {
     cost: catalog?.cost ?? ZERO_COST,
     contextWindow: catalog?.contextWindow ?? 128_000,
     maxTokens: catalog?.maxTokens ?? 4_096,
+    ...(configuration.api === 'openai-responses'
+      ? {
+          compat: {
+            ...catalog?.compat,
+            supportsMidConvoSystemMessages: true,
+            supportsAdditionalTools: true,
+            supportsStrictMode: true,
+          },
+        }
+      : {}),
   };
   const authProvider = configuration.provider === 'anthropic' ? anthropicProvider() : openaiProvider();
   const provider = createProvider({

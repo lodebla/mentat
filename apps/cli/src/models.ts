@@ -4,6 +4,7 @@ import { Value } from '@sinclair/typebox/value';
 import {
   createModelVerification,
   findActiveModelVerification,
+  getActiveAdministratorAccountId,
   getModelConfiguration,
   getModelVerification,
   listActiveModelConfigurations,
@@ -27,11 +28,6 @@ function now(): Date {
 function assertConfiguration(input: unknown): asserts input is ModelConfigurationRequest {
   if (!Value.Check(ModelConfigurationRequestSchema, input)) throw new Error('Provide valid model configuration JSON without plaintext credentials.');
   const configuration = input as ModelConfigurationRequest;
-  const supported = configuration.provider === 'anthropic'
-    ? configuration.api === 'anthropic-messages'
-    : configuration.api !== 'anthropic-messages';
-  if (!supported) throw new Error('The provider and pi-ai API combination is not supported.');
-  if (configuration.provider === 'openai-compatible' && !configuration.endpointCredentialId) throw new Error('OpenAI-compatible models require an endpoint credential ID.');
   if (configuration.provider !== 'openai-compatible' && configuration.endpointCredentialId) throw new Error('Only OpenAI-compatible models may link an endpoint credential.');
   if (configuration.accessMode === 'local' && (configuration.provider !== 'openai-compatible' || configuration.apiKeyCredentialId)) {
     throw new Error('Local configurations require an OpenAI-compatible endpoint and no API key credential.');
@@ -101,6 +97,12 @@ async function verifyModel(role?: string, modelConfigId?: string): Promise<void>
       : await listActiveModelConfigurations(pool);
     if (configurations.length === 0) throw new Error(role ? 'No model configuration is linked to that role.' : 'No model configurations are linked to any role.');
 
+    const requesterAccountId = configurations.some((configuration) => configuration.accessMode === 'subscription')
+      ? await getActiveAdministratorAccountId(pool)
+      : null;
+    if (configurations.some((configuration) => configuration.accessMode === 'subscription') && !requesterAccountId) {
+      throw new Error('An active administrator account is required to verify a ChatGPT subscription configuration.');
+    }
     for (const configuration of configurations) {
       if (await findActiveModelVerification(pool, configuration.role)) {
         throw new Error(`A verification for ${configuration.role} is already queued or running.`);
@@ -117,7 +119,7 @@ async function verifyModel(role?: string, modelConfigId?: string): Promise<void>
           verificationId,
           workId,
           cycleId: randomUUID(),
-          requestedByAccountId: null,
+          requestedByAccountId: requesterAccountId,
           projectId: null,
           projectAfterSeq: null,
           configuration,

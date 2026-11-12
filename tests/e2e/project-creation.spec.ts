@@ -48,6 +48,7 @@ async function startInterruptedProvider(): Promise<ControlledProvider> {
 }
 
 test('a self-hosted administrator manages an account and only an enabled owner sees the tester panel', async ({ page, browser }, testInfo) => {
+  testInfo.setTimeout(90_000);
   const consoleRecords: string[] = [];
   const networkRecords: string[] = [];
 
@@ -411,42 +412,65 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(learnerRow).toContainText('account attivo');
     await learnerRow.getByRole('button', { name: 'Disattiva account' }).click();
     await expect(learnerRow).toContainText('account disattivato');
-    await expect(page.getByRole('status')).toContainText('nuovi lavori sono sospesi');
+    await expect(page.getByRole('status').filter({ hasText: 'nuovi lavori sono sospesi' }))
+      .toContainText('nuovi lavori sono sospesi');
     await learnerRow.getByRole('button', { name: 'Riattiva account' }).click();
     await expect(learnerRow).toContainText('account attivo');
 
     const instanceSecret = 'e2e-instance-key-secret-1001';
     await page.getByLabel('Credenziale').fill(instanceSecret);
     await page.getByRole('button', { name: 'Salva credenziale cifrata' }).click();
-    await expect(page.locator('p[aria-live="polite"]')).toContainText('Credenziale d’istanza aggiornata.');
-    await expect(page.getByText('ultime cifre: 1001')).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Credenziale d’istanza aggiornata.' }))
+      .toContainText('Credenziale d’istanza aggiornata.');
+    await expect(page.getByRole('listitem').filter({ hasText: 'ultime cifre: 1001' })).toBeVisible();
     await expect(page.locator('body')).not.toContainText(instanceSecret);
     await expect(page.locator('#instance-credential-value')).toHaveValue('');
 
     await page.goto('/account');
-    await page.getByLabel('Token di accesso').fill('e2e-personal-oauth-secret-2002');
-    await page.getByLabel('Token di rinnovo (opzionale)').fill('e2e-refresh-secret-3003');
-    await page.getByRole('button', { name: 'Collega OAuth' }).click();
-    await expect(page.locator('p[aria-live="polite"]')).toContainText('OAuth collegato.');
-    await expect(page.getByText(/ultime cifre: 2002/)).toBeVisible();
-    await expect(page.locator('body')).not.toContainText('e2e-personal-oauth-secret-2002');
-    await expect(page.locator('body')).not.toContainText('e2e-refresh-secret-3003');
+    await expect(page.getByRole('heading', { name: 'Informazioni sui dati condivisi con i provider' })).toBeVisible();
+    await expect(page.getByText('Categorie previste: problema, risposta e codice pertinente.')).toBeVisible();
+    await expect(page.getByText(/non dichiarate o non note per questo endpoint personalizzato/)).toBeVisible();
+    await page.getByRole('button', { name: 'Ho letto l’informativa per Solver' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Informativa per Solver presa visione.' }))
+      .toContainText('Informativa per Solver presa visione.');
+    await expect(page.getByRole('status').filter({ hasText: 'Informativa per Solver presa visione.' }))
+      .toContainText('Non è una scelta di consenso alla telemetria.');
+
+    await page.getByRole('button', { name: 'Collega ChatGPT' }).click();
+    const authorizationLink = page.getByRole('link', { name: 'Apri ChatGPT per autorizzare' });
+    await expect(authorizationLink).toHaveAttribute('href', /^https:\/\/auth\.openai\.com\//);
+    const authorizationUrl = new URL(await authorizationLink.getAttribute('href') ?? '');
+    const agentHostId = authorizationUrl.searchParams.get('ext_agent_host_id');
+    expect(agentHostId).toMatch(/^urn:uuid:[0-9a-f-]{36}$/i);
+    await expect(page.getByText('Accesso ChatGPT in attesa di autorizzazione.', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('URL di reindirizzamento ChatGPT')).toBeVisible();
+    await page.getByRole('button', { name: 'Annulla connessione' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Connessione ChatGPT annullata.' }))
+      .toContainText('Connessione ChatGPT annullata.');
+
+    await page.getByRole('button', { name: 'Collega ChatGPT' }).click();
+    const repeatedAuthorizationLink = page.getByRole('link', { name: 'Apri ChatGPT per autorizzare' });
+    await expect(repeatedAuthorizationLink).toBeVisible();
+    const repeatedAuthorizationUrl = new URL(await repeatedAuthorizationLink.getAttribute('href') ?? '');
+    expect(repeatedAuthorizationUrl.searchParams.get('ext_agent_host_id')).toBe(agentHostId);
+    await page.getByRole('button', { name: 'Annulla connessione' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Connessione ChatGPT annullata.' }))
+      .toContainText('Connessione ChatGPT annullata.');
 
     await page.getByLabel('ID della fonte').fill('11111111-1111-4111-8111-111111111111');
     await page.getByLabel('Origine HTTPS autorizzata').fill('https://git.example.test');
     await page.getByLabel('Token Git in sola lettura').fill('e2e-git-secret-4004');
     await page.getByRole('button', { name: 'Collega token Git' }).click();
-    await expect(page.locator('p[aria-live="polite"]')).toContainText('Token Git collegato');
-    await expect(page.getByText(/ultime cifre: 4004/)).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Token Git collegato' }))
+      .toContainText('Token Git collegato');
+    await expect(page.getByRole('listitem').filter({ hasText: 'ultime cifre: 4004' })).toBeVisible();
     await expect(page.locator('body')).not.toContainText('e2e-git-secret-4004');
     await page.getByRole('button', { name: 'Scollega token Git' }).click();
-    await expect(page.locator('p[aria-live="polite"]')).toContainText('Revocalo anche presso il servizio Git');
-    await page.getByRole('button', { name: 'Scollega OAuth' }).click();
-    await expect(page.locator('p[aria-live="polite"]')).toContainText('Revoca la sessione presso il provider');
+    await expect(page.getByRole('status').filter({ hasText: 'Revocalo anche presso il servizio Git' }))
+      .toContainText('Revocalo anche presso il servizio Git');
+
     for (const secret of [
       'e2e-instance-key-secret-1001',
-      'e2e-personal-oauth-secret-2002',
-      'e2e-refresh-secret-3003',
       'e2e-git-secret-4004',
     ]) {
       expect(consoleRecords.join('\n')).not.toContain(secret);
@@ -492,7 +516,8 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(learnerPage.getByRole('status')).toContainText('Progetto creato: Progetto account di prova.');
 
     await learnerRow.getByRole('button', { name: 'Abilita vista tester per learner@example.test' }).click();
-    await expect(page.getByRole('status')).toContainText('Vista tester abilitata per il titolare');
+    await expect(page.getByRole('status').filter({ hasText: 'Vista tester abilitata per il titolare' }))
+      .toContainText('Vista tester abilitata per il titolare');
     const enabledViewResponse = learnerPage.waitForResponse((response) =>
       new URL(response.url()).pathname === '/api/account/tester-view',
     );

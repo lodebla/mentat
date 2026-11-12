@@ -54,6 +54,7 @@ export const secretCredentials = pgTable(
     provider: text('provider').notNull(),
     sourceId: uuid('source_id'),
     sourceOrigin: text('source_origin'),
+    conditionsSummary: text('conditions_summary'),
     lastFour: text('last_four'),
     linkedAt: timestamp('linked_at', { withTimezone: true, mode: 'date' }).notNull(),
     keyId: text('key_id').notNull(),
@@ -70,6 +71,10 @@ export const secretCredentials = pgTable(
       sql`(${table.kind} = 'git_token' AND ${table.sourceId} IS NOT NULL AND ${table.sourceOrigin} IS NOT NULL)
         OR (${table.kind} <> 'git_token' AND ${table.sourceId} IS NULL AND ${table.sourceOrigin} IS NULL)`,
     ),
+    check(
+      'secret_credentials_conditions_summary_check',
+      sql`${table.conditionsSummary} IS NULL OR ${table.kind} = 'provider_endpoint'`,
+    ),
     check('secret_credentials_last_four_check', sql`${table.lastFour} IS NULL OR length(${table.lastFour}) <= 4`),
     index('secret_credentials_owner_idx').on(table.ownerKind, table.accountId, table.kind, table.provider),
     index('secret_credentials_key_idx').on(table.keyId),
@@ -84,6 +89,21 @@ export const secretCredentials = pgTable(
       .where(sql`${table.kind} = 'git_token'`),
   ],
 );
+export const providerDisclosureAcknowledgements = pgTable(
+  'provider_disclosure_acknowledgements',
+  {
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    role: text('role').notNull(),
+    disclosureId: text('disclosure_id').notNull(),
+    acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [
+    check('provider_disclosure_acknowledgements_role_check', sql`${table.role} in ('tutor', 'reviewer', 'solver', 'exercise_generator', 'roadmap_generator', 'artifact_generator', 'continuity_summary')`),
+    check('provider_disclosure_acknowledgements_id_check', sql`${table.disclosureId} ~ '^[a-f0-9]{64}$'`),
+    uniqueIndex('provider_disclosure_acknowledgements_unique').on(table.accountId, table.role, table.disclosureId),
+  ],
+);
+
 
 export const secretKeyChecks = pgTable('secret_key_checks', {
   keyId: text('key_id').primaryKey(),
@@ -485,10 +505,10 @@ export const modelConfigurations = pgTable(
     check('model_configurations_role_check', sql`${table.role} in ('tutor', 'reviewer', 'solver', 'exercise_generator', 'roadmap_generator', 'artifact_generator', 'continuity_summary')`),
     check('model_configurations_provider_check', sql`${table.provider} in ('openai', 'openai-compatible', 'anthropic')`),
     check('model_configurations_api_check', sql`${table.api} in ('openai-responses', 'openai-completions', 'anthropic-messages')`),
-    check('model_configurations_access_mode_check', sql`${table.accessMode} in ('api_key', 'local')`),
+    check('model_configurations_access_mode_check', sql`${table.accessMode} in ('api_key', 'local', 'subscription')`),
     check(
       'model_configurations_access_credentials_check',
-      sql`(${table.accessMode} = 'local' AND ${table.apiKeyCredentialId} IS NULL) OR (${table.accessMode} = 'api_key' AND ${table.apiKeyCredentialId} IS NOT NULL)`,
+      sql`(${table.accessMode} = 'local' AND ${table.apiKeyCredentialId} IS NULL) OR (${table.accessMode} = 'api_key' AND ${table.apiKeyCredentialId} IS NOT NULL) OR (${table.accessMode} = 'subscription' AND ${table.provider} = 'openai' AND ${table.api} = 'openai-responses' AND ${table.endpointCredentialId} IS NULL AND ${table.apiKeyCredentialId} IS NULL)`,
     ),
   ],
 );
@@ -607,6 +627,15 @@ export const providerAttempts = pgTable(
       .where(sql`${table.evaluationRunId} IS NOT NULL`),
     index('provider_attempts_verification_idx').on(table.verificationId, table.attemptNumber),
   ],
+);
+ 
+export const instanceIdentity = pgTable(
+  'instance_identity',
+  {
+    singleton: boolean('singleton').notNull().default(true).primaryKey(),
+    chatgptAgentHostId: uuid('chatgpt_agent_host_id').notNull().unique(),
+  },
+  (table) => [check('instance_identity_singleton_check', sql`${table.singleton}`)],
 );
 
 export const exerciseAdministrations = pgTable(

@@ -33,6 +33,7 @@ export interface CredentialMetadata {
   readonly sourceId: string | null;
   readonly origin: string | null;
   readonly lastFour: string | null;
+  readonly conditionsSummary: string | null;
   readonly linkedAt: string;
 }
 
@@ -44,8 +45,9 @@ export interface CredentialVaultStatus {
 }
 
 export type CredentialWrite =
-  | { readonly ownerKind: 'instance'; readonly kind: 'provider_api_key' | 'provider_endpoint'; readonly provider: string; readonly value: string }
-  | { readonly ownerKind: 'account'; readonly kind: 'provider_oauth'; readonly accountId: string; readonly provider: string; readonly accessToken: string; readonly refreshToken?: string }
+  | { readonly ownerKind: 'instance'; readonly kind: 'provider_api_key'; readonly provider: string; readonly value: string }
+  | { readonly ownerKind: 'instance'; readonly kind: 'provider_endpoint'; readonly provider: string; readonly value: string; readonly conditionsSummary?: string | null }
+  | { readonly ownerKind: 'account'; readonly kind: 'provider_oauth'; readonly accountId: string; readonly provider: 'openai'; readonly oauthCredential: Readonly<Record<string, unknown>> }
   | { readonly ownerKind: 'account'; readonly kind: 'git_token'; readonly accountId: string; readonly sourceId: string; readonly origin: string; readonly token: string };
 
 export type CredentialRead =
@@ -87,6 +89,7 @@ interface CredentialRow {
   provider: string;
   source_id: string | null;
   source_origin: string | null;
+  conditions_summary: string | null;
   last_four: string | null;
   linked_at: Date;
   key_id: string;
@@ -131,12 +134,48 @@ export function normalizeGitOrigin(value: string): string {
   return url.origin;
 }
 
+function validatedOAuthAccessToken(credential: Readonly<Record<string, unknown>>): string {
+  if (credential.type !== 'oauth' || typeof credential.access !== 'string' || !credential.access.trim() ||
+    typeof credential.refresh !== 'string' || !credential.refresh.trim() ||
+    typeof credential.expires !== 'number' || !Number.isFinite(credential.expires) ||
+    typeof credential.clientId !== 'string' || !credential.clientId.trim() ||
+    !Array.isArray(credential.scopes) || !credential.scopes.every((scope) => typeof scope === 'string')) {
+    throw new TypeError('Invalid ChatGPT OAuth credential.');
+  }
+  return credential.access;
+}
+
 export class CredentialVault {
   constructor(
     private readonly pool: Pool,
     private readonly keyFilePath = defaultMasterKeyPath(),
     private readonly now: () => Date = () => new Date(),
   ) {}
+
+  /**
+   * Serializes refresh/store/disconnect operations for one account across processes.
+   * The session advisory lock does not hold a database transaction during provider I/O.
+   */
+  async withPersonalOAuthLock<T>(accountId: string, operation: () => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    const lockKey = `mentat:personal-oauth:${accountId}`;
+    let locked = false;
+    try {
+      await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [lockKey]);
+      locked = true;
+      return await operation();
+    } finally {
+      let releaseError: Error | undefined;
+      if (locked) {
+        try {
+          await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [lockKey]);
+        } catch (error) {
+          releaseError = error instanceof Error ? error : new Error('Failed to release the OAuth account lock.');
+        }
+      }
+      client.release(releaseError);
+    }
+  }
 
   /** Create the first key only when the file is absent and there are no stored credentials. */
   async initialize(): Promise<CredentialVaultStatus> {
@@ -197,7 +236,7 @@ export class CredentialVault {
 
   async listInstanceCredentials(): Promise<readonly CredentialMetadata[]> {
     const result = await this.pool.query<CredentialRow>(
-      `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext
+      `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext
        FROM secret_credentials WHERE owner_kind = 'instance' ORDER BY kind, provider, linked_at, id`,
     );
     return result.rows.map(toMetadata);
@@ -205,7 +244,7 @@ export class CredentialVault {
 
   async listPersonalCredentials(accountId: string): Promise<readonly CredentialMetadata[]> {
     const result = await this.pool.query<CredentialRow>(
-      `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext
+      `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext
        FROM secret_credentials WHERE owner_kind = 'account' AND account_id = $1 AND kind = 'provider_oauth'
        ORDER BY provider, linked_at, id`,
       [accountId],
@@ -215,7 +254,7 @@ export class CredentialVault {
 
   async listGitCredentials(accountId: string): Promise<readonly CredentialMetadata[]> {
     const result = await this.pool.query<CredentialRow>(
-      `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext
+      `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext
        FROM secret_credentials WHERE owner_kind = 'account' AND account_id = $1 AND kind = 'git_token'
        ORDER BY source_id, linked_at, id`,
       [accountId],
@@ -230,10 +269,11 @@ export class CredentialVault {
       const accountId = input.ownerKind === 'account' ? input.accountId : null;
       const sourceId = input.kind === 'git_token' ? input.sourceId : null;
       const sourceOrigin = input.kind === 'git_token' ? normalizeGitOrigin(input.origin) : null;
+      const oauthAccessToken = input.kind === 'provider_oauth' ? validatedOAuthAccessToken(input.oauthCredential) : null;
       const plaintext = input.kind === 'provider_oauth'
-        ? JSON.stringify({ accessToken: input.accessToken, ...(input.refreshToken ? { refreshToken: input.refreshToken } : {}) })
+        ? JSON.stringify(input.oauthCredential)
         : input.kind === 'git_token' ? input.token : input.value;
-      const lastFourValue = input.kind === 'provider_oauth' ? input.accessToken : plaintext;
+      const lastFourValue = oauthAccessToken ?? plaintext;
       const lastFour = lastFourValue.length >= 4 ? lastFourValue.slice(-4) : null;
       const kind = input.kind;
       const provider = input.kind === 'git_token' ? 'git' : input.provider;
@@ -255,20 +295,25 @@ export class CredentialVault {
         origin: sourceOrigin,
       });
       const sealed = sealSecret(keyring, binding, plaintext);
-      const values = [id, input.ownerKind, accountId, kind, provider, sourceId, sourceOrigin, lastFour, this.now(), sealed.keyId, sealed.ciphertext];
+      const conditionsSummary = input.kind === 'provider_endpoint'
+        ? (input.conditionsSummary?.trim() || null)
+        : null;
+      const linkedAt = this.now();
+      const values = [id, input.ownerKind, accountId, kind, provider, sourceId, sourceOrigin, conditionsSummary,
+        lastFour, linkedAt, sealed.keyId, sealed.ciphertext];
       const saved = existing.rows[0]
         ? await client.query<CredentialRow>(
             `UPDATE secret_credentials
-             SET source_origin = $7, last_four = $8, linked_at = $9, key_id = $10, ciphertext = $11
+             SET source_origin = $2, conditions_summary = $3, last_four = $4, linked_at = $5, key_id = $6, ciphertext = $7
              WHERE id = $1
-             RETURNING id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext`,
-            values,
+             RETURNING id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext`,
+            [id, sourceOrigin, conditionsSummary, lastFour, linkedAt, sealed.keyId, sealed.ciphertext],
           )
         : await client.query<CredentialRow>(
             `INSERT INTO secret_credentials
-               (id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-             RETURNING id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext`,
+               (id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+             RETURNING id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext`,
             values,
           );
       const row = saved.rows[0];
@@ -411,7 +456,7 @@ export class CredentialVault {
     return this.withWriteTransaction(async (client) => {
       const result = await client.query<CredentialRow>(
         `DELETE FROM secret_credentials WHERE ${where}
-         RETURNING id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext`,
+         RETURNING id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext`,
         [...values],
       );
       return result.rows[0] ? toMetadata(result.rows[0]) : null;
@@ -534,6 +579,7 @@ function toMetadata(row: CredentialRow): CredentialMetadata {
     provider: row.provider,
     sourceId: row.source_id,
     origin: row.source_origin,
+    conditionsSummary: row.conditions_summary,
     lastFour: row.last_four,
     linkedAt: row.linked_at.toISOString(),
   };
