@@ -3,7 +3,8 @@ import type { DatabaseConnection } from '@mentat/db';
 
 interface ProjectSnapshotRow {
   id: string;
-  name: string;
+  topic: string;
+  goal: ProjectSnapshot['goal'];
   status: ProjectSnapshot['status'];
   created_at: Date;
   updated_at: Date;
@@ -12,7 +13,7 @@ interface ProjectSnapshotRow {
 
 interface ProjectSummaryRow {
   id: string;
-  name: string;
+  topic: string;
   status: ProjectSummary['status'];
   as_of_seq: number;
 }
@@ -22,14 +23,14 @@ export async function listProjectSummaries(
   accountId: string,
 ): Promise<ProjectSummary[]> {
   const result = await database.pool.query<ProjectSummaryRow>(
-    `SELECT p.id, p.name, p.status,
+    `SELECT p.id, p.topic, p.status,
             COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq
      FROM projects p WHERE p.account_id = $1 ORDER BY p.created_at DESC`,
     [accountId],
   );
   return result.rows.map((row) => ({
     projectId: row.id,
-    name: row.name,
+    topic: row.topic,
     status: row.status,
     asOfSeq: row.as_of_seq,
   }));
@@ -41,7 +42,7 @@ export async function readProjectSnapshot(
   projectId: string,
 ): Promise<ProjectSnapshot | null> {
   const result = await database.pool.query<ProjectSnapshotRow>(
-    `SELECT p.id, p.name, p.status, p.created_at, p.updated_at,
+    `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at,
             COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq
      FROM projects p WHERE p.id = $1 AND p.account_id = $2`,
     [projectId, accountId],
@@ -50,7 +51,8 @@ export async function readProjectSnapshot(
   return project
     ? {
         projectId: project.id,
-        name: project.name,
+        topic: project.topic,
+        goal: project.goal,
         status: project.status,
         asOfSeq: project.as_of_seq,
         createdAt: project.created_at.toISOString(),

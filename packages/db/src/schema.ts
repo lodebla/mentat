@@ -101,7 +101,8 @@ export const projects = pgTable(
   {
     id: uuid('id').primaryKey(),
     accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
-    name: text('name').notNull(),
+    topic: text('topic').notNull(),
+    goal: jsonb('goal').$type<{ expectedKnowledge: string; expectedCapabilities: string }>(),
     status: text('status').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull(),

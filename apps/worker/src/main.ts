@@ -108,9 +108,10 @@ async function completeWork(database: DatabaseConnection, work: WorkRow, now: Da
 
     const project = await client.query<{
       id: string;
-      name: string;
+      topic: string;
+      goal: { expectedKnowledge: string; expectedCapabilities: string } | null;
       created_at: Date;
-    }>('SELECT id, name, created_at FROM projects WHERE id = $1 FOR UPDATE', [work.project_id]);
+    }>('SELECT id, topic, goal, created_at FROM projects WHERE id = $1 FOR UPDATE', [work.project_id]);
     const projectRow = project.rows[0];
     if (!projectRow) {
       throw new Error('The accepted project no longer exists.');
@@ -123,7 +124,8 @@ async function completeWork(database: DatabaseConnection, work: WorkRow, now: Da
     const seq = sequence.rows[0]?.seq ?? 1;
     const snapshot = {
       projectId: projectRow.id,
-      name: projectRow.name,
+      topic: projectRow.topic,
+      goal: projectRow.goal,
       status: 'ready',
       asOfSeq: seq,
       createdAt: projectRow.created_at.toISOString(),
@@ -177,8 +179,13 @@ async function failWork(database: DatabaseConnection, work: WorkRow, now: Date):
       await client.query('COMMIT');
       return;
     }
-    const project = await client.query<{ id: string; name: string; created_at: Date }>(
-      'SELECT id, name, created_at FROM projects WHERE id = $1 FOR UPDATE',
+    const project = await client.query<{
+      id: string;
+      topic: string;
+      goal: { expectedKnowledge: string; expectedCapabilities: string } | null;
+      created_at: Date;
+    }>(
+      'SELECT id, topic, goal, created_at FROM projects WHERE id = $1 FOR UPDATE',
       [work.project_id],
     );
     const projectRow = project.rows[0];
@@ -200,7 +207,8 @@ async function failWork(database: DatabaseConnection, work: WorkRow, now: Date):
     const seq = sequence.rows[0]?.seq ?? 1;
     const snapshot = {
       projectId: projectRow.id,
-      name: projectRow.name,
+      topic: projectRow.topic,
+      goal: projectRow.goal,
       status: 'failed',
       asOfSeq: seq,
       createdAt: projectRow.created_at.toISOString(),

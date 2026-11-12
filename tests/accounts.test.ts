@@ -211,10 +211,14 @@ describe('account bootstrap and ownership', () => {
     const learnerCookie = learnerLogin.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
     expect(learnerLogin.status).toBe(200);
 
+    const initialGoal = {
+      expectedKnowledge: 'How project ownership is enforced.',
+      expectedCapabilities: 'Recognize an ownership leak.',
+    };
     const ownedByLearner = await fetch(`${baseUrl}/api/projects`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: learnerCookie },
-      body: JSON.stringify({ commandId: newCommandId(), name: 'Private learner project' }),
+      body: JSON.stringify({ commandId: newCommandId(), topic: 'Private learner project', goal: initialGoal }),
     });
     expect(ownedByLearner.status).toBe(202);
     const { projectId } = await ownedByLearner.json() as { projectId: string };
@@ -222,7 +226,11 @@ describe('account bootstrap and ownership', () => {
     const ownedByAdmin = await fetch(`${baseUrl}/api/projects`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: adminCookie },
-      body: JSON.stringify({ commandId: newCommandId(), name: 'Private admin project' }),
+      body: JSON.stringify({
+        commandId: newCommandId(),
+        topic: 'Private admin project',
+        goal: { expectedKnowledge: 'How private data behaves.', expectedCapabilities: 'Spot accidental disclosure.' },
+      }),
     });
     expect(ownedByAdmin.status).toBe(202);
     const { projectId: adminProjectId } = await ownedByAdmin.json() as { projectId: string };
@@ -400,7 +408,11 @@ describe('account bootstrap and ownership', () => {
     expect((await fetch(`${baseUrl}/api/projects`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: temporaryCookie },
-      body: JSON.stringify({ commandId: newCommandId(), name: 'Bloccato' }),
+      body: JSON.stringify({
+        commandId: newCommandId(),
+        topic: 'Bloccato',
+        goal: { expectedKnowledge: 'Perché serve una password.', expectedCapabilities: 'Aggiornare la password.' },
+      }),
     })).status).toBe(401);
 
     const securityResponse = await fetch(`${baseUrl}/api/account/security`, { headers: { cookie: temporaryCookie } });
@@ -422,7 +434,11 @@ describe('account bootstrap and ownership', () => {
     expect((await fetch(`${baseUrl}/api/projects`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: temporaryCookie },
-      body: JSON.stringify({ commandId: newCommandId(), name: 'Attività dopo il cambio' }),
+      body: JSON.stringify({
+        commandId: newCommandId(),
+        topic: 'Attività dopo il cambio',
+        goal: { expectedKnowledge: 'Come si crea un progetto.', expectedCapabilities: 'Creare un progetto.' },
+      }),
     })).status).toBe(202);
     expect(environment.logs).not.toContain('reset-owner@example.test');
     expect(environment.logs).not.toContain('a-reset-test-password');
@@ -469,7 +485,11 @@ describe('account bootstrap and ownership', () => {
     const createdProject = await fetch(`${baseUrl}/api/projects`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: initialLogin.cookie },
-      body: JSON.stringify({ commandId: newCommandId(), name: 'Progetto da conservare' }),
+      body: JSON.stringify({
+        commandId: newCommandId(),
+        topic: 'Progetto da conservare',
+        goal: { expectedKnowledge: 'Come si conserva un progetto.', expectedCapabilities: 'Riattivare un account.' },
+      }),
     });
     expect(createdProject.status).toBe(202);
     const projectId = (await createdProject.json() as { projectId: string }).projectId;
@@ -486,7 +506,11 @@ describe('account bootstrap and ownership', () => {
     const rejectedWork = await fetch(`${baseUrl}/api/projects`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: initialLogin.cookie },
-      body: JSON.stringify({ commandId: newCommandId(), name: 'Attività durante la disattivazione' }),
+      body: JSON.stringify({
+        commandId: newCommandId(),
+        topic: 'Attività durante la disattivazione',
+        goal: { expectedKnowledge: 'Quando un account è disattivato.', expectedCapabilities: 'Riconoscere il blocco.' },
+      }),
     });
     expect(rejectedWork.status).toBe(401);
 
