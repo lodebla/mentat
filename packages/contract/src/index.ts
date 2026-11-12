@@ -79,9 +79,12 @@ export const ChangePasswordRequestSchema = Type.Object(
   },
   { additionalProperties: false },
 );
-export const AccountStatusRequestSchema = Type.Object(
-  { active: Type.Boolean() },
-  { additionalProperties: false },
+export const AdminAccountUpdateRequestSchema = Type.Object(
+  {
+    active: Type.Optional(Type.Boolean()),
+    testerViewEnabled: Type.Optional(Type.Boolean()),
+  },
+  { additionalProperties: false, minProperties: 1 },
 );
 
 export const PublicAuthConfigurationSchema = Type.Object({
@@ -113,6 +116,7 @@ export const AdminAccountSchema = Type.Object({
   username: Type.Union([UsernameSchema, Type.Null()]),
   isAdmin: Type.Boolean(),
   emailVerified: Type.Boolean(),
+  testerViewEnabled: Type.Boolean(),
   active: Type.Boolean(),
   deactivatedAt: Type.Union([IsoDateTimeSchema, Type.Null()]),
   createdAt: IsoDateTimeSchema,
@@ -253,6 +257,28 @@ export const ProjectSummarySchema = Type.Object(
   { additionalProperties: false },
 );
 
+export const TesterViewPanelSchema = Type.Object(
+  {
+    phase: Type.Literal('projects'),
+    screen: Type.Literal('/'),
+    accountId: UuidSchema,
+    projects: Type.Array(ProjectSummarySchema),
+  },
+  { additionalProperties: false },
+);
+export const TesterViewStateSchema = Type.Object(
+  {
+    enabled: Type.Literal(true),
+    active: Type.Boolean(),
+    panel: Type.Optional(TesterViewPanelSchema),
+  },
+  { additionalProperties: false },
+);
+export const SetTesterViewStateRequestSchema = Type.Object(
+  { active: Type.Boolean() },
+  { additionalProperties: false },
+);
+
 export const ProjectListSchema = Type.Array(ProjectSummarySchema);
 
 export const ProjectEventRefsSchema = ObjectReferencesSchema;
@@ -378,7 +404,9 @@ export type AccountSession = Static<typeof AccountSessionSchema>;
 export type AccountSecurityEvent = Static<typeof AccountSecurityEventSchema>;
 export type AccountSecurity = Static<typeof AccountSecuritySchema>;
 export type ChangePasswordRequest = Static<typeof ChangePasswordRequestSchema>;
-export type AccountStatusRequest = Static<typeof AccountStatusRequestSchema>;
+export type AdminAccountUpdateRequest = Static<typeof AdminAccountUpdateRequestSchema>;
+export type TesterViewState = Static<typeof TesterViewStateSchema>;
+export type SetTesterViewStateRequest = Static<typeof SetTesterViewStateRequestSchema>;
 export type ErrorResponse = Static<typeof ErrorResponseSchema>;
 export type PublicAuthConfiguration = Static<typeof PublicAuthConfigurationSchema>;
 export type BootstrapResponse = Static<typeof BootstrapResponseSchema>;
