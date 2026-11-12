@@ -165,6 +165,7 @@ async function completeWork(database: DatabaseConnection, work: WorkRow, now: Da
       projectId: projectRow.id,
       topic: projectRow.topic,
       goal: projectRow.goal,
+      focus: { projectId: projectRow.id, activationVersion: 0, activeSessionId: null, sessions: [] },
       status: 'ready',
       asOfSeq: seq,
       createdAt: projectRow.created_at.toISOString(),
@@ -258,6 +259,7 @@ async function failWork(database: DatabaseConnection, work: WorkRow, now: Date):
       projectId: projectRow.id,
       topic: projectRow.topic,
       goal: projectRow.goal,
+      focus: { projectId: projectRow.id, activationVersion: 0, activeSessionId: null, sessions: [] },
       status: 'failed',
       asOfSeq: seq,
       createdAt: projectRow.created_at.toISOString(),
@@ -372,23 +374,41 @@ async function main(): Promise<void> {
   await boss.work(secretRotationQueue, { localConcurrency: 1 }, async () => runCredentialRotation(vault));
   if (vaultStatus.rotationInProgress) await enqueueCredentialRotation(boss);
   await dispatchPending(database, boss, clock);
-  const dispatchTimer = setInterval(() => {
-    void Promise.all([
+  let stopping = false;
+  let dispatchRunning = false;
+  let dispatchInProgress: Promise<void> = Promise.resolve();
+  const dispatch = () => {
+    if (stopping || dispatchRunning) return;
+    dispatchRunning = true;
+    dispatchInProgress = Promise.all([
       dispatchPending(database, boss, clock),
       dispatchPendingProviderVerifications(providerVerifications),
       dispatchPendingEvaluations(exerciseEvaluations),
-    ]).catch(() => undefined);
-  }, 5_000);
+    ]).then(() => undefined).catch(() => undefined).finally(() => {
+      dispatchRunning = false;
+    });
+  };
+  const dispatchTimer = setInterval(dispatch, 5_000);
   dispatchTimer.unref();
   console.log('WORKER_READY');
 
-  let stopping = false;
-  const shutdown = async () => {
-    if (stopping) return;
-    clearInterval(dispatchTimer);
+  let shutdownPromise: Promise<void> | undefined;
+  const shutdown = (): Promise<void> => {
+    if (shutdownPromise) return shutdownPromise;
     stopping = true;
-    await boss.stop({ graceful: true, timeout: 60_000 });
-    await database.pool.end();
+    clearInterval(dispatchTimer);
+    console.log('WORKER_DRAINING');
+    shutdownPromise = (async () => {
+      try {
+        await Promise.all([
+          boss.stop({ graceful: true, timeout: 60_000 }),
+          dispatchInProgress,
+        ]);
+      } finally {
+        await database.pool.end();
+      }
+    })();
+    return shutdownPromise;
   };
   process.once('SIGTERM', () => void shutdown().catch((error: unknown) => {
     console.error('Worker shutdown failed:', error);

@@ -25,6 +25,7 @@ import {
   ProjectEventSchema,
   ProjectEventTypeValues,
   ProjectListSchema,
+  ActivateSessionRequestSchema,
   ProjectSnapshotSchema,
   SaveTelemetryPreferencesRequestSchema,
   ProvisionalProjectEventSchema,
@@ -59,6 +60,7 @@ import {
   type AcceptedReceipt,
   type BootstrapRequest,
   type CreateProjectRequest,
+  type ActivateSessionRequest,
   type LoginRequest,
   type ProjectEvent,
   type ProjectSnapshot,
@@ -93,12 +95,14 @@ import {
 import {
   CloseExerciseDifficultyRequestSchema,
   CommandReceiptSchema,
+  CompletedReceiptSchema,
   ExerciseViewSchema,
   ReserveReviewBudgetRequestSchema,
   RetryExerciseEvaluationRequestSchema,
   SubmitExerciseAnswerRequestSchema,
   type CloseExerciseDifficultyRequest,
   type CommandReceipt,
+  type CompletedReceipt,
   type ExerciseView,
   type ReserveReviewBudgetRequest,
   type RetryExerciseEvaluationRequest,
@@ -365,6 +369,14 @@ export class MentatClient {
     );
   }
 
+  async activateSession(projectId: string, input: ActivateSessionRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(ActivateSessionRequestSchema, input)) throw new TypeError('Invalid activate-session command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/activate_session`,
+      { method: 'POST', body: JSON.stringify(input) },
+      CompletedReceiptSchema,
+    );
+  }
   async getExercise(projectId: string, exerciseId: string): Promise<ExerciseView> {
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/exercises/${encodeURIComponent(exerciseId)}`,

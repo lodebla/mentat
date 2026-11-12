@@ -5,7 +5,7 @@ import {
   type AcceptedReceipt,
   type ProjectSnapshot,
 } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, repositoryImportWorkType } from '@mentat/db';
+import { appendProjectEvent, canonicalJson, readProjectSessionFocus, repositoryImportWorkType } from '@mentat/db';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
 import { enqueueWork, getRuntime } from '../../../../../../src/lib/runtime';
@@ -189,6 +189,7 @@ export async function POST(
         topic: project.topic,
         goal: project.goal,
         status: project.status,
+        focus: await readProjectSessionFocus(poolClient, projectId) as ProjectSnapshot['focus'],
         asOfSeq: seq,
         createdAt: project.created_at.toISOString(),
         updatedAt: acceptedAt,

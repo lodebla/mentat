@@ -14,7 +14,7 @@ import {
   type RepositoryTreeEntry,
 } from '@mentat/engine';
 import type { ProjectSnapshot, RepositoryImportReport, RepositoryImportState, RepositoryReference } from '@mentat/contract';
-import { appendProjectEvent, type DatabaseConnection, type DatabaseEventListener } from '@mentat/db';
+import { appendProjectEvent, readProjectSessionFocus, type DatabaseConnection, type DatabaseEventListener } from '@mentat/db';
 
 const maximumTransferredBytes = 1_000_000_000;
 const maximumPostBytes = 16 * 1024 * 1024;
@@ -540,6 +540,7 @@ async function readProjectSnapshot(
   );
   const row = result.rows[0];
   if (!row) throw new RepositoryImportFailure('project_missing', 'Il progetto non è disponibile.');
+  const focus = await readProjectSessionFocus(client, projectId);
 
   const repositorySource = row.source_id && row.source_url && row.source_ref
     && row.snapshot_id && row.snapshot_commit && row.snapshot_ref
@@ -584,6 +585,7 @@ async function readProjectSnapshot(
     topic: row.topic,
     goal: row.goal,
     status: row.status,
+    focus: focus as ProjectSnapshot['focus'],
     asOfSeq: seq,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),

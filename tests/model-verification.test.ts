@@ -12,7 +12,7 @@ let adminCookie = '';
 let providerAddress = '';
 let providerRequests: Record<string, unknown>[] = [];
 let providerAuthorizations: string[] = [];
-let nextProviderResponse: 'success' | 'busy' | 'quota' | 'unauthorized' | 'server_error' | 'invalid_tool' | 'invalid_tool_text' | 'interrupted' = 'success';
+let nextProviderResponse: 'success' | 'busy' | 'quota' | 'unauthorized' | 'server_error' | 'invalid_tool' | 'invalid_tool_text' | 'interrupted' | 'delayed_success' = 'success';
 let server: ReturnType<typeof createServer>;
 let controlledResponseStarted: Promise<void> = Promise.resolve();
 let controlledResponseGate: Promise<void> = Promise.resolve();
@@ -80,6 +80,13 @@ async function startControlledProvider(): Promise<void> {
         const message = responseMode === 'quota' ? 'insufficient_quota' : responseMode === 'unauthorized' ? 'invalid_api_key' : 'provider failed';
         response.writeHead(status, { 'content-type': 'application/json' });
         response.end(JSON.stringify({ error: { message } }));
+        return;
+      }
+      if (responseMode === 'delayed_success') {
+        response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+        markControlledResponseStarted();
+        await controlledResponseGate;
+        sendToolResponse(response);
         return;
       }
       if (responseMode === 'interrupted') {
@@ -164,9 +171,9 @@ class ProjectProvisionalReader {
         this.buffer = this.buffer.slice(boundary + 2);
         const eventName = frame.split('\n').find((line) => line.startsWith('event: '))?.slice(7);
         const dataLine = frame.split('\n').find((line) => line.startsWith('data: '));
-        if (eventName !== 'provisional' || !dataLine) continue;
+        if (!dataLine) continue;
         const event = JSON.parse(dataLine.slice(6)) as Record<string, unknown>;
-        if (event.kind === kind) {
+        if ((eventName === 'provisional' && event.kind === kind) || eventName === kind) {
           this.lastFrame = frame;
           return event;
         }
@@ -538,6 +545,144 @@ describe('tracked provider model verification', () => {
       expect((await apiClient().getProject(project.projectId)).asOfSeq).toBe(project.afterSeq);
     } finally {
       releaseControlledResponse();
+      await stream.cancel();
+    }
+  }, 30_000);
+  it('recovers an interrupted provider invocation as uncertain without evidence or automatic reissue', async () => {
+    providerRequests = [];
+    const project = await createReadyProject();
+    const configuration = await configureLocalModel('solver');
+    const stream = await openProjectStream(project.projectId, project.afterSeq);
+    let persistedStream: ProjectProvisionalReader | undefined;
+    holdNextProviderResponse();
+    nextProviderResponse = 'interrupted';
+    const receipt = await apiClient().verifyModel({
+      role: 'solver',
+      modelConfigId: configuration.modelConfigId,
+      approved: true,
+      projectId: project.projectId,
+    });
+    try {
+      await controlledResponseStarted;
+      await expect(stream.next('work_delta')).resolves.toMatchObject({
+        workId: receipt.workId,
+        text: 'Interruption saved in the provider attempt.',
+      });
+      persistedStream = await openProjectStream(project.projectId, project.afterSeq);
+      await expect(persistedStream.next('work_snapshot')).resolves.toMatchObject({
+        workId: receipt.workId,
+        text: 'Interruption saved in the provider attempt.',
+      });
+      await environment.killWorkers();
+      releaseControlledResponse();
+      await stream.cancel();
+      await persistedStream.cancel();
+      await environment.startWorker();
+
+      const recovered = await eventually(
+        () => getSnapshot(receipt.verificationId),
+        (value) => value.status === 'uncertain',
+        'The incomplete provider invocation was not recovered as uncertain.',
+      );
+      expect(recovered).toMatchObject({
+        status: 'uncertain',
+        outcome: null,
+        interruptedResponse: {
+          workId: receipt.workId,
+          text: 'Interruption saved in the provider attempt.',
+        },
+      });
+      expect(recovered.attempts).toMatchObject([
+        { attemptNumber: 1, status: 'uncertain', class: 'uncertain' },
+      ]);
+      expect(providerRequests).toHaveLength(1);
+      const cliSnapshot = JSON.parse(await environment.runCli(['models', 'status', '--id', receipt.verificationId])) as Record<string, unknown>;
+      expect(cliSnapshot).toMatchObject({ status: 'uncertain' });
+    } finally {
+      releaseControlledResponse();
+      await stream.cancel();
+      await persistedStream?.cancel();
+    }
+  }, 60_000);
+
+  it('waits for an in-flight provider response on SIGTERM without acquiring new jobs', async () => {
+    providerRequests = [];
+    const configuration = await configureLocalModel('reviewer');
+    holdNextProviderResponse();
+    nextProviderResponse = 'delayed_success';
+    const receipt = await apiClient().verifyModel({
+      role: 'reviewer',
+      modelConfigId: configuration.modelConfigId,
+      approved: true,
+    });
+    let stopping: Promise<void> | undefined;
+    let workerRestarted = false;
+    try {
+      await controlledResponseStarted;
+      stopping = environment.stopWorkersGracefully();
+      let stopped = false;
+      void stopping.then(() => { stopped = true; });
+      await expect(getSnapshot(receipt.verificationId)).resolves.toMatchObject({ status: 'running' });
+      expect(environment.logs).toContain('WORKER_DRAINING');
+      expect(stopped).toBe(false);
+
+      const queuedConfiguration = await configureLocalModel('tutor');
+      const queuedReceipt = await apiClient().verifyModel({
+        role: 'tutor',
+        modelConfigId: queuedConfiguration.modelConfigId,
+        approved: true,
+      });
+      await expect(getSnapshot(queuedReceipt.verificationId)).resolves.toMatchObject({ status: 'queued' });
+      expect(providerRequests).toHaveLength(1);
+
+      releaseControlledResponse();
+      await stopping;
+      const completed = await getSnapshot(receipt.verificationId);
+      expect(completed).toMatchObject({ status: 'passed' });
+      await expect(getSnapshot(queuedReceipt.verificationId)).resolves.toMatchObject({ status: 'queued' });
+      expect(providerRequests).toHaveLength(1);
+
+      await environment.startWorker();
+      workerRestarted = true;
+      const resumed = await eventually(
+        () => getSnapshot(queuedReceipt.verificationId),
+        (value) => value.status === 'passed',
+        'The queued verification was not acquired after worker restart.',
+      );
+      expect(resumed).toMatchObject({ status: 'passed' });
+      expect(providerRequests).toHaveLength(2);
+      expect(await getSnapshot(receipt.verificationId)).toMatchObject({ status: 'passed' });
+      const cliSnapshot = JSON.parse(await environment.runCli(['models', 'status', '--id', receipt.verificationId])) as Record<string, unknown>;
+      expect(cliSnapshot).toMatchObject({ status: 'passed' });
+    } finally {
+      releaseControlledResponse();
+      if (stopping) {
+        await stopping;
+        if (!workerRestarted) await environment.startWorker();
+      }
+    }
+  }, 60_000);
+
+  it('marks readiness false, rejects writes, and closes project streams during web shutdown', async () => {
+    const project = await createReadyProject();
+    const stream = await openProjectStream(project.projectId, project.afterSeq);
+    await environment.beginWebShutdown();
+    try {
+      const [ready, health, write] = await Promise.all([
+        fetch(`${baseUrl}/ready`),
+        fetch(`${baseUrl}/health`),
+        fetch(`${baseUrl}/api/models/verify`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', cookie: adminCookie },
+          body: JSON.stringify({}),
+        }),
+      ]);
+      expect(ready.status).toBe(503);
+      expect(health.status).toBe(200);
+      expect(write.status).toBe(503);
+      await expect(write.json()).resolves.toMatchObject({ error: 'server_draining' });
+      await expect(stream.next('closed')).resolves.toMatchObject({ v: 1, reason: 'server_shutdown' });
+    } finally {
       await stream.cancel();
     }
   }, 30_000);

@@ -2,9 +2,9 @@ import { Value } from '@sinclair/typebox/value';
 import { listProjectModelVerificationWorks, type ProjectModelVerificationWorkRecord } from '@mentat/db';
 import { ProvisionalProjectEventSchema, type ProvisionalProjectEvent } from '@mentat/contract';
 import { authenticatedSession } from '../../../../../src/lib/auth';
-import { controlEvent, confirmedProjectEvent, isProjectSnapshotEvent, projectEventFromRow, type ProjectEventRow } from '../../../../../src/lib/project-events';
+import { controlEvent, confirmedProjectEvent, isProjectSnapshotEventType, projectEventFromRow, type ProjectEventRow } from '../../../../../src/lib/project-events';
 import { errorResponse } from '../../../../../src/lib/http';
-import { getRuntime } from '../../../../../src/lib/runtime';
+import { getRuntime, isWebDraining } from '../../../../../src/lib/runtime';
 import { readProjectSnapshot } from '../../../../../src/lib/projects';
 
 export const runtime = 'nodejs';
@@ -49,6 +49,16 @@ export async function GET(
   }
 
   const url = new URL(request.url);
+  if (isWebDraining()) {
+    return new Response(`retry: 3000\n\n${controlEvent('closed', { v: 1, reason: 'server_shutdown' })}`, {
+      headers: {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      },
+    });
+  }
   const queryCursor = url.searchParams.get('after') ?? '0';
   const cursorText = request.headers.get('last-event-id') ?? queryCursor;
   const after = Number(cursorText);
@@ -74,6 +84,7 @@ export async function GET(
   let polling = false;
   let closed = false;
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let onDraining: (() => void) | undefined;
   let onNotification: ((notifiedProjectId: string) => void) | undefined;
   let firstWorkPoll = true;
   const workStates = new Map<string, ProvisionalWorkState>();
@@ -95,7 +106,7 @@ export async function GET(
         if (timer) clearInterval(timer);
         if (pingTimer) clearInterval(pingTimer);
         if (onNotification) runtimeState.projectEventNotifications.off('project', onNotification);
-        request.signal.removeEventListener('abort', onAbort);
+        if (onDraining) runtimeState.projectEventNotifications.off('draining', onDraining);
         try {
           controller?.close();
         } catch {
@@ -106,6 +117,7 @@ export async function GET(
         send(controlEvent(type, data));
         close();
       };
+      send('retry: 3000\n\n');
       const onAbort = () => close();
       const sendProvisional = (event: ProvisionalProjectEvent): boolean => {
         if (!Value.Check(ProvisionalProjectEventSchema, event)) {
@@ -283,10 +295,13 @@ export async function GET(
               return;
             }
 
-            const includeArchived = events.rows.some((row) => row.event_type === 'project_archived');
-            const projectSnapshot = events.rows.some((row) => isProjectSnapshotEvent(row.event_type))
-              ? await readProjectSnapshot(runtimeState.database, session.accountId, projectId, includeArchived)
-              : null;
+            if (events.rows.some((row) => isProjectSnapshotEventType(row.event_type))) {
+              const snapshot = await readProjectSnapshot(runtimeState.database, session.accountId, projectId, true);
+              if (!snapshot) throw new Error('The authorized project disappeared while projecting an event.');
+              for (const row of events.rows) {
+                if (isProjectSnapshotEventType(row.event_type)) row.data = { ...snapshot };
+              }
+            }
             let expectedSeq = cursor + 1;
             for (const row of events.rows) {
               if (row.seq !== expectedSeq) {
@@ -301,10 +316,7 @@ export async function GET(
                 });
                 return;
               }
-              const eventRow = projectSnapshot && isProjectSnapshotEvent(row.event_type)
-                ? { ...row, data: projectSnapshot }
-                : row;
-              const event = projectEventFromRow(eventRow);
+              const event = projectEventFromRow(row);
               if (!event) {
                 sendControl('resync', { v: 1, reason: 'unknown_event_type' });
                 return;
@@ -324,7 +336,8 @@ export async function GET(
         }
       };
 
-      send('retry: 3000\n\n');
+      onDraining = () => sendControl('closed', { v: 1, reason: 'server_shutdown' });
+      runtimeState.projectEventNotifications.on('draining', onDraining);
       onNotification = (notifiedProjectId) => {
         if (notifiedProjectId === projectId) void poll();
       };
@@ -332,14 +345,20 @@ export async function GET(
       timer = setInterval(() => void poll(), 500);
       pingTimer = setInterval(() => send(': ping\n\n'), 15_000);
       request.signal.addEventListener('abort', onAbort, { once: true });
-      if (request.signal.aborted) close();
-      else void poll();
+      if (request.signal.aborted) {
+        close();
+      } else if (isWebDraining()) {
+        sendControl('closed', { v: 1, reason: 'server_shutdown' });
+      } else {
+        void poll();
+      }
     },
     cancel() {
       closed = true;
       if (timer) clearInterval(timer);
       if (pingTimer) clearInterval(pingTimer);
       if (onNotification) runtimeState.projectEventNotifications.off('project', onNotification);
+      if (onDraining) runtimeState.projectEventNotifications.off('draining', onDraining);
     },
   });
 

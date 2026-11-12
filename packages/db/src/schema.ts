@@ -186,11 +186,38 @@ export const projects = pgTable(
     topic: text('topic').notNull(),
     goal: jsonb('goal').$type<{ expectedKnowledge: string; expectedCapabilities: string }>(),
     status: text('status').notNull(),
+    activationVersion: integer('activation_version').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull(),
   },
   (table) => [
     check('projects_status_check', sql`${table.status} in ('creating', 'ready', 'failed')`),
+    check('projects_activation_version_check', sql`${table.activationVersion} >= 0`),
+  ],
+);
+
+export const learningSessions = pgTable(
+  'learning_sessions',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+    nodeId: text('node_id').notNull(),
+    status: text('status').notNull(),
+    activationVersion: integer('activation_version').notNull(),
+    startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }).notNull(),
+    activatedAt: timestamp('activated_at', { withTimezone: true, mode: 'date' }).notNull(),
+    suspendedAt: timestamp('suspended_at', { withTimezone: true, mode: 'date' }),
+  },
+  (table) => [
+    check('learning_sessions_status_check', sql`${table.status} in ('active', 'suspended')`),
+    check('learning_sessions_activation_version_check', sql`${table.activationVersion} >= 1`),
+    check('learning_sessions_node_id_check', sql`length(btrim(${table.nodeId})) > 0 AND length(${table.nodeId}) <= 128`),
+    uniqueIndex('learning_sessions_one_active_per_project_idx')
+      .on(table.projectId)
+      .where(sql`${table.status} = 'active'`),
+    uniqueIndex('learning_sessions_id_project_unique').on(table.id, table.projectId),
+    index('learning_sessions_project_history_idx').on(table.projectId, table.startedAt, table.id),
   ],
 );
 export const objectLifecycleEvents = pgTable(
@@ -588,6 +615,7 @@ export const exerciseAdministrations = pgTable(
     id: uuid('id').primaryKey(),
     accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
     projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+    sessionId: uuid('session_id'),
     item: jsonb('item').$type<Record<string, unknown>>().notNull(),
     targetId: text('target_id').notNull(),
     targetRevision: integer('target_revision').notNull(),
@@ -607,7 +635,14 @@ export const exerciseAdministrations = pgTable(
   (table) => [
     check('exercise_administrations_status_check', sql`${table.evaluationStatus} in ('awaiting_answer', 'pending', 'evaluated', 'error')`),
     check('exercise_administrations_difficulty_check', sql`${table.difficultyStatus} in ('pending', 'recorded', 'skipped')`),
+    foreignKey({
+      name: 'exercise_administrations_session_project_fk',
+      columns: [table.sessionId, table.projectId],
+      foreignColumns: [learningSessions.id, learningSessions.projectId],
+    }),
     index('exercise_administrations_project_idx').on(table.projectId),
+    index('exercise_administrations_session_idx').on(table.sessionId, table.shownAt, table.id)
+      .where(sql`${table.sessionId} is not null`),
   ],
 );
 

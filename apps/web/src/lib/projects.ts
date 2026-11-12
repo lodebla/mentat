@@ -6,7 +6,7 @@ import type {
   RepositoryImportState,
   RepositoryReference,
 } from '@mentat/contract';
-import type { DatabaseConnection } from '@mentat/db';
+import { readProjectSessionFocus, type DatabaseConnection } from '@mentat/db';
 
 interface ProjectSnapshotRow {
   id: string;
@@ -36,7 +36,7 @@ interface ProjectSnapshotRow {
   archived_at: Date | null;
 }
 
-type ProjectSnapshotExecutor = Pick<DatabaseConnection['pool'], 'query'>;
+type ProjectSnapshotExecutor = Parameters<typeof readProjectSessionFocus>[0];
 type ProjectSnapshotSource = DatabaseConnection | ProjectSnapshotExecutor;
 
 interface ProjectSummaryRow {
@@ -82,89 +82,105 @@ export async function readProjectSnapshot(
   projectId: string,
   includeArchived = false,
 ): Promise<ProjectSnapshot | null> {
-  const query = 'pool' in database ? database.pool : database;
-  const result = await query.query<ProjectSnapshotRow>(
-    `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at,
-            COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq,
-            CASE WHEN lifecycle.transition = 'archived' THEN lifecycle.occurred_at ELSE NULL END AS archived_at,
-            source.id AS source_id, source.url AS source_url, source.ref AS source_ref,
-            snapshot.id AS snapshot_id, snapshot.commit_id AS snapshot_commit, snapshot.ref AS snapshot_ref,
-            snapshot.created_at AS snapshot_created_at, snapshot.counts AS snapshot_counts,
-            snapshot.import_report AS snapshot_report,
-            latest.id AS import_id, latest.status AS import_status, latest.url AS import_url,
-            latest.reference AS import_reference, latest.available_references AS import_available_references,
-            latest.redirect_url AS import_redirect_url, latest.error_code AS import_error_code,
-            latest.message AS import_message
-     FROM projects p
-     LEFT JOIN LATERAL (
-       SELECT transition, occurred_at
-       FROM object_lifecycle_events
-       WHERE project_id = p.id AND object_type = 'project' AND object_id = p.id::text
-       ORDER BY transition_order DESC LIMIT 1
-     ) lifecycle ON true
-     LEFT JOIN repository_sources source ON source.project_id = p.id AND source.account_id = p.account_id
-     LEFT JOIN repository_snapshots snapshot ON snapshot.id = source.current_snapshot_id
-       AND snapshot.account_id = source.account_id
-     LEFT JOIN LATERAL (
-       SELECT i.* FROM repository_imports i
-       JOIN work_items import_work ON import_work.id = i.work_id
-       WHERE i.project_id = p.id AND i.account_id = p.account_id
-       ORDER BY i.accepted_at DESC, import_work.accepted_seq DESC LIMIT 1
-     ) latest ON true
-     WHERE p.id = $1 AND p.account_id = $2 AND ($3::boolean OR lifecycle.transition IS DISTINCT FROM 'archived')`,
-    [projectId, accountId, includeArchived],
-  );
-  const project = result.rows[0];
-  if (!project) return null;
+  const ownsConnection = 'pool' in database;
+  const client: ProjectSnapshotExecutor = ownsConnection ? await database.pool.connect() : database;
+  try {
+    if (ownsConnection) await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const result = await client.query<ProjectSnapshotRow>(
+      `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at,
+              COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq,
+              CASE WHEN lifecycle.transition = 'archived' THEN lifecycle.occurred_at ELSE NULL END AS archived_at,
+              source.id AS source_id, source.url AS source_url, source.ref AS source_ref,
+              snapshot.id AS snapshot_id, snapshot.commit_id AS snapshot_commit, snapshot.ref AS snapshot_ref,
+              snapshot.created_at AS snapshot_created_at, snapshot.counts AS snapshot_counts,
+              snapshot.import_report AS snapshot_report,
+              latest.id AS import_id, latest.status AS import_status, latest.url AS import_url,
+              latest.reference AS import_reference, latest.available_references AS import_available_references,
+              latest.redirect_url AS import_redirect_url, latest.error_code AS import_error_code,
+              latest.message AS import_message
+       FROM projects p
+       LEFT JOIN LATERAL (
+         SELECT transition, occurred_at
+         FROM object_lifecycle_events
+         WHERE project_id = p.id AND object_type = 'project' AND object_id = p.id::text
+         ORDER BY transition_order DESC LIMIT 1
+       ) lifecycle ON true
+       LEFT JOIN repository_sources source ON source.project_id = p.id AND source.account_id = p.account_id
+       LEFT JOIN repository_snapshots snapshot ON snapshot.id = source.current_snapshot_id
+         AND snapshot.account_id = source.account_id
+       LEFT JOIN LATERAL (
+         SELECT i.* FROM repository_imports i
+         JOIN work_items import_work ON import_work.id = i.work_id
+         WHERE i.project_id = p.id AND i.account_id = p.account_id
+         ORDER BY i.accepted_at DESC, import_work.accepted_seq DESC LIMIT 1
+       ) latest ON true
+       WHERE p.id = $1 AND p.account_id = $2 AND ($3::boolean OR lifecycle.transition IS DISTINCT FROM 'archived')`,
+      [projectId, accountId, includeArchived],
+    );
+    const project = result.rows[0];
+    if (!project) {
+      if (ownsConnection) await client.query('ROLLBACK');
+      return null;
+    }
 
-  const repositorySource = project.source_id && project.source_url && project.source_ref
-    && project.snapshot_id && project.snapshot_commit && project.snapshot_ref
-    && project.snapshot_created_at && project.snapshot_counts && project.snapshot_report
-    ? {
-        sourceId: project.source_id,
-        url: project.source_url,
-        ref: project.source_ref,
-        snapshot: {
-          snapshotId: project.snapshot_id,
-          commit: project.snapshot_commit,
-          ref: project.snapshot_ref,
-          createdAt: project.snapshot_created_at.toISOString(),
-          counts: project.snapshot_counts,
-          importReport: project.snapshot_report,
-        },
-      }
-    : null;
-  const importStatuses: Record<string, RepositoryImportState['status']> = {
-    accepted: 'importing',
-    running: 'importing',
-    awaiting_reference: 'awaiting_reference',
-    redirect_required: 'redirect_required',
-    failed: 'failed',
-    completed: 'completed',
-    replaced: 'failed',
-  };
-  const importStatus = project.import_status === null ? undefined : importStatuses[project.import_status];
-  const repositoryImport = project.import_id && project.import_url && importStatus
-    ? {
-        status: importStatus,
-        url: project.import_url,
-        reference: project.import_reference,
-        availableReferences: project.import_available_references ?? [],
-        ...(project.import_redirect_url ? { redirectUrl: project.import_redirect_url } : {}),
-        ...(project.import_error_code ? { errorCode: project.import_error_code } : {}),
-        ...(project.import_message ? { message: project.import_message } : {}),
-      }
-    : null;
-  return {
-    projectId: project.id,
-    topic: project.topic,
-    goal: project.goal,
-    status: project.status,
-    asOfSeq: project.as_of_seq,
-    createdAt: project.created_at.toISOString(),
-    updatedAt: project.updated_at.toISOString(),
-    ...(project.archived_at ? { archivedAt: project.archived_at.toISOString() } : {}),
-    repositorySource,
-    repositoryImport,
-  };
+    const focus = await readProjectSessionFocus(client, projectId);
+    const repositorySource = project.source_id && project.source_url && project.source_ref
+      && project.snapshot_id && project.snapshot_commit && project.snapshot_ref
+      && project.snapshot_created_at && project.snapshot_counts && project.snapshot_report
+      ? {
+          sourceId: project.source_id,
+          url: project.source_url,
+          ref: project.source_ref,
+          snapshot: {
+            snapshotId: project.snapshot_id,
+            commit: project.snapshot_commit,
+            ref: project.snapshot_ref,
+            createdAt: project.snapshot_created_at.toISOString(),
+            counts: project.snapshot_counts,
+            importReport: project.snapshot_report,
+          },
+        }
+      : null;
+    const importStatuses: Record<string, RepositoryImportState['status']> = {
+      accepted: 'importing',
+      running: 'importing',
+      awaiting_reference: 'awaiting_reference',
+      redirect_required: 'redirect_required',
+      failed: 'failed',
+      completed: 'completed',
+      replaced: 'failed',
+    };
+    const importStatus = project.import_status === null ? undefined : importStatuses[project.import_status];
+    const repositoryImport = project.import_id && project.import_url && importStatus
+      ? {
+          status: importStatus,
+          url: project.import_url,
+          reference: project.import_reference,
+          availableReferences: project.import_available_references ?? [],
+          ...(project.import_redirect_url ? { redirectUrl: project.import_redirect_url } : {}),
+          ...(project.import_error_code ? { errorCode: project.import_error_code } : {}),
+          ...(project.import_message ? { message: project.import_message } : {}),
+        }
+      : null;
+    const snapshot: ProjectSnapshot = {
+      projectId: project.id,
+      topic: project.topic,
+      goal: project.goal,
+      status: project.status,
+      focus: focus as ProjectSnapshot['focus'],
+      asOfSeq: project.as_of_seq,
+      createdAt: project.created_at.toISOString(),
+      updatedAt: project.updated_at.toISOString(),
+      ...(project.archived_at ? { archivedAt: project.archived_at.toISOString() } : {}),
+      repositorySource,
+      repositoryImport,
+    };
+    if (ownsConnection) await client.query('COMMIT');
+    return snapshot;
+  } catch (error) {
+    if (ownsConnection) await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    if (ownsConnection && 'release' in client) client.release();
+  }
 }

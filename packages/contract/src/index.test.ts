@@ -37,6 +37,7 @@ describe('contract formats', () => {
         expectedKnowledge: 'How replication works.',
         expectedCapabilities: 'Diagnose a replication failure.',
       },
+      focus: { projectId: '123e4567-e89b-42d3-a456-426614174000', activationVersion: 0, activeSessionId: null, sessions: [] },
       status: 'ready',
       asOfSeq: 1,
       createdAt: '2026-01-02T03:04:05.000Z',
@@ -100,6 +101,7 @@ describe('public project protocol', () => {
       expectedKnowledge: 'How the protocol carries events.',
       expectedCapabilities: 'Recover a project after reconnecting.',
     },
+    focus: { projectId: '123e4567-e89b-42d3-a456-426614174000', activationVersion: 0, activeSessionId: null, sessions: [] },
     status: 'ready',
     asOfSeq: 2,
     createdAt: '2026-01-02T03:04:05.000Z',
@@ -171,6 +173,7 @@ describe('public project protocol', () => {
     }
     expect(Value.Check(ResyncEventSchema, { v: 1, reason: 'cursor_expired' })).toBe(true);
     expect(Value.Check(ClosedEventSchema, { v: 1, reason: 'account_closing' })).toBe(true);
+    expect(Value.Check(ClosedEventSchema, { v: 1, reason: 'server_shutdown' })).toBe(true);
     expect(Value.Check(ClientOutdatedEventSchema, {
       v: 1,
       reason: 'protocol_incompatible',
