@@ -14,24 +14,69 @@ export const UuidV7Schema = Type.String({ format: 'uuid', pattern: '^[0-9a-f]{8}
 export const IsoDateTimeSchema = Type.String({ format: 'date-time' });
 
 
+export const EmailSchema = Type.String({ format: 'email', maxLength: 254 });
+export const UsernameSchema = Type.String({ pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]{2,31}$', minLength: 3, maxLength: 32 });
+export const PasswordSchema = Type.String({ minLength: 12, maxLength: 256 });
+export const EmailTokenSchema = Type.String({ minLength: 32, maxLength: 128 });
+
 export const BootstrapRequestSchema = Type.Object(
   {
     code: Type.String({ minLength: 32, maxLength: 128 }),
-    email: Type.String({ format: 'email', maxLength: 254 }),
-    password: Type.String({ minLength: 12, maxLength: 256 }),
+    email: EmailSchema,
+    username: Type.Optional(UsernameSchema),
+    password: PasswordSchema,
   },
   { additionalProperties: false },
 );
 
 export const LoginRequestSchema = Type.Object(
   {
-    email: Type.String({ format: 'email', maxLength: 254 }),
+    identifier: Type.String({ minLength: 1, maxLength: 254 }),
     password: Type.String({ minLength: 1, maxLength: 256 }),
   },
   { additionalProperties: false },
 );
 
-export const SessionSchema = Type.Object({ accountId: UuidSchema, email: Type.String({ format: 'email' }) });
+export const SessionSchema = Type.Object({
+  accountId: UuidSchema,
+  email: EmailSchema,
+  username: Type.Union([UsernameSchema, Type.Null()]),
+  isAdmin: Type.Boolean(),
+  emailVerified: Type.Boolean(),
+});
+
+export const PublicAuthConfigurationSchema = Type.Object({
+  deploymentMode: Type.Union([Type.Literal('self-hosted'), Type.Literal('managed')]),
+  emailEnabled: Type.Boolean(),
+  usernameLoginEnabled: Type.Boolean(),
+  registrationOpen: Type.Boolean(),
+});
+
+export const ManagedRegistrationRequestSchema = Type.Object(
+  { email: EmailSchema, password: PasswordSchema },
+  { additionalProperties: false },
+);
+export const CreateAccountRequestSchema = Type.Object(
+  { email: EmailSchema, username: Type.Optional(UsernameSchema), password: PasswordSchema },
+  { additionalProperties: false },
+);
+export const EmailAddressRequestSchema = Type.Object({ email: EmailSchema }, { additionalProperties: false });
+export const EmailTokenRequestSchema = Type.Object({ token: EmailTokenSchema }, { additionalProperties: false });
+export const PasswordResetRequestSchema = Type.Object(
+  { token: EmailTokenSchema, password: PasswordSchema },
+  { additionalProperties: false },
+);
+export const AuthMessageSchema = Type.Object({ message: Type.String() }, { additionalProperties: false });
+export const BootstrapResponseSchema = Type.Union([SessionSchema, AuthMessageSchema]);
+export const AdminAccountSchema = Type.Object({
+  accountId: UuidSchema,
+  email: EmailSchema,
+  username: Type.Union([UsernameSchema, Type.Null()]),
+  isAdmin: Type.Boolean(),
+  emailVerified: Type.Boolean(),
+  createdAt: IsoDateTimeSchema,
+});
+export const AdminAccountsSchema = Type.Array(AdminAccountSchema);
 
 export const ErrorResponseSchema = Type.Object(
   { error: Type.String(), message: Type.String() },
@@ -90,6 +135,15 @@ export type BootstrapRequest = Static<typeof BootstrapRequestSchema>;
 export type LoginRequest = Static<typeof LoginRequestSchema>;
 export type Session = Static<typeof SessionSchema>;
 export type ErrorResponse = Static<typeof ErrorResponseSchema>;
+export type PublicAuthConfiguration = Static<typeof PublicAuthConfigurationSchema>;
+export type BootstrapResponse = Static<typeof BootstrapResponseSchema>;
+export type ManagedRegistrationRequest = Static<typeof ManagedRegistrationRequestSchema>;
+export type CreateAccountRequest = Static<typeof CreateAccountRequestSchema>;
+export type EmailAddressRequest = Static<typeof EmailAddressRequestSchema>;
+export type EmailTokenRequest = Static<typeof EmailTokenRequestSchema>;
+export type PasswordResetRequest = Static<typeof PasswordResetRequestSchema>;
+export type AuthMessage = Static<typeof AuthMessageSchema>;
+export type AdminAccount = Static<typeof AdminAccountSchema>;
 export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
 export type AcceptedReceipt = Static<typeof AcceptedReceiptSchema>;
 export type ProjectState = Static<typeof ProjectStateSchema>;

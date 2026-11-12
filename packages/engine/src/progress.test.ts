@@ -508,6 +508,34 @@ describe('calculateLearningState facts and dimensions', () => {
     expect(tooFew.structure.blockers).toEqual([]);
     expect(recommended.structure.warnings).toEqual([]);
   });
+
+  it('does not treat an empty node with an old milestone as learned or prerequisite-ready', () => {
+    const priorState: LearningState = {
+      ...emptyState,
+      conceptLearned: [{
+        type: 'ConceptLearned',
+        conceptId: 'empty',
+        targetIds: ['archived-target'],
+        targetRevisions: [{ targetId: 'archived-target', revision: 'r1' }],
+        grantedAt: '2026-01-01T00:00:00.000Z',
+        scope: { roadmapVersion: 'roadmap-v1', targetIds: ['archived-target'] },
+        support: { targetLearnedEvidenceIds: ['archived-evidence'] },
+        ruleVersion: 'progress-v1',
+      }],
+    };
+    const result = evaluate({
+      version: 'roadmap-v1',
+      concepts: [
+        { id: 'empty', prerequisiteIds: [] },
+        { id: 'downstream', prerequisiteIds: ['empty'] },
+      ],
+      targets: [{ id: 'downstream-target', conceptId: 'downstream', revision: 'r1', requiredLevel: 2 }],
+    }, { evidence: [], validityEvents: [], pretestOrientations: [] }, priorState);
+
+    expect(result.projections.concepts.find(({ conceptId }) => conceptId === 'empty')?.progress).toBe('unseen');
+    expect(result.concessions.conceptLearned).toEqual(priorState.conceptLearned);
+    expect(result.projections.availability.find(({ conceptId }) => conceptId === 'downstream')?.prerequisites[0]?.learned).toBe(false);
+  });
   it('warns above seven targets while leaving the recommended range unblocked', () => {
     const eight = calculate(
       Array.from({ length: 8 }, (_, index) => ({

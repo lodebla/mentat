@@ -1,11 +1,13 @@
 import { PgBoss } from 'pg-boss';
 import { fixedClock, systemClock, type Clock } from '@mentat/engine';
 import { createDatabase, projectCreationQueue, type DatabaseConnection } from '@mentat/db';
+import { authConfiguration, type AuthConfiguration } from './config';
 
 export interface WebRuntime {
   readonly database: DatabaseConnection;
   readonly boss: PgBoss;
   readonly clock: Clock;
+  readonly auth: AuthConfiguration;
 }
 
 type RuntimeGlobal = typeof globalThis & { mentatWebRuntime?: Promise<WebRuntime> };
@@ -24,6 +26,7 @@ export function getRuntime(): Promise<WebRuntime> {
 }
 
 async function startRuntime(): Promise<WebRuntime> {
+  const auth = authConfiguration();
   const database = createDatabase();
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
@@ -34,7 +37,7 @@ async function startRuntime(): Promise<WebRuntime> {
   try {
     await boss.start();
     await boss.createQueue(projectCreationQueue);
-    const runtime: WebRuntime = { database, boss, clock: configuredClock() };
+    const runtime: WebRuntime = { database, boss, clock: configuredClock(), auth };
     await dispatchAcceptedWorks(runtime);
     return runtime;
   } catch (error) {
