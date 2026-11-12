@@ -20,6 +20,13 @@ describe('instance capabilities', () => {
     });
   });
 
+  it('reports missing Git without affecting SMTP', () => {
+    expect(capabilities({ PATH: '/nonexistent', MENTAT_SMTP_URL: 'smtp://mail.example', MENTAT_SMTP_FROM: 'sender@example.test' })).toMatchObject({
+      gitRepositories: { available: false, reason: expect.any(String) },
+      email: { available: true, reason: null },
+    });
+  });
+
   it('reports build provenance and permits overriding the learn repository URL', () => {
     const directory = mkdtempSync(join(tmpdir(), 'mentat-build-'));
     try {

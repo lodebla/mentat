@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readLimits } from '../../../packages/instance/src/limits';
+import { gitCapability } from '../../../packages/instance/src/capabilities';
 import { EgressError, egressRequest, type HostPolicy } from '@mentat/egress';
 import {
   DEFAULT_REPOSITORY_EXCLUSIONS,
@@ -794,6 +795,8 @@ async function performImport(importing: ImportRow): Promise<
   | { readonly status: 'awaiting_reference'; readonly references: readonly RepositoryReference[] }
   | { readonly status: 'completed'; readonly reference: string; readonly commit: string; readonly report: RepositoryImportReport; readonly entries: readonly IncludedRepositoryEntry[] }
 > {
+  const git = gitCapability();
+  if (!git.available) throw new RepositoryImportFailure('configuration_error', git.reason ?? 'Git non disponibile.');
   const temporaryDirectory = await mkdtemp(join(tmpdir(), 'mentat-repository-'));
   const home = join(temporaryDirectory, 'home');
   const repositoryDirectory = join(temporaryDirectory, 'repository.git');
