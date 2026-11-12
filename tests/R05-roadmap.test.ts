@@ -104,6 +104,18 @@ it('commits an explicit approval once and recovers it from the public snapshot a
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
   const before = await client.getProject(projectId);
   const command = { commandId: newCommandId(), expectedVersion: before.roadmap!.version };
+  const pool = createDatabase(environment.databaseUrl).pool;
+  const blocker = await pool.connect();
+  try {
+    await blocker.query('BEGIN');
+    await blocker.query('SELECT id FROM projects WHERE id = $1 FOR UPDATE', [projectId]);
+    const controller = new AbortController();
+    const interrupted = authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/commands/approve_roadmap`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(command), signal: controller.signal }).catch(() => null);
+    await delay(300);
+    controller.abort();
+    await interrupted;
+    await blocker.query('ROLLBACK');
+  } finally { blocker.release(); await pool.end(); }
   const [first, repeated] = await Promise.all([client.approveRoadmap(projectId, command), client.approveRoadmap(projectId, command)]);
   expect(repeated).toEqual(first);
   const restored = await client.getProject(projectId);
@@ -111,6 +123,10 @@ it('commits an explicit approval once and recovers it from the public snapshot a
   expect(restored.roadmap?.approvedAt).toBeTruthy();
   const history = await client.getProjectEventHistory(projectId);
   expect(history.events.filter((event) => event.type === 'roadmap_approved')).toHaveLength(1);
+  await environment.restart();
+  const reconnected = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  expect(await reconnected.approveRoadmap(projectId, command)).toEqual(first);
+  expect((await reconnected.getProject(projectId)).roadmap).toMatchObject({ status: 'approved', version: command.expectedVersion });
 });
 
 it('uses finite corrections and one new cycle, then refuses a blocking proposal', async () => {
