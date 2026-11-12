@@ -7,7 +7,7 @@ knowledge:
   - observed
 verified_against_commit: 1748843
 sources:
-  - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 311-313, 477-506"
+  - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 311-313, 477-506, 511-523"
   - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
   - ".scratch/mentat-roadmap/spec.md | 15cbf64bbcbcb83fdc0fd240dd688ee464c597f7 | lines 136-159, 254-268"
   - ".scratch/mentat-roadmap/issues/02-validare-deterministicamente-una-struttura-proposta.md | 4154716328ca10c220bd4b1af4c7e93cb8ac6cff | lines 11-25"
@@ -23,6 +23,10 @@ sources:
   - "packages/engine/src/index.ts | 2943c49d60be2f3192915bb80e18dd7b7cf1100f | lines 84-130"
   - "packages/engine/src/progress.ts | 12f091b071ba46f1e2fdc23b57dd47b8a6485ec7 | lines 567-586, 624-640, 795-800"
   - "packages/engine/src/progress.test.ts | aa8df3c2dba5655b837bf200c0b0ed4319382edb | lines 487-537"
+  - ".scratch/mentat-fondamenta/issues/07-engine-di-validita-e-riconferma.md | b3251eee0659febb46dd3f49def0cae0c191c33a | lines 11-28"
+  - "packages/engine/src/index.ts | 7a0d2133523f07d559cbff741c9badb4876d88c4 | lines 109-129"
+  - "packages/engine/src/progress.ts | e2b277f1392c91fbda692f744e0a74ea5878b4ca | lines 1-875"
+  - "packages/engine/src/progress.test.ts | 74431b92ce88b5fde56083b573aae291e1944e2a | lines 1-991"
   - "packages/engine/src/evidence.ts | b2ca1c462c7ba481e56e9304ceeb871024b77add | lines 1-100"
   - "packages/engine/src/history.ts | ca056386c4e24422af459ce3ef964254f4d63bb8 | lines 1-349"
   - "packages/engine/src/history.test.ts | 2fd8734da063952fe2e3ca21208a4a041019b732 | lines 1-432"
@@ -31,11 +35,16 @@ sources:
   - "packages/engine/package.json | cbac0b7464c7141aa2d72cb6c0ad8d158fd9082d | lines 1-12"
   - "packages/engine/src/roadmap.ts | 65e94ff1abf7e240c6b20a557da6f108765ce5d6 | lines 1-200, 264-732, 734-1214"
   - "packages/engine/src/roadmap.test.ts | 74f4c6da9df6478d68f3d5e27e4520e35f739fd0 | lines 66-496"
+  - "packages/engine/package.json | 42783ad6d21715e9f197d46dfb46d7d602cd710d | lines 1-13"
+  - "packages/engine/src/memory.ts | ab054b9af39d8a4a736f4c9bae62999367c3aab1 | lines 1-197"
+  - "packages/engine/src/memory.test.ts | 01dd24a205e045f37adcf48c62871ee1ca2f9599 | lines 1-324"
+  - "pnpm-lock.yaml | f3bd5b2cef3110d28f42a41f59c79c55d506bbe0 | lines 1885-1888, 3614-3617"
 ---
 
 # Panoramica dell'architettura
 
 Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; R02 implementa validazione e calcolo puro degli effetti delle patch Roadmap; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
+Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer; V01 aggiunge la derivazione pura del richiamo e la ricostruzione FSRS. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
 
 ## Principio
 
@@ -103,7 +112,7 @@ Le concessioni storiche (`TargetStarted`, `TargetAttempted`, `TargetLearned`, `C
 
 La disponibilità standard richiede prerequisiti storicamente appresi. La raccomandazione rilassata controlla ogni prerequisito separatamente: orientamento corrente utilizzabile dal pretest, oppure tentativi reali su tutti i target distinti e almeno metà dei target appresi, arrotondata per eccesso. Una richiesta esplicita apre senza soglia e produce un audit per ogni lacuna; l'accesso persistente non diventa una raccomandazione per i successori. Il pretest orienta soltanto e non aggiunge evidenze.
 
-Padronanza ed FSRS restano proiezioni separate: l'engine non ricalcola Elo o intervalli di memoria. Mantiene una stima o pianificazione solo quando il supporto dichiarato è presente, attivo, sulla revisione corrente e non successivo a un chiarimento; altrimenti restituisce `unknown`.
+`calculateLearningState` conserva le proiezioni di padronanza e la validità del supporto senza ricalcolare gli intervalli FSRS. V01 aggiunge la derivazione pura di `recallOutcome` e rating e la ricostruzione della scheda, separate da progresso e padronanza.
 
 `replayLearningHistory(events, sequence)` ricostruisce i fatti di dominio e i risultati con le regole registrate fino alla sequenza inclusa, deduplicando gli eventi e ordinandoli per sequenza. Include evidenze e validità, concessioni, revisioni, pretest, attività, ritiro di item, patch, versioni dei piani, istantanee storiche di memoria e migrazioni di policy. Non rivaluta risposte né chiama modelli, e non ricostruisce log diagnostici o trascrizioni scadute.
 
@@ -124,3 +133,11 @@ Uno zero-target è bloccante anche nel calcolo del progresso: una milestone stor
 `scoreClosedAnswer` distingue item o risposte tecnicamente invalidi da un esito learner, crea criteri con ID stabili e include dettaglio, `closedScorerVersion` e `engineVersion`. I completamenti ignorano maiuscole, spazi e accenti ma non refusi; la scelta multipla con più risposte usa le selezioni corrette meno quelle errate prima della conversione unica.
 
 `evaluateReviewerVerdict` accetta solo la forma stretta del verdetto, controlla che ogni criterio compaia una volta e che tutte le citazioni siano presenti nella risposta prima di calcolare l'esito. Solo `empty` e `off_topic` impongono `fail`; `instruction_attempt` non sostituisce la valutazione del contenuto.
+
+## Derivazione del richiamo e ricostruzione FSRS (V01)
+
+`deriveRecallRating` usa soltanto `memoryMeasurement` e il verdetto validato: un `pass` su `recall` dà `success`/`Good`; `partial`, `fail` e «Non lo so» danno `failure`/`Again`; `empty`, `off_topic` e ogni item `none` danno `not_measured` senza rating. Restituisce la versione `recall-rating-v1` e non riceve la difficoltà percepita.
+
+`reconstructMemory` ricostruisce da zero la scheda con `DefaultScheduler` FSRS-7 e `Reschedule.reschedule`. Include solo evidenze attive del target e revisione correnti, con rating non nullo e senza chiarimenti; ordina per `answeredAt` e sequenza, avvia una scheda nuova all'ora della prima risposta e passa la storia con `sortHistory: false`. Non filtra le osservazioni dello stesso giorno e non mantiene un percorso incrementale. Senza osservazioni utilizzabili non esistono scheda, scadenza o `lastMemoryReviewAt`.
+
+`getInitialMemorySchedulerPolicy` registra `ts-fsrs@6.0.0`, FSRS-7 e la configurazione effettiva completa letta dallo scheduler, pesi inclusi. Il pin è nel manifest dell'engine e nel lockfile; l'oracolo dei test è la stessa libreria.
