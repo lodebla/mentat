@@ -206,6 +206,36 @@ describe('walking skeleton public API and CLI', () => {
     } satisfies Partial<MentatApiError>);
   }, 90_000);
 
+  it('replays a fact committed between the snapshot and stream connection', async () => {
+    const baseUrl = environment.baseUrl;
+    if (!baseUrl) throw new Error('The test web server did not start.');
+    const client = clientAtCurrentAddress();
+    await environment.killWorkers();
+    let projectId: string;
+    let snapshotSeq: number;
+    try {
+      const receipt = await client.createProject({
+        commandId: newCommandId(),
+        topic: 'Snapshot to stream',
+        goal: { expectedKnowledge: 'Event replay', expectedCapabilities: 'Recover missed events' },
+      });
+      projectId = receipt.projectId;
+      const snapshot = await client.getProject(projectId);
+      snapshotSeq = snapshot.asOfSeq;
+      expect(snapshotSeq).toBe(1);
+    } finally {
+      await environment.startWorker();
+    }
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    const controller = new AbortController();
+    const stream = await authenticatedFetch(
+      `${baseUrl}/api/projects/${projectId}/events?after=${snapshotSeq}`,
+      { signal: controller.signal },
+    );
+    const transcript = await waitForSseEvent(stream, controller, 'project_created');
+    expect(transcript).toContain('"topic":"Snapshot to stream"');
+  }, 90_000);
+
   it('does not issue another bootstrap token after the first account exists', async () => {
     await expect(environment.runCli(['bootstrap-token', '--json'])).rejects.toThrow(/Bootstrap is closed/);
   });
