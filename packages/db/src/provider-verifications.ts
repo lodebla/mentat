@@ -21,6 +21,8 @@ export interface ModelVerificationRecord extends ModelConfigurationRecord {
   readonly workId: string;
   readonly cycleId: string;
   readonly requestedByAccountId: string | null;
+  readonly projectId: string | null;
+  readonly projectAfterSeq: number | null;
   readonly status: string;
   readonly approvedAt: Date;
   readonly acceptedAt: Date;
@@ -54,6 +56,23 @@ export interface ProviderAttemptRecord {
   readonly tokenUsage: Record<string, number> | null;
   readonly costUsd: number | null;
   readonly costProvenance: string;
+  readonly partialText: string | null;
+  readonly partialTextAt: Date | null;
+  readonly partialTextRetracted: boolean;
+}
+export interface ProjectModelVerificationWorkRecord {
+  readonly verificationId: string;
+  readonly workId: string;
+  readonly afterSeq: number;
+  readonly status: string;
+  readonly startedAt: Date | null;
+  readonly availableAt: Date;
+  readonly attemptNumber: number | null;
+  readonly attemptStatus: string | null;
+  readonly validation: 'pending' | 'accepted' | 'refused' | null;
+  readonly partialText: string | null;
+  readonly partialTextAt: Date | null;
+  readonly partialTextRetracted: boolean;
 }
 
 interface ModelConfigurationRow {
@@ -75,6 +94,8 @@ interface ModelVerificationRow extends ModelConfigurationRow {
   work_id: string;
   cycle_id: string;
   requested_by_account_id: string | null;
+  project_id: string | null;
+  project_after_seq: number | null;
   status: string;
   approved_at: Date;
   accepted_at: Date;
@@ -108,6 +129,9 @@ interface ProviderAttemptRow {
   raw_output: unknown;
   token_usage: Record<string, number> | null;
   cost_usd: string | null;
+  partial_text: string | null;
+  partial_text_at: Date | null;
+  partial_text_retracted: boolean;
   cost_provenance: string | null;
 }
 
@@ -134,6 +158,8 @@ function mapVerification(row: ModelVerificationRow): ModelVerificationRecord {
     workId: row.work_id,
     cycleId: row.cycle_id,
     requestedByAccountId: row.requested_by_account_id,
+    projectId: row.project_id,
+    projectAfterSeq: row.project_after_seq,
     status: row.status,
     approvedAt: row.approved_at,
     acceptedAt: row.accepted_at,
@@ -169,6 +195,9 @@ function mapAttempt(row: ProviderAttemptRow): ProviderAttemptRecord {
     tokenUsage: row.token_usage,
     costUsd: row.cost_usd === null ? null : Number(row.cost_usd),
     costProvenance: row.cost_provenance ?? 'unknown',
+    partialText: row.partial_text,
+    partialTextAt: row.partial_text_at,
+    partialTextRetracted: row.partial_text_retracted,
   };
 }
 
@@ -276,6 +305,8 @@ export async function createModelVerification(
     readonly workId: string;
     readonly cycleId: string;
     readonly requestedByAccountId: string | null;
+    readonly projectId: string | null;
+    readonly projectAfterSeq: number | null;
     readonly configuration: ModelConfigurationRecord;
     readonly approvedAt: Date;
     readonly acceptedAt: Date;
@@ -283,16 +314,17 @@ export async function createModelVerification(
 ): Promise<void> {
   await pool.query(
     `INSERT INTO model_verifications
-       (id, work_id, cycle_id, requested_by_account_id, role, model_config_id, status, approved_at, accepted_at,
-        queued_at, available_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, 'queued', $7, $8, NULL, $8, $8)`,
-    [input.verificationId, input.workId, input.cycleId, input.requestedByAccountId, input.configuration.role,
-      input.configuration.modelConfigId, input.approvedAt, input.acceptedAt],
+       (id, work_id, cycle_id, requested_by_account_id, project_id, project_after_seq,
+        role, model_config_id, status, approved_at, accepted_at, queued_at, available_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'queued', $9, $10, NULL, $10, $10)`,
+    [input.verificationId, input.workId, input.cycleId, input.requestedByAccountId, input.projectId,
+      input.projectAfterSeq, input.configuration.role, input.configuration.modelConfigId, input.approvedAt, input.acceptedAt],
   );
 }
 
 const verificationSelect = `SELECT v.id AS verification_id, v.work_id, v.cycle_id, v.requested_by_account_id,
-  v.status, v.approved_at, v.accepted_at, v.started_at, v.completed_at, v.consecutive_rejections, v.waited_ms, v.outcome,
+  v.project_id, v.project_after_seq, v.status, v.approved_at, v.accepted_at, v.started_at, v.completed_at,
+  v.consecutive_rejections, v.waited_ms, v.outcome,
   c.model_config_id, c.role, c.provider, c.api, c.access_mode, c.model, c.endpoint_credential_id,
   c.api_key_credential_id, c.parameters, c.prompt_version, c.pi_ai_version
   FROM model_verifications v JOIN model_configurations c ON c.model_config_id = v.model_config_id`;
@@ -313,11 +345,38 @@ export async function listProviderAttempts(pool: Pool, verificationId: string): 
   const result = await pool.query<ProviderAttemptRow>(
     `SELECT id, verification_id, work_id, cycle_id, model_config_id, attempt_number, status, attempt_class, cause,
             validation, unavailability, started_at, completed_at, duration_ms, first_token_ms, provider_status,
-            retry_after_ms, request_capabilities, error_message, raw_output, token_usage, cost_usd, cost_provenance
+            retry_after_ms, request_capabilities, error_message, raw_output, token_usage, cost_usd, cost_provenance,
+            partial_text, partial_text_at, partial_text_retracted
      FROM provider_attempts WHERE verification_id = $1 ORDER BY attempt_number`,
     [verificationId],
   );
   return result.rows.map(mapAttempt);
+}
+export async function listProjectModelVerificationWorks(
+  pool: Pool,
+  projectId: string,
+): Promise<readonly ProjectModelVerificationWorkRecord[]> {
+  const result = await pool.query<ProjectModelVerificationWorkRecord>(
+    `SELECT v.id AS "verificationId", v.work_id AS "workId", v.project_after_seq AS "afterSeq",
+            v.status, v.started_at AS "startedAt", v.available_at AS "availableAt",
+            a.attempt_number AS "attemptNumber", a.status AS "attemptStatus", a.validation,
+            a.partial_text AS "partialText", a.partial_text_at AS "partialTextAt",
+            COALESCE(a.partial_text_retracted, false) AS "partialTextRetracted"
+     FROM model_verifications v
+     LEFT JOIN LATERAL (
+       SELECT attempt_number, status, validation, partial_text, partial_text_at, partial_text_retracted
+       FROM provider_attempts WHERE verification_id = v.id ORDER BY attempt_number DESC LIMIT 1
+     ) a ON true
+     WHERE v.project_id = $1
+       AND (v.status IN ('queued', 'running') OR v.id = (
+         SELECT latest.id FROM model_verifications latest
+         WHERE latest.project_id = $1
+         ORDER BY latest.accepted_at DESC, latest.id DESC LIMIT 1
+       ))
+     ORDER BY v.accepted_at, v.id`,
+    [projectId],
+  );
+  return result.rows;
 }
 
 export async function updateVerificationQueue(
@@ -404,6 +463,19 @@ export async function recordProviderAttemptRequestCapabilities(
     [providerAttemptId, capabilities],
   );
   if (result.rowCount !== 1) throw new Error('Provider request policy could not be persisted before sending.');
+}
+export async function recordProviderAttemptPartialText(
+  pool: Pool,
+  input: { readonly providerAttemptId: string; readonly text: string; readonly savedAt: Date },
+): Promise<void> {
+  if (!input.text) return;
+  const result = await pool.query(
+    `UPDATE provider_attempts
+     SET partial_text = $2, partial_text_at = $3
+     WHERE id = $1 AND status = 'sending' AND NOT partial_text_retracted`,
+    [input.providerAttemptId, input.text, input.savedAt],
+  );
+  if (result.rowCount !== 1) throw new Error('Provider partial response could not be persisted.');
 }
 
 export async function recordProviderAttemptReceived(
@@ -514,7 +586,8 @@ export async function updateProviderAttemptValidation(
     `UPDATE provider_attempts SET validation = $2,
        status = CASE WHEN $2 = 'refused' THEN 'failed' ELSE status END,
        attempt_class = CASE WHEN $2 = 'refused' THEN 'failed' ELSE attempt_class END,
-       cause = CASE WHEN $2 = 'refused' THEN 'invalid_output' ELSE cause END
+       cause = CASE WHEN $2 = 'refused' THEN 'invalid_output' ELSE cause END,
+       partial_text_retracted = ($2 = 'refused')
      WHERE id = $1 AND status = 'received' AND validation = 'pending'`,
     [providerAttemptId, validation],
   );

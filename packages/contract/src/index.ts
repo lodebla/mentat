@@ -469,6 +469,24 @@ const ProvisionalTurnEventSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+const ProvisionalWorkTextEventSchema = Type.Object(
+  {
+    v: Type.Literal(1),
+    projectId: UuidSchema,
+    kind: Type.Union([
+      Type.Literal('work_delta'),
+      Type.Literal('work_retracted'),
+      Type.Literal('work_snapshot'),
+      Type.Literal('work_interrupted'),
+    ]),
+    workId: UuidSchema,
+    afterSeq: Type.Integer({ minimum: 0 }),
+    position: Type.Integer({ minimum: 0 }),
+    text: Type.String(),
+  },
+  { additionalProperties: false },
+);
+
 
 const ProvisionalProviderBusyEventSchema = Type.Object(
   {
@@ -496,6 +514,7 @@ const ProvisionalWorkProgressEventSchema = Type.Object(
 
 export const ProvisionalProjectEventSchema = Type.Union([
   ProvisionalTurnEventSchema,
+  ProvisionalWorkTextEventSchema,
   ProvisionalProviderBusyEventSchema,
   ProvisionalWorkProgressEventSchema,
 ]);
