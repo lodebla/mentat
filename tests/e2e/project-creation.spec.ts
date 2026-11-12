@@ -225,7 +225,9 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     const createProjectResponse = learnerPage.waitForResponse((response) =>
       new URL(response.url()).pathname === '/api/projects' && response.request().method() === 'POST',
     );
-    await learnerPage.getByLabel('Nome progetto').fill('Tester panel project');
+    await learnerPage.getByLabel('Argomento').fill('Tester panel project');
+    await learnerPage.getByLabel('Cosa ti aspetti di sapere?').fill('How the tester panel remains owner-only.');
+    await learnerPage.getByLabel('Cosa ti aspetti di saper fare?').fill('Read the active owner-only view.');
     await learnerPage.getByTestId('create-project').click();
     const testerReceipt = await (await createProjectResponse).json() as { projectId: string };
     await expect(panel).toContainText(testerReceipt.projectId);
