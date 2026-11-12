@@ -5,7 +5,7 @@ knowledge:
   - intent
   - decision
   - observed
-verified_against_commit: 2ee655d
+verified_against_commit: 1748843
 sources:
   - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 311-313, 477-506"
   - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
