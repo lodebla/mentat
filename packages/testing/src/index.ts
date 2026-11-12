@@ -65,7 +65,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
 
     async function startWorker(): Promise<void> {
       if (!options.startWorker) return;
-      const workerProcess = startManaged('worker', process.execPath, [tsxCli, workerServer], childEnvironment);
+      const workerProcess = startManaged('worker', process.execPath, ['--import', 'tsx', workerServer], childEnvironment);
       children.push(workerProcess);
       await waitForOutput(workerProcess, /WORKER_READY/);
     }
@@ -78,7 +78,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
         HOST: '127.0.0.1',
         PORT: '0',
       };
-      const webProcess = startManaged('web', process.execPath, [tsxCli, webServer], webEnvironment);
+      const webProcess = startManaged('web', process.execPath, ['--import', 'tsx', webServer], webEnvironment);
       children.push(webProcess);
       const address = await waitForOutput(webProcess, /WEB_READY http:\/\/127\.0\.0\.1:(\d+)/);
       const match = address.match(/WEB_READY http:\/\/127\.0\.0\.1:(\d+)/);
