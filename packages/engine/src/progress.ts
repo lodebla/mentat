@@ -1,0 +1,813 @@
+export type TargetProgress = 'unseen' | 'learning' | 'learned';
+export type ConceptAvailability = 'locked' | 'available' | 'available_relaxed';
+export type RelaxedUnlockReason = 'first_pass' | 'pretest' | 'learner_request';
+
+export interface RoadmapTarget {
+  readonly id: string;
+  readonly conceptId: string;
+  readonly revision: string;
+  readonly requiredLevel: 2 | 3;
+}
+
+export interface TargetRevisionRef {
+  readonly targetId: string;
+  readonly revision: string;
+}
+
+export interface RoadmapConcept {
+  readonly id: string;
+  readonly prerequisiteIds: readonly string[];
+}
+
+export interface RoadmapStructure {
+  readonly version: string;
+  readonly concepts: readonly RoadmapConcept[];
+  readonly targets: readonly RoadmapTarget[];
+}
+
+export interface ProgressParameters {
+  readonly engineVersion: string;
+  readonly progressRuleVersion: string;
+  readonly availabilityRuleVersion: string;
+  readonly recommendedTargetCount: { readonly minimum: number; readonly maximum: number };
+}
+
+export type ExerciseOutcome =
+  | 'pass'
+  | 'partial'
+  | 'fail'
+  | 'dont_know'
+  | 'empty'
+  | 'off_topic'
+  | 'technical_failure';
+
+export type EvidenceValidity = 'active' | 'contested' | 'invalidated';
+
+export interface ExerciseFact {
+  readonly id: string;
+  readonly targetId: string;
+  readonly targetRevision: string;
+  readonly level: 1 | 2 | 3;
+  readonly outcome: ExerciseOutcome;
+  readonly validity: EvidenceValidity;
+  readonly afterClarification: boolean;
+  readonly occurredAt: string;
+  readonly sequence: number;
+}
+
+export interface TargetStartedConcession {
+  readonly type: 'TargetStarted';
+  readonly targetId: string;
+  readonly firstExerciseId: string;
+  readonly targetRevision: string;
+  readonly occurredAt: string;
+  readonly ruleVersion: string;
+}
+
+export interface TargetAttemptedConcession {
+  readonly type: 'TargetAttempted';
+  readonly targetId: string;
+  readonly firstExerciseId: string;
+  readonly targetRevision: string;
+  readonly occurredAt: string;
+  readonly ruleVersion: string;
+}
+
+export interface TargetLearnedConcession {
+  readonly type: 'TargetLearned';
+  readonly targetId: string;
+  readonly evidenceId: string;
+  readonly targetRevision: string;
+  readonly requiredLevel: 2 | 3;
+  readonly level: 1 | 2 | 3;
+  readonly answeredAt: string;
+  readonly grantedAt: string;
+  readonly scope: {
+    readonly conceptId: string;
+    readonly targetId: string;
+    readonly targetRevision: string;
+    readonly requiredLevel: 2 | 3;
+  };
+  readonly support: { readonly evidenceId: string; readonly sequence: number };
+  readonly ruleVersion: string;
+}
+
+export interface ConceptLearnedConcession {
+  readonly type: 'ConceptLearned';
+  readonly conceptId: string;
+  readonly targetIds: readonly string[];
+  readonly targetRevisions: readonly { readonly targetId: string; readonly revision: string }[];
+  readonly grantedAt: string;
+  readonly scope: { readonly roadmapVersion: string; readonly targetIds: readonly string[] };
+  readonly support: { readonly targetLearnedEvidenceIds: readonly string[] };
+  readonly ruleVersion: string;
+}
+
+export interface AccessGrantedConcession {
+  readonly type: 'AccessGranted';
+  readonly requestId: string;
+  readonly conceptId: string;
+  readonly mode: 'standard' | 'relaxed';
+  readonly grantedAt: string;
+  readonly roadmapVersion: string;
+  readonly scope: {
+    readonly roadmapVersion: string;
+    readonly targetRevisions: readonly TargetRevisionRef[];
+    readonly prerequisiteIds: readonly string[];
+  };
+  readonly support: {
+    readonly learnedPrerequisiteIds: readonly string[];
+    readonly relaxedUnlockIds: readonly string[];
+  };
+  readonly ruleVersion: string;
+}
+
+export interface RelaxedUnlockFact {
+  readonly type: 'RelaxedUnlock';
+  readonly id: string;
+  readonly requestId: string;
+  readonly conceptId: string;
+  readonly prerequisiteId: string;
+  readonly reason: RelaxedUnlockReason;
+  readonly targetCount: number;
+  readonly attemptedTargetCount: number;
+  readonly learnedTargetCount: number;
+  readonly requiredLearnedTargetCount: number;
+  readonly grantedAt: string;
+  readonly roadmapVersion: string;
+  readonly scope: { readonly prerequisiteTargetRevisions: readonly TargetRevisionRef[] };
+  readonly support: {
+    readonly attemptedExerciseIds: readonly string[];
+    readonly learnedTargetEvidenceIds: readonly string[];
+    readonly pretestOrientationId: string | null;
+    readonly pretestEvidenceIds: readonly string[];
+  };
+  readonly ruleVersion: string;
+}
+
+export type MasterySnapshot =
+  | { readonly targetId: string; readonly targetRevision: string; readonly status: 'unknown' }
+  | {
+      readonly targetId: string;
+      readonly targetRevision: string;
+      readonly status: 'estimated';
+      readonly ratingByLevel: readonly { readonly level: 1 | 2 | 3; readonly rating: number }[];
+      readonly observedAt: string;
+      readonly supportEvidenceIds: readonly string[];
+      readonly ruleVersion: string;
+    };
+
+export type MemorySnapshot =
+  | { readonly targetId: string; readonly targetRevision: string; readonly status: 'unknown'; readonly dueAt: null }
+  | {
+      readonly targetId: string;
+      readonly targetRevision: string;
+      readonly status: 'scheduled';
+      readonly dueAt: string;
+      readonly lastRecallAt: string;
+      readonly supportEvidenceIds: readonly string[];
+      readonly schedulerVersion: string;
+    };
+
+export interface LearningConcessions {
+  readonly targetStarted: readonly TargetStartedConcession[];
+  readonly targetAttempted: readonly TargetAttemptedConcession[];
+  readonly targetLearned: readonly TargetLearnedConcession[];
+  readonly conceptLearned: readonly ConceptLearnedConcession[];
+  readonly accessGranted: readonly AccessGrantedConcession[];
+  readonly relaxedUnlocks: readonly RelaxedUnlockFact[];
+}
+
+export interface LearningState extends LearningConcessions {
+  readonly mastery: readonly MasterySnapshot[];
+  readonly memory: readonly MemorySnapshot[];
+}
+
+export interface PretestOrientation {
+  readonly id: string;
+  readonly conceptId: string;
+  readonly status: 'verified_l2' | 'presumed_known' | 'needs_check' | 'unassessed';
+  readonly roadmapVersion: string;
+  readonly targetRevisions: readonly { readonly targetId: string; readonly revision: string }[];
+  readonly supportEvidenceIds: readonly string[];
+  readonly occurredAt: string;
+}
+
+export interface AccessRequest {
+  readonly id: string;
+  readonly conceptId: string;
+  readonly kind: 'recommendation' | 'learner_request';
+}
+
+export interface LearningFacts {
+  readonly exercises: readonly ExerciseFact[];
+  readonly pretestOrientations: readonly PretestOrientation[];
+  readonly accessRequest?: AccessRequest;
+}
+
+export interface LearningInput {
+  readonly roadmap: RoadmapStructure;
+  readonly state: LearningState;
+  readonly facts: LearningFacts;
+  readonly parameters: ProgressParameters;
+  readonly now: Date;
+}
+
+export interface TargetProgressProjection {
+  readonly targetId: string;
+  readonly progress: TargetProgress;
+  readonly startedAt: string | null;
+  readonly firstAttemptAt: string | null;
+  readonly learnedAt: string | null;
+  readonly needsVerification: boolean;
+  readonly scope: {
+    readonly conceptId: string;
+    readonly targetRevision: string;
+    readonly requiredLevel: 2 | 3;
+  };
+  readonly support: {
+    readonly exerciseIds: readonly string[];
+    readonly qualifyingEvidenceIds: readonly string[];
+    readonly milestoneEvidenceId: string | null;
+  };
+  readonly calculatedAt: string;
+  readonly rules: { readonly engineVersion: string; readonly ruleVersion: string };
+}
+
+export interface ConceptProgressProjection {
+  readonly conceptId: string;
+  readonly progress: TargetProgress;
+  readonly learnedAt: string | null;
+  readonly scope: {
+    readonly roadmapVersion: string;
+    readonly targets: readonly { readonly targetId: string; readonly revision: string; readonly requiredLevel: 2 | 3 }[];
+    readonly milestoneTargetIds: readonly string[];
+  };
+  readonly support: { readonly targetLearnedEvidenceIds: readonly string[] };
+  readonly calculatedAt: string;
+  readonly rules: { readonly engineVersion: string; readonly ruleVersion: string };
+}
+
+export interface PrerequisiteReadiness {
+  readonly conceptId: string;
+  readonly learned: boolean;
+  readonly targetCount: number;
+  readonly attemptedTargetCount: number;
+  readonly learnedTargetCount: number;
+  readonly requiredLearnedTargetCount: number;
+  readonly knownFromPretest: boolean;
+  readonly qualifies: boolean;
+  readonly reason?: 'first_pass' | 'pretest';
+  readonly scope: { readonly targetRevisions: readonly TargetRevisionRef[] };
+  readonly support: {
+    readonly attemptedExerciseIds: readonly string[];
+    readonly learnedTargetEvidenceIds: readonly string[];
+    readonly pretestOrientationId: string | null;
+    readonly pretestEvidenceIds: readonly string[];
+  };
+}
+
+export interface ConceptAvailabilityProjection {
+  readonly conceptId: string;
+  readonly availability: ConceptAvailability;
+  readonly recommendation: 'standard' | 'relaxed' | null;
+  readonly isOpen: boolean;
+  readonly structureBlocked: boolean;
+  readonly gaps: readonly string[];
+  readonly prerequisites: readonly PrerequisiteReadiness[];
+  readonly scope: {
+    readonly roadmapVersion: string;
+    readonly targetRevisions: readonly TargetRevisionRef[];
+  };
+  readonly calculatedAt: string;
+  readonly rules: { readonly engineVersion: string; readonly ruleVersion: string };
+}
+
+export interface StructureBlocker {
+  readonly code: 'zero_targets';
+  readonly conceptId: string;
+  readonly message: 'A concept must have at least one target.';
+}
+
+export interface TargetCountWarning {
+  readonly code: 'target_count_outside_recommended_range';
+  readonly conceptId: string;
+  readonly targetCount: number;
+  readonly recommendedMinimum: number;
+  readonly recommendedMaximum: number;
+}
+
+export interface AccessRequestResult {
+  readonly requestId: string;
+  readonly conceptId: string;
+  readonly granted: boolean;
+  readonly reason?: 'unknown_concept' | 'structure_blocked' | 'not_recommended';
+}
+
+export interface LearningResult {
+  readonly calculatedAt: string;
+  readonly roadmapVersion: string;
+  readonly rules: {
+    readonly engineVersion: string;
+    readonly progressRuleVersion: string;
+    readonly availabilityRuleVersion: string;
+  };
+  readonly structure: {
+    readonly blockers: readonly StructureBlocker[];
+    readonly warnings: readonly TargetCountWarning[];
+  };
+  readonly concessions: LearningConcessions;
+  readonly projections: {
+    readonly targets: readonly TargetProgressProjection[];
+    readonly concepts: readonly ConceptProgressProjection[];
+    readonly availability: readonly ConceptAvailabilityProjection[];
+    readonly mastery: readonly MasterySnapshot[];
+    readonly memory: readonly MemorySnapshot[];
+  };
+  readonly accessRequest?: AccessRequestResult;
+}
+
+const REAL_ATTEMPT_OUTCOMES = new Set<ExerciseOutcome>(['pass', 'partial', 'fail']);
+const USABLE_PRETEST_STATUSES = new Set<PretestOrientation['status']>(['verified_l2', 'presumed_known']);
+
+function byTimeThenSequence(left: ExerciseFact, right: ExerciseFact): number {
+  return Date.parse(left.occurredAt) - Date.parse(right.occurredAt) || left.sequence - right.sequence || left.id.localeCompare(right.id);
+}
+
+function earliestExercise(exercises: readonly ExerciseFact[]): ExerciseFact | undefined {
+  let earliest: ExerciseFact | undefined;
+  for (const exercise of exercises) {
+    if (!earliest || byTimeThenSequence(exercise, earliest) < 0) earliest = exercise;
+  }
+  return earliest;
+}
+
+function uniqueBy<T>(values: readonly T[], key: (value: T) => string): T[] {
+  const seen = new Set<string>();
+  return values.filter((value) => {
+    const id = key(value);
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
+function sameTargetScope(
+  left: readonly { readonly targetId: string; readonly revision: string }[],
+  right: readonly { readonly targetId: string; readonly revision: string }[],
+): boolean {
+  if (left.length !== right.length) return false;
+  const orderedLeft = [...left].sort((a, b) => a.targetId.localeCompare(b.targetId));
+  const orderedRight = [...right].sort((a, b) => a.targetId.localeCompare(b.targetId));
+  return orderedLeft.every((target, index) =>
+    target.targetId === orderedRight[index]?.targetId && target.revision === orderedRight[index]?.revision,
+  );
+}
+
+export function calculateLearningState(input: LearningInput): LearningResult {
+  const calculatedAt = input.now.toISOString();
+  const { roadmap, state, facts, parameters } = input;
+  const targetsByConcept = new Map<string, RoadmapTarget[]>();
+  for (const concept of roadmap.concepts) targetsByConcept.set(concept.id, []);
+  for (const target of roadmap.targets) targetsByConcept.get(target.conceptId)?.push(target);
+  const exercisesByTarget = new Map<string, ExerciseFact[]>();
+  for (const exercise of facts.exercises) {
+    const targetExercises = exercisesByTarget.get(exercise.targetId);
+    if (targetExercises) targetExercises.push(exercise);
+    else exercisesByTarget.set(exercise.targetId, [exercise]);
+  }
+
+  const blockers: StructureBlocker[] = [];
+  const warnings: TargetCountWarning[] = [];
+  for (const concept of roadmap.concepts) {
+    const targetCount = new Set((targetsByConcept.get(concept.id) ?? []).map(({ id }) => id)).size;
+    if (targetCount === 0) {
+      blockers.push({
+        code: 'zero_targets',
+        conceptId: concept.id,
+        message: 'A concept must have at least one target.',
+      });
+    } else if (
+      targetCount < parameters.recommendedTargetCount.minimum ||
+      targetCount > parameters.recommendedTargetCount.maximum
+    ) {
+      warnings.push({
+        code: 'target_count_outside_recommended_range',
+        conceptId: concept.id,
+        targetCount,
+        recommendedMinimum: parameters.recommendedTargetCount.minimum,
+        recommendedMaximum: parameters.recommendedTargetCount.maximum,
+      });
+    }
+  }
+
+  const startedByTarget = new Map(state.targetStarted.map((concession) => [concession.targetId, concession]));
+  const attemptedByTarget = new Map(state.targetAttempted.map((concession) => [concession.targetId, concession]));
+  const learnedByTarget = new Map(state.targetLearned.map((concession) => [concession.targetId, concession]));
+  const existingConceptLearned = new Map(state.conceptLearned.map((concession) => [concession.conceptId, concession]));
+  const newStarted: TargetStartedConcession[] = [];
+  const newAttempted: TargetAttemptedConcession[] = [];
+  const newTargetLearned: TargetLearnedConcession[] = [];
+  const qualifyingEvidenceByTarget = new Map<string, ExerciseFact[]>();
+  const supportingPassByTarget = new Map<string, ExerciseFact>();
+
+  for (const target of roadmap.targets) {
+    const targetExercises = exercisesByTarget.get(target.id) ?? [];
+    if (!startedByTarget.has(target.id)) {
+      const firstExercise = earliestExercise(targetExercises);
+      if (firstExercise) {
+        const concession: TargetStartedConcession = {
+          type: 'TargetStarted',
+          targetId: target.id,
+          firstExerciseId: firstExercise.id,
+          targetRevision: firstExercise.targetRevision,
+          occurredAt: firstExercise.occurredAt,
+          ruleVersion: parameters.progressRuleVersion,
+        };
+        startedByTarget.set(target.id, concession);
+        newStarted.push(concession);
+      }
+    }
+
+    if (!attemptedByTarget.has(target.id)) {
+      const firstAttempt = earliestExercise(targetExercises.filter((exercise) => REAL_ATTEMPT_OUTCOMES.has(exercise.outcome)));
+      if (firstAttempt) {
+        const concession: TargetAttemptedConcession = {
+          type: 'TargetAttempted',
+          targetId: target.id,
+          firstExerciseId: firstAttempt.id,
+          targetRevision: firstAttempt.targetRevision,
+          occurredAt: firstAttempt.occurredAt,
+          ruleVersion: parameters.progressRuleVersion,
+        };
+        attemptedByTarget.set(target.id, concession);
+        newAttempted.push(concession);
+      }
+    }
+
+    const qualifyingEvidence = targetExercises.filter(
+      (exercise) =>
+        exercise.outcome === 'pass' &&
+        exercise.validity === 'active' &&
+        !exercise.afterClarification &&
+        exercise.targetRevision === target.revision &&
+        exercise.level >= target.requiredLevel,
+    );
+    qualifyingEvidenceByTarget.set(target.id, qualifyingEvidence);
+    const supportingPass = earliestExercise(qualifyingEvidence);
+    if (supportingPass) supportingPassByTarget.set(target.id, supportingPass);
+    if (!learnedByTarget.has(target.id) && supportingPass) {
+      const concession: TargetLearnedConcession = {
+        type: 'TargetLearned',
+        targetId: target.id,
+        evidenceId: supportingPass.id,
+        targetRevision: target.revision,
+        requiredLevel: target.requiredLevel,
+        level: supportingPass.level,
+        answeredAt: supportingPass.occurredAt,
+        grantedAt: calculatedAt,
+        scope: {
+          conceptId: target.conceptId,
+          targetId: target.id,
+          targetRevision: target.revision,
+          requiredLevel: target.requiredLevel,
+        },
+        support: { evidenceId: supportingPass.id, sequence: supportingPass.sequence },
+        ruleVersion: parameters.progressRuleVersion,
+      };
+      learnedByTarget.set(target.id, concession);
+      newTargetLearned.push(concession);
+    }
+  }
+
+  const targetProjections: TargetProgressProjection[] = roadmap.targets.map((target) => {
+    const targetExercises = exercisesByTarget.get(target.id) ?? [];
+    const started = startedByTarget.get(target.id);
+    const attempted = attemptedByTarget.get(target.id);
+    const learned = learnedByTarget.get(target.id);
+    const qualifyingEvidence = qualifyingEvidenceByTarget.get(target.id) ?? [];
+    const currentSupport = supportingPassByTarget.get(target.id);
+    const changedSincePriorActivity =
+      (started !== undefined && started.targetRevision !== target.revision) ||
+      (attempted !== undefined && attempted.targetRevision !== target.revision);
+    return {
+      targetId: target.id,
+      progress: learned ? 'learned' : started || attempted ? 'learning' : 'unseen',
+      startedAt: started?.occurredAt ?? attempted?.occurredAt ?? null,
+      firstAttemptAt: attempted?.occurredAt ?? null,
+      learnedAt: learned?.grantedAt ?? null,
+      needsVerification: Boolean(!currentSupport && (learned || changedSincePriorActivity)),
+      scope: {
+        conceptId: target.conceptId,
+        targetRevision: target.revision,
+        requiredLevel: target.requiredLevel,
+      },
+      support: {
+        exerciseIds: targetExercises.map(({ id }) => id),
+        qualifyingEvidenceIds: qualifyingEvidence.map(({ id }) => id),
+        milestoneEvidenceId: learned?.evidenceId ?? null,
+      },
+      calculatedAt,
+      rules: { engineVersion: parameters.engineVersion, ruleVersion: parameters.progressRuleVersion },
+    };
+  });
+  const targetProjectionById = new Map(targetProjections.map((projection) => [projection.targetId, projection]));
+  const newConceptLearned: ConceptLearnedConcession[] = [];
+
+  for (const concept of roadmap.concepts) {
+    const conceptTargets = uniqueBy(targetsByConcept.get(concept.id) ?? [], ({ id }) => id);
+    if (existingConceptLearned.has(concept.id) || conceptTargets.length === 0) continue;
+    if (conceptTargets.every((target) => targetProjectionById.get(target.id)?.progress === 'learned')) {
+      const targetLearned = conceptTargets.map((target) => learnedByTarget.get(target.id)).filter(
+        (concession): concession is TargetLearnedConcession => Boolean(concession),
+      );
+      const concession: ConceptLearnedConcession = {
+        type: 'ConceptLearned',
+        conceptId: concept.id,
+        targetIds: conceptTargets.map(({ id }) => id),
+        targetRevisions: conceptTargets.map(({ id, revision }) => ({ targetId: id, revision })),
+        grantedAt: calculatedAt,
+        scope: { roadmapVersion: roadmap.version, targetIds: conceptTargets.map(({ id }) => id) },
+        support: { targetLearnedEvidenceIds: targetLearned.map(({ evidenceId }) => evidenceId) },
+        ruleVersion: parameters.progressRuleVersion,
+      };
+      existingConceptLearned.set(concept.id, concession);
+      newConceptLearned.push(concession);
+    }
+  }
+
+  const attemptedTargetIds = new Set([
+    ...state.targetAttempted.map(({ targetId }) => targetId),
+    ...newAttempted.map(({ targetId }) => targetId),
+  ]);
+  const learnedTargetIds = new Set([...learnedByTarget.keys()]);
+  const pretestByConcept = new Map<string, PretestOrientation>();
+  for (const orientation of facts.pretestOrientations) {
+    const previous = pretestByConcept.get(orientation.conceptId);
+    const orientationAt = Date.parse(orientation.occurredAt);
+    const previousAt = previous ? Date.parse(previous.occurredAt) : Number.NEGATIVE_INFINITY;
+    if (
+      orientationAt > previousAt ||
+      (orientationAt === previousAt && previous && orientation.id.localeCompare(previous.id) > 0)
+    ) {
+      pretestByConcept.set(orientation.conceptId, orientation);
+    }
+  }
+  const knownFromPretest = (conceptId: string): boolean => {
+    const orientation = pretestByConcept.get(conceptId);
+    const conceptTargets = uniqueBy(targetsByConcept.get(conceptId) ?? [], ({ id }) => id);
+    if (
+      !orientation ||
+      !USABLE_PRETEST_STATUSES.has(orientation.status) ||
+      conceptTargets.length === 0 ||
+      orientation.roadmapVersion !== roadmap.version
+    ) {
+      return false;
+    }
+    if (orientation.supportEvidenceIds.length === 0) return false;
+    return sameTargetScope(
+      orientation.targetRevisions,
+      conceptTargets.map(({ id, revision }) => ({ targetId: id, revision })),
+    );
+  };
+
+  const readinessByConcept = new Map<string, Omit<ConceptAvailabilityProjection, 'availability' | 'isOpen'>>();
+  for (const concept of roadmap.concepts) {
+    const conceptTargets = uniqueBy(targetsByConcept.get(concept.id) ?? [], ({ id }) => id);
+    const prerequisiteReadiness: PrerequisiteReadiness[] = concept.prerequisiteIds.map((prerequisiteId) => {
+      const prerequisiteTargets = uniqueBy(targetsByConcept.get(prerequisiteId) ?? [], ({ id }) => id);
+      const targetIds = new Set(prerequisiteTargets.map(({ id }) => id));
+      const attemptedTargetCount = [...targetIds].filter((targetId) => attemptedTargetIds.has(targetId)).length;
+      const learnedTargetCount = [...targetIds].filter((targetId) => learnedTargetIds.has(targetId)).length;
+      const learned = existingConceptLearned.has(prerequisiteId);
+      const known = knownFromPretest(prerequisiteId);
+      const requiredLearnedTargetCount = Math.ceil(prerequisiteTargets.length / 2);
+      const firstPassReady =
+        prerequisiteTargets.length > 0 &&
+        attemptedTargetCount === prerequisiteTargets.length &&
+        learnedTargetCount >= requiredLearnedTargetCount;
+      const qualifies = learned || known || firstPassReady;
+      const pretestOrientation = known ? pretestByConcept.get(prerequisiteId) : undefined;
+      const attemptedExerciseIds = prerequisiteTargets
+        .map(({ id }) => attemptedByTarget.get(id)?.firstExerciseId)
+        .filter((id): id is string => Boolean(id));
+      const learnedTargetEvidenceIds = prerequisiteTargets
+        .map(({ id }) => learnedByTarget.get(id)?.evidenceId)
+        .filter((id): id is string => Boolean(id));
+      return {
+        conceptId: prerequisiteId,
+        learned,
+        targetCount: prerequisiteTargets.length,
+        attemptedTargetCount,
+        learnedTargetCount,
+        requiredLearnedTargetCount,
+        knownFromPretest: known,
+        qualifies,
+        ...(!learned && qualifies ? { reason: known ? 'pretest' as const : 'first_pass' as const } : {}),
+        scope: {
+          targetRevisions: prerequisiteTargets.map(({ id, revision }) => ({ targetId: id, revision })),
+        },
+        support: {
+          attemptedExerciseIds,
+          learnedTargetEvidenceIds,
+          pretestOrientationId: pretestOrientation?.id ?? null,
+          pretestEvidenceIds: pretestOrientation?.supportEvidenceIds ?? [],
+        },
+      };
+    });
+    const hasStandardReadiness = prerequisiteReadiness.every(({ learned }) => learned);
+    const hasRelaxedReadiness = prerequisiteReadiness.every(({ qualifies }) => qualifies);
+    readinessByConcept.set(concept.id, {
+      conceptId: concept.id,
+      recommendation: hasStandardReadiness ? 'standard' : hasRelaxedReadiness ? 'relaxed' : null,
+      structureBlocked: (targetsByConcept.get(concept.id) ?? []).length === 0,
+      gaps: prerequisiteReadiness.filter(({ learned }) => !learned).map(({ conceptId }) => conceptId),
+      prerequisites: prerequisiteReadiness,
+      scope: {
+        roadmapVersion: roadmap.version,
+        targetRevisions: conceptTargets.map(({ id, revision }) => ({ targetId: id, revision })),
+      },
+      calculatedAt,
+      rules: { engineVersion: parameters.engineVersion, ruleVersion: parameters.availabilityRuleVersion },
+    });
+  }
+
+  const newAccessGranted: AccessGrantedConcession[] = [];
+  const newRelaxedUnlocks: RelaxedUnlockFact[] = [];
+  let accessRequest: AccessRequestResult | undefined;
+  if (facts.accessRequest) {
+    const request = facts.accessRequest;
+    const readiness = readinessByConcept.get(request.conceptId);
+    if (!readiness) {
+      accessRequest = { requestId: request.id, conceptId: request.conceptId, granted: false, reason: 'unknown_concept' };
+    } else if (readiness.structureBlocked) {
+      accessRequest = { requestId: request.id, conceptId: request.conceptId, granted: false, reason: 'structure_blocked' };
+    } else if (request.kind === 'recommendation' && readiness.recommendation === null) {
+      accessRequest = { requestId: request.id, conceptId: request.conceptId, granted: false, reason: 'not_recommended' };
+    } else {
+      const existingRequest = state.accessGranted.some(({ requestId }) => requestId === request.id);
+      if (!existingRequest) {
+        const mode = readiness.recommendation === 'standard' ? 'standard' : 'relaxed';
+        const missingPrerequisites = readiness.prerequisites.filter(({ learned }) => !learned);
+        const relaxedUnlockIds =
+          mode === 'relaxed'
+            ? missingPrerequisites.map(({ conceptId }) => `${request.id}:${conceptId}`)
+            : [];
+
+        if (mode === 'relaxed') {
+          for (const prerequisite of missingPrerequisites) {
+            const reason: RelaxedUnlockReason =
+              request.kind === 'learner_request' ? 'learner_request' : prerequisite.reason ?? 'first_pass';
+            const id = `${request.id}:${prerequisite.conceptId}`;
+            const alreadyRecorded = state.relaxedUnlocks.some((unlock) => unlock.id === id);
+            if (!alreadyRecorded) {
+              newRelaxedUnlocks.push({
+                type: 'RelaxedUnlock',
+                id,
+                requestId: request.id,
+                conceptId: request.conceptId,
+                prerequisiteId: prerequisite.conceptId,
+                reason,
+                targetCount: prerequisite.targetCount,
+                attemptedTargetCount: prerequisite.attemptedTargetCount,
+                learnedTargetCount: prerequisite.learnedTargetCount,
+                requiredLearnedTargetCount: prerequisite.requiredLearnedTargetCount,
+                grantedAt: calculatedAt,
+                roadmapVersion: roadmap.version,
+                scope: { prerequisiteTargetRevisions: prerequisite.scope.targetRevisions },
+                support: {
+                  attemptedExerciseIds: prerequisite.support.attemptedExerciseIds,
+                  learnedTargetEvidenceIds: prerequisite.support.learnedTargetEvidenceIds,
+                  pretestOrientationId:
+                    reason === 'pretest' ? prerequisite.support.pretestOrientationId : null,
+                  pretestEvidenceIds:
+                    reason === 'pretest' ? prerequisite.support.pretestEvidenceIds : [],
+                },
+                ruleVersion: parameters.availabilityRuleVersion,
+              });
+            }
+          }
+        }
+
+        newAccessGranted.push({
+          type: 'AccessGranted',
+          requestId: request.id,
+          conceptId: request.conceptId,
+          mode,
+          grantedAt: calculatedAt,
+          roadmapVersion: roadmap.version,
+          scope: {
+            roadmapVersion: roadmap.version,
+            targetRevisions: readiness.scope.targetRevisions,
+            prerequisiteIds: readiness.prerequisites.map(({ conceptId }) => conceptId),
+          },
+          support: {
+            learnedPrerequisiteIds: readiness.prerequisites
+              .filter(({ learned }) => learned)
+              .map(({ conceptId }) => conceptId),
+            relaxedUnlockIds,
+          },
+          ruleVersion: parameters.availabilityRuleVersion,
+        });
+      }
+      accessRequest = { requestId: request.id, conceptId: request.conceptId, granted: true };
+    }
+  }
+
+  const allTargetStarted = uniqueBy([...state.targetStarted, ...newStarted], ({ targetId }) => targetId);
+  const allTargetAttempted = uniqueBy([...state.targetAttempted, ...newAttempted], ({ targetId }) => targetId);
+  const allTargetLearned = uniqueBy([...state.targetLearned, ...newTargetLearned], ({ targetId }) => targetId);
+  const allConceptLearned = uniqueBy([...state.conceptLearned, ...newConceptLearned], ({ conceptId }) => conceptId);
+  const allAccessGranted = uniqueBy([...state.accessGranted, ...newAccessGranted], ({ requestId }) => requestId);
+  const allRelaxedUnlocks = uniqueBy([...state.relaxedUnlocks, ...newRelaxedUnlocks], ({ id }) => id);
+  const accessConceptIds = new Set(allAccessGranted.map(({ conceptId }) => conceptId));
+  const acceptedRequest = accessRequest?.granted ? accessRequest.conceptId : null;
+
+  const availability: ConceptAvailabilityProjection[] = roadmap.concepts.map((concept) => {
+    const readiness = readinessByConcept.get(concept.id)!;
+    const allPrerequisitesLearned = readiness.prerequisites.every(({ learned }) => learned);
+    const isOpen = accessConceptIds.has(concept.id) || acceptedRequest === concept.id;
+    const availabilityState: ConceptAvailability = readiness.structureBlocked
+      ? 'locked'
+      : allPrerequisitesLearned
+        ? 'available'
+        : readiness.recommendation === 'relaxed' || isOpen
+          ? 'available_relaxed'
+          : 'locked';
+    return {
+      ...readiness,
+      availability: availabilityState,
+      isOpen,
+    };
+  });
+
+  const conceptProjections: ConceptProgressProjection[] = roadmap.concepts.map((concept) => {
+    const conceptTargets = uniqueBy(targetsByConcept.get(concept.id) ?? [], ({ id }) => id);
+    const learned = existingConceptLearned.get(concept.id);
+    const targetProjectionsForConcept = conceptTargets.map(({ id }) => targetProjectionById.get(id)!);
+    const derivedProgress: TargetProgress =
+      targetProjectionsForConcept.some(({ progress }) => progress !== 'unseen') ? 'learning' : 'unseen';
+    return {
+      conceptId: concept.id,
+      progress: learned ? 'learned' : derivedProgress,
+      learnedAt: learned?.grantedAt ?? null,
+      scope: {
+        roadmapVersion: roadmap.version,
+        targets: conceptTargets.map(({ id, revision, requiredLevel }) => ({ targetId: id, revision, requiredLevel })),
+        milestoneTargetIds: learned?.targetIds ?? [],
+      },
+      support: {
+        targetLearnedEvidenceIds: learned?.support.targetLearnedEvidenceIds ?? [],
+      },
+      calculatedAt,
+      rules: { engineVersion: parameters.engineVersion, ruleVersion: parameters.progressRuleVersion },
+    };
+  });
+
+  const masteryByTarget = new Map(state.mastery.map((snapshot) => [`${snapshot.targetId}:${snapshot.targetRevision}`, snapshot]));
+  const memoryByTarget = new Map(state.memory.map((snapshot) => [`${snapshot.targetId}:${snapshot.targetRevision}`, snapshot]));
+  const mastery: MasterySnapshot[] = roadmap.targets.map(
+    (target) =>
+      masteryByTarget.get(`${target.id}:${target.revision}`) ?? {
+        targetId: target.id,
+        targetRevision: target.revision,
+        status: 'unknown',
+      },
+  );
+  const memory: MemorySnapshot[] = roadmap.targets.map(
+    (target) =>
+      memoryByTarget.get(`${target.id}:${target.revision}`) ?? {
+        targetId: target.id,
+        targetRevision: target.revision,
+        status: 'unknown',
+        dueAt: null,
+      },
+  );
+
+  return {
+    calculatedAt,
+    roadmapVersion: roadmap.version,
+    rules: {
+      engineVersion: parameters.engineVersion,
+      progressRuleVersion: parameters.progressRuleVersion,
+      availabilityRuleVersion: parameters.availabilityRuleVersion,
+    },
+    structure: { blockers, warnings },
+    concessions: {
+      targetStarted: allTargetStarted,
+      targetAttempted: allTargetAttempted,
+      targetLearned: allTargetLearned,
+      conceptLearned: allConceptLearned,
+      accessGranted: allAccessGranted,
+      relaxedUnlocks: allRelaxedUnlocks,
+    },
+    projections: {
+      targets: targetProjections,
+      concepts: conceptProjections,
+      availability,
+      mastery,
+      memory,
+    },
+    ...(accessRequest ? { accessRequest } : {}),
+  };
+}
