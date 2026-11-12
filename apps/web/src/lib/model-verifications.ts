@@ -28,10 +28,6 @@ interface InstanceCredentialMetadata {
   readonly provider: string;
 }
 
-interface ModelCredentialVault {
-  listInstanceCredentials(): Promise<readonly InstanceCredentialMetadata[]>;
-}
-
 export class ModelRequestError extends Error {
   constructor(readonly code: 'invalid_request' | 'credential_missing' | 'configuration_missing' | 'verification_active' | 'verification_missing', message: string, readonly status: number) {
     super(message);
