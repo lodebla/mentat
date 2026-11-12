@@ -685,6 +685,22 @@ describe('tracked provider model verification', () => {
     }
   }, 60_000);
 
+  it('versions a replaced endpoint and invalidates the previous model verification', async () => {
+    const original = await configureLocalModel('reviewer');
+    const before = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as Array<{ credentialId: string; kind: string }>;
+    const oldEndpoint = before.find((entry) => entry.kind === 'provider_endpoint');
+    if (!oldEndpoint) throw new Error('Missing original endpoint.');
+    await environment.runCli([
+      'credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin',
+    ], `${providerAddress}/replacement\n`);
+    const after = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as Array<{ credentialId: string; kind: string }>;
+    const newEndpoint = after.find((entry) => entry.kind === 'provider_endpoint');
+    expect(newEndpoint?.credentialId).not.toBe(oldEndpoint.credentialId);
+    const active = (await apiClient().listModelConfigurations()).find((entry) => entry.role === 'reviewer');
+    expect(active?.modelConfigId).not.toBe(original.modelConfigId);
+    expect(active?.verificationStatus).toBe('experimental');
+  }, 60_000);
+
   it('marks readiness false, rejects writes, and closes project streams during web shutdown', async () => {
     const project = await createReadyProject();
     const stream = await openProjectStream(project.projectId, project.afterSeq);

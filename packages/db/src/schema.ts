@@ -59,6 +59,7 @@ export const secretCredentials = pgTable(
     linkedAt: timestamp('linked_at', { withTimezone: true, mode: 'date' }).notNull(),
     keyId: text('key_id').notNull(),
     ciphertext: text('ciphertext').notNull(),
+    active: boolean('active').notNull().default(true),
   },
   (table) => [
     check(
@@ -80,7 +81,7 @@ export const secretCredentials = pgTable(
     index('secret_credentials_key_idx').on(table.keyId),
     uniqueIndex('secret_credentials_instance_provider_unique')
       .on(table.kind, table.provider)
-      .where(sql`${table.ownerKind} = 'instance'`),
+      .where(sql`${table.ownerKind} = 'instance' AND ${table.active}`),
     uniqueIndex('secret_credentials_account_oauth_unique')
       .on(table.accountId, table.provider)
       .where(sql`${table.kind} = 'provider_oauth'`),

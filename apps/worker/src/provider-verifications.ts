@@ -47,7 +47,7 @@ interface InstanceCredential {
 
 type PersonalOAuthCredential = InstanceCredential;
 export interface WorkerCredentialVault {
-  listInstanceCredentials(): Promise<readonly InstanceCredential[]>;
+  getInstanceCredential(credentialId: string): Promise<InstanceCredential | null>;
   listPersonalCredentials(accountId: string): Promise<readonly PersonalOAuthCredential[]>;
   readSecret(
     input:
@@ -123,15 +123,14 @@ export async function readProviderSecrets(
   now: () => Date = () => new Date(),
   oauthAuth?: OAuthAuth,
 ): Promise<{ endpoint: string | null; apiKey: string | null }> {
-  const credentials = await vault.listInstanceCredentials();
   const endpointCredential = configuration.endpointCredentialId
-    ? credentials.find((credential) => credential.credentialId === configuration.endpointCredentialId && credential.kind === 'provider_endpoint' && credential.provider === configuration.provider)
+    ? await vault.getInstanceCredential(configuration.endpointCredentialId)
     : undefined;
-  if (configuration.endpointCredentialId && !endpointCredential) throw new TypeError('The linked provider endpoint must be reconnected.');
+  if (configuration.endpointCredentialId && (!endpointCredential || endpointCredential.kind !== 'provider_endpoint' || endpointCredential.provider !== configuration.provider)) throw new TypeError('The linked provider endpoint must be reconnected.');
   const keyCredential = configuration.apiKeyCredentialId
-    ? credentials.find((credential) => credential.credentialId === configuration.apiKeyCredentialId && credential.kind === 'provider_api_key' && credential.provider === configuration.provider)
+    ? await vault.getInstanceCredential(configuration.apiKeyCredentialId)
     : undefined;
-  if (configuration.apiKeyCredentialId && !keyCredential) throw new TypeError('The linked provider API key must be reconnected.');
+  if (configuration.apiKeyCredentialId && (!keyCredential || keyCredential.kind !== 'provider_api_key' || keyCredential.provider !== configuration.provider)) throw new TypeError('The linked provider API key must be reconnected.');
   const endpoint = endpointCredential ? await vault.readSecret({ ownerKind: 'instance', credentialId: endpointCredential.credentialId }) : null;
   let apiKey = keyCredential ? await vault.readSecret({ ownerKind: 'instance', credentialId: keyCredential.credentialId }) : null;
   if ((endpointCredential && !endpoint) || (keyCredential && !apiKey)) throw new TypeError('The linked provider credential must be reconnected.');
