@@ -283,8 +283,9 @@ export async function GET(
               return;
             }
 
+            const includeArchived = events.rows.some((row) => row.event_type === 'project_archived');
             const projectSnapshot = events.rows.some((row) => row.event_type.startsWith('project_'))
-              ? await readProjectSnapshot(runtimeState.database, session.accountId, projectId)
+              ? await readProjectSnapshot(runtimeState.database, session.accountId, projectId, includeArchived)
               : null;
             let expectedSeq = cursor + 1;
             for (const row of events.rows) {

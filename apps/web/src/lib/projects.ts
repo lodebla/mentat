@@ -36,6 +36,9 @@ interface ProjectSnapshotRow {
   archived_at: Date | null;
 }
 
+type ProjectSnapshotExecutor = Pick<DatabaseConnection['pool'], 'query'>;
+type ProjectSnapshotSource = DatabaseConnection | ProjectSnapshotExecutor;
+
 interface ProjectSummaryRow {
   id: string;
   topic: string;
@@ -74,12 +77,13 @@ export async function listProjectSummaries(
 }
 
 export async function readProjectSnapshot(
-  database: DatabaseConnection,
+  database: ProjectSnapshotSource,
   accountId: string,
   projectId: string,
   includeArchived = false,
 ): Promise<ProjectSnapshot | null> {
-  const result = await database.pool.query<ProjectSnapshotRow>(
+  const query = 'pool' in database ? database.pool : database;
+  const result = await query.query<ProjectSnapshotRow>(
     `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at,
             COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq,
             CASE WHEN lifecycle.transition = 'archived' THEN lifecycle.occurred_at ELSE NULL END AS archived_at,
