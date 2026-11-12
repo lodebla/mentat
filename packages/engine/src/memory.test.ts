@@ -293,10 +293,10 @@ describe('reconstructMemory', () => {
           now: new Date(first.answeredAt),
           cardId: 'target-a',
         }),
-        history: history.map(({ answeredAt, rating }) => ({
-          rating,
-          reviewTime: new Date(answeredAt),
-        })),
+        history: history.map(({ answeredAt, rating }) => {
+          if (rating === null) throw new Error('Test scheduler history must include a rating');
+          return { rating, reviewTime: new Date(answeredAt) };
+        }),
       }, { sortHistory: false });
       const result = await reconstructMemory({
         targetId: 'target-a',
