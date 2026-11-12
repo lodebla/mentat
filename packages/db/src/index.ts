@@ -18,12 +18,12 @@ export interface DatabaseConnection {
   readonly pool: Pool;
 }
 
-export function createDatabase(connectionString = process.env.DATABASE_URL): DatabaseConnection {
+export function createDatabase(connectionString = process.env.DATABASE_URL, maxConnections = 10): DatabaseConnection {
   if (!connectionString) {
     throw new Error('DATABASE_URL is required.');
   }
 
-  const pool = new Pool({ connectionString, max: 10, application_name: 'mentat' });
+  const pool = new Pool({ connectionString, max: maxConnections, application_name: 'mentat' });
   return { db: drizzle(pool, { schema }), pool };
 }
 export * from './provider-verifications';

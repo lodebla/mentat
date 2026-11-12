@@ -273,7 +273,7 @@ async function enqueueRotation(): Promise<void> {
   try {
     await boss.start();
     await boss.createQueue(secretRotationQueue);
-    await boss.send(secretRotationQueue, {}, { retryLimit: 5, retryDelay: 30, expireInSeconds: 300 });
+    await boss.send(secretRotationQueue, {}, { retryLimit: 5, retryDelay: 30, expireInSeconds: 300, priority: -1 });
   } finally {
     await boss.stop({ graceful: true, timeout: 10_000 }).catch(() => undefined);
   }
@@ -377,6 +377,64 @@ async function eraseTarget(args: readonly string[]): Promise<void> {
   }
 }
 
+async function showCostMeasurements(): Promise<void> {
+  assertSelfHosted();
+  const database = createDatabase();
+  try {
+    const result = await database.pool.query<{ provenance: string; invocations: number; usd: string | null }>(
+      `SELECT COALESCE(cost_provenance, 'unknown') AS provenance,
+              count(*)::int AS invocations, sum(cost_usd)::text AS usd
+       FROM provider_attempts GROUP BY COALESCE(cost_provenance, 'unknown')`,
+    );
+    const provenances = ['provider_reported', 'catalog_estimate', 'subscription_equivalent', 'not_executed', 'unavailable', 'unknown'] as const;
+    const byProvenance = Object.fromEntries(provenances.map((provenance) => {
+      const row = result.rows.find((item) => item.provenance === provenance);
+      return [provenance, {
+        invocations: row?.invocations ?? 0,
+        usd: provenance === 'unknown' || provenance === 'unavailable' ? null : Number(row?.usd ?? 0),
+      }];
+    })) as Record<typeof provenances[number], { invocations: number; usd: number | null }>;
+    console.log(JSON.stringify({
+      invocations: result.rows.reduce((sum, row) => sum + row.invocations, 0),
+      spentUsd: (byProvenance.provider_reported.usd ?? 0) + (byProvenance.catalog_estimate.usd ?? 0),
+      subscriptionEquivalentUsd: byProvenance.subscription_equivalent.usd,
+      byProvenance,
+      withoutKnownCost: byProvenance.unknown.invocations + byProvenance.unavailable.invocations,
+    }));
+  } finally {
+    await database.pool.end();
+  }
+}
+
+async function showJobMeasurements(): Promise<void> {
+  assertSelfHosted();
+  const database = createDatabase();
+  try {
+    const result = await database.pool.query<{ type: string; running: number; waiting: number; completed: number; mean_wait_ms: number | null; mean_duration_ms: number | null }>(
+      `SELECT work_type AS type,
+              count(*) FILTER (WHERE started_at IS NOT NULL AND completed_at IS NULL)::int AS running,
+              count(*) FILTER (WHERE started_at IS NULL AND completed_at IS NULL)::int AS waiting,
+              count(*) FILTER (WHERE completed_at IS NOT NULL)::int AS completed,
+              avg(EXTRACT(epoch FROM (started_at - queued_at)) * 1000)::float8 AS mean_wait_ms,
+              avg(EXTRACT(epoch FROM (completed_at - started_at)) * 1000)::float8 AS mean_duration_ms
+       FROM worker_executions GROUP BY work_type ORDER BY work_type`,
+    );
+    console.log(JSON.stringify({
+      running: result.rows.reduce((sum, row) => sum + row.running, 0),
+      waiting: result.rows.reduce((sum, row) => sum + row.waiting, 0),
+      byType: Object.fromEntries(result.rows.map((row) => [row.type, {
+        running: row.running,
+        waiting: row.waiting,
+        completed: row.completed,
+        meanWaitMs: row.mean_wait_ms,
+        meanDurationMs: row.mean_duration_ms,
+      }])),
+    }));
+  } finally {
+    await database.pool.end();
+  }
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
   if (command === 'retention' && args.length === 1 && args[0] === 'apply') {
@@ -386,6 +444,14 @@ async function main(): Promise<void> {
     } finally {
       await database.pool.end();
     }
+    return;
+  }
+  if (command === 'measurements' && args.length === 1 && args[0] === 'costs') {
+    await showCostMeasurements();
+    return;
+  }
+  if (command === 'measurements' && args.length === 1 && args[0] === 'jobs') {
+    await showJobMeasurements();
     return;
   }
   if (command === 'erase') {
@@ -426,7 +492,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.error('Usage: mentat retention apply | mentat erase --project <id> | --session <id> | mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance> | mentat models <list|configure|verify|status>');
+  console.error('Usage: mentat retention apply | mentat erase --project <id> | --session <id> | mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance> | mentat models <list|configure|verify|status> | mentat measurements <costs|jobs>');
   process.exitCode = 2;
 }
 
