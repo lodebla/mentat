@@ -1,4 +1,4 @@
-import { isRecord } from './type-guards.js';
+import { isRecord } from './type-guards';
 import type { RoadmapTarget } from './progress.js';
 import type { CodeRef, CodeRefValidation } from './repository-references.js';
 
