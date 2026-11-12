@@ -29,7 +29,7 @@ import {
   startExerciseEvaluationDispatch,
   type ExerciseEvaluationWorkerInput,
 } from './exercise-evaluations';
-import { processRepositoryImport } from './repository-import';
+import { processRepositoryImport, recoverInterruptedRepositoryImports } from './repository-import';
 import { processPerformanceProposal } from './performance-proposals';
 import { WorkerSlots } from './worker-slots';
 
@@ -57,6 +57,7 @@ function configuredClock(): Clock {
 }
 
 async function dispatchPending(database: DatabaseConnection, boss: PgBoss, clock: Clock): Promise<void> {
+  await recoverInterruptedRepositoryImports(database);
   const pending = await database.pool.query<{ id: string; work_type: string }>(
     `SELECT w.id, w.work_type FROM work_items w
      JOIN accounts a ON a.id = w.account_id
@@ -65,10 +66,12 @@ async function dispatchPending(database: DatabaseConnection, boss: PgBoss, clock
      ORDER BY w.accepted_at`,
   );
   for (const { id, work_type } of pending.rows) {
-    if (work_type === 'propose_performances') {
+    if (work_type === 'propose_performances' || work_type === 'import_repository') {
       if (!await claimWorkForQueue(database.pool, id, clock.now())) continue;
       try {
-        await boss.send(performanceProposalQueue, { workId: id }, { id: randomUUID(), retryLimit: 0, priority: 1 });
+        await boss.send(queueForWorkType(work_type), { workId: id }, {
+          id: randomUUID(), retryLimit: 0, priority: work_type === 'propose_performances' ? 1 : -1,
+        });
       } catch (error) {
         await releaseWorkQueueClaim(database.pool, id);
         throw error;

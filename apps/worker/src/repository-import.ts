@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -618,7 +618,7 @@ async function startImportWork(
   database: DatabaseConnection,
   workId: string,
   now: Date,
-): Promise<{ readonly work: ImportWorkRow; readonly importing: ImportRow } | null> {
+): Promise<{ readonly work: ImportWorkRow; readonly importing: ImportRow; readonly lease: string } | null> {
   const client = await database.pool.connect();
   try {
     await client.query('BEGIN');
@@ -651,14 +651,15 @@ async function startImportWork(
       await client.query('COMMIT');
       return null;
     }
+    const lease = randomUUID();
     await client.query(
-      `UPDATE work_items SET status = 'running', started_at = COALESCE(started_at, $2), attempt_count = attempt_count + 1
+      `UPDATE work_items SET status = 'running', lease_token = $3, started_at = COALESCE(started_at, $2), attempt_count = attempt_count + 1
        WHERE id = $1`,
-      [workId, now],
+      [workId, now, lease],
     );
     await client.query(`UPDATE repository_imports SET status = 'running', updated_at = $2 WHERE id = $1`, [importing.id, now]);
     await client.query('COMMIT');
-    return { work, importing };
+    return { work, importing, lease };
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
     throw error;
@@ -671,6 +672,7 @@ async function finishImportWork(
   database: DatabaseConnection,
   work: ImportWorkRow,
   importing: ImportRow,
+  lease: string,
   outcome: {
     readonly status: 'awaiting_reference' | 'completed' | 'failed' | 'redirect_required';
     readonly eventType: string;
@@ -693,12 +695,12 @@ async function finishImportWork(
   const client = await database.pool.connect();
   try {
     await client.query('BEGIN');
-    const current = await client.query<ImportWorkRow>(
-      `SELECT id, account_id, project_id, command_id, status FROM work_items WHERE id = $1 FOR UPDATE`,
+    const current = await client.query<ImportWorkRow & { lease_token: string | null }>(
+      `SELECT id, account_id, project_id, command_id, status, lease_token FROM work_items WHERE id = $1 FOR UPDATE`,
       [work.id],
     );
     const currentWork = current.rows[0];
-    if (!currentWork || currentWork.status === 'completed' || currentWork.status === 'failed') {
+    if (!currentWork || currentWork.status !== 'running' || currentWork.lease_token !== lease) {
       await client.query('COMMIT');
       return;
     }
@@ -800,7 +802,11 @@ async function performImport(importing: ImportRow): Promise<
 > {
   const git = gitCapability();
   if (!git.available) throw new RepositoryImportFailure('configuration_error', git.reason ?? 'Git non disponibile.');
-  const temporaryDirectory = await mkdtemp(join(tmpdir(), 'mentat-repository-'));
+  const prefix = `mentat-repository-${importing.work_id}-`;
+  for (const name of await readdir(tmpdir())) {
+    if (name.startsWith(prefix)) await rm(join(tmpdir(), name), { recursive: true, force: true });
+  }
+  const temporaryDirectory = await mkdtemp(join(tmpdir(), prefix));
   const home = join(temporaryDirectory, 'home');
   const repositoryDirectory = join(temporaryDirectory, 'repository.git');
   const environment = gitEnvironment(home);
@@ -861,18 +867,18 @@ async function performImport(importing: ImportRow): Promise<
   }
 }
 
-export async function processRepositoryImport(
+async function processLockedRepositoryImport(
   database: DatabaseConnection,
   now: () => Date,
   workId: string,
 ): Promise<void> {
   const start = await startImportWork(database, workId, now());
   if (!start) return;
-  const { work, importing } = start;
+  const { work, importing, lease } = start;
   try {
     const result = await performImport(importing);
     if (result.status === 'awaiting_reference') {
-      await finishImportWork(database, work, importing, {
+      await finishImportWork(database, work, importing, lease, {
         status: 'awaiting_reference',
         eventType: 'repository_reference_selection_required',
         now: now(),
@@ -882,7 +888,7 @@ export async function processRepositoryImport(
     }
     const sourceId = randomUUID();
     const snapshotId = randomUUID();
-    await finishImportWork(database, work, importing, {
+    await finishImportWork(database, work, importing, lease, {
       status: 'completed',
       eventType: 'repository_import_succeeded',
       now: now(),
@@ -903,12 +909,67 @@ export async function processRepositoryImport(
       ? { code: error.code, message: error.publicMessage, ...(error.redirectUrl ? { redirectUrl: error.redirectUrl } : {}) }
       : { code: 'repository_unavailable', message: 'Il repository non è disponibile o non è leggibile.' };
     const redirected = failure.code === 'redirect_required' && failure.redirectUrl !== undefined;
-    await finishImportWork(database, work, importing, {
+    await finishImportWork(database, work, importing, lease, {
       status: redirected ? 'redirect_required' : 'failed',
       eventType: redirected ? 'repository_redirect_required' : 'repository_import_failed',
       now: now(),
       reference: importing.reference ?? undefined,
       failure,
     });
+  }
+}
+
+function importLockKey(workId: string): string {
+  return `mentat:repository-import:${workId}`;
+}
+
+export async function recoverInterruptedRepositoryImports(database: DatabaseConnection): Promise<void> {
+  const running = await database.pool.query<{ id: string }>(
+    `SELECT id FROM work_items WHERE work_type = 'import_repository' AND status = 'running' ORDER BY id`,
+  );
+  for (const { id } of running.rows) {
+    const client = await database.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const lock = await client.query<{ acquired: boolean }>(
+        'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired',
+        [importLockKey(id)],
+      );
+      if (lock.rows[0]?.acquired) {
+        const recovered = await client.query(
+          `UPDATE work_items SET status = 'accepted', queued_at = NULL, lease_token = NULL
+           WHERE id = $1 AND work_type = 'import_repository' AND status = 'running' RETURNING id`,
+          [id],
+        );
+        if (recovered.rowCount) {
+          await client.query(`UPDATE repository_imports SET status = 'accepted' WHERE work_id = $1 AND status = 'running'`, [id]);
+        }
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+}
+
+export async function processRepositoryImport(database: DatabaseConnection, now: () => Date, workId: string): Promise<void> {
+  const client = await database.pool.connect();
+  let acquired = false;
+  try {
+    const lock = await client.query<{ acquired: boolean }>(
+      'SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS acquired',
+      [importLockKey(workId)],
+    );
+    acquired = lock.rows[0]?.acquired === true;
+    if (acquired) await processLockedRepositoryImport(database, now, workId);
+  } finally {
+    try {
+      if (acquired) await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [importLockKey(workId)]);
+    } finally {
+      client.release();
+    }
   }
 }

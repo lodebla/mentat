@@ -19,6 +19,7 @@ let repositoryCommit: string;
 let redirectPath: string | null = null;
 let fixtureProtocol = 'version=0';
 let redirectTarget: string | null = null;
+let heldImport: { readonly entered: { resolve(): void }; readonly release: { readonly promise: Promise<void>; resolve(): void } } | null = null;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -117,6 +118,10 @@ beforeAll(async () => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
       const pathname = request.url ?? '';
+      if (pathname.startsWith('/held.git/') && heldImport) {
+        heldImport.entered.resolve();
+        await heldImport.release.promise;
+      }
       if (redirectPath === pathname && redirectTarget !== null) {
         response.writeHead(302, { location: redirectTarget }).end();
         return;
@@ -454,6 +459,41 @@ describe('repository import public API', () => {
       });
     } finally {
       await database.pool.end();
+    }
+  }, 90_000);
+
+  it('resumes one interrupted import after a worker restart', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      const account = await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-restart@example.test',
+        password: 'a-long-restart-password', birthYear: 1990,
+      });
+      if ('message' in account) throw new Error(account.message);
+    }
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Interrupted repository import',
+      goal: { expectedKnowledge: 'Understand recovery.', expectedCapabilities: 'Resume the same import.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+    heldImport = gate;
+    try {
+      const command = { commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main' };
+      const receipt = await client.importRepository(project.projectId, command);
+      await gate.entered.promise;
+      await environment.killWorkers();
+      heldImport = null;
+      gate.release.resolve();
+      await environment.startWorker();
+      await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_succeeded');
+      expect(await client.importRepository(project.projectId, command)).toEqual(receipt);
+      await expect(client.readRepositoryFile(project.projectId, 'README.md')).resolves.toMatchObject({ path: 'README.md' });
+      const history = await client.getProjectEventHistory(project.projectId, undefined, 100);
+      expect(history.events.filter((event) => event.type === 'repository_import_succeeded')).toHaveLength(1);
+    } finally {
+      heldImport = null;
+      gate.release.resolve();
     }
   }, 90_000);
 
