@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { defaultModelForRole, modelConfigurationId, roleRequiresToolVerification } from './model-configurations';
+import {
+  createImmutableModelConfiguration,
+  defaultModelForRole,
+  MODEL_VERIFICATION_PROMPT_VERSION,
+  modelConfigurationId,
+  roleRequiresToolVerification,
+} from './model-configurations';
 
 const base = {
   role: 'reviewer' as const,
@@ -15,10 +21,30 @@ const base = {
 describe('model configuration identity', () => {
   it('is stable for identical configurations and changes when any invocation input changes', () => {
     const original = modelConfigurationId(base);
+    expect(createImmutableModelConfiguration(base)).toMatchObject({
+      modelConfigId: original,
+      promptVersion: MODEL_VERIFICATION_PROMPT_VERSION,
+    });
     expect(original).toMatch(/^[a-f0-9]{64}$/);
     expect(modelConfigurationId({ ...base, parameters: { reasoningEffort: 'high' } })).toBe(original);
     expect(modelConfigurationId({ ...base, model: 'other-model' })).not.toBe(original);
     expect(modelConfigurationId({ ...base, endpointCredentialId: '123e4567-e89b-42d3-a456-426614174002' })).not.toBe(original);
+    expect(modelConfigurationId({
+      ...base,
+      provider: 'openai',
+      api: 'openai-responses',
+      accessMode: 'subscription',
+      endpointCredentialId: null,
+    } as const)).not.toBe(original);
+    expect(modelConfigurationId({ ...base, api: 'openai-responses' })).not.toBe(original);
+    expect(modelConfigurationId({
+      ...base,
+      accessMode: 'api_key',
+      apiKeyCredentialId: '123e4567-e89b-42d3-a456-426614174002',
+    })).not.toBe(original);
+    expect(modelConfigurationId({ ...base, parameters: { reasoningEffort: 'medium' } })).not.toBe(original);
+    expect(modelConfigurationId(base, 'different-pi-ai-version')).not.toBe(original);
+
   });
 
   it('uses the approved initial model and reasoning defaults by role', () => {
@@ -26,6 +52,10 @@ describe('model configuration identity', () => {
     expect(defaultModelForRole('reviewer')).toEqual({ model: 'gpt-6.1-sol', reasoningEffort: 'high' });
     expect(defaultModelForRole('solver')).toEqual({ model: 'gpt-6-luna', reasoningEffort: 'medium' });
     expect(defaultModelForRole('continuity_summary')).toEqual({ model: 'gpt-6.1-terra', reasoningEffort: 'low' });
+    expect(defaultModelForRole('exercise_generator')).toEqual({ model: 'gpt-6.1-sol', reasoningEffort: 'medium' });
+    expect(defaultModelForRole('roadmap_generator')).toEqual({ model: 'gpt-6.1-sol', reasoningEffort: 'medium' });
+    expect(defaultModelForRole('artifact_generator')).toEqual({ model: 'gpt-6.1-sol', reasoningEffort: 'medium' });
+
   });
 
   it('requires an actual structured tool check for roles with tool contracts', () => {

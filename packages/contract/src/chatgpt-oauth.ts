@@ -1,3 +1,4 @@
+import './formats';
 import { Type, type Static } from '@sinclair/typebox';
 
 const Uuid = Type.String({ pattern: '^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$', minLength: 36, maxLength: 36 });

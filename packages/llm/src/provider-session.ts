@@ -70,6 +70,16 @@ export function createPiModelSession(input: {
     cost: catalog?.cost ?? ZERO_COST,
     contextWindow: catalog?.contextWindow ?? 128_000,
     maxTokens: catalog?.maxTokens ?? 4_096,
+    ...(configuration.api === 'openai-responses'
+      ? {
+          compat: {
+            ...catalog?.compat,
+            supportsMidConvoSystemMessages: true,
+            supportsAdditionalTools: true,
+            supportsStrictMode: true,
+          },
+        }
+      : {}),
   };
   const authProvider = configuration.provider === 'anthropic' ? anthropicProvider() : openaiProvider();
   const provider = createProvider({

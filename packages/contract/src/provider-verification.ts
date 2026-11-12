@@ -132,6 +132,7 @@ export const ModelVerificationRequestSchema = Type.Object(
     role: ProviderRoleSchema,
     approved: Type.Literal(true),
     modelConfigId: Type.Optional(ModelConfigId),
+    projectId: Type.Optional(Uuid),
   },
   { additionalProperties: false },
 );
@@ -143,6 +144,7 @@ export const ModelVerificationReceiptSchema = Type.Object(
     workId: Uuid,
     role: ProviderRoleSchema,
     modelConfigId: ModelConfigId,
+    projectId: Type.Optional(Uuid),
     acceptedAt: IsoDateTime,
   },
   { additionalProperties: false },
@@ -224,6 +226,8 @@ export const ModelVerificationSnapshotSchema = Type.Object({
   cycleId: Uuid,
   role: ProviderRoleSchema,
   modelConfigId: ModelConfigId,
+  projectId: Type.Union([Uuid, Type.Null()]),
+  afterSeq: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
   status: Type.Union([
     Type.Literal('queued'),
     Type.Literal('running'),
@@ -241,6 +245,14 @@ export const ModelVerificationSnapshotSchema = Type.Object({
   completedAt: Type.Union([IsoDateTime, Type.Null()]),
   attempts: Type.Array(ProviderAttemptSnapshotSchema),
   outcome: Type.Union([ModelVerificationOutcomeSchema, Type.Null()]),
+  interruptedResponse: Type.Union([
+    Type.Object({
+      workId: Uuid,
+      text: Type.String(),
+      savedAt: IsoDateTime,
+    }, { additionalProperties: false }),
+    Type.Null(),
+  ]),
 }, { additionalProperties: false });
 
 export type ProviderRole = Static<typeof ProviderRoleSchema>;

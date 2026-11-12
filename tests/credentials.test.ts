@@ -15,6 +15,7 @@ import {
   disconnectPersonalChatGPTCredential,
   getChatGPTOAuthLogin,
   startChatGPTOAuthLogin,
+  submitChatGPTOAuthCallback,
 } from '../apps/web/src/lib/chatgpt-oauth';
 import { readProviderSecrets } from '../apps/worker/src/provider-verifications';
 
@@ -205,6 +206,7 @@ describe('credential ownership, encryption and recovery', () => {
       vault: oauthVault,
       auth: authConfiguration({ ...process.env, MENTAT_DEPLOYMENT_MODE: 'self-hosted' }),
     };
+    let receivedCallbackUrl: string | undefined;
     const controlledOAuth = {
       login: async (callbacks: {
         readonly signal: AbortSignal;
@@ -212,7 +214,7 @@ describe('credential ownership, encryption and recovery', () => {
         readonly prompt: (prompt: { readonly signal?: AbortSignal }) => Promise<string>;
       }) => {
         callbacks.notify({ type: 'auth_url', url: 'https://auth.openai.com/authorize?controlled=1' });
-        await callbacks.prompt({ signal: callbacks.signal });
+        receivedCallbackUrl = await callbacks.prompt({ signal: callbacks.signal });
         return {
           type: 'oauth',
           access: 'unused-controlled-access',
@@ -224,6 +226,11 @@ describe('credential ownership, encryption and recovery', () => {
       },
     } as unknown as NonNullable<Parameters<typeof startChatGPTOAuthLogin>[2]>;
     try {
+      await expect(startChatGPTOAuthLogin({
+        ...oauthRuntime,
+        auth: { ...oauthRuntime.auth, deploymentMode: 'managed' },
+      }, ownerAccountId, controlledOAuth)).rejects.toMatchObject({ code: 'managed_disabled', status: 403 });
+
       const ownerOAuthStart = await startChatGPTOAuthLogin(oauthRuntime, ownerAccountId, controlledOAuth);
       expect(new URL(ownerOAuthStart.authorizationUrl).host).toBe('auth.openai.com');
       const competingOwnerOAuthStart = startChatGPTOAuthLogin(oauthRuntime, ownerAccountId, controlledOAuth);
@@ -241,8 +248,30 @@ describe('credential ownership, encryption and recovery', () => {
         loginId: otherOAuthStart.loginId,
         status: 'pending',
       });
+      const otherCredentialsBeforeCallback = await callApi(baseUrl, otherCookie, '/api/account/credentials');
+      expect(otherCredentialsBeforeCallback.response.status).toBe(200);
+      expect(otherCredentialsBeforeCallback.payload).toEqual([]);
       await expect(cancelChatGPTOAuthLogin(ownerAccountId, ownerOAuthStart.loginId, oauthVault)).resolves.toBe(true);
-      await expect(cancelChatGPTOAuthLogin(otherAccountId, otherOAuthStart.loginId, oauthVault)).resolves.toBe(true);
+      const finalCallbackUrl = 'http://127.0.0.1:1455/auth/callback?code=controlled-code&state=controlled-state';
+      submitChatGPTOAuthCallback(otherAccountId, otherOAuthStart.loginId, finalCallbackUrl);
+      for (
+        let attempt = 0;
+        attempt < 40 && getChatGPTOAuthLogin(otherAccountId, otherOAuthStart.loginId).status !== 'connected';
+        attempt += 1
+      ) {
+        await delay(10);
+      }
+      expect(receivedCallbackUrl).toBe(finalCallbackUrl);
+      expect(getChatGPTOAuthLogin(otherAccountId, otherOAuthStart.loginId)).toMatchObject({ status: 'connected' });
+      const linkedOAuthMetadata = await oauthVault.listPersonalCredentials(otherAccountId);
+      expect(linkedOAuthMetadata).toHaveLength(1);
+      const linkedOAuthSecret = await oauthVault.readSecret({
+        ownerKind: 'account',
+        kind: 'provider_oauth',
+        accountId: otherAccountId,
+        credentialId: linkedOAuthMetadata[0]!.credentialId,
+      });
+      expect(linkedOAuthSecret).toContain('unused-controlled-access');
     } finally {
       await oauthDatabase.pool.end();
     }
@@ -254,7 +283,10 @@ describe('credential ownership, encryption and recovery', () => {
     expect(ownerPersonalCredentials.payload).toEqual([]);
     const otherPersonalCredentials = await callApi(baseUrl, otherCookie, '/api/account/credentials');
     expect(otherPersonalCredentials.response.status).toBe(200);
-    expect(otherPersonalCredentials.payload).toEqual([]);
+    expect(otherPersonalCredentials.payload).toHaveLength(1);
+    expect(otherPersonalCredentials.payload).toMatchObject([
+      { ownerKind: 'account', kind: 'provider_oauth', provider: 'openai' },
+    ]);
 
     const oauthAccessSecret = 'personal-oauth-access-for-disconnect';
     const oauthRefreshSecret = 'personal-oauth-refresh-for-disconnect';
@@ -443,7 +475,7 @@ describe('credential ownership, encryption and recovery', () => {
     copyFileSync(environment.masterKeyFile, masterKeyBackup);
     expect(await withCredentialVault((vault) => vault.status(), masterKeyBackup)).toMatchObject({
       keyState: 'ready',
-      credentialCount: 1,
+      credentialCount: 2,
     });
     const originalKeyring = readKeyring(masterKeyBackup);
     if (originalKeyring.status !== 'ready') throw new Error('The rotated key backup is unreadable.');

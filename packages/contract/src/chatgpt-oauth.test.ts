@@ -16,6 +16,10 @@ describe('ChatGPT OAuth contracts', () => {
     })).toBe(true);
     expect(Value.Check(ChatGPTOAuthLoginStartedSchema, {
       loginId,
+      authorizationUrl: 'not-a-uri',
+    })).toBe(false);
+    expect(Value.Check(ChatGPTOAuthLoginStartedSchema, {
+      loginId,
       authorizationUrl: 'https://auth.openai.com/api/accounts/authorize?state=opaque',
       accessToken: 'not-public',
     })).toBe(false);

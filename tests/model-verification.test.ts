@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { createDatabase } from '../packages/db/src/index';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ModelConfigurationRequest } from '../packages/contract/src/index';
-import { MentatClient } from '../packages/sdk/src/index';
+import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
@@ -12,11 +12,30 @@ let adminCookie = '';
 let providerAddress = '';
 let providerRequests: Record<string, unknown>[] = [];
 let providerAuthorizations: string[] = [];
-let nextProviderResponse: 'success' | 'busy' | 'quota' | 'unauthorized' | 'server_error' | 'invalid_tool' = 'success';
+let nextProviderResponse: 'success' | 'busy' | 'quota' | 'unauthorized' | 'server_error' | 'invalid_tool' | 'invalid_tool_text' | 'interrupted' = 'success';
 let server: ReturnType<typeof createServer>;
+let controlledResponseStarted: Promise<void> = Promise.resolve();
+let controlledResponseGate: Promise<void> = Promise.resolve();
+let markControlledResponseStarted: () => void = () => undefined;
+let releaseControlledResponse: () => void = () => undefined;
+
+function holdNextProviderResponse(): void {
+  controlledResponseStarted = new Promise((resolve) => { markControlledResponseStarted = resolve; });
+  controlledResponseGate = new Promise((resolve) => { releaseControlledResponse = resolve; });
+}
+
+function writeTextChunk(response: ServerResponse, text: string): void {
+  response.write(`data: ${JSON.stringify({
+    id: 'controlled',
+    object: 'chat.completion.chunk',
+    created: 1,
+    model: 'local-test-model',
+    choices: [{ index: 0, delta: { content: text }, finish_reason: null }],
+  })}\n\n`);
+}
 
 function sendToolResponse(response: ServerResponse, argumentsValue: Record<string, unknown> = { ready: true, summary: 'streamed' }): void {
-  response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+  if (!response.headersSent) response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
   response.write(`data: ${JSON.stringify({
     id: 'controlled',
     object: 'chat.completion.chunk',
@@ -63,6 +82,22 @@ async function startControlledProvider(): Promise<void> {
         response.end(JSON.stringify({ error: { message } }));
         return;
       }
+      if (responseMode === 'interrupted') {
+        response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+        writeTextChunk(response, 'Interruption saved in the provider attempt.');
+        markControlledResponseStarted();
+        await controlledResponseGate;
+        response.destroy();
+        return;
+      }
+      if (responseMode === 'invalid_tool_text') {
+        response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+        writeTextChunk(response, 'This rejected draft must disappear.');
+        markControlledResponseStarted();
+        await controlledResponseGate;
+        sendToolResponse(response, { ready: true, summary: 'streamed', unapproved: true });
+        return;
+      }
       sendToolResponse(response, responseMode === 'invalid_tool'
         ? { ready: true, summary: 'streamed', unapproved: true }
         : undefined);
@@ -99,6 +134,91 @@ function apiClient(): MentatClient {
 
 async function getSnapshot(verificationId: string): Promise<Record<string, unknown>> {
   return await apiClient().getModelVerification(verificationId) as unknown as Record<string, unknown>;
+}
+class ProjectProvisionalReader {
+  private readonly reader: ReadableStreamDefaultReader<Uint8Array>;
+  private buffer = '';
+  lastFrame = '';
+
+  constructor(stream: ReadableStream<Uint8Array>) {
+    this.reader = stream.getReader();
+  }
+
+  async next(kind: string): Promise<Record<string, unknown>> {
+    const deadline = Date.now() + 15_000;
+    const decoder = new TextDecoder();
+    while (Date.now() < deadline) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const result = await Promise.race([
+        this.reader.read(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`Timed out waiting for provisional ${kind}.`)), deadline - Date.now());
+        }),
+      ]).finally(() => clearTimeout(timer));
+      if (result.done) throw new Error('The project event stream ended before the provisional event arrived.');
+      this.buffer += decoder.decode(result.value, { stream: true });
+      while (true) {
+        const boundary = this.buffer.indexOf('\n\n');
+        if (boundary < 0) break;
+        const frame = this.buffer.slice(0, boundary).replaceAll('\r', '');
+        this.buffer = this.buffer.slice(boundary + 2);
+        const eventName = frame.split('\n').find((line) => line.startsWith('event: '))?.slice(7);
+        const dataLine = frame.split('\n').find((line) => line.startsWith('data: '));
+        if (eventName !== 'provisional' || !dataLine) continue;
+        const event = JSON.parse(dataLine.slice(6)) as Record<string, unknown>;
+        if (event.kind === kind) {
+          this.lastFrame = frame;
+          return event;
+        }
+      }
+    }
+    throw new Error(`Timed out waiting for provisional ${kind}.`);
+  }
+
+  async cancel(): Promise<void> {
+    await this.reader.cancel().catch(() => undefined);
+  }
+}
+
+async function openProjectStream(projectId: string, afterSeq: number): Promise<ProjectProvisionalReader> {
+  const response = await fetch(`${baseUrl}/api/projects/${projectId}/events?after=${afterSeq}`, {
+    headers: { cookie: adminCookie },
+  });
+  if (!response.ok || !response.body) throw new Error(`Project stream failed: ${response.status}.`);
+  return new ProjectProvisionalReader(response.body);
+}
+
+async function createReadyProject(): Promise<{ projectId: string; afterSeq: number }> {
+  const receipt = await apiClient().createProject({
+    commandId: newCommandId(),
+    topic: 'Testo provvisorio F13',
+    goal: {
+      expectedKnowledge: 'Ritrovare un testo dopo una disconnessione.',
+      expectedCapabilities: 'Distinguere un parziale dal contenuto confermato.',
+    },
+  });
+  const snapshot = await eventually(
+    () => apiClient().getProject(receipt.projectId),
+    (value) => value.status === 'ready',
+    'The F13 project did not finish creating.',
+  );
+  return { projectId: receipt.projectId, afterSeq: snapshot.asOfSeq };
+}
+
+async function configureLocalModel(role: ModelConfigurationRequest['role']) {
+  const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as Array<{ credentialId: string; kind: string }>;
+  const endpoint = credentials.find((credential) => credential.kind === 'provider_endpoint');
+  if (!endpoint) throw new Error('The controlled provider endpoint credential is missing.');
+  return apiClient().configureModel({
+    role,
+    provider: 'openai-compatible',
+    api: 'openai-completions',
+    accessMode: 'local',
+    model: 'local-test-model',
+    endpointCredentialId: endpoint.credentialId,
+    apiKeyCredentialId: null,
+    parameters: { reasoningEffort: role === 'solver' ? 'medium' : 'high' },
+  });
 }
 
 describe('tracked provider model verification', () => {
@@ -311,5 +431,116 @@ describe('tracked provider model verification', () => {
     );
     expect((recovered.attempts as Array<Record<string, unknown>>).map((attempt) => attempt.class)).toEqual(['failed', 'received']);
     expect(providerRequests).toHaveLength(9);
+  }, 30_000);
+  it('streams saved provider text, survives stream reconnection, and recovers interruption via API', async () => {
+    const project = await createReadyProject();
+    const configuration = await configureLocalModel('solver');
+    const unknownProject = await fetch(`${baseUrl}/api/models/verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({
+        role: 'solver',
+        modelConfigId: configuration.modelConfigId,
+        approved: true,
+        projectId: '123e4567-e89b-42d3-a456-426614174099',
+      }),
+    });
+    expect(unknownProject.status).toBe(404);
+
+    const firstStream = await openProjectStream(project.projectId, project.afterSeq);
+    holdNextProviderResponse();
+    nextProviderResponse = 'interrupted';
+    const receipt = await apiClient().verifyModel({
+      role: 'solver',
+      modelConfigId: configuration.modelConfigId,
+      approved: true,
+      projectId: project.projectId,
+    });
+    let recoveredStream: ProjectProvisionalReader | undefined;
+    try {
+      await controlledResponseStarted;
+      const delta = await firstStream.next('work_delta');
+      expect(delta).toMatchObject({
+        projectId: project.projectId,
+        workId: receipt.workId,
+        afterSeq: project.afterSeq,
+        position: 0,
+        text: 'Interruption saved in the provider attempt.',
+      });
+      expect(firstStream.lastFrame).not.toMatch(/^id:/m);
+      await firstStream.cancel();
+
+      recoveredStream = await openProjectStream(project.projectId, project.afterSeq);
+      const snapshot = await recoveredStream.next('work_snapshot');
+      expect(snapshot).toMatchObject({
+        projectId: project.projectId,
+        workId: receipt.workId,
+        afterSeq: project.afterSeq,
+        position: 'Interruption saved in the provider attempt.'.length,
+        text: 'Interruption saved in the provider attempt.',
+      });
+      expect(recoveredStream.lastFrame).not.toMatch(/^id:/m);
+
+      releaseControlledResponse();
+      const interrupted = await recoveredStream.next('work_interrupted');
+      expect(interrupted).toMatchObject({
+        workId: receipt.workId,
+        text: 'Interruption saved in the provider attempt.',
+      });
+      const finalSnapshot = await eventually(
+        () => getSnapshot(receipt.verificationId),
+        (value) => value.status === 'failed' || value.status === 'uncertain',
+        'The interrupted verification did not reach a durable failed/uncertain state.',
+      );
+      expect(finalSnapshot.interruptedResponse).toMatchObject({
+        workId: receipt.workId,
+        text: 'Interruption saved in the provider attempt.',
+      });
+      expect((await apiClient().getProject(project.projectId)).asOfSeq).toBe(project.afterSeq);
+    } finally {
+      releaseControlledResponse();
+      await firstStream.cancel();
+      await recoveredStream?.cancel();
+    }
+  }, 30_000);
+
+  it('withdraws rejected provider text before accepting a corrected verification', async () => {
+    const project = await createReadyProject();
+    const reviewer = (await apiClient().listModelConfigurations()).find((configuration) => configuration.role === 'reviewer');
+    if (!reviewer) throw new Error('The reviewer configuration was not linked.');
+    const stream = await openProjectStream(project.projectId, project.afterSeq);
+    holdNextProviderResponse();
+    nextProviderResponse = 'invalid_tool_text';
+    const receipt = await apiClient().verifyModel({
+      role: 'reviewer',
+      modelConfigId: reviewer.modelConfigId,
+      approved: true,
+      projectId: project.projectId,
+    });
+    try {
+      await controlledResponseStarted;
+      const delta = await stream.next('work_delta');
+      expect(delta).toMatchObject({
+        workId: receipt.workId,
+        position: 0,
+        text: 'This rejected draft must disappear.',
+      });
+      releaseControlledResponse();
+      const retracted = await stream.next('work_retracted');
+      expect(retracted).toMatchObject({ workId: receipt.workId, position: 0, text: '' });
+      const snapshot = await eventually(
+        () => getSnapshot(receipt.verificationId),
+        (value) => value.status === 'passed',
+        'The corrected verification did not finish.',
+      );
+      expect((snapshot.attempts as Array<Record<string, unknown>>).map((attempt) => [attempt.class, attempt.validation])).toEqual([
+        ['failed', 'refused'],
+        ['received', 'accepted'],
+      ]);
+      expect((await apiClient().getProject(project.projectId)).asOfSeq).toBe(project.afterSeq);
+    } finally {
+      releaseControlledResponse();
+      await stream.cancel();
+    }
   }, 30_000);
 });

@@ -32,6 +32,7 @@ export * from './assessment';
 export * from './evaluation-runs';
 export * from './provider-status';
 export * from './provider-disclosures';
+export * from './object-lifecycle';
 
 /** Queue that delivers a work item of this type; one place decides it for the web and the worker. */
 export function queueForWorkType(workType: string): string {

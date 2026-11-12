@@ -1,12 +1,61 @@
+import { createServer, type ServerResponse } from 'node:http';
+import { once } from 'node:events';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
+interface ControlledProvider {
+  readonly endpoint: string;
+  readonly started: Promise<void>;
+  release(): void;
+  close(): Promise<void>;
+}
+
+async function startInterruptedProvider(): Promise<ControlledProvider> {
+  let markStarted: () => void = () => undefined;
+  let release: () => void = () => undefined;
+  const started = new Promise<void>((resolve) => { markStarted = resolve; });
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const server = createServer((request, response: ServerResponse) => {
+    void (async () => {
+      for await (const chunk of request) void chunk;
+      response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+      response.write(`data: ${JSON.stringify({
+        id: 'browser-controlled',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'browser-test-model',
+        choices: [{ index: 0, delta: { content: 'Browser partial response survives reconnect.' }, finish_reason: null }],
+      })}\n\n`);
+      markStarted();
+      await gate;
+      response.destroy();
+    })();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('The browser provider did not bind a TCP port.');
+  return {
+    endpoint: `http://127.0.0.1:${address.port}/v1`,
+    started,
+    release,
+    close: async () => {
+      release();
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
+    },
+  };
+}
+
 test('a self-hosted administrator manages an account and only an enabled owner sees the tester panel', async ({ page, browser }, testInfo) => {
+  testInfo.setTimeout(90_000);
   const consoleRecords: string[] = [];
   const networkRecords: string[] = [];
 
   let mirror: Page | undefined;
   let learnerContext: BrowserContext | undefined;
   let releaseProjectEvents: () => void = () => undefined;
+  let controlledProvider: ControlledProvider | undefined;
   const redact = (text: string) => text.replace(/[A-Za-z0-9_-]{32,}/g, '[redacted]');
   page.on('console', (message) => {
     consoleRecords.push(JSON.stringify({ type: message.type(), text: redact(message.text()) }));
@@ -101,31 +150,82 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(mirrorPage.getByRole('listitem')).toContainText('Come un log replicato resta coerente.');
     await expect(mirrorPage.getByRole('listitem')).toContainText('Diagnosticare uno split brain.');
 
-    let forcedResync = false;
-    let detailSnapshotLoaded = false;
-    const streamCursors: string[] = [];
-    mirrorPage.on('response', (snapshotResponse) => {
-      const url = new URL(snapshotResponse.url());
-      if (url.pathname === `/api/projects/${receipt.projectId}`) detailSnapshotLoaded = true;
-    });
-    await mirrorPage.route('**/api/projects/*/events*', async (route) => {
-      const url = new URL(route.request().url());
-      if (!forcedResync) {
-        forcedResync = true;
-        url.searchParams.set('after', '999');
-      }
-      streamCursors.push(url.searchParams.get('after') ?? '');
-      await route.continue({ url: url.toString() });
-    });
+    controlledProvider = await startInterruptedProvider();
+    const setup = await page.evaluate(async ({ endpoint, projectId }) => {
+      const credentialResponse = await fetch('/api/admin/credentials', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'provider_endpoint', provider: 'openai-compatible', value: endpoint }),
+      });
+      const credential = await credentialResponse.json() as { credentialId: string };
+      const configurationResponse = await fetch('/api/models/configurations', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          role: 'solver',
+          provider: 'openai-compatible',
+          api: 'openai-completions',
+          accessMode: 'local',
+          model: 'browser-test-model',
+          endpointCredentialId: credential.credentialId,
+          apiKeyCredentialId: null,
+          parameters: { reasoningEffort: 'medium' },
+        }),
+      });
+      const configuration = await configurationResponse.json() as { modelConfigId: string };
+      const projectResponse = await fetch(`/api/projects/${projectId}`);
+      const project = await projectResponse.json() as { asOfSeq: number };
+      const verificationResponse = await fetch('/api/models/verify', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          role: 'solver',
+          modelConfigId: configuration.modelConfigId,
+          approved: true,
+          projectId,
+        }),
+      });
+      const verification = await verificationResponse.json() as { verificationId: string };
+      return {
+        credentialStatus: credentialResponse.status,
+        configurationStatus: configurationResponse.status,
+        verificationStatus: verificationResponse.status,
+        verificationId: verification.verificationId,
+        projectAsOfSeq: project.asOfSeq,
+      };
+    }, { endpoint: controlledProvider.endpoint, projectId: receipt.projectId });
+    expect(setup).toMatchObject({ credentialStatus: 200, configurationStatus: 201, verificationStatus: 202 });
+
+    await controlledProvider.started;
+    await expect(mirrorPage.getByRole('status').filter({ hasText: /Lavoro in corso da/ })).toBeVisible();
+    await expect(mirrorPage.getByText('Browser partial response survives reconnect.')).toBeVisible();
     await mirrorPage.reload();
-    await expect(mirrorPage.getByRole('listitem')).toContainText('Pronto');
-    await expect(mirrorPage.getByRole('listitem')).toContainText('Come un log replicato resta coerente.');
-    await expect(mirrorPage.getByRole('listitem')).toContainText('Diagnosticare uno split brain.');
-    await expect.poll(() => detailSnapshotLoaded).toBe(true);
-    await expect.poll(() => streamCursors.length).toBeGreaterThan(1);
-    expect(streamCursors[0]).toBe('999');
-    expect(streamCursors.at(-1)).toBe('2');
-    await mirrorPage.unroute('**/api/projects/*/events*');
+    await expect(mirrorPage.getByText('Browser partial response survives reconnect.')).toBeVisible();
+
+    controlledProvider.release();
+    await expect(mirrorPage.getByRole('status').filter({ hasText: 'Risposta interrotta. Ultimo testo salvato e recuperabile.' })).toBeVisible();
+    await expect.poll(async () => page.evaluate(async (verificationId) => {
+      const response = await fetch(`/api/models/verify/${verificationId}`);
+      return (await response.json() as { status: string }).status;
+    }, setup.verificationId)).toMatch(/^(failed|uncertain)$/);
+    const interruption = await page.evaluate(async (verificationId) => {
+      const response = await fetch(`/api/models/verify/${verificationId}`);
+      return await response.json() as { interruptedResponse: { text: string } | null };
+    }, setup.verificationId);
+    expect(interruption.interruptedResponse).toEqual({
+      workId: expect.any(String),
+      text: 'Browser partial response survives reconnect.',
+      savedAt: expect.any(String),
+    });
+    const finalProject = await page.evaluate(async (projectId) => {
+      const response = await fetch(`/api/projects/${projectId}`);
+      return await response.json() as { asOfSeq: number };
+    }, receipt.projectId);
+    expect(finalProject.asOfSeq).toBe(setup.projectAsOfSeq);
+    await controlledProvider.close();
+    controlledProvider = undefined;
+
+    await page.unroute('**/api/projects/*/events*');
 
     await page.bringToFront();
     await page.getByLabel('Argomento').fill('Progetto in conflitto');
@@ -143,8 +243,13 @@ test('a self-hosted administrator manages an account and only an enabled owner s
       };
       await route.continue({ postData: JSON.stringify({ ...input, commandId: receipt.commandId }) });
     });
+    const reusedResponse = page.waitForResponse((response) =>
+      response.url().endsWith('/api/projects') && response.request().method() === 'POST',
+    );
     await page.getByTestId('create-project').click();
-    await expect(page.getByRole('status')).toContainText('Questo identificatore è già stato usato con dati diversi.');
+    const reused = await reusedResponse;
+    expect(reused.status()).toBe(409);
+    expect(await reused.json()).toMatchObject({ error: 'command_id_reused' });
     await expect(page.getByRole('listitem')).toHaveCount(1);
     await page.unroute('**/api/projects');
     await mirrorPage.close();
@@ -186,42 +291,65 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(learnerRow).toContainText('account attivo');
     await learnerRow.getByRole('button', { name: 'Disattiva account' }).click();
     await expect(learnerRow).toContainText('account disattivato');
-    await expect(page.getByRole('status')).toContainText('nuovi lavori sono sospesi');
+    await expect(page.getByRole('status').filter({ hasText: 'nuovi lavori sono sospesi' }))
+      .toContainText('nuovi lavori sono sospesi');
     await learnerRow.getByRole('button', { name: 'Riattiva account' }).click();
     await expect(learnerRow).toContainText('account attivo');
 
     const instanceSecret = 'e2e-instance-key-secret-1001';
     await page.getByLabel('Credenziale').fill(instanceSecret);
     await page.getByRole('button', { name: 'Salva credenziale cifrata' }).click();
-    await expect(page.locator('p[aria-live="polite"]')).toContainText('Credenziale d’istanza aggiornata.');
-    await expect(page.getByText('ultime cifre: 1001')).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Credenziale d’istanza aggiornata.' }))
+      .toContainText('Credenziale d’istanza aggiornata.');
+    await expect(page.getByRole('listitem').filter({ hasText: 'ultime cifre: 1001' })).toBeVisible();
     await expect(page.locator('body')).not.toContainText(instanceSecret);
     await expect(page.locator('#instance-credential-value')).toHaveValue('');
 
     await page.goto('/account');
-    await page.getByLabel('Token di accesso').fill('e2e-personal-oauth-secret-2002');
-    await page.getByLabel('Token di rinnovo (opzionale)').fill('e2e-refresh-secret-3003');
-    await page.getByRole('button', { name: 'Collega OAuth' }).click();
-    await expect(page.locator('p[aria-live="polite"]')).toContainText('OAuth collegato.');
-    await expect(page.getByText(/ultime cifre: 2002/)).toBeVisible();
-    await expect(page.locator('body')).not.toContainText('e2e-personal-oauth-secret-2002');
-    await expect(page.locator('body')).not.toContainText('e2e-refresh-secret-3003');
+    await expect(page.getByRole('heading', { name: 'Informazioni sui dati condivisi con i provider' })).toBeVisible();
+    await expect(page.getByText('Categorie previste: problema, risposta e codice pertinente.')).toBeVisible();
+    await expect(page.getByText(/non dichiarate o non note per questo endpoint personalizzato/)).toBeVisible();
+    await page.getByRole('button', { name: 'Ho letto l’informativa per Solver' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Informativa per Solver presa visione.' }))
+      .toContainText('Informativa per Solver presa visione.');
+    await expect(page.getByRole('status').filter({ hasText: 'Informativa per Solver presa visione.' }))
+      .toContainText('Non è una scelta di consenso alla telemetria.');
+
+    await page.getByRole('button', { name: 'Collega ChatGPT' }).click();
+    const authorizationLink = page.getByRole('link', { name: 'Apri ChatGPT per autorizzare' });
+    await expect(authorizationLink).toHaveAttribute('href', /^https:\/\/auth\.openai\.com\//);
+    const authorizationUrl = new URL(await authorizationLink.getAttribute('href') ?? '');
+    const agentHostId = authorizationUrl.searchParams.get('ext_agent_host_id');
+    expect(agentHostId).toMatch(/^urn:uuid:[0-9a-f-]{36}$/i);
+    await expect(page.getByText('Accesso ChatGPT in attesa di autorizzazione.', { exact: true })).toBeVisible();
+    await expect(page.getByLabel('URL di reindirizzamento ChatGPT')).toBeVisible();
+    await page.getByRole('button', { name: 'Annulla connessione' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Connessione ChatGPT annullata.' }))
+      .toContainText('Connessione ChatGPT annullata.');
+
+    await page.getByRole('button', { name: 'Collega ChatGPT' }).click();
+    const repeatedAuthorizationLink = page.getByRole('link', { name: 'Apri ChatGPT per autorizzare' });
+    await expect(repeatedAuthorizationLink).toBeVisible();
+    const repeatedAuthorizationUrl = new URL(await repeatedAuthorizationLink.getAttribute('href') ?? '');
+    expect(repeatedAuthorizationUrl.searchParams.get('ext_agent_host_id')).toBe(agentHostId);
+    await page.getByRole('button', { name: 'Annulla connessione' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Connessione ChatGPT annullata.' }))
+      .toContainText('Connessione ChatGPT annullata.');
 
     await page.getByLabel('ID della fonte').fill('11111111-1111-4111-8111-111111111111');
     await page.getByLabel('Origine HTTPS autorizzata').fill('https://git.example.test');
     await page.getByLabel('Token Git in sola lettura').fill('e2e-git-secret-4004');
     await page.getByRole('button', { name: 'Collega token Git' }).click();
-    await expect(page.locator('p[aria-live="polite"]')).toContainText('Token Git collegato');
-    await expect(page.getByText(/ultime cifre: 4004/)).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Token Git collegato' }))
+      .toContainText('Token Git collegato');
+    await expect(page.getByRole('listitem').filter({ hasText: 'ultime cifre: 4004' })).toBeVisible();
     await expect(page.locator('body')).not.toContainText('e2e-git-secret-4004');
     await page.getByRole('button', { name: 'Scollega token Git' }).click();
-    await expect(page.locator('p[aria-live="polite"]')).toContainText('Revocalo anche presso il servizio Git');
-    await page.getByRole('button', { name: 'Scollega OAuth' }).click();
-    await expect(page.locator('p[aria-live="polite"]')).toContainText('Revoca la sessione presso il provider');
+    await expect(page.getByRole('status').filter({ hasText: 'Revocalo anche presso il servizio Git' }))
+      .toContainText('Revocalo anche presso il servizio Git');
+
     for (const secret of [
       'e2e-instance-key-secret-1001',
-      'e2e-personal-oauth-secret-2002',
-      'e2e-refresh-secret-3003',
       'e2e-git-secret-4004',
     ]) {
       expect(consoleRecords.join('\n')).not.toContain(secret);
@@ -267,7 +395,8 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(learnerPage.getByRole('status')).toContainText('Progetto creato: Progetto account di prova.');
 
     await learnerRow.getByRole('button', { name: 'Abilita vista tester per learner@example.test' }).click();
-    await expect(page.getByRole('status')).toContainText('Vista tester abilitata per il titolare');
+    await expect(page.getByRole('status').filter({ hasText: 'Vista tester abilitata per il titolare' }))
+      .toContainText('Vista tester abilitata per il titolare');
     const enabledViewResponse = learnerPage.waitForResponse((response) =>
       new URL(response.url()).pathname === '/api/account/tester-view',
     );
@@ -311,6 +440,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(panel).not.toContainText(testerReceipt.projectId);
   } finally {
     await learnerContext?.close();
+    await controlledProvider?.close();
     releaseProjectEvents();
     await mirror?.close();
     const browserState = await page.evaluate(() => {

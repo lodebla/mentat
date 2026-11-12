@@ -21,6 +21,7 @@ import {
   recoverRunningModelVerifications,
   recordModelConfigurationErrorAttempt,
   recordProviderAttemptReceived,
+  recordProviderAttemptPartialText,
   recordProviderAttemptRequestCapabilities,
   recordProviderRejectionAndRequeue,
   startModelVerification,
@@ -396,6 +397,37 @@ export async function processProviderVerification(input: ProviderVerificationWor
     const prompt = decision.reason === 'correction'
       ? 'The preceding response did not satisfy the required technical check. Correct the output and call the required verification tool.'
       : 'Run the single approved technical verification now.';
+    let partialText = '';
+    let persistedText = '';
+    let partialSave = Promise.resolve();
+    let partialSaveError: unknown;
+    let partialSaveStopped = false;
+    const queuePartialSave = () => {
+      partialSave = partialSave.then(async () => {
+        const text = partialText;
+        if (text === persistedText) return;
+        await recordProviderAttemptPartialText(database.pool, {
+          providerAttemptId,
+          text,
+          savedAt: input.now(),
+        });
+        persistedText = text;
+      }).catch((error: unknown) => {
+        partialSaveError = error;
+      });
+      return partialSave;
+    };
+    const partialSaveTimer = setInterval(() => void queuePartialSave(), 1_000);
+    const stopPartialSave = async () => {
+      if (!partialSaveStopped) {
+        clearInterval(partialSaveTimer);
+        partialSaveStopped = true;
+        await queuePartialSave();
+      } else {
+        await partialSave;
+      }
+      if (partialSaveError) throw partialSaveError;
+    };
     try {
       const result = await invokePiAi({
         ...session,
@@ -408,7 +440,11 @@ export async function processProviderVerification(input: ProviderVerificationWor
           await recordProviderAttemptRequestCapabilities(database.pool, providerAttemptId, session.capabilities);
           return requestPayload;
         },
+        onEvent: (event) => {
+          if (event.type === 'text_delta') partialText += event.delta;
+        },
       });
+      await stopPartialSave();
       const usage = usageFromMessage(result.message);
       const cost = costOfInvocation({
         attemptClass: 'received',
@@ -433,6 +469,7 @@ export async function processProviderVerification(input: ProviderVerificationWor
       if (!received) throw new Error('Provider response was not persisted.');
       if (await validateReceived(database, verification, received, session.capabilities, completedAt)) return;
     } catch (error) {
+      if (!partialSaveStopped) await stopPartialSave();
       const observation = observationForError(error);
       const classification = classifyProviderAttempt(observation);
       const completedAt = input.now();

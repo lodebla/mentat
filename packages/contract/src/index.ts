@@ -1,14 +1,6 @@
-import { FormatRegistry, Type, type Static, type TSchema } from '@sinclair/typebox';
+import './formats';
+import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
-
-FormatRegistry.Set('email', (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value));
-FormatRegistry.Set('uuid', (value) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value));
-FormatRegistry.Set(
-  'date-time',
-  (value) =>
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
-    Number.isFinite(Date.parse(value)),
-);
 
 export const UuidSchema = Type.String({ format: 'uuid' });
 export const ObjectReferencesSchema = Type.Record(Type.String({ minLength: 1 }), UuidSchema, { minProperties: 1 });
@@ -370,6 +362,45 @@ export const CompletedReceiptSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+export const LifecycleObjectTypeSchema = Type.Union([
+  Type.Literal('project'),
+  Type.Literal('roadmap_concept'),
+  Type.Literal('roadmap_target'),
+  Type.Literal('source'),
+  Type.Literal('attachment'),
+]);
+
+export const ObjectLifecycleTransitionSchema = Type.Union([
+  Type.Literal('archived'),
+  Type.Literal('restored'),
+]);
+
+export const ObjectLifecycleEventSchema = Type.Object(
+  {
+    projectId: UuidSchema,
+    objectType: LifecycleObjectTypeSchema,
+    objectId: Type.String({ minLength: 1, maxLength: 200, pattern: '\\S' }),
+    transition: ObjectLifecycleTransitionSchema,
+    occurredAt: IsoDateTimeSchema,
+  },
+  { additionalProperties: false },
+);
+
+export const ArchiveProjectRequestSchema = Type.Object(
+  { commandId: UuidV7Schema },
+  { additionalProperties: false },
+);
+
+export const ProjectArchiveResponseSchema = Type.Object(
+  {
+    receipt: CompletedReceiptSchema,
+    lifecycle: ObjectLifecycleEventSchema,
+    retained: Type.Literal(true),
+    excludedFromOrdinaryUse: Type.Literal(true),
+  },
+  { additionalProperties: false },
+);
+
 
 export const CommandReceiptSchema = Type.Union([AcceptedReceiptSchema, CompletedReceiptSchema]);
 
@@ -384,6 +415,7 @@ export const ProjectSnapshotSchema = Type.Object(
     asOfSeq: Type.Integer({ minimum: 0 }),
     createdAt: IsoDateTimeSchema,
     updatedAt: IsoDateTimeSchema,
+    archivedAt: Type.Optional(Type.Union([IsoDateTimeSchema, Type.Null()])),
   },
   { additionalProperties: false },
 );
@@ -394,6 +426,7 @@ export const ProjectSummarySchema = Type.Object(
     topic: Type.String({ minLength: 1, maxLength: 100 }),
     status: ProjectStateSchema,
     asOfSeq: Type.Integer({ minimum: 0 }),
+    archivedAt: Type.Optional(Type.Union([IsoDateTimeSchema, Type.Null()])),
   },
   { additionalProperties: false },
 );
@@ -446,6 +479,7 @@ function confirmedProjectEventSchema<T extends string, S extends TSchema>(type: 
 const projectEventSchemas = [
   confirmedProjectEventSchema('project_creation_accepted', ProjectSnapshotSchema),
   confirmedProjectEventSchema('project_created', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('project_archived', ProjectSnapshotSchema),
   confirmedProjectEventSchema('project_creation_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_answer_submitted', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_difficulty_closed', ExerciseViewSchema),
@@ -470,6 +504,24 @@ const ProvisionalTurnEventSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+const ProvisionalWorkTextEventSchema = Type.Object(
+  {
+    v: Type.Literal(1),
+    projectId: UuidSchema,
+    kind: Type.Union([
+      Type.Literal('work_delta'),
+      Type.Literal('work_retracted'),
+      Type.Literal('work_snapshot'),
+      Type.Literal('work_interrupted'),
+    ]),
+    workId: UuidSchema,
+    afterSeq: Type.Integer({ minimum: 0 }),
+    position: Type.Integer({ minimum: 0 }),
+    text: Type.String(),
+  },
+  { additionalProperties: false },
+);
+
 
 const ProvisionalProviderBusyEventSchema = Type.Object(
   {
@@ -497,6 +549,7 @@ const ProvisionalWorkProgressEventSchema = Type.Object(
 
 export const ProvisionalProjectEventSchema = Type.Union([
   ProvisionalTurnEventSchema,
+  ProvisionalWorkTextEventSchema,
   ProvisionalProviderBusyEventSchema,
   ProvisionalWorkProgressEventSchema,
 ]);
@@ -593,6 +646,12 @@ export type AccountClosingError = Static<typeof AccountClosingErrorSchema>;
 export type CommandIdReusedError = Static<typeof CommandIdReusedErrorSchema>;
 export type CommandError = Static<typeof CommandErrorSchema>;
 export type CompletedReceipt = Static<typeof CompletedReceiptSchema>;
+export type LifecycleObjectType = Static<typeof LifecycleObjectTypeSchema>;
+export type ObjectLifecycleTransition = Static<typeof ObjectLifecycleTransitionSchema>;
+export type ObjectLifecycleEvent = Static<typeof ObjectLifecycleEventSchema>;
+export type ArchiveProjectRequest = Static<typeof ArchiveProjectRequestSchema>;
+export type ProjectArchiveResponse = Static<typeof ProjectArchiveResponseSchema>;
+
 export type CommandReceipt = Static<typeof CommandReceiptSchema>;
 export type ProjectEventRefs = Static<typeof ProjectEventRefsSchema>;
 export type ProvisionalProjectEvent = Static<typeof ProvisionalProjectEventSchema>;

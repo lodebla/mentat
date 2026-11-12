@@ -29,7 +29,11 @@ interface InstanceCredentialMetadata {
 }
 
 export class ModelRequestError extends Error {
-  constructor(readonly code: 'invalid_request' | 'credential_missing' | 'configuration_missing' | 'verification_active' | 'verification_missing', message: string, readonly status: number) {
+  constructor(
+    readonly code: 'invalid_request' | 'credential_missing' | 'configuration_missing' | 'verification_active' | 'verification_missing' | 'project_missing',
+    message: string,
+    readonly status: number,
+  ) {
     super(message);
   }
 }
@@ -112,11 +116,24 @@ export async function approveProviderModelVerification(
   if (!Value.Check(ModelVerificationRequestSchema, input)) {
     throw new ModelRequestError('invalid_request', 'Approval must explicitly name a role and approved=true.', 400);
   }
-  const request = input as { readonly role: string; readonly approved: true; readonly modelConfigId?: string };
+  const request = input as { readonly role: string; readonly approved: true; readonly modelConfigId?: string; readonly projectId?: string };
   const configuration = await getModelConfiguration(runtime.database.pool, request.role, request.modelConfigId);
   if (!configuration) throw new ModelRequestError('configuration_missing', 'No model configuration is linked to that role.', 404);
   if (await findActiveModelVerification(runtime.database.pool, request.role)) {
     throw new ModelRequestError('verification_active', 'A verification for this role is already queued or running.', 409);
+  }
+
+  let projectAfterSeq: number | null = null;
+  if (request.projectId) {
+    const project = await runtime.database.pool.query<{ after_seq: number }>(
+      `SELECT COALESCE(max(e.seq), 0)::int AS after_seq
+       FROM projects p LEFT JOIN project_events e ON e.project_id = p.id
+       WHERE p.id = $1 AND p.account_id = $2
+       GROUP BY p.id`,
+      [request.projectId, accountId],
+    );
+    if (!project.rows[0]) throw new ModelRequestError('project_missing', 'Project not found.', 404);
+    projectAfterSeq = project.rows[0].after_seq;
   }
 
   const now = runtime.clock.now();
@@ -129,6 +146,8 @@ export async function approveProviderModelVerification(
       workId,
       cycleId,
       requestedByAccountId: accountId,
+      projectId: request.projectId ?? null,
+      projectAfterSeq,
       configuration,
       approvedAt: now,
       acceptedAt: now,
@@ -136,6 +155,9 @@ export async function approveProviderModelVerification(
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code === '23505') {
       throw new ModelRequestError('verification_active', 'A verification for this role is already queued or running.', 409);
+    }
+    if (error && typeof error === 'object' && 'code' in error && error.code === '23503' && request.projectId) {
+      throw new ModelRequestError('project_missing', 'Project not found.', 404);
     }
     throw error;
   }
@@ -152,6 +174,7 @@ export async function approveProviderModelVerification(
     workId,
     role: request.role as ModelVerificationReceipt['role'],
     modelConfigId: configuration.modelConfigId,
+    ...(request.projectId ? { projectId: request.projectId } : {}),
     acceptedAt: now.toISOString(),
   };
 }

@@ -74,7 +74,15 @@ describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => 
 
   it('isolates API and CLI requesters and serializes concurrent refreshes per account', async () => {
     const client = adminClient();
-    const configurations: ModelConfigurationRequest[] = ['reviewer', 'tutor', 'solver'].map((role) => ({
+    const configurations: ModelConfigurationRequest[] = [
+      'reviewer',
+      'tutor',
+      'solver',
+      'exercise_generator',
+      'roadmap_generator',
+      'artifact_generator',
+      'continuity_summary',
+    ].map((role) => ({
       role: role as ModelConfigurationRequest['role'],
       provider: 'openai',
       api: 'openai-responses',
@@ -143,7 +151,7 @@ describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => 
     await database.pool.query('UPDATE accounts SET is_admin = false WHERE id = $1', [firstAdminId]);
     await database.pool.query('UPDATE accounts SET is_admin = true WHERE id = $1', [secondAdminId]);
     const cliReceipts = JSON.parse(await environment.runCli(['models', 'verify'])) as Array<{ verificationId: string }>;
-    expect(cliReceipts).toHaveLength(3);
+    expect(cliReceipts).toHaveLength(7);
     const cliVerifications = await Promise.all(cliReceipts.map((receipt) => getModelVerification(database.pool, receipt.verificationId)));
     expect(cliVerifications.every((verification) => verification?.requestedByAccountId === secondAdminId)).toBe(true);
 
