@@ -426,19 +426,22 @@ it('stops a silent Git server using the configured silence limit', async () => {
   }
 }, 90_000);
 
-it('reports the largest included folders when configured text limits are exceeded, then permits a clean retry', async () => {
+it.each([
+  { name: 'text', limit: { repositoryMaxTextBytes: 20 } },
+  { name: 'file count', limit: { repositoryMaxFiles: 1 } },
+])('reports the largest folders when the configured $name limit is exceeded, then permits a clean retry', async ({ name, limit }) => {
   const originalEnvironment = environment;
   const originalCookie = cookie;
   const previousLimits = process.env.MENTAT_LIMITS_FILE;
   const limitsFile = join(fixtureDirectory, 'small-limits.json');
   const limits = JSON.parse(readFileSync('config/limits.json', 'utf8')) as Record<string, number>;
-  writeFileSync(limitsFile, JSON.stringify({ ...limits, repositoryMaxTextBytes: 20 }));
+  writeFileSync(limitsFile, JSON.stringify({ ...limits, ...limit }));
   process.env.MENTAT_LIMITS_FILE = limitsFile;
   let isolated: TestEnvironment | undefined;
   try {
     const source = join(fixtureDirectory, 'source');
     mkdirSync(join(source, 'largest'), { recursive: true });
-    writeFileSync(join(source, 'largest', 'file.txt'), 'A sizeable text file\n');
+    writeFileSync(join(source, 'largest', `${name}.txt`), 'A sizeable text file\n');
     git(['add', '.'], source);
     git(['commit', '-m', 'Add a folder'], source);
     git(['push', 'origin', 'refs/heads/main'], source);
