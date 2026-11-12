@@ -1,0 +1,209 @@
+import { Type, type Static, type TSchema } from '@sinclair/typebox';
+import { Value } from '@sinclair/typebox/value';
+import type { PedagogicalAction, TutorToolCall } from '@mentat/engine';
+
+/**
+ * The Tutor's tools (product spec §12): the tool name is the action. Schemas and registry
+ * live together so every structured call is validated the same way before any effect.
+ */
+
+const Text = Type.String({ minLength: 1 });
+
+export const CodeRefSchema = Type.Object(
+  {
+    path: Text,
+    startLine: Type.Optional(Type.Integer({ minimum: 1 })),
+    endLine: Type.Optional(Type.Integer({ minimum: 1 })),
+  },
+  { additionalProperties: false },
+);
+
+export const StaticArtifactRequestSchema = Type.Object(
+  { type: Type.Union([Type.Literal('diagram'), Type.Literal('chart')]), goal: Text },
+  { additionalProperties: false },
+);
+
+export const PresentationSchema = Type.Object(
+  {
+    message: Text,
+    artifacts: Type.Optional(Type.Array(StaticArtifactRequestSchema)),
+    codeRefs: Type.Optional(Type.Array(CodeRefSchema)),
+  },
+  { additionalProperties: false },
+);
+
+export const InteractiveChartRequestSchema = Type.Object(
+  { type: Type.Literal('interactive_chart'), goal: Text },
+  { additionalProperties: false },
+);
+
+const StepSchema = Type.Object(
+  {
+    text: Text,
+    artifacts: Type.Optional(Type.Array(StaticArtifactRequestSchema)),
+    codeRefs: Type.Optional(Type.Array(CodeRefSchema)),
+  },
+  { additionalProperties: false },
+);
+
+const RevealSchema = Type.Object(
+  {
+    text: Text,
+    artifacts: Type.Optional(Type.Array(StaticArtifactRequestSchema)),
+    chart: Type.Optional(InteractiveChartRequestSchema),
+  },
+  { additionalProperties: false },
+);
+
+export const ArtifactSpecSchema = Type.Union([
+  Type.Object({ type: Type.Literal('steps'), steps: Type.Array(StepSchema, { minItems: 2, maxItems: 8 }) }, { additionalProperties: false }),
+  Type.Object(
+    {
+      type: Type.Literal('compare'),
+      alternatives: Type.Array(Text, { minItems: 2, maxItems: 4 }),
+      criteria: Type.Array(Text, { minItems: 2, maxItems: 6 }),
+      /** cells[criterion][alternative] */
+      cells: Type.Array(Type.Array(Text)),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    { type: Type.Literal('predict'), question: Text, options: Type.Array(Text, { minItems: 2, maxItems: 5 }), reveal: RevealSchema },
+    { additionalProperties: false },
+  ),
+  InteractiveChartRequestSchema,
+]);
+
+const base = { conceptId: Text, intent: Text, presentation: PresentationSchema };
+
+export const AskArgsSchema = Type.Object(
+  {
+    ...base,
+    response: Type.Union([
+      Type.Object({ kind: Type.Literal('free_text') }, { additionalProperties: false }),
+      Type.Object({ kind: Type.Literal('choice'), options: Type.Array(Text, { minItems: 2 }) }, { additionalProperties: false }),
+    ]),
+  },
+  { additionalProperties: false },
+);
+export const ExplainArgsSchema = Type.Object(base, { additionalProperties: false });
+export const ArtifactArgsSchema = Type.Object({ ...base, artifact: ArtifactSpecSchema }, { additionalProperties: false });
+export const ExerciseArgsSchema = Type.Object(
+  { ...base, knowledgeTarget: Text, level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]) },
+  { additionalProperties: false },
+);
+export const NextArgsSchema = Type.Object(
+  { reason: Type.Union([Type.Literal('objective_met'), Type.Literal('stuck'), Type.Literal('learner_request')]) },
+  { additionalProperties: false },
+);
+export const ReadNodeArgsSchema = Type.Object({ conceptId: Text }, { additionalProperties: false });
+export const ListArtifactsArgsSchema = Type.Object({ conceptId: Text }, { additionalProperties: false });
+
+export type CodeRefArgs = Static<typeof CodeRefSchema>;
+export type Presentation = Static<typeof PresentationSchema>;
+export type StaticArtifactRequest = Static<typeof StaticArtifactRequestSchema>;
+export type ArtifactSpec = Static<typeof ArtifactSpecSchema>;
+export type AskArgs = Static<typeof AskArgsSchema>;
+export type ExplainArgs = Static<typeof ExplainArgsSchema>;
+export type ArtifactArgs = Static<typeof ArtifactArgsSchema>;
+export type ExerciseArgs = Static<typeof ExerciseArgsSchema>;
+export type NextArgs = Static<typeof NextArgsSchema>;
+
+export interface TutorToolDefinition {
+  readonly name: string;
+  readonly kind: 'pedagogical' | 'internal';
+  readonly description: string;
+  readonly parameters: TSchema;
+  /** Checks that a schema cannot express; returns the reason given back to the Tutor. */
+  readonly refine?: (args: never) => string | undefined;
+}
+
+function refineArtifact(args: ArtifactArgs): string | undefined {
+  const { artifact } = args;
+  if (artifact.type !== 'compare') return undefined;
+  const complete =
+    artifact.cells.length === artifact.criteria.length &&
+    artifact.cells.every((row) => row.length === artifact.alternatives.length && row.every((cell) => cell.trim() !== ''));
+  return complete ? undefined : '/artifact/cells deve avere una riga per criterio e una cella non vuota per alternativa';
+}
+
+function refineCodeRefs(refs: readonly CodeRefArgs[] | undefined, path: string): string | undefined {
+  const index = (refs ?? []).findIndex((ref) => ref.startLine !== undefined && ref.endLine !== undefined && ref.endLine < ref.startLine);
+  return index === -1 ? undefined : `${path}/${index} endLine non può precedere startLine`;
+}
+
+function refinePresented(args: { presentation: Presentation; artifact?: ArtifactSpec }): string | undefined {
+  const fromSteps =
+    args.artifact?.type === 'steps'
+      ? args.artifact.steps.map((step, index) => refineCodeRefs(step.codeRefs, `/artifact/steps/${index}/codeRefs`)).find((problem) => problem !== undefined)
+      : undefined;
+  return refineCodeRefs(args.presentation.codeRefs, '/presentation/codeRefs') ?? fromSteps ?? (args.artifact ? refineArtifact(args as ArtifactArgs) : undefined);
+}
+
+/** The five pedagogical actions and the two internal tools every project has. */
+export const CORE_TUTOR_TOOLS: readonly TutorToolDefinition[] = [
+  { name: 'ask', kind: 'pedagogical', description: 'Fai una domanda non valutata al learner.', parameters: AskArgsSchema, refine: refinePresented },
+  { name: 'explain', kind: 'pedagogical', description: 'Spiega; il learner prosegue scrivendo in chat.', parameters: ExplainArgsSchema, refine: refinePresented },
+  { name: 'artifact', kind: 'pedagogical', description: 'Mostra un blocco interattivo: steps, compare, predict o interactive_chart.', parameters: ArtifactArgsSchema, refine: refinePresented },
+  { name: 'exercise', kind: 'pedagogical', description: 'Proponi un esercizio valutato su un target e un livello; l’esercizio lo sceglie il sistema.', parameters: ExerciseArgsSchema, refine: refinePresented },
+  { name: 'next', kind: 'pedagogical', description: 'Segnala la fine dell’attività; il passo successivo lo decide il codice.', parameters: NextArgsSchema },
+  { name: 'read_node', kind: 'internal', description: 'Leggi target, stato e prerequisiti di un nodo della roadmap.', parameters: ReadNodeArgsSchema },
+  { name: 'list_artifacts', kind: 'internal', description: 'Elenca gli artefatti già validati di un nodo.', parameters: ListArtifactsArgsSchema },
+];
+
+export interface TutorToolRegistry {
+  readonly tools: readonly TutorToolDefinition[];
+  /** Returns a registry that also offers `tools`; names must be new. */
+  with(tools: readonly TutorToolDefinition[]): TutorToolRegistry;
+  /**
+   * Validates one model tool call and returns what the turn rules judge, plus the typed
+   * arguments when they are valid.
+   */
+  parse(name: string, args: unknown): { readonly call: TutorToolCall; readonly args?: unknown };
+}
+
+export function createTutorToolRegistry(tools: readonly TutorToolDefinition[] = CORE_TUTOR_TOOLS): TutorToolRegistry {
+  const byName = new Map<string, TutorToolDefinition>();
+  for (const tool of tools) {
+    if (byName.has(tool.name)) throw new Error(`Tutor tool «${tool.name}» is registered twice.`);
+    byName.set(tool.name, tool);
+  }
+  return {
+    tools,
+    with: (more) => createTutorToolRegistry([...tools, ...more]),
+    parse(name, args) {
+      const tool = byName.get(name);
+      if (!tool) return { call: { kind: 'unknown', name } };
+      const first = Value.Check(tool.parameters, args) ? undefined : Value.Errors(tool.parameters, args).First();
+      const argumentError = first
+        ? `${first.path || '/'} ${first.message}`
+        : (tool.refine as ((value: unknown) => string | undefined) | undefined)?.(args);
+      if (tool.kind === 'internal') {
+        return argumentError === undefined ? { call: { kind: 'internal', name }, args } : { call: { kind: 'internal', name, argumentError } };
+      }
+      const action = name as PedagogicalAction;
+      if (argumentError !== undefined) return { call: { kind: 'pedagogical', action, argumentError } };
+      const reason = action === 'next' ? (args as NextArgs).reason : undefined;
+      return { call: reason === undefined ? { kind: 'pedagogical', action } : { kind: 'pedagogical', action, reason }, args };
+    },
+  };
+}
+
+/**
+ * The text description of a Tutor-written block, composed by code for the Tutor's context
+ * and for screen readers. Generated diagrams and charts get theirs from the generator.
+ */
+export function summarizeArtifactSpec(artifact: ArtifactSpec): string {
+  switch (artifact.type) {
+    case 'steps':
+      return `Percorso in ${artifact.steps.length} passi. ${artifact.steps.map((step, index) => `Passo ${index + 1}: ${step.text}`).join(' ')}`;
+    case 'compare':
+      return `Confronto fra ${artifact.alternatives.join(', ')}. ${artifact.criteria
+        .map((criterion, row) => `${criterion}: ${artifact.alternatives.map((alternative, column) => `${alternative} — ${artifact.cells[row]?.[column] ?? ''}`).join('; ')}.`)
+        .join(' ')}`;
+    case 'predict':
+      return `Previsione: ${artifact.question} Opzioni: ${artifact.options.join('; ')}.`;
+    case 'interactive_chart':
+      return `Grafico interattivo: ${artifact.goal}`;
+  }
+}
