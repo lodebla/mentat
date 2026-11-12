@@ -2,6 +2,7 @@ import {
   bigserial,
   boolean,
   check,
+  customType,
   date,
   foreignKey,
   index,
@@ -16,6 +17,9 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType: () => 'bytea',
+});
 
 export const accounts = pgTable(
   'accounts',
@@ -350,6 +354,112 @@ export const projectEventDeliveries = pgTable(
     }).onDelete('cascade'),
     index('project_event_deliveries_retention_idx').on(table.recordedAt),
     uniqueIndex('project_event_deliveries_event_id_unique').on(table.eventId),
+  ],
+);
+
+export const repositorySources = pgTable(
+  'repository_sources',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+    url: text('url').notNull(),
+    ref: text('ref').notNull(),
+    currentSnapshotId: uuid('current_snapshot_id'),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [uniqueIndex('repository_sources_project_unique').on(table.projectId)],
+);
+
+export const repositorySnapshots = pgTable(
+  'repository_snapshots',
+  {
+    id: uuid('id').primaryKey(),
+    sourceId: uuid('source_id').notNull().references(() => repositorySources.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+    commitId: text('commit_id').notNull(),
+    ref: text('ref').notNull(),
+    counts: jsonb('counts').$type<{ files: number; bytes: number; excluded: number }>().notNull(),
+    importReport: jsonb('import_report').$type<{
+      counts: { files: number; bytes: number; excluded: number };
+      excluded: Array<{ path: string; reason: string; commit?: string }>;
+      excludedByReason: Record<string, number>;
+    }>().notNull(),
+    excludedPaths: jsonb('excluded_paths').$type<readonly string[]>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [index('repository_snapshots_source_created_idx').on(table.sourceId, table.createdAt)],
+);
+
+export const repositoryContents = pgTable(
+  'repository_contents',
+  {
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    digest: text('digest').notNull(),
+    byteSize: integer('byte_size').notNull(),
+    content: bytea('content').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.accountId, table.digest] }),
+    check('repository_contents_digest_check', sql`${table.digest} ~ '^[a-f0-9]{64}$'`),
+    check('repository_contents_byte_size_check', sql`${table.byteSize} >= 0`),
+  ],
+);
+
+export const repositorySnapshotFiles = pgTable(
+  'repository_snapshot_files',
+  {
+    snapshotId: uuid('snapshot_id').notNull().references(() => repositorySnapshots.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id').notNull(),
+    path: text('path').notNull(),
+    kind: text('kind').notNull(),
+    digest: text('digest').notNull(),
+    aliasTargetPath: text('alias_target_path'),
+  },
+  (table) => [
+    primaryKey({ columns: [table.snapshotId, table.path] }),
+    foreignKey({
+      columns: [table.accountId, table.digest],
+      foreignColumns: [repositoryContents.accountId, repositoryContents.digest],
+      name: 'repository_snapshot_files_content_fk',
+    }).onDelete('cascade'),
+    check('repository_snapshot_files_kind_check', sql`${table.kind} in ('file', 'alias')`),
+    check(
+      'repository_snapshot_files_alias_check',
+      sql`(${table.kind} = 'file' AND ${table.aliasTargetPath} IS NULL) OR (${table.kind} = 'alias' AND ${table.aliasTargetPath} IS NOT NULL)`,
+    ),
+    index('repository_snapshot_files_path_idx').on(table.accountId, table.path),
+  ],
+);
+
+export const repositoryImports = pgTable(
+  'repository_imports',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+    commandId: uuid('command_id').notNull(),
+    workId: uuid('work_id').notNull().unique().references(() => workItems.id, { onDelete: 'cascade' }),
+    url: text('url').notNull(),
+    reference: text('reference'),
+    status: text('status').notNull(),
+    redirectUrl: text('redirect_url'),
+    errorCode: text('error_code'),
+    message: text('message'),
+    availableReferences: jsonb('available_references').$type<Array<{ name: string; commit: string }>>().notNull().default([]),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true, mode: 'date' }).notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull(),
+    completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }),
+  },
+  (table) => [
+    uniqueIndex('repository_imports_command_unique').on(table.accountId, table.commandId),
+    check(
+      'repository_imports_status_check',
+      sql`${table.status} in ('accepted', 'running', 'awaiting_reference', 'completed', 'failed', 'redirect_required', 'replaced')`,
+    ),
+    index('repository_imports_project_latest_idx').on(table.projectId, table.acceptedAt),
   ],
 );
 

@@ -16,6 +16,9 @@ import {
   PersonalOAuthCredentialRequestSchema,
   RecoverSecretsRequestSchema,
   CreateProjectRequestSchema,
+  ImportRepositoryRequestSchema,
+  RepositoryFileSchema,
+  RepositoryImportReportViewSchema,
   EventHistoryPageSchema,
   PageCursorSchema,
   PageSizeSchema,
@@ -39,6 +42,9 @@ import {
   ModelVerificationReceiptSchema,
   ModelVerificationSnapshotSchema,
   TelemetryPreferencesSchema,
+  type ImportRepositoryRequest,
+  type RepositoryFile,
+  type RepositoryImportReportView,
   ProjectArchiveResponseSchema,
   type CommandError,
   type ArchiveProjectRequest,
@@ -334,6 +340,32 @@ export class MentatClient {
       `/api/projects/${encodeURIComponent(projectId)}/commands/archive`,
       { method: 'POST', body: JSON.stringify(input) },
       ProjectArchiveResponseSchema,
+    );
+  }
+  async importRepository(projectId: string, input: ImportRepositoryRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(ImportRepositoryRequestSchema, input)) throw new TypeError('Invalid repository-import command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/import_repository`,
+      { method: 'POST', body: JSON.stringify(input) },
+      AcceptedReceiptSchema,
+    );
+  }
+
+  async getRepositoryImportReport(projectId: string, reason?: string): Promise<RepositoryImportReportView> {
+    const query = reason === undefined ? '' : `?reason=${encodeURIComponent(reason)}`;
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/repository/report${query}`,
+      { method: 'GET' },
+      RepositoryImportReportViewSchema,
+    );
+  }
+
+  async readRepositoryFile(projectId: string, path: string): Promise<RepositoryFile> {
+    const query = `?path=${encodeURIComponent(path)}`;
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/repository/files${query}`,
+      { method: 'GET' },
+      RepositoryFileSchema,
     );
   }
 

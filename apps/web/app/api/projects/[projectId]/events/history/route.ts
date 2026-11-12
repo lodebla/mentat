@@ -51,22 +51,7 @@ export async function GET(
   const result = await runtimeState.database.pool.query<ProjectEventRow>(
     `SELECT e.seq, e.event_id, e.project_id, e.schema_version, e.session_id, e.event_type,
             e.occurred_at, e.recorded_at, e.caused_by, e.refs, e.support_deleted,
-            CASE WHEN e.event_type IN ('project_creation_accepted', 'project_created', 'project_archived', 'project_creation_failed') THEN jsonb_build_object(
-              'projectId', p.id,
-              'topic', p.topic,
-              'goal', p.goal,
-              'status', p.status,
-              'asOfSeq', (SELECT COALESCE(max(current_event.seq), 0)::int
-                          FROM project_events current_event WHERE current_event.project_id = p.id),
-              'createdAt', p.created_at,
-              'updatedAt', p.updated_at,
-              'archivedAt', (
-                SELECT CASE WHEN lifecycle.transition = 'archived' THEN lifecycle.occurred_at ELSE NULL END
-                FROM object_lifecycle_events lifecycle
-                WHERE lifecycle.project_id = p.id AND lifecycle.object_type = 'project' AND lifecycle.object_id = p.id::text
-                ORDER BY lifecycle.transition_order DESC LIMIT 1
-              )
-            ) ELSE e.data END AS data
+            e.data AS data
      FROM project_events e JOIN projects p ON p.id = e.project_id
      WHERE e.project_id = $1 AND p.account_id = $2 AND ($3::int IS NULL OR e.seq < $3)
      ORDER BY e.seq DESC LIMIT $4`,

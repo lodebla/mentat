@@ -2,6 +2,7 @@ export { classifyAddress, type AddressVerdict } from './addresses';
 export {
   approveUrl,
   egressGet,
+  egressRequest,
   EgressError,
   MAX_REDIRECTS,
   USER_AGENT,

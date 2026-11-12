@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { connect } from 'node:tls';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { approveUrl, egressGet, EgressError, type Dialer, type EgressErrorCode, type HostPolicy, type Resolver } from './egress';
+import { approveUrl, egressGet, egressRequest, EgressError, type Dialer, type EgressErrorCode, type HostPolicy, type Resolver } from './egress';
 
 /**
  * Boundary substitutes only: a scripted DNS and a dialer that carries the connection
@@ -23,8 +23,8 @@ let certificate: string;
 let records: Record<string, readonly string[]>;
 let lookups: string[];
 let dials: Array<{ address: string; port: number; servername: string }>;
-let requests: Array<{ host: string | undefined; url: string | undefined; headers: Record<string, unknown> }>;
-let routes: Record<string, { status: number; location?: string; body?: string }>;
+let requests: Array<{ method: string | undefined; host: string | undefined; url: string | undefined; headers: Record<string, unknown>; body: Buffer }> = [];
+let routes: Record<string, { status: number; location?: string; body?: string }> = {};
 
 const resolver: Resolver = async (hostname) => {
   lookups.push(hostname);
@@ -57,13 +57,17 @@ beforeAll(async () => {
     ], { stdio: 'ignore' });
     certificate = readFileSync(join(directory, 'cert.pem'), 'utf8');
     server = createServer({ key: readFileSync(join(directory, 'key.pem')), cert: certificate }, (request, response) => {
-      requests.push({ host: request.headers.host, url: request.url, headers: { ...request.headers } });
-      const route = routes[`${request.headers.host}${request.url}`];
-      if (!route) {
-        response.writeHead(404).end();
-        return;
-      }
-      response.writeHead(route.status, route.location === undefined ? {} : { location: route.location }).end(route.body ?? '');
+      void (async () => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(Buffer.from(chunk));
+        requests.push({ method: request.method, host: request.headers.host, url: request.url, headers: { ...request.headers }, body: Buffer.concat(chunks) });
+        const route = routes[`${request.headers.host}${request.url}`];
+        if (!route) {
+          response.writeHead(404).end();
+          return;
+        }
+        response.writeHead(route.status, route.location === undefined ? {} : { location: route.location }).end(route.body ?? '');
+      })();
     });
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -167,6 +171,27 @@ describe('egressGet', () => {
     expect(requests[0]?.headers).not.toHaveProperty('cookie');
     expect(requests[0]?.headers).not.toHaveProperty('referer');
   });
+  it('sends an explicitly requested POST body through the verified connection', async () => {
+    routes['data.example.test/upload-pack'] = { status: 200, body: 'pack response' };
+    const response = await egressRequest('https://data.example.test/upload-pack', {
+      hostPolicy: allowAll,
+      resolver,
+      dialer,
+      method: 'POST',
+      body: Buffer.from('want 1234'),
+      headers: () => ({ 'content-type': 'application/x-git-upload-pack-request' }),
+    });
+    expect(response.status).toBe(200);
+    expect(await text(response.body)).toBe('pack response');
+    expect(requests[0]).toMatchObject({
+      method: 'POST',
+      url: '/upload-pack',
+      headers: { host: 'data.example.test', 'content-type': 'application/x-git-upload-pack-request' },
+      body: Buffer.from('want 1234'),
+    });
+    expect(lookups).toEqual(['data.example.test']);
+    expect(dials.map((dial) => dial.address)).toEqual([PUBLIC_A]);
+  });
 
   it('refuses an origin whose certificate does not match the requested name', async () => {
     records['unlisted.example.test'] = [PUBLIC_A];
@@ -225,7 +250,11 @@ describe('egressGet', () => {
     const sameHostOnly: HostPolicy = (url, context) =>
       context.previous && context.previous.host !== url.host ? { allow: false, reason: 'moved' } : { allow: true };
     const refused = await refusal(egressGet('https://data.example.test/repo.git', { hostPolicy: sameHostOnly, resolver, dialer }));
-    expect(refused).toMatchObject({ code: 'host_not_allowed', url: 'https://mirror.example.test/moved.git' });
+    expect(refused).toMatchObject({
+      code: 'host_not_allowed',
+      url: 'https://mirror.example.test/moved.git',
+      location: 'https://mirror.example.test/moved.git',
+    });
     expect(requests).toHaveLength(1);
   });
 

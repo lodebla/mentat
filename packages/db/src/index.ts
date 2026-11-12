@@ -10,8 +10,9 @@ export { schema };
 export type { NodePgDatabase };
 export type DatabaseEventListener = PoolClient;
 export const projectCreationQueue = 'project.create';
+export const repositoryImportQueue = 'repository.import';
+export const repositoryImportWorkType = 'import_repository';
 export const secretRotationQueue = 'secret.rotate';
-
 export interface DatabaseConnection {
   readonly db: NodePgDatabase<typeof schema>;
   readonly pool: Pool;
@@ -34,5 +35,7 @@ export * from './targeted-erasure';
 
 /** Queue that delivers a work item of this type; one place decides it for the web and the worker. */
 export function queueForWorkType(workType: string): string {
-  return workType === evaluateExerciseWorkType ? exerciseEvaluationQueue : projectCreationQueue;
+  if (workType === evaluateExerciseWorkType) return exerciseEvaluationQueue;
+  if (workType === repositoryImportWorkType) return repositoryImportQueue;
+  return projectCreationQueue;
 }

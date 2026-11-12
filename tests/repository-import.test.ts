@@ -1,0 +1,385 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:https';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+
+let environment: TestEnvironment;
+let cookie = '';
+let fixtureDirectory: string;
+let certificate: string;
+let fixture: Server;
+let repositoryUrl: string;
+let repositoryCommit: string;
+let redirectPath: string | null = null;
+let fixtureProtocol = 'version=0';
+let redirectTarget: string | null = null;
+
+const authenticatedFetch: typeof fetch = async (input, init = {}) => {
+  const headers = new Headers(init.headers);
+  if (cookie) headers.set('cookie', cookie);
+  const response = await fetch(input, { ...init, headers });
+  const setCookie = response.headers.get('set-cookie');
+  if (setCookie) cookie = setCookie.split(';', 1)[0] ?? '';
+  return response;
+};
+
+function clientAtCurrentAddress(): MentatClient {
+  if (!environment.baseUrl) throw new Error('The test web server is not running.');
+  return new MentatClient({ baseUrl: environment.baseUrl, fetch: authenticatedFetch });
+}
+
+function git(args: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env): Buffer {
+  return execFileSync('git', args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+function packet(payload: string): Buffer {
+  const bytes = Buffer.from(payload);
+  return Buffer.concat([Buffer.from((bytes.length + 4).toString(16).padStart(4, '0')), bytes]);
+}
+
+async function waitForSseEvent(response: Response, controller: AbortController, eventName: string): Promise<string> {
+  if (!response.body) throw new Error('The SSE response has no body.');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let transcript = '';
+  const marker = `event: ${eventName}`;
+  const deadline = Date.now() + 15_000;
+  try {
+    while (Date.now() < deadline) {
+      const next = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Timed out waiting for ${eventName}.`)), Math.max(1, deadline - Date.now()))),
+      ]);
+      if (next.done) break;
+      transcript += decoder.decode(next.value, { stream: true });
+      if (transcript.includes(marker)) return transcript;
+    }
+  } finally {
+    controller.abort();
+    await reader.cancel().catch(() => undefined);
+  }
+  throw new Error(`The ${eventName} event was not received. Stream: ${transcript}`);
+}
+
+async function awaitProjectEvent(projectId: string, after: number, eventName: string): Promise<string> {
+  if (!environment.baseUrl) throw new Error('The test web server did not start.');
+  const controller = new AbortController();
+  const response = await authenticatedFetch(
+    `${environment.baseUrl}/api/projects/${projectId}/events?after=${after}`,
+    { signal: controller.signal },
+  );
+  return waitForSseEvent(response, controller, eventName);
+}
+
+beforeAll(async () => {
+  fixtureDirectory = mkdtempSync(join(tmpdir(), 'mentat-repository-import-'));
+  const keyPath = join(fixtureDirectory, 'key.pem');
+  const certificatePath = join(fixtureDirectory, 'cert.pem');
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=127.0.0.1',
+    '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', keyPath, '-out', certificatePath,
+  ], { stdio: 'ignore' });
+  certificate = readFileSync(certificatePath, 'utf8');
+
+  const source = join(fixtureDirectory, 'source');
+  const bare = join(fixtureDirectory, 'repository.git');
+  mkdirSync(source);
+  git(['init', '--bare', bare], fixtureDirectory);
+  git(['init', source], fixtureDirectory);
+  git(['config', 'user.email', 'repository@example.test'], source);
+  git(['config', 'user.name', 'Repository fixture'], source);
+  mkdirSync(join(source, 'node_modules', 'generated'), { recursive: true });
+  writeFileSync(join(source, 'README.md'), 'Repository fixture\n');
+  writeFileSync(join(source, 'node_modules', 'generated', 'bundle.js'), 'must be excluded\n');
+  git(['add', '.'], source);
+  git(['commit', '-m', 'Initial fixture'], source);
+  git(['branch', '-M', 'main'], source);
+  git(['remote', 'add', 'origin', bare], source);
+  git(['push', 'origin', 'main'], source);
+  git(['tag', 'main'], source);
+  git(['push', 'origin', 'refs/tags/main'], source);
+  git(['tag', 'v1.0'], source);
+  git(['push', 'origin', 'refs/tags/v1.0'], source);
+  repositoryCommit = git(['rev-parse', 'refs/heads/main'], bare).toString('utf8').trim();
+  git(['-C', bare, 'config', 'uploadpack.allowFilter', 'true'], fixtureDirectory);
+
+  fixture = createServer({ key: readFileSync(keyPath), cert: certificate }, (request, response) => {
+    void (async () => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const pathname = request.url ?? '';
+      if (redirectPath === pathname && redirectTarget !== null) {
+        response.writeHead(302, { location: redirectTarget }).end();
+        return;
+      }
+      if (pathname.startsWith('/unavailable.git/')) {
+        response.writeHead(503).end();
+        return;
+      }
+      if (request.method === 'GET' && pathname.includes('/info/refs?service=git-upload-pack')) {
+        const protocolHeader = request.headers['git-protocol'];
+        const protocol = (Array.isArray(protocolHeader) ? protocolHeader[0] : protocolHeader) ?? 'version=0';
+        fixtureProtocol = protocol;
+        const advertisement = git(
+          ['upload-pack', '--stateless-rpc', '--advertise-refs', bare],
+          fixtureDirectory,
+          { ...process.env, GIT_PROTOCOL: protocol },
+        );
+        response.writeHead(200, { 'content-type': 'application/x-git-upload-pack-advertisement' });
+        response.end(protocol === 'version=2'
+          ? advertisement
+          : Buffer.concat([packet('# service=git-upload-pack\n'), Buffer.from('0000'), advertisement]));
+        return;
+      }
+      if (request.method === 'POST' && pathname.endsWith('/git-upload-pack')) {
+        const result = execFileSync('git', ['upload-pack', '--stateless-rpc', bare], {
+          cwd: fixtureDirectory,
+          input: Buffer.concat(chunks),
+          env: { ...process.env, GIT_PROTOCOL: fixtureProtocol },
+          maxBuffer: 16 * 1024 * 1024,
+        });
+        response.writeHead(200, { 'content-type': 'application/x-git-upload-pack-result' });
+        response.end(result);
+        return;
+      }
+      response.writeHead(404).end();
+    })().catch(() => {
+      response.writeHead(500).end();
+    });
+  });
+  await new Promise<void>((resolve) => fixture.listen(0, '127.0.0.1', resolve));
+  const port = (fixture.address() as AddressInfo).port;
+  repositoryUrl = `https://127.0.0.1:${port}/repository.git`;
+  process.env.MENTAT_GIT_INTERNAL_HOSTS = `127.0.0.1:${port}`;
+  process.env.NODE_EXTRA_CA_CERTS = certificatePath;
+  environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+}, 90_000);
+
+afterAll(async () => {
+  await environment?.close();
+  await new Promise((resolve) => fixture?.close(resolve));
+  delete process.env.MENTAT_GIT_INTERNAL_HOSTS;
+  delete process.env.NODE_EXTRA_CA_CERTS;
+  if (fixtureDirectory) rmSync(fixtureDirectory, { recursive: true, force: true });
+}, 30_000);
+
+describe('repository import public API', () => {
+  it('imports one immutable revision through a real API, Postgres, and worker, then reads its report from the project snapshot', async () => {
+    const code = await createBootstrapCode(environment);
+    const client = clientAtCurrentAddress();
+    const account = await client.bootstrap({ code, email: 'repository@example.test', password: 'a-long-test-password', birthYear: 1990 });
+    if ('message' in account) throw new Error(account.message);
+    const createReceipt = await client.createProject({
+      commandId: newCommandId(),
+      topic: 'Repository import',
+      goal: { expectedKnowledge: 'How the repository is structured.', expectedCapabilities: 'Find the source files.' },
+    });
+    await awaitProjectEvent(createReceipt.projectId, createReceipt.seq - 1, 'project_created');
+    await expect(client.importRepository(createReceipt.projectId, {
+      commandId: newCommandId(),
+      url: 'http://example.test/repository.git',
+    })).rejects.toMatchObject({ status: 400, code: 'invalid_request' });
+    await expect(client.importRepository(createReceipt.projectId, {
+      commandId: newCommandId(),
+      url: 'https://learner:secret@example.test/repository.git',
+    })).rejects.toMatchObject({ status: 400, code: 'invalid_request' });
+
+    const sameHostRedirectUrl = repositoryUrl.replace('/repository.git', '/redirect-same.git');
+    redirectPath = '/redirect-same.git/info/refs?service=git-upload-pack';
+    redirectTarget = '/repository.git/info/refs?service=git-upload-pack';
+    const discovery = await client.importRepository(createReceipt.projectId, {
+      commandId: newCommandId(),
+      url: sameHostRedirectUrl,
+      reference: 'main',
+    });
+    await awaitProjectEvent(createReceipt.projectId, discovery.seq, 'repository_reference_selection_required');
+    const discovered = await client.getProject(createReceipt.projectId);
+    expect(discovered.repositorySource).toBeNull();
+    expect(discovered.repositoryImport).toMatchObject({
+      status: 'awaiting_reference',
+      availableReferences: [
+        { name: 'refs/heads/main' },
+        { name: 'refs/tags/main' },
+      ],
+    });
+
+    const selected = await client.importRepository(createReceipt.projectId, {
+      commandId: newCommandId(),
+      url: sameHostRedirectUrl,
+      reference: 'refs/heads/main',
+    });
+    await awaitProjectEvent(createReceipt.projectId, selected.seq, 'repository_import_succeeded');
+    const snapshot = await client.getProject(createReceipt.projectId);
+    expect(snapshot.repositoryImport).toMatchObject({ status: 'completed' });
+    expect(snapshot.repositorySource).toMatchObject({
+      url: sameHostRedirectUrl,
+      ref: 'refs/heads/main',
+      snapshot: {
+        commit: expect.stringMatching(/^[0-9a-f]{40}$/),
+        counts: { files: 1, bytes: Buffer.byteLength('Repository fixture\n'), excluded: 1 },
+        importReport: { excluded: [{ path: 'node_modules', reason: 'excluded-directory' }] },
+      },
+    });
+    const report = await client.getRepositoryImportReport(createReceipt.projectId, 'excluded-directory');
+    expect(report.entries).toEqual([{ path: 'node_modules', reason: 'excluded-directory' }]);
+    await expect(client.readRepositoryFile(createReceipt.projectId, 'README.md')).resolves.toMatchObject({
+      path: 'README.md',
+      kind: 'file',
+      content: 'Repository fixture\n',
+    });
+
+    const retried = await client.importRepository(createReceipt.projectId, {
+      commandId: selected.commandId,
+      url: sameHostRedirectUrl,
+      reference: 'refs/heads/main',
+    });
+    expect(retried).toEqual(selected);
+    await expect(client.getProject(createReceipt.projectId)).resolves.toMatchObject({
+      repositorySource: { snapshot: { snapshotId: snapshot.repositorySource?.snapshot.snapshotId } },
+    });
+    await expect(client.importRepository(createReceipt.projectId, {
+      commandId: newCommandId(),
+      url: repositoryUrl,
+    })).rejects.toMatchObject({ status: 409, code: 'conflict' });
+
+    const ownerCookie = cookie;
+    const otherAccount = await client.createAccount({
+      email: 'repository-other@example.test',
+      password: 'another-long-test-password',
+      birthYear: 1991,
+    });
+    cookie = '';
+    const otherClient = clientAtCurrentAddress();
+    await otherClient.login({ identifier: otherAccount.email, password: 'another-long-test-password' });
+    const otherProject = await otherClient.createProject({
+      commandId: newCommandId(),
+      topic: 'Second account repository',
+      goal: { expectedKnowledge: 'How account scoping works.', expectedCapabilities: 'Read only my repository.' },
+    });
+    await awaitProjectEvent(otherProject.projectId, otherProject.seq - 1, 'project_created');
+    const otherImport = await otherClient.importRepository(otherProject.projectId, {
+      commandId: newCommandId(),
+      url: repositoryUrl,
+      reference: 'refs/tags/main',
+    });
+    await awaitProjectEvent(otherProject.projectId, otherImport.seq, 'repository_import_succeeded');
+    await expect(otherClient.getProject(otherProject.projectId)).resolves.toMatchObject({
+      repositorySource: { ref: 'refs/tags/main' },
+    });
+    await expect(otherClient.readRepositoryFile(otherProject.projectId, 'README.md')).resolves.toMatchObject({
+      content: 'Repository fixture\n',
+    });
+    await expect(otherClient.getProject(createReceipt.projectId)).rejects.toMatchObject({ status: 404 });
+    cookie = ownerCookie;
+    await expect(client.getProject(otherProject.projectId)).rejects.toMatchObject({ status: 404 });
+    const commitProject = await client.createProject({
+      commandId: newCommandId(),
+      topic: 'Repository commit reference',
+      goal: { expectedKnowledge: 'How commit references are saved.', expectedCapabilities: 'Read an immutable revision.' },
+    });
+    await awaitProjectEvent(commitProject.projectId, commitProject.seq - 1, 'project_created');
+    const commitImport = await client.importRepository(commitProject.projectId, {
+      commandId: newCommandId(),
+      url: repositoryUrl,
+      reference: repositoryCommit,
+    });
+    await awaitProjectEvent(commitProject.projectId, commitImport.seq, 'repository_import_succeeded');
+    await expect(client.getProject(commitProject.projectId)).resolves.toMatchObject({
+      repositorySource: { ref: repositoryCommit, snapshot: { commit: repositoryCommit } },
+    });
+
+    const redirectProject = await client.createProject({
+      commandId: newCommandId(),
+      topic: 'Repository moved',
+      goal: { expectedKnowledge: 'How a Git redirect works.', expectedCapabilities: 'Choose a new URL explicitly.' },
+    });
+    await awaitProjectEvent(redirectProject.projectId, redirectProject.seq - 1, 'project_created');
+    redirectPath = '/redirect-cross.git/info/refs?service=git-upload-pack';
+    redirectTarget = 'https://moved.example.test/repository.git/info/refs?service=git-upload-pack';
+    const moved = await client.importRepository(redirectProject.projectId, {
+      commandId: newCommandId(),
+      url: repositoryUrl.replace('/repository.git', '/redirect-cross.git'),
+    });
+    await awaitProjectEvent(redirectProject.projectId, moved.seq, 'repository_redirect_required');
+    const redirected = await client.getProject(redirectProject.projectId);
+    expect(redirected.status).toBe('ready');
+    expect(redirected.repositorySource).toBeNull();
+    expect(redirected.repositoryImport).toMatchObject({
+      status: 'redirect_required',
+      redirectUrl: 'https://moved.example.test/repository.git/info/refs?service=git-upload-pack',
+    });
+    await expect(client.getRepositoryImportReport(redirectProject.projectId)).rejects.toMatchObject({ status: 404 });
+    const failedProject = await client.createProject({
+      commandId: newCommandId(),
+      topic: 'Repository unavailable',
+      goal: { expectedKnowledge: 'Why an import can fail.', expectedCapabilities: 'Keep the source unavailable until a successful import.' },
+    });
+    await awaitProjectEvent(failedProject.projectId, failedProject.seq - 1, 'project_created');
+    const failure = await client.importRepository(failedProject.projectId, {
+      commandId: newCommandId(),
+      url: repositoryUrl.replace('/repository.git', '/unavailable.git'),
+    });
+    await awaitProjectEvent(failedProject.projectId, failure.seq, 'repository_import_failed');
+    await expect(client.getProject(failedProject.projectId)).resolves.toMatchObject({
+      status: 'ready',
+      repositorySource: null,
+      repositoryImport: { status: 'failed', message: expect.any(String) },
+    });
+    const failureHistory = await client.getProjectEventHistory(failedProject.projectId);
+    expect(failureHistory.events.map((event) => event.type)).toEqual([
+      'project_creation_accepted',
+      'project_created',
+      'repository_import_accepted',
+      'repository_import_failed',
+    ]);
+    const source = join(fixtureDirectory, 'source');
+    writeFileSync(join(source, 'README.md'), 'Repository fixture changed\n');
+    git(['add', 'README.md'], source);
+    git(['commit', '-m', 'Update fixture after import'], source);
+    git(['push', 'origin', 'refs/heads/main'], source);
+    await expect(client.readRepositoryFile(createReceipt.projectId, 'README.md')).resolves.toMatchObject({
+      content: 'Repository fixture\n',
+    });
+    await expect(client.getProject(createReceipt.projectId)).resolves.toMatchObject({
+      repositorySource: { snapshot: { commit: repositoryCommit } },
+    });
+    if (!environment.baseUrl) throw new Error('The test web server did not start.');
+    const archiveController = new AbortController();
+    const archiveResponse = await authenticatedFetch(
+      `${environment.baseUrl}/api/projects/${createReceipt.projectId}/events?after=${(await client.getProject(createReceipt.projectId)).asOfSeq}`,
+      { signal: archiveController.signal },
+    );
+    expect(archiveResponse.status).toBe(200);
+    const archiveEventPromise = waitForSseEvent(archiveResponse, archiveController, 'project_archived');
+    const archived = await client.archiveProject(createReceipt.projectId, { commandId: newCommandId() });
+    const archiveTranscript = await archiveEventPromise;
+    const archiveEventLine = archiveTranscript.split('\n').find((line) => line.startsWith('data: '));
+    if (!archiveEventLine) throw new Error('The project archive stream did not contain event data.');
+    expect(JSON.parse(archiveEventLine.slice('data: '.length))).toMatchObject({
+      type: 'project_archived',
+      data: {
+        archivedAt: archived.lifecycle.occurredAt,
+        repositorySource: { ref: 'refs/heads/main', snapshot: { commit: repositoryCommit } },
+        repositoryImport: { status: 'completed' },
+      },
+    });
+    await expect(client.getProject(createReceipt.projectId, { includeArchived: true })).resolves.toMatchObject({
+      archivedAt: archived.lifecycle.occurredAt,
+      repositorySource: { ref: 'refs/heads/main', snapshot: { commit: repositoryCommit } },
+      repositoryImport: { status: 'completed' },
+    });
+    const archivedHistory = await client.getProjectEventHistory(createReceipt.projectId, undefined, 50, { includeArchived: true });
+    expect(archivedHistory.events.find((event) => event.type === 'project_archived')).toMatchObject({
+      data: {
+        archivedAt: archived.lifecycle.occurredAt,
+        repositorySource: { ref: 'refs/heads/main', snapshot: { commit: repositoryCommit } },
+      },
+    });
+  }, 90_000);
+
+});

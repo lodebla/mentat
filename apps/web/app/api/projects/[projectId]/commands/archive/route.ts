@@ -4,28 +4,19 @@ import {
   ProjectArchiveResponseSchema,
   type CompletedReceipt,
   type ProjectArchiveResponse,
-  type ProjectGoal,
   type ProjectSnapshot,
 } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, readProjectSessionFocus, recordObjectLifecycleTransition } from '@mentat/db';
+import { appendProjectEvent, canonicalJson, recordObjectLifecycleTransition } from '@mentat/db';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
 import { getRuntime } from '../../../../../../src/lib/runtime';
+import { readProjectSnapshot } from '../../../../../../src/lib/projects';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const commandType = 'archive_project';
-
-interface ProjectRow {
-  id: string;
-  topic: string;
-  goal: ProjectGoal | null;
-  status: ProjectSnapshot['status'];
-  created_at: Date;
-  updated_at: Date;
-}
 
 interface ExistingCommand {
   command_type: string;
@@ -68,13 +59,11 @@ export async function POST(
     }
 
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify([session.accountId, input.commandId])]);
-    const projectResult = await client.query<ProjectRow>(
-      `SELECT id, topic, goal, status, created_at, updated_at
-       FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE`,
+    const projectResult = await client.query<{ id: string }>(
+      `SELECT id FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE`,
       [projectId, session.accountId],
     );
-    const project = projectResult.rows[0];
-    if (!project) {
+    if (projectResult.rows.length === 0) {
       await client.query('ROLLBACK');
       return errorResponse('not_found', 'Project not found.', 404);
     }
@@ -119,17 +108,9 @@ export async function POST(
         [projectId],
       );
       sequence = nextSequence.rows[0]?.seq ?? 0;
-      const snapshot: ProjectSnapshot = {
-        projectId,
-        topic: project.topic,
-        goal: project.goal,
-        status: project.status,
-        asOfSeq: sequence,
-        focus: await readProjectSessionFocus(client, projectId) as ProjectSnapshot['focus'],
-        createdAt: project.created_at.toISOString(),
-        updatedAt: project.updated_at.toISOString(),
-        archivedAt: transition.record.occurredAt.toISOString(),
-      };
+      const projectSnapshot = await readProjectSnapshot(client, session.accountId, projectId, true);
+      if (!projectSnapshot) throw new Error('The archived project snapshot could not be read.');
+      const snapshot: ProjectSnapshot = { ...projectSnapshot, asOfSeq: sequence };
       const event = await appendProjectEvent(client, {
         projectId,
         type: 'project_archived',

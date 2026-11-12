@@ -34,6 +34,7 @@ describe('importRepositoryContent', () => {
         kind: 'file',
         bytes: new Uint8Array(MAX_REPOSITORY_FILE_BYTES + 1),
       },
+      { path: pathBytes('filtered-large-file.txt'), kind: 'oversized' },
       { path: pathBytes('source.js'), kind: 'file', bytes: new Uint8Array([0xc3, 0x28]) },
       {
         path: pathBytes('pointer.dat'),
@@ -47,18 +48,19 @@ describe('importRepositoryContent', () => {
     expect(result.excluded).toEqual([
       { path: 'looks-like-text.txt', reason: 'binary' },
       { path: 'too-large.txt', reason: 'file-too-large' },
+      { path: 'filtered-large-file.txt', reason: 'file-too-large' },
       { path: 'source.js', reason: 'non-utf8-content' },
       { path: 'pointer.dat', reason: 'lfs-pointer-not-downloaded' },
       { path: 'library', reason: 'submodule', commit: 'a1b2c3d4' },
     ]);
     expect(result.excludedByReason).toEqual({
       binary: 1,
-      'file-too-large': 1,
+      'file-too-large': 2,
       'non-utf8-content': 1,
       'lfs-pointer-not-downloaded': 1,
       submodule: 1,
     });
-    expect(result.counts).toEqual({ files: 0, bytes: 0, excluded: 5 });
+    expect(result.counts).toEqual({ files: 0, bytes: 0, excluded: 6 });
   });
 
   it('accepts a file exactly at the one-megabyte boundary', () => {

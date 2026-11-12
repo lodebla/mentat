@@ -48,6 +48,8 @@ const projectFact = {
     focus: { projectId, activationVersion: 0, activeSessionId: null, sessions: [] },
     createdAt: '2026-01-02T03:04:05.000Z',
     updatedAt: '2026-01-02T03:04:05.000Z',
+    repositorySource: null,
+    repositoryImport: null,
   },
 };
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, Session, TesterViewState } from '@mentat/contract';
+import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, RepositoryImportReportView, Session, TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 
 interface PendingCommand {
@@ -82,6 +82,7 @@ function summaryFromSnapshot(snapshot: ProjectSnapshot): ProjectSummary {
     topic: snapshot.topic,
     status: snapshot.status,
     asOfSeq: snapshot.asOfSeq,
+    ...(snapshot.archivedAt !== undefined ? { archivedAt: snapshot.archivedAt } : {}),
   };
 }
 
@@ -99,6 +100,11 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const streams = useRef(new Map<string, EventSource>());
+  const [repositoryUrls, setRepositoryUrls] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [repositoryBusy, setRepositoryBusy] = useState<string | null>(null);
+  const [repositoryReportReasons, setRepositoryReportReasons] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [repositoryReports, setRepositoryReports] = useState<ReadonlyMap<string, RepositoryImportReportView>>(() => new Map());
+  const [repositoryReferences, setRepositoryReferences] = useState<ReadonlyMap<string, string>>(() => new Map());
   const pendingFocusCommands = useRef(new Map<string, PendingFocusCommand>());
   const staleFocusProjects = useRef(new Set<string>());
   const active = useRef(false);
@@ -131,7 +137,16 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   }, []);
 
   const applyEvent = useCallback((event: ProjectEvent) => {
-    if (event.type === 'project_creation_accepted' || event.type === 'project_created' || event.type === 'project_creation_failed') {
+    if (
+      event.type === 'project_creation_accepted'
+      || event.type === 'project_created'
+      || event.type === 'project_creation_failed'
+      || event.type === 'repository_import_accepted'
+      || event.type === 'repository_reference_selection_required'
+      || event.type === 'repository_redirect_required'
+      || event.type === 'repository_import_failed'
+      || event.type === 'repository_import_succeeded'
+    ) {
       applySnapshot(event.data);
       const confirmedTurnId = event.refs.turnId;
       if (confirmedTurnId) {
@@ -147,8 +162,18 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
         setMessage(`Progetto in creazione: ${event.data.topic}.`);
       } else if (event.type === 'project_created') {
         setMessage(`Progetto creato: ${event.data.topic}.`);
-      } else {
+      } else if (event.type === 'project_creation_failed') {
         setMessage(`Creazione non riuscita: ${event.data.topic}.`);
+      } else if (event.type === 'repository_import_accepted') {
+        setMessage('Importazione del repository accettata.');
+      } else if (event.type === 'repository_reference_selection_required') {
+        setMessage('Scegli un branch, tag o commit per continuare l’importazione.');
+      } else if (event.type === 'repository_redirect_required') {
+        setMessage('Il repository si è spostato. Scegli se usare il nuovo indirizzo.');
+      } else if (event.type === 'repository_import_failed') {
+        setMessage(event.data.repositoryImport?.message ?? 'Importazione del repository non riuscita.');
+      } else {
+        setMessage('Repository importato e snapshot disponibile.');
       }
       return;
     }
@@ -497,6 +522,39 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       setBusy(false);
     }
   }
+  function setRepositoryUrl(projectId: string, url: string) {
+    setRepositoryUrls((current) => new Map(current).set(projectId, url));
+  }
+
+  async function startRepositoryImport(projectId: string, url: string, reference?: string) {
+    const repositoryUrl = url.trim();
+    if (!repositoryUrl || repositoryBusy !== null) return;
+    const selectedReference = reference?.trim();
+    setRepositoryBusy(projectId);
+    setMessage('Invio del comando di importazione…');
+    try {
+      const receipt = await client.importRepository(projectId, {
+        commandId: newCommandId(),
+        url: repositoryUrl,
+        ...(selectedReference ? { reference: selectedReference } : {}),
+      });
+      setMessage('Importazione accettata. Attendo la conferma del worker.');
+      subscribeProject(projectId, receipt.seq - 1);
+    } catch (error) {
+      setMessage(error instanceof MentatApiError ? error.message : 'Il comando di importazione non è stato confermato. Riprova.');
+    } finally {
+      setRepositoryBusy(null);
+    }
+  }
+
+  async function loadRepositoryReport(projectId: string, reason: string) {
+    try {
+      const report = await client.getRepositoryImportReport(projectId, reason || undefined);
+      setRepositoryReports((current) => new Map(current).set(projectId, report));
+    } catch (error) {
+      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile caricare il resoconto del repository.');
+    }
+  }
 
   return (
     <main>
@@ -589,6 +647,13 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
         <ul>
           {projects.map((project) => {
             const snapshot = projectSnapshots.get(project.projectId);
+            const repositorySource = snapshot?.repositorySource ?? null;
+            const repositoryImport = snapshot?.repositoryImport ?? null;
+            const repositoryUrl = repositoryUrls.get(project.projectId) ?? repositoryImport?.url ?? '';
+            const repositoryReference = repositoryReferences.get(project.projectId) ?? '';
+            const selectedReason = repositoryReportReasons.get(project.projectId) ?? '';
+            const repositoryReport = repositoryReports.get(project.projectId);
+            const excludedEntries = repositoryReport?.entries ?? repositorySource?.snapshot.importReport.excluded ?? [];
             const provisional = provisionalTurns.get(project.projectId);
             return (
               <li key={project.projectId}>
@@ -656,6 +721,110 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                     </section>
                   </>
                 )}
+                {snapshot?.status === 'ready' && (
+                  <section aria-label={`Repository Git per ${snapshot.topic}`}>
+                    <h3>Repository Git</h3>
+                    {repositorySource ? (
+                      <>
+                        <p>Riferimento completo: <code>{repositorySource.ref}</code></p>
+                        <p>Commit immutabile: <code>{repositorySource.snapshot.commit}</code></p>
+                        <p>
+                          {repositorySource.snapshot.counts.files} file, {repositorySource.snapshot.counts.bytes} byte inclusi,
+                          {' '}{repositorySource.snapshot.counts.excluded} esclusioni.
+                        </p>
+                        <label htmlFor={`repository-report-reason-${project.projectId}`}>Motivo di esclusione</label>
+                        <select
+                          id={`repository-report-reason-${project.projectId}`}
+                          value={selectedReason}
+                          onChange={(event) => setRepositoryReportReasons((current) =>
+                            new Map(current).set(project.projectId, event.currentTarget.value))}
+                        >
+                          <option value="">Tutti i motivi</option>
+                          {Object.keys(repositorySource.snapshot.importReport.excludedByReason).sort().map((reason) => (
+                            <option key={reason} value={reason}>{reason}</option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={repositoryBusy !== null}
+                          onClick={() => void loadRepositoryReport(project.projectId, selectedReason)}
+                        >
+                          Carica resoconto filtrato
+                        </button>
+                        {excludedEntries.length > 0 && (
+                          <ul aria-label="Esclusioni del repository">
+                            {excludedEntries.map((entry) => (
+                              <li key={entry.path}><code>{entry.path}</code> — {entry.reason}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        {repositoryImport?.status === 'importing' && <p>Importazione del repository in corso.</p>}
+                        {repositoryImport?.status === 'failed' && <p role="status">{repositoryImport.message ?? 'Importazione non riuscita.'}</p>}
+                        {repositoryImport?.status === 'redirect_required' && repositoryImport.redirectUrl && (
+                          <>
+                            <p>Il repository richiede un nuovo indirizzo: <code>{repositoryImport.redirectUrl}</code></p>
+                            <button
+                              type="button"
+                              disabled={repositoryBusy !== null}
+                              onClick={() => setRepositoryUrl(project.projectId, repositoryImport.redirectUrl ?? '')}
+                            >
+                              Usa il nuovo indirizzo
+                            </button>
+                          </>
+                        )}
+                        {repositoryImport?.status === 'awaiting_reference' && (
+                          <>
+                            <p>Scegli il riferimento completo da importare.</p>
+                            <ul aria-label="Riferimenti Git disponibili">
+                              {repositoryImport.availableReferences.map((reference) => (
+                                <li key={`${reference.name}:${reference.commit}`}>
+                                  <button
+                                    type="button"
+                                    disabled={repositoryBusy !== null}
+                                    onClick={() => void startRepositoryImport(project.projectId, repositoryImport.url, reference.name)}
+                                  >
+                                    {reference.name} — {reference.commit}
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          </>
+                        )}
+                        {(!repositoryImport || repositoryImport.status === 'failed' || repositoryImport.status === 'redirect_required') && (
+                          <form onSubmit={(event) => {
+                            event.preventDefault();
+                            void startRepositoryImport(project.projectId, repositoryUrl, repositoryReference);
+                          }}>
+                            <label htmlFor={`repository-url-${project.projectId}`}>URL HTTPS del repository</label>
+                            <input
+                              id={`repository-url-${project.projectId}`}
+                              type="url"
+                              value={repositoryUrl}
+                              onChange={(event) => setRepositoryUrl(project.projectId, event.currentTarget.value)}
+                              maxLength={2048}
+                              required
+                            />
+                            <label htmlFor={`repository-reference-${project.projectId}`}>Riferimento Git completo (opzionale)</label>
+                            <input
+                              id={`repository-reference-${project.projectId}`}
+                              value={repositoryReference}
+                              onChange={(event) => setRepositoryReferences((current) =>
+                                new Map(current).set(project.projectId, event.currentTarget.value))}
+                              maxLength={1024}
+                              placeholder="refs/heads/main, refs/tags/v1.0 o SHA del commit"
+                            />
+                            <button type="submit" disabled={repositoryBusy !== null || busy}>
+                              {repositoryBusy === project.projectId ? 'Importazione in corso…' : 'Importa repository'}
+                            </button>
+                          </form>
+                        )}
+                      </>
+                )}
+              </section>
+            )}
                 {provisional && (
                   <section
                     aria-label={provisional.workId ? `Stato del lavoro per ${project.topic}` : `Stato provvisorio del Tutor per ${project.topic}`}

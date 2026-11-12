@@ -9,6 +9,7 @@ import {
   projectCreationQueue,
   queueForWorkType,
   releaseWorkQueueClaim,
+  repositoryImportQueue,
   secretRotationQueue,
   type DatabaseConnection,
   type DatabaseEventListener,
@@ -82,6 +83,7 @@ async function startRuntime(): Promise<WebRuntime> {
     const vaultStatus = await vault.initialize();
     await boss.start();
     await boss.createQueue(projectCreationQueue);
+    await boss.createQueue(repositoryImportQueue);
     await boss.createQueue(exerciseEvaluationQueue);
     await boss.createQueue(secretRotationQueue);
     eventListener = await database.pool.connect();

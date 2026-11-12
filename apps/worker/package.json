@@ -9,6 +9,7 @@
   "dependencies": {
     "@mentat/contract": "workspace:*",
     "@mentat/db": "workspace:*",
+    "@mentat/egress": "workspace:*",
     "@mentat/secrets": "workspace:*",
     "@mentat/engine": "workspace:*",
     "@mentat/llm": "workspace:*",

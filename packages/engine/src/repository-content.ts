@@ -9,6 +9,7 @@ export const DEFAULT_REPOSITORY_EXCLUSIONS = Object.freeze(['node_modules', 'ven
 
 export type RepositoryTreeEntry =
   | { path: Uint8Array; kind: 'file'; bytes: Uint8Array }
+  | { path: Uint8Array; kind: 'oversized' }
   | { path: Uint8Array; kind: 'symlink'; target: Uint8Array }
   | { path: Uint8Array; kind: 'submodule'; commit: string }
   | { path: Uint8Array; kind: 'directory' };
@@ -308,6 +309,11 @@ export function importRepositoryContent(
     }
     if (entry.kind === 'directory' || path.value === undefined) continue;
 
+    if (entry.kind === 'oversized') {
+      excluded.push({ path: path.display, reason: 'file-too-large' });
+      nodes.set(path.value, { kind: 'excluded' });
+      continue;
+    }
     if (entry.kind === 'file') {
       const content = validateFile(entry.bytes);
       if ('reason' in content) {
