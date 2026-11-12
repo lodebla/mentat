@@ -15,7 +15,11 @@ services:
     restart: unless-stopped
 
   migrate:
-    build: .
+    build: &mentat-build
+      context: .
+      args:
+        MENTAT_SOURCE_URL: ${MENTAT_SOURCE_URL:-https://github.com/lodebla/mentat}
+        MENTAT_SOURCE_COMMIT: ${MENTAT_SOURCE_COMMIT:-unknown}
     environment:
       DATABASE_URL: postgres://mentat:${MENTAT_POSTGRES_PASSWORD:-mentat}@db:5432/mentat
     command: ["pnpm", "db:migrate"]
@@ -25,7 +29,7 @@ services:
     restart: "no"
 
   app:
-    build: .
+    build: *mentat-build
     environment:
       NODE_ENV: production
       DATABASE_URL: postgres://mentat:${MENTAT_POSTGRES_PASSWORD:-mentat}@db:5432/mentat
@@ -37,6 +41,7 @@ services:
       MENTAT_SMTP_FROM: ${MENTAT_SMTP_FROM:-}
       MENTAT_PUBLIC_URL: ${MENTAT_PUBLIC_URL:-}
       MENTAT_MASTER_KEY_FILE: ${MENTAT_MASTER_KEY_FILE:-/var/lib/mentat/keys/master-key.json}
+      MENTAT_LEARN_REPOSITORY_URL: ${MENTAT_LEARN_REPOSITORY_URL:-}
     volumes:
       - mentat-keyring:/var/lib/mentat/keys
     ports:
@@ -53,11 +58,13 @@ services:
     restart: unless-stopped
 
   worker:
-    build: .
+    build: *mentat-build
     environment:
       NODE_ENV: production
       DATABASE_URL: postgres://mentat:${MENTAT_POSTGRES_PASSWORD:-mentat}@db:5432/mentat
       MENTAT_MASTER_KEY_FILE: ${MENTAT_MASTER_KEY_FILE:-/var/lib/mentat/keys/master-key.json}
+      MENTAT_GIT_INTERNAL_HOSTS: ${MENTAT_GIT_INTERNAL_HOSTS:-}
+      MENTAT_LEARN_REPOSITORY_URL: ${MENTAT_LEARN_REPOSITORY_URL:-}
     volumes:
       - mentat-keyring:/var/lib/mentat/keys
     command: ["pnpm", "--filter", "@mentat/worker", "start"]

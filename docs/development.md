@@ -302,3 +302,25 @@ Un operatore self-hosted collega prima le credenziali d’istanza con `mentat cr
 La verifica è esplicita: `mentat models verify [ruolo] [--model-config-id <id>]` accoda la verifica approvata dall’operatore per il ruolo indicato; senza ruolo, accoda una verifica per ciascun ruolo configurato. Non parte all’avvio né viene annullata dalla disconnessione del client. `mentat models status --id <verification-id>` legge lo snapshot. Le API amministrative corrispondenti sono `POST /api/models/configurations`, `GET /api/models/configurations`, `POST /api/models/verify` (con `approved: true`) e `GET /api/models/verify/<verification-id>`. `POST /api/models/verify` accetta opzionalmente `projectId`, soltanto per un progetto dell’amministratore, per trasmettere la preview operativa del lavoro nel flusso di progetto. La preview usa `workId`, non una voce Tutor; `failed` e `uncertain` rendono recuperabile `interruptedResponse` nello snapshot amministrativo. Le configurazioni e gli snapshot non contengono ID delle credenziali; il raw output resta soltanto nell’archivio interno degli attempt.
 
 Il worker crea l’attempt persistito prima della richiesta pi-ai, disattiva i retry SDK e conserva risposta grezza e usage prima della validazione. Il testo parziale viene salvato nell’attempt circa ogni secondo e non ottiene una sequenza di progetto. Una disconnessione del client non passa un segnale di cancellazione al provider. Le risposte con rifiuto certo sono riprogrammate secondo `waitAfterRejection`; i contatori di ruolo derivano dagli attempt persistiti, così una ripartenza non ripete un esito `uncertain`.
+
+## Distribuzione e capacità
+
+L'immagine usa Node 24 e include Git; app e worker condividono la stessa immagine. Per una build rilasciabile passare il commit effettivo, e per un fork il proprio repository:
+
+```sh
+MENTAT_SOURCE_COMMIT="$(git rev-parse HEAD)" \
+MENTAT_SOURCE_URL="https://example.org/organizzazione/fork" docker compose build
+docker compose up -d
+docker compose exec -T app pnpm mentat build-info
+docker compose exec -T app pnpm mentat capabilities --json
+```
+
+Senza `MENTAT_SOURCE_COMMIT` la build dichiara `unknown`, non un commit inventato. Il file `/app/build-info.json` contiene URL, commit e versione; `MENTAT_LEARN_REPOSITORY_URL` sovrascrive l'URL per l'istanza. `GET /api/admin/capabilities` richiede un amministratore self-hosted e, come la CLI, indica disponibilità e motivo delle funzioni disattivate. L'importazione da cartella locale non è ancora disponibile; non montare una radice con permessi di scrittura. `MENTAT_GIT_INTERNAL_HOSTS` contiene host Git interni precisi separati da virgole, eventualmente con porta: sono trattati come fonti private.
+
+Postgres e dati applicativi risiedono nel volume `mentat-data`; la chiave master è nel volume separato `mentat-keyring`, escluso dal dump. Il worker usa spazio temporaneo effimero nel container; non usarlo per dati da conservare. I backup richiedono dump e keyring separati, conservati al massimo 90 giorni; seguire la procedura di cancellazione e ripristino prima di riaprire l'istanza. `down` conserva i volumi, `down -v` li elimina.
+
+Dietro un proxy TLS usare HTTP/2 fra browser e proxy per permettere più schede, disabilitare buffering e cache per SSE e lasciare un timeout di lettura superiore ai ping. `nginx.conf.example` mostra una configurazione nginx da adattare a dominio e certificati; l'app invia anche `X-Accel-Buffering: no`. Non pubblicare direttamente la porta applicativa su una rete non fidata. È consigliato limitare l'uscita del worker con un firewall.
+
+Pele è fissato a `1.13.0` per web e worker; verificare il changelog prima di aggiornarlo. Il processo di controllo del worker ha heap V8 di 256 MB, vieta generazione di codice da stringhe e viene terminato dopo 15 secondi: dimensionare la memoria del container includendo il processo figlio. Questi limiti non sostituiscono un limite di memoria del container.
+
+Il codice non ha ancora una licenza: tutti i diritti sono riservati.
