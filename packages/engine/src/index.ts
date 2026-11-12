@@ -103,3 +103,28 @@ export type {
   RoadmapValidationOptions,
   RoadmapValidationResult,
 } from './roadmap';
+export {
+  CLOSED_SCORER_VERSION,
+  ClosedAnswerSchema,
+  EXERCISE_ENGINE_VERSION,
+  ExerciseItemSchema,
+  ReviewerVerdictSchema,
+  convertCriteriaToOutcome,
+  evaluateReviewerVerdict,
+  scoreClosedAnswer,
+  validateExerciseItem,
+} from './exercises';
+export type {
+  ClosedAnswer,
+  ClosedCorrectionDetail,
+  ClosedCorrectionResult,
+  CriterionResult,
+  ExerciseItem,
+  ExerciseItemValidation,
+  ExerciseItemValidationOptions,
+  ExerciseScoringOutcome,
+  ReviewerCorrectionDetail,
+  ReviewerEvaluationResult,
+  ReviewerFlag,
+  ReviewerVerdict,
+} from './exercises';
