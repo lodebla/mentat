@@ -54,3 +54,5 @@ export type {
   RepositoryExclusionReason,
   RepositoryTreeEntry,
 } from './repository-content';
+export { compareRepositoryCodeRef, validateRepositoryCodeRef } from './repository-references';
+export type { CodeRef, CodeRefComparison, CodeRefValidation } from './repository-references';
