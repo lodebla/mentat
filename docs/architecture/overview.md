@@ -9,7 +9,7 @@ sources:
   - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 311-313, 477-506"
   - ".scratch/mentat-fondamenta/issues/07-engine-di-validita-e-riconferma.md | 17eade8e27465b8db1da73a5a023e08e894eced8 | lines 11-28"
   - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
-  - "packages/engine/src/index.ts | 24ee59fe5d2c3d3f7840f11f279ec68b68425deb | lines 1-65"
+  - "packages/engine/src/index.ts | 76cf48e3cb685860a015fb9df18df0b0e3898e86 | lines 1-65"
   - "packages/engine/src/progress.ts | e2b277f1392c91fbda692f744e0a74ea5878b4ca | lines 1-875"
   - "packages/engine/src/progress.test.ts | 74431b92ce88b5fde56083b573aae291e1944e2a | lines 1-991"
   - "packages/engine/src/evidence.ts | b2ca1c462c7ba481e56e9304ceeb871024b77add | lines 1-100"
