@@ -298,6 +298,32 @@ describe('transactional contracts of evaluative work', () => {
     await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not resume.');
   }, 90_000);
 
+  it('requires a new disclosure when an endpoint credential is redirected to another origin', async () => {
+    const before = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!before) throw new Error('Missing reviewer disclosure.');
+    await client.acknowledgeProviderDisclosure({ role: before.role, disclosureId: before.disclosureId });
+    await environment.runCli(
+      ['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'],
+      'http://127.0.0.1:45678/v1\n',
+    );
+    const after = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!after) throw new Error('Missing changed reviewer disclosure.');
+    expect(after.disclosureId).not.toBe(before.disclosureId);
+    expect(after.acknowledgedAt).toBeNull();
+    const projectId = await createReadyProject('Changed endpoint disclosure');
+    const exerciseId = await seedExercise(projectId, openItem);
+    await expectApiError(client.submitExerciseAnswer(projectId, {
+      commandId: newCommandId(), exerciseId, answer: openAnswer,
+    }), 428, 'provider_disclosure_required');
+    await environment.runCli(
+      ['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'],
+      `${providerAddress}\n`,
+    );
+    const restored = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!restored) throw new Error('Missing restored reviewer disclosure.');
+    await client.acknowledgeProviderDisclosure({ role: restored.role, disclosureId: restored.disclosureId });
+  }, 90_000);
+
   it('keeps the submitted answer immutable: repeats return one work item, a different answer conflicts', async () => {
     providerScript = [];
     const projectId = await createReadyProject('Immutable answers');
