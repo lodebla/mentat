@@ -219,6 +219,9 @@ describe('learner focus and suspended session continuity', () => {
   });
 
   it('does not leave an unanswered exercise and keeps pending work on its suspended session', async () => {
+    const reviewerDisclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!reviewerDisclosure) throw new Error('The reviewer provider disclosure was not published.');
+    await client.acknowledgeProviderDisclosure({ role: reviewerDisclosure.role, disclosureId: reviewerDisclosure.disclosureId });
     const projectId = await createReadyProject('Pending activity continuity');
     const initial = await client.activateSession(projectId, {
       commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a',
