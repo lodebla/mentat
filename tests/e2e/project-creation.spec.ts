@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('a learner bootstraps, accepts a project command, and sees the worker-confirmed project', async ({ page }, testInfo) => {
+test('a self-hosted administrator bootstraps, logs in without SMTP, manages an account, and sees project completion', async ({ page }, testInfo) => {
   const consoleRecords: string[] = [];
   const networkRecords: string[] = [];
   const redact = (text: string) => text.replace(/[A-Za-z0-9_-]{32,}/g, '[redacted]');
@@ -50,6 +50,25 @@ test('a learner bootstraps, accepts a project command, and sees the worker-confi
     expect(await response.json()).toMatchObject({ status: 'accepted', seq: 1 });
     await expect(page.getByRole('status')).toContainText('Progetto creato: Progetto Playwright.');
     await expect(page.getByRole('listitem')).toContainText('Pronto');
+    await page.context().clearCookies();
+    await page.goto('/login');
+    await expect(page.getByText(/Servizi email assenti/)).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Password dimenticata' })).toHaveCount(0);
+    await page.getByLabel('Email').fill('browser@example.test');
+    await page.getByLabel('Password').fill('a-browser-test-password');
+    await page.getByTestId('login-submit').click();
+    await page.waitForURL('/', { timeout: 10_000 });
+    await expect(page.getByRole('link', { name: 'Amministrazione' })).toBeVisible();
+
+    await page.getByRole('link', { name: 'Amministrazione' }).click();
+    await page.waitForURL('/admin');
+    await expect(page.getByRole('heading', { name: 'Amministrazione dell’istanza' })).toBeVisible();
+    await expect(page.getByText('Servizi email: assenti')).toBeVisible();
+    await expect(page.getByText(/non i contenuti o i progressi dei learner/)).toBeVisible();
+    await page.getByLabel('Email', { exact: true }).fill('learner@example.test');
+    await page.getByLabel('Password iniziale (almeno 12 caratteri)').fill('a-learner-test-password');
+    await page.getByRole('button', { name: 'Crea account' }).click();
+    await expect(page.getByRole('listitem').filter({ hasText: 'learner@example.test' })).toContainText('email non verificata');
   } finally {
     const browserState = await page.evaluate(() => {
       const form = document.querySelector('form');

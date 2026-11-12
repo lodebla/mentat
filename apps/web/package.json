@@ -16,11 +16,13 @@
     "@sinclair/typebox": "0.34.52",
     "argon2": "0.45.2",
     "next": "16.4.6",
+    "nodemailer": "10.5.0",
     "pg-boss": "12.38.2",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@mentat/testing": "workspace:*"
+    "@mentat/testing": "workspace:*",
+    "@types/nodemailer": "8.0.2"
   }
 }
