@@ -100,6 +100,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const streams = useRef(new Map<string, EventSource>());
+  const archivedProjects = useRef(new Set<string>());
   const [repositoryUrls, setRepositoryUrls] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [repositoryBusy, setRepositoryBusy] = useState<string | null>(null);
   const [repositoryReportReasons, setRepositoryReportReasons] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -122,6 +123,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   }, [pendingStorageKey]);
 
   const applySnapshot = useCallback((snapshot: ProjectSnapshot) => {
+    if (archivedProjects.current.has(snapshot.projectId)) return;
     const summary = summaryFromSnapshot(snapshot);
     setProjects((current) => {
       const existing = current.find((project) => project.projectId === summary.projectId);
@@ -137,6 +139,29 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   }, []);
 
   const applyEvent = useCallback((event: ProjectEvent) => {
+    if (event.type === 'project_archived') {
+      archivedProjects.current.add(event.projectId);
+      streams.current.get(event.projectId)?.close();
+      streams.current.delete(event.projectId);
+      setProjects((current) => current.filter((project) => project.projectId !== event.projectId));
+      setProjectSnapshots((current) => {
+        const next = new Map(current);
+        next.delete(event.projectId);
+        return next;
+      });
+      setProvisionalTurns((current) => {
+        const next = new Map(current);
+        next.delete(event.projectId);
+        return next;
+      });
+      setRepositoryReports((current) => {
+        const next = new Map(current);
+        next.delete(event.projectId);
+        return next;
+      });
+      setMessage('Il progetto è stato archiviato.');
+      return;
+    }
     if (
       event.type === 'project_creation_accepted'
       || event.type === 'project_created'
