@@ -117,6 +117,10 @@ beforeAll(async () => {
         response.writeHead(302, { location: redirectTarget }).end();
         return;
       }
+      if (pathname.startsWith('/unavailable.git/')) {
+        response.writeHead(503).end();
+        return;
+      }
       if (request.method === 'GET' && pathname.includes('/info/refs?service=git-upload-pack')) {
         const protocol = request.headers['git-protocol'] ?? 'version=0';
         fixtureProtocol = protocol;
@@ -309,6 +313,28 @@ describe('repository import public API', () => {
       redirectUrl: 'https://moved.example.test/repository.git/info/refs?service=git-upload-pack',
     });
     await expect(client.getRepositoryImportReport(redirectProject.projectId)).rejects.toMatchObject({ status: 404 });
+    const failedProject = await client.createProject({
+      commandId: newCommandId(),
+      topic: 'Repository unavailable',
+      goal: { expectedKnowledge: 'Why an import can fail.', expectedCapabilities: 'Keep the source unavailable until a successful import.' },
+    });
+    await awaitProjectEvent(failedProject.projectId, failedProject.seq - 1, 'project_created');
+    const failure = await client.importRepository(failedProject.projectId, {
+      commandId: newCommandId(),
+      url: repositoryUrl.replace('/repository.git', '/unavailable.git'),
+    });
+    await awaitProjectEvent(failedProject.projectId, failure.seq, 'repository_import_failed');
+    await expect(client.getProject(failedProject.projectId)).resolves.toMatchObject({
+      status: 'ready',
+      repositorySource: null,
+      repositoryImport: { status: 'failed', message: expect.any(String) },
+    });
+    const failureHistory = await client.getProjectEventHistory(failedProject.projectId);
+    expect(failureHistory.events.map((event) => event.type)).toEqual([
+      'project_created',
+      'repository_import_accepted',
+      'repository_import_failed',
+    ]);
     const source = join(fixtureDirectory, 'source');
     writeFileSync(join(source, 'README.md'), 'Repository fixture changed\n');
     git(['add', 'README.md'], source);
