@@ -307,6 +307,15 @@ describe('tracked provider model verification', () => {
     expect(snapshot).not.toHaveProperty('rawOutput');
     expect(attempts[0]).not.toHaveProperty('rawOutput');
     expect(await environment.runCli(['models', 'status', '--id', cliReceipt.verificationId])).toContain('"status":"passed"');
+    const aggregate = JSON.parse(await environment.runCli(['measurements', 'costs'])) as Record<string, unknown>;
+    expect(aggregate).toMatchObject({
+      invocations: 1,
+      spentUsd: 0,
+      subscriptionEquivalentUsd: 0,
+      withoutKnownCost: 1,
+      byProvenance: { unavailable: { invocations: 1, usd: null } },
+    });
+    expect(JSON.stringify(aggregate)).not.toContain('local-test-model');
 
     const database = createDatabase(environment.databaseUrl);
     try {

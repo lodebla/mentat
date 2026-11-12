@@ -370,8 +370,41 @@ async function eraseTarget(args: readonly string[]): Promise<void> {
   }
 }
 
+async function showCostMeasurements(): Promise<void> {
+  assertSelfHosted();
+  const database = createDatabase();
+  try {
+    const result = await database.pool.query<{ provenance: string; invocations: number; usd: string | null }>(
+      `SELECT COALESCE(cost_provenance, 'unknown') AS provenance,
+              count(*)::int AS invocations, sum(cost_usd)::text AS usd
+       FROM provider_attempts GROUP BY COALESCE(cost_provenance, 'unknown')`,
+    );
+    const provenances = ['provider_reported', 'catalog_estimate', 'subscription_equivalent', 'not_executed', 'unavailable', 'unknown'] as const;
+    const byProvenance = Object.fromEntries(provenances.map((provenance) => {
+      const row = result.rows.find((item) => item.provenance === provenance);
+      return [provenance, {
+        invocations: row?.invocations ?? 0,
+        usd: provenance === 'unknown' || provenance === 'unavailable' ? null : Number(row?.usd ?? 0),
+      }];
+    })) as Record<typeof provenances[number], { invocations: number; usd: number | null }>;
+    console.log(JSON.stringify({
+      invocations: result.rows.reduce((sum, row) => sum + row.invocations, 0),
+      spentUsd: (byProvenance.provider_reported.usd ?? 0) + (byProvenance.catalog_estimate.usd ?? 0),
+      subscriptionEquivalentUsd: byProvenance.subscription_equivalent.usd,
+      byProvenance,
+      withoutKnownCost: byProvenance.unknown.invocations + byProvenance.unavailable.invocations,
+    }));
+  } finally {
+    await database.pool.end();
+  }
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
+  if (command === 'measurements' && args.length === 1 && args[0] === 'costs') {
+    await showCostMeasurements();
+    return;
+  }
   if (command === 'erase') {
     await eraseTarget(args);
     return;
