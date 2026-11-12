@@ -89,7 +89,14 @@ export async function processPerformanceProposal(database: DatabaseConnection, v
             await delay(wait.waitMs);
           }
           const attemptId = randomUUID();
-          await database.pool.query(`INSERT INTO provider_attempts (id, performance_proposal_work_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, cost_provenance) VALUES ($1, $2, $2, $2, $3, 'tutor', $4, 'sending', $5, 'unknown')`, [attemptId, workId, active.modelConfigId, history.rows.length + 1, now()]);
+          const inserted = await database.pool.query(`INSERT INTO provider_attempts (id, performance_proposal_work_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, cost_provenance)
+            SELECT $1, w.id, w.id, w.id, $3, 'tutor', $4, 'sending', $5, 'unknown' FROM work_items w
+            JOIN accounts a ON a.id = w.account_id
+            WHERE w.id = $2 AND w.status = 'running' AND w.lease_token = $6 AND a.deactivated_at IS NULL
+              AND EXISTS (SELECT 1 FROM projects p WHERE p.id = w.project_id AND p.account_id = w.account_id)
+              AND COALESCE((SELECT transition FROM object_lifecycle_events WHERE project_id = w.project_id AND object_type = 'project' AND object_id = w.project_id::text ORDER BY transition_order DESC LIMIT 1), '') <> 'archived'`,
+          [attemptId, workId, active.modelConfigId, history.rows.length + 1, now(), token]);
+          if (inserted.rowCount !== 1) break;
           try {
             const response = await invokePiAi({ ...session, input: JSON.stringify({ context: work.context, diagnostic: work.diagnostic }), systemPrompt: 'From the learner’s topic and goals, suggest two to five concrete target performances. Optional diagnostic answers are context only, never evidence. Estimate the starting point if possible. Call the proposal tool once.', tools: [proposalTool], silenceTimeoutMs: 60_000, now, onPayload: async (payload, model) => { const adjusted = session.onPayload(payload, model); await recordProviderAttemptRequestCapabilities(database.pool, attemptId, session.capabilities); return adjusted; } });
             const usage = usageFromMessage(response.message);
