@@ -11,9 +11,7 @@ export type {
   ConceptAvailabilityProjection,
   ConceptLearnedConcession,
   ConceptProgressProjection,
-  EvidenceValidity,
-  ExerciseFact,
-  ExerciseOutcome,
+  LearningConcession,
   LearningFacts,
   LearningInput,
   LearningConcessions,
@@ -38,6 +36,33 @@ export type {
   TargetRevisionRef,
   TargetStartedConcession,
 } from './progress';
+export { recalculateCurrentLearningState, replayLearningHistory } from './history';
+export type {
+  AppliedLearningRules,
+  CurrentRecalculationInput,
+  CurrentRecalculationResult,
+  HistoricalFact,
+  HistoricalMemorySnapshot,
+  LearningHistoryEvent,
+  LearningHistoryEventMetadata,
+  LearningHistoryReplay,
+  PolicyMigration,
+  PoolItemRetirementFact,
+  RecordedLearningResult,
+  ReviewPlanProposal,
+  ReviewPlanVersion,
+  RoadmapPatchFact,
+  StudyActivityFact,
+} from './history';
+export { projectEvidenceValidity } from './evidence';
+export type {
+  Evidence,
+  EvidenceAdministrationType,
+  EvidenceValidity,
+  EvidenceValidityEvent,
+  EvidenceValidityProjection,
+  EvidenceVerdict,
+} from './evidence';
 export {
   DEFAULT_REPOSITORY_EXCLUSIONS,
   MAX_REPOSITORY_ALIAS_HOPS,
