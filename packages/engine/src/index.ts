@@ -56,3 +56,28 @@ export type {
 } from './repository-content';
 export { compareRepositoryCodeRef, validateRepositoryCodeRef } from './repository-references';
 export type { CodeRef, CodeRefComparison, CodeRefValidation } from './repository-references';
+export {
+  CLOSED_SCORER_VERSION,
+  ClosedAnswerSchema,
+  EXERCISE_ENGINE_VERSION,
+  ExerciseItemSchema,
+  ReviewerVerdictSchema,
+  convertCriteriaToOutcome,
+  evaluateReviewerVerdict,
+  scoreClosedAnswer,
+  validateExerciseItem,
+} from './exercises';
+export type {
+  ClosedAnswer,
+  ClosedCorrectionDetail,
+  ClosedCorrectionResult,
+  CriterionResult,
+  ExerciseItem,
+  ExerciseItemValidation,
+  ExerciseItemValidationOptions,
+  ExerciseScoringOutcome,
+  ReviewerCorrectionDetail,
+  ReviewerEvaluationResult,
+  ReviewerFlag,
+  ReviewerVerdict,
+} from './exercises';

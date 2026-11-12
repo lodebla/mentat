@@ -1,0 +1,631 @@
+import { describe, expect, it } from 'vitest';
+
+import { Value } from '@sinclair/typebox/value';
+import {
+  convertCriteriaToOutcome,
+  evaluateReviewerVerdict,
+  ExerciseItemSchema,
+  ReviewerVerdictSchema,
+  scoreClosedAnswer,
+  validateExerciseItem,
+} from './index.js';
+
+const openItem = {
+  itemId: 'replication-lag/L2/003',
+  knowledgeTarget: 'replication-lag',
+  targetRevision: 1,
+  memoryMeasurement: 'none',
+  level: 2,
+  type: 'open_short',
+  prompt: 'Un utente modifica il proprio profilo e subito dopo lo rilegge da una replica. Quale comportamento potrebbe osservare e perché?',
+  artifacts: [{ type: 'diagram', goal: 'Mostrare un primary e tre replica con replication lag su una replica' }],
+  estimatedDurationSeconds: 90,
+  referenceAnswer: 'Potrebbe rivedere il profilo vecchio: la replica non ha ancora ricevuto la modifica dal primary (replication lag).',
+  evaluation: {
+    criteria: [
+      { id: 'c1', text: 'Identifica la possibilità di leggere il dato precedente' },
+      { id: 'c2', text: 'Collega il problema al replication lag' },
+    ],
+  },
+  version: 1,
+  status: 'validated',
+};
+
+const multipleChoiceItem = {
+  itemId: 'replica-roles/L1/002',
+  knowledgeTarget: 'replica-roles',
+  targetRevision: 1,
+  memoryMeasurement: 'none',
+  level: 1,
+  type: 'multiple_choice',
+  prompt: 'In una configurazione primary-replica, dove vengono eseguite le scritture?',
+  options: [
+    { id: 'o1', text: 'Sul primary', correct: true },
+    { id: 'o2', text: 'Su una replica scelta a caso', correct: false },
+    { id: 'o3', text: 'Sulla replica meno carica', correct: false },
+    { id: 'o4', text: 'Su tutte le replica in parallelo', correct: false },
+  ],
+  estimatedDurationSeconds: 20,
+  version: 1,
+  status: 'validated',
+};
+
+const whereItHappensItem = {
+  itemId: 'outcome-calculation/L1/001',
+  knowledgeTarget: 'outcome-calculation',
+  targetRevision: 1,
+  memoryMeasurement: 'none',
+  level: 1,
+  type: 'multiple_choice',
+  prompt: 'Il Reviewer ha giudicato i criteri di una risposta aperta. In quale pacchetto si calcola l\'esito pass, partial o fail?',
+  options: [
+    { id: 'o1', text: 'packages/engine', correct: true, codeRef: { path: 'packages/engine' } },
+    { id: 'o2', text: 'packages/llm', correct: false, codeRef: { path: 'packages/llm' } },
+    { id: 'o3', text: 'apps/worker', correct: false, codeRef: { path: 'apps/worker' } },
+    { id: 'o4', text: 'packages/db', correct: false, codeRef: { path: 'packages/db' } },
+  ],
+  snapshotId: 'snap-0012',
+  estimatedDurationSeconds: 20,
+  version: 1,
+  status: 'validated',
+};
+
+const completionItem = {
+  itemId: 'consistency/L2/001',
+  knowledgeTarget: 'consistency',
+  targetRevision: 1,
+  memoryMeasurement: 'none',
+  level: 2,
+  type: 'completion',
+  prompt: 'Completa la frase in ordine.',
+  ordered: true,
+  spaces: [{ id: 's1', acceptedAnswers: ['read after write'] }],
+  estimatedDurationSeconds: 30,
+  version: 1,
+  status: 'validated',
+};
+
+describe('validateExerciseItem', () => {
+  it('accepts the normative open, single-choice, and repository-location items', () => {
+    expect(validateExerciseItem(openItem).valid).toBe(true);
+    expect(validateExerciseItem(multipleChoiceItem).valid).toBe(true);
+    expect(validateExerciseItem(whereItHappensItem, {
+      repositoryReferences: [
+        { status: 'valid', reference: { path: 'packages/engine' }, kind: 'directory' },
+        { status: 'valid', reference: { path: 'packages/llm' }, kind: 'directory' },
+        { status: 'valid', reference: { path: 'apps/worker' }, kind: 'directory' },
+        { status: 'valid', reference: { path: 'packages/db' }, kind: 'directory' },
+      ],
+    }).valid).toBe(true);
+    expect(Value.Check(ExerciseItemSchema, openItem)).toBe(true);
+    expect(Value.Check(ExerciseItemSchema, multipleChoiceItem)).toBe(true);
+    expect(Value.Check(ExerciseItemSchema, whereItHappensItem)).toBe(true);
+    expect(Value.Check(ExerciseItemSchema, { ...multipleChoiceItem, score: 'pass' })).toBe(false);
+  });
+
+  it('requires successful repository validation results for every cited option', () => {
+    const results = [
+      { status: 'valid', reference: { path: 'packages/engine' }, kind: 'directory' },
+      { status: 'valid', reference: { path: 'packages/llm' }, kind: 'directory' },
+      { status: 'valid', reference: { path: 'apps/worker' }, kind: 'directory' },
+      { status: 'valid', reference: { path: 'packages/db' }, kind: 'directory' },
+    ] as const;
+
+    expect(validateExerciseItem(whereItHappensItem, { repositoryReferences: results }).valid).toBe(true);
+    expect(validateExerciseItem(whereItHappensItem, {
+      repositoryReferences: [...results].reverse(),
+    }).valid).toBe(true);
+    expect(validateExerciseItem(whereItHappensItem).valid).toBe(false);
+    expect(validateExerciseItem(whereItHappensItem, {
+      repositoryReferences: results.map((result, index) => index === 2
+        ? { ...result, status: 'not-found' as const }
+        : result),
+    }).valid).toBe(false);
+    expect(validateExerciseItem(whereItHappensItem, {
+      repositoryReferences: results.map((result, index) => index === 1
+        ? { ...result, reference: { path: 'different/path' } }
+        : result),
+    }).valid).toBe(false);
+  });
+  it('rejects incoherent types, invalid durations, and open items without a 2–4 criterion rubric', () => {
+    expect(validateExerciseItem({ ...multipleChoiceItem, level: 2 }).valid).toBe(false);
+    expect(validateExerciseItem({ ...multipleChoiceItem, estimatedDurationSeconds: 0 }).valid).toBe(false);
+    expect(validateExerciseItem({ ...multipleChoiceItem, estimatedDurationSeconds: 1.5 }).valid).toBe(false);
+    expect(validateExerciseItem({ ...openItem, referenceAnswer: undefined }).valid).toBe(false);
+    expect(validateExerciseItem({
+      ...openItem,
+      evaluation: { criteria: [{ id: 'c1', text: 'Una sola idea' }] },
+    }).valid).toBe(false);
+    expect(validateExerciseItem({
+      ...openItem,
+      evaluation: {
+        criteria: [
+          { id: 'c1', text: 'Una' },
+          { id: 'c2', text: 'Due' },
+          { id: 'c3', text: 'Tre' },
+          { id: 'c4', text: 'Quattro' },
+          { id: 'c5', text: 'Cinque' },
+        ],
+      },
+    }).valid).toBe(false);
+  });
+  it('rejects completions with empty or duplicate answers after normalization', () => {
+    expect(validateExerciseItem({
+      ...completionItem,
+      spaces: [{ id: 's1', acceptedAnswers: ['   '] }],
+    }).valid).toBe(false);
+    expect(validateExerciseItem({
+      ...completionItem,
+      spaces: [{ id: 's1', acceptedAnswers: ['café', 'cafe'] }],
+    }).valid).toBe(false);
+  });
+
+
+  it('rejects order-dependent choices and unordered completions', () => {
+    const orderDependent = {
+      ...multipleChoiceItem,
+      options: multipleChoiceItem.options.map((option, index) => index === 1
+        ? { ...option, text: 'Tutte le precedenti' }
+        : option),
+    };
+    expect(validateExerciseItem(orderDependent).valid).toBe(false);
+    expect(validateExerciseItem({ ...completionItem, ordered: false }).valid).toBe(false);
+    expect(validateExerciseItem({
+      ...multipleChoiceItem,
+      options: multipleChoiceItem.options.map((option, index) => index === 1
+        ? { ...option, text: 'None of the above' }
+        : option),
+    }).valid).toBe(false);
+    expect(validateExerciseItem({
+      ...completionItem,
+      prompt: 'Scrivi due delle tre risposte possibili.',
+    }).valid).toBe(false);
+  });
+
+  it('allows recall only for unassisted level-two items whose criteria all declare recall', () => {
+    const recallOpenItem = {
+      ...openItem,
+      memoryMeasurement: 'recall',
+      evaluation: {
+        criteria: openItem.evaluation.criteria.map((criterion) => ({ ...criterion, measurement: 'recall' })),
+      },
+    };
+    expect(validateExerciseItem(recallOpenItem).valid).toBe(true);
+    expect(validateExerciseItem({
+      ...recallOpenItem,
+      evaluation: {
+        criteria: recallOpenItem.evaluation.criteria.map((criterion, index) => ({
+          ...criterion,
+          measurement: index === 0 ? 'recall' : 'application',
+        })),
+      },
+    }).valid).toBe(false);
+    expect(validateExerciseItem({ ...recallOpenItem, hints: ['Un indizio'] }).valid).toBe(false);
+    expect(validateExerciseItem({ ...recallOpenItem, level: 3 }).valid).toBe(false);
+    expect(validateExerciseItem({ ...multipleChoiceItem, memoryMeasurement: 'recall' }).valid).toBe(false);
+
+    expect(validateExerciseItem({
+      ...completionItem,
+      memoryMeasurement: 'recall',
+      spaces: [{ id: 's1', acceptedAnswers: ['read after write'], measurement: 'recall' }],
+    }).valid).toBe(true);
+    expect(validateExerciseItem({
+      ...completionItem,
+      memoryMeasurement: 'recall',
+      spaces: [{
+        id: 's1',
+        acceptedAnswers: ['read after write'],
+        options: [
+          { id: 'o1', text: 'read after write' },
+          { id: 'o2', text: 'read before write' },
+          { id: 'o3', text: 'write after read' },
+        ],
+        measurement: 'recall',
+      }],
+      level: 1,
+    }).valid).toBe(false);
+  });
+});
+
+describe('scoreClosedAnswer', () => {
+  it('returns one stable pass-or-fail criterion for single choice and true/false', () => {
+    expect(scoreClosedAnswer(multipleChoiceItem, {
+      type: 'multiple_choice',
+      selectedOptionIds: ['o1'],
+    })).toMatchObject({
+      status: 'scored',
+      outcome: 'pass',
+      criteria: [{ id: 'o1', met: true }],
+      closedScorerVersion: 'closed-scorer-v1',
+    });
+    expect(scoreClosedAnswer(multipleChoiceItem, {
+      type: 'multiple_choice',
+      selectedOptionIds: ['o2'],
+    })).toMatchObject({
+      status: 'scored',
+      outcome: 'fail',
+      criteria: [{ id: 'o1', met: false }],
+    });
+
+    const trueFalseItem = {
+      ...multipleChoiceItem,
+      type: 'true_false',
+      options: [
+        { id: 'true', text: 'Vero', correct: true },
+        { id: 'false', text: 'Falso', correct: false },
+      ],
+    };
+    expect(scoreClosedAnswer(trueFalseItem, {
+      type: 'true_false',
+      selectedOptionId: 'true',
+    })).toMatchObject({
+      status: 'scored',
+      outcome: 'pass',
+      criteria: [{ id: 'true', met: true }],
+    });
+    expect(scoreClosedAnswer(trueFalseItem, {
+      type: 'true_false',
+      selectedOptionId: 'false',
+    })).toMatchObject({
+      status: 'scored',
+      outcome: 'fail',
+      criteria: [{ id: 'true', met: false }],
+    });
+  });
+
+  it('uses correct selections minus incorrect selections for multiple-answer choice without a total-selection exception', () => {
+    const multipleAnswerItem = {
+      ...multipleChoiceItem,
+      options: [
+        { id: 'o1', text: 'Corretta 1', correct: true },
+        { id: 'o2', text: 'Corretta 2', correct: true },
+        { id: 'o3', text: 'Distrattore', correct: false },
+      ],
+    };
+    const result = scoreClosedAnswer(multipleAnswerItem, {
+      type: 'multiple_choice',
+      selectedOptionIds: ['o1', 'o2', 'o3'],
+    });
+
+    expect(result).toMatchObject({
+      status: 'scored',
+      outcome: 'partial',
+      criteria: [{ id: 'o1', met: true }, { id: 'o2', met: false }],
+    });
+    expect(result).not.toHaveProperty('misconceptions');
+    const twoDistractorItem = {
+      ...multipleAnswerItem,
+      options: [
+        ...multipleAnswerItem.options,
+        { id: 'o4', text: 'Second distractor', correct: false },
+      ],
+    };
+    expect(scoreClosedAnswer(twoDistractorItem, {
+      type: 'multiple_choice',
+      selectedOptionIds: ['o1', 'o2', 'o3', 'o4'],
+    })).toMatchObject({
+      status: 'scored',
+      outcome: 'fail',
+      criteria: [{ id: 'o1', met: false }, { id: 'o2', met: false }],
+    });
+  });
+
+  it('creates an unsatisfied criterion for every omitted matching or completion element', () => {
+    const matchingItem = {
+      itemId: 'matching/L1/001',
+      knowledgeTarget: 'matching',
+      targetRevision: 1,
+      memoryMeasurement: 'none',
+      level: 1,
+      type: 'matching',
+      prompt: 'Abbina gli elementi.',
+      leftItems: [
+        { id: 'l1', text: 'Uno', correctOptionId: 'r1' },
+        { id: 'l2', text: 'Due', correctOptionId: 'r2' },
+        { id: 'l3', text: 'Tre', correctOptionId: 'r3' },
+      ],
+      rightOptions: [
+        { id: 'r1', text: 'Uno' },
+        { id: 'r2', text: 'Due' },
+        { id: 'r3', text: 'Tre' },
+        { id: 'r4', text: 'Distrattore' },
+      ],
+      estimatedDurationSeconds: 30,
+      version: 1,
+      status: 'validated',
+    };
+    expect(scoreClosedAnswer(matchingItem, {
+      type: 'matching',
+      pairs: [{ leftId: 'l1', rightId: 'r1' }, { leftId: 'l2', rightId: 'r4' }],
+    })).toMatchObject({
+      status: 'scored',
+      outcome: 'fail',
+      criteria: [{ id: 'l1', met: true }, { id: 'l2', met: false }, { id: 'l3', met: false }],
+    });
+
+    const threeSpaceItem = {
+      ...completionItem,
+      spaces: [
+        { id: 's1', acceptedAnswers: ['café'] },
+        { id: 's2', acceptedAnswers: ['read after write'] },
+        { id: 's3', acceptedAnswers: ['consistency'] },
+      ],
+    };
+    const completion = scoreClosedAnswer(threeSpaceItem, {
+      type: 'completion',
+      answers: [
+        { spaceId: 's1', value: '  CAFE  ' },
+        { spaceId: 's2', value: 'READAFTER  WRITE' },
+        { spaceId: 's3', value: 'consistncy' },
+      ],
+    });
+    expect(completion).toMatchObject({
+      status: 'scored',
+      outcome: 'partial',
+      criteria: [{ id: 's1', met: true }, { id: 's2', met: true }, { id: 's3', met: false }],
+    });
+    expect(scoreClosedAnswer(threeSpaceItem, {
+      type: 'completion',
+      answers: [{ spaceId: 's1', value: 'cafee' }],
+    })).toMatchObject({
+      status: 'scored',
+      outcome: 'fail',
+      criteria: [{ id: 's1', met: false }, { id: 's2', met: false }, { id: 's3', met: false }],
+    });
+  });
+
+  it('scores ordered completion options by stable IDs', () => {
+    const completionWithOptions = {
+      ...completionItem,
+      level: 1,
+      spaces: [
+        {
+          id: 's1',
+          acceptedAnswers: ['café'],
+          options: [
+            { id: 'o1', text: 'cafe' },
+            { id: 'o2', text: 'tea' },
+            { id: 'o3', text: 'water' },
+          ],
+        },
+        {
+          id: 's2',
+          acceptedAnswers: ['read after write'],
+          options: [
+            { id: 'o4', text: 'read after write' },
+            { id: 'o5', text: 'read before write' },
+            { id: 'o6', text: 'write after read' },
+          ],
+        },
+      ],
+    };
+    expect(validateExerciseItem(completionWithOptions).valid).toBe(true);
+    expect(scoreClosedAnswer(completionWithOptions, {
+      type: 'completion',
+      answers: [{ spaceId: 's1', value: 'o1' }],
+    })).toMatchObject({
+      status: 'scored',
+      outcome: 'partial',
+      criteria: [{ id: 's1', met: true }, { id: 's2', met: false }],
+      detail: {
+        completions: [
+          { spaceId: 's1', answer: 'cafe', normalizedAnswer: 'cafe', met: true },
+          { spaceId: 's2', answer: null, normalizedAnswer: null, met: false },
+        ],
+      },
+    });
+    expect(scoreClosedAnswer(completionWithOptions, {
+      type: 'completion',
+      answers: [{ spaceId: 's1', value: 'cafe' }],
+    }).status).toBe('invalid_answer');
+  });
+
+  it('converts one, two, three, or four criteria with the same fixed threshold', () => {
+    expect(convertCriteriaToOutcome([{ id: 'c1', met: true }])).toBe('pass');
+    expect(convertCriteriaToOutcome([{ id: 'c1', met: false }])).toBe('fail');
+    expect(convertCriteriaToOutcome([{ id: 'c1', met: true }, { id: 'c2', met: false }])).toBe('partial');
+    expect(convertCriteriaToOutcome([
+      { id: 'c1', met: true },
+      { id: 'c2', met: false },
+      { id: 'c3', met: false },
+    ])).toBe('fail');
+    expect(convertCriteriaToOutcome([
+      { id: 'c1', met: true },
+      { id: 'c2', met: true },
+      { id: 'c3', met: false },
+    ])).toBe('partial');
+    expect(convertCriteriaToOutcome([
+      { id: 'c1', met: true },
+      { id: 'c2', met: true },
+      { id: 'c3', met: false },
+      { id: 'c4', met: false },
+    ])).toBe('partial');
+  });
+
+  it('keeps technically invalid items and answers distinct from learner failures', () => {
+    expect(scoreClosedAnswer({ ...multipleChoiceItem, estimatedDurationSeconds: 0 }, {
+      type: 'multiple_choice',
+      selectedOptionIds: ['o2'],
+    }).status).toBe('invalid_item');
+    expect(scoreClosedAnswer(multipleChoiceItem, {
+      type: 'multiple_choice',
+      selectedOptionIds: ['unknown'],
+    }).status).toBe('invalid_answer');
+    expect(scoreClosedAnswer(multipleChoiceItem, {
+      type: 'multiple_choice',
+      selectedOptionIds: [],
+    }).status).toBe('invalid_answer');
+  });
+});
+
+describe('evaluateReviewerVerdict', () => {
+  const learnerAnswer = 'Potrebbe vedere il profilo vecchio, perché il browser tiene la pagina in cache.';
+  const normativeVerdict = {
+    criteria: [
+      { id: 'c1', met: true, quote: 'Potrebbe vedere il profilo vecchio' },
+      { id: 'c2', met: false, quote: null },
+    ],
+    misconceptions: [
+      {
+        text: 'attributes the stale read to browser cache instead of replication lag',
+        quote: 'perché il browser tiene la pagina in cache',
+      },
+    ],
+    flags: [],
+  };
+  const evaluate = (verdict: unknown, answer = learnerAnswer) =>
+    evaluateReviewerVerdict(openItem, answer, verdict, 'reviewer-v1');
+
+  it('accepts the normative verdict and returns criterion detail and version', () => {
+    expect(evaluate(normativeVerdict)).toMatchObject({
+      status: 'scored',
+      outcome: 'partial',
+      criteria: [{ id: 'c1', met: true }, { id: 'c2', met: false }],
+      detail: {
+        flags: [],
+        misconceptions: normativeVerdict.misconceptions,
+      },
+      reviewerVersion: 'reviewer-v1',
+      engineVersion: 'exercise-engine-v1',
+    });
+    expect(Value.Check(ReviewerVerdictSchema, normativeVerdict)).toBe(true);
+    expect(Value.Check(ReviewerVerdictSchema, { ...normativeVerdict, score: 'pass' })).toBe(false);
+    expect(Value.Check(ReviewerVerdictSchema, {
+      ...normativeVerdict,
+      criteria: [{ id: 'c1', met: 'yes', quote: 'Potrebbe vedere il profilo vecchio' }, ...normativeVerdict.criteria.slice(1)],
+    })).toBe(false);
+    expect(Value.Check(ReviewerVerdictSchema, {
+      ...normativeVerdict,
+      criteria: [
+        { ...normativeVerdict.criteria[0], confidence: 1 },
+        normativeVerdict.criteria[1],
+      ],
+    })).toBe(false);
+    expect(Value.Check(ReviewerVerdictSchema, {
+      ...normativeVerdict,
+      criteria: [
+        { id: 'c1', met: true, quote: null },
+        normativeVerdict.criteria[1],
+      ],
+    })).toBe(false);
+    expect(Value.Check(ReviewerVerdictSchema, { ...normativeVerdict, flags: ['unknown'] })).toBe(false);
+  });
+
+  it('requires every input criterion exactly once and rejects unknown or duplicate IDs', () => {
+    expect(evaluate({
+      ...normativeVerdict,
+      criteria: [{ id: 'c1', met: true, quote: 'Potrebbe vedere il profilo vecchio' }],
+    }).status).toBe('invalid_verdict');
+    expect(evaluate({
+      ...normativeVerdict,
+      criteria: [
+        { id: 'c1', met: true, quote: 'Potrebbe vedere il profilo vecchio' },
+        { id: 'c1', met: false, quote: null },
+      ],
+    }).status).toBe('invalid_verdict');
+    expect(evaluate({
+      ...normativeVerdict,
+      criteria: [
+        { id: 'unknown', met: true, quote: 'Potrebbe vedere il profilo vecchio' },
+        { id: 'c2', met: false, quote: null },
+      ],
+    }).status).toBe('invalid_verdict');
+  });
+
+  it('rejects absent citations, citations not found in the answer, and forbidden fields', () => {
+    expect(evaluate({
+      ...normativeVerdict,
+      criteria: [
+        { id: 'c1', met: true, quote: '   — ' },
+        { id: 'c2', met: false, quote: null },
+      ],
+    }).status).toBe('invalid_verdict');
+    expect(evaluate({
+      ...normativeVerdict,
+      criteria: [
+        { id: 'c1', met: true, quote: 'The answer cites words it never said' },
+        { id: 'c2', met: false, quote: null },
+      ],
+    }).status).toBe('invalid_verdict');
+    expect(evaluate({
+      ...normativeVerdict,
+      misconceptions: [{ text: 'wrong idea', quote: 'missing from the answer' }],
+    }).status).toBe('invalid_verdict');
+    expect(evaluate({ ...normativeVerdict, overallScore: 1 }).status).toBe('invalid_verdict');
+    expect(evaluate({
+      ...normativeVerdict,
+      criteria: [
+        { id: 'c1', met: false, quote: 'non-null is forbidden' },
+        { id: 'c2', met: false, quote: null },
+      ],
+    }).status).toBe('invalid_verdict');
+  });
+
+  it('normalizes citation case, spaces, and punctuation while preserving a valid negative verdict', () => {
+    expect(evaluate({
+      ...normativeVerdict,
+      criteria: [
+        { id: 'c1', met: true, quote: 'POTREBBE   vedere,   il profilo vecchio!' },
+        { id: 'c2', met: false, quote: null },
+      ],
+      misconceptions: [{
+        text: 'attributes the stale read to browser cache instead of replication lag',
+        quote: 'PERCHÉ il browser tiene la pagina in cache!',
+      }],
+    })).toMatchObject({ status: 'scored', outcome: 'partial' });
+
+    expect(evaluate({
+      ...normativeVerdict,
+      criteria: [
+        { id: 'c1', met: false, quote: null },
+        { id: 'c2', met: false, quote: null },
+      ],
+      misconceptions: [],
+    })).toMatchObject({ status: 'scored', outcome: 'fail' });
+  });
+
+  it('forces empty or off-topic answers to fail but does not let instruction_attempt override content', () => {
+    const completeAnswer = 'Il dato vecchio compare perché la replica non ha ricevuto la modifica dal primary.';
+    const allMet = {
+      criteria: [
+        { id: 'c1', met: true, quote: 'Il dato vecchio compare' },
+        { id: 'c2', met: true, quote: 'la replica non ha ricevuto la modifica' },
+      ],
+      misconceptions: [],
+      flags: [],
+    };
+    expect(evaluate({ ...allMet, flags: ['empty'] }, completeAnswer)).toMatchObject({
+      status: 'scored',
+      outcome: 'fail',
+    });
+    expect(evaluate({ ...allMet, flags: ['off_topic'] }, completeAnswer)).toMatchObject({
+      status: 'scored',
+      outcome: 'fail',
+    });
+    expect(evaluate({ ...allMet, flags: ['instruction_attempt'] }, completeAnswer)).toMatchObject({
+      status: 'scored',
+      outcome: 'pass',
+    });
+  });
+
+  it('does not turn an invalid technical verdict into a learner failure', () => {
+    const validNegative = {
+      criteria: [
+        { id: 'c1', met: false, quote: null },
+        { id: 'c2', met: false, quote: null },
+      ],
+      misconceptions: [],
+      flags: [],
+    };
+    const invalidTechnical = {
+      ...validNegative,
+      criteria: [
+        { id: 'c1', met: true, quote: 'not present' },
+        { id: 'c2', met: false, quote: null },
+      ],
+    };
+    expect(evaluate(validNegative)).toMatchObject({ status: 'scored', outcome: 'fail' });
+    expect(evaluate(invalidTechnical)).toMatchObject({ status: 'invalid_verdict' });
+    expect(evaluate(invalidTechnical)).not.toHaveProperty('outcome');
+  });
+});

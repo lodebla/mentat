@@ -8,14 +8,17 @@ knowledge:
 sources:
   - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 258-279, 316-411, 483-501"
   - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
-  - "packages/engine/src/index.ts | 0207fc2b768c0a36db086361aeb10022d103c7e0 | lines 1-56"
+  - "packages/engine/src/index.ts | 6166bfb4703aaeaa454439ece7e286e66686c413 | lines 1-83"
   - "packages/engine/src/progress.ts | 471b8e29bfd07bb23017c706896b6ad0c0cefbb7 | lines 1-813"
   - "packages/engine/src/progress.test.ts | faed7f815ec6bc7189a3542a682310d138e49e27 | lines 1-828"
+  - "packages/engine/src/exercises.ts | 4207ecb815592dd28fca3dead155dabf8ac03f5a | lines 1-800"
+  - "packages/engine/src/exercises.test.ts | d3f51360c09aecc4cb31fae894e85d103358f50b | lines 1-631"
+  - "packages/engine/package.json | cbac0b7464c7141aa2d72cb6c0ad8d158fd9082d | lines 1-12"
 ---
 
 # Panoramica dell'architettura
 
-Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui. F03 implementa le funzioni pure di progresso e disponibilità; le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
+Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui. F03 implementa le funzioni pure di progresso e disponibilità; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
 
 ## Principio
 
@@ -76,3 +79,12 @@ L'output separa le concessioni storiche (`TargetStarted`, `TargetAttempted`, `Ta
 La disponibilità standard richiede prerequisiti storicamente appresi. La raccomandazione rilassata controlla ogni prerequisito separatamente: orientamento corrente utilizzabile dal pretest, oppure tentativi reali su tutti i target distinti e almeno metà dei target appresi, arrotondata per eccesso. Una richiesta esplicita apre senza soglia e produce un audit per ogni lacuna; l'accesso persistente non diventa una raccomandazione per i successori. Il pretest orienta soltanto e non aggiunge evidenze.
 
 Padronanza ed FSRS restano proiezioni separate: F03 non calcola Elo o intervalli di memoria. In assenza di uno stato di memoria esplicito l'output è `unknown` con `dueAt: null`; non esiste uno stato `Mastered`. Un concetto senza target produce un errore bloccante, mentre conteggi fuori dalla fascia raccomandata 3–7 sono avvisi.
+
+## Regole pure degli esercizi (E01)
+
+`ExerciseItemSchema` e `validateExerciseItem` validano item TypeBox strict, coerenza fra tipo e livello, durata stimata, riferimenti al repository e requisiti di `memoryMeasurement`. `recall` è riservato a L2 senza opzioni o suggerimenti, con ogni criterio o spazio dichiarato `measurement: recall`; i completamenti richiedono `ordered: true` e il controllo rifiuta prompt che chiedono un sottoinsieme senza ordine.
+
+`scoreClosedAnswer` distingue item o risposte tecnicamente invalidi da un esito learner, crea criteri con ID stabili e include dettaglio, `closedScorerVersion` e `engineVersion`. I completamenti ignorano maiuscole, spazi e accenti ma non refusi; la scelta multipla con più risposte usa le selezioni corrette meno quelle errate prima della conversione unica.
+
+`evaluateReviewerVerdict` accetta solo la forma stretta del verdetto, controlla che ogni criterio compaia una volta e che tutte le citazioni siano presenti nella risposta prima di calcolare l'esito. Solo `empty` e `off_topic` impongono `fail`; `instruction_attempt` non sostituisce la valutazione del contenuto.
+
