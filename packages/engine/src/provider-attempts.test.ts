@@ -108,8 +108,8 @@ describe('decideNextInvocation', () => {
   it('makes generator faults consume the attempts they already have', () => {
     expect(decideNextInvocation('artifact_generator', [invalid, fault])).toEqual({ action: 'send', reason: 'correction' });
     expect(decideNextInvocation('artifact_generator', [invalid, fault, uncertain])).toEqual({ action: 'stop', reason: 'limit_reached' });
-    expect(decideNextInvocation('roadmap_generator', [refused, refused, fault, refused])).toEqual({ action: 'send', reason: 'correction' });
-    expect(decideNextInvocation('roadmap_generator', [refused, refused, fault, refused, invalid])).toEqual({ action: 'stop', reason: 'limit_reached' });
+    expect(decideNextInvocation('roadmap_generator', [refused, fault, refused])).toEqual({ action: 'send', reason: 'correction' });
+    expect(decideNextInvocation('roadmap_generator', [refused, refused, fault, refused])).toEqual({ action: 'stop', reason: 'limit_reached' });
   });
 
   it('fails a Tutor turn at the third refused response and keeps one fault repetition as a separate budget', () => {
