@@ -259,6 +259,14 @@ Registrare nel comando uno stato di lavoro persistente e la sua identità prima 
 
 La coda si sceglie per `work_type` (`queueForWorkType` in `packages/db`): un nuovo tipo non rientra in `dispatchPending` di `create_project`. I lavori di valutazione si reclamano con `claimWorkForQueue` prima di `boss.send`, rinnovano il token di possesso a ogni acquisizione e confermano il risultato solo se token, ciclo e versione coincidono; vedi `docs/architecture/assessment-commit.md`. Chi estende il worker ai test di crash usa `environment.killWorkers()` e `environment.startWorker()`.
 
+## Fermare, aggiornare e riprendere
+
+Prima di aggiornare l’istanza, creare un dump e usare il fermo completo: `docker compose pull && docker compose down && docker compose up -d`. La app riceve `SIGTERM`/`SIGINT`, registra `WEB_DRAINING`, resta raggiungibile per un secondo per smaltire i controlli operativi, poi chiude le connessioni e le risorse. Durante il drain `/health` continua a rispondere `200` finché il processo è vivo, `/ready` risponde `503` e le richieste che modificano `/api/...` ricevono `503 server_draining`. Gli SSE attivi ricevono `closed` con `reason: server_shutdown`; alla riconnessione il browser legge uno snapshot e riapre il flusso dal suo `asOfSeq`.
+
+Il worker registra `WORKER_DRAINING`, interrompe il dispatcher e chiede a pg-boss di completare i lavori attivi con un limite di 60 secondi. Compose concede 70 secondi al worker e 20 alla app prima dell’arresto forzato. Un arresto forzato lascia i lavori recuperabili: gli attempt `sending` diventano `uncertain` (nessuna evidenza parziale e nessun rilancio automatico quando vietato dal ruolo); gli output `received` riprendono la validazione/commit senza una nuova richiesta provider; il lavoro già completato riusa il commit e non riapplica evidenze o progresso. Risposte e difficoltà già persistite si riprendono dallo snapshot. Un comando browser senza ricevuta conserva in storage locale payload e `commandId`; il retry dopo il riavvio riusa quell’identità, così un commit già avvenuto restituisce la stessa ricevuta.
+
+Per controllare una verifica di modello interrotta o ripresa, usare `docker compose exec -T app pnpm mentat models status --id <verification-id>` oppure `GET /api/models/verify/<verification-id>`. Attesi nei log: `WEB_DRAINING`/`WORKER_DRAINING` al segnale e i rispettivi `WEB_READY`/`WORKER_READY` dopo il riavvio.
+
 ## Aggiungere una migrazione
 
 Aggiornare lo schema Drizzle in `packages/db/src/schema.ts` e aggiungere una migrazione SQL incrementale con prefisso numerico in `packages/db/migrations/`. Le migrazioni vengono applicate in ordine sotto advisory lock e registrate in `mentat_schema_migrations`; sono atomiche e non vanno riscritte dopo l’uso. Verificare `pnpm db:migrate` su un database temporaneo creato dal harness e includere la migrazione nei test API. Compose applica le migrazioni prima di avviare app e worker.

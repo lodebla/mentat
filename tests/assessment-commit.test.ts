@@ -400,8 +400,10 @@ describe('transactional contracts of evaluative work', () => {
     expect(evaluated).toMatchObject({ difficulty: { status: 'recorded', value: 'easy' }, answer: openAnswer });
     expect(providerRequests).toBe(3);
 
-    const afterEvaluation = await client.retryExerciseEvaluation(projectId, { commandId: newCommandId(), exerciseId });
+    const retryCommandId = newCommandId();
+    const afterEvaluation = await client.retryExerciseEvaluation(projectId, { commandId: retryCommandId, exerciseId });
     expect(afterEvaluation.status).toBe('completed');
+    await expect(client.retryExerciseEvaluation(projectId, { commandId: retryCommandId, exerciseId })).resolves.toEqual(afterEvaluation);
     expect(providerRequests).toBe(3);
     expect(await eventsOf(projectId, 'exercise_evaluation_completed')).toHaveLength(1);
   }, 120_000);

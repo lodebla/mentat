@@ -10,6 +10,52 @@ interface PendingCommand {
   readonly goal: ProjectGoal;
 }
 
+function isPendingCommand(value: unknown): value is PendingCommand {
+  if (typeof value !== 'object' || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  const goal = candidate.goal;
+  if (typeof goal !== 'object' || goal === null) return false;
+  const values = goal as Record<string, unknown>;
+  return typeof candidate.commandId === 'string'
+    && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){2}7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(candidate.commandId)
+    && typeof candidate.topic === 'string'
+    && typeof values.expectedKnowledge === 'string'
+    && typeof values.expectedCapabilities === 'string';
+}
+
+function restorePendingCommand(storageKey: string): PendingCommand | null {
+  try {
+    const stored = localStorage.getItem(storageKey);
+    if (!stored) return null;
+    const value: unknown = JSON.parse(stored);
+    if (isPendingCommand(value)) return value;
+    localStorage.removeItem(storageKey);
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function savePendingCommand(storageKey: string, command: PendingCommand): void {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(command));
+  } catch {
+    // The current page can still retry the in-memory command if browser storage is unavailable.
+  }
+}
+
+function clearPendingCommand(storageKey: string): void {
+  try {
+    localStorage.removeItem(storageKey);
+  } catch {
+    // The persisted copy is best-effort; command receipts remain authoritative on the server.
+  }
+}
+
+function pendingCommandStorageKey(accountId: string): string {
+  return `mentat.pending-project-command.${accountId}`;
+}
+
 interface ProvisionalDisplay {
   readonly turnId: string | null;
   readonly workId: string | null;
@@ -47,6 +93,18 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   const [busy, setBusy] = useState(false);
   const streams = useRef(new Map<string, EventSource>());
   const active = useRef(false);
+  const pendingStorageKey = pendingCommandStorageKey(account.accountId);
+
+  useEffect(() => {
+    const restored = restorePendingCommand(pendingStorageKey);
+    if (restored) {
+      setPending(restored);
+      setTopic(restored.topic);
+      setExpectedKnowledge(restored.goal.expectedKnowledge);
+      setExpectedCapabilities(restored.goal.expectedCapabilities);
+      setMessage('Il comando precedente non è stato confermato. Puoi riprenderlo con lo stesso identificatore.');
+    }
+  }, [pendingStorageKey]);
 
   const applySnapshot = useCallback((snapshot: ProjectSnapshot) => {
     const summary = summaryFromSnapshot(snapshot);
@@ -248,10 +306,14 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
         streams.current.delete(projectId);
         if (active.current) setMessage('È disponibile una nuova versione. Ricarica la pagina per continuare.');
       },
-      onClosed: () => {
+      onClosed: (event) => {
         source.close();
         streams.current.delete(projectId);
-        if (active.current) setMessage('L’account è in chiusura; il flusso è stato terminato.');
+        if (active.current) {
+          setMessage(event.reason === 'server_shutdown'
+            ? 'Il server si sta arrestando. Il flusso sarà riallineato al prossimo accesso.'
+            : 'L’account è in chiusura; il flusso è stato terminato.');
+        }
       },
       onError: () => markStreamReconnecting(projectId),
     });
@@ -321,11 +383,13 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       },
     };
     if (!command.topic || !command.goal.expectedKnowledge || !command.goal.expectedCapabilities) return;
+    savePendingCommand(pendingStorageKey, command);
     setPending(command);
     setBusy(true);
     setMessage('Invio del comando…');
     try {
       const receipt = await client.createProject(command);
+      clearPendingCommand(pendingStorageKey);
       setPending(null);
       setTopic('');
       setExpectedKnowledge('');
@@ -334,6 +398,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       subscribeProject(receipt.projectId, receipt.seq - 1);
     } catch (error) {
       if (error instanceof MentatApiError && (error.code === 'stale' || error.code === 'conflict' || error.code === 'command_id_reused')) {
+        clearPendingCommand(pendingStorageKey);
         setPending(null);
         setMessage(error.code === 'stale'
           ? 'Questa scheda non era aggiornata. Lo stato è stato rifiutato; ricarica prima di riprovare.'

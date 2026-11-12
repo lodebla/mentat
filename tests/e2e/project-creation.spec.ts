@@ -148,6 +148,61 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(mirrorPage.getByRole('listitem')).toContainText('Pronto');
     await expect(mirrorPage.getByRole('listitem')).toContainText('Come un log replicato resta coerente.');
     await expect(mirrorPage.getByRole('listitem')).toContainText('Diagnosticare uno split brain.');
+    const interruptedCommandIds: string[] = [];
+    await page.route('**/api/projects', async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.continue();
+        return;
+      }
+      const input = route.request().postDataJSON() as { commandId: string };
+      interruptedCommandIds.push(input.commandId);
+      if (interruptedCommandIds.length === 1) {
+        await route.fetch();
+        await route.abort('failed');
+      } else {
+        await route.continue();
+      }
+    });
+    await page.getByLabel('Argomento').fill('Progetto ripreso dopo arresto');
+    await page.getByLabel('Cosa ti aspetti di sapere?').fill('Ripetere una richiesta senza duplicare effetti.');
+    await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Riconciliare una ricevuta incerta.');
+    const interruptedPost = page.waitForEvent('requestfailed', (request) =>
+      new URL(request.url()).pathname === '/api/projects' && request.method() === 'POST',
+    );
+    await page.getByTestId('create-project').click();
+    await interruptedPost;
+    const resumedCursors = new Map<string, number>();
+    await page.route('**/api/projects/*/events*', async (route) => {
+      const eventUrl = new URL(route.request().url());
+      const projectPath = /^\/api\/projects\/([^/]+)\/events$/.exec(eventUrl.pathname);
+      if (projectPath && eventUrl.searchParams.has('after')) {
+        resumedCursors.set(projectPath[1]!, Number(eventUrl.searchParams.get('after')));
+      }
+      await route.continue();
+    });
+    await page.reload();
+    await expect(page.getByLabel('Argomento')).toHaveValue('Progetto ripreso dopo arresto');
+    await expect(page.getByLabel('Cosa ti aspetti di sapere?')).toHaveValue('Ripetere una richiesta senza duplicare effetti.');
+    await expect(page.getByLabel('Cosa ti aspetti di saper fare?')).toHaveValue('Riconciliare una ricevuta incerta.');
+    await page.unroute('**/api/projects');
+    const resumedResponse = page.waitForResponse((response) =>
+      response.url().endsWith('/api/projects') && response.request().method() === 'POST',
+    );
+    await page.getByTestId('create-project').click();
+    const resumedReceipt = await (await resumedResponse).json() as { commandId: string; projectId: string; seq: number };
+    expect(interruptedCommandIds).toHaveLength(2);
+    expect(interruptedCommandIds[1]).toBe(interruptedCommandIds[0]);
+    expect(resumedReceipt.commandId).toBe(interruptedCommandIds[0]);
+    await expect.poll(() => resumedCursors.get(resumedReceipt.projectId)).toBe(resumedReceipt.seq);
+    const resumedHistory = await page.evaluate(async (projectId) =>
+      (await fetch(`/api/projects/${projectId}/events/history?limit=100`)).json() as Promise<{
+        events: { type: string }[];
+      }>,
+    resumedReceipt.projectId);
+    expect(resumedHistory.events.filter((event) => event.type === 'project_creation_accepted')).toHaveLength(1);
+    await expect(page.getByRole('listitem').filter({ hasText: 'Progetto ripreso dopo arresto' })).toHaveCount(1);
+
+    await page.bringToFront();
 
     controlledProvider = await startInterruptedProvider();
     const setup = await page.evaluate(async ({ endpoint, projectId }) => {
