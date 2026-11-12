@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase } from '../packages/db/src/index';
 import { newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -203,6 +204,20 @@ describe('account bootstrap and ownership', () => {
       }),
     });
     expect(project.status, environment.logs).toBe(202);
+    const acceptedProject = await project.json() as { projectId: string };
+    const projectSnapshot = await fetch(`${baseUrl}/api/projects/${acceptedProject.projectId}`, {
+      headers: { cookie: learnerCookie },
+    });
+    expect(projectSnapshot.status, environment.logs).toBe(200);
+    expect(await projectSnapshot.json()).toMatchObject({
+      projectId: acceptedProject.projectId,
+      topic: 'QA project',
+      goal: { expectedKnowledge: 'Use a test account normally.', expectedCapabilities: 'Create an owned project.' },
+    });
+    const administratorProjectAccess = await fetch(`${baseUrl}/api/projects/${acceptedProject.projectId}`, {
+      headers: { cookie: adminCookie },
+    });
+    expect(administratorProjectAccess.status).toBe(404);
 
     const preferences = await fetch(`${baseUrl}/api/telemetry/preferences`, {
       headers: { cookie: learnerCookie },
@@ -276,6 +291,38 @@ describe('account bootstrap and ownership', () => {
     expect(savedInstance.status, environment.logs).toBe(200);
     const administratorPreferences = await savedInstance.json() as Record<string, unknown>;
     expect(administratorPreferences).toMatchObject({
+      requiresChoice: false,
+      authorized: { diagnostics: true, quality: true, content: false },
+    });
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      await database.pool.query(
+        `INSERT INTO telemetry_decisions
+           (id, scope, account_id, author_account_id, level, enabled, destination, information_version, decided_at)
+         VALUES ($1, 'account', $2, $2, 'content', false, $3, 'telemetry-v0', $4)`,
+        [randomUUID(), administratorSession.accountId, telemetryCapture?.destination ?? null, environment.clock.now()],
+      );
+    } finally {
+      await database.pool.end();
+    }
+    const staleConsent = await fetch(`${baseUrl}/api/telemetry/preferences`, { headers: { cookie: adminCookie } });
+    expect(staleConsent.status, environment.logs).toBe(200);
+    expect(await staleConsent.json()).toMatchObject({
+      informationVersion: 'telemetry-v1',
+      requiresChoice: true,
+      authorized: { diagnostics: false, quality: false, content: false },
+    });
+    const refreshedConsent = await fetch(`${baseUrl}/api/telemetry/preferences`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({
+        account: { quality: true, content: false },
+        instance: { diagnostics: true, quality: true, content: true },
+      }),
+    });
+    expect(refreshedConsent.status, environment.logs).toBe(200);
+    expect(await refreshedConsent.json()).toMatchObject({
+      informationVersion: 'telemetry-v1',
       requiresChoice: false,
       authorized: { diagnostics: true, quality: true, content: false },
     });
