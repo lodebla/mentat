@@ -33,6 +33,7 @@ export interface CredentialMetadata {
   readonly sourceId: string | null;
   readonly origin: string | null;
   readonly lastFour: string | null;
+  readonly conditionsSummary: string | null;
   readonly linkedAt: string;
 }
 
@@ -44,7 +45,8 @@ export interface CredentialVaultStatus {
 }
 
 export type CredentialWrite =
-  | { readonly ownerKind: 'instance'; readonly kind: 'provider_api_key' | 'provider_endpoint'; readonly provider: string; readonly value: string }
+  | { readonly ownerKind: 'instance'; readonly kind: 'provider_api_key'; readonly provider: string; readonly value: string }
+  | { readonly ownerKind: 'instance'; readonly kind: 'provider_endpoint'; readonly provider: string; readonly value: string; readonly conditionsSummary?: string | null }
   | { readonly ownerKind: 'account'; readonly kind: 'provider_oauth'; readonly accountId: string; readonly provider: 'openai'; readonly oauthCredential: Readonly<Record<string, unknown>> }
   | { readonly ownerKind: 'account'; readonly kind: 'git_token'; readonly accountId: string; readonly sourceId: string; readonly origin: string; readonly token: string };
 
@@ -87,6 +89,7 @@ interface CredentialRow {
   provider: string;
   source_id: string | null;
   source_origin: string | null;
+  conditions_summary: string | null;
   last_four: string | null;
   linked_at: Date;
   key_id: string;
@@ -233,7 +236,7 @@ export class CredentialVault {
 
   async listInstanceCredentials(): Promise<readonly CredentialMetadata[]> {
     const result = await this.pool.query<CredentialRow>(
-      `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext
+      `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext
        FROM secret_credentials WHERE owner_kind = 'instance' ORDER BY kind, provider, linked_at, id`,
     );
     return result.rows.map(toMetadata);
@@ -241,7 +244,7 @@ export class CredentialVault {
 
   async listPersonalCredentials(accountId: string): Promise<readonly CredentialMetadata[]> {
     const result = await this.pool.query<CredentialRow>(
-      `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext
+      `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext
        FROM secret_credentials WHERE owner_kind = 'account' AND account_id = $1 AND kind = 'provider_oauth'
        ORDER BY provider, linked_at, id`,
       [accountId],
@@ -251,7 +254,7 @@ export class CredentialVault {
 
   async listGitCredentials(accountId: string): Promise<readonly CredentialMetadata[]> {
     const result = await this.pool.query<CredentialRow>(
-      `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext
+      `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext
        FROM secret_credentials WHERE owner_kind = 'account' AND account_id = $1 AND kind = 'git_token'
        ORDER BY source_id, linked_at, id`,
       [accountId],
@@ -292,20 +295,25 @@ export class CredentialVault {
         origin: sourceOrigin,
       });
       const sealed = sealSecret(keyring, binding, plaintext);
-      const values = [id, input.ownerKind, accountId, kind, provider, sourceId, sourceOrigin, lastFour, this.now(), sealed.keyId, sealed.ciphertext];
+      const conditionsSummary = input.kind === 'provider_endpoint'
+        ? (input.conditionsSummary?.trim() || null)
+        : null;
+      const linkedAt = this.now();
+      const values = [id, input.ownerKind, accountId, kind, provider, sourceId, sourceOrigin, conditionsSummary,
+        lastFour, linkedAt, sealed.keyId, sealed.ciphertext];
       const saved = existing.rows[0]
         ? await client.query<CredentialRow>(
             `UPDATE secret_credentials
-             SET source_origin = $7, last_four = $8, linked_at = $9, key_id = $10, ciphertext = $11
+             SET source_origin = $2, conditions_summary = $3, last_four = $4, linked_at = $5, key_id = $6, ciphertext = $7
              WHERE id = $1
-             RETURNING id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext`,
-            values,
+             RETURNING id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext`,
+            [id, sourceOrigin, conditionsSummary, lastFour, linkedAt, sealed.keyId, sealed.ciphertext],
           )
         : await client.query<CredentialRow>(
             `INSERT INTO secret_credentials
-               (id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-             RETURNING id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext`,
+               (id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+             RETURNING id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext`,
             values,
           );
       const row = saved.rows[0];
@@ -448,7 +456,7 @@ export class CredentialVault {
     return this.withWriteTransaction(async (client) => {
       const result = await client.query<CredentialRow>(
         `DELETE FROM secret_credentials WHERE ${where}
-         RETURNING id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext`,
+         RETURNING id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext`,
         [...values],
       );
       return result.rows[0] ? toMetadata(result.rows[0]) : null;
@@ -571,6 +579,7 @@ function toMetadata(row: CredentialRow): CredentialMetadata {
     provider: row.provider,
     sourceId: row.source_id,
     origin: row.source_origin,
+    conditionsSummary: row.conditions_summary,
     lastFour: row.last_four,
     linkedAt: row.linked_at.toISOString(),
   };

@@ -221,6 +221,30 @@ describe('transactional contracts of evaluative work', () => {
     });
   }
 
+  it('requires the current role disclosure before accepting an answer that will be sent to a provider', async () => {
+    const reviewer = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!reviewer) throw new Error('The reviewer provider disclosure was not published.');
+    expect(reviewer.acknowledgedAt).toBeNull();
+
+    const projectId = await createReadyProject('Provider information preflight');
+    const exerciseId = await seedExercise(projectId, openItem);
+    const commandId = newCommandId();
+    await expectApiError(
+      client.submitExerciseAnswer(projectId, { commandId, exerciseId, answer: openAnswer }),
+      428,
+      'provider_disclosure_required',
+    );
+    expect(providerRequests).toBe(0);
+    await expect(client.getExercise(projectId, exerciseId)).resolves.toMatchObject({ phase: 'awaiting_answer' });
+
+    await client.acknowledgeProviderDisclosure({ role: reviewer.role, disclosureId: reviewer.disclosureId });
+    await expect(client.submitExerciseAnswer(projectId, { commandId, exerciseId, answer: openAnswer }))
+      .resolves.toMatchObject({ status: 'accepted' });
+    await expect(client.getProviderDisclosures()).resolves.toEqual([
+      expect.objectContaining({ role: 'reviewer', acknowledgedAt: expect.any(String) }),
+    ]);
+  }, 30_000);
+
   it('keeps the submitted answer immutable: repeats return one work item, a different answer conflicts', async () => {
     providerScript = [];
     const projectId = await createReadyProject('Immutable answers');

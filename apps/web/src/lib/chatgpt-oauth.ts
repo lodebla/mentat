@@ -22,12 +22,12 @@ type OAuthFlow = {
 };
 
 const flows = new Map<string, OAuthFlow>();
-let activeLoginId: string | null = null;
+const activeLoginIds = new Map<string, string>();
 
 function discardFlow(flow: OAuthFlow): void {
   clearTimeout(flow.timeout);
   clearTimeout(flow.cleanupTimeout);
-  if (activeLoginId === flow.loginId) activeLoginId = null;
+  if (activeLoginIds.get(flow.accountId) === flow.loginId) activeLoginIds.delete(flow.accountId);
   flows.delete(flow.loginId);
 }
 
@@ -39,7 +39,7 @@ export class ChatGPTOAuthError extends Error {
 
 function endFlow(flow: OAuthFlow): void {
   clearTimeout(flow.timeout);
-  if (activeLoginId === flow.loginId) activeLoginId = null;
+  if (activeLoginIds.get(flow.accountId) === flow.loginId) activeLoginIds.delete(flow.accountId);
   flow.cleanupTimeout = setTimeout(() => flows.delete(flow.loginId), 60_000);
 }
 function callbackPrompt(flow: OAuthFlow, prompt: AuthPrompt): Promise<string> {
@@ -82,16 +82,17 @@ export async function startChatGPTOAuthLogin(
   if (runtime.auth.deploymentMode !== 'self-hosted') {
     throw new ChatGPTOAuthError('managed_disabled', 'ChatGPT subscriptions are available only in self-hosted mode.', 403);
   }
-  if (activeLoginId !== null) {
+  const activeLoginId = activeLoginIds.get(accountId);
+  if (activeLoginId) {
     const active = flows.get(activeLoginId);
     if (active?.status === 'pending') {
-      throw new ChatGPTOAuthError('login_busy', 'Another ChatGPT sign-in is already in progress on this instance.', 409);
+      throw new ChatGPTOAuthError('login_busy', 'Another ChatGPT sign-in is already in progress for this account.', 409);
     }
+    activeLoginIds.delete(accountId);
   }
 
   const deviceId = await getOrCreateChatGPTAgentHostId(runtime.database.pool);
-  let flow!: OAuthFlow;
-  flow = {
+  const flow: OAuthFlow = {
     loginId: randomUUID(),
     accountId,
     controller: new AbortController(),
@@ -102,7 +103,7 @@ export async function startChatGPTOAuthLogin(
     }, loginLifetimeMs),
   };
   flows.set(flow.loginId, flow);
-  activeLoginId = flow.loginId;
+  activeLoginIds.set(accountId, flow.loginId);
 
   const { promise: authorizationUrl, resolve: resolveAuthorizationUrl, reject: rejectAuthorizationUrl } =
     Promise.withResolvers<string>();
@@ -195,6 +196,53 @@ export function cancelPendingChatGPTOAuthLogin(accountId: string): void {
     flow.callbackRejecter?.(new Error('ChatGPT sign-in cancelled.'));
     discardFlow(flow);
   }
+}
+
+export interface PersonalOAuthDisconnectVault {
+  withPersonalOAuthLock<T>(accountId: string, operation: () => Promise<T>): Promise<T>;
+  readSecret(input: {
+    readonly ownerKind: 'account';
+    readonly kind: 'provider_oauth';
+    readonly accountId: string;
+    readonly credentialId: string;
+  }): Promise<string | null>;
+  deletePersonalCredential(
+    accountId: string,
+    credentialId: string,
+  ): Promise<{ readonly credentialId: string; readonly provider: string } | null>;
+}
+
+export interface PersonalOAuthDisconnectResult {
+  readonly removed: { readonly credentialId: string; readonly provider: string } | null;
+  readonly revoked: boolean;
+}
+
+export async function disconnectPersonalChatGPTCredential(
+  accountId: string,
+  credentialId: string,
+  vault: PersonalOAuthDisconnectVault,
+  revoke: typeof revokeChatGPTCredential = revokeChatGPTCredential,
+): Promise<PersonalOAuthDisconnectResult> {
+  let serializedCredential: string | null = null;
+  let secretReadable = true;
+  const removed = await vault.withPersonalOAuthLock(accountId, async () => {
+    cancelPendingChatGPTOAuthLogin(accountId);
+    try {
+      serializedCredential = await vault.readSecret({
+        ownerKind: 'account',
+        kind: 'provider_oauth',
+        accountId,
+        credentialId,
+      });
+    } catch {
+      secretReadable = false;
+    }
+    return vault.deletePersonalCredential(accountId, credentialId);
+  });
+  const revoked = removed?.provider === 'openai' && secretReadable
+    ? await revoke(serializedCredential)
+    : false;
+  return { removed, revoked };
 }
 
 export async function revokeChatGPTCredential(serializedCredential: string | null): Promise<boolean> {

@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Value } from '@sinclair/typebox/value';
+import { ModelConfigurationRequestSchema } from '@mentat/contract';
 import type {
   AdminAccount,
   CredentialMetadata,
@@ -58,6 +60,7 @@ export default function AdminPage() {
   const [accounts, setAccounts] = useState<readonly AdminAccount[]>([]);
   const [instanceCredentials, setInstanceCredentials] = useState<readonly CredentialMetadata[]>([]);
   const [modelConfigurations, setModelConfigurations] = useState<ModelConfigurationList>([]);
+  const [vaultStatus, setVaultStatus] = useState<CredentialVaultStatus | null>(null);
   const [modelRole, setModelRole] = useState<ProviderRole>('tutor');
   const [modelProvider, setModelProvider] = useState<ModelConfigurationRequest['provider']>('openai');
   const [modelApi, setModelApi] = useState<ProviderApi>('openai-responses');
@@ -89,6 +92,7 @@ export default function AdminPage() {
   const [credentialKind, setCredentialKind] = useState<'provider_api_key' | 'provider_endpoint'>('provider_api_key');
   const [provider, setProvider] = useState('openai');
   const [credentialValue, setCredentialValue] = useState('');
+  const [credentialConditionsSummary, setCredentialConditionsSummary] = useState('');
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -134,12 +138,13 @@ export default function AdminPage() {
   }, [client]);
   useEffect(() => {
     if (!verificationId) return;
+    const currentVerificationId = verificationId;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     async function pollVerification() {
       try {
-        const snapshot = await client.getModelVerification(verificationId);
+        const snapshot = await client.getModelVerification(currentVerificationId);
         if (!active) return;
         setLatestVerification(snapshot);
         if (snapshot.status === 'queued' || snapshot.status === 'running') {
@@ -221,7 +226,7 @@ export default function AdminPage() {
     setBusy(true);
     setModelMessage('Salvataggio della configurazione del modello…');
     try {
-      const receipt = await client.configureModel({
+      const candidate: unknown = {
         role: modelRole,
         provider: modelProvider,
         api: modelApi,
@@ -230,7 +235,12 @@ export default function AdminPage() {
         endpointCredentialId: modelProvider === 'openai-compatible' ? selectedEndpointCredentialId : null,
         apiKeyCredentialId: modelAccessMode === 'api_key' ? selectedApiKeyCredentialId : null,
         parameters: { reasoningEffort },
-      });
+      };
+      if (!Value.Check(ModelConfigurationRequestSchema, candidate)) {
+        setModelMessage('La combinazione provider, API e modalità di accesso non è valida.');
+        return;
+      }
+      const receipt = await client.configureModel(candidate as ModelConfigurationRequest);
       setApprovedModelConfigId(null);
       const refreshed = await refreshModelConfigurations();
       setModelMessage(refreshed
@@ -287,8 +297,14 @@ export default function AdminPage() {
     setBusy(true);
     setMessage('Cifratura e salvataggio della credenziale…');
     try {
-      await client.saveInstanceCredential({ kind: credentialKind, provider, value: credentialValue });
+      await client.saveInstanceCredential({
+        kind: credentialKind,
+        provider,
+        value: credentialValue,
+        ...(credentialKind === 'provider_endpoint' ? { conditionsSummary: credentialConditionsSummary.trim() || null } : {}),
+      });
       setCredentialValue('');
+      setCredentialConditionsSummary('');
       await refreshCredentials();
       setMessage('Credenziale d’istanza aggiornata. Il valore non viene mostrato di nuovo.');
     } catch (error) {
@@ -471,6 +487,20 @@ export default function AdminPage() {
           required
           disabled={busy || vaultStatus?.keyState !== 'ready'}
         />
+        {credentialKind === 'provider_endpoint' && (
+          <>
+            <label htmlFor="instance-endpoint-conditions">Condizioni dichiarate dal provider dell’endpoint</label>
+            <textarea
+              id="instance-endpoint-conditions"
+              value={credentialConditionsSummary}
+              onChange={(event) => setCredentialConditionsSummary(event.target.value)}
+              maxLength={2000}
+              placeholder="Lascia vuoto se non sono note o dichiarate."
+              disabled={busy || vaultStatus?.keyState !== 'ready'}
+            />
+            <p>Questa descrizione viene mostrata prima dell’invio; lascia vuoto se le condizioni sono ignote. Non inserire segreti.</p>
+          </>
+        )}
         <button type="submit" disabled={busy || vaultStatus?.keyState !== 'ready'}>Salva credenziale cifrata</button>
       </form>
       {instanceCredentials.length === 0 ? <p>Nessuna credenziale d’istanza collegata.</p> : (
@@ -478,6 +508,7 @@ export default function AdminPage() {
           {instanceCredentials.map((credential) => (
             <li key={credential.credentialId}>
               <strong>{credential.provider}</strong> — {credential.kind} — ultime cifre: {credential.lastFour ?? 'non disponibili'} — collegata il {new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(credential.linkedAt))}
+              {credential.kind === 'provider_endpoint' && ` — condizioni: ${credential.conditionsSummary ?? 'non dichiarate / non note'}`}
               {' — '}<button type="button" disabled={busy} onClick={() => void removeInstanceCredential(credential.credentialId)}>Scollega</button>
             </li>
           ))}

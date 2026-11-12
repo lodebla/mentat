@@ -184,6 +184,7 @@ export const CredentialMetadataSchema = Type.Object(
     sourceId: Type.Union([UuidSchema, Type.Null()]),
     origin: Type.Union([Type.String({ minLength: 1, maxLength: 255 }), Type.Null()]),
     lastFour: Type.Union([Type.String({ maxLength: 4 }), Type.Null()]),
+    conditionsSummary: Type.Union([Type.String({ maxLength: 2000 }), Type.Null()]),
     linkedAt: IsoDateTimeSchema,
   },
   { additionalProperties: false },
@@ -194,6 +195,7 @@ export const InstanceCredentialRequestSchema = Type.Object(
     kind: Type.Union([Type.Literal('provider_api_key'), Type.Literal('provider_endpoint')]),
     provider: Type.String({ pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$' }),
     value: Type.String({ minLength: 1, maxLength: 32768 }),
+    conditionsSummary: Type.Optional(Type.Union([Type.String({ maxLength: 2000 }), Type.Null()])),
   },
   { additionalProperties: false },
 );
@@ -543,6 +545,8 @@ export const ProjectEventTypeSchema = Type.Union(projectEventSchemas.map((event)
 export * from './provider-verification';
 export * from './chatgpt-oauth';
 export * from './exercise-assessment';
+export * from './provider-status';
+export * from './provider-disclosure';
 
 
 export type BootstrapRequest = Static<typeof BootstrapRequestSchema>;

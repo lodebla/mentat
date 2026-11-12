@@ -50,6 +50,7 @@ export const secretCredentials = pgTable(
     provider: text('provider').notNull(),
     sourceId: uuid('source_id'),
     sourceOrigin: text('source_origin'),
+    conditionsSummary: text('conditions_summary'),
     lastFour: text('last_four'),
     linkedAt: timestamp('linked_at', { withTimezone: true, mode: 'date' }).notNull(),
     keyId: text('key_id').notNull(),
@@ -66,6 +67,10 @@ export const secretCredentials = pgTable(
       sql`(${table.kind} = 'git_token' AND ${table.sourceId} IS NOT NULL AND ${table.sourceOrigin} IS NOT NULL)
         OR (${table.kind} <> 'git_token' AND ${table.sourceId} IS NULL AND ${table.sourceOrigin} IS NULL)`,
     ),
+    check(
+      'secret_credentials_conditions_summary_check',
+      sql`${table.conditionsSummary} IS NULL OR ${table.kind} = 'provider_endpoint'`,
+    ),
     check('secret_credentials_last_four_check', sql`${table.lastFour} IS NULL OR length(${table.lastFour}) <= 4`),
     index('secret_credentials_owner_idx').on(table.ownerKind, table.accountId, table.kind, table.provider),
     index('secret_credentials_key_idx').on(table.keyId),
@@ -80,6 +85,21 @@ export const secretCredentials = pgTable(
       .where(sql`${table.kind} = 'git_token'`),
   ],
 );
+export const providerDisclosureAcknowledgements = pgTable(
+  'provider_disclosure_acknowledgements',
+  {
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    role: text('role').notNull(),
+    disclosureId: text('disclosure_id').notNull(),
+    acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [
+    check('provider_disclosure_acknowledgements_role_check', sql`${table.role} in ('tutor', 'reviewer', 'solver', 'exercise_generator', 'roadmap_generator', 'artifact_generator', 'continuity_summary')`),
+    check('provider_disclosure_acknowledgements_id_check', sql`${table.disclosureId} ~ '^[a-f0-9]{64}$'`),
+    uniqueIndex('provider_disclosure_acknowledgements_unique').on(table.accountId, table.role, table.disclosureId),
+  ],
+);
+
 
 export const secretKeyChecks = pgTable('secret_key_checks', {
   keyId: text('key_id').primaryKey(),

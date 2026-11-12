@@ -35,11 +35,6 @@ export class ModelRequestError extends Error {
 }
 
 function assertCompatibleConfiguration(input: ModelConfigurationRequest): void {
-  const anthropic = input.provider === 'anthropic' && input.api === 'anthropic-messages';
-  const openai = input.provider !== 'anthropic' && input.api !== 'anthropic-messages';
-  if (!anthropic && !openai) {
-    throw new ModelRequestError('invalid_request', 'The provider and API combination is not supported.', 400);
-  }
   if (input.provider === 'openai-compatible' && !input.endpointCredentialId) {
     throw new ModelRequestError('invalid_request', 'An OpenAI-compatible endpoint credential is required.', 400);
   }

@@ -34,9 +34,9 @@ import {
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
 import { Value } from '@sinclair/typebox/value';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
-import type { OAuthCredential } from '@earendil-works/pi-ai';
+import type { FetchFunction, OAuthAuth, OAuthCredential } from '@earendil-works/pi-ai';
 import type { CredentialWrite } from '@mentat/secrets/vault';
-import { createPiModelSession, invokePiAi, ModelVerificationToolArgumentsSchema, PiAiInvocationError, roleRequiresToolVerification } from '@mentat/llm';
+import { createPiModelSession, invokePiAi, ModelVerificationToolArgumentsSchema, PiAiInvocationError, roleRequiresToolVerification, type ProviderRequestCapabilities } from '@mentat/llm';
 
 interface InstanceCredential {
   readonly credentialId: string;
@@ -62,12 +62,11 @@ export interface ProviderVerificationWorkerInput {
   readonly boss: PgBoss;
   readonly vault: WorkerCredentialVault;
   readonly now: () => Date;
+  readonly oauth?: OAuthAuth;
+  readonly fetch?: FetchFunction;
 }
 
-interface RequestCapabilities {
-  readonly strictTools: boolean;
-  readonly parallelToolCallsDisabled: boolean;
-}
+export type ProviderVerificationWorkInput = Pick<ProviderVerificationWorkerInput, 'database' | 'vault' | 'now' | 'oauth' | 'fetch'>;
 
 export function cycleAttempts(attempts: readonly ProviderAttemptRecord[]): CycleAttempt[] {
   return attempts.flatMap((attempt): CycleAttempt[] => attempt.attemptClass ? [{
@@ -121,6 +120,7 @@ export async function readProviderSecrets(
   configuration: ModelConfigurationRequest,
   requestedByAccountId?: string | null,
   now: () => Date = () => new Date(),
+  oauthAuth?: OAuthAuth,
 ): Promise<{ endpoint: string | null; apiKey: string | null }> {
   const credentials = await vault.listInstanceCredentials();
   const endpointCredential = configuration.endpointCredentialId
@@ -151,7 +151,7 @@ export async function readProviderSecrets(
       if (!serialized) throw new TypeError('The ChatGPT subscription owner must reconnect their account.');
       let credential = parsePersonalOAuthCredential(serialized);
       if (credential.expires <= now().getTime()) {
-        const oauth = openaiProvider().auth.oauth;
+        const oauth = oauthAuth ?? openaiProvider().auth.oauth;
         if (!oauth) throw new TypeError('ChatGPT authentication is unavailable; reconnect the owner account.');
         try {
           credential = await oauth.refresh(credential, AbortSignal.timeout(30_000));
@@ -245,7 +245,7 @@ export function observationForError(error: unknown): ProviderObservation {
     if (error.kind === 'silence') return { kind: 'stopped_by_mentat', reason: 'silence' };
     if (error.kind === 'cancelled') return { kind: 'stopped_by_mentat', reason: 'cancelled' };
     if (error.status !== undefined) {
-      const quota = /insufficient[_ -]quota|quota[_ -]exhausted|billing[_ -](?:hard[_ -])?limit|out of credits/i.test(error.message);
+      const quota = /insufficient[_ -]quota|quota[_ -]exhausted|billing[_ -](?:hard[_ -])?limit|out of credits|subscription[_ -]sharing[_ -]usage[_ -]limit[_ -]exceeded/i.test(`${error.code ?? ''} ${error.message}`);
       return { kind: 'http_error', status: error.status, quotaExhausted: quota };
     }
     if (error.code && /^(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|CERT_|ERR_TLS|ERR_SSL)/.test(error.code)) {
@@ -262,7 +262,7 @@ export function failureMessage(error: unknown): string {
 function outcomeFor(
   verification: ModelVerificationRecord,
   message: unknown,
-  capabilities: RequestCapabilities,
+  capabilities: ProviderRequestCapabilities,
   firstTokenMs: number | undefined,
 ): Record<string, unknown> & { result: 'passed' | 'unsuitable' } {
   const requiresTool = roleRequiresToolVerification(verification.role as ProviderRole);
@@ -283,7 +283,7 @@ function outcomeFor(
   };
 }
 
-function capabilitiesFor(attempt: ProviderAttemptRecord | undefined, live: RequestCapabilities): RequestCapabilities {
+function capabilitiesFor(attempt: ProviderAttemptRecord | undefined, live: ProviderRequestCapabilities): ProviderRequestCapabilities {
   return attempt?.requestCapabilities ?? live;
 }
 
@@ -308,7 +308,7 @@ async function validateReceived(
   database: DatabaseConnection,
   verification: ModelVerificationRecord,
   attempt: ProviderAttemptRecord,
-  liveCapabilities: RequestCapabilities,
+  liveCapabilities: ProviderRequestCapabilities,
   now: Date,
 ): Promise<boolean> {
   const outcome = outcomeFor(verification, attempt.rawOutput, capabilitiesFor(attempt, liveCapabilities), attempt.firstTokenMs ?? undefined);
@@ -333,7 +333,7 @@ export async function dispatchPendingProviderVerifications(input: ProviderVerifi
   }
 }
 
-export async function processProviderVerification(input: ProviderVerificationWorkerInput, verificationId: string): Promise<void> {
+export async function processProviderVerification(input: ProviderVerificationWorkInput, verificationId: string): Promise<void> {
   const { database } = input;
   if (!await startModelVerification(database.pool, verificationId, input.now())) return;
   const verification = await getModelVerification(database.pool, verificationId);
@@ -342,7 +342,7 @@ export async function processProviderVerification(input: ProviderVerificationWor
   let session: ReturnType<typeof createPiModelSession>;
   try {
     configuration = asConfiguration(verification);
-    const secrets = await readProviderSecrets(input.vault, configuration, verification.requestedByAccountId, input.now);
+    const secrets = await readProviderSecrets(input.vault, configuration, verification.requestedByAccountId, input.now, input.oauth);
     session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
   } catch (error) {
     const message = failureMessage(error);
@@ -401,6 +401,7 @@ export async function processProviderVerification(input: ProviderVerificationWor
         ...session,
         input: prompt,
         silenceTimeoutMs: 60_000,
+        fetch: input.fetch,
         now: input.now,
         onPayload: async (payload, model) => {
           const requestPayload = session.onPayload(payload, model);

@@ -28,11 +28,6 @@ function now(): Date {
 function assertConfiguration(input: unknown): asserts input is ModelConfigurationRequest {
   if (!Value.Check(ModelConfigurationRequestSchema, input)) throw new Error('Provide valid model configuration JSON without plaintext credentials.');
   const configuration = input as ModelConfigurationRequest;
-  const supported = configuration.provider === 'anthropic'
-    ? configuration.api === 'anthropic-messages'
-    : configuration.api !== 'anthropic-messages';
-  if (!supported) throw new Error('The provider and pi-ai API combination is not supported.');
-  if (configuration.provider === 'openai-compatible' && !configuration.endpointCredentialId) throw new Error('OpenAI-compatible models require an endpoint credential ID.');
   if (configuration.provider !== 'openai-compatible' && configuration.endpointCredentialId) throw new Error('Only OpenAI-compatible models may link an endpoint credential.');
   if (configuration.accessMode === 'local' && (configuration.provider !== 'openai-compatible' || configuration.apiKeyCredentialId)) {
     throw new Error('Local configurations require an OpenAI-compatible endpoint and no API key credential.');

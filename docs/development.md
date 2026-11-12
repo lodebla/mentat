@@ -140,10 +140,11 @@ Per cambiare la porta host: `MENTAT_PORT=3417 docker compose up --build`; Compos
 
 ## Credenziali cifrate e backup
 
-Le API key d’istanza si gestiscono da `/admin` o dalla CLI; OAuth e token Git personali si gestiscono da `/account` e sono sempre filtrati per l’account autenticato. API, SDK, UI e CLI restituiscono soltanto metadati. La CLI legge i valori d’istanza da stdin, mai dagli argomenti:
+Le API key d’istanza si gestiscono da `/admin` o dalla CLI; OAuth ChatGPT e token Git personali si gestiscono da `/account` e sono sempre filtrati per l’account autenticato. Il flusso ChatGPT è l’autorizzazione ufficiale “Sign in with ChatGPT”; non inserire token OAuth manualmente. API, SDK, UI e CLI restituiscono soltanto metadati. La CLI legge i valori d’istanza da stdin, mai dagli argomenti:
 
 ```sh
 printf '%s' "$OPENAI_API_KEY" | docker compose exec -T app pnpm mentat credentials set-instance --kind provider_api_key --provider openai --secret-stdin
+printf '%s' "$LOCAL_PROVIDER_URL" | docker compose exec -T app pnpm mentat credentials set-instance --kind provider_endpoint --provider openai-compatible --conditions-summary 'Condizioni non note' --secret-stdin
 docker compose exec -T app pnpm mentat credentials list-instance
 docker compose exec -T app pnpm mentat credentials disconnect-instance --id <credential-id>
 ```
@@ -158,7 +159,17 @@ Il backup deve conservare separatamente dump e volume/file della chiave master, 
 
 Avvia la rotazione con `docker compose exec -T app pnpm mentat secrets rotate` oppure da `/admin`; il worker ricifra batch limitati usando la nuova chiave per le scritture e mantenendo le vecchie chiavi leggibili. I job ripetuti sono sicuri e app e worker riaccodano una rotazione interrotta all’avvio. Verifica `secrets status` finché `rotationInProgress` è falso prima di archiviare il file della chiave; durante una rotazione il keyring deve restare insieme al dump.
 
-Scollegare un token lo elimina subito da Mentat. OAuth e Git non eseguono un flusso di autorizzazione né la revoca presso provider: revoca il token/sessione anche sul servizio che lo ha emesso. Un token Git è legato all’ID fonte e all’origine HTTPS canonica; il controllo dell’esistenza e della proprietà della fonte dipende dal successivo modello persistente delle fonti.
+Scollegare ChatGPT elimina subito il segreto locale e tenta la revoca presso OpenAI; se la revoca remota non riesce, revoca anche la sessione dal servizio. Scollegare un token Git lo elimina da Mentat; revocalo anche sul servizio Git.
+
+## OAuth ChatGPT personale e informativa provider
+
+In `/account`, ogni learner avvia il flusso OAuth ufficiale e incolla l’URL finale di reindirizzamento se il provider non completa il callback automaticamente. L’istanza conserva un `ext_agent_host_id` stabile; i token sono cifrati nel vault. Ogni richiesta di modello usa esclusivamente l’OAuth del richiedente: i rinnovi sono serializzati per account. L’amministratore non può collegare un abbonamento consumer per un altro account; i modelli Claude usano solo API key.
+
+`/account` mostra l’ultimo stato provider osservato (disconnesso, sconosciuto, disponibile, occupato, quota esaurita o ricollegamento richiesto), non una disponibilità in tempo reale. Un’ora di nuovo tentativo è mostrata soltanto se il provider ha restituito `Retry-After`; Mentat non inventa finestre o reset di quota. Le condizioni dichiarate per un endpoint personalizzato sono visibili in `/admin` o nei metadati CLI; se il campo è vuoto, le condizioni sono non note.
+
+L’informativa per ruolo mostra provider, API, modello, stato di compatibilità, condizioni dell’endpoint e categorie di dati previste. Le risposte aperte valutate da un provider restano bloccate finché l’account non prende visione dell’informativa Reviewer corrente (`428 provider_disclosure_required`). Una modifica di modello o condizioni richiede una nuova presa visione. Questa registrazione è separata dalla telemetria e non è un suo consenso. In managed, chi rilascia una modifica di provider o sub-responsabile deve aggiornare `disclosurePolicyVersion` in `packages/db/src/provider-disclosures.ts` prima di abilitarla; Mentat non rileva automaticamente cambiamenti esterni dei provider.
+
+I test di integrazione usano endpoint locali controllati e un confine OAuth iniettato: non contattano OpenAI. Il collegamento effettivo, lo scambio e la revoca dei token, la disponibilità dei limiti e gli header di quota possono essere verificati solo con un account/provider reale; non sono attestati dai test automatici.
 
 I confini amministrativi sono applicativi: l’amministratore non ha viste applicative sui progetti e sui contenuti degli altri learner. Chi controlla host o database può leggere tutti i dati di Postgres; l’isolamento non è una barriera contro l’operatore dell’istanza.
 

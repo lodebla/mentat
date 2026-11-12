@@ -20,12 +20,12 @@ export async function PUT(request: Request): Promise<Response> {
     return jsonResponse({ error: 'invalid_request', message: 'Choose a provider and enter a credential value.' }, 400);
   }
   try {
-    const credential = await context.runtime.vault.store({
-      ownerKind: 'instance',
-      kind: input.kind,
-      provider: input.provider,
-      value: input.value,
-    });
+    if (input.kind === 'provider_api_key' && input.conditionsSummary !== undefined) {
+      return jsonResponse({ error: 'invalid_request', message: 'Only provider endpoints may declare conditions.' }, 400);
+    }
+    const credential = await context.runtime.vault.store(input.kind === 'provider_endpoint'
+      ? { ownerKind: 'instance', kind: input.kind, provider: input.provider, value: input.value, conditionsSummary: input.conditionsSummary ?? null }
+      : { ownerKind: 'instance', kind: input.kind, provider: input.provider, value: input.value });
     return jsonResponse(credential);
   } catch (error) {
     return credentialErrorResponse(error);

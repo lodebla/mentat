@@ -39,9 +39,15 @@ import {
   ModelVerificationReceiptSchema,
   ModelVerificationSnapshotSchema,
   TelemetryPreferencesSchema,
+  PersonalProviderStatusSchema,
+  ProviderDisclosureListSchema,
+  AcknowledgeProviderDisclosureRequestSchema,
   type CommandError,
   type AdminAccountUpdateRequest,
+  type PersonalProviderStatus,
   type AccountSecurity,
+  type ProviderDisclosure,
+  type AcknowledgeProviderDisclosureRequest,
   type CredentialMetadata,
   type CredentialVaultStatus,
   type GitCredentialRequest,
@@ -228,6 +234,24 @@ export class MentatClient {
 
   async getPersonalCredentials(): Promise<readonly CredentialMetadata[]> {
     return this.request('/api/account/credentials', { method: 'GET' }, CredentialMetadataListSchema);
+  }
+
+  async getPersonalProviderStatus(): Promise<PersonalProviderStatus> {
+    return this.request('/api/account/provider-status', { method: 'GET' }, PersonalProviderStatusSchema);
+  }
+
+  async getProviderDisclosures(): Promise<readonly ProviderDisclosure[]> {
+    return this.request('/api/account/provider-disclosures', { method: 'GET' }, ProviderDisclosureListSchema);
+  }
+
+  async acknowledgeProviderDisclosure(input: AcknowledgeProviderDisclosureRequest): Promise<AuthMessage> {
+    if (!Value.Check(AcknowledgeProviderDisclosureRequestSchema, input)) {
+      throw new TypeError('Invalid provider information acknowledgement.');
+    }
+    return this.request('/api/account/provider-disclosures', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    }, AuthMessageSchema);
   }
 
   async beginChatGPTOAuthLogin(): Promise<ChatGPTOAuthLoginStarted> {

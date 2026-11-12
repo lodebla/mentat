@@ -116,7 +116,8 @@ describe('tracked provider model verification', () => {
     if (response.status !== 201) throw new Error(`Admin bootstrap failed: ${response.status} ${await response.text()}`);
     adminCookie = response.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
     const stored = await environment.runCli([
-      'credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin',
+      'credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible',
+      '--conditions-summary', 'Retention terms are not known for this controlled provider.', '--secret-stdin',
     ], `${providerAddress}\n`);
     expect(stored).toContain('stored');
   }, 90_000);
@@ -127,9 +128,10 @@ describe('tracked provider model verification', () => {
   }, 30_000);
 
   it('requires explicit CLI approval, persists one strict request, and exposes safe facts through API/CLI', async () => {
-    const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as Array<{ credentialId: string; kind: string }>;
+    const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as Array<{ credentialId: string; kind: string; conditionsSummary: string | null }>;
     const endpoint = credentials.find((credential) => credential.kind === 'provider_endpoint');
     if (!endpoint) throw new Error('The endpoint credential was not persisted.');
+    expect(endpoint.conditionsSummary).toBe('Retention terms are not known for this controlled provider.');
     const configuration: ModelConfigurationRequest = {
       role: 'reviewer',
       provider: 'openai-compatible',
