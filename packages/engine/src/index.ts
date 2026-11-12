@@ -1,7 +1,7 @@
 export { fixedClock, systemClock } from './clock';
 export type { Clock } from './clock';
-export { planWithinBudget } from './budget';
-export type { BudgetCandidate, BudgetPlan } from './budget';
+export { planReviewQueue, planWithinBudget } from './budget';
+export type { BudgetCandidate, BudgetPlan, ReviewQueueCandidate } from './budget';
 export { calculateLearningState } from './progress';
 export type {
   AccessGrantedConcession,
