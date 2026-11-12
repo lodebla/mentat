@@ -857,6 +857,11 @@ describe('account bootstrap and ownership', () => {
     expect(temporaryLogin.status).toBe(200);
     expect(await temporaryLogin.json()).toMatchObject({ passwordChangeRequired: true });
     const temporaryCookie = temporaryLogin.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    const temporaryHome = await fetch(`${baseUrl}/`, { headers: { cookie: temporaryCookie } });
+    expect(temporaryHome.status).toBe(200);
+    const temporaryHomeHtml = await temporaryHome.text();
+    expect(temporaryHomeHtml).toContain('È richiesta una nuova password');
+    expect(temporaryHomeHtml).toContain('href="/account"');
     expect((await fetch(`${baseUrl}/api/projects`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: temporaryCookie },
