@@ -49,7 +49,7 @@ export async function GET(
 
   const url = new URL(request.url);
   if (isWebDraining()) {
-    return new Response(controlEvent('closed', { v: 1, reason: 'server_shutdown' }), {
+    return new Response(`retry: 3000\n\n${controlEvent('closed', { v: 1, reason: 'server_shutdown' })}`, {
       headers: {
         'content-type': 'text/event-stream; charset=utf-8',
         'cache-control': 'no-cache, no-transform',
@@ -116,6 +116,7 @@ export async function GET(
         send(controlEvent(type, data));
         close();
       };
+      send('retry: 3000\n\n');
       const onAbort = () => close();
       const sendProvisional = (event: ProvisionalProjectEvent): boolean => {
         if (!Value.Check(ProvisionalProjectEventSchema, event)) {
