@@ -145,6 +145,10 @@ Il comando riusa un account di prova esistente solo se anno e password corrispon
 
 Prima dell’accesso alla home browser, admin e learner devono completare una scelta per i livelli di telemetria. Diagnostica e Qualità partono attive con opt-out, Contenuti parte disattivo; l’autorizzazione effettiva combina la scelta dell’istanza self-hosted con quella dell’account, mentre managed usa la scelta dell’account. Minorenni e account di prova non possono attivare Qualità o Contenuti; una revoca blocca subito i nuovi invii e resta distinta dalla cancellazione di copie telemetriche già raccolte, non disponibile in questo MVP senza pipeline di raccolta. `/telemetry` mostra finalità, versione e destinazione configurata. In assenza di `MENTAT_TELEMETRY_DESTINATION` mostra che non è configurata alcuna destinazione e che non si inviano dati; la pipeline di raccolta non è implementata in questo MVP. Simulazioni e vista tester appartengono a Iterazione continua.
 
+### Conservazione tecnica
+
+Il worker applica la scadenza all'avvio e poi ogni giorno. L'operatore può applicarla subito con `docker compose exec -T app pnpm mentat retention apply`: il risultato JSON riporta soltanto il numero aggregato `expiredAttempts`, senza identificativi o contenuti. I contenuti tecnici degli attempt conclusi scadono dopo 90 giorni; un output grezzo necessario a un lavoro ancora aperto rimane fino alla sua conclusione. Le misure di invocazione e i fatti, le risposte, le evidenze, le ricevute e i piani pedagogici restano dati del prodotto per la durata dell'account. La copia telemetrica è separata, dipende dalle preferenze e non è necessaria alla registrazione autoritativa; la pipeline di esportazione non è ancora implementata.
+
 Per cambiare la porta host: `MENTAT_PORT=3417 docker compose up --build`; Compose conserva account, progetti e lavori nel volume Postgres. `docker compose down` conserva il volume; `docker compose down -v` lo elimina.
 
 ## Credenziali cifrate e backup

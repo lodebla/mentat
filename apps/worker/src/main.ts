@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { PgBoss } from 'pg-boss';
 import { fixedClock, systemClock, type Clock } from '@mentat/engine';
 import {
+  applyTechnicalRetention,
   createDatabase,
   exerciseEvaluationQueue,
   modelVerificationQueue,
@@ -373,10 +374,23 @@ async function main(): Promise<void> {
   });
   await boss.work(secretRotationQueue, { localConcurrency: 1 }, async () => runCredentialRotation(vault));
   if (vaultStatus.rotationInProgress) await enqueueCredentialRotation(boss);
+  await applyTechnicalRetention(database.pool, clock.now());
   await dispatchPending(database, boss, clock);
   let stopping = false;
   let dispatchRunning = false;
   let dispatchInProgress: Promise<void> = Promise.resolve();
+  let retentionInProgress: Promise<void> = Promise.resolve();
+  let retentionRunning = false;
+  const retain = () => {
+    if (stopping || retentionRunning) return;
+    retentionRunning = true;
+    retentionInProgress = applyTechnicalRetention(database.pool, clock.now())
+      .then(() => undefined)
+      .catch((error: unknown) => { console.error('Technical retention failed:', error); })
+      .finally(() => { retentionRunning = false; });
+  };
+  const retentionTimer = setInterval(retain, 24 * 60 * 60 * 1000);
+  retentionTimer.unref();
   const dispatch = () => {
     if (stopping || dispatchRunning) return;
     dispatchRunning = true;
@@ -397,12 +411,14 @@ async function main(): Promise<void> {
     if (shutdownPromise) return shutdownPromise;
     stopping = true;
     clearInterval(dispatchTimer);
+    clearInterval(retentionTimer);
     console.log('WORKER_DRAINING');
     shutdownPromise = (async () => {
       try {
         await Promise.all([
           boss.stop({ graceful: true, timeout: 60_000 }),
           dispatchInProgress,
+          retentionInProgress,
         ]);
       } finally {
         await database.pool.end();
