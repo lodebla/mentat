@@ -1,21 +1,25 @@
 ---
 title: Panoramica dell'architettura
-lastUpdated: 2026-11-12
+lastUpdated: 2026-11-19
 knowledge:
   - intent
   - decision
   - observed
 sources:
-  - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 258-279, 316-411, 483-501"
+  - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 311-313, 477-506"
+  - ".scratch/mentat-fondamenta/issues/07-engine-di-validita-e-riconferma.md | 17eade8e27465b8db1da73a5a023e08e894eced8 | lines 11-28"
   - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
-  - "packages/engine/src/index.ts | 0207fc2b768c0a36db086361aeb10022d103c7e0 | lines 1-56"
-  - "packages/engine/src/progress.ts | 471b8e29bfd07bb23017c706896b6ad0c0cefbb7 | lines 1-813"
-  - "packages/engine/src/progress.test.ts | faed7f815ec6bc7189a3542a682310d138e49e27 | lines 1-828"
+  - "packages/engine/src/index.ts | 76cf48e3cb685860a015fb9df18df0b0e3898e86 | lines 1-65"
+  - "packages/engine/src/progress.ts | e2b277f1392c91fbda692f744e0a74ea5878b4ca | lines 1-875"
+  - "packages/engine/src/progress.test.ts | 74431b92ce88b5fde56083b573aae291e1944e2a | lines 1-991"
+  - "packages/engine/src/evidence.ts | b2ca1c462c7ba481e56e9304ceeb871024b77add | lines 1-100"
+  - "packages/engine/src/history.ts | ca056386c4e24422af459ce3ef964254f4d63bb8 | lines 1-349"
+  - "packages/engine/src/history.test.ts | 2fd8734da063952fe2e3ca21208a4a041019b732 | lines 1-432"
 ---
 
 # Panoramica dell'architettura
 
-Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui. F03 implementa le funzioni pure di progresso e disponibilità; le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
+Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico. Le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
 
 ## Principio
 
@@ -67,12 +71,18 @@ Decisione dell'autore: quattro seam soltanto.
 
 Sostituti ammessi solo ai confini del sistema: provider controllato al confine di pi-ai, orologio iniettato, origini Git/HTTP e DNS locali di test, cattura di email e push. Nessun seam sul worker e nessun test degli interni.
 
-## Engine del progresso (F03)
+## Engine del progresso e dello storico (F03/F07)
 
-`calculateLearningState` riceve separatamente la struttura immutabile della roadmap (`concepts`, prerequisiti, target, revisione e `requiredLevel`), lo stato personale già persistito, i nuovi fatti, parametri con versioni esplicite e l'ora. Non legge database, provider o orologio globale: Roadmap possiede grafo e revisioni, l'engine li consuma senza applicare patch.
+`calculateLearningState` riceve separatamente la struttura immutabile della roadmap (`concepts`, prerequisiti, target, revisione e `requiredLevel`), lo stato personale già persistito, nuovi fatti, parametri con versioni esplicite e l'ora. Non legge database, provider o orologio globale: Roadmap possiede grafo e revisioni, l'engine li consuma senza applicare patch.
 
-L'output separa le concessioni storiche (`TargetStarted`, `TargetAttempted`, `TargetLearned`, `ConceptLearned`, `AccessGranted`, `RelaxedUnlock`) dalle proiezioni correnti. Le proiezioni includono perimetro, supporto, istante di calcolo e versione delle regole. Un pass valido sul target e sulla revisione correnti, al livello richiesto, concede la milestone; una concessione già registrata resta anche se il supporto corrente viene meno o si aggiungono target.
+`Evidence` conserva somministrazione, item/versione, target/revisione, snapshot, risposta originale, verdetto, `answeredAt` e versioni applicate. Contestazione e invalidazione sono eventi separati con motivo; `projectEvidenceValidity` ne proietta lo stato senza riscrivere l'evidenza. Il ritiro di un item non ne cambia la validità. Le evidenze `afterClarification` possono registrare un tentativo reale ma non sostengono una nuova milestone `learned`, padronanza o memoria.
+
+Le concessioni storiche (`TargetStarted`, `TargetAttempted`, `TargetLearned`, `ConceptLearned`, `AccessGranted`, `RelaxedUnlock`) restano distinte dalle proiezioni correnti. Un supporto perso o una revisione nuova lascia intatta la milestone storica e imposta `needsVerification`; una prova attiva, non assistita, sulla revisione corrente e al livello richiesto la elimina. Un concetto è `consolidated` solo se già appreso e ogni target corrente ha una review differita superata e valida sulla propria revisione.
 
 La disponibilità standard richiede prerequisiti storicamente appresi. La raccomandazione rilassata controlla ogni prerequisito separatamente: orientamento corrente utilizzabile dal pretest, oppure tentativi reali su tutti i target distinti e almeno metà dei target appresi, arrotondata per eccesso. Una richiesta esplicita apre senza soglia e produce un audit per ogni lacuna; l'accesso persistente non diventa una raccomandazione per i successori. Il pretest orienta soltanto e non aggiunge evidenze.
 
-Padronanza ed FSRS restano proiezioni separate: F03 non calcola Elo o intervalli di memoria. In assenza di uno stato di memoria esplicito l'output è `unknown` con `dueAt: null`; non esiste uno stato `Mastered`. Un concetto senza target produce un errore bloccante, mentre conteggi fuori dalla fascia raccomandata 3–7 sono avvisi.
+Padronanza ed FSRS restano proiezioni separate: l'engine non ricalcola Elo o intervalli di memoria. Mantiene una stima o pianificazione solo quando il supporto dichiarato è presente, attivo, sulla revisione corrente e non successivo a un chiarimento; altrimenti restituisce `unknown`.
+
+`replayLearningHistory(events, sequence)` ricostruisce i fatti di dominio e i risultati con le regole registrate fino alla sequenza inclusa, deduplicando gli eventi e ordinandoli per sequenza. Include evidenze e validità, concessioni, revisioni, pretest, attività, ritiro di item, patch, versioni dei piani, istantanee storiche di memoria e migrazioni di policy. Non rivaluta risposte né chiama modelli, e non ricostruisce log diagnostici o trascrizioni scadute.
+
+`recalculateCurrentLearningState` ricalcola sulle evidenze valide e sulle revisioni fornite come correnti, ordinate per `answeredAt` e poi sequenza; conserva concessioni e accessi storici e sostituisce soltanto piani `proposed`, aggiungendo le proposte fornite dal chiamante. Un cambio di policy richiede una migrazione esplicita e versionata. Le istantanee di memoria sono contratti storici: FSRS e la migrazione pedagogica restano fuori da F07.
