@@ -106,3 +106,18 @@ export type {
   ReviewerFlag,
   ReviewerVerdict,
 } from './exercises';
+export { PRODUCTIVE_DIFFICULTY_POLICY_VERSION, selectProductiveExercise } from './selection';
+export type {
+  ExerciseSelectionDecision,
+  ExerciseSelectionInput,
+  ExerciseSelectionItem,
+  ExerciseSelectionNote,
+  ExerciseSelectionRequest,
+  ExerciseSelectionResult,
+  LearnerMessage,
+  LearnerRequestKind,
+  SelectionHelp,
+  SelectionRule,
+} from './selection';
+export type { ExerciseDifficultyBand } from './exercises';
+export type { PerceivedDifficulty } from './evidence';
