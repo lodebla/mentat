@@ -18,7 +18,6 @@ import {
   CreateProjectRequestSchema,
   ImportRepositoryRequestSchema,
   RepositoryFileSchema,
-  RepositoryImportReportReasonSchema,
   RepositoryImportReportViewSchema,
   EventHistoryPageSchema,
   PageCursorSchema,
