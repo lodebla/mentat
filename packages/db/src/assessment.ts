@@ -151,6 +151,7 @@ export async function appendProjectEvent(
     readonly causedBy?: string | null;
     readonly refs: Record<string, string>;
     readonly data: JsonObject;
+    readonly supportDeleted?: boolean;
   },
 ): Promise<{ readonly seq: number; readonly eventId: string }> {
   const next = await client.query<{ seq: number }>(
@@ -160,9 +161,10 @@ export async function appendProjectEvent(
   const seq = Number(next.rows[0]?.seq);
   const eventId = input.eventId ?? randomUUID();
   await client.query(
-    `INSERT INTO project_events (project_id, seq, event_id, schema_version, event_type, occurred_at, caused_by, refs, data)
-     VALUES ($1, $2, $3, 1, $4, $5, $6, $7::jsonb, $8::jsonb)`,
-    [input.projectId, seq, eventId, input.type, input.now, input.causedBy ?? null, JSON.stringify(input.refs), JSON.stringify(input.data)],
+    `INSERT INTO project_events (project_id, seq, event_id, schema_version, event_type, occurred_at, caused_by, refs, data, support_deleted)
+     VALUES ($1, $2, $3, 1, $4, $5, $6, $7::jsonb, $8::jsonb, $9)`,
+    [input.projectId, seq, eventId, input.type, input.now, input.causedBy ?? null, JSON.stringify(input.refs), JSON.stringify(input.data),
+      input.supportDeleted ?? false],
   );
   return { seq, eventId };
 }

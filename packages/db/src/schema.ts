@@ -222,6 +222,21 @@ export const objectLifecycleEvents = pgTable(
       .on(table.projectId, table.objectType, table.objectId, table.transitionOrder),
   ],
 );
+export const deletionEvents = pgTable(
+  'deletion_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    eventOrder: bigserial('event_order', { mode: 'number' }).notNull().unique(),
+    objectType: text('object_type').notNull(),
+    objectId: uuid('object_id').notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [
+    check('deletion_events_type_check', sql`${table.objectType} in ('project', 'session')`),
+    uniqueIndex('deletion_events_object_unique').on(table.objectType, table.objectId),
+  ],
+);
+
 
 
 export const commands = pgTable(
@@ -284,6 +299,7 @@ export const projectEvents = pgTable(
     causedBy: uuid('caused_by'),
     refs: jsonb('refs').$type<Record<string, string>>().notNull(),
     data: jsonb('data').$type<Record<string, unknown>>().notNull(),
+    supportDeleted: boolean('support_deleted').notNull().default(false),
   },
   (table) => [
     primaryKey({ columns: [table.projectId, table.seq] }),

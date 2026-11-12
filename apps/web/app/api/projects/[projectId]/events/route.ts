@@ -269,7 +269,7 @@ export async function GET(
           if (cursor < latestSeq) {
             const events = await runtimeState.database.pool.query<ProjectEventRow>(
               `SELECT e.seq, e.event_id, e.project_id, e.schema_version, e.session_id, e.event_type,
-                      e.occurred_at, e.recorded_at, e.caused_by, e.refs,
+                      e.occurred_at, e.recorded_at, e.caused_by, e.refs, e.support_deleted,
                       e.data AS data
                FROM project_event_deliveries d
                JOIN project_events e ON e.project_id = d.project_id AND e.seq = d.seq
@@ -282,8 +282,6 @@ export async function GET(
               sendControl('resync', { v: 1, reason: 'cursor_expired' });
               return;
             }
-
-
 
             const projectSnapshot = events.rows.some((row) => row.event_type.startsWith('project_'))
               ? await readProjectSnapshot(runtimeState.database, session.accountId, projectId)
