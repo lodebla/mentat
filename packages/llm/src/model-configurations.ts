@@ -4,11 +4,11 @@ import type { ModelConfigurationRequest, ProviderRole } from '@mentat/contract';
 
 export const MODEL_VERIFICATION_PROMPT_VERSION = 'provider-verification-v1';
 
-export interface ImmutableModelConfiguration extends ModelConfigurationRequest {
+export type ImmutableModelConfiguration = ModelConfigurationRequest & {
   readonly modelConfigId: string;
   readonly promptVersion: string;
   readonly piAiVersion: string;
-}
+};
 
 const defaults: Readonly<Record<ProviderRole, { readonly model: string; readonly reasoningEffort: 'low' | 'medium' | 'high' }>> = {
   tutor: { model: 'gpt-6.1-sol', reasoningEffort: 'low' },

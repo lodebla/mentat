@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { readObjectLifecycleEvent } from './object-lifecycle';
 
 /**
@@ -22,6 +23,7 @@ export type CommandOutcome =
   | { readonly kind: 'conflict'; readonly conflictType: string; readonly factId: string; readonly message: string }
   | { readonly kind: 'invalid_answer'; readonly message: string }
   | { readonly kind: 'invalid_request'; readonly message: string }
+  | { readonly kind: 'provider_disclosure_required'; readonly role: string; readonly disclosureId: string }
   | { readonly kind: 'command_id_reused' }
   | { readonly kind: 'not_found' }
   | { readonly kind: 'account_blocked'; readonly error: 'account_deactivated' | 'password_change_required' };
@@ -353,6 +355,23 @@ export async function submitExerciseAnswer(
 
       const invalid = input.validateAnswer(exercise.item);
       if (invalid) return { kind: 'invalid_answer', message: invalid };
+
+      if (
+        input.answer.kind !== 'dont_know' &&
+        typeof exercise.item === 'object' &&
+        exercise.item !== null &&
+        'type' in exercise.item &&
+        exercise.item.type === 'open_short'
+      ) {
+        const disclosure = await getCurrentProviderDisclosure(client, 'reviewer', true);
+        if (
+          disclosure &&
+          disclosure.verificationStatus !== 'unsuitable' &&
+          !await isProviderDisclosureAcknowledged(client, input.accountId, 'reviewer', disclosure.disclosureId)
+        ) {
+          return { kind: 'provider_disclosure_required', role: 'reviewer', disclosureId: disclosure.disclosureId };
+        }
+      }
 
       const dontKnow = input.answer.kind === 'dont_know';
       const workId = randomUUID();

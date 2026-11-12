@@ -63,13 +63,27 @@ export function applyModelVerificationPayloadPolicy(
   }
   const tools = Array.isArray(source.tools) ? source.tools : [];
   const strict = tools.map(strictTool);
-  const next: Record<string, unknown> = { ...source, tools: strict.map(({ tool }) => tool) };
-  next.tool_choice = 'required';
-  next.parallel_tool_calls = false;
+  const responseInput = api === 'openai-responses' && Array.isArray(source.input) ? source.input : undefined;
+  const responseTools: Array<{ readonly tool: unknown; readonly strict: boolean }> = [];
+  const nextInput = responseInput?.map((item) => {
+    const entry = record(item);
+    if (entry?.type !== 'additional_tools' || !Array.isArray(entry.tools)) return item;
+    const strictResponseTools = entry.tools.map(strictTool);
+    responseTools.push(...strictResponseTools);
+    return { ...entry, tools: strictResponseTools.map(({ tool }) => tool) };
+  });
+  const allTools = [...strict, ...responseTools];
+  const next: Record<string, unknown> = {
+    ...source,
+    ...(tools.length > 0 ? { tools: strict.map(({ tool }) => tool) } : {}),
+    ...(responseTools.length > 0 && nextInput ? { input: nextInput } : {}),
+    tool_choice: 'required',
+    parallel_tool_calls: false,
+  };
   return {
     payload: next,
     capabilities: {
-      strictTools: strict.length > 0 && strict.every(({ strict: isStrict }) => isStrict),
+      strictTools: allTools.length > 0 && allTools.every(({ strict: isStrict }) => isStrict),
       parallelToolCallsDisabled: next.parallel_tool_calls === false,
     },
   };

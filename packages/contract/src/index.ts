@@ -1,15 +1,7 @@
-import { FormatRegistry, Type, type Static, type TSchema } from '@sinclair/typebox';
+import './formats';
+import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
 import { ProjectSessionFocusSchema } from './session-focus';
-
-FormatRegistry.Set('email', (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value));
-FormatRegistry.Set('uuid', (value) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value));
-FormatRegistry.Set(
-  'date-time',
-  (value) =>
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
-    Number.isFinite(Date.parse(value)),
-);
 
 export const UuidSchema = Type.String({ format: 'uuid' });
 export const ObjectReferencesSchema = Type.Record(Type.String({ minLength: 1 }), UuidSchema, { minProperties: 1 });
@@ -185,6 +177,7 @@ export const CredentialMetadataSchema = Type.Object(
     sourceId: Type.Union([UuidSchema, Type.Null()]),
     origin: Type.Union([Type.String({ minLength: 1, maxLength: 255 }), Type.Null()]),
     lastFour: Type.Union([Type.String({ maxLength: 4 }), Type.Null()]),
+    conditionsSummary: Type.Union([Type.String({ maxLength: 2000 }), Type.Null()]),
     linkedAt: IsoDateTimeSchema,
   },
   { additionalProperties: false },
@@ -195,14 +188,7 @@ export const InstanceCredentialRequestSchema = Type.Object(
     kind: Type.Union([Type.Literal('provider_api_key'), Type.Literal('provider_endpoint')]),
     provider: Type.String({ pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$' }),
     value: Type.String({ minLength: 1, maxLength: 32768 }),
-  },
-  { additionalProperties: false },
-);
-export const PersonalOAuthCredentialRequestSchema = Type.Object(
-  {
-    provider: Type.String({ pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$' }),
-    accessToken: Type.String({ minLength: 1, maxLength: 16384 }),
-    refreshToken: Type.Optional(Type.String({ minLength: 1, maxLength: 16384 })),
+    conditionsSummary: Type.Optional(Type.Union([Type.String({ maxLength: 2000 }), Type.Null()])),
   },
   { additionalProperties: false },
 );
@@ -737,8 +723,11 @@ export const PageCursorSchema = Type.Integer({ minimum: 0 });
 
 export const ProjectEventTypeSchema = Type.Union(projectEventSchemas.map((event) => event.properties.type));
 export * from './provider-verification';
+export * from './chatgpt-oauth';
 export * from './session-focus';
 export * from './exercise-assessment';
+export * from './provider-status';
+export * from './provider-disclosure';
 
 
 export type BootstrapRequest = Static<typeof BootstrapRequestSchema>;
@@ -779,7 +768,6 @@ export type AuthMessage = Static<typeof AuthMessageSchema>;
 export type AdminAccount = Static<typeof AdminAccountSchema>;
 export type CredentialMetadata = Static<typeof CredentialMetadataSchema>;
 export type InstanceCredentialRequest = Static<typeof InstanceCredentialRequestSchema>;
-export type PersonalOAuthCredentialRequest = Static<typeof PersonalOAuthCredentialRequestSchema>;
 export type GitCredentialRequest = Static<typeof GitCredentialRequestSchema>;
 export type CredentialVaultStatus = Static<typeof CredentialVaultStatusSchema>;
 export type RecoverSecretsRequest = Static<typeof RecoverSecretsRequestSchema>;

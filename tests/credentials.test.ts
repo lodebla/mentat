@@ -8,6 +8,16 @@ import { newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 import { CredentialVault } from '../packages/secrets/src/vault';
 import { generateMasterKey, readKeyring, writeKeyring } from '../packages/secrets/src/index';
+import type { ModelConfigurationRequest } from '../packages/contract/src/index';
+import { authConfiguration } from '../apps/web/src/lib/config';
+import {
+  cancelChatGPTOAuthLogin,
+  disconnectPersonalChatGPTCredential,
+  getChatGPTOAuthLogin,
+  startChatGPTOAuthLogin,
+  submitChatGPTOAuthCallback,
+} from '../apps/web/src/lib/chatgpt-oauth';
+import { readProviderSecrets } from '../apps/worker/src/provider-verifications';
 
 let environment: TestEnvironment;
 
@@ -189,44 +199,142 @@ describe('credential ownership, encryption and recovery', () => {
     const forbiddenInstanceDelete = await callApi(baseUrl, ownerCookie, `/api/admin/credentials/${instanceId}`, { method: 'DELETE' });
     expect(forbiddenInstanceDelete.response.status).toBe(403);
 
-    const oauthSecret = 'personal-oauth-token-4821';
-    const oauth = await callApi(baseUrl, ownerCookie, '/api/account/credentials', {
-      method: 'PUT', body: { provider: 'openai', accessToken: oauthSecret, refreshToken: 'refresh-token-9274' },
+    const oauthDatabase = createDatabase(environment.databaseUrl);
+    const oauthVault = new CredentialVault(oauthDatabase.pool, environment.masterKeyFile, () => environment.clock.now());
+    const oauthRuntime = {
+      database: oauthDatabase,
+      vault: oauthVault,
+      auth: authConfiguration({ ...process.env, MENTAT_DEPLOYMENT_MODE: 'self-hosted' }),
+    };
+    let receivedCallbackUrl: string | undefined;
+    const controlledOAuth = {
+      login: async (callbacks: {
+        readonly signal: AbortSignal;
+        readonly notify: (event: { readonly type: 'auth_url'; readonly url: string }) => void;
+        readonly prompt: (prompt: { readonly signal?: AbortSignal }) => Promise<string>;
+      }) => {
+        callbacks.notify({ type: 'auth_url', url: 'https://auth.openai.com/authorize?controlled=1' });
+        receivedCallbackUrl = await callbacks.prompt({ signal: callbacks.signal });
+        return {
+          type: 'oauth',
+          access: 'unused-controlled-access',
+          refresh: 'unused-controlled-refresh',
+          expires: environment.clock.now().getTime() + 60_000,
+          clientId: 'controlled-test-client',
+          scopes: ['chatgpt.tokens.use.direct'],
+        };
+      },
+    } as unknown as NonNullable<Parameters<typeof startChatGPTOAuthLogin>[2]>;
+    try {
+      await expect(startChatGPTOAuthLogin({
+        ...oauthRuntime,
+        auth: { ...oauthRuntime.auth, deploymentMode: 'managed' },
+      }, ownerAccountId, controlledOAuth)).rejects.toMatchObject({ code: 'managed_disabled', status: 403 });
+
+      const ownerOAuthStart = await startChatGPTOAuthLogin(oauthRuntime, ownerAccountId, controlledOAuth);
+      expect(new URL(ownerOAuthStart.authorizationUrl).host).toBe('auth.openai.com');
+      const competingOwnerOAuthStart = startChatGPTOAuthLogin(oauthRuntime, ownerAccountId, controlledOAuth);
+      await expect(competingOwnerOAuthStart).rejects.toMatchObject({ code: 'login_busy', status: 409 });
+      const otherOAuthStart = await startChatGPTOAuthLogin(oauthRuntime, otherAccountId, controlledOAuth);
+
+      let crossAccountError: unknown;
+      try {
+        getChatGPTOAuthLogin(otherAccountId, ownerOAuthStart.loginId);
+      } catch (error) {
+        crossAccountError = error;
+      }
+      expect(crossAccountError).toMatchObject({ code: 'login_missing', status: 404 });
+      expect(getChatGPTOAuthLogin(otherAccountId, otherOAuthStart.loginId)).toMatchObject({
+        loginId: otherOAuthStart.loginId,
+        status: 'pending',
+      });
+      const otherCredentialsBeforeCallback = await callApi(baseUrl, otherCookie, '/api/account/credentials');
+      expect(otherCredentialsBeforeCallback.response.status).toBe(200);
+      expect(otherCredentialsBeforeCallback.payload).toEqual([]);
+      await expect(cancelChatGPTOAuthLogin(ownerAccountId, ownerOAuthStart.loginId, oauthVault)).resolves.toBe(true);
+      const finalCallbackUrl = 'http://127.0.0.1:1455/auth/callback?code=controlled-code&state=controlled-state';
+      submitChatGPTOAuthCallback(otherAccountId, otherOAuthStart.loginId, finalCallbackUrl);
+      for (
+        let attempt = 0;
+        attempt < 40 && getChatGPTOAuthLogin(otherAccountId, otherOAuthStart.loginId).status !== 'connected';
+        attempt += 1
+      ) {
+        await delay(10);
+      }
+      expect(receivedCallbackUrl).toBe(finalCallbackUrl);
+      expect(getChatGPTOAuthLogin(otherAccountId, otherOAuthStart.loginId)).toMatchObject({ status: 'connected' });
+      const linkedOAuthMetadata = await oauthVault.listPersonalCredentials(otherAccountId);
+      expect(linkedOAuthMetadata).toHaveLength(1);
+      const linkedOAuthSecret = await oauthVault.readSecret({
+        ownerKind: 'account',
+        kind: 'provider_oauth',
+        accountId: otherAccountId,
+        credentialId: linkedOAuthMetadata[0]!.credentialId,
+      });
+      expect(linkedOAuthSecret).toContain('unused-controlled-access');
+    } finally {
+      await oauthDatabase.pool.end();
+    }
+    const manualOAuth = await callApi(baseUrl, ownerCookie, '/api/account/credentials', {
+      method: 'PUT', body: { provider: 'openai', accessToken: 'manual-oauth-token', refreshToken: 'manual-refresh-token' },
     });
-    expect(oauth.response.status, JSON.stringify(oauth.payload)).toBe(200);
-    const oauthMetadata = objectPayload(oauth.payload);
-    expect(oauthMetadata.lastFour).toBe('4821');
-    expect(JSON.stringify(oauth.payload)).not.toContain(oauthSecret);
-    expect(JSON.stringify(oauth.payload)).not.toContain('refresh-token-9274');
+    expect(manualOAuth.response.status).toBe(405);
+    const ownerPersonalCredentials = await callApi(baseUrl, ownerCookie, '/api/account/credentials');
+    expect(ownerPersonalCredentials.payload).toEqual([]);
     const otherPersonalCredentials = await callApi(baseUrl, otherCookie, '/api/account/credentials');
     expect(otherPersonalCredentials.response.status).toBe(200);
-    expect(otherPersonalCredentials.payload).toEqual([]);
-    expect(JSON.stringify(otherPersonalCredentials.payload)).not.toContain(oauthSecret);
-    const oauthId = oauthMetadata.credentialId;
-    if (typeof oauthId !== 'string') throw new Error('The OAuth credential has no id.');
-    expect(await withCredentialVault((vault) => vault.readSecret({
+    expect(otherPersonalCredentials.payload).toHaveLength(1);
+    expect(otherPersonalCredentials.payload).toMatchObject([
+      { ownerKind: 'account', kind: 'provider_oauth', provider: 'openai' },
+    ]);
+
+    const oauthAccessSecret = 'personal-oauth-access-for-disconnect';
+    const oauthRefreshSecret = 'personal-oauth-refresh-for-disconnect';
+    const linkedOAuth = await withCredentialVault((vault) => vault.store({
       ownerKind: 'account',
       kind: 'provider_oauth',
       accountId: ownerAccountId,
-      credentialId: oauthId,
-    }))).toBe(JSON.stringify({ accessToken: oauthSecret, refreshToken: 'refresh-token-9274' }));
-    expect(await withCredentialVault((vault) => vault.readSecret({
-      ownerKind: 'account',
-      kind: 'provider_oauth',
-      accountId: otherAccountId,
-      credentialId: oauthId,
-    }))).toBeNull();
-    const forbiddenOAuthDelete = await callApi(baseUrl, otherCookie, `/api/account/credentials/${oauthId}`, { method: 'DELETE' });
-    expect(forbiddenOAuthDelete.response.status).toBe(404);
-    const disconnectedOAuth = await callApi(baseUrl, ownerCookie, `/api/account/credentials/${oauthId}`, { method: 'DELETE' });
-    expect(disconnectedOAuth.response.status).toBe(200);
-    expect(objectPayload(disconnectedOAuth.payload).message).toMatch(/Revoca la sessione/i);
-    expect(await withCredentialVault((vault) => vault.readSecret({
-      ownerKind: 'account',
-      kind: 'provider_oauth',
-      accountId: ownerAccountId,
-      credentialId: oauthId,
-    }))).toBeNull();
+      provider: 'openai',
+      oauthCredential: {
+        type: 'oauth',
+        access: oauthAccessSecret,
+        refresh: oauthRefreshSecret,
+        expires: environment.clock.now().getTime() + 60_000,
+        clientId: 'controlled-test-client',
+        scopes: ['chatgpt.tokens.use.direct'],
+      },
+    }));
+    let revocationAttempted = false;
+    const disconnectedOAuth = await withCredentialVault((vault) =>
+      disconnectPersonalChatGPTCredential(ownerAccountId, linkedOAuth.credentialId, vault, async (serialized) => {
+        revocationAttempted = true;
+        expect(serialized).toContain(oauthRefreshSecret);
+        await expect(vault.readSecret({
+          ownerKind: 'account',
+          kind: 'provider_oauth',
+          accountId: ownerAccountId,
+          credentialId: linkedOAuth.credentialId,
+        })).resolves.toBeNull();
+        return false;
+      }),
+    );
+    expect(disconnectedOAuth.removed?.credentialId).toBe(linkedOAuth.credentialId);
+    expect(disconnectedOAuth.revoked).toBe(false);
+    expect(revocationAttempted).toBe(true);
+    expect((await callApi(baseUrl, ownerCookie, '/api/account/credentials')).payload).toEqual([]);
+    const subscriptionConfiguration: ModelConfigurationRequest = {
+      role: 'reviewer',
+      provider: 'openai',
+      api: 'openai-responses',
+      accessMode: 'subscription',
+      model: 'gpt-6.1-sol',
+      endpointCredentialId: null,
+      apiKeyCredentialId: null,
+      parameters: { reasoningEffort: 'high' },
+    };
+    await expect(withCredentialVault((vault) =>
+      readProviderSecrets(vault, subscriptionConfiguration, ownerAccountId, () => environment.clock.now()),
+    )).rejects.toThrow(/must reconnect/i);
 
     const sourceId = randomUUID();
     const gitSecret = 'git-personal-readonly-token-6655';
@@ -367,7 +475,7 @@ describe('credential ownership, encryption and recovery', () => {
     copyFileSync(environment.masterKeyFile, masterKeyBackup);
     expect(await withCredentialVault((vault) => vault.status(), masterKeyBackup)).toMatchObject({
       keyState: 'ready',
-      credentialCount: 1,
+      credentialCount: 2,
     });
     const originalKeyring = readKeyring(masterKeyBackup);
     if (originalKeyring.status !== 'ready') throw new Error('The rotated key backup is unreadable.');
@@ -445,7 +553,7 @@ describe('credential ownership, encryption and recovery', () => {
     expect(arrayPayload(personalListAfterDiscard.payload)).toEqual([]);
     expect(await environment.runCli(['credentials', 'disconnect-instance', '--id', instanceId])).toMatch(/removed|not found/i);
     expect(await environment.runCli(['secrets', 'status'])).toContain('ready');
-    for (const secret of [instanceSecret, oauthSecret, 'refresh-token-9274', gitSecret, cliSecret]) {
+    for (const secret of [instanceSecret, 'manual-oauth-token', 'manual-refresh-token', oauthAccessSecret, oauthRefreshSecret, gitSecret, cliSecret]) {
       expect(environment.logs).not.toContain(secret);
     }
     rmSync(masterKeyBackup, { force: true });

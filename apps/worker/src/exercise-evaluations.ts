@@ -55,13 +55,14 @@ import {
   readProviderSecrets,
   storedUsage,
   usageForCost,
+  type ProviderVerificationWorkInput,
   type WorkerCredentialVault,
 } from './provider-verifications';
 
 const EVALUATION_POLICY_VERSION = 'assessment-commit-v1';
 const REVIEWER_SILENCE_TIMEOUT_MS = 60_000;
 
-export interface ExerciseEvaluationWorkerInput {
+export interface ExerciseEvaluationWorkerInput extends Pick<ProviderVerificationWorkInput, 'oauth' | 'fetch'> {
   readonly database: DatabaseConnection;
   readonly boss: PgBoss;
   readonly vault: WorkerCredentialVault;
@@ -205,7 +206,7 @@ async function runReviewerCycle(
     };
     if (!Value.Check(ModelConfigurationRequestSchema, candidate)) throw new TypeError('Persisted model configuration is invalid.');
     configuration = candidate as ModelConfigurationRequest;
-    const secrets = await readProviderSecrets(input.vault, configuration);
+    const secrets = await readProviderSecrets(input.vault, configuration, lease.accountId, input.now, input.oauth);
     session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
   } catch (error) {
     return configurationFailure(error);
@@ -256,6 +257,7 @@ async function runReviewerCycle(
       const response = await invokePiAi({
         ...session,
         input: userMessage,
+        fetch: input.fetch,
         systemPrompt: REVIEWER_SYSTEM_PROMPT,
         tools: [REVIEWER_VERDICT_TOOL],
         silenceTimeoutMs: REVIEWER_SILENCE_TIMEOUT_MS,

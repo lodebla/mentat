@@ -1,0 +1,170 @@
+import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
+import { getModelVerification, listProviderAttempts } from '../packages/db/src/provider-verifications';
+import { CredentialVault } from '../packages/secrets/src/vault';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { ModelConfigurationRequest } from '../packages/contract/src/index';
+import { MentatClient } from '../packages/sdk/src/index';
+import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { processProviderVerification, type ProviderVerificationWorkerInput } from '../apps/worker/src/provider-verifications';
+
+let environment: TestEnvironment;
+let database: DatabaseConnection;
+let baseUrl = '';
+let adminCookie = '';
+let firstAdminId = '';
+let secondAdminId = '';
+let vault: CredentialVault;
+
+function adminClient(): MentatClient {
+  return new MentatClient({
+    baseUrl,
+    fetch: (input, init) => {
+      const headers = new Headers(init?.headers);
+      if (adminCookie) headers.set('cookie', adminCookie);
+      return fetch(input, { ...init, headers });
+    },
+  });
+}
+
+function expiredCredential(owner: string, now: number): Readonly<Record<string, unknown>> {
+  return {
+    type: 'oauth',
+    access: `expired-${owner}-access`,
+    refresh: `refresh-${owner}`,
+    expires: now - 1,
+    clientId: 'controlled-test-client',
+    scopes: ['chatgpt.tokens.use.direct'],
+  };
+}
+
+describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => {
+  beforeAll(async () => {
+    environment = await createTestEnvironment({ startWeb: true, startWorker: false });
+    baseUrl = environment.baseUrl ?? '';
+    if (!baseUrl) throw new Error('The web server did not start.');
+    database = createDatabase(environment.databaseUrl);
+    vault = new CredentialVault(database.pool, environment.masterKeyFile, () => environment.clock.now());
+
+    const bootstrap = await createBootstrapCode(environment);
+    const response = await fetch(`${baseUrl}/api/auth/bootstrap`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: bootstrap, email: 'oauth-first-admin@example.test', password: 'oauth-first-admin-password', birthYear: 1995 }),
+    });
+    if (response.status !== 201) throw new Error(`Admin bootstrap failed: ${response.status} ${await response.text()}`);
+    adminCookie = response.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    firstAdminId = (await adminClient().getSession()).accountId;
+
+    const second = await adminClient().createAccount({
+      email: 'oauth-second-admin@example.test',
+      password: 'oauth-second-admin-password',
+      birthYear: 1995,
+    });
+    secondAdminId = second.accountId;
+
+    const now = environment.clock.now().getTime();
+    await vault.store({ ownerKind: 'account', kind: 'provider_oauth', accountId: firstAdminId, provider: 'openai', oauthCredential: expiredCredential('first', now) });
+    await vault.store({ ownerKind: 'account', kind: 'provider_oauth', accountId: secondAdminId, provider: 'openai', oauthCredential: expiredCredential('second', now) });
+  }, 90_000);
+
+  afterAll(async () => {
+    await database?.pool.end();
+    await environment?.close();
+  }, 30_000);
+
+  it('isolates API and CLI requesters and serializes concurrent refreshes per account', async () => {
+    const client = adminClient();
+    const configurations: ModelConfigurationRequest[] = [
+      'reviewer',
+      'tutor',
+      'solver',
+      'exercise_generator',
+      'roadmap_generator',
+      'artifact_generator',
+      'continuity_summary',
+    ].map((role) => ({
+      role: role as ModelConfigurationRequest['role'],
+      provider: 'openai',
+      api: 'openai-responses',
+      accessMode: 'subscription',
+      model: 'gpt-6.1-sol',
+      endpointCredentialId: null,
+      apiKeyCredentialId: null,
+      parameters: { reasoningEffort: 'medium' },
+    }));
+    const configured = await Promise.all(configurations.map((configuration) => client.configureModel(configuration)));
+    const reviewer = configured.find((entry) => entry.role === 'reviewer');
+    if (!reviewer) throw new Error('The reviewer configuration was not created.');
+
+    await expect(client.getPersonalProviderStatus()).resolves.toMatchObject({
+      state: 'unknown',
+      observedAt: null,
+      retryAt: null,
+    });
+    const apiReceipt = await client.verifyModel({ role: 'reviewer', modelConfigId: reviewer.modelConfigId, approved: true });
+    const apiVerification = await getModelVerification(database.pool, apiReceipt.verificationId);
+    expect(apiVerification?.requestedByAccountId).toBe(firstAdminId);
+
+    const refreshes: string[] = [];
+    const authorizations: string[] = [];
+    const secondRefreshStarted = Promise.withResolvers<void>();
+    const releaseSecondRefresh = Promise.withResolvers<void>();
+    const oauth = {
+      refresh: async (credential: Record<string, unknown>) => {
+        const owner = String(credential.refresh).slice('refresh-'.length);
+        refreshes.push(owner);
+        if (owner === 'second') {
+          secondRefreshStarted.resolve();
+          await releaseSecondRefresh.promise;
+        }
+        return {
+          ...credential,
+          access: `fresh-${owner}`,
+          refresh: `rotated-${owner}`,
+          expires: environment.clock.now().getTime() + 60_000,
+        };
+      },
+    } as unknown as NonNullable<ProviderVerificationWorkerInput['oauth']>;
+    const fetchProvider: NonNullable<ProviderVerificationWorkerInput['fetch']> = async (request, init) => {
+      const outbound = new Request(request, init);
+      authorizations.push(outbound.headers.get('authorization') ?? '');
+      return new Response(JSON.stringify({ error: { message: 'invalid_api_key', code: 'invalid_api_key' } }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+    const workerInput = { database, vault, now: () => environment.clock.now(), oauth, fetch: fetchProvider };
+
+    await processProviderVerification(workerInput, apiReceipt.verificationId);
+    expect(refreshes).toEqual(['first']);
+    const apiAttempts = await listProviderAttempts(database.pool, apiReceipt.verificationId);
+    expect(authorizations, JSON.stringify({
+      verification: await getModelVerification(database.pool, apiReceipt.verificationId),
+      attempts: apiAttempts,
+    })).not.toHaveLength(0);
+    expect(authorizations.every((authorization) => authorization === 'Bearer fresh-first')).toBe(true);
+    await expect(client.getPersonalProviderStatus()).resolves.toMatchObject({
+      state: 'reconnect_required',
+      retryAt: null,
+    });
+
+    await database.pool.query('UPDATE accounts SET is_admin = false WHERE id = $1', [firstAdminId]);
+    await database.pool.query('UPDATE accounts SET is_admin = true WHERE id = $1', [secondAdminId]);
+    const cliReceipts = JSON.parse(await environment.runCli(['models', 'verify'])) as Array<{ verificationId: string }>;
+    expect(cliReceipts).toHaveLength(7);
+    const cliVerifications = await Promise.all(cliReceipts.map((receipt) => getModelVerification(database.pool, receipt.verificationId)));
+    expect(cliVerifications.every((verification) => verification?.requestedByAccountId === secondAdminId)).toBe(true);
+
+    const firstSecondAccountRequest = authorizations.length;
+    const concurrentProcessing = Promise.all(
+      cliReceipts.map((receipt) => processProviderVerification(workerInput, receipt.verificationId)),
+    );
+    await secondRefreshStarted.promise;
+    releaseSecondRefresh.resolve();
+    await concurrentProcessing;
+    expect(refreshes).toEqual(['first', 'second']);
+    const secondAccountAuthorizations = authorizations.slice(firstSecondAccountRequest);
+    expect(secondAccountAuthorizations.length).toBeGreaterThan(0);
+    expect(secondAccountAuthorizations.every((authorization) => authorization === 'Bearer fresh-second')).toBe(true);
+  }, 60_000);
+});

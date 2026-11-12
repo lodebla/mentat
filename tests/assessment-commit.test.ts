@@ -60,6 +60,7 @@ let baseUrl = '';
 let cookie = '';
 let providerAddress = '';
 let providerRequests = 0;
+let endpointCredentialId = '';
 let providerScript: ProviderStep[] = [];
 let server: ReturnType<typeof createServer>;
 let database: DatabaseConnection;
@@ -191,6 +192,7 @@ describe('transactional contracts of evaluative work', () => {
     const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
     const endpoint = credentials.find((credential) => credential.kind === 'provider_endpoint');
     if (!endpoint) throw new Error('The endpoint credential was not stored.');
+    endpointCredentialId = endpoint.credentialId;
     const reviewer: ModelConfigurationRequest = {
       role: 'reviewer',
       provider: 'openai-compatible',
@@ -220,6 +222,51 @@ describe('transactional contracts of evaluative work', () => {
       },
     });
   }
+
+  it('requires the current role disclosure before accepting an answer that will be sent to a provider', async () => {
+    const reviewer = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!reviewer) throw new Error('The reviewer provider disclosure was not published.');
+    expect(reviewer.acknowledgedAt).toBeNull();
+
+    const projectId = await createReadyProject('Provider information preflight');
+    const exerciseId = await seedExercise(projectId, openItem);
+    const commandId = newCommandId();
+    await expectApiError(
+      client.submitExerciseAnswer(projectId, { commandId, exerciseId, answer: openAnswer }),
+      428,
+      'provider_disclosure_required',
+    );
+    expect(providerRequests).toBe(0);
+    await expect(client.getExercise(projectId, exerciseId)).resolves.toMatchObject({ phase: 'awaiting_answer' });
+
+    await client.acknowledgeProviderDisclosure({ role: reviewer.role, disclosureId: reviewer.disclosureId });
+    await client.configureModel({
+      role: 'reviewer',
+      provider: 'openai-compatible',
+      api: 'openai-completions',
+      accessMode: 'local',
+      model: 'updated-local-test-model',
+      endpointCredentialId,
+      apiKeyCredentialId: null,
+      parameters: { reasoningEffort: 'high' },
+    });
+    const updatedReviewer = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!updatedReviewer) throw new Error('The updated reviewer disclosure was not published.');
+    expect(updatedReviewer.disclosureId).not.toBe(reviewer.disclosureId);
+    expect(updatedReviewer.acknowledgedAt).toBeNull();
+    await expectApiError(
+      client.submitExerciseAnswer(projectId, { commandId, exerciseId, answer: openAnswer }),
+      428,
+      'provider_disclosure_required',
+    );
+    expect(providerRequests).toBe(0);
+    await client.acknowledgeProviderDisclosure({ role: updatedReviewer.role, disclosureId: updatedReviewer.disclosureId });
+    await expect(client.submitExerciseAnswer(projectId, { commandId, exerciseId, answer: openAnswer }))
+      .resolves.toMatchObject({ status: 'accepted' });
+    await expect(client.getProviderDisclosures()).resolves.toEqual([
+      expect.objectContaining({ role: 'reviewer', acknowledgedAt: expect.any(String) }),
+    ]);
+  }, 30_000);
 
   it('keeps the submitted answer immutable: repeats return one work item, a different answer conflicts', async () => {
     providerScript = [];

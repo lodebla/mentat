@@ -24,6 +24,7 @@ export interface PiAiInvocationInput {
   readonly reasoning?: ThinkingLevel;
   readonly onEvent?: (event: AssistantMessageEvent) => void;
   readonly onPayload?: (payload: unknown, model: Model<Api>) => unknown | undefined | Promise<unknown | undefined>;
+  readonly fetch?: FetchFunction;
   readonly now?: () => Date;
 }
 
@@ -123,7 +124,7 @@ export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvoca
 
   try {
     const providerFetch: FetchFunction = async (...args) => {
-      const result = await globalThis.fetch(...args);
+      const result = await (input.fetch ?? globalThis.fetch)(...args);
       response = { status: result.status, headers: Object.fromEntries(result.headers.entries()) };
       if (!result.body || !result.headers.get('content-type')?.includes('text/event-stream')) return result;
       const body = result.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
