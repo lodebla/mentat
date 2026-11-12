@@ -101,6 +101,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   const [busy, setBusy] = useState(false);
   const streams = useRef(new Map<string, EventSource>());
   const archivedProjects = useRef(new Set<string>());
+  const minimumSnapshotSeq = useRef(new Map<string, number>());
   const [repositoryUrls, setRepositoryUrls] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [repositoryBusy, setRepositoryBusy] = useState<string | null>(null);
   const [repositoryReportReasons, setRepositoryReportReasons] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -124,6 +125,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
 
   const applySnapshot = useCallback((snapshot: ProjectSnapshot) => {
     if (archivedProjects.current.has(snapshot.projectId)) return;
+    if (snapshot.asOfSeq < (minimumSnapshotSeq.current.get(snapshot.projectId) ?? 0)) return;
     const summary = summaryFromSnapshot(snapshot);
     setProjects((current) => {
       const existing = current.find((project) => project.projectId === summary.projectId);
@@ -162,6 +164,30 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       setMessage('Il progetto è stato archiviato.');
       return;
     }
+    if (event.type === 'session_support_deleted' || event.type === 'project_support_deleted') {
+      minimumSnapshotSeq.current.set(event.projectId, Math.max(
+        minimumSnapshotSeq.current.get(event.projectId) ?? 0, event.seq,
+      ));
+      pendingFocusCommands.current.delete(event.projectId);
+      setProjectSnapshots((current) => {
+        const next = new Map(current);
+        next.delete(event.projectId);
+        return next;
+      });
+      setProvisionalTurns((current) => {
+        const next = new Map(current);
+        next.delete(event.projectId);
+        return next;
+      });
+      void client.getProject(event.projectId).then((snapshot) => {
+        if (active.current) applySnapshot(snapshot);
+      }).catch(() => {
+        if (active.current) setMessage('Il supporto è stato cancellato. Ricarica per riallineare il progetto.');
+      });
+      setMessage('Il supporto è stato cancellato su richiesta.');
+      return;
+    }
+    if (event.seq < (minimumSnapshotSeq.current.get(event.projectId) ?? 0)) return;
     if (
       event.type === 'project_creation_accepted'
       || event.type === 'project_created'
