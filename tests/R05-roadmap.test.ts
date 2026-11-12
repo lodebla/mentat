@@ -62,7 +62,7 @@ it('generates a roadmap from confirmed performances and exposes only a validated
   await client.bootstrap({ code: await createBootstrapCode(environment), email: 'roadmap@example.test', password: 'a-long-test-password', birthYear: 1990 });
   await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `${providerAddress}\n`);
   const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
-  await client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId, apiKeyCredentialId: null, parameters: {} });
+  await client.configureModel({ role: 'roadmap_generator', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId, apiKeyCredentialId: null, parameters: {} });
   const project = await client.createProject({ commandId: newCommandId(), topic: 'SQL', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
   while ((await client.getProject(project.projectId)).status !== 'ready') await delay(100);
   performanceId = crypto.randomUUID();
@@ -71,7 +71,7 @@ it('generates a roadmap from confirmed performances and exposes only a validated
   expect(start.status).toBe(202);
   const deadline = Date.now() + 30_000;
   let snapshot = await client.getProject(project.projectId);
-  while (Date.now() < deadline && !('roadmap' in snapshot)) { await delay(200); snapshot = await client.getProject(project.projectId); }
+  while (Date.now() < deadline && snapshot.roadmap?.status !== 'proposed' && snapshot.roadmap?.status !== 'failed') { await delay(200); snapshot = await client.getProject(project.projectId); }
   expect(snapshot).toMatchObject({ roadmap: { status: 'proposed', proposal: { concepts: [{ id: 'joins' }], targets: [{ id: 't1', requiredLevel: 2 }, { id: 't2', requiredLevel: 3 }, { id: 't3', requiredLevel: 3 }] } } });
   expect(providerInput).toContain('Scrivere query');
 }, 90_000);

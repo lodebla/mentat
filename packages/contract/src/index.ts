@@ -552,6 +552,53 @@ export const ProposePerformancesRequestSchema = Type.Object({
   }, { additionalProperties: false }), { maxItems: 5 }),
 }, { additionalProperties: false });
 
+export const RoadmapProposalSchema = Type.Object({
+  version: Type.String({ minLength: 1 }),
+  concepts: Type.Array(Type.Object({
+    id: Type.String({ minLength: 1 }),
+    title: Type.String({ minLength: 1 }),
+    estimatedMinutes: Type.Number(),
+    prerequisiteIds: Type.Array(Type.String({ minLength: 1 })),
+  }, { additionalProperties: false })),
+  targets: Type.Array(Type.Object({
+    id: Type.String({ minLength: 1 }),
+    conceptId: Type.String({ minLength: 1 }),
+    revision: Type.String({ minLength: 1 }),
+    statement: Type.String({ minLength: 1 }),
+    requiredLevel: Type.Union([Type.Literal(2), Type.Literal(3)]),
+  }, { additionalProperties: false })),
+  performances: Type.Array(Type.Object({
+    id: Type.String({ minLength: 1 }),
+    description: Type.String({ minLength: 1 }),
+    conceptIds: Type.Array(Type.String({ minLength: 1 })),
+  }, { additionalProperties: false })),
+}, { additionalProperties: false });
+export const RoadmapIssueSchema = Type.Object({
+  code: Type.String(), control: Type.String(),
+  severity: Type.Union([Type.Literal('blocking'), Type.Literal('warning')]),
+  message: Type.String(),
+  affected: Type.Array(Type.Object({
+    kind: Type.Union([Type.Literal('roadmap'), Type.Literal('concept'), Type.Literal('target'), Type.Literal('performance')]),
+    id: Type.Optional(Type.String()), index: Type.Optional(Type.Integer()),
+  }, { additionalProperties: false })),
+}, { additionalProperties: false });
+export const RoadmapViewSchema = Type.Object({
+  version: Type.Integer({ minimum: 0 }),
+  status: Type.Union([Type.Literal('pending'), Type.Literal('proposed'), Type.Literal('failed'), Type.Literal('approved')]),
+  proposal: Type.Union([RoadmapProposalSchema, Type.Null()]),
+  issues: Type.Array(RoadmapIssueSchema),
+  performanceVersion: Type.Integer({ minimum: 0 }),
+  failure: Type.Union([Type.String(), Type.Null()]),
+  approvedAt: Type.Union([IsoDateTimeSchema, Type.Null()]),
+}, { additionalProperties: false });
+export const GenerateRoadmapRequestSchema = Type.Object({
+  commandId: UuidV7Schema, expectedPerformanceVersion: Type.Integer({ minimum: 0 }),
+  modification: Type.Optional(Type.String({ minLength: 1, maxLength: 5000, pattern: '\\S' })),
+}, { additionalProperties: false });
+export const ApproveRoadmapRequestSchema = Type.Object({
+  commandId: UuidV7Schema, expectedVersion: Type.Integer({ minimum: 1 }),
+}, { additionalProperties: false });
+
 export const ProjectStateSchema = Type.Union([Type.Literal('creating'), Type.Literal('ready'), Type.Literal('failed')]);
 
 export const ProjectSnapshotSchema = Type.Object(
@@ -567,6 +614,7 @@ export const ProjectSnapshotSchema = Type.Object(
     repositorySource: Type.Union([RepositorySourceSchema, Type.Null()]),
     repositoryImport: Type.Union([RepositoryImportStateSchema, Type.Null()]),
     performances: Type.Optional(PerformanceSelectionSchema),
+    roadmap: Type.Optional(RoadmapViewSchema),
     archivedAt: Type.Optional(Type.Union([IsoDateTimeSchema, Type.Null()])),
   },
   { additionalProperties: false },
@@ -643,6 +691,10 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('performance_proposal_accepted', ProjectSnapshotSchema),
   confirmedProjectEventSchema('performance_proposal_completed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('performance_proposal_failed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('roadmap_generation_accepted', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('roadmap_generation_completed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('roadmap_generation_failed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('roadmap_approved', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_answer_submitted', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_difficulty_closed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_completed', ExerciseViewSchema),
@@ -796,6 +848,8 @@ export type TelemetryDecision = Static<typeof TelemetryDecisionSchema>;
 export type EmailAddressRequest = Static<typeof EmailAddressRequestSchema>;
 export type ConfirmPerformancesRequest = Static<typeof ConfirmPerformancesRequestSchema>;
 export type ProposePerformancesRequest = Static<typeof ProposePerformancesRequestSchema>;
+export type GenerateRoadmapRequest = Static<typeof GenerateRoadmapRequestSchema>;
+export type ApproveRoadmapRequest = Static<typeof ApproveRoadmapRequestSchema>;
 export type TargetPerformance = Static<typeof TargetPerformanceSchema>;
 export type EmailTokenRequest = Static<typeof EmailTokenRequestSchema>;
 export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;

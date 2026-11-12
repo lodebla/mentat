@@ -22,6 +22,8 @@ import {
   CreateProjectRequestSchema,
   ConfirmPerformancesRequestSchema,
   ProposePerformancesRequestSchema,
+  GenerateRoadmapRequestSchema,
+  ApproveRoadmapRequestSchema,
   ImportRepositoryRequestSchema,
   RepositoryFileSchema,
   RepositoryImportReportViewSchema,
@@ -76,6 +78,8 @@ import {
   type CreateProjectRequest,
   type ConfirmPerformancesRequest,
   type ProposePerformancesRequest,
+  type GenerateRoadmapRequest,
+  type ApproveRoadmapRequest,
   type ActivateSessionRequest,
   type LoginRequest,
   type ProjectEvent,
@@ -390,6 +394,18 @@ export class MentatClient {
     if (!Value.Check(ProposePerformancesRequestSchema, input)) throw new TypeError('Invalid diagnostic context.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/propose_performances`,
       { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
+  }
+
+  async generateRoadmap(projectId: string, input: GenerateRoadmapRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(GenerateRoadmapRequestSchema, input)) throw new TypeError('Invalid roadmap generation command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/generate_roadmap`,
+      { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
+  }
+
+  async approveRoadmap(projectId: string, input: ApproveRoadmapRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(ApproveRoadmapRequestSchema, input)) throw new TypeError('Invalid roadmap approval command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/approve_roadmap`,
+      { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
   }
 
   async listProjects(options: { readonly includeArchived?: boolean } = {}): Promise<readonly ProjectSummary[]> {
