@@ -85,6 +85,7 @@ export async function POST(request: Request): Promise<Response> {
     username,
     isAdmin: true,
     emailVerified: false,
-  });
+    passwordChangeRequired: false,
+  }, { userAgent: request.headers.get('user-agent') });
   return jsonResponse(created.session, 201, { 'set-cookie': created.cookie });
 }

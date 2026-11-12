@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
 import { fixedClock, systemClock } from '@mentat/engine';
 import { createDatabase } from '@mentat/db';
@@ -76,10 +76,18 @@ async function resetPassword(emailInput: string): Promise<void> {
         timeCost: 2,
         parallelism: 1,
       });
-      await client.query('UPDATE accounts SET password_hash = $2 WHERE id = $1', [account.id, passwordHash]);
+      await client.query(
+        'UPDATE accounts SET password_hash = $2, password_change_required = true WHERE id = $1',
+        [account.id, passwordHash],
+      );
       await client.query(
         'UPDATE sessions SET revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL',
         [account.id, now],
+      );
+      await client.query(
+        `INSERT INTO account_security_events (id, account_id, event_type, occurred_at)
+         VALUES ($1, $2, 'operator_password_reset', $3)`,
+        [randomUUID(), account.id, now],
       );
       await client.query('COMMIT');
     } catch (error) {
@@ -94,6 +102,56 @@ async function resetPassword(emailInput: string): Promise<void> {
 
   console.log(`New password: ${temporaryPassword}`);
 }
+async function setAccountActive(emailInput: string, active: boolean): Promise<void> {
+  assertSelfHosted();
+  const email = emailInput.trim().toLowerCase();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error('Provide a valid account email.');
+  }
+
+  const database = createDatabase();
+  const now = currentTime();
+  try {
+    const client = await database.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<{ id: string; deactivated_at: Date | null }>(
+        'SELECT id, deactivated_at FROM accounts WHERE lower(email) = $1 FOR UPDATE',
+        [email],
+      );
+      const account = result.rows[0];
+      if (!account) throw new Error('Account not found.');
+
+      if ((account.deactivated_at === null) !== active) {
+        if (active) {
+          await client.query('UPDATE accounts SET deactivated_at = NULL WHERE id = $1', [account.id]);
+        } else {
+          await client.query('UPDATE accounts SET deactivated_at = $2 WHERE id = $1', [account.id, now]);
+          await client.query(
+            'UPDATE sessions SET revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL',
+            [account.id, now],
+          );
+        }
+        await client.query(
+          `INSERT INTO account_security_events (id, account_id, event_type, occurred_at)
+           VALUES ($1, $2, $3, $4)`,
+          [randomUUID(), account.id, active ? 'account_reactivated' : 'account_deactivated', now],
+        );
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  } finally {
+    await database.pool.end();
+  }
+
+  console.log(active ? 'Account reactivated.' : 'Account deactivated.');
+}
+
 
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
@@ -105,8 +163,16 @@ async function main(): Promise<void> {
     await resetPassword(args[1]);
     return;
   }
+  if (command === 'deactivate-account' && args.length === 2 && args[0] === '--email' && args[1]) {
+    await setAccountActive(args[1], false);
+    return;
+  }
+  if (command === 'reactivate-account' && args.length === 2 && args[0] === '--email' && args[1]) {
+    await setAccountActive(args[1], true);
+    return;
+  }
 
-  console.error('Usage: mentat bootstrap-token [--json] | mentat reset-password --email <email>');
+  console.error('Usage: mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat deactivate-account --email <email> | mentat reactivate-account --email <email>');
   process.exitCode = 2;
 }
 
