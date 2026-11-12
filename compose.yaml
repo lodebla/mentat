@@ -31,6 +31,11 @@ services:
       DATABASE_URL: postgres://mentat:${MENTAT_POSTGRES_PASSWORD:-mentat}@db:5432/mentat
       HOST: 0.0.0.0
       PORT: 3000
+      MENTAT_DEPLOYMENT_MODE: ${MENTAT_DEPLOYMENT_MODE:-self-hosted}
+      MENTAT_ALLOW_USERNAMES: ${MENTAT_ALLOW_USERNAMES:-false}
+      MENTAT_SMTP_URL: ${MENTAT_SMTP_URL:-}
+      MENTAT_SMTP_FROM: ${MENTAT_SMTP_FROM:-}
+      MENTAT_PUBLIC_URL: ${MENTAT_PUBLIC_URL:-}
     ports:
       - "${MENTAT_PORT:-3000}:3000"
     depends_on:
