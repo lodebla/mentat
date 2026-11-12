@@ -1,7 +1,13 @@
 export { fixedClock, systemClock } from './clock';
 export type { Clock } from './clock';
-export { planWithinBudget } from './budget';
-export type { BudgetCandidate, BudgetPlan } from './budget';
+export { planReviewQueue, planWithinBudget } from './budget';
+export type { BudgetCandidate, BudgetPlan, ReviewQueueCandidate } from './budget';
+export { calculateReturnPlan, RETURN_PLAN_VERSION } from './pause';
+export type {
+  CalculateReturnPlanInput,
+  ReturnPlanDecision,
+  ReturnPlanTargetReason,
+} from './pause';
 export { calculateLearningState } from './progress';
 export type {
   AccessGrantedConcession,
@@ -132,3 +138,104 @@ export type {
   ReviewerFlag,
   ReviewerVerdict,
 } from './exercises';
+export { PRODUCTIVE_DIFFICULTY_POLICY_VERSION, selectProductiveExercise } from './selection';
+export type {
+  ExerciseSelectionDecision,
+  ExerciseSelectionInput,
+  ExerciseSelectionItem,
+  ExerciseSelectionNote,
+  ExerciseSelectionRequest,
+  ExerciseSelectionResult,
+  LearnerMessage,
+  LearnerRequestKind,
+  SelectionHelp,
+  SelectionRule,
+} from './selection';
+export type { ExerciseDifficultyBand } from './exercises';
+export type { PerceivedDifficulty } from './evidence';
+export {
+  ELO_ITEM_K,
+  ELO_LEARNER_K,
+  ELO_POLICY_VERSION,
+  ELO_PRIOR,
+  ELO_SCALE,
+  ELO_SCORE_MAPPING_VERSION,
+  applyEloUpdate,
+  calculateEloPrediction,
+  recalculateElo,
+} from './elo';
+export type {
+  EloDifficultyBand,
+  EloParameters,
+  EloPrediction,
+  EloPredictionInput,
+  EloRatingState,
+  EloLevel,
+} from './elo';
+export type {
+  EloPredictionUsedForUpdate,
+  EloSkipReason,
+  EloUpdateInput,
+  EloUpdateResult,
+} from './elo';
+export type {
+  EloRecalculationInput,
+  EloRecalculationObservation,
+  EloRecalculationResult,
+} from './elo';
+export {
+  deriveRecallRating,
+  getInitialMemorySchedulerPolicy,
+  reconstructMemory,
+  FSRS_ALGORITHM_VERSION,
+  FSRS_LIBRARY_VERSION,
+  INITIAL_MEMORY_SCHEDULER_POLICY_VERSION,
+  RECALL_RULE_VERSION,
+} from './memory';
+export type {
+  DeriveRecallRatingInput,
+  MemoryObservation,
+  MemoryRating,
+  MemoryReconstructionInput,
+  MemoryReconstructionResult,
+  MemorySchedulerPolicy,
+  RecallOutcome,
+  RecallRatingDerivation,
+  RecallVerdict,
+  ReconstructedMemoryState,
+} from './memory';
+export {
+  classifyProviderAttempt,
+  decideNextInvocation,
+  DEFAULT_REJECTION_WAIT,
+  ROLE_INVOCATION_LIMITS,
+  TUTOR_CORRECTION_LIMIT,
+  TUTOR_FAULT_REPETITION_LIMIT,
+  waitAfterRejection,
+} from './provider-attempts';
+export type {
+  AttemptClass,
+  AttemptClassification,
+  CycleAttempt,
+  NextInvocation,
+  ProviderObservation,
+  ProviderRole,
+  ProviderUnavailability,
+  RejectionWait,
+  RejectionWaitInput,
+  RejectionWaitParameters,
+} from './provider-attempts';
+export {
+  DEFAULT_TUTOR_TURN_LIMITS,
+  explainCountAfter,
+  judgeTutorResponse,
+} from './tutor-turn';
+export type {
+  PedagogicalAction,
+  TutorRejectionReason,
+  TutorToolCall,
+  TutorTurnDecision,
+  TutorTurnLimits,
+  TutorTurnMode,
+  TutorTurnState,
+} from './tutor-turn';

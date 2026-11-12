@@ -65,6 +65,7 @@ function exercise(input: EvidenceInput): Evidence {
     recordedAt: '2026-01-02T03:04:06.000Z',
     sequence: 1,
     afterClarification: false,
+    perceivedDifficulty: null,
     reviewerVersion: 'reviewer-v1',
     engineVersion: 'progress-engine-v1',
     policyVersion: 'policy-v1',

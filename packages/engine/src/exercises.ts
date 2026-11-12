@@ -3,6 +3,12 @@ import { Value } from '@sinclair/typebox/value';
 import type { CodeRef, CodeRefValidation } from './repository-references.js';
 
 const NonEmptyStringSchema = Type.String({ minLength: 1 });
+
+const DifficultyBandSchema = Type.Union([
+  Type.Literal('easy'),
+  Type.Literal('intermediate'),
+  Type.Literal('hard'),
+]);
 const MemoryMeasurementSchema = Type.Union([Type.Literal('recall'), Type.Literal('none')]);
 const CriterionMeasurementSchema = Type.Union([Type.Literal('recall'), Type.Literal('application')]);
 const CodeRefSchema = Type.Object(
@@ -58,6 +64,7 @@ const ExerciseItemFields = {
   knowledgeTarget: NonEmptyStringSchema,
   targetRevision: Type.Integer({ minimum: 1 }),
   memoryMeasurement: MemoryMeasurementSchema,
+  difficultyBand: DifficultyBandSchema,
   level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
   prompt: NonEmptyStringSchema,
   artifacts: Type.Optional(Type.Array(ArtifactSchema)),
@@ -67,6 +74,7 @@ const ExerciseItemFields = {
   version: Type.Integer({ minimum: 1 }),
   status: Type.Union([Type.Literal('draft'), Type.Literal('validated'), Type.Literal('retired')]),
 };
+export type ExerciseDifficultyBand = Static<typeof DifficultyBandSchema>;
 
 function itemObject<const T extends Record<string, TSchema>>(properties: T) {
   return Type.Object({ ...ExerciseItemFields, ...properties }, { additionalProperties: false });
@@ -723,7 +731,7 @@ export type ReviewerEvaluationResult =
       readonly engineVersion: typeof EXERCISE_ENGINE_VERSION;
     };
 
-function normalizeCitation(value: string): string {
+export function normalizeCitation(value: string): string {
   return value
     .toLowerCase()
     .replace(/\s+/gu, ' ')

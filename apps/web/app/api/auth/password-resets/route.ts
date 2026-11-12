@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Value } from '@sinclair/typebox/value';
 import { PasswordResetRequestSchema } from '@mentat/contract';
 import { hashPassword, hashSecret, revokeAccountSessions } from '../../../../src/lib/auth';
@@ -31,10 +32,18 @@ export async function POST(request: Request): Promise<Response> {
       await client.query('ROLLBACK');
       return errorResponse('invalid_link', 'The password-reset link is invalid, expired, or already used.', 400);
     }
-
     const passwordHash = await hashPassword(input.password);
-    await client.query('UPDATE accounts SET password_hash = $2 WHERE id = $1', [token.account_id, passwordHash]);
+
+    await client.query(
+      'UPDATE accounts SET password_hash = $2, password_change_required = false WHERE id = $1',
+      [token.account_id, passwordHash],
+    );
     await revokeAccountSessions(client, token.account_id, now);
+    await client.query(
+      `INSERT INTO account_security_events (id, account_id, event_type, occurred_at)
+       VALUES ($1, $2, 'password_reset_by_email', $3)`,
+      [randomUUID(), token.account_id, now],
+    );
     await client.query('UPDATE account_email_tokens SET consumed_at = $2 WHERE token_hash = $1', [tokenHash, now]);
     await client.query('COMMIT');
     return jsonResponse({ message: 'Password updated. You can now sign in.' });

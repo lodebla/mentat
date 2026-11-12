@@ -66,6 +66,7 @@ function evidence(overrides: Partial<Evidence> & Pick<Evidence, 'id' | 'targetId
     recordedAt: '2026-01-01T00:00:01.000Z',
     sequence: 1,
     afterClarification: false,
+    perceivedDifficulty: null,
     reviewerVersion: 'reviewer-v1',
     engineVersion: parameters.engineVersion,
     policyVersion: parameters.policyVersion,

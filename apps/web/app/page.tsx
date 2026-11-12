@@ -23,9 +23,11 @@ export default function HomePage() {
     let active = true;
     const streams: EventSource[] = [];
     void client.getSession().then(async (session) => {
-      const listed = await client.listProjects();
       if (!active) return;
       setAccount(session);
+      if (session.passwordChangeRequired) return;
+      const listed = await client.listProjects();
+      if (!active) return;
       setProjects(listed);
       for (const project of listed) {
         if (project.status === 'creating') {
@@ -107,11 +109,23 @@ export default function HomePage() {
       </main>
     );
   }
+  if (account.passwordChangeRequired) {
+    return (
+      <main>
+        <h1>Mentat</h1>
+        <h2>È richiesta una nuova password</h2>
+        <p>La password temporanea consente solo di aggiornare la password. Gli altri accessi sono stati chiusi.</p>
+        <a href="/account">Scegli una nuova password e controlla gli accessi</a>
+      </main>
+    );
+  }
+
 
   return (
     <main>
       <h1>Mentat</h1>
       <p>Accesso effettuato come {account.email}.</p>
+      <p><a href="/account">Account e accessi</a></p>
       {account.isAdmin && <p><a href="/admin">Amministrazione</a></p>}
       <h2>Crea un progetto vuoto</h2>
       <form onSubmit={submit}>

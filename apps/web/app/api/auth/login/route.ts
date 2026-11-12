@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Value } from '@sinclair/typebox/value';
 import { LoginRequestSchema } from '@mentat/contract';
 import { clearLoginAttempts, consumeLoginAttempt, createSession, verifyPassword } from '../../../../src/lib/auth';
@@ -28,8 +29,10 @@ export async function POST(request: Request): Promise<Response> {
       password_hash: string;
       is_admin: boolean;
       email_verified_at: Date | null;
+      password_change_required: boolean;
+      deactivated_at: Date | null;
     }>(
-      `SELECT id, email, username, password_hash, is_admin, email_verified_at
+      `SELECT id, email, username, password_hash, is_admin, email_verified_at, password_change_required, deactivated_at
        FROM accounts
        WHERE lower(email) = $1 OR ($2::boolean AND lower(username) = $1)
        ORDER BY CASE WHEN lower(email) = $1 THEN 0 ELSE 1 END
@@ -41,6 +44,10 @@ export async function POST(request: Request): Promise<Response> {
     if (!account || !(await verifyPassword(account.password_hash, input.password))) {
       await client.query('ROLLBACK');
       return errorResponse('invalid_credentials', 'Email or password is incorrect.', 401);
+    }
+    if (account.deactivated_at) {
+      await client.query('ROLLBACK');
+      return errorResponse('account_deactivated', 'This account is disabled. Contact the instance operator.', 403);
     }
 
     await clearLoginAttempts(runtimeState, input.identifier, client);
@@ -55,7 +62,15 @@ export async function POST(request: Request): Promise<Response> {
       username: account.username,
       isAdmin: account.is_admin,
       emailVerified: account.email_verified_at !== null,
-    }, client);
+      passwordChangeRequired: account.password_change_required,
+    }, { client, userAgent: request.headers.get('user-agent') });
+    if (account.password_change_required) {
+      await client.query(
+        `INSERT INTO account_security_events (id, account_id, event_type, occurred_at)
+         VALUES ($1, $2, 'temporary_password_login', $3)`,
+        [randomUUID(), account.id, runtimeState.clock.now()],
+      );
+    }
     await client.query('COMMIT');
     return jsonResponse(created.session, 200, { 'set-cookie': created.cookie });
   } catch (error) {

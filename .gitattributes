@@ -1,0 +1,4 @@
+# Additive files edited by many parallel tickets: keep both sides.
+docs/**/*.md merge=union
+docs/*.md merge=union
+packages/*/src/index.ts merge=union
