@@ -501,6 +501,14 @@ describe('transactional contracts of evaluative work', () => {
       blocker.release();
     }
     await expect(client.getExercise(projectId, exerciseId)).resolves.toMatchObject({ phase: 'evaluating' });
+    // Age the received attempt while its evaluation is still open: retention must not break crash recovery.
+    await database.pool.query(
+      `UPDATE provider_attempts SET completed_at = $2
+       WHERE evaluation_run_id = (SELECT cycle_id FROM work_items WHERE exercise_id = $1)`,
+      [exerciseId, new Date(environment.clock.now().getTime() - 91 * 86_400_000)],
+    );
+    expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 0 });
+
 
     await environment.startWorker();
     const recovered = await eventually(
@@ -511,6 +519,8 @@ describe('transactional contracts of evaluative work', () => {
     expect(recovered).toMatchObject({ evidence: { outcome: 'partial' } });
     expect(providerRequests).toBe(1);
     expect(await eventsOf(projectId, 'exercise_evaluation_completed')).toHaveLength(1);
+    expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 1 });
+    expect(await client.getExercise(projectId, exerciseId)).toEqual(recovered);
   }, 120_000);
 
   it('discards a late result from a superseded possession token', async () => {
