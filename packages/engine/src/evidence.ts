@@ -10,6 +10,7 @@ export type EvidenceVerdict =
   | 'technical_failure';
 
 export type EvidenceAdministrationType = 'exercise' | 'deferred_review';
+export type PerceivedDifficulty = 'easy' | 'effortful' | 'very_hard' | null;
 
 export interface Evidence {
   readonly id: string;
@@ -27,6 +28,7 @@ export interface Evidence {
   readonly recordedAt: string;
   readonly sequence: number;
   readonly afterClarification: boolean;
+  readonly perceivedDifficulty: PerceivedDifficulty;
   readonly reviewerVersion: string | null;
   readonly engineVersion: string;
   readonly policyVersion: string;

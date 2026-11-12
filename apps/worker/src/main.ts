@@ -9,6 +9,7 @@ interface CreateProjectJob {
 
 interface WorkRow {
   id: string;
+  account_id: string;
   project_id: string;
   command_id: string;
   status: string;
@@ -23,7 +24,10 @@ function configuredClock(): Clock {
 
 async function dispatchPending(database: DatabaseConnection, boss: PgBoss, clock: Clock): Promise<void> {
   const pending = await database.pool.query<{ id: string }>(
-    `SELECT id FROM work_items WHERE status = 'accepted' AND queued_at IS NULL ORDER BY accepted_at`,
+    `SELECT w.id FROM work_items w
+     JOIN accounts a ON a.id = w.account_id
+     WHERE w.status = 'accepted' AND w.queued_at IS NULL AND a.deactivated_at IS NULL
+     ORDER BY w.accepted_at`,
   );
   for (const { id } of pending.rows) {
     await boss.send(projectCreationQueue, { workId: id }, { id, retryLimit: 0 });
@@ -39,11 +43,23 @@ async function startWork(database: DatabaseConnection, workId: string, now: Date
   try {
     await client.query('BEGIN');
     const result = await client.query<WorkRow>(
-      'SELECT id, project_id, command_id, status FROM work_items WHERE id = $1 FOR UPDATE',
+      'SELECT id, account_id, project_id, command_id, status FROM work_items WHERE id = $1 FOR UPDATE',
       [workId],
     );
     const work = result.rows[0] ?? null;
     if (!work || work.status === 'completed' || work.status === 'failed') {
+      await client.query('COMMIT');
+      return null;
+    }
+    const activeAccount = await client.query(
+      'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
+      [work.account_id],
+    );
+    if (activeAccount.rowCount === 0) {
+      await client.query(
+        `UPDATE work_items SET status = 'accepted', queued_at = NULL WHERE id = $1`,
+        [workId],
+      );
       await client.query('COMMIT');
       return null;
     }
@@ -67,7 +83,7 @@ async function completeWork(database: DatabaseConnection, work: WorkRow, now: Da
   try {
     await client.query('BEGIN');
     const current = await client.query<WorkRow>(
-      'SELECT id, project_id, command_id, status FROM work_items WHERE id = $1 FOR UPDATE',
+      'SELECT id, account_id, project_id, command_id, status FROM work_items WHERE id = $1 FOR UPDATE',
       [work.id],
     );
     if (current.rows[0]?.status === 'completed') {
@@ -76,6 +92,18 @@ async function completeWork(database: DatabaseConnection, work: WorkRow, now: Da
     }
     if (!current.rows[0]) {
       throw new Error('The accepted work no longer exists.');
+    }
+    const activeAccount = await client.query(
+      'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
+      [work.account_id],
+    );
+    if (activeAccount.rowCount === 0) {
+      await client.query(
+        `UPDATE work_items SET status = 'accepted', queued_at = NULL WHERE id = $1`,
+        [work.id],
+      );
+      await client.query('COMMIT');
+      return;
     }
 
     const project = await client.query<{
@@ -106,9 +134,10 @@ async function completeWork(database: DatabaseConnection, work: WorkRow, now: Da
       [work.project_id, now],
     );
     await client.query(
-      `INSERT INTO project_events (project_id, seq, event_id, event_type, occurred_at, caused_by, data)
-       VALUES ($1, $2, $3, 'project_created', $4, $5, $6::jsonb)`,
-      [work.project_id, seq, randomUUID(), now, work.command_id, JSON.stringify(snapshot)],
+      `INSERT INTO project_events
+         (project_id, seq, event_id, schema_version, event_type, occurred_at, caused_by, refs, data)
+       VALUES ($1, $2, $3, 1, 'project_created', $4, $5, $6::jsonb, $7::jsonb)`,
+      [work.project_id, seq, randomUUID(), now, work.command_id, JSON.stringify({ projectId: work.project_id }), JSON.stringify(snapshot)],
     );
     await client.query(
       `UPDATE work_items SET status = 'completed', completed_seq = $2, completed_at = $3, outcome = $4::jsonb
@@ -129,10 +158,22 @@ async function failWork(database: DatabaseConnection, work: WorkRow, now: Date):
   try {
     await client.query('BEGIN');
     const current = await client.query<WorkRow>(
-      'SELECT id, project_id, command_id, status FROM work_items WHERE id = $1 FOR UPDATE',
+      'SELECT id, account_id, project_id, command_id, status FROM work_items WHERE id = $1 FOR UPDATE',
       [work.id],
     );
     if (!current.rows[0] || current.rows[0].status === 'completed' || current.rows[0].status === 'failed') {
+      await client.query('COMMIT');
+      return;
+    }
+    const activeAccount = await client.query(
+      'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
+      [work.account_id],
+    );
+    if (activeAccount.rowCount === 0) {
+      await client.query(
+        `UPDATE work_items SET status = 'accepted', queued_at = NULL WHERE id = $1`,
+        [work.id],
+      );
       await client.query('COMMIT');
       return;
     }
@@ -167,9 +208,10 @@ async function failWork(database: DatabaseConnection, work: WorkRow, now: Date):
     };
     await client.query('UPDATE projects SET status = $2, updated_at = $3 WHERE id = $1', [work.project_id, 'failed', now]);
     await client.query(
-      `INSERT INTO project_events (project_id, seq, event_id, event_type, occurred_at, caused_by, data)
-       VALUES ($1, $2, $3, 'project_creation_failed', $4, $5, $6::jsonb)`,
-      [work.project_id, seq, randomUUID(), now, work.command_id, JSON.stringify(snapshot)],
+      `INSERT INTO project_events
+         (project_id, seq, event_id, schema_version, event_type, occurred_at, caused_by, refs, data)
+       VALUES ($1, $2, $3, 1, 'project_creation_failed', $4, $5, $6::jsonb, $7::jsonb)`,
+      [work.project_id, seq, randomUUID(), now, work.command_id, JSON.stringify({ projectId: work.project_id }), JSON.stringify(snapshot)],
     );
     await client.query(
       `UPDATE work_items SET status = 'failed', completed_seq = $2, completed_at = $3, outcome = $4::jsonb
@@ -216,11 +258,16 @@ async function main(): Promise<void> {
     }
   });
   await dispatchPending(database, boss, clock);
+  const dispatchTimer = setInterval(() => {
+    void dispatchPending(database, boss, clock).catch(() => undefined);
+  }, 5_000);
+  dispatchTimer.unref();
   console.log('WORKER_READY');
 
   let stopping = false;
   const shutdown = async () => {
     if (stopping) return;
+    clearInterval(dispatchTimer);
     stopping = true;
     await boss.stop({ graceful: true, timeout: 60_000 });
     await database.pool.end();

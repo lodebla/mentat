@@ -1,6 +1,7 @@
 import {
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -20,8 +21,10 @@ export const accounts = pgTable(
     email: text('email').notNull(),
     username: text('username'),
     passwordHash: text('password_hash').notNull(),
+    passwordChangeRequired: boolean('password_change_required').notNull().default(false),
     isAdmin: boolean('is_admin').notNull().default(false),
     emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true, mode: 'date' }),
+    deactivatedAt: timestamp('deactivated_at', { withTimezone: true, mode: 'date' }),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
   },
   (table) => [
@@ -39,12 +42,32 @@ export const bootstrapCodes = pgTable('bootstrap_codes', {
 });
  
 export const sessions = pgTable('sessions', {
-  tokenHash: text('token_hash').primaryKey(),
+  id: uuid('id').defaultRandom().primaryKey(),
+  tokenHash: text('token_hash').notNull().unique(),
   accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+  userAgent: text('user_agent'),
   issuedAt: timestamp('issued_at', { withTimezone: true, mode: 'date' }).notNull(),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true, mode: 'date' }).notNull(),
   expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }).notNull(),
   revokedAt: timestamp('revoked_at', { withTimezone: true, mode: 'date' }),
 });
+ 
+export const accountSecurityEvents = pgTable(
+  'account_security_events',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    eventType: text('event_type').notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [
+    check(
+      'account_security_events_type_check',
+      sql`${table.eventType} in ('operator_password_reset', 'temporary_password_login', 'password_reset_by_email', 'password_changed', 'sessions_revoked', 'account_deactivated', 'account_reactivated')`,
+    ),
+    index('account_security_events_account_occurred_idx').on(table.accountId, table.occurredAt),
+  ],
+);
  
 export const accountEmailTokens = pgTable(
   'account_email_tokens',
@@ -134,10 +157,40 @@ export const projectEvents = pgTable(
     projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
     seq: integer('seq').notNull(),
     eventId: uuid('event_id').notNull().unique(),
+    schemaVersion: integer('schema_version').notNull().default(1),
     eventType: text('event_type').notNull(),
+    sessionId: uuid('session_id'),
     occurredAt: timestamp('occurred_at', { withTimezone: true, mode: 'date' }).notNull(),
-    causedBy: uuid('caused_by').notNull(),
+    recordedAt: timestamp('recorded_at', { withTimezone: true, mode: 'date' }).notNull().default(sql`clock_timestamp()`),
+    causedBy: uuid('caused_by'),
+    refs: jsonb('refs').$type<Record<string, string>>().notNull(),
     data: jsonb('data').$type<Record<string, unknown>>().notNull(),
   },
-  (table) => [primaryKey({ columns: [table.projectId, table.seq] })],
+  (table) => [
+    primaryKey({ columns: [table.projectId, table.seq] }),
+    check('project_events_schema_version_check', sql`${table.schemaVersion} >= 1`),
+    check('project_events_refs_non_empty_check', sql`jsonb_typeof(${table.refs}) = 'object' AND ${table.refs} <> '{}'::jsonb`),
+  ],
+);
+
+export const projectEventDeliveries = pgTable(
+  'project_event_deliveries',
+  {
+    projectId: uuid('project_id').notNull(),
+    seq: integer('seq').notNull(),
+    eventId: uuid('event_id').notNull(),
+    eventType: text('event_type').notNull(),
+    refs: jsonb('refs').$type<Record<string, string>>().notNull(),
+    recordedAt: timestamp('recorded_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.projectId, table.seq] }),
+    foreignKey({
+      columns: [table.projectId, table.seq],
+      foreignColumns: [projectEvents.projectId, projectEvents.seq],
+      name: 'project_event_deliveries_fact_fk',
+    }).onDelete('cascade'),
+    index('project_event_deliveries_retention_idx').on(table.recordedAt),
+    uniqueIndex('project_event_deliveries_event_id_unique').on(table.eventId),
+  ],
 );

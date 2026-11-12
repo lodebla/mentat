@@ -1,19 +1,13 @@
 import { authenticatedSession } from '../../../../../src/lib/auth';
+import { controlEvent, confirmedProjectEvent, projectEventFromRow, type ProjectEventRow } from '../../../../../src/lib/project-events';
 import { errorResponse } from '../../../../../src/lib/http';
 import { getRuntime } from '../../../../../src/lib/runtime';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-interface EventRow {
-  seq: number;
-  event_id: string;
-  project_id: string;
-  event_type: string;
-  occurred_at: Date;
-  caused_by: string;
-  data: Record<string, unknown>;
-}
+const projectStreamProtocolVersion = 1;
+const deliveryIndexRetentionDays = 7;
 
 export async function GET(
   request: Request,
@@ -42,81 +36,161 @@ export async function GET(
     return errorResponse('invalid_cursor', 'The event cursor must be a non-negative sequence.', 400);
   }
 
+  const protocol = Number(url.searchParams.get('protocol') ?? String(projectStreamProtocolVersion));
+  if (!Number.isSafeInteger(protocol) || protocol < 1) {
+    return errorResponse('invalid_protocol', 'The stream protocol version must be a positive integer.', 400);
+  }
+
+  await runtimeState.database.pool.query(
+    `DELETE FROM project_event_deliveries
+     WHERE recorded_at < now() - ($1::int * interval '1 day')`,
+    [deliveryIndexRetentionDays],
+  );
+
   const encoder = new TextEncoder();
   let cursor = after;
   let timer: ReturnType<typeof setInterval> | undefined;
   let pingTimer: ReturnType<typeof setInterval> | undefined;
   let polling = false;
   let closed = false;
+  let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let onNotification: ((notifiedProjectId: string) => void) | undefined;
 
   const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
+    start(streamController) {
+      controller = streamController;
       const send = (text: string) => {
-        if (!closed) {
+        if (closed || !controller) return;
+        try {
           controller.enqueue(encoder.encode(text));
+        } catch {
+          close();
         }
       };
-      send('retry: 3000\n\n');
-
-      const poll = async () => {
-        if (closed || polling) {
-          return;
+      const close = () => {
+        if (closed) return;
+        closed = true;
+        if (timer) clearInterval(timer);
+        if (pingTimer) clearInterval(pingTimer);
+        if (onNotification) runtimeState.projectEventNotifications.off('project', onNotification);
+        request.signal.removeEventListener('abort', onAbort);
+        try {
+          controller?.close();
+        } catch {
+          // The browser may already have cancelled the stream.
         }
+      };
+      const sendControl = (type: 'resync' | 'client_outdated' | 'closed', data: unknown) => {
+        send(controlEvent(type, data));
+        close();
+      };
+      const onAbort = () => close();
+      const poll = async () => {
+        if (closed || polling) return;
         polling = true;
         try {
-          const events = await runtimeState.database.pool.query<EventRow>(
-            `SELECT e.seq, e.event_id, e.project_id, e.event_type, e.occurred_at, e.caused_by, e.data
-             FROM project_events e JOIN projects p ON p.id = e.project_id
-             WHERE e.project_id = $1 AND p.account_id = $2 AND e.seq > $3
-             ORDER BY e.seq LIMIT 100`,
+          if (protocol !== projectStreamProtocolVersion) {
+            sendControl('client_outdated', {
+              v: 1,
+              reason: 'protocol_incompatible',
+              requiredProtocol: projectStreamProtocolVersion,
+            });
+            return;
+          }
+
+          const latestResult = await runtimeState.database.pool.query<{ latest_seq: number }>(
+            `SELECT COALESCE(max(seq), 0)::int AS latest_seq
+             FROM project_events WHERE project_id = $1`,
+            [projectId],
+          );
+          const latestSeq = latestResult.rows[0]?.latest_seq ?? 0;
+          if (cursor > latestSeq) {
+            sendControl('resync', { v: 1, reason: 'cursor_unknown' });
+            return;
+          }
+          if (cursor > 0) {
+            const knownCursor = await runtimeState.database.pool.query(
+              'SELECT 1 FROM project_events WHERE project_id = $1 AND seq = $2',
+              [projectId, cursor],
+            );
+            if (knownCursor.rowCount === 0) {
+              sendControl('resync', { v: 1, reason: 'cursor_unknown' });
+              return;
+            }
+          }
+          if (cursor === latestSeq) return;
+
+          const events = await runtimeState.database.pool.query<ProjectEventRow>(
+            `SELECT e.seq, e.event_id, e.project_id, e.schema_version, e.session_id, e.event_type,
+                    e.occurred_at, e.recorded_at, e.caused_by, e.refs,
+                    jsonb_build_object(
+                      'projectId', p.id,
+                      'name', p.name,
+                      'status', p.status,
+                      'asOfSeq', (SELECT COALESCE(max(current_event.seq), 0)::int
+                                  FROM project_events current_event WHERE current_event.project_id = p.id),
+                      'createdAt', p.created_at,
+                      'updatedAt', p.updated_at
+                    ) AS data
+             FROM project_event_deliveries d
+             JOIN project_events e ON e.project_id = d.project_id AND e.seq = d.seq
+             JOIN projects p ON p.id = e.project_id
+             WHERE d.project_id = $1 AND p.account_id = $2 AND d.seq > $3
+             ORDER BY d.seq LIMIT 100`,
             [projectId, session.accountId, cursor],
           );
-          for (const event of events.rows) {
-            cursor = event.seq;
-            const payload = {
-              v: 1,
-              seq: event.seq,
-              eventId: event.event_id,
-              projectId: event.project_id,
-              type: event.event_type,
-              occurredAt: event.occurred_at.toISOString(),
-              causedBy: event.caused_by,
-              data: event.data,
-            };
-            send(`id: ${event.seq}\nevent: ${event.event_type}\ndata: ${JSON.stringify(payload)}\n\n`);
+          if (events.rows.length === 0 || events.rows[0]?.seq !== cursor + 1) {
+            sendControl('resync', { v: 1, reason: 'cursor_expired' });
+            return;
           }
-        } catch {
-          send('event: error\ndata: {"error":"stream_unavailable"}\n\n');
+
+          let expectedSeq = cursor + 1;
+          for (const row of events.rows) {
+            if (row.seq !== expectedSeq) {
+              sendControl('resync', { v: 1, reason: 'delivery_gap' });
+              return;
+            }
+            if (row.schema_version > projectStreamProtocolVersion) {
+              sendControl('client_outdated', {
+                v: 1,
+                reason: 'protocol_incompatible',
+                requiredProtocol: row.schema_version,
+              });
+              return;
+            }
+            const event = projectEventFromRow(row);
+            if (!event) {
+              sendControl('resync', { v: 1, reason: 'unknown_event_type' });
+              return;
+            }
+            send(confirmedProjectEvent(event));
+            cursor = row.seq;
+            expectedSeq += 1;
+          }
+        } catch (error) {
+          console.error('Project event stream polling failed:', error);
           close();
         } finally {
           polling = false;
         }
       };
-      const close = () => {
-        if (closed) {
-          return;
-        }
-        closed = true;
-        if (timer) clearInterval(timer);
-        if (pingTimer) clearInterval(pingTimer);
-        request.signal.removeEventListener('abort', onAbort);
-        try {
-          controller.close();
-        } catch {
-          // The browser may have already cancelled the stream.
-        }
-      };
-      const onAbort = () => close();
 
+      send('retry: 3000\n\n');
+      onNotification = (notifiedProjectId) => {
+        if (notifiedProjectId === projectId) void poll();
+      };
+      runtimeState.projectEventNotifications.on('project', onNotification);
       timer = setInterval(() => void poll(), 500);
       pingTimer = setInterval(() => send(': ping\n\n'), 15_000);
       request.signal.addEventListener('abort', onAbort, { once: true });
-      void poll();
+      if (request.signal.aborted) close();
+      else void poll();
     },
     cancel() {
       closed = true;
       if (timer) clearInterval(timer);
       if (pingTimer) clearInterval(pingTimer);
+      if (onNotification) runtimeState.projectEventNotifications.off('project', onNotification);
     },
   });
 

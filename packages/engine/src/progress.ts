@@ -180,13 +180,27 @@ export interface LearningState extends LearningConcessions {
   readonly memory: readonly MemorySnapshot[];
 }
 
+export type PretestOrientationOrigin = 'direct' | 'inferred';
+
+export interface PretestSupportResponse {
+  readonly evidenceId: string;
+  readonly targetId: string;
+  readonly targetRevision: string;
+  readonly response: string;
+  readonly verdict: EvidenceVerdict;
+  readonly occurredAt: string;
+}
+
 export interface PretestOrientation {
   readonly id: string;
   readonly conceptId: string;
+  readonly origin: PretestOrientationOrigin;
   readonly status: 'verified_l2' | 'presumed_known' | 'needs_check' | 'unassessed';
   readonly roadmapVersion: string;
-  readonly targetRevisions: readonly { readonly targetId: string; readonly revision: string }[];
+  readonly targetRevisions: readonly TargetRevisionRef[];
   readonly supportEvidenceIds: readonly string[];
+  readonly supportOrientationIds: readonly string[];
+  readonly supportResponses: readonly PretestSupportResponse[];
   readonly occurredAt: string;
 }
 
@@ -377,6 +391,118 @@ function hasCurrentEvidenceSupport(
   });
 }
 
+function pretestOrientationPriority(orientation: PretestOrientation): number {
+  if (orientation.origin === 'direct' && orientation.status !== 'unassessed') return 2;
+  return orientation.origin === 'inferred' && orientation.status === 'presumed_known' ? 1 : 0;
+}
+
+function hasCurrentPretestSupport(
+  orientation: PretestOrientation,
+  orientationsById: ReadonlyMap<string, PretestOrientation>,
+  roadmapVersion: string,
+  targetsByConcept: ReadonlyMap<string, readonly RoadmapTarget[]>,
+  targetsById: ReadonlyMap<string, RoadmapTarget>,
+  evidenceById: ReadonlyMap<string, Evidence>,
+  validityById: ReadonlyMap<string, EvidenceValidity>,
+  checking = new Set<string>(),
+): boolean {
+  if (checking.has(orientation.id)) return false;
+  const currentTargets = targetsByConcept.get(orientation.conceptId) ?? [];
+  if (
+    orientation.roadmapVersion !== roadmapVersion ||
+    currentTargets.length === 0 ||
+    orientation.supportEvidenceIds.length === 0 ||
+    orientation.supportEvidenceIds.length !== orientation.supportResponses.length ||
+    new Set(orientation.supportEvidenceIds).size !== orientation.supportEvidenceIds.length
+  ) {
+    return false;
+  }
+
+  const supportResponsesById = new Map(
+    orientation.supportResponses.map((response) => [response.evidenceId, response]),
+  );
+  if (!orientation.supportEvidenceIds.every((id) => {
+    const response = supportResponsesById.get(id);
+    const evidence = evidenceById.get(id);
+    const target = response ? targetsById.get(response.targetId) : undefined;
+    return Boolean(
+      response &&
+      evidence &&
+      target &&
+      target.revision === response.targetRevision &&
+      evidence.targetId === response.targetId &&
+      evidence.targetRevision === response.targetRevision &&
+      evidence.response === response.response &&
+      evidence.verdict === response.verdict &&
+      evidence.answeredAt === response.occurredAt &&
+      evidence.level === 2 &&
+      validityById.get(id) === 'active' &&
+      !evidence.afterClarification,
+    );
+  })) {
+    return false;
+  }
+
+  if (orientation.origin === 'direct') {
+    const supportedTargetRevisions = [
+      ...new Map(orientation.supportResponses.map((response) => [
+        response.targetId,
+        { targetId: response.targetId, revision: response.targetRevision },
+      ])).values(),
+    ];
+    return orientation.status === 'verified_l2' &&
+      orientation.supportOrientationIds.length === 0 &&
+      orientation.supportResponses.every(({ verdict }) => verdict === 'pass') &&
+      sameTargetScope(orientation.targetRevisions, supportedTargetRevisions) &&
+      orientation.targetRevisions.every(({ targetId, revision }) => {
+        const target = targetsById.get(targetId);
+        return target?.conceptId === orientation.conceptId &&
+          target.revision === revision &&
+          orientation.supportResponses.some((response) =>
+            response.targetId === targetId &&
+            response.targetRevision === revision &&
+            response.verdict === 'pass',
+          );
+      });
+  }
+  if (
+    orientation.status !== 'presumed_known' ||
+    orientation.supportOrientationIds.length === 0 ||
+    !sameTargetScope(
+      orientation.targetRevisions,
+      currentTargets.map(({ id, revision }) => ({ targetId: id, revision })),
+    )
+  ) {
+    return false;
+  }
+  const checkingSupports = new Set(checking);
+  checkingSupports.add(orientation.id);
+  const supportingOrientations = orientation.supportOrientationIds
+    .map((id) => orientationsById.get(id))
+    .filter((support): support is PretestOrientation => Boolean(support));
+  const supportedEvidenceIds = [...new Set(supportingOrientations.flatMap(({ supportEvidenceIds }) => supportEvidenceIds))]
+    .sort((left, right) => left.localeCompare(right));
+  const orientationEvidenceIds = [...orientation.supportEvidenceIds].sort((left, right) => left.localeCompare(right));
+  return supportingOrientations.length === orientation.supportOrientationIds.length &&
+    supportedEvidenceIds.length === orientationEvidenceIds.length &&
+    supportedEvidenceIds.every((id, index) => id === orientationEvidenceIds[index]) &&
+    supportingOrientations.every((support) =>
+      support.origin === 'direct' &&
+      support.status === 'verified_l2' &&
+      support.supportOrientationIds.length === 0 &&
+      hasCurrentPretestSupport(
+        support,
+        orientationsById,
+        roadmapVersion,
+        targetsByConcept,
+        targetsById,
+        evidenceById,
+        validityById,
+        checkingSupports,
+      ),
+    );
+}
+
 function uniqueBy<T>(values: readonly T[], key: (value: T) => string): T[] {
   const seen = new Set<string>();
   return values.filter((value) => {
@@ -409,6 +535,7 @@ export function calculateLearningState(input: LearningInput): LearningResult {
   const evidenceValidity = projectEvidenceValidity(evidences, facts.validityEvents);
   const validityById = new Map(evidenceValidity.map(({ evidenceId, validity }) => [evidenceId, validity]));
   const evidenceById = new Map(evidences.map((evidence) => [evidence.id, evidence]));
+  const targetsById = new Map(roadmap.targets.map((target) => [target.id, target]));
   const evidencesByTarget = new Map<string, Evidence[]>();
   for (const evidence of evidences) {
     const targetEvidence = evidencesByTarget.get(evidence.targetId);
@@ -591,6 +718,7 @@ export function calculateLearningState(input: LearningInput): LearningResult {
     ...newAttempted.map(({ targetId }) => targetId),
   ]);
   const learnedTargetIds = new Set([...learnedByTarget.keys()]);
+  const pretestOrientationsById = new Map(facts.pretestOrientations.map((orientation) => [orientation.id, orientation]));
   const pretestByConcept = new Map<string, PretestOrientation>();
   for (const orientation of facts.pretestOrientations) {
     const previous = pretestByConcept.get(orientation.conceptId);
@@ -598,26 +726,26 @@ export function calculateLearningState(input: LearningInput): LearningResult {
     const previousAt = previous ? Date.parse(previous.occurredAt) : Number.NEGATIVE_INFINITY;
     if (
       orientationAt > previousAt ||
-      (orientationAt === previousAt && previous && orientation.id.localeCompare(previous.id) > 0)
+      (orientationAt === previousAt &&
+        previous &&
+        (pretestOrientationPriority(orientation) > pretestOrientationPriority(previous) ||
+          (pretestOrientationPriority(orientation) === pretestOrientationPriority(previous) &&
+            orientation.id.localeCompare(previous.id) > 0)))
     ) {
       pretestByConcept.set(orientation.conceptId, orientation);
     }
   }
   const knownFromPretest = (conceptId: string): boolean => {
     const orientation = pretestByConcept.get(conceptId);
-    const conceptTargets = uniqueBy(targetsByConcept.get(conceptId) ?? [], ({ id }) => id);
-    if (
-      !orientation ||
-      !USABLE_PRETEST_STATUSES[orientation.status] ||
-      conceptTargets.length === 0 ||
-      orientation.roadmapVersion !== roadmap.version
-    ) {
-      return false;
-    }
-    if (orientation.supportEvidenceIds.length === 0) return false;
-    return sameTargetScope(
-      orientation.targetRevisions,
-      conceptTargets.map(({ id, revision }) => ({ targetId: id, revision })),
+    if (!orientation || !USABLE_PRETEST_STATUSES[orientation.status]) return false;
+    return hasCurrentPretestSupport(
+      orientation,
+      pretestOrientationsById,
+      roadmap.version,
+      targetsByConcept,
+      targetsById,
+      evidenceById,
+      validityById,
     );
   };
 

@@ -60,6 +60,7 @@ describe('deriveRecallRating', () => {
       knowledgeTarget: 'target-a',
       targetRevision: 1,
       memoryMeasurement: 'recall',
+      difficultyBand: 'intermediate',
       level: 2,
       type: 'completion',
       prompt: 'Completa la definizione.',

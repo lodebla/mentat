@@ -26,6 +26,8 @@ export type {
   MasterySnapshot,
   MemorySnapshot,
   PretestOrientation,
+  PretestOrientationOrigin,
+  PretestSupportResponse,
   ProgressParameters,
   PrerequisiteReadiness,
   RelaxedUnlockFact,
@@ -109,6 +111,8 @@ export type {
   RoadmapValidationOptions,
   RoadmapValidationResult,
 } from './roadmap';
+export { classifyPretest, selectPretestConcept } from './pretest';
+export type { ClassifyPretestInput, PretestResponseObservation } from './pretest';
 export {
   CLOSED_SCORER_VERSION,
   ClosedAnswerSchema,
@@ -134,6 +138,21 @@ export type {
   ReviewerFlag,
   ReviewerVerdict,
 } from './exercises';
+export { PRODUCTIVE_DIFFICULTY_POLICY_VERSION, selectProductiveExercise } from './selection';
+export type {
+  ExerciseSelectionDecision,
+  ExerciseSelectionInput,
+  ExerciseSelectionItem,
+  ExerciseSelectionNote,
+  ExerciseSelectionRequest,
+  ExerciseSelectionResult,
+  LearnerMessage,
+  LearnerRequestKind,
+  SelectionHelp,
+  SelectionRule,
+} from './selection';
+export type { ExerciseDifficultyBand } from './exercises';
+export type { PerceivedDifficulty } from './evidence';
 export {
   ELO_ITEM_K,
   ELO_LEARNER_K,
@@ -185,3 +204,44 @@ export type {
   RecallVerdict,
   ReconstructedMemoryState,
 } from './memory';
+export {
+  classifyProviderAttempt,
+  decideNextInvocation,
+  DEFAULT_REJECTION_WAIT,
+  ROLE_INVOCATION_LIMITS,
+  TUTOR_CORRECTION_LIMIT,
+  TUTOR_FAULT_REPETITION_LIMIT,
+  waitAfterRejection,
+} from './provider-attempts';
+export type {
+  AttemptClass,
+  AttemptClassification,
+  CycleAttempt,
+  NextInvocation,
+  ProviderObservation,
+  ProviderRole,
+  ProviderUnavailability,
+  RejectionWait,
+  RejectionWaitInput,
+  RejectionWaitParameters,
+} from './provider-attempts';
+export {
+  DEFAULT_TUTOR_TURN_LIMITS,
+  explainCountAfter,
+  judgeTutorResponse,
+} from './tutor-turn';
+export type {
+  PedagogicalAction,
+  TutorRejectionReason,
+  TutorToolCall,
+  TutorTurnDecision,
+  TutorTurnLimits,
+  TutorTurnMode,
+  TutorTurnState,
+} from './tutor-turn';
+export { decideReminder, DEFAULT_REMINDER_LIMITS } from './reminders';
+export type { ReminderChannel, ReminderDecision, ReminderInput, ReminderLimits } from './reminders';
+export { aggregateCosts, costOfInvocation } from './invocation-cost';
+export type { CatalogPrice, CostAggregate, CostProvenance, InvocationCost, InvocationCostInput, TokenUsage } from './invocation-cost';
+export { measureRetention, RETENTION_METRIC_VERSION, RETENTION_WINDOWS } from './retention';
+export type { RetentionRecall, RetentionReport, RetentionWindow, RetentionWindowName } from './retention';
