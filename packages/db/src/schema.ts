@@ -362,6 +362,8 @@ export const modelVerifications = pgTable(
     workId: uuid('work_id').notNull().unique(),
     cycleId: uuid('cycle_id').notNull().unique(),
     requestedByAccountId: uuid('requested_by_account_id').references(() => accounts.id, { onDelete: 'set null' }),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    projectAfterSeq: integer('project_after_seq'),
     role: text('role').notNull(),
     modelConfigId: text('model_config_id').notNull().references(() => modelConfigurations.modelConfigId),
     status: text('status').notNull(),
@@ -380,6 +382,10 @@ export const modelVerifications = pgTable(
     check('model_verifications_role_check', sql`${table.role} in ('tutor', 'reviewer', 'solver', 'exercise_generator', 'roadmap_generator', 'artifact_generator', 'continuity_summary')`),
     check('model_verifications_status_check', sql`${table.status} in ('queued', 'running', 'passed', 'unsuitable', 'failed', 'rejected', 'configuration_error', 'uncertain', 'quota_exhausted')`),
     check('model_verifications_rejections_check', sql`${table.consecutiveRejections} >= 0`),
+    check(
+      'model_verifications_project_cursor_check',
+      sql`${table.projectId} IS NULL OR (${table.projectAfterSeq} IS NOT NULL AND ${table.projectAfterSeq} >= 0)`,
+    ),
     check('model_verifications_waited_ms_check', sql`${table.waitedMs} >= 0`),
     uniqueIndex('model_verifications_one_active_role_idx')
       .on(table.role)
@@ -387,6 +393,7 @@ export const modelVerifications = pgTable(
     index('model_verifications_queue_idx')
       .on(table.availableAt)
       .where(sql`${table.status} = 'queued' AND ${table.queuedAt} IS NULL`),
+    index('model_verifications_project_status_idx').on(table.projectId, table.status).where(sql`${table.projectId} IS NOT NULL`),
     index('model_verifications_requester_idx').on(table.requestedByAccountId, table.acceptedAt),
   ],
 );
@@ -419,6 +426,9 @@ export const providerAttempts = pgTable(
     tokenUsage: jsonb('token_usage').$type<Record<string, number>>(),
     costUsd: numeric('cost_usd'),
     costProvenance: text('cost_provenance'),
+    partialText: text('partial_text'),
+    partialTextAt: timestamp('partial_text_at', { withTimezone: true, mode: 'date' }),
+    partialTextRetracted: boolean('partial_text_retracted').notNull().default(false),
   },
   (table) => [
     check('provider_attempts_role_check', sql`${table.role} in ('tutor', 'reviewer', 'solver', 'exercise_generator', 'roadmap_generator', 'artifact_generator', 'continuity_summary')`),

@@ -118,6 +118,8 @@ async function verifyModel(role?: string, modelConfigId?: string): Promise<void>
           workId,
           cycleId: randomUUID(),
           requestedByAccountId: null,
+          projectId: null,
+          projectAfterSeq: null,
           configuration,
           approvedAt: acceptedAt,
           acceptedAt,
