@@ -1,0 +1,424 @@
+import { randomUUID } from 'node:crypto';
+import type { Pool, PoolClient } from 'pg';
+import { appendProjectEvent, buildExerciseView, evaluateExerciseWorkType } from './assessment';
+import { mapAttempt, type ProviderAttemptRecord, type ProviderAttemptRow } from './provider-verifications';
+
+/**
+ * Worker side of the evaluation contract. A lease is the possession token of one acquisition of the
+ * work: every acquisition renews it, and the single commit rechecks ownership, writability, version,
+ * cycle and token, discarding a superseded result. No function here calls a provider.
+ */
+
+export const exerciseEvaluationQueue = 'exercise.evaluate';
+
+export interface EvaluationLease {
+  readonly workId: string;
+  readonly token: string;
+  readonly runId: string;
+  readonly exerciseId: string;
+  readonly accountId: string;
+  readonly projectId: string;
+  readonly exerciseVersion: number;
+}
+
+export interface EvaluationJob {
+  readonly lease: EvaluationLease;
+  readonly item: unknown;
+  readonly answer: { readonly kind: 'dont_know' } | { readonly kind: 'answer'; readonly response: Record<string, unknown> };
+  readonly perceivedDifficulty: 'easy' | 'effortful' | 'very_hard' | null;
+  readonly answeredAt: Date;
+  readonly consecutiveRejections: number;
+  readonly waitedMs: number;
+}
+
+export interface EvaluationResult {
+  readonly outcome: 'pass' | 'partial' | 'fail';
+  readonly criteria: readonly { readonly id: string; readonly met: boolean }[];
+  readonly detail: Record<string, unknown>;
+  readonly reviewerVersion: string | null;
+  readonly closedScorerVersion: string | null;
+  readonly engineVersion: string;
+  readonly policyVersion: string;
+}
+
+export type EvaluationFailureReason =
+  | 'provider_busy'
+  | 'quota_exhausted'
+  | 'reconnect_required'
+  | 'misconfigured'
+  | 'limit_reached'
+  | 'interrupted'
+  | 'invalid_item';
+
+export type CommitOutcome =
+  | { readonly status: 'committed'; readonly evidenceId: string; readonly seq: number }
+  | { readonly status: 'discarded'; readonly reason: 'stale_lease' | 'superseded' | 'account_inactive' };
+
+export type FailureOutcome =
+  | { readonly status: 'recorded'; readonly seq: number }
+  | { readonly status: 'discarded'; readonly reason: 'stale_lease' | 'superseded' | 'account_inactive' };
+
+/** Claims a work for queueing exactly once; a lost claim means another dispatcher already queued it. */
+export async function claimWorkForQueue(pool: Pool, workId: string, now: Date): Promise<boolean> {
+  const result = await pool.query(
+    `UPDATE work_items SET queued_at = $2 WHERE id = $1 AND status = 'accepted' AND queued_at IS NULL`,
+    [workId, now],
+  );
+  return result.rowCount === 1;
+}
+
+export async function releaseWorkQueueClaim(pool: Pool, workId: string): Promise<void> {
+  await pool.query(`UPDATE work_items SET queued_at = NULL WHERE id = $1 AND status = 'accepted'`, [workId]);
+}
+
+/** Evaluation works ready to dispatch: enabled (metadata closed), never queued. */
+export async function pendingEvaluationWorks(pool: Pool): Promise<readonly string[]> {
+  const result = await pool.query<{ id: string }>(
+    `SELECT w.id FROM work_items w JOIN accounts a ON a.id = w.account_id
+     WHERE w.work_type = $1 AND w.status = 'accepted' AND w.queued_at IS NULL AND a.deactivated_at IS NULL
+     ORDER BY w.accepted_at`,
+    [evaluateExerciseWorkType],
+  );
+  return result.rows.map(({ id }) => id);
+}
+
+interface WorkRow {
+  id: string;
+  account_id: string;
+  project_id: string;
+  status: string;
+  exercise_id: string;
+  cycle_id: string;
+  lease_token: string | null;
+}
+
+/**
+ * Acquires the work and renews its possession token. Returns null when there is nothing to do:
+ * the work is not enabled (metadata barrier), already committed, or its account is inactive.
+ */
+export async function acquireEvaluationLease(pool: Pool, workId: string, now: Date): Promise<EvaluationJob | null> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query<WorkRow>(
+      `SELECT id, account_id, project_id, status, exercise_id, cycle_id, lease_token
+       FROM work_items WHERE id = $1 AND work_type = $2 FOR UPDATE`,
+      [workId, evaluateExerciseWorkType],
+    );
+    const work = found.rows[0];
+    if (!work || (work.status !== 'accepted' && work.status !== 'running')) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+    const account = await client.query<{ deactivated_at: Date | null }>(
+      'SELECT deactivated_at FROM accounts WHERE id = $1 FOR SHARE',
+      [work.account_id],
+    );
+    if (!account.rows[0] || account.rows[0].deactivated_at) {
+      await client.query(`UPDATE work_items SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE id = $1`, [workId]);
+      await client.query('COMMIT');
+      return null;
+    }
+    const exercise = await client.query<{
+      item: unknown;
+      answer: EvaluationJob['answer'] | null;
+      answered_at: Date | null;
+      version: number;
+      evaluation_status: string;
+      difficulty_status: string;
+      perceived_difficulty: EvaluationJob['perceivedDifficulty'];
+    }>(
+      `SELECT item, answer, answered_at, version, evaluation_status, difficulty_status, perceived_difficulty
+       FROM exercise_administrations WHERE id = $1`,
+      [work.exercise_id],
+    );
+    const administration = exercise.rows[0];
+    const run = await client.query<{ consecutive_rejections: number; waited_ms: number }>(
+      `SELECT consecutive_rejections, waited_ms FROM exercise_evaluation_runs WHERE id = $1 AND status = 'active'`,
+      [work.cycle_id],
+    );
+    if (
+      !administration || !administration.answer || !administration.answered_at || !run.rows[0]
+      || administration.evaluation_status !== 'pending' || administration.difficulty_status === 'pending'
+    ) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+    const token = randomUUID();
+    await client.query(
+      `UPDATE work_items SET status = 'running', lease_token = $2, attempt_count = attempt_count + 1,
+         started_at = COALESCE(started_at, $3) WHERE id = $1`,
+      [workId, token, now],
+    );
+    await client.query('COMMIT');
+    return {
+      lease: {
+        workId,
+        token,
+        runId: work.cycle_id,
+        exerciseId: work.exercise_id,
+        accountId: work.account_id,
+        projectId: work.project_id,
+        exerciseVersion: administration.version,
+      },
+      item: administration.item,
+      answer: administration.answer,
+      perceivedDifficulty: administration.perceived_difficulty,
+      answeredAt: administration.answered_at,
+      consecutiveRejections: run.rows[0].consecutive_rejections,
+      waitedMs: run.rows[0].waited_ms,
+    };
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+type Discard = { readonly status: 'discarded'; readonly reason: 'stale_lease' | 'superseded' | 'account_inactive' };
+
+/**
+ * Locks everything the commit depends on, in the order project → work → exercise → run, and rechecks
+ * ownership, writability, version, cycle and token. Returns the discard reason when anything moved.
+ */
+async function lockForCommit(client: PoolClient, lease: EvaluationLease): Promise<Discard | null> {
+  const project = await client.query(
+    'SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE',
+    [lease.projectId, lease.accountId],
+  );
+  if (project.rowCount === 0) return { status: 'discarded', reason: 'superseded' };
+  const work = await client.query<{ status: string; lease_token: string | null; cycle_id: string }>(
+    'SELECT status, lease_token, cycle_id FROM work_items WHERE id = $1 FOR UPDATE',
+    [lease.workId],
+  );
+  const current = work.rows[0];
+  if (!current || current.status !== 'running' || current.lease_token !== lease.token || current.cycle_id !== lease.runId) {
+    return { status: 'discarded', reason: 'stale_lease' };
+  }
+  const account = await client.query<{ deactivated_at: Date | null }>(
+    'SELECT deactivated_at FROM accounts WHERE id = $1 FOR SHARE',
+    [lease.accountId],
+  );
+  if (!account.rows[0] || account.rows[0].deactivated_at) {
+    await client.query(`UPDATE work_items SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE id = $1`, [lease.workId]);
+    return { status: 'discarded', reason: 'account_inactive' };
+  }
+  const exercise = await client.query<{ version: number; evaluation_status: string }>(
+    'SELECT version, evaluation_status FROM exercise_administrations WHERE id = $1 FOR UPDATE',
+    [lease.exerciseId],
+  );
+  const run = await client.query<{ status: string }>(
+    'SELECT status FROM exercise_evaluation_runs WHERE id = $1 FOR UPDATE',
+    [lease.runId],
+  );
+  if (
+    exercise.rows[0]?.version !== lease.exerciseVersion
+    || exercise.rows[0].evaluation_status !== 'pending'
+    || run.rows[0]?.status !== 'active'
+  ) {
+    return { status: 'discarded', reason: 'superseded' };
+  }
+  return null;
+}
+
+async function inTransaction<T>(pool: Pool, body: (client: PoolClient) => Promise<{ readonly result: T; readonly commit: boolean }>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { result, commit } = await body(client);
+    await client.query(commit ? 'COMMIT' : 'ROLLBACK');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** The single commit of a valid evaluation: evidence, run, work, exercise and fact in one transaction. */
+export async function commitEvaluation(
+  pool: Pool,
+  job: Pick<EvaluationJob, 'lease' | 'perceivedDifficulty' | 'answeredAt'>,
+  result: EvaluationResult,
+  now: Date,
+): Promise<CommitOutcome> {
+  const { lease } = job;
+  return inTransaction<CommitOutcome>(pool, async (client) => {
+    const discarded = await lockForCommit(client, lease);
+    if (discarded) return { result: discarded, commit: discarded.reason === 'account_inactive' };
+    const administration = await client.query<{ target_id: string; target_revision: number; snapshot_id: string | null }>(
+      'SELECT target_id, target_revision, snapshot_id FROM exercise_administrations WHERE id = $1',
+      [lease.exerciseId],
+    );
+    const target = administration.rows[0];
+    if (!target) throw new Error('The administration disappeared during commit.');
+    const evidenceId = randomUUID();
+    await client.query(
+      `INSERT INTO exercise_evidences
+         (id, exercise_id, evaluation_run_id, account_id, project_id, target_id, target_revision, snapshot_id, outcome,
+          criteria, detail, perceived_difficulty, answered_at, reviewer_version, closed_scorer_version, engine_version,
+          policy_version, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13, $14, $15, $16, $17, $18)`,
+      [evidenceId, lease.exerciseId, lease.runId, lease.accountId, lease.projectId, target.target_id, target.target_revision,
+        target.snapshot_id, result.outcome, JSON.stringify(result.criteria), JSON.stringify(result.detail),
+        job.perceivedDifficulty, job.answeredAt, result.reviewerVersion, result.closedScorerVersion, result.engineVersion,
+        result.policyVersion, now],
+    );
+    await client.query(
+      `UPDATE exercise_administrations SET evaluation_status = 'evaluated', failure_reason = NULL, version = version + 1
+       WHERE id = $1`,
+      [lease.exerciseId],
+    );
+    await client.query(`UPDATE exercise_evaluation_runs SET status = 'evaluated', closed_at = $2 WHERE id = $1`, [lease.runId, now]);
+    const view = await buildExerciseView(client, lease.exerciseId);
+    if (!view) throw new Error('The exercise view could not be built.');
+    const event = await appendProjectEvent(client, {
+      projectId: lease.projectId,
+      type: 'exercise_evaluation_completed',
+      now,
+      refs: { exerciseId: lease.exerciseId, workId: lease.workId, evaluationRunId: lease.runId },
+      data: view,
+    });
+    await client.query(
+      `UPDATE work_items SET status = 'completed', completed_seq = $2, completed_at = $3, outcome = $4::jsonb WHERE id = $1`,
+      [lease.workId, event.seq, now, JSON.stringify({ evidenceId })],
+    );
+    return { result: { status: 'committed', evidenceId, seq: event.seq }, commit: true };
+  });
+}
+
+/** A technical failure ends the cycle in `error`: no evidence, no `fail`, and the answer stays untouched. */
+export async function failEvaluation(
+  pool: Pool,
+  lease: EvaluationLease,
+  reason: EvaluationFailureReason,
+  now: Date,
+): Promise<FailureOutcome> {
+  return inTransaction<FailureOutcome>(pool, async (client) => {
+    const discarded = await lockForCommit(client, lease);
+    if (discarded) return { result: discarded, commit: discarded.reason === 'account_inactive' };
+    await client.query(
+      `UPDATE exercise_administrations SET evaluation_status = 'error', failure_reason = $2, version = version + 1
+       WHERE id = $1`,
+      [lease.exerciseId, reason],
+    );
+    await client.query(
+      `UPDATE exercise_evaluation_runs SET status = 'error', failure_reason = $2, closed_at = $3 WHERE id = $1`,
+      [lease.runId, reason, now],
+    );
+    const view = await buildExerciseView(client, lease.exerciseId);
+    if (!view) throw new Error('The exercise view could not be built.');
+    const event = await appendProjectEvent(client, {
+      projectId: lease.projectId,
+      type: 'exercise_evaluation_failed',
+      now,
+      refs: { exerciseId: lease.exerciseId, workId: lease.workId, evaluationRunId: lease.runId },
+      data: view,
+    });
+    await client.query(
+      `UPDATE work_items SET status = 'failed', completed_seq = $2, completed_at = $3, outcome = $4::jsonb WHERE id = $1`,
+      [lease.workId, event.seq, now, JSON.stringify({ reason })],
+    );
+    return { result: { status: 'recorded', seq: event.seq }, commit: true };
+  });
+}
+
+export async function listEvaluationAttempts(pool: Pool, runId: string): Promise<readonly ProviderAttemptRecord[]> {
+  const result = await pool.query<ProviderAttemptRow>(
+    `SELECT id, verification_id, work_id, cycle_id, model_config_id, attempt_number, status, attempt_class, cause,
+            validation, unavailability, started_at, completed_at, duration_ms, first_token_ms, provider_status,
+            retry_after_ms, request_capabilities, error_message, raw_output, token_usage, cost_usd, cost_provenance
+     FROM provider_attempts WHERE evaluation_run_id = $1 ORDER BY attempt_number`,
+    [runId],
+  );
+  return result.rows.map(mapAttempt);
+}
+
+export async function createEvaluationAttempt(
+  pool: Pool,
+  input: {
+    readonly providerAttemptId: string;
+    readonly lease: EvaluationLease;
+    readonly modelConfigId: string;
+    readonly role: string;
+    readonly attemptNumber: number;
+    readonly startedAt: Date;
+  },
+): Promise<void> {
+  await pool.query(
+    `INSERT INTO provider_attempts
+       (id, evaluation_run_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, cost_provenance)
+     VALUES ($1, $2, $3, $2, $4, $5, $6, 'sending', $7, 'unknown')`,
+    [input.providerAttemptId, input.lease.runId, input.lease.workId, input.modelConfigId, input.role,
+      input.attemptNumber, input.startedAt],
+  );
+}
+
+export async function recordEvaluationConfigurationError(
+  pool: Pool,
+  input: {
+    readonly providerAttemptId: string;
+    readonly lease: EvaluationLease;
+    readonly modelConfigId: string | null;
+    readonly role: string;
+    readonly attemptNumber: number;
+    readonly unavailability: 'reconnect_required' | 'misconfigured';
+    readonly message: string;
+    readonly now: Date;
+  },
+): Promise<void> {
+  if (!input.modelConfigId) return;
+  await pool.query(
+    `INSERT INTO provider_attempts
+       (id, evaluation_run_id, work_id, cycle_id, model_config_id, role, attempt_number, status, attempt_class,
+        unavailability, started_at, completed_at, duration_ms, error_message, cost_usd, cost_provenance)
+     VALUES ($1, $2, $3, $2, $4, $5, $6, 'configuration_error', 'configuration_error',
+             $7, $8, $8, 0, $9, 0, 'not_executed')`,
+    [input.providerAttemptId, input.lease.runId, input.lease.workId, input.modelConfigId, input.role,
+      input.attemptNumber, input.unavailability, input.now, input.message],
+  );
+}
+
+export async function recordEvaluationRejections(
+  pool: Pool,
+  runId: string,
+  consecutiveRejections: number,
+  waitedMs: number,
+): Promise<void> {
+  await pool.query(
+    'UPDATE exercise_evaluation_runs SET consecutive_rejections = $2, waited_ms = $3 WHERE id = $1',
+    [runId, consecutiveRejections, waitedMs],
+  );
+}
+
+export async function markEvaluationAttemptsUncertain(pool: Pool, runId: string, now: Date): Promise<void> {
+  await pool.query(
+    `UPDATE provider_attempts SET status = 'uncertain', attempt_class = 'uncertain',
+       error_message = 'Worker restarted before a complete provider response was stored.', completed_at = $2,
+       cost_usd = NULL, cost_provenance = 'unknown'
+     WHERE evaluation_run_id = $1 AND status = 'sending'`,
+    [runId, now],
+  );
+}
+
+/**
+ * On worker start, works left `running` by a dead worker go back to `accepted` so the dispatcher
+ * delivers them again. Attempts caught mid-call become `uncertain` (they consume the role budget);
+ * stored `received` outputs stay and are validated without a new call.
+ */
+export async function recoverRunningEvaluations(pool: Pool, now: Date): Promise<number> {
+  const running = await pool.query<{ id: string; cycle_id: string }>(
+    `SELECT id, cycle_id FROM work_items WHERE work_type = $1 AND status = 'running'`,
+    [evaluateExerciseWorkType],
+  );
+  for (const work of running.rows) {
+    await markEvaluationAttemptsUncertain(pool, work.cycle_id, now);
+    await pool.query(
+      `UPDATE work_items SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE id = $1 AND status = 'running'`,
+      [work.id],
+    );
+  }
+  return running.rows.length;
+}

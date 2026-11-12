@@ -2,6 +2,7 @@ import {
   bigserial,
   boolean,
   check,
+  date,
   foreignKey,
   index,
   integer,
@@ -197,7 +198,7 @@ export const commands = pgTable(
     commandType: text('command_type').notNull(),
     payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
     projectId: uuid('project_id').notNull(),
-    workId: uuid('work_id').notNull(),
+    workId: uuid('work_id'),
     seq: integer('seq').notNull(),
     receipt: jsonb('receipt').$type<Record<string, unknown>>().notNull(),
     acceptedAt: timestamp('accepted_at', { withTimezone: true, mode: 'date' }).notNull(),
@@ -222,9 +223,15 @@ export const workItems = pgTable(
     startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }),
     completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }),
     outcome: jsonb('outcome').$type<Record<string, unknown>>(),
+    exerciseId: uuid('exercise_id').references(() => exerciseAdministrations.id, { onDelete: 'cascade' }),
+    cycleId: uuid('cycle_id'),
+    leaseToken: uuid('lease_token'),
   },
   (table) => [
-    check('work_items_status_check', sql`${table.status} in ('accepted', 'running', 'completed', 'failed')`),
+    check('work_items_status_check', sql`${table.status} in ('accepted', 'blocked', 'running', 'completed', 'failed')`),
+    uniqueIndex('work_items_one_evaluation_per_exercise_idx')
+      .on(table.exerciseId)
+      .where(sql`${table.workType} = 'evaluate_exercise'`),
     uniqueIndex('work_items_command_unique').on(table.accountId, table.commandId),
   ],
 );
@@ -365,9 +372,10 @@ export const providerAttempts = pgTable(
   'provider_attempts',
   {
     id: uuid('id').primaryKey(),
-    verificationId: uuid('verification_id').notNull().references(() => modelVerifications.id, { onDelete: 'cascade' }),
-    workId: uuid('work_id').notNull().references(() => modelVerifications.workId, { onDelete: 'cascade' }),
-    cycleId: uuid('cycle_id').notNull().references(() => modelVerifications.cycleId, { onDelete: 'cascade' }),
+    verificationId: uuid('verification_id').references(() => modelVerifications.id, { onDelete: 'cascade' }),
+    workId: uuid('work_id').notNull(),
+    cycleId: uuid('cycle_id').notNull(),
+    evaluationRunId: uuid('evaluation_run_id').references(() => exerciseEvaluationRuns.id, { onDelete: 'cascade' }),
     modelConfigId: text('model_config_id').notNull().references(() => modelConfigurations.modelConfigId),
     role: text('role').notNull(),
     attemptNumber: integer('attempt_number').notNull(),
@@ -409,7 +417,119 @@ export const providerAttempts = pgTable(
     ),
     check('provider_attempts_cost_usd_check', sql`${table.costUsd} IS NULL OR ${table.costUsd} >= 0`),
     check('provider_attempts_cost_provenance_check', sql`${table.costProvenance} IS NULL OR ${table.costProvenance} in ('provider_reported', 'catalog_estimate', 'subscription_equivalent', 'not_executed', 'unavailable', 'unknown')`),
+    check('provider_attempts_one_owner_check', sql`(${table.verificationId} IS NOT NULL) <> (${table.evaluationRunId} IS NOT NULL)`),
     uniqueIndex('provider_attempts_verification_number_unique').on(table.verificationId, table.attemptNumber),
+    uniqueIndex('provider_attempts_run_number_idx')
+      .on(table.evaluationRunId, table.attemptNumber)
+      .where(sql`${table.evaluationRunId} IS NOT NULL`),
     index('provider_attempts_verification_idx').on(table.verificationId, table.attemptNumber),
   ],
+);
+
+export const exerciseAdministrations = pgTable(
+  'exercise_administrations',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+    item: jsonb('item').$type<Record<string, unknown>>().notNull(),
+    targetId: text('target_id').notNull(),
+    targetRevision: integer('target_revision').notNull(),
+    snapshotId: text('snapshot_id'),
+    shownAt: timestamp('shown_at', { withTimezone: true, mode: 'date' }).notNull(),
+    version: integer('version').notNull().default(1),
+    evaluationStatus: text('evaluation_status').notNull().default('awaiting_answer'),
+    failureReason: text('failure_reason'),
+    answer: jsonb('answer').$type<Record<string, unknown>>(),
+    answeredAt: timestamp('answered_at', { withTimezone: true, mode: 'date' }),
+    answerEventId: uuid('answer_event_id'),
+    difficultyStatus: text('difficulty_status').notNull().default('pending'),
+    perceivedDifficulty: text('perceived_difficulty'),
+    difficultySkipReason: text('difficulty_skip_reason'),
+    difficultyReportedAt: timestamp('difficulty_reported_at', { withTimezone: true, mode: 'date' }),
+  },
+  (table) => [
+    check('exercise_administrations_status_check', sql`${table.evaluationStatus} in ('awaiting_answer', 'pending', 'evaluated', 'error')`),
+    check('exercise_administrations_difficulty_check', sql`${table.difficultyStatus} in ('pending', 'recorded', 'skipped')`),
+    index('exercise_administrations_project_idx').on(table.projectId),
+  ],
+);
+
+export const exerciseEvaluationRuns = pgTable(
+  'exercise_evaluation_runs',
+  {
+    id: uuid('id').primaryKey(),
+    exerciseId: uuid('exercise_id').notNull().references(() => exerciseAdministrations.id, { onDelete: 'cascade' }),
+    workId: uuid('work_id').notNull().references(() => workItems.id, { onDelete: 'cascade' }),
+    cycleNumber: integer('cycle_number').notNull(),
+    status: text('status').notNull(),
+    consecutiveRejections: integer('consecutive_rejections').notNull().default(0),
+    waitedMs: integer('waited_ms').notNull().default(0),
+    failureReason: text('failure_reason'),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
+    closedAt: timestamp('closed_at', { withTimezone: true, mode: 'date' }),
+  },
+  (table) => [
+    check('exercise_evaluation_runs_status_check', sql`${table.status} in ('active', 'evaluated', 'error')`),
+    uniqueIndex('exercise_evaluation_runs_cycle_unique').on(table.workId, table.cycleNumber),
+    uniqueIndex('exercise_evaluation_runs_one_active_idx')
+      .on(table.exerciseId)
+      .where(sql`${table.status} = 'active'`),
+  ],
+);
+
+export const exerciseEvidences = pgTable(
+  'exercise_evidences',
+  {
+    id: uuid('id').primaryKey(),
+    exerciseId: uuid('exercise_id').notNull().unique().references(() => exerciseAdministrations.id, { onDelete: 'cascade' }),
+    evaluationRunId: uuid('evaluation_run_id').notNull().references(() => exerciseEvaluationRuns.id),
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+    targetId: text('target_id').notNull(),
+    targetRevision: integer('target_revision').notNull(),
+    snapshotId: text('snapshot_id'),
+    outcome: text('outcome').notNull(),
+    criteria: jsonb('criteria').$type<{ id: string; met: boolean }[]>().notNull(),
+    detail: jsonb('detail').$type<Record<string, unknown>>().notNull(),
+    perceivedDifficulty: text('perceived_difficulty'),
+    answeredAt: timestamp('answered_at', { withTimezone: true, mode: 'date' }).notNull(),
+    reviewerVersion: text('reviewer_version'),
+    closedScorerVersion: text('closed_scorer_version'),
+    engineVersion: text('engine_version').notNull(),
+    policyVersion: text('policy_version').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [
+    check('exercise_evidences_outcome_check', sql`${table.outcome} in ('pass', 'partial', 'fail')`),
+  ],
+);
+
+export const learnerReviewBudgets = pgTable(
+  'learner_review_budgets',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    budgetDay: date('budget_day', { mode: 'string' }).notNull(),
+    budgetSeconds: integer('budget_seconds').notNull(),
+    reservedSeconds: integer('reserved_seconds').notNull().default(0),
+  },
+  (table) => [
+    uniqueIndex('learner_review_budgets_day_unique').on(table.accountId, table.budgetDay),
+    check('learner_review_budgets_within_check', sql`${table.reservedSeconds} <= ${table.budgetSeconds}`),
+  ],
+);
+
+export const reviewBudgetReservations = pgTable(
+  'review_budget_reservations',
+  {
+    id: uuid('id').primaryKey(),
+    budgetId: uuid('budget_id').notNull().references(() => learnerReviewBudgets.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+    commandId: uuid('command_id').notNull(),
+    seconds: integer('seconds').notNull(),
+    reservedAt: timestamp('reserved_at', { withTimezone: true, mode: 'date' }).notNull(),
+  },
+  (table) => [uniqueIndex('review_budget_reservations_command_unique').on(table.accountId, table.commandId)],
 );

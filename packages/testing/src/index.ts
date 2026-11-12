@@ -46,6 +46,10 @@ export interface TestEnvironment {
   readonly masterKeyFile: string;
   runCli(args: readonly string[], input?: string): Promise<string>;
   restart(): Promise<void>;
+  /** Kills every worker process without a graceful stop (a crash). */
+  killWorkers(): Promise<void>;
+  /** Starts one more worker process against the same database, even beside a running one. */
+  startWorker(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -91,8 +95,8 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
     await adminPool.query(`CREATE DATABASE "${databaseName}"`);
     await runProcess('pnpm', migrationCommand, { cwd: repositoryRoot, env: childEnvironment });
 
-    async function startWorker(): Promise<void> {
-      if (!options.startWorker) return;
+    async function startWorker(force = false): Promise<void> {
+      if (!options.startWorker && !force) return;
       const workerProcess = startManaged('worker', process.execPath, ['--import', 'tsx', workerServer], childEnvironment);
       children.push(workerProcess);
       await waitForOutput(workerProcess, /WORKER_READY/);
@@ -146,6 +150,20 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
         children.length = 0;
         currentBaseUrl = null;
         await startServices();
+      },
+      async killWorkers() {
+        for (const managed of [...children].filter(({ name }) => name === 'worker')) {
+          const child = managed.child;
+          if (child.exitCode === null && child.signalCode === null) {
+            const exit = once(child, 'exit');
+            child.kill('SIGKILL');
+            await exit;
+          }
+          children.splice(children.indexOf(managed), 1);
+        }
+      },
+      async startWorker() {
+        await startWorker(true);
       },
       async close() {
         if (closed) return;

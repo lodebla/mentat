@@ -1,0 +1,719 @@
+import { randomUUID } from 'node:crypto';
+import type { Pool, PoolClient } from 'pg';
+
+/**
+ * Transactional contracts for evaluative work.
+ *
+ * Every command here runs in ONE short transaction that serialises on the project row (never on the
+ * learner), persists command, receipt, fact and sequence together, and enqueues only after COMMIT.
+ * Provider calls never happen here. The worker side lives in `evaluation-runs.ts`.
+ */
+
+export const evaluateExerciseWorkType = 'evaluate_exercise';
+
+type Queryable = Pool | PoolClient;
+type JsonObject = Record<string, unknown>;
+
+export type CommandOutcome =
+  | { readonly kind: 'accepted'; readonly receipt: JsonObject; readonly queueWorkId: string | null }
+  | { readonly kind: 'completed'; readonly receipt: JsonObject; readonly queueWorkId: string | null }
+  | { readonly kind: 'conflict'; readonly conflictType: string; readonly factId: string; readonly message: string }
+  | { readonly kind: 'invalid_answer'; readonly message: string }
+  | { readonly kind: 'invalid_request'; readonly message: string }
+  | { readonly kind: 'command_id_reused' }
+  | { readonly kind: 'not_found' }
+  | { readonly kind: 'account_blocked'; readonly error: 'account_deactivated' | 'password_change_required' };
+
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+interface CommandScope {
+  readonly client: PoolClient;
+  readonly accountId: string;
+  readonly projectId: string;
+  readonly commandId: string;
+  readonly commandType: string;
+  readonly payload: JsonObject;
+  readonly now: Date;
+}
+
+async function pendingQueue(client: Queryable, workId: string | null | undefined): Promise<string | null> {
+  if (!workId) return null;
+  const result = await client.query(
+    `SELECT 1 FROM work_items WHERE id = $1 AND status = 'accepted' AND queued_at IS NULL`,
+    [workId],
+  );
+  return result.rowCount === 1 ? workId : null;
+}
+
+async function runCommand(
+  pool: Pool,
+  input: Omit<CommandScope, 'client'>,
+  body: (scope: CommandScope) => Promise<CommandOutcome>,
+): Promise<CommandOutcome> {
+  const client = await pool.connect();
+  const scope: CommandScope = { ...input, client };
+  try {
+    await client.query('BEGIN');
+    const eligibility = await client.query<{ deactivated_at: Date | null; password_change_required: boolean }>(
+      'SELECT deactivated_at, password_change_required FROM accounts WHERE id = $1 FOR SHARE',
+      [input.accountId],
+    );
+    const account = eligibility.rows[0];
+    if (!account || account.deactivated_at) {
+      await client.query('ROLLBACK');
+      return { kind: 'account_blocked', error: 'account_deactivated' };
+    }
+    if (account.password_change_required) {
+      await client.query('ROLLBACK');
+      return { kind: 'account_blocked', error: 'password_change_required' };
+    }
+    const project = await client.query(
+      'SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE',
+      [input.projectId, input.accountId],
+    );
+    if (project.rowCount === 0) {
+      await client.query('ROLLBACK');
+      return { kind: 'not_found' };
+    }
+
+    const prior = await client.query<{
+      command_type: string;
+      payload: JsonObject;
+      receipt: JsonObject;
+      project_id: string;
+      work_id: string | null;
+    }>(
+      'SELECT command_type, payload, receipt, project_id, work_id FROM commands WHERE account_id = $1 AND command_id = $2',
+      [input.accountId, input.commandId],
+    );
+    const previous = prior.rows[0];
+    if (previous) {
+      await client.query('ROLLBACK');
+      if (
+        previous.command_type !== input.commandType
+        || previous.project_id !== input.projectId
+        || canonicalJson(previous.payload) !== canonicalJson(input.payload)
+      ) {
+        return { kind: 'command_id_reused' };
+      }
+      const queueWorkId = await pendingQueue(pool, previous.work_id);
+      return previous.receipt.status === 'completed'
+        ? { kind: 'completed', receipt: previous.receipt, queueWorkId }
+        : { kind: 'accepted', receipt: previous.receipt, queueWorkId };
+    }
+
+    const outcome = await body(scope);
+    if (outcome.kind === 'accepted' || outcome.kind === 'completed') await client.query('COMMIT');
+    else await client.query('ROLLBACK');
+    return outcome;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function storeCommand(scope: CommandScope, receipt: JsonObject, seq: number, workId: string | null): Promise<void> {
+  await scope.client.query(
+    `INSERT INTO commands (account_id, command_id, command_type, payload, project_id, work_id, seq, receipt, accepted_at)
+     VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8::jsonb, $9)`,
+    [scope.accountId, scope.commandId, scope.commandType, JSON.stringify(scope.payload), scope.projectId, workId, seq,
+      JSON.stringify(receipt), scope.now],
+  );
+}
+
+/** Appends one confirmed fact. The caller MUST hold the project row lock. */
+export async function appendProjectEvent(
+  client: Queryable,
+  input: {
+    readonly projectId: string;
+    readonly eventId?: string;
+    readonly type: string;
+    readonly now: Date;
+    readonly causedBy?: string | null;
+    readonly refs: Record<string, string>;
+    readonly data: JsonObject;
+  },
+): Promise<{ readonly seq: number; readonly eventId: string }> {
+  const next = await client.query<{ seq: number }>(
+    'SELECT COALESCE(max(seq), 0) + 1 AS seq FROM project_events WHERE project_id = $1',
+    [input.projectId],
+  );
+  const seq = Number(next.rows[0]?.seq);
+  const eventId = input.eventId ?? randomUUID();
+  await client.query(
+    `INSERT INTO project_events (project_id, seq, event_id, schema_version, event_type, occurred_at, caused_by, refs, data)
+     VALUES ($1, $2, $3, 1, $4, $5, $6, $7::jsonb, $8::jsonb)`,
+    [input.projectId, seq, eventId, input.type, input.now, input.causedBy ?? null, JSON.stringify(input.refs), JSON.stringify(input.data)],
+  );
+  return { seq, eventId };
+}
+
+interface AdministrationRow {
+  id: string;
+  account_id: string;
+  project_id: string;
+  item: unknown;
+  target_id: string;
+  target_revision: number;
+  shown_at: Date;
+  version: number;
+  evaluation_status: 'awaiting_answer' | 'pending' | 'evaluated' | 'error';
+  failure_reason: string | null;
+  answer: JsonObject | null;
+  answered_at: Date | null;
+  answer_event_id: string | null;
+  difficulty_status: 'pending' | 'recorded' | 'skipped';
+  perceived_difficulty: string | null;
+  difficulty_skip_reason: string | null;
+  difficulty_reported_at: Date | null;
+}
+
+async function lockAdministration(
+  client: PoolClient,
+  exerciseId: string,
+  projectId: string,
+  accountId: string,
+): Promise<AdministrationRow | null> {
+  const result = await client.query<AdministrationRow>(
+    'SELECT * FROM exercise_administrations WHERE id = $1 AND project_id = $2 AND account_id = $3 FOR UPDATE',
+    [exerciseId, projectId, accountId],
+  );
+  return result.rows[0] ?? null;
+}
+
+interface LatestRun {
+  readonly runId: string;
+  readonly workId: string;
+}
+
+async function latestRun(client: Queryable, exerciseId: string): Promise<LatestRun | null> {
+  const result = await client.query<{ id: string; work_id: string }>(
+    'SELECT id, work_id FROM exercise_evaluation_runs WHERE exercise_id = $1 ORDER BY cycle_number DESC LIMIT 1',
+    [exerciseId],
+  );
+  const row = result.rows[0];
+  return row ? { runId: row.id, workId: row.work_id } : null;
+}
+
+function difficultyView(row: AdministrationRow): JsonObject {
+  if (row.difficulty_status === 'recorded') {
+    return { status: 'recorded', value: row.perceived_difficulty, reportedAt: row.difficulty_reported_at?.toISOString() };
+  }
+  if (row.difficulty_status === 'skipped') {
+    return { status: 'skipped', reason: row.difficulty_skip_reason, reportedAt: row.difficulty_reported_at?.toISOString() };
+  }
+  return { status: 'pending' };
+}
+
+/** The per-phase view of one administration; the same object is published in project events. */
+export async function buildExerciseView(client: Queryable, exerciseId: string): Promise<JsonObject | null> {
+  const found = await client.query<AdministrationRow>('SELECT * FROM exercise_administrations WHERE id = $1', [exerciseId]);
+  const row = found.rows[0];
+  if (!row) return null;
+  const common = {
+    exerciseId: row.id,
+    projectId: row.project_id,
+    targetId: row.target_id,
+    targetRevision: row.target_revision,
+    version: row.version,
+  };
+  if (row.evaluation_status === 'awaiting_answer' || !row.answer || !row.answered_at) {
+    return { ...common, phase: 'awaiting_answer', shownAt: row.shown_at.toISOString() };
+  }
+  const run = await latestRun(client, row.id);
+  if (!run) throw new Error('An answered exercise has no evaluation run.');
+  const submitted = {
+    ...common,
+    answer: row.answer,
+    answeredAt: row.answered_at.toISOString(),
+    workId: run.workId,
+    evaluationRunId: run.runId,
+    difficulty: difficultyView(row),
+  };
+  if (row.evaluation_status === 'pending') {
+    return { ...submitted, phase: row.difficulty_status === 'pending' ? 'difficulty_pending' : 'evaluating' };
+  }
+  if (row.evaluation_status === 'error') {
+    return { ...submitted, phase: 'error', failure: { reason: row.failure_reason ?? 'interrupted' } };
+  }
+  const evidence = await client.query<{ id: string; outcome: string; criteria: unknown }>(
+    'SELECT id, outcome, criteria FROM exercise_evidences WHERE exercise_id = $1',
+    [row.id],
+  );
+  const stored = evidence.rows[0];
+  if (!stored) throw new Error('An evaluated exercise has no evidence.');
+  return { ...submitted, phase: 'evaluated', evidence: { evidenceId: stored.id, outcome: stored.outcome, criteria: stored.criteria } };
+}
+
+export async function readExerciseView(
+  pool: Pool,
+  accountId: string,
+  projectId: string,
+  exerciseId: string,
+): Promise<JsonObject | null> {
+  const owner = await pool.query(
+    'SELECT 1 FROM exercise_administrations WHERE id = $1 AND project_id = $2 AND account_id = $3',
+    [exerciseId, projectId, accountId],
+  );
+  return owner.rowCount === 1 ? buildExerciseView(pool, exerciseId) : null;
+}
+
+async function eventSeq(client: Queryable, eventId: string): Promise<number> {
+  const result = await client.query<{ seq: number }>('SELECT seq FROM project_events WHERE event_id = $1', [eventId]);
+  const row = result.rows[0];
+  if (!row) throw new Error('The recorded fact could not be found.');
+  return Number(row.seq);
+}
+
+export async function submitExerciseAnswer(
+  pool: Pool,
+  input: {
+    readonly accountId: string;
+    readonly projectId: string;
+    readonly commandId: string;
+    readonly exerciseId: string;
+    readonly answer: JsonObject;
+    /** Returns a message when the answer does not fit the administered item. */
+    readonly validateAnswer: (item: unknown) => string | null;
+    readonly now: Date;
+  },
+): Promise<CommandOutcome> {
+  return runCommand(
+    pool,
+    {
+      accountId: input.accountId,
+      projectId: input.projectId,
+      commandId: input.commandId,
+      commandType: 'submit_exercise_answer',
+      payload: { exerciseId: input.exerciseId, answer: input.answer },
+      now: input.now,
+    },
+    async (scope) => {
+      const { client } = scope;
+      const exercise = await lockAdministration(client, input.exerciseId, input.projectId, input.accountId);
+      if (!exercise) return { kind: 'not_found' };
+
+      if (exercise.answer && exercise.answered_at && exercise.answer_event_id) {
+        if (canonicalJson(exercise.answer) !== canonicalJson(input.answer)) {
+          return {
+            kind: 'conflict',
+            conflictType: 'exercise_answer_already_submitted',
+            factId: exercise.answer_event_id,
+            message: 'A different answer was already submitted for this exercise; it cannot be changed.',
+          };
+        }
+        const run = await latestRun(client, exercise.id);
+        if (!run) throw new Error('A submitted answer has no evaluation run.');
+        const receipt = {
+          status: 'accepted',
+          commandId: input.commandId,
+          projectId: input.projectId,
+          refs: { exerciseId: exercise.id, workId: run.workId, evaluationRunId: run.runId },
+          workId: run.workId,
+          evaluationRunId: run.runId,
+          seq: await eventSeq(client, exercise.answer_event_id),
+          acceptedAt: exercise.answered_at.toISOString(),
+        };
+        await storeCommand(scope, receipt, receipt.seq, run.workId);
+        return { kind: 'accepted', receipt, queueWorkId: await pendingQueue(client, run.workId) };
+      }
+
+      const invalid = input.validateAnswer(exercise.item);
+      if (invalid) return { kind: 'invalid_answer', message: invalid };
+
+      const dontKnow = input.answer.kind === 'dont_know';
+      const workId = randomUUID();
+      const runId = randomUUID();
+      const eventId = randomUUID();
+      const seq = Number((await client.query<{ seq: number }>(
+        'SELECT COALESCE(max(seq), 0) + 1 AS seq FROM project_events WHERE project_id = $1',
+        [input.projectId],
+      )).rows[0]?.seq);
+      await client.query(
+        `INSERT INTO work_items
+           (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at, exercise_id, cycle_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [workId, input.accountId, input.commandId, input.projectId, evaluateExerciseWorkType,
+          dontKnow ? 'accepted' : 'blocked', seq, input.now, exercise.id, runId],
+      );
+      await client.query(
+        `INSERT INTO exercise_evaluation_runs (id, exercise_id, work_id, cycle_number, status, created_at)
+         VALUES ($1, $2, $3, 1, 'active', $4)`,
+        [runId, exercise.id, workId, input.now],
+      );
+      await client.query(
+        `UPDATE exercise_administrations SET answer = $2::jsonb, answered_at = $3, answer_event_id = $4,
+           evaluation_status = 'pending', version = version + 1,
+           difficulty_status = $5, difficulty_skip_reason = $6, difficulty_reported_at = $7
+         WHERE id = $1`,
+        [exercise.id, JSON.stringify(input.answer), input.now, eventId,
+          dontKnow ? 'skipped' : 'pending', dontKnow ? 'dont_know' : null, dontKnow ? input.now : null],
+      );
+      const view = await buildExerciseView(client, exercise.id);
+      if (!view) throw new Error('The exercise view could not be built.');
+      await appendProjectEvent(client, {
+        projectId: input.projectId,
+        eventId,
+        type: 'exercise_answer_submitted',
+        now: input.now,
+        causedBy: input.commandId,
+        refs: { exerciseId: exercise.id, workId, evaluationRunId: runId },
+        data: view,
+      });
+      const receipt = {
+        status: 'accepted',
+        commandId: input.commandId,
+        projectId: input.projectId,
+        refs: { exerciseId: exercise.id, workId, evaluationRunId: runId },
+        workId,
+        evaluationRunId: runId,
+        seq,
+        acceptedAt: input.now.toISOString(),
+      };
+      await storeCommand(scope, receipt, seq, workId);
+      return { kind: 'accepted', receipt, queueWorkId: dontKnow ? workId : null };
+    },
+  );
+}
+
+export type DifficultyChoice = 'easy' | 'effortful' | 'very_hard' | 'cannot_say';
+
+export async function closeExerciseDifficulty(
+  pool: Pool,
+  input: {
+    readonly accountId: string;
+    readonly projectId: string;
+    readonly commandId: string;
+    readonly exerciseId: string;
+    readonly choice: DifficultyChoice;
+    readonly now: Date;
+  },
+): Promise<CommandOutcome> {
+  return runCommand(
+    pool,
+    {
+      accountId: input.accountId,
+      projectId: input.projectId,
+      commandId: input.commandId,
+      commandType: 'close_exercise_difficulty',
+      payload: { exerciseId: input.exerciseId, choice: input.choice },
+      now: input.now,
+    },
+    async (scope) => {
+      const { client } = scope;
+      const exercise = await lockAdministration(client, input.exerciseId, input.projectId, input.accountId);
+      if (!exercise) return { kind: 'not_found' };
+      if (!exercise.answer) {
+        return {
+          kind: 'conflict',
+          conflictType: 'exercise_not_answered',
+          factId: exercise.id,
+          message: 'The answer must be submitted before its difficulty is reported.',
+        };
+      }
+      const run = await latestRun(client, exercise.id);
+      if (!run) throw new Error('A submitted answer has no evaluation run.');
+
+      const requestedStatus = input.choice === 'cannot_say' ? 'skipped' : 'recorded';
+      if (exercise.difficulty_status !== 'pending') {
+        const same = exercise.difficulty_status === requestedStatus
+          && (requestedStatus === 'recorded'
+            ? exercise.perceived_difficulty === input.choice
+            : exercise.difficulty_skip_reason === 'cannot_say');
+        if (!same) {
+          const closing = await client.query<{ event_id: string }>(
+            `SELECT event_id FROM project_events
+             WHERE project_id = $1 AND event_type = 'exercise_difficulty_closed' AND refs->>'exerciseId' = $2
+             ORDER BY seq LIMIT 1`,
+            [input.projectId, exercise.id],
+          );
+          return {
+            kind: 'conflict',
+            conflictType: 'perceived_difficulty_already_closed',
+            factId: closing.rows[0]?.event_id ?? exercise.answer_event_id ?? exercise.id,
+            message: 'The perceived difficulty is already closed and cannot be changed.',
+          };
+        }
+        const seq = await latestDifficultySeq(client, input.projectId, exercise);
+        const receipt = completedReceipt(input, { exerciseId: exercise.id, workId: run.workId }, seq);
+        await storeCommand(scope, receipt, seq, run.workId);
+        return { kind: 'completed', receipt, queueWorkId: await pendingQueue(client, run.workId) };
+      }
+
+      await client.query(
+        `UPDATE exercise_administrations SET difficulty_status = $2, perceived_difficulty = $3,
+           difficulty_skip_reason = $4, difficulty_reported_at = $5, version = version + 1
+         WHERE id = $1`,
+        [exercise.id, requestedStatus, requestedStatus === 'recorded' ? input.choice : null,
+          requestedStatus === 'skipped' ? 'cannot_say' : null, input.now],
+      );
+      // Closing the metadata and enabling the work are ONE atomic step.
+      await client.query(
+        `UPDATE work_items SET status = 'accepted' WHERE id = $1 AND status = 'blocked'`,
+        [run.workId],
+      );
+      const view = await buildExerciseView(client, exercise.id);
+      if (!view) throw new Error('The exercise view could not be built.');
+      const event = await appendProjectEvent(client, {
+        projectId: input.projectId,
+        type: 'exercise_difficulty_closed',
+        now: input.now,
+        causedBy: input.commandId,
+        refs: { exerciseId: exercise.id, workId: run.workId, evaluationRunId: run.runId },
+        data: view,
+      });
+      const receipt = completedReceipt(input, { exerciseId: exercise.id, workId: run.workId }, event.seq);
+      await storeCommand(scope, receipt, event.seq, run.workId);
+      return { kind: 'completed', receipt, queueWorkId: run.workId };
+    },
+  );
+}
+
+async function latestDifficultySeq(client: Queryable, projectId: string, exercise: AdministrationRow): Promise<number> {
+  const closing = await client.query<{ seq: number }>(
+    `SELECT seq FROM project_events
+     WHERE project_id = $1 AND event_type = 'exercise_difficulty_closed' AND refs->>'exerciseId' = $2
+     ORDER BY seq LIMIT 1`,
+    [projectId, exercise.id],
+  );
+  if (closing.rows[0]) return Number(closing.rows[0].seq);
+  if (!exercise.answer_event_id) throw new Error('The closing fact could not be found.');
+  return eventSeq(client, exercise.answer_event_id);
+}
+
+function completedReceipt(
+  input: { readonly commandId: string; readonly projectId: string; readonly now: Date },
+  refs: Record<string, string>,
+  seq: number,
+): JsonObject {
+  return {
+    status: 'completed',
+    commandId: input.commandId,
+    projectId: input.projectId,
+    refs,
+    seq,
+    completedAt: input.now.toISOString(),
+  };
+}
+
+export async function retryExerciseEvaluation(
+  pool: Pool,
+  input: {
+    readonly accountId: string;
+    readonly projectId: string;
+    readonly commandId: string;
+    readonly exerciseId: string;
+    readonly now: Date;
+  },
+): Promise<CommandOutcome> {
+  return runCommand(
+    pool,
+    {
+      accountId: input.accountId,
+      projectId: input.projectId,
+      commandId: input.commandId,
+      commandType: 'retry_exercise_evaluation',
+      payload: { exerciseId: input.exerciseId },
+      now: input.now,
+    },
+    async (scope) => {
+      const { client } = scope;
+      const exercise = await lockAdministration(client, input.exerciseId, input.projectId, input.accountId);
+      if (!exercise) return { kind: 'not_found' };
+      if (!exercise.answer) {
+        return {
+          kind: 'conflict',
+          conflictType: 'exercise_not_answered',
+          factId: exercise.id,
+          message: 'There is no submitted answer to evaluate.',
+        };
+      }
+      const run = await latestRun(client, exercise.id);
+      if (!run) throw new Error('A submitted answer has no evaluation run.');
+
+      if (exercise.evaluation_status === 'evaluated') {
+        // The evidence is already committed: reuse it, never call the provider again.
+        const evidence = await client.query<{ id: string }>('SELECT id FROM exercise_evidences WHERE exercise_id = $1', [exercise.id]);
+        const evidenceId = evidence.rows[0]?.id;
+        const completion = await client.query<{ seq: number }>(
+          `SELECT seq FROM project_events
+           WHERE project_id = $1 AND event_type = 'exercise_evaluation_completed' AND refs->>'exerciseId' = $2
+           ORDER BY seq DESC LIMIT 1`,
+          [input.projectId, exercise.id],
+        );
+        if (!evidenceId || !completion.rows[0]) throw new Error('An evaluated exercise has no evidence.');
+        const seq = Number(completion.rows[0].seq);
+        const receipt = completedReceipt(input, { exerciseId: exercise.id, evidenceId }, seq);
+        await storeCommand(scope, receipt, seq, run.workId);
+        return { kind: 'completed', receipt, queueWorkId: null };
+      }
+
+      if (exercise.evaluation_status === 'pending') {
+        // One active cycle at a time: report the one already running.
+        const start = await latestSubmissionSeq(client, input.projectId, exercise);
+        const receipt = acceptedReceipt(input, exercise.id, run, start, input.now);
+        await storeCommand(scope, receipt, start, run.workId);
+        return { kind: 'accepted', receipt, queueWorkId: await pendingQueue(client, run.workId) };
+      }
+
+      const cycle = await client.query<{ next: number }>(
+        'SELECT COALESCE(max(cycle_number), 0) + 1 AS next FROM exercise_evaluation_runs WHERE work_id = $1',
+        [run.workId],
+      );
+      const runId = randomUUID();
+      await client.query(
+        `INSERT INTO exercise_evaluation_runs (id, exercise_id, work_id, cycle_number, status, created_at)
+         VALUES ($1, $2, $3, $4, 'active', $5)`,
+        [runId, exercise.id, run.workId, Number(cycle.rows[0]?.next), input.now],
+      );
+      await client.query(
+        `UPDATE work_items SET status = 'accepted', queued_at = NULL, completed_at = NULL, completed_seq = NULL,
+           outcome = NULL, lease_token = NULL, cycle_id = $2
+         WHERE id = $1`,
+        [run.workId, runId],
+      );
+      await client.query(
+        `UPDATE exercise_administrations SET evaluation_status = 'pending', failure_reason = NULL, version = version + 1
+         WHERE id = $1`,
+        [exercise.id],
+      );
+      const view = await buildExerciseView(client, exercise.id);
+      if (!view) throw new Error('The exercise view could not be built.');
+      const event = await appendProjectEvent(client, {
+        projectId: input.projectId,
+        type: 'exercise_evaluation_retried',
+        now: input.now,
+        causedBy: input.commandId,
+        refs: { exerciseId: exercise.id, workId: run.workId, evaluationRunId: runId },
+        data: view,
+      });
+      const receipt = acceptedReceipt(input, exercise.id, { runId, workId: run.workId }, event.seq, input.now);
+      await storeCommand(scope, receipt, event.seq, run.workId);
+      return { kind: 'accepted', receipt, queueWorkId: run.workId };
+    },
+  );
+}
+
+async function latestSubmissionSeq(client: Queryable, projectId: string, exercise: AdministrationRow): Promise<number> {
+  const result = await client.query<{ seq: number }>(
+    `SELECT seq FROM project_events
+     WHERE project_id = $1 AND refs->>'exerciseId' = $2
+       AND event_type IN ('exercise_answer_submitted', 'exercise_evaluation_retried')
+     ORDER BY seq DESC LIMIT 1`,
+    [projectId, exercise.id],
+  );
+  if (!result.rows[0]) throw new Error('The evaluation start fact could not be found.');
+  return Number(result.rows[0].seq);
+}
+
+function acceptedReceipt(
+  input: { readonly commandId: string; readonly projectId: string },
+  exerciseId: string,
+  run: LatestRun,
+  seq: number,
+  acceptedAt: Date,
+): JsonObject {
+  return {
+    status: 'accepted',
+    commandId: input.commandId,
+    projectId: input.projectId,
+    refs: { exerciseId, workId: run.workId, evaluationRunId: run.runId },
+    workId: run.workId,
+    evaluationRunId: run.runId,
+    seq,
+    acceptedAt: acceptedAt.toISOString(),
+  };
+}
+
+/**
+ * Reserves review time against the learner's single daily budget, across projects.
+ * The only shared row is the learner's day: one conditional UPDATE inside a short transaction, so
+ * concurrent reservations never exceed the budget and never wait on a provider call.
+ */
+export async function reserveReviewBudget(
+  pool: Pool,
+  input: {
+    readonly accountId: string;
+    readonly projectId: string;
+    readonly commandId: string;
+    readonly day: string;
+    readonly seconds: number;
+    readonly budgetSeconds: number;
+    readonly now: Date;
+  },
+): Promise<CommandOutcome> {
+  return runCommand(
+    pool,
+    {
+      accountId: input.accountId,
+      projectId: input.projectId,
+      commandId: input.commandId,
+      commandType: 'reserve_review_budget',
+      payload: { day: input.day, seconds: input.seconds },
+      now: input.now,
+    },
+    async (scope) => {
+      const { client } = scope;
+      await client.query(
+        `INSERT INTO learner_review_budgets (id, account_id, budget_day, budget_seconds)
+         VALUES ($1, $2, $3::date, $4) ON CONFLICT (account_id, budget_day) DO NOTHING`,
+        [randomUUID(), input.accountId, input.day, input.budgetSeconds],
+      );
+      const updated = await client.query<{ id: string; budget_seconds: number; reserved_seconds: number }>(
+        `UPDATE learner_review_budgets
+         SET budget_seconds = $3, reserved_seconds = reserved_seconds + $4
+         WHERE account_id = $1 AND budget_day = $2::date AND reserved_seconds + $4 <= $3
+         RETURNING id, budget_seconds, reserved_seconds`,
+        [input.accountId, input.day, input.budgetSeconds, input.seconds],
+      );
+      const budget = updated.rows[0];
+      if (!budget) {
+        const existing = await client.query<{ id: string }>(
+          'SELECT id FROM learner_review_budgets WHERE account_id = $1 AND budget_day = $2::date',
+          [input.accountId, input.day],
+        );
+        return {
+          kind: 'conflict',
+          conflictType: 'review_budget_exceeded',
+          factId: existing.rows[0]?.id ?? input.accountId,
+          message: 'The learner review budget for that day cannot hold the requested time.',
+        };
+      }
+      const reservationId = randomUUID();
+      await client.query(
+        `INSERT INTO review_budget_reservations (id, budget_id, account_id, project_id, command_id, seconds, reserved_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [reservationId, budget.id, input.accountId, input.projectId, input.commandId, input.seconds, input.now],
+      );
+      const event = await appendProjectEvent(client, {
+        projectId: input.projectId,
+        type: 'review_budget_reserved',
+        now: input.now,
+        causedBy: input.commandId,
+        refs: { budgetId: budget.id, reservationId },
+        data: {
+          budgetId: budget.id,
+          reservationId,
+          projectId: input.projectId,
+          day: input.day,
+          seconds: input.seconds,
+          budgetSeconds: Number(budget.budget_seconds),
+          reservedSeconds: Number(budget.reserved_seconds),
+          remainingSeconds: Number(budget.budget_seconds) - Number(budget.reserved_seconds),
+        },
+      });
+      const receipt = completedReceipt(input, { budgetId: budget.id, reservationId }, event.seq);
+      await storeCommand(scope, receipt, event.seq, null);
+      return { kind: 'completed', receipt, queueWorkId: null };
+    },
+  );
+}

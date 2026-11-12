@@ -1,9 +1,14 @@
+import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { PgBoss } from 'pg-boss';
 import { fixedClock, systemClock, type Clock } from '@mentat/engine';
 import {
+  claimWorkForQueue,
   createDatabase,
+  exerciseEvaluationQueue,
   projectCreationQueue,
+  queueForWorkType,
+  releaseWorkQueueClaim,
   secretRotationQueue,
   type DatabaseConnection,
   type DatabaseEventListener,
@@ -61,6 +66,7 @@ async function startRuntime(): Promise<WebRuntime> {
     const vaultStatus = await vault.initialize();
     await boss.start();
     await boss.createQueue(projectCreationQueue);
+    await boss.createQueue(exerciseEvaluationQueue);
     await boss.createQueue(secretRotationQueue);
     eventListener = await database.pool.connect();
     await eventListener.query('LISTEN mentat_project_events');
@@ -94,7 +100,23 @@ async function startRuntime(): Promise<WebRuntime> {
 }
 
 export async function enqueueWork(runtime: WebRuntime, workId: string): Promise<void> {
-  await runtime.boss.send(projectCreationQueue, { workId }, { id: workId, retryLimit: 0 });
+  const found = await runtime.database.pool.query<{ work_type: string }>(
+    'SELECT work_type FROM work_items WHERE id = $1',
+    [workId],
+  );
+  const queue = queueForWorkType(found.rows[0]?.work_type ?? '');
+  if (queue === exerciseEvaluationQueue) {
+    // Claim first so the API and the worker's dispatcher never queue the same work twice.
+    if (!await claimWorkForQueue(runtime.database.pool, workId, runtime.clock.now())) return;
+    try {
+      await runtime.boss.send(queue, { workId }, { id: randomUUID(), retryLimit: 0 });
+    } catch (error) {
+      await releaseWorkQueueClaim(runtime.database.pool, workId);
+      throw error;
+    }
+    return;
+  }
+  await runtime.boss.send(queue, { workId }, { id: workId, retryLimit: 0 });
   await runtime.database.pool.query(
     'UPDATE work_items SET queued_at = COALESCE(queued_at, $2) WHERE id = $1',
     [workId, runtime.clock.now()],

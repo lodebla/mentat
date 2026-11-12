@@ -283,6 +283,7 @@ export async function GET(
               return;
             }
 
+
             let expectedSeq = cursor + 1;
             for (const row of events.rows) {
               if (row.seq !== expectedSeq) {
