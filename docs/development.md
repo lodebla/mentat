@@ -249,6 +249,8 @@ Per l’account personale, `/account` mostra browser/dispositivo e ultimo utiliz
 
 Registrare nel comando uno stato di lavoro persistente e la sua identità prima dell’invio. Aggiungere il nome di coda e il dispatcher in `apps/web/src/lib/runtime.ts`, quindi il gestore idempotente in `apps/worker/src/main.ts`. Il gestore registra avvio, tentativi, esito e sequenza nella stessa transazione che conferma il fatto; una riconsegna non deve ripetere effetti già committati. L’app accoda anche i lavori accettati non ancora inviati dopo un riavvio. Verificare l’intero percorso dal comando API, non invocare il worker direttamente nel test.
 
+La coda si sceglie per `work_type` (`queueForWorkType` in `packages/db`): un nuovo tipo non rientra in `dispatchPending` di `create_project`. I lavori di valutazione si reclamano con `claimWorkForQueue` prima di `boss.send`, rinnovano il token di possesso a ogni acquisizione e confermano il risultato solo se token, ciclo e versione coincidono; vedi `docs/architecture/assessment-commit.md`. Chi estende il worker ai test di crash usa `environment.killWorkers()` e `environment.startWorker()`.
+
 ## Aggiungere una migrazione
 
 Aggiornare lo schema Drizzle in `packages/db/src/schema.ts` e aggiungere una migrazione SQL incrementale con prefisso numerico in `packages/db/migrations/`. Le migrazioni vengono applicate in ordine sotto advisory lock e registrate in `mentat_schema_migrations`; sono atomiche e non vanno riscritte dopo l’uso. Verificare `pnpm db:migrate` su un database temporaneo creato dal harness e includere la migrazione nei test API. Compose applica le migrazioni prima di avviare app e worker.

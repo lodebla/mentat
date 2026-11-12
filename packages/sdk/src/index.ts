@@ -84,6 +84,20 @@ import {
   type ProvisionalProjectEvent,
   type ResyncEvent,
 } from '@mentat/contract';
+import {
+  CloseExerciseDifficultyRequestSchema,
+  CommandReceiptSchema,
+  ExerciseViewSchema,
+  ReserveReviewBudgetRequestSchema,
+  RetryExerciseEvaluationRequestSchema,
+  SubmitExerciseAnswerRequestSchema,
+  type CloseExerciseDifficultyRequest,
+  type CommandReceipt,
+  type ExerciseView,
+  type ReserveReviewBudgetRequest,
+  type RetryExerciseEvaluationRequest,
+  type SubmitExerciseAnswerRequest,
+} from '@mentat/contract';
 import { v7 as uuidv7 } from 'uuid';
 
 export class MentatApiError extends Error {
@@ -324,6 +338,42 @@ export class MentatClient {
 
   async getProject(projectId: string): Promise<ProjectSnapshot> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}`, { method: 'GET' }, ProjectSnapshotSchema);
+  }
+
+  async getExercise(projectId: string, exerciseId: string): Promise<ExerciseView> {
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/exercises/${encodeURIComponent(exerciseId)}`,
+      { method: 'GET' },
+      ExerciseViewSchema,
+    );
+  }
+
+  async submitExerciseAnswer(projectId: string, input: SubmitExerciseAnswerRequest): Promise<CommandReceipt> {
+    if (!Value.Check(SubmitExerciseAnswerRequestSchema, input)) throw new TypeError('Invalid submit-exercise-answer command.');
+    return this.projectCommand(projectId, 'submit_exercise_answer', input);
+  }
+
+  async closeExerciseDifficulty(projectId: string, input: CloseExerciseDifficultyRequest): Promise<CommandReceipt> {
+    if (!Value.Check(CloseExerciseDifficultyRequestSchema, input)) throw new TypeError('Invalid close-exercise-difficulty command.');
+    return this.projectCommand(projectId, 'close_exercise_difficulty', input);
+  }
+
+  async retryExerciseEvaluation(projectId: string, input: RetryExerciseEvaluationRequest): Promise<CommandReceipt> {
+    if (!Value.Check(RetryExerciseEvaluationRequestSchema, input)) throw new TypeError('Invalid retry-exercise-evaluation command.');
+    return this.projectCommand(projectId, 'retry_exercise_evaluation', input);
+  }
+
+  async reserveReviewBudget(projectId: string, input: ReserveReviewBudgetRequest): Promise<CommandReceipt> {
+    if (!Value.Check(ReserveReviewBudgetRequestSchema, input)) throw new TypeError('Invalid reserve-review-budget command.');
+    return this.projectCommand(projectId, 'reserve_review_budget', input);
+  }
+
+  private async projectCommand(projectId: string, type: string, body: unknown): Promise<CommandReceipt> {
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/${type}`,
+      { method: 'POST', body: JSON.stringify(body) },
+      CommandReceiptSchema,
+    );
   }
 
   async getProjectEventHistory(projectId: string, before?: number, limit = 50): Promise<EventHistoryPage> {

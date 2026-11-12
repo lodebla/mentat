@@ -45,7 +45,6 @@ interface InstanceCredential {
 }
 
 type PersonalOAuthCredential = InstanceCredential;
-
 export interface WorkerCredentialVault {
   listInstanceCredentials(): Promise<readonly InstanceCredential[]>;
   listPersonalCredentials(accountId: string): Promise<readonly PersonalOAuthCredential[]>;
@@ -224,7 +223,7 @@ function verificationToolResult(message: unknown): { readonly ready: boolean; re
   return parsed.summary.trim() ? { ready: parsed.ready, summary: parsed.summary } : null;
 }
 
-function usageFromMessage(message: unknown): TokenUsage | undefined {
+export function usageFromMessage(message: unknown): TokenUsage | undefined {
   const usage = object(object(message)?.usage);
   if (!usage || typeof usage.input !== 'number' || !Number.isInteger(usage.input) || usage.input < 0 ||
       typeof usage.output !== 'number' || !Number.isInteger(usage.output) || usage.output < 0) return undefined;
@@ -237,11 +236,11 @@ function usageFromMessage(message: unknown): TokenUsage | undefined {
   };
 }
 
-function storedUsage(usage: TokenUsage | undefined): Record<string, number> | null {
+export function storedUsage(usage: TokenUsage | undefined): Record<string, number> | null {
   return usage ? Object.fromEntries(Object.entries(usage).filter((entry): entry is [string, number] => typeof entry[1] === 'number')) : null;
 }
 
-function observationForError(error: unknown): ProviderObservation {
+export function observationForError(error: unknown): ProviderObservation {
   if (error instanceof PiAiInvocationError) {
     if (error.kind === 'silence') return { kind: 'stopped_by_mentat', reason: 'silence' };
     if (error.kind === 'cancelled') return { kind: 'stopped_by_mentat', reason: 'cancelled' };
@@ -256,7 +255,7 @@ function observationForError(error: unknown): ProviderObservation {
   return { kind: 'interrupted_after_send' };
 }
 
-function failureMessage(error: unknown): string {
+export function failureMessage(error: unknown): string {
   return error instanceof Error ? error.message.slice(0, 1_000) : 'Provider invocation failed.';
 }
 

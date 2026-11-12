@@ -54,6 +54,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   }, []);
 
   const applyEvent = useCallback((event: ProjectEvent) => {
+    if (event.type !== 'project_creation_accepted' && event.type !== 'project_created' && event.type !== 'project_creation_failed') return;
     applySnapshot(event.data);
     if (event.type === 'project_creation_accepted') {
       setMessage(`Progetto in creazione: ${event.data.topic}.`);

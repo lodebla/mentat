@@ -3,6 +3,8 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema';
+import { evaluateExerciseWorkType } from './assessment';
+import { exerciseEvaluationQueue } from './evaluation-runs';
 
 export { schema };
 export type { NodePgDatabase };
@@ -26,3 +28,10 @@ export function createDatabase(connectionString = process.env.DATABASE_URL): Dat
 export * from './provider-verifications';
 export * from './instance-identity';
 export * from './accounts';
+export * from './assessment';
+export * from './evaluation-runs';
+
+/** Queue that delivers a work item of this type; one place decides it for the web and the worker. */
+export function queueForWorkType(workType: string): string {
+  return workType === evaluateExerciseWorkType ? exerciseEvaluationQueue : projectCreationQueue;
+}
