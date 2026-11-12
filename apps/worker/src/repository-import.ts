@@ -239,11 +239,13 @@ function egressFailure(error: unknown, repositoryUrl: string): BridgeFailure {
     if (error.code === 'host_not_allowed' && error.location) {
       const target = safeRedirectUrl(error.location, repositoryUrl);
       const origin = new URL(repositoryUrl);
-      if (target && new URL(target).hostname.toLowerCase() !== origin.hostname.toLowerCase()) {
+      const redirectUrl = target ? repositoryBaseFromFinalUrl(target) : undefined;
+      if (target && redirectUrl && redirectUrl.length <= 2048 &&
+          new URL(target).hostname.toLowerCase() !== origin.hostname.toLowerCase()) {
         return {
           code: 'redirect_required',
-          message: `Il repository è stato spostato a: ${target}`,
-          redirectUrl: repositoryBaseFromFinalUrl(target),
+          message: 'Il repository è stato spostato. Conferma il nuovo indirizzo per continuare.',
+          redirectUrl,
         };
       }
     }

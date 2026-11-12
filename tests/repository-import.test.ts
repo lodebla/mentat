@@ -339,6 +339,22 @@ describe('repository import public API', () => {
       commandId: newCommandId(), url: repositoryUrl, reference: 'isolated',
     });
     await awaitProjectEvent(nestedProject.projectId, nestedImport.seq, 'repository_import_failed');
+    const longRedirectProject = await client.createProject({
+      commandId: newCommandId(), topic: 'Oversized repository redirect',
+      goal: { expectedKnowledge: 'Handle remote redirects.', expectedCapabilities: 'Keep the project readable.' },
+    });
+    await awaitProjectEvent(longRedirectProject.projectId, longRedirectProject.seq - 1, 'project_created');
+    redirectPath = '/redirect-long.git/info/refs?service=git-upload-pack';
+    redirectTarget = `https://moved.example.test/${'x'.repeat(2500)}/info/refs?service=git-upload-pack`;
+    const longRedirect = await client.importRepository(longRedirectProject.projectId, {
+      commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/redirect-long.git'),
+    });
+    await awaitProjectEvent(longRedirectProject.projectId, longRedirect.seq, 'repository_import_failed');
+    await expect(client.getProject(longRedirectProject.projectId)).resolves.toMatchObject({
+      repositoryImport: { status: 'failed' },
+    });
+    redirectPath = null;
+    redirectTarget = null;
     const failedProject = await client.createProject({
       commandId: newCommandId(),
       topic: 'Repository unavailable',
