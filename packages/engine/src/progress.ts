@@ -1,3 +1,12 @@
+import { projectEvidenceValidity } from './evidence';
+import type {
+  Evidence,
+  EvidenceValidity,
+  EvidenceValidityEvent,
+  EvidenceValidityProjection,
+  EvidenceVerdict,
+} from './evidence';
+
 export type TargetProgress = 'unseen' | 'learning' | 'learned';
 export type ConceptAvailability = 'locked' | 'available' | 'available_relaxed';
 export type RelaxedUnlockReason = 'first_pass' | 'pretest' | 'learner_request';
@@ -27,38 +36,19 @@ export interface RoadmapStructure {
 
 export interface ProgressParameters {
   readonly engineVersion: string;
+  readonly policyVersion: string;
   readonly progressRuleVersion: string;
   readonly availabilityRuleVersion: string;
   readonly recommendedTargetCount: { readonly minimum: number; readonly maximum: number };
 }
 
-export type ExerciseOutcome =
-  | 'pass'
-  | 'partial'
-  | 'fail'
-  | 'dont_know'
-  | 'empty'
-  | 'off_topic'
-  | 'technical_failure';
-
-export type EvidenceValidity = 'active' | 'contested' | 'invalidated';
-
-export interface ExerciseFact {
-  readonly id: string;
-  readonly targetId: string;
-  readonly targetRevision: string;
-  readonly level: 1 | 2 | 3;
-  readonly outcome: ExerciseOutcome;
-  readonly validity: EvidenceValidity;
-  readonly afterClarification: boolean;
-  readonly occurredAt: string;
-  readonly sequence: number;
-}
+export type { EvidenceValidity, EvidenceValidityEvent, EvidenceValidityProjection };
+export type { Evidence, EvidenceVerdict } from './evidence';
 
 export interface TargetStartedConcession {
   readonly type: 'TargetStarted';
   readonly targetId: string;
-  readonly firstExerciseId: string;
+  readonly firstEvidenceId: string;
   readonly targetRevision: string;
   readonly occurredAt: string;
   readonly ruleVersion: string;
@@ -67,7 +57,7 @@ export interface TargetStartedConcession {
 export interface TargetAttemptedConcession {
   readonly type: 'TargetAttempted';
   readonly targetId: string;
-  readonly firstExerciseId: string;
+  readonly firstEvidenceId: string;
   readonly targetRevision: string;
   readonly occurredAt: string;
   readonly ruleVersion: string;
@@ -137,7 +127,7 @@ export interface RelaxedUnlockFact {
   readonly roadmapVersion: string;
   readonly scope: { readonly prerequisiteTargetRevisions: readonly TargetRevisionRef[] };
   readonly support: {
-    readonly attemptedExerciseIds: readonly string[];
+    readonly attemptedEvidenceIds: readonly string[];
     readonly learnedTargetEvidenceIds: readonly string[];
     readonly pretestOrientationId: string | null;
     readonly pretestEvidenceIds: readonly string[];
@@ -177,6 +167,13 @@ export interface LearningConcessions {
   readonly accessGranted: readonly AccessGrantedConcession[];
   readonly relaxedUnlocks: readonly RelaxedUnlockFact[];
 }
+export type LearningConcession =
+  | TargetStartedConcession
+  | TargetAttemptedConcession
+  | TargetLearnedConcession
+  | ConceptLearnedConcession
+  | AccessGrantedConcession
+  | RelaxedUnlockFact;
 
 export interface LearningState extends LearningConcessions {
   readonly mastery: readonly MasterySnapshot[];
@@ -200,7 +197,8 @@ export interface AccessRequest {
 }
 
 export interface LearningFacts {
-  readonly exercises: readonly ExerciseFact[];
+  readonly evidence: readonly Evidence[];
+  readonly validityEvents: readonly EvidenceValidityEvent[];
   readonly pretestOrientations: readonly PretestOrientation[];
   readonly accessRequest?: AccessRequest;
 }
@@ -226,7 +224,7 @@ export interface TargetProgressProjection {
     readonly requiredLevel: 2 | 3;
   };
   readonly support: {
-    readonly exerciseIds: readonly string[];
+    readonly evidenceIds: readonly string[];
     readonly qualifyingEvidenceIds: readonly string[];
     readonly milestoneEvidenceId: string | null;
   };
@@ -238,12 +236,16 @@ export interface ConceptProgressProjection {
   readonly conceptId: string;
   readonly progress: TargetProgress;
   readonly learnedAt: string | null;
+  readonly consolidated: boolean;
   readonly scope: {
     readonly roadmapVersion: string;
     readonly targets: readonly { readonly targetId: string; readonly revision: string; readonly requiredLevel: 2 | 3 }[];
     readonly milestoneTargetIds: readonly string[];
   };
-  readonly support: { readonly targetLearnedEvidenceIds: readonly string[] };
+  readonly support: {
+    readonly targetLearnedEvidenceIds: readonly string[];
+    readonly deferredReviewEvidenceIds: readonly string[];
+  };
   readonly calculatedAt: string;
   readonly rules: { readonly engineVersion: string; readonly ruleVersion: string };
 }
@@ -260,7 +262,7 @@ export interface PrerequisiteReadiness {
   readonly reason?: 'first_pass' | 'pretest';
   readonly scope: { readonly targetRevisions: readonly TargetRevisionRef[] };
   readonly support: {
-    readonly attemptedExerciseIds: readonly string[];
+    readonly attemptedEvidenceIds: readonly string[];
     readonly learnedTargetEvidenceIds: readonly string[];
     readonly pretestOrientationId: string | null;
     readonly pretestEvidenceIds: readonly string[];
@@ -309,6 +311,7 @@ export interface LearningResult {
   readonly roadmapVersion: string;
   readonly rules: {
     readonly engineVersion: string;
+    readonly policyVersion: string;
     readonly progressRuleVersion: string;
     readonly availabilityRuleVersion: string;
   };
@@ -318,6 +321,7 @@ export interface LearningResult {
   };
   readonly concessions: LearningConcessions;
   readonly projections: {
+    readonly evidenceValidity: readonly EvidenceValidityProjection[];
     readonly targets: readonly TargetProgressProjection[];
     readonly concepts: readonly ConceptProgressProjection[];
     readonly availability: readonly ConceptAvailabilityProjection[];
@@ -327,19 +331,50 @@ export interface LearningResult {
   readonly accessRequest?: AccessRequestResult;
 }
 
-const REAL_ATTEMPT_OUTCOMES = new Set<ExerciseOutcome>(['pass', 'partial', 'fail']);
-const USABLE_PRETEST_STATUSES = new Set<PretestOrientation['status']>(['verified_l2', 'presumed_known']);
+const REAL_ATTEMPT_VERDICTS: Readonly<Record<EvidenceVerdict, boolean>> = {
+  pass: true,
+  partial: true,
+  fail: true,
+  dont_know: false,
+  empty: false,
+  off_topic: false,
+  technical_failure: false,
+};
+const USABLE_PRETEST_STATUSES: Readonly<Record<PretestOrientation['status'], boolean>> = {
+  verified_l2: true,
+  presumed_known: true,
+  needs_check: false,
+  unassessed: false,
+};
 
-function byTimeThenSequence(left: ExerciseFact, right: ExerciseFact): number {
-  return Date.parse(left.occurredAt) - Date.parse(right.occurredAt) || left.sequence - right.sequence || left.id.localeCompare(right.id);
+function byAnsweredAtThenSequence(left: Evidence, right: Evidence): number {
+  return Date.parse(left.answeredAt) - Date.parse(right.answeredAt) || left.sequence - right.sequence || left.id.localeCompare(right.id);
 }
 
-function earliestExercise(exercises: readonly ExerciseFact[]): ExerciseFact | undefined {
-  let earliest: ExerciseFact | undefined;
-  for (const exercise of exercises) {
-    if (!earliest || byTimeThenSequence(exercise, earliest) < 0) earliest = exercise;
+function earliestEvidence(evidences: readonly Evidence[]): Evidence | undefined {
+  let earliest: Evidence | undefined;
+  for (const evidence of evidences) {
+    if (!earliest || byAnsweredAtThenSequence(evidence, earliest) < 0) earliest = evidence;
   }
   return earliest;
+}
+
+function hasCurrentEvidenceSupport(
+  evidenceIds: readonly string[],
+  target: RoadmapTarget,
+  evidenceById: ReadonlyMap<string, Evidence>,
+  validityById: ReadonlyMap<string, EvidenceValidity>,
+): boolean {
+  return evidenceIds.length > 0 && evidenceIds.every((id) => {
+    const evidence = evidenceById.get(id);
+    return Boolean(
+      evidence &&
+      evidence.targetId === target.id &&
+      evidence.targetRevision === target.revision &&
+      validityById.get(id) === 'active' &&
+      !evidence.afterClarification,
+    );
+  });
 }
 
 function uniqueBy<T>(values: readonly T[], key: (value: T) => string): T[] {
@@ -370,11 +405,15 @@ export function calculateLearningState(input: LearningInput): LearningResult {
   const targetsByConcept = new Map<string, RoadmapTarget[]>();
   for (const concept of roadmap.concepts) targetsByConcept.set(concept.id, []);
   for (const target of roadmap.targets) targetsByConcept.get(target.conceptId)?.push(target);
-  const exercisesByTarget = new Map<string, ExerciseFact[]>();
-  for (const exercise of facts.exercises) {
-    const targetExercises = exercisesByTarget.get(exercise.targetId);
-    if (targetExercises) targetExercises.push(exercise);
-    else exercisesByTarget.set(exercise.targetId, [exercise]);
+  const evidences = uniqueBy([...facts.evidence].sort(byAnsweredAtThenSequence), ({ id }) => id);
+  const evidenceValidity = projectEvidenceValidity(evidences, facts.validityEvents);
+  const validityById = new Map(evidenceValidity.map(({ evidenceId, validity }) => [evidenceId, validity]));
+  const evidenceById = new Map(evidences.map((evidence) => [evidence.id, evidence]));
+  const evidencesByTarget = new Map<string, Evidence[]>();
+  for (const evidence of evidences) {
+    const targetEvidence = evidencesByTarget.get(evidence.targetId);
+    if (targetEvidence) targetEvidence.push(evidence);
+    else evidencesByTarget.set(evidence.targetId, [evidence]);
   }
 
   const blockers: StructureBlocker[] = [];
@@ -408,20 +447,21 @@ export function calculateLearningState(input: LearningInput): LearningResult {
   const newStarted: TargetStartedConcession[] = [];
   const newAttempted: TargetAttemptedConcession[] = [];
   const newTargetLearned: TargetLearnedConcession[] = [];
-  const qualifyingEvidenceByTarget = new Map<string, ExerciseFact[]>();
-  const supportingPassByTarget = new Map<string, ExerciseFact>();
+  const qualifyingEvidenceByTarget = new Map<string, Evidence[]>();
+  const deferredReviewEvidenceByTarget = new Map<string, Evidence[]>();
+  const supportingEvidenceByTarget = new Map<string, Evidence>();
 
   for (const target of roadmap.targets) {
-    const targetExercises = exercisesByTarget.get(target.id) ?? [];
+    const targetEvidence = evidencesByTarget.get(target.id) ?? [];
     if (!startedByTarget.has(target.id)) {
-      const firstExercise = earliestExercise(targetExercises);
-      if (firstExercise) {
+      const firstEvidence = earliestEvidence(targetEvidence);
+      if (firstEvidence) {
         const concession: TargetStartedConcession = {
           type: 'TargetStarted',
           targetId: target.id,
-          firstExerciseId: firstExercise.id,
-          targetRevision: firstExercise.targetRevision,
-          occurredAt: firstExercise.occurredAt,
+          firstEvidenceId: firstEvidence.id,
+          targetRevision: firstEvidence.targetRevision,
+          occurredAt: firstEvidence.answeredAt,
           ruleVersion: parameters.progressRuleVersion,
         };
         startedByTarget.set(target.id, concession);
@@ -430,14 +470,14 @@ export function calculateLearningState(input: LearningInput): LearningResult {
     }
 
     if (!attemptedByTarget.has(target.id)) {
-      const firstAttempt = earliestExercise(targetExercises.filter((exercise) => REAL_ATTEMPT_OUTCOMES.has(exercise.outcome)));
+      const firstAttempt = earliestEvidence(targetEvidence.filter((evidence) => REAL_ATTEMPT_VERDICTS[evidence.verdict]));
       if (firstAttempt) {
         const concession: TargetAttemptedConcession = {
           type: 'TargetAttempted',
           targetId: target.id,
-          firstExerciseId: firstAttempt.id,
+          firstEvidenceId: firstAttempt.id,
           targetRevision: firstAttempt.targetRevision,
-          occurredAt: firstAttempt.occurredAt,
+          occurredAt: firstAttempt.answeredAt,
           ruleVersion: parameters.progressRuleVersion,
         };
         attemptedByTarget.set(target.id, concession);
@@ -445,17 +485,26 @@ export function calculateLearningState(input: LearningInput): LearningResult {
       }
     }
 
-    const qualifyingEvidence = targetExercises.filter(
-      (exercise) =>
-        exercise.outcome === 'pass' &&
-        exercise.validity === 'active' &&
-        !exercise.afterClarification &&
-        exercise.targetRevision === target.revision &&
-        exercise.level >= target.requiredLevel,
+    const qualifyingEvidence = targetEvidence.filter(
+      (evidence) =>
+        evidence.verdict === 'pass' &&
+        validityById.get(evidence.id) === 'active' &&
+        !evidence.afterClarification &&
+        evidence.targetRevision === target.revision &&
+        evidence.level >= target.requiredLevel,
+    );
+    const deferredReviewEvidence = targetEvidence.filter(
+      (evidence) =>
+        evidence.administrationType === 'deferred_review' &&
+        evidence.verdict === 'pass' &&
+        validityById.get(evidence.id) === 'active' &&
+        !evidence.afterClarification &&
+        evidence.targetRevision === target.revision,
     );
     qualifyingEvidenceByTarget.set(target.id, qualifyingEvidence);
-    const supportingPass = earliestExercise(qualifyingEvidence);
-    if (supportingPass) supportingPassByTarget.set(target.id, supportingPass);
+    deferredReviewEvidenceByTarget.set(target.id, deferredReviewEvidence);
+    const supportingPass = earliestEvidence(qualifyingEvidence);
+    if (supportingPass) supportingEvidenceByTarget.set(target.id, supportingPass);
     if (!learnedByTarget.has(target.id) && supportingPass) {
       const concession: TargetLearnedConcession = {
         type: 'TargetLearned',
@@ -464,7 +513,7 @@ export function calculateLearningState(input: LearningInput): LearningResult {
         targetRevision: target.revision,
         requiredLevel: target.requiredLevel,
         level: supportingPass.level,
-        answeredAt: supportingPass.occurredAt,
+        answeredAt: supportingPass.answeredAt,
         grantedAt: calculatedAt,
         scope: {
           conceptId: target.conceptId,
@@ -481,12 +530,12 @@ export function calculateLearningState(input: LearningInput): LearningResult {
   }
 
   const targetProjections: TargetProgressProjection[] = roadmap.targets.map((target) => {
-    const targetExercises = exercisesByTarget.get(target.id) ?? [];
+    const targetEvidence = evidencesByTarget.get(target.id) ?? [];
     const started = startedByTarget.get(target.id);
     const attempted = attemptedByTarget.get(target.id);
     const learned = learnedByTarget.get(target.id);
     const qualifyingEvidence = qualifyingEvidenceByTarget.get(target.id) ?? [];
-    const currentSupport = supportingPassByTarget.get(target.id);
+    const currentSupport = supportingEvidenceByTarget.get(target.id);
     const changedSincePriorActivity =
       (started !== undefined && started.targetRevision !== target.revision) ||
       (attempted !== undefined && attempted.targetRevision !== target.revision);
@@ -503,7 +552,7 @@ export function calculateLearningState(input: LearningInput): LearningResult {
         requiredLevel: target.requiredLevel,
       },
       support: {
-        exerciseIds: targetExercises.map(({ id }) => id),
+        evidenceIds: targetEvidence.map(({ id }) => id),
         qualifyingEvidenceIds: qualifyingEvidence.map(({ id }) => id),
         milestoneEvidenceId: learned?.evidenceId ?? null,
       },
@@ -511,6 +560,7 @@ export function calculateLearningState(input: LearningInput): LearningResult {
       rules: { engineVersion: parameters.engineVersion, ruleVersion: parameters.progressRuleVersion },
     };
   });
+
   const targetProjectionById = new Map(targetProjections.map((projection) => [projection.targetId, projection]));
   const newConceptLearned: ConceptLearnedConcession[] = [];
 
@@ -558,7 +608,7 @@ export function calculateLearningState(input: LearningInput): LearningResult {
     const conceptTargets = uniqueBy(targetsByConcept.get(conceptId) ?? [], ({ id }) => id);
     if (
       !orientation ||
-      !USABLE_PRETEST_STATUSES.has(orientation.status) ||
+      !USABLE_PRETEST_STATUSES[orientation.status] ||
       conceptTargets.length === 0 ||
       orientation.roadmapVersion !== roadmap.version
     ) {
@@ -588,8 +638,8 @@ export function calculateLearningState(input: LearningInput): LearningResult {
         learnedTargetCount >= requiredLearnedTargetCount;
       const qualifies = learned || known || firstPassReady;
       const pretestOrientation = known ? pretestByConcept.get(prerequisiteId) : undefined;
-      const attemptedExerciseIds = prerequisiteTargets
-        .map(({ id }) => attemptedByTarget.get(id)?.firstExerciseId)
+      const attemptedEvidenceIds = prerequisiteTargets
+        .map(({ id }) => attemptedByTarget.get(id)?.firstEvidenceId)
         .filter((id): id is string => Boolean(id));
       const learnedTargetEvidenceIds = prerequisiteTargets
         .map(({ id }) => learnedByTarget.get(id)?.evidenceId)
@@ -608,7 +658,7 @@ export function calculateLearningState(input: LearningInput): LearningResult {
           targetRevisions: prerequisiteTargets.map(({ id, revision }) => ({ targetId: id, revision })),
         },
         support: {
-          attemptedExerciseIds,
+          attemptedEvidenceIds,
           learnedTargetEvidenceIds,
           pretestOrientationId: pretestOrientation?.id ?? null,
           pretestEvidenceIds: pretestOrientation?.supportEvidenceIds ?? [],
@@ -676,7 +726,7 @@ export function calculateLearningState(input: LearningInput): LearningResult {
                 roadmapVersion: roadmap.version,
                 scope: { prerequisiteTargetRevisions: prerequisite.scope.targetRevisions },
                 support: {
-                  attemptedExerciseIds: prerequisite.support.attemptedExerciseIds,
+                  attemptedEvidenceIds: prerequisite.support.attemptedEvidenceIds,
                   learnedTargetEvidenceIds: prerequisite.support.learnedTargetEvidenceIds,
                   pretestOrientationId:
                     reason === 'pretest' ? prerequisite.support.pretestOrientationId : null,
@@ -747,10 +797,17 @@ export function calculateLearningState(input: LearningInput): LearningResult {
     const targetProjectionsForConcept = conceptTargets.map(({ id }) => targetProjectionById.get(id)!);
     const derivedProgress: TargetProgress =
       targetProjectionsForConcept.some(({ progress }) => progress !== 'unseen') ? 'learning' : 'unseen';
+    const deferredReviewEvidenceIds = conceptTargets.flatMap(
+      ({ id }) => (deferredReviewEvidenceByTarget.get(id) ?? []).map(({ id: evidenceId }) => evidenceId),
+    );
+    const everyCurrentTargetReviewed =
+      conceptTargets.length > 0 &&
+      conceptTargets.every((target) => (deferredReviewEvidenceByTarget.get(target.id)?.length ?? 0) > 0);
     return {
       conceptId: concept.id,
       progress: learned ? 'learned' : derivedProgress,
       learnedAt: learned?.grantedAt ?? null,
+      consolidated: Boolean(learned && everyCurrentTargetReviewed),
       scope: {
         roadmapVersion: roadmap.version,
         targets: conceptTargets.map(({ id, revision, requiredLevel }) => ({ targetId: id, revision, requiredLevel })),
@@ -758,6 +815,7 @@ export function calculateLearningState(input: LearningInput): LearningResult {
       },
       support: {
         targetLearnedEvidenceIds: learned?.support.targetLearnedEvidenceIds ?? [],
+        deferredReviewEvidenceIds,
       },
       calculatedAt,
       rules: { engineVersion: parameters.engineVersion, ruleVersion: parameters.progressRuleVersion },
@@ -766,29 +824,32 @@ export function calculateLearningState(input: LearningInput): LearningResult {
 
   const masteryByTarget = new Map(state.mastery.map((snapshot) => [`${snapshot.targetId}:${snapshot.targetRevision}`, snapshot]));
   const memoryByTarget = new Map(state.memory.map((snapshot) => [`${snapshot.targetId}:${snapshot.targetRevision}`, snapshot]));
-  const mastery: MasterySnapshot[] = roadmap.targets.map(
-    (target) =>
-      masteryByTarget.get(`${target.id}:${target.revision}`) ?? {
-        targetId: target.id,
-        targetRevision: target.revision,
-        status: 'unknown',
-      },
-  );
-  const memory: MemorySnapshot[] = roadmap.targets.map(
-    (target) =>
-      memoryByTarget.get(`${target.id}:${target.revision}`) ?? {
-        targetId: target.id,
-        targetRevision: target.revision,
-        status: 'unknown',
-        dueAt: null,
-      },
-  );
+  const mastery: MasterySnapshot[] = roadmap.targets.map((target) => {
+    const snapshot = masteryByTarget.get(`${target.id}:${target.revision}`);
+    return snapshot?.status === 'estimated' &&
+      hasCurrentEvidenceSupport(snapshot.supportEvidenceIds, target, evidenceById, validityById)
+      ? snapshot
+      : snapshot?.status === 'unknown'
+        ? snapshot
+        : { targetId: target.id, targetRevision: target.revision, status: 'unknown' };
+  });
+  const memory: MemorySnapshot[] = roadmap.targets.map((target) => {
+    const snapshot = memoryByTarget.get(`${target.id}:${target.revision}`);
+    return snapshot?.status === 'scheduled' &&
+      hasCurrentEvidenceSupport(snapshot.supportEvidenceIds, target, evidenceById, validityById)
+      ? snapshot
+      : snapshot?.status === 'unknown'
+        ? snapshot
+        : { targetId: target.id, targetRevision: target.revision, status: 'unknown', dueAt: null };
+  });
+
 
   return {
     calculatedAt,
     roadmapVersion: roadmap.version,
     rules: {
       engineVersion: parameters.engineVersion,
+      policyVersion: parameters.policyVersion,
       progressRuleVersion: parameters.progressRuleVersion,
       availabilityRuleVersion: parameters.availabilityRuleVersion,
     },
@@ -802,6 +863,7 @@ export function calculateLearningState(input: LearningInput): LearningResult {
       relaxedUnlocks: allRelaxedUnlocks,
     },
     projections: {
+      evidenceValidity,
       targets: targetProjections,
       concepts: conceptProjections,
       availability,

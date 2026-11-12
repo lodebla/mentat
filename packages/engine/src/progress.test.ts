@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { calculateLearningState } from './progress.js';
+import { calculateLearningState } from './index.js';
 import type {
-  ExerciseFact,
+  Evidence,
+  EvidenceVerdict,
+  EvidenceValidityEvent,
   LearningFacts,
   LearningState,
   ProgressParameters,
   RoadmapStructure,
-} from './progress.js';
+} from './index.js';
 
 const parameters: ProgressParameters = {
   engineVersion: 'progress-engine-v1',
+  policyVersion: 'policy-v1',
   progressRuleVersion: 'progress-v1',
   availabilityRuleVersion: 'availability-v1',
   recommendedTargetCount: { minimum: 3, maximum: 7 },
@@ -44,15 +47,29 @@ function roadmap(
   };
 }
 
-function exercise(overrides: Partial<ExerciseFact> & Pick<ExerciseFact, 'id' | 'targetId' | 'outcome'>): ExerciseFact {
+type EvidenceInput = Partial<Omit<Evidence, 'id' | 'targetId' | 'verdict'>> &
+  Pick<Evidence, 'id' | 'targetId'> & { readonly outcome: EvidenceVerdict };
+
+function exercise(input: EvidenceInput): Evidence {
+  const { outcome, ...overrides } = input;
   return {
+    administrationId: `administration-${input.id}`,
+    poolItemId: `item-${input.id}`,
+    poolItemVersion: 'item-v1',
     targetRevision: 'r1',
+    snapshotId: null,
     level: 2,
-    occurredAt: '2026-01-02T03:04:05.000Z',
+    administrationType: 'exercise',
+    response: 'learner response',
+    answeredAt: '2026-01-02T03:04:05.000Z',
+    recordedAt: '2026-01-02T03:04:06.000Z',
     sequence: 1,
-    validity: 'active',
     afterClarification: false,
+    reviewerVersion: 'reviewer-v1',
+    engineVersion: 'progress-engine-v1',
+    policyVersion: 'policy-v1',
     ...overrides,
+    verdict: outcome,
   };
 }
 
@@ -68,16 +85,18 @@ function evaluate(roadmapInput: RoadmapStructure, facts: LearningFacts, state = 
 
 function calculate(
   targets: readonly RoadmapStructure['targets'][number][],
-  exercises: readonly ExerciseFact[],
+  evidences: readonly Evidence[],
   options: {
     readonly state?: LearningState;
     readonly prerequisites?: readonly string[];
     readonly pretestOrientations?: LearningFacts['pretestOrientations'];
+    readonly validityEvents?: readonly EvidenceValidityEvent[];
     readonly accessRequest?: LearningFacts['accessRequest'];
   } = {},
 ) {
   return evaluate(roadmap(targets, options.prerequisites), {
-    exercises,
+    evidence: evidences,
+    validityEvents: options.validityEvents ?? [],
     pretestOrientations: options.pretestOrientations ?? [],
     ...(options.accessRequest ? { accessRequest: options.accessRequest } : {}),
   }, options.state ?? emptyState);
@@ -99,7 +118,7 @@ describe('calculateLearningState progress', () => {
       }),
     ]);
     expect(result.concessions.targetStarted).toEqual([
-      expect.objectContaining({ type: 'TargetStarted', targetId: 't1', firstExerciseId: 'ex1' }),
+      expect.objectContaining({ type: 'TargetStarted', targetId: 't1', firstEvidenceId: 'ex1' }),
     ]);
     expect(result.concessions.targetLearned).toEqual([]);
     expect(result.concessions.conceptLearned).toEqual([]);
@@ -115,7 +134,7 @@ describe('calculateLearningState progress', () => {
     expect(result.projections.targets[0]).toMatchObject({
       calculatedAt: '2026-02-03T04:05:06.000Z',
       scope: { conceptId: 'c', targetRevision: 'r1', requiredLevel: 2 },
-      support: { exerciseIds: ['ex1'], qualifyingEvidenceIds: ['ex1'], milestoneEvidenceId: 'ex1' },
+      support: { evidenceIds: ['ex1'], qualifyingEvidenceIds: ['ex1'], milestoneEvidenceId: 'ex1' },
       rules: { engineVersion: 'progress-engine-v1', ruleVersion: 'progress-v1' },
     });
     expect(result.concessions.targetLearned).toEqual([
@@ -209,9 +228,19 @@ describe('calculateLearningState facts and dimensions', () => {
         { id: 't2', conceptId: 'c', revision: 'r1', requiredLevel: 2 },
       ],
       [
-        exercise({ id: 'contested', targetId: 't1', outcome: 'pass', validity: 'contested' }),
+        exercise({ id: 'contested', targetId: 't1', outcome: 'pass' }),
         exercise({ id: 'clarified', targetId: 't2', outcome: 'pass', afterClarification: true, sequence: 2 }),
       ],
+      {
+        validityEvents: [{
+          eventId: 'contest-contested',
+          evidenceId: 'contested',
+          sequence: 3,
+          occurredAt: '2026-01-03T00:00:00.000Z',
+          type: 'contested',
+          reason: 'The verdict is disputed.',
+        }],
+      },
     );
 
     expect(result.concessions.targetAttempted.map(({ targetId }) => targetId)).toEqual(['t1', 't2']);
@@ -224,37 +253,61 @@ describe('calculateLearningState facts and dimensions', () => {
       [{ id: 't1', conceptId: 'c', revision: 'r1', requiredLevel: 2 }],
       [exercise({ id: 'pass', targetId: 't1', outcome: 'pass' })],
     );
+    const oldRevisionPass = exercise({
+      id: 'old-revision-pass',
+      targetId: 't1',
+      targetRevision: 'r1',
+      outcome: 'pass',
+    });
     const revised = calculate(
       [{ id: 't1', conceptId: 'c', revision: 'r2', requiredLevel: 2 }],
-      [],
+      [oldRevisionPass],
       { state: { ...first.concessions, mastery: first.projections.mastery, memory: first.projections.memory } },
     );
 
     expect(revised.projections.targets[0]).toMatchObject({ progress: 'learned', needsVerification: true });
   });
-  it('requires verification when an already attempted target gets a new revision', () => {
+  it('requires verification after a revision but a qualifying proof on the new revision clears it', () => {
     const first = calculate(
       [{ id: 't1', conceptId: 'c', revision: 'r1', requiredLevel: 2 }],
       [exercise({ id: 'fail', targetId: 't1', outcome: 'fail' })],
     );
+    const state = { ...first.concessions, mastery: first.projections.mastery, memory: first.projections.memory };
     const revised = calculate(
       [{ id: 't1', conceptId: 'c', revision: 'r2', requiredLevel: 2 }],
       [],
-      { state: { ...first.concessions, mastery: first.projections.mastery, memory: first.projections.memory } },
+      { state },
+    );
+    const reconfirmed = calculate(
+      [{ id: 't1', conceptId: 'c', revision: 'r2', requiredLevel: 2 }],
+      [exercise({ id: 'reconfirmed', targetId: 't1', targetRevision: 'r2', outcome: 'pass', sequence: 2 })],
+      { state },
     );
 
     expect(revised.projections.targets[0]).toMatchObject({ progress: 'learning', needsVerification: true });
+    expect(reconfirmed.projections.targets[0]).toMatchObject({ progress: 'learned', needsVerification: false });
   });
 
   it('keeps a milestone after its supporting evidence is contested', () => {
+    const originalEvidence = exercise({ id: 'pass', targetId: 't1', outcome: 'pass' });
     const first = calculate(
       [{ id: 't1', conceptId: 'c', revision: 'r1', requiredLevel: 2 }],
-      [exercise({ id: 'pass', targetId: 't1', outcome: 'pass' })],
+      [originalEvidence],
     );
     const recalculated = calculate(
       [{ id: 't1', conceptId: 'c', revision: 'r1', requiredLevel: 2 }],
-      [exercise({ id: 'pass', targetId: 't1', outcome: 'pass', validity: 'contested' })],
-      { state: { ...first.concessions, mastery: first.projections.mastery, memory: first.projections.memory } },
+      [originalEvidence],
+      {
+        state: { ...first.concessions, mastery: first.projections.mastery, memory: first.projections.memory },
+        validityEvents: [{
+          eventId: 'contest-pass',
+          evidenceId: 'pass',
+          sequence: 2,
+          occurredAt: '2026-01-03T00:00:00.000Z',
+          type: 'contested',
+          reason: 'The verdict is disputed.',
+        }],
+      },
     );
 
     expect(recalculated.projections.targets[0]).toMatchObject({
@@ -262,7 +315,115 @@ describe('calculateLearningState facts and dimensions', () => {
       needsVerification: true,
     });
     expect(recalculated.concessions.targetLearned).toEqual(first.concessions.targetLearned);
+    expect(originalEvidence).toMatchObject({ verdict: 'pass', response: 'learner response' });
+    expect(recalculated.projections.evidenceValidity).toEqual([
+      { evidenceId: 'pass', validity: 'contested', eventId: 'contest-pass' },
+    ]);
   });
+
+  it('excludes after-clarification evidence from current mastery and memory support', () => {
+    const clarified = exercise({
+      id: 'clarified',
+      targetId: 't1',
+      outcome: 'pass',
+      afterClarification: true,
+    });
+    const state: LearningState = {
+      ...emptyState,
+      mastery: [{
+        targetId: 't1',
+        targetRevision: 'r1',
+        status: 'estimated',
+        ratingByLevel: [{ level: 2, rating: 1200 }],
+        observedAt: '2026-01-02T00:00:00.000Z',
+        supportEvidenceIds: ['clarified'],
+        ruleVersion: 'elo-v1',
+      }],
+      memory: [{
+        targetId: 't1',
+        targetRevision: 'r1',
+        status: 'scheduled',
+        dueAt: '2026-02-02T00:00:00.000Z',
+        lastRecallAt: '2026-01-02T00:00:00.000Z',
+        supportEvidenceIds: ['clarified'],
+        schedulerVersion: 'fsrs-v1',
+      }],
+    };
+    const result = calculate(
+      [{ id: 't1', conceptId: 'c', revision: 'r1', requiredLevel: 2 }],
+      [clarified],
+      { state },
+    );
+
+    expect(result.concessions.targetAttempted).toHaveLength(1);
+    expect(result.concessions.targetLearned).toEqual([]);
+    expect(result.projections.mastery[0]).toEqual({ targetId: 't1', targetRevision: 'r1', status: 'unknown' });
+    expect(result.projections.memory[0]).toEqual({
+      targetId: 't1',
+      targetRevision: 'r1',
+      status: 'unknown',
+      dueAt: null,
+    });
+  });
+  it('marks a historically learned concept consolidated after every current target passes a deferred review', () => {
+    const target = { id: 't1', conceptId: 'c', revision: 'r1', requiredLevel: 2 as const };
+    const first = calculate([target], [exercise({ id: 'learned', targetId: 't1', outcome: 'pass' })]);
+    const deferredReview = exercise({
+      id: 'deferred-review',
+      targetId: 't1',
+      outcome: 'pass',
+      administrationType: 'deferred_review',
+      sequence: 2,
+      answeredAt: '2026-03-02T03:04:05.000Z',
+    });
+    const result = calculate([target], [deferredReview], {
+      state: { ...first.concessions, mastery: first.projections.mastery, memory: first.projections.memory },
+    });
+
+    expect(result.projections.concepts[0]).toMatchObject({
+      progress: 'learned',
+      consolidated: true,
+      support: { deferredReviewEvidenceIds: ['deferred-review'] },
+    });
+  });
+
+  it('does not consolidate a concept when one current target lacks a valid deferred review', () => {
+    const targets = [
+      { id: 't1', conceptId: 'c', revision: 'r1', requiredLevel: 2 as const },
+      { id: 't2', conceptId: 'c', revision: 'r1', requiredLevel: 2 as const },
+    ];
+    const first = calculate(targets, [
+      exercise({ id: 'pass-t1', targetId: 't1', outcome: 'pass' }),
+      exercise({ id: 'pass-t2', targetId: 't2', outcome: 'pass', sequence: 2 }),
+    ]);
+    const reviews = [
+      exercise({
+        id: 'review-t1',
+        targetId: 't1',
+        outcome: 'pass',
+        administrationType: 'deferred_review',
+        sequence: 3,
+      }),
+      exercise({
+        id: 'old-review-t2',
+        targetId: 't2',
+        targetRevision: 'r0',
+        outcome: 'pass',
+        administrationType: 'deferred_review',
+        sequence: 4,
+      }),
+    ];
+    const result = calculate(targets, reviews, {
+      state: { ...first.concessions, mastery: first.projections.mastery, memory: first.projections.memory },
+    });
+
+    expect(result.projections.concepts[0]).toMatchObject({
+      progress: 'learned',
+      consolidated: false,
+      support: { deferredReviewEvidenceIds: ['review-t1'] },
+    });
+  });
+
 
   it('keeps mastery and memory independent from progress and leaves an unknown schedule unknown', () => {
     const state: LearningState = {
@@ -274,7 +435,7 @@ describe('calculateLearningState facts and dimensions', () => {
           status: 'estimated',
           ratingByLevel: [{ level: 2, rating: 1337 }],
           observedAt: '2026-01-01T00:00:00.000Z',
-          supportEvidenceIds: ['prior-evidence'],
+          supportEvidenceIds: ['pass'],
           ruleVersion: 'elo-v1',
         },
         {
@@ -442,9 +603,10 @@ describe('calculateLearningState availability', () => {
       exercise({ id: 'fail-5', targetId: 'p5', outcome: 'fail', sequence: 5 }),
     ];
     const roadmapInput = roadmap(targets, ['pre']);
-    const recommendation = evaluate(roadmapInput, { exercises, pretestOrientations: [] });
+    const recommendation = evaluate(roadmapInput, { evidence: exercises, validityEvents: [], pretestOrientations: [] });
     const opened = evaluate(roadmapInput, {
-      exercises,
+      evidence: exercises,
+      validityEvents: [],
       pretestOrientations: [],
       accessRequest: { id: 'open-recommended', conceptId: 'c', kind: 'recommendation' },
     });
@@ -468,7 +630,7 @@ describe('calculateLearningState availability', () => {
           ],
         },
         support: {
-          attemptedExerciseIds: ['pass-1', 'pass-2', 'pass-3', 'fail-4', 'fail-5'],
+          attemptedEvidenceIds: ['pass-1', 'pass-2', 'pass-3', 'fail-4', 'fail-5'],
           learnedTargetEvidenceIds: ['pass-1', 'pass-2', 'pass-3'],
           pretestOrientationId: null,
           pretestEvidenceIds: [],
@@ -518,7 +680,7 @@ describe('calculateLearningState availability', () => {
           ],
         },
         support: {
-          attemptedExerciseIds: ['pass-1', 'pass-2', 'pass-3', 'fail-4', 'fail-5'],
+          attemptedEvidenceIds: ['pass-1', 'pass-2', 'pass-3', 'fail-4', 'fail-5'],
           learnedTargetEvidenceIds: ['pass-1', 'pass-2', 'pass-3'],
           pretestOrientationId: null,
           pretestEvidenceIds: [],
@@ -610,7 +772,7 @@ describe('calculateLearningState availability', () => {
       supportEvidenceIds: ['orientation-support'],
       occurredAt: '2026-01-01T00:00:00.000Z',
     };
-    const facts: LearningFacts = { exercises: [], pretestOrientations: [pretestOrientation] };
+    const facts: LearningFacts = { evidence: [], validityEvents: [], pretestOrientations: [pretestOrientation] };
     const result = evaluate(roadmapInput, facts);
     const opened = evaluate(roadmapInput, {
       ...facts,
@@ -626,7 +788,7 @@ describe('calculateLearningState availability', () => {
         reason: 'pretest',
         scope: { targetRevisions: [{ targetId: 'pre-target', revision: 'r1' }] },
         support: {
-          attemptedExerciseIds: [],
+          attemptedEvidenceIds: [],
           learnedTargetEvidenceIds: [],
           pretestOrientationId: 'pretest-1',
           pretestEvidenceIds: ['orientation-support'],
@@ -652,7 +814,7 @@ describe('calculateLearningState availability', () => {
         roadmapVersion: 'roadmap-v1',
         scope: { prerequisiteTargetRevisions: [{ targetId: 'pre-target', revision: 'r1' }] },
         support: {
-          attemptedExerciseIds: [],
+          attemptedEvidenceIds: [],
           learnedTargetEvidenceIds: [],
           pretestOrientationId: 'pretest-1',
           pretestEvidenceIds: ['orientation-support'],
@@ -679,7 +841,8 @@ describe('calculateLearningState availability', () => {
       ],
     };
     const opened = evaluate(roadmapInput, {
-      exercises: [],
+      evidence: [],
+      validityEvents: [],
       pretestOrientations: [],
       accessRequest: { id: 'manual-open', conceptId: 'c', kind: 'learner_request' },
     });
@@ -706,7 +869,7 @@ describe('calculateLearningState availability', () => {
         roadmapVersion: 'roadmap-v1',
         scope: { prerequisiteTargetRevisions: [{ targetId: 'p1-target', revision: 'r1' }] },
         support: {
-          attemptedExerciseIds: [],
+          attemptedEvidenceIds: [],
           learnedTargetEvidenceIds: [],
           pretestOrientationId: null,
           pretestEvidenceIds: [],
@@ -723,7 +886,7 @@ describe('calculateLearningState availability', () => {
         roadmapVersion: 'roadmap-v1',
         scope: { prerequisiteTargetRevisions: [{ targetId: 'p2-target', revision: 'r1' }] },
         support: {
-          attemptedExerciseIds: [],
+          attemptedEvidenceIds: [],
           learnedTargetEvidenceIds: [],
           pretestOrientationId: null,
           pretestEvidenceIds: [],
@@ -749,7 +912,7 @@ describe('calculateLearningState availability', () => {
           { id: 'p3-target', conceptId: 'p3', revision: 'r1', requiredLevel: 2 },
         ],
       },
-      { exercises: [], pretestOrientations: [] },
+      { evidence: [], validityEvents: [], pretestOrientations: [] },
       { ...opened.concessions, mastery: opened.projections.mastery, memory: opened.projections.memory },
     );
 
