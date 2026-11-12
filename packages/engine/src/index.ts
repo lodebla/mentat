@@ -200,3 +200,38 @@ export type {
   RecallVerdict,
   ReconstructedMemoryState,
 } from './memory';
+export {
+  classifyProviderAttempt,
+  decideNextInvocation,
+  DEFAULT_REJECTION_WAIT,
+  ROLE_INVOCATION_LIMITS,
+  TUTOR_CORRECTION_LIMIT,
+  TUTOR_FAULT_REPETITION_LIMIT,
+  waitAfterRejection,
+} from './provider-attempts';
+export type {
+  AttemptClass,
+  AttemptClassification,
+  CycleAttempt,
+  NextInvocation,
+  ProviderObservation,
+  ProviderRole,
+  ProviderUnavailability,
+  RejectionWait,
+  RejectionWaitInput,
+  RejectionWaitParameters,
+} from './provider-attempts';
+export {
+  DEFAULT_TUTOR_TURN_LIMITS,
+  explainCountAfter,
+  judgeTutorResponse,
+} from './tutor-turn';
+export type {
+  PedagogicalAction,
+  TutorRejectionReason,
+  TutorToolCall,
+  TutorTurnDecision,
+  TutorTurnLimits,
+  TutorTurnMode,
+  TutorTurnState,
+} from './tutor-turn';

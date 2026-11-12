@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-11-12
+lastUpdated: 2026-11-15
 knowledge:
   - intent
   - observed
@@ -54,7 +54,16 @@ Senza SMTP (default self-hosted), l’accesso con password funziona ma l’email
 docker compose exec -T app pnpm mentat reset-password --email learner@example.test
 ```
 
-Il comando sostituisce la password, invalida le sessioni esistenti e stampa la nuova password nel terminale: comunicarla al learner tramite un canale privato. Non inserire credenziali in log condivisi o ticket.
+Il comando imposta una password temporanea, invalida tutte le sessioni e richiede al learner di sceglierne una nuova in `/account` prima di usare il resto dell’app. Il reset e ogni accesso con la password temporanea compaiono nella cronologia di sicurezza del learner; la CLI stampa la password temporanea nel terminale, da comunicare tramite un canale privato.
+
+Per sospendere o riattivare un account self-hosted senza cancellarne i dati:
+
+```sh
+docker compose exec -T app pnpm mentat deactivate-account --email learner@example.test
+docker compose exec -T app pnpm mentat reactivate-account --email learner@example.test
+```
+
+La disattivazione invalida gli accessi, impedisce il login e i nuovi lavori; la riattivazione non ripristina le sessioni precedenti. Non si eliminano progetti o dati di apprendimento e non si spostano le scadenze FSRS. Promemoria e pianificazione delle review non hanno ancora una persistenza in questo skeleton: i futuri consumatori devono escludere gli account con `deactivated_at` valorizzato.
 
 Per abilitare verifica e recupero email, configurare `MENTAT_SMTP_URL`, `MENTAT_SMTP_FROM` e `MENTAT_PUBLIC_URL` nell’ambiente Compose. URL e mittente SMTP devono essere configurati insieme e l’URL pubblico deve essere raggiungibile dal browser del destinatario. Bootstrap, account creati dall’amministratore e registrazione managed richiedono verifica prima del login; i link di verifica/reset sono monouso e scadono dopo 30 minuti. In `MENTAT_DEPLOYMENT_MODE=managed` SMTP e URL pubblico sono obbligatori, la registrazione è aperta e bootstrap/creazione del token iniziale sono disabilitati. Gli invii di registrazione e reset non rivelano se un’email è registrata.
 
@@ -86,6 +95,8 @@ pnpm test:e2e
 3. Implementare il route handler Next in `apps/web/app/api`; autenticare la sessione, controllare la proprietà e persistere comando, ricevuta, fatto e sequenza nella stessa transazione.
 4. La vista browser in `apps/web/app` applica gli oggetti solo da snapshot o eventi SSE. Dare ai controlli un nome accessibile e mostrare gli stati in parole; non trattare la ricevuta `accepted` come completamento.
 5. Aggiungere verifiche al seam API pubblica (Postgres e worker reali) e al flusso Playwright se cambia la vista. Non testare query o gestori interni.
+
+Per l’account personale, `/account` mostra browser/dispositivo e ultimo utilizzo senza indirizzi IP completi, consente di revocare una singola sessione o tutte e registra i reset e gli accessi con password temporanea. Un cambio password mantiene la sessione corrente e chiude le altre. In self-hosted, `PATCH /api/admin/accounts/<accountId>` sospende o riattiva l’account; l’autenticazione API e il worker controllano lo stato attivo prima di autorizzare una sessione o completare un lavoro.
 
 ## Aggiungere un lavoro worker
 

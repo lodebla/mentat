@@ -70,6 +70,22 @@ export default function AdminPage() {
       setMessage(error instanceof MentatApiError ? error.message : 'Impossibile inviare il link di verifica.');
     }
   }
+  async function changeAccountStatus(account: AdminAccount, active: boolean) {
+    setBusy(true);
+    setMessage(active ? 'Riattivazione dell’account…' : 'Disattivazione dell’account…');
+    try {
+      const updated = await client.updateAccountStatus(account.accountId, { active });
+      setAccounts((current) => current.map((entry) => entry.accountId === updated.accountId ? updated : entry));
+      setMessage(active
+        ? 'Account riattivato. I dati e le scadenze restano invariati; gli accessi precedenti non tornano validi.'
+        : 'Account disattivato. Accessi e nuovi lavori sono sospesi; i dati e le scadenze restano invariati.');
+    } catch (error) {
+      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile cambiare lo stato dell’account.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
 
   if (loading) return <main><h1>Amministrazione</h1><p role="status">Caricamento della configurazione…</p></main>;
   if (!session?.isAdmin || !configuration || configuration.deploymentMode !== 'self-hosted') {
@@ -80,6 +96,7 @@ export default function AdminPage() {
     <main>
       <h1>Amministrazione dell’istanza</h1>
       <p>Accesso effettuato come {session.email}. Questa schermata mostra configurazione e account, non i contenuti o i progressi dei learner.</p>
+      <p><a href="/account">Account e accessi personali</a></p>
       <h2>Configurazione</h2>
       <ul>
         <li>Modalità: self-hosted</li>
@@ -109,10 +126,19 @@ export default function AdminPage() {
               <strong>{account.email}</strong>
               {account.username ? ` — ${account.username}` : ''}
               {account.isAdmin ? ' — amministratore e learner' : ' — learner'}
+              {account.active ? ' — account attivo' : ' — account disattivato'}
               {account.emailVerified ? ' — email verificata' : configuration.emailEnabled ? ' — email da verificare' : ' — email non verificata'}
               {!account.emailVerified && configuration.emailEnabled && (
-                <> — <button type="button" onClick={() => void resendVerification(account)}>Invia link di verifica</button></>
+                <> — <button type="button" disabled={busy} onClick={() => void resendVerification(account)}>Invia link di verifica</button></>
               )}
+              {' — '}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void changeAccountStatus(account, !account.active)}
+              >
+                {account.active ? 'Disattiva account' : 'Riattiva account'}
+              </button>
             </li>
           ))}
         </ul>
