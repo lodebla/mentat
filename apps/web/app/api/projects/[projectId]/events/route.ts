@@ -1,3 +1,6 @@
+import { Value } from '@sinclair/typebox/value';
+import { listProjectModelVerificationWorks, type ProjectModelVerificationWorkRecord } from '@mentat/db';
+import { ProvisionalProjectEventSchema, type ProvisionalProjectEvent } from '@mentat/contract';
 import { authenticatedSession } from '../../../../../src/lib/auth';
 import { controlEvent, confirmedProjectEvent, projectEventFromRow, type ProjectEventRow } from '../../../../../src/lib/project-events';
 import { errorResponse } from '../../../../../src/lib/http';
@@ -8,6 +11,14 @@ export const dynamic = 'force-dynamic';
 
 const projectStreamProtocolVersion = 1;
 const deliveryIndexRetentionDays = 7;
+interface ProvisionalWorkState {
+  attemptNumber: number | null;
+  text: string;
+  interrupted: boolean;
+  retracted: boolean;
+  progressSeconds: number | null;
+  busyAttempt: number | null;
+}
 
 export async function GET(
   request: Request,
@@ -63,6 +74,8 @@ export async function GET(
   let closed = false;
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
   let onNotification: ((notifiedProjectId: string) => void) | undefined;
+  let firstWorkPoll = true;
+  const workStates = new Map<string, ProvisionalWorkState>();
 
   const stream = new ReadableStream<Uint8Array>({
     start(streamController) {
@@ -93,6 +106,132 @@ export async function GET(
         close();
       };
       const onAbort = () => close();
+      const sendProvisional = (event: ProvisionalProjectEvent): boolean => {
+        if (!Value.Check(ProvisionalProjectEventSchema, event)) {
+          sendControl('resync', { v: 1, reason: 'unknown_event_type' });
+          return false;
+        }
+        send(`event: provisional\ndata: ${JSON.stringify(event)}\n\n`);
+        return !closed;
+      };
+      const sendWorkText = (
+        work: ProjectModelVerificationWorkRecord,
+        kind: 'work_delta' | 'work_retracted' | 'work_snapshot' | 'work_interrupted',
+        text: string,
+        position: number,
+      ): boolean => sendProvisional({
+        v: 1,
+        projectId,
+        kind,
+        workId: work.workId,
+        afterSeq: work.afterSeq,
+        position,
+        text,
+      });
+      const pollWork = async () => {
+        const works = await listProjectModelVerificationWorks(runtimeState.database.pool, projectId);
+        const currentWorkIds = new Set(works.map((work) => work.workId));
+        for (const workId of workStates.keys()) {
+          if (!currentWorkIds.has(workId)) workStates.delete(workId);
+        }
+        const initial = firstWorkPoll;
+        const now = runtimeState.clock.now().getTime();
+        for (const work of works) {
+          let state = workStates.get(work.workId);
+          if (!state) {
+            state = {
+              attemptNumber: work.attemptNumber,
+              text: '',
+              interrupted: false,
+              retracted: false,
+              progressSeconds: null,
+              busyAttempt: null,
+            };
+            workStates.set(work.workId, state);
+          } else if (state.attemptNumber !== work.attemptNumber) {
+            if (state.text && !sendWorkText(work, 'work_retracted', '', 0)) return;
+            state.attemptNumber = work.attemptNumber;
+            state.text = '';
+            state.interrupted = false;
+            state.retracted = false;
+            state.progressSeconds = null;
+            state.busyAttempt = null;
+          }
+
+          const text = work.partialText && !work.partialTextRetracted && work.validation !== 'refused'
+            ? work.partialText
+            : '';
+          if (work.partialTextRetracted && !state.retracted) {
+            if ((state.text || work.partialText) && !sendWorkText(work, 'work_retracted', '', 0)) return;
+            state.text = '';
+            state.interrupted = false;
+            state.retracted = true;
+          }
+
+          if (work.status === 'failed' || work.status === 'uncertain') {
+            if (text && (!state.interrupted || state.text !== text)) {
+              if (!sendWorkText(work, 'work_interrupted', text, text.length)) return;
+              state.text = text;
+              state.interrupted = true;
+            }
+            continue;
+          }
+
+          const finished = work.status !== 'queued' && work.status !== 'running';
+          if (finished) {
+            if (state.text && !sendWorkText(work, 'work_retracted', '', 0)) return;
+            state.text = '';
+            state.retracted = true;
+            continue;
+          }
+
+          if (text && !state.interrupted && !state.retracted) {
+            if (!state.text) {
+              const kind = initial ? 'work_snapshot' : 'work_delta';
+              const position = initial ? text.length : 0;
+              if (!sendWorkText(work, kind, text, position)) return;
+              state.text = text;
+            } else if (text.startsWith(state.text)) {
+              const delta = text.slice(state.text.length);
+              if (delta && !sendWorkText(work, 'work_delta', delta, state.text.length)) return;
+              state.text = text;
+            } else if (!sendWorkText(work, 'work_snapshot', text, text.length)) {
+              return;
+            } else {
+              state.text = text;
+            }
+          }
+
+          if (work.status === 'queued' && work.attemptStatus === 'rejected' &&
+              work.attemptNumber !== null && state.busyAttempt !== work.attemptNumber) {
+            const waitSeconds = Math.max(0, Math.ceil((work.availableAt.getTime() - now) / 1_000));
+            if (!sendProvisional({
+              v: 1,
+              projectId,
+              kind: 'provider_busy',
+              workId: work.workId,
+              afterSeq: work.afterSeq,
+              waitSeconds,
+            })) return;
+            state.busyAttempt = work.attemptNumber;
+          }
+          if (work.status === 'running' && work.startedAt) {
+            const elapsedSeconds = Math.max(0, Math.floor((now - work.startedAt.getTime()) / 1_000));
+            if (state.progressSeconds !== elapsedSeconds) {
+              if (!sendProvisional({
+                v: 1,
+                projectId,
+                kind: 'work_progress',
+                workId: work.workId,
+                afterSeq: work.afterSeq,
+                elapsedSeconds,
+              })) return;
+              state.progressSeconds = elapsedSeconds;
+            }
+          }
+        }
+        firstWorkPoll = false;
+      };
       const poll = async () => {
         if (closed || polling) return;
         polling = true;
@@ -126,56 +265,57 @@ export async function GET(
               return;
             }
           }
-          if (cursor === latestSeq) return;
+          if (cursor < latestSeq) {
+            const events = await runtimeState.database.pool.query<ProjectEventRow>(
+              `SELECT e.seq, e.event_id, e.project_id, e.schema_version, e.session_id, e.event_type,
+                      e.occurred_at, e.recorded_at, e.caused_by, e.refs, e.support_deleted,
+                      CASE WHEN e.event_type IN ('project_creation_accepted', 'project_created', 'project_archived', 'project_creation_failed') THEN jsonb_build_object(
+                        'projectId', p.id,
+                        'topic', p.topic,
+                        'goal', p.goal,
+                        'status', p.status,
+                        'asOfSeq', (SELECT COALESCE(max(current_event.seq), 0)::int
+                                    FROM project_events current_event WHERE current_event.project_id = p.id),
+                        'createdAt', p.created_at,
+                        'updatedAt', p.updated_at
+                      ) ELSE e.data END AS data
+               FROM project_event_deliveries d
+               JOIN project_events e ON e.project_id = d.project_id AND e.seq = d.seq
+               JOIN projects p ON p.id = e.project_id
+               WHERE d.project_id = $1 AND p.account_id = $2 AND d.seq > $3
+               ORDER BY d.seq LIMIT 100`,
+              [projectId, session.accountId, cursor],
+            );
+            if (events.rows.length === 0 || events.rows[0]?.seq !== cursor + 1) {
+              sendControl('resync', { v: 1, reason: 'cursor_expired' });
+              return;
+            }
 
-          const events = await runtimeState.database.pool.query<ProjectEventRow>(
-            `SELECT e.seq, e.event_id, e.project_id, e.schema_version, e.session_id, e.event_type,
-                    e.occurred_at, e.recorded_at, e.caused_by, e.refs, e.support_deleted,
-                    CASE WHEN e.event_type IN ('project_creation_accepted', 'project_created', 'project_archived', 'project_creation_failed') THEN jsonb_build_object(
-                      'projectId', p.id,
-                      'topic', p.topic,
-                      'goal', p.goal,
-                      'status', p.status,
-                      'asOfSeq', (SELECT COALESCE(max(current_event.seq), 0)::int
-                                  FROM project_events current_event WHERE current_event.project_id = p.id),
-                      'createdAt', p.created_at,
-                      'updatedAt', p.updated_at
-                    ) ELSE e.data END AS data
-             FROM project_event_deliveries d
-             JOIN project_events e ON e.project_id = d.project_id AND e.seq = d.seq
-             JOIN projects p ON p.id = e.project_id
-             WHERE d.project_id = $1 AND p.account_id = $2 AND d.seq > $3
-             ORDER BY d.seq LIMIT 100`,
-            [projectId, session.accountId, cursor],
-          );
-          if (events.rows.length === 0 || events.rows[0]?.seq !== cursor + 1) {
-            sendControl('resync', { v: 1, reason: 'cursor_expired' });
-            return;
+            let expectedSeq = cursor + 1;
+            for (const row of events.rows) {
+              if (row.seq !== expectedSeq) {
+                sendControl('resync', { v: 1, reason: 'delivery_gap' });
+                return;
+              }
+              if (row.schema_version > projectStreamProtocolVersion) {
+                sendControl('client_outdated', {
+                  v: 1,
+                  reason: 'protocol_incompatible',
+                  requiredProtocol: row.schema_version,
+                });
+                return;
+              }
+              const event = projectEventFromRow(row);
+              if (!event) {
+                sendControl('resync', { v: 1, reason: 'unknown_event_type' });
+                return;
+              }
+              send(confirmedProjectEvent(event));
+              cursor = row.seq;
+              expectedSeq += 1;
+            }
           }
-
-          let expectedSeq = cursor + 1;
-          for (const row of events.rows) {
-            if (row.seq !== expectedSeq) {
-              sendControl('resync', { v: 1, reason: 'delivery_gap' });
-              return;
-            }
-            if (row.schema_version > projectStreamProtocolVersion) {
-              sendControl('client_outdated', {
-                v: 1,
-                reason: 'protocol_incompatible',
-                requiredProtocol: row.schema_version,
-              });
-              return;
-            }
-            const event = projectEventFromRow(row);
-            if (!event) {
-              sendControl('resync', { v: 1, reason: 'unknown_event_type' });
-              return;
-            }
-            send(confirmedProjectEvent(event));
-            cursor = row.seq;
-            expectedSeq += 1;
-          }
+          await pollWork();
         } catch (error) {
           console.error('Project event stream polling failed:', error);
           close();
