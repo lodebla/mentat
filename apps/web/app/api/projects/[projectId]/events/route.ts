@@ -123,7 +123,7 @@ export async function GET(
           const events = await runtimeState.database.pool.query<ProjectEventRow>(
             `SELECT e.seq, e.event_id, e.project_id, e.schema_version, e.session_id, e.event_type,
                     e.occurred_at, e.recorded_at, e.caused_by, e.refs,
-                    jsonb_build_object(
+                    CASE WHEN starts_with(e.event_type, 'project_') THEN jsonb_build_object(
                       'projectId', p.id,
                       'topic', p.topic,
                       'goal', p.goal,
@@ -132,7 +132,7 @@ export async function GET(
                                   FROM project_events current_event WHERE current_event.project_id = p.id),
                       'createdAt', p.created_at,
                       'updatedAt', p.updated_at
-                    ) AS data
+                    ) ELSE e.data END AS data
              FROM project_event_deliveries d
              JOIN project_events e ON e.project_id = d.project_id AND e.seq = d.seq
              JOIN projects p ON p.id = e.project_id

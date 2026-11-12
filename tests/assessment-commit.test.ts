@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { Pool } from 'pg';
+import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ExerciseView, ModelConfigurationRequest } from '../packages/contract/src/index';
 import { MentatApiError, MentatClient, newCommandId } from '../packages/sdk/src/index';
@@ -62,7 +62,7 @@ let providerAddress = '';
 let providerRequests = 0;
 let providerScript: ProviderStep[] = [];
 let server: ReturnType<typeof createServer>;
-let database: Pool;
+let database: DatabaseConnection;
 let client: MentatClient;
 
 function learnerAnswerOf(body: unknown): string {
@@ -141,7 +141,7 @@ async function createReadyProject(topic: string): Promise<string> {
 /** The administration command belongs to E05; until it exists the fixture is seeded at the boundary. */
 async function seedExercise(projectId: string, item: unknown): Promise<string> {
   const exerciseId = randomUUID();
-  await database.query(
+  await database.pool.query(
     `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, shown_at)
      SELECT $1, account_id, id, $2::jsonb, 'replication-lag', 1, now() FROM projects WHERE id = $3`,
     [exerciseId, JSON.stringify(item), projectId],
@@ -176,7 +176,7 @@ describe('transactional contracts of evaluative work', () => {
 
     environment = await createTestEnvironment({ startWeb: true, startWorker: true });
     baseUrl = environment.baseUrl ?? '';
-    database = new Pool({ connectionString: environment.databaseUrl, max: 4 });
+    database = createDatabase(environment.databaseUrl);
     const bootstrap = await createBootstrapCode(environment);
     const response = await fetch(`${baseUrl}/api/auth/bootstrap`, {
       method: 'POST',
@@ -205,7 +205,7 @@ describe('transactional contracts of evaluative work', () => {
   }, 120_000);
 
   afterAll(async () => {
-    await database?.end();
+    await database?.pool.end();
     await environment?.close();
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
   }, 60_000);
@@ -429,7 +429,7 @@ describe('transactional contracts of evaluative work', () => {
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: openAnswer });
 
     // The commit needs the project row: holding it keeps the worker between "received" and "commit".
-    const blocker = await database.connect();
+    const blocker = await database.pool.connect();
     try {
       const release = holdNextProviderResponse();
       await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
@@ -463,7 +463,7 @@ describe('transactional contracts of evaluative work', () => {
     const exerciseId = await seedExercise(projectId, openItem);
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: openAnswer });
 
-    const blocker = await database.connect();
+    const blocker = await database.pool.connect();
     try {
       const release = holdNextProviderResponse();
       await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
