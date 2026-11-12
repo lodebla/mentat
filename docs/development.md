@@ -122,6 +122,15 @@ docker compose exec -T app pnpm mentat reactivate-account --email learner@exampl
 
 La disattivazione invalida gli accessi, impedisce il login e i nuovi lavori; la riattivazione non ripristina le sessioni precedenti. Non si eliminano progetti o dati di apprendimento e non si spostano le scadenze FSRS. Promemoria e pianificazione delle review non hanno ancora una persistenza in questo skeleton: i futuri consumatori devono escludere gli account con `deactivated_at` valorizzato.
 
+Per una richiesta di cancellazione mirata dell’interessato, l’operatore imposta l’ID ricevuto in `PROJECT_ID` o `SESSION_ID` e usa soltanto l’ID:
+
+```sh
+docker compose exec -T app pnpm mentat erase --project "$PROJECT_ID"
+docker compose exec -T app pnpm mentat erase --session "$SESSION_ID"
+```
+
+Il comando rimuove i dati e i derivati interessati, invalida i lavori pendenti, conserva il registro minimo per il restore e stampa solo l’esito. Non cancella l’account e non aggiunge un’azione nell’interfaccia.
+
 Per abilitare verifica e recupero email, configurare `MENTAT_SMTP_URL`, `MENTAT_SMTP_FROM` e `MENTAT_PUBLIC_URL` nell’ambiente Compose. URL e mittente SMTP devono essere configurati insieme e l’URL pubblico deve essere raggiungibile dal browser del destinatario. Bootstrap, account creati dall’amministratore e registrazione managed richiedono verifica prima del login; i link di verifica/reset sono monouso e scadono dopo 30 minuti. In `MENTAT_DEPLOYMENT_MODE=managed` SMTP e URL pubblico sono obbligatori, la registrazione è aperta e bootstrap/creazione del token iniziale sono disabilitati. Gli invii di registrazione e reset non rivelano se un’email è registrata.
 
 ### Account di prova e telemetria

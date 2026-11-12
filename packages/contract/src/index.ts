@@ -481,6 +481,7 @@ const projectEventEnvelopeProperties = {
   recordedAt: IsoDateTimeSchema,
   causedBy: Type.Optional(UuidV7Schema),
   refs: ProjectEventRefsSchema,
+  supportDeletionNote: Type.Optional(Type.Literal('supporto cancellato su richiesta')),
 };
 
 function confirmedProjectEventSchema<T extends string, S extends TSchema>(type: T, data: S) {
@@ -501,6 +502,14 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('exercise_evaluation_failed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_retried', ExerciseViewSchema),
   confirmedProjectEventSchema('review_budget_reserved', ReviewBudgetReservationViewSchema),
+  confirmedProjectEventSchema(
+    'session_support_deleted',
+    Type.Object({ status: Type.Literal('redacted') }, { additionalProperties: false }),
+  ),
+  confirmedProjectEventSchema(
+    'project_support_deleted',
+    Type.Object({ status: Type.Literal('redacted') }, { additionalProperties: false }),
+  ),
 ] as const;
 
 export const ProjectEventTypeValues = projectEventSchemas.map((event) => event.properties.type.const);
