@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Pool } from 'pg';
@@ -17,6 +18,14 @@ export interface TestEnvironmentOptions {
   readonly clock?: Clock;
   readonly startWeb?: boolean;
   readonly startWorker?: boolean;
+  readonly deploymentMode?: 'self-hosted' | 'managed';
+  readonly allowUsernames?: boolean;
+  readonly allowInsecureCookies?: boolean;
+  readonly smtp?: {
+    readonly url: string;
+    readonly from: string;
+    readonly publicUrl?: string;
+  };
 }
 
 interface ManagedProcess {
@@ -53,7 +62,17 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   childEnvironment.DATABASE_URL = databaseUrl;
   childEnvironment.MENTAT_TEST_MODE = '1';
   childEnvironment.MENTAT_TEST_NOW = testNow;
-  childEnvironment.MENTAT_ALLOW_INSECURE_COOKIES = '1';
+  childEnvironment.MENTAT_ALLOW_INSECURE_COOKIES = options.allowInsecureCookies === false ? '0' : '1';
+  childEnvironment.MENTAT_DEPLOYMENT_MODE = options.deploymentMode ?? 'self-hosted';
+  if (options.allowUsernames) childEnvironment.MENTAT_ALLOW_USERNAMES = 'true';
+  else delete childEnvironment.MENTAT_ALLOW_USERNAMES;
+  if (options.smtp) {
+    childEnvironment.MENTAT_SMTP_URL = options.smtp.url;
+    childEnvironment.MENTAT_SMTP_FROM = options.smtp.from;
+  } else {
+    delete childEnvironment.MENTAT_SMTP_URL;
+    delete childEnvironment.MENTAT_SMTP_FROM;
+  }
   childEnvironment.NEXT_DIST_DIR = `.next-test-${databaseName}`;
 
   let currentBaseUrl: string | null = null;
@@ -72,11 +91,13 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
 
     async function startWeb(): Promise<void> {
       if (!options.startWeb) return;
+      const port = await allocatePort();
       const webEnvironment: NodeJS.ProcessEnv = {
         ...childEnvironment,
         NODE_ENV: 'development',
         HOST: '127.0.0.1',
-        PORT: '0',
+        PORT: String(port),
+        ...(options.smtp ? { MENTAT_PUBLIC_URL: options.smtp.publicUrl ?? `http://127.0.0.1:${port}` } : {}),
       };
       const webProcess = startManaged('web', process.execPath, ['--import', 'tsx', webServer], webEnvironment);
       children.push(webProcess);
@@ -89,6 +110,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
     }
 
     async function startServices(): Promise<void> {
+      childEnvironment.MENTAT_TEST_NOW = clock.now().toISOString();
       await startWorker();
       await startWeb();
     }
@@ -201,4 +223,25 @@ async function stopProcesses(processes: readonly ManagedProcess[]): Promise<void
       await exit;
     }
   }
+}
+async function allocatePort(): Promise<number> {
+  const server = createServer();
+  let resolveListening!: () => void;
+  let rejectListening!: (error: Error) => void;
+  const listening = new Promise<void>((resolve, reject) => {
+    resolveListening = resolve;
+    rejectListening = reject;
+  });
+  server.once('error', rejectListening);
+  server.listen(0, '127.0.0.1', resolveListening);
+  await listening;
+  const address = server.address();
+  if (!address || typeof address === 'string') {
+    throw new Error('The test web server did not get a TCP port.');
+  }
+
+  await new Promise<void>((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  });
+  return address.port;
 }

@@ -1,23 +1,33 @@
 import { randomUUID } from 'node:crypto';
 import { Value } from '@sinclair/typebox/value';
 import { BootstrapRequestSchema } from '@mentat/contract';
-import { createSession, hashPassword, hashSecret } from '../../../../src/lib/auth';
+import { createSession, hashPassword, hashSecret, issueEmailToken } from '../../../../src/lib/auth';
+import { logAuthenticationEmailFailure, sendAuthenticationEmail } from '../../../../src/lib/email';
 import { errorResponse, jsonResponse, readJson } from '../../../../src/lib/http';
 import { getRuntime } from '../../../../src/lib/runtime';
 
 export const runtime = 'nodejs';
 
 export async function POST(request: Request): Promise<Response> {
+  const runtimeState = await getRuntime();
+  if (runtimeState.auth.deploymentMode !== 'self-hosted') {
+    return errorResponse('not_found', 'Resource not found.', 404);
+  }
+
   const input: unknown = await readJson(request);
   if (!Value.Check(BootstrapRequestSchema, input)) {
     return errorResponse('invalid_request', 'Enter a valid one-time code, email, and password of at least 12 characters.', 400);
   }
+  if (!runtimeState.auth.usernameLoginEnabled && input.username !== undefined) {
+    return errorResponse('invalid_request', 'Username login is disabled for this instance.', 400);
+  }
 
-  const runtimeState = await getRuntime();
   const now = runtimeState.clock.now();
   const accountId = randomUUID();
-  const passwordHash = await hashPassword(input.password);
   const client = await runtimeState.database.pool.connect();
+  let verificationToken: string | null = null;
+  const email = input.email.trim().toLowerCase();
+  const username = input.username?.trim().toLowerCase() ?? null;
 
   try {
     await client.query('BEGIN');
@@ -37,25 +47,44 @@ export async function POST(request: Request): Promise<Response> {
       return errorResponse('bootstrap_code_invalid', 'The one-time code is invalid, expired, or already used.', 403);
     }
 
-    const email = input.email.trim().toLowerCase();
+    const passwordHash = await hashPassword(input.password);
     await client.query(
-      'INSERT INTO accounts (id, email, password_hash, is_admin, created_at) VALUES ($1, $2, $3, true, $4)',
-      [accountId, email, passwordHash, now],
+      'INSERT INTO accounts (id, email, username, password_hash, is_admin, created_at) VALUES ($1, $2, $3, $4, true, $5)',
+      [accountId, email, username, passwordHash, now],
     );
+    if (runtimeState.auth.emailEnabled) {
+      verificationToken = await issueEmailToken(client, accountId, 'verify_email', now);
+    }
     await client.query('UPDATE bootstrap_codes SET consumed_at = $2 WHERE token_hash = $1', [hashSecret(input.code), now]);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
     const errorCode = error && typeof error === 'object' && 'code' in error ? error.code : null;
+    console.error('Account bootstrap failed with database code:', errorCode ?? 'unknown');
     if (errorCode === '23505') {
       return errorResponse('bootstrap_closed', 'The first account has already been created.', 409);
     }
-    console.error('Account bootstrap failed:', error);
     return errorResponse('bootstrap_failed', 'The first account could not be created.', 500);
   } finally {
     client.release();
   }
 
-  const created = await createSession(runtimeState, accountId, input.email.trim().toLowerCase());
+  if (verificationToken) {
+    try {
+      await sendAuthenticationEmail({ to: email, purpose: 'verify_email', token: verificationToken });
+    } catch (error) {
+      logAuthenticationEmailFailure(error);
+      return errorResponse('email_delivery_failed', 'The account was created, but its verification email could not be sent.', 503);
+    }
+    return jsonResponse({ message: 'Check your email for a one-time verification link before signing in.' }, 202);
+  }
+
+  const created = await createSession(runtimeState, {
+    accountId,
+    email,
+    username,
+    isAdmin: true,
+    emailVerified: false,
+  });
   return jsonResponse(created.session, 201, { 'set-cookie': created.cookie });
 }

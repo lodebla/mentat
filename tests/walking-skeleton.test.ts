@@ -59,7 +59,9 @@ describe('walking skeleton public API and CLI', () => {
 
     const code = await createBootstrapCode(environment);
     const client = clientAtCurrentAddress();
-    const account = await client.bootstrap({ code, email: 'first@example.test', password: 'a-long-test-password' });
+    const bootstrapResult = await client.bootstrap({ code, email: 'first@example.test', password: 'a-long-test-password' });
+    if ('message' in bootstrapResult) throw new Error(bootstrapResult.message);
+    const account = bootstrapResult;
     expect(account.email).toBe('first@example.test');
     expect(cookie).toContain('mentat_session=');
     await expect(client.getSession()).resolves.toEqual(account);

@@ -7,8 +7,16 @@ knowledge:
   - observed
 sources:
   - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 311-313, 477-506"
-  - ".scratch/mentat-fondamenta/issues/07-engine-di-validita-e-riconferma.md | 17eade8e27465b8db1da73a5a023e08e894eced8 | lines 11-28"
   - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
+  - ".scratch/mentat-fondamenta/spec.md | 26adaa02513cfe8bd9b0ae1b01c76a16b0d48384 | lines 306-318"
+  - ".scratch/mentat-mvp/issues/16-account-segreti-consensi-cancellazione.md | ea2f722b787b994f7762ba76066a0e546382e66e | lines 119-125"
+  - "apps/web/src/lib/config.ts | b3a02765609be9e3c2cd6b1aeb19128701d75982"
+  - "apps/web/src/lib/auth.ts | a3cf15a4317d5710a345d5ad496f930e2f9ccdd7"
+  - "apps/web/app/api/admin/accounts/route.ts | d81113b64faf362040717738321a1b70342a1131"
+  - "apps/web/app/api/projects/[projectId]/route.ts | bb79f0ab4509dcf8c082122b6bf0a33724fd07e1"
+  - "apps/web/app/api/projects/[projectId]/events/route.ts | 2de3e97592be7674fdd5ea623f240ee83ae50e56"
+  - "tests/accounts.test.ts | 8e8180e438a65187d7ac33daa1a6a612e7028b2e"
+  - ".scratch/mentat-fondamenta/issues/07-engine-di-validita-e-riconferma.md | b3251eee0659febb46dd3f49def0cae0c191c33a | lines 11-28"
   - "packages/engine/src/index.ts | e0cb4b3e6a1d586e0ad6e78ea05c7a254fe93665 | lines 1-138"
   - "packages/engine/src/elo.ts | 3433cb6c586a18e18b16beacd2ff24c2781665e1 | lines 1-330"
   - "packages/engine/src/elo.test.ts | 0de5f6e2dd64785cb095c5aa29f3a518c1bc9bea | lines 1-503"
@@ -24,7 +32,7 @@ sources:
 
 # Panoramica dell'architettura
 
-Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer; E02 implementa calcolo e ricalcolo Elo puri, senza somministrazione o persistenza. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
+Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer; E02 implementa calcolo e ricalcolo Elo puri, senza somministrazione o persistenza. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
 
 ## Principio
 
@@ -75,6 +83,12 @@ Decisione dell'autore: quattro seam soltanto.
 `apps/web` valida il contratto TypeBox e usa `packages/sdk`; la creazione di un progetto è una ricevuta `accepted`, completata dal worker e confermata da SSE/snapshot. `packages/db` contiene schema Drizzle e migrazioni SQL incrementali. `apps/cli` emette il codice monouso iniziale. I test API ed e2e avviano web e worker reali con database temporanei Postgres.
 
 Sostituti ammessi solo ai confini del sistema: provider controllato al confine di pi-ai, orologio iniettato, origini Git/HTTP e DNS locali di test, cattura di email e push. Nessun seam sul worker e nessun test degli interni.
+
+## Implementazione F02
+
+Gli account hanno ruoli amministratore e learner. Il bootstrap self-hosted richiede un codice monouso e si chiude dopo il primo account; l’amministratore gestisce gli account da una vista che espone solo metadati. Le autorizzazioni per proprietario valgono anche per API e SSE; non danno però protezione dai responsabili dell’host o del database, che possono leggere i dati. Email e password sono sempre richieste; nel self-hosted configurato lo username è un alias di login.
+
+SMTP è facoltativo nel self-hosted e obbligatorio in modalità managed. Quando attivo, verifica dell’email e reset password usano link monouso; senza SMTP il login con password funziona e il recupero self-hosted usa la CLI. Variabili e procedure sono descritte in [Sviluppo](../development.md).
 
 ## Engine del progresso e dello storico (F03/F07)
 
