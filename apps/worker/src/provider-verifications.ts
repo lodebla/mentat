@@ -439,11 +439,16 @@ export async function processProviderVerification(input: ProviderVerificationWor
       });
       await stopPartialSave();
       const usage = usageForCost(result.observedUsage);
-      const cost = costOfInvocation({
+      const estimate = costOfInvocation({
         attemptClass: 'received',
         accessMode: configuration.accessMode,
         ...(usage ? { usage } : {}),
         ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}),
+      });
+      const cost = result.providerReportedUsd === undefined ? estimate : costOfInvocation({
+        attemptClass: 'received',
+        accessMode: configuration.accessMode,
+        providerReportedUsd: result.providerReportedUsd,
       });
       const completedAt = input.now();
       await recordProviderAttemptReceived(database.pool, {
@@ -451,6 +456,8 @@ export async function processProviderVerification(input: ProviderVerificationWor
         rawOutput: result.message,
         tokenUsage: storedUsage(result.observedUsage),
         costUsd: cost.usd,
+        catalogEstimateUsd: estimate.usd,
+        providerReportedUsd: result.providerReportedUsd ?? null,
         costProvenance: cost.provenance,
         completedAt,
         durationMs: Math.round(result.durationMs),

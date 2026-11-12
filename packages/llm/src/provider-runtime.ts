@@ -31,6 +31,7 @@ export interface PiAiInvocationInput {
 export interface PiAiInvocationResult {
   readonly message: AssistantMessage;
   readonly observedUsage?: ObservedUsage;
+  readonly providerReportedUsd?: number;
   readonly response?: ProviderResponse;
   readonly firstTokenMs?: number;
   readonly durationMs: number;
@@ -199,6 +200,7 @@ export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvoca
     return {
       message,
       ...(usageObserver.value() ? { observedUsage: usageObserver.value() } : {}),
+      ...(usageObserver.providerReportedUsd() === undefined ? {} : { providerReportedUsd: usageObserver.providerReportedUsd() }),
       ...(response === undefined ? {} : { response }),
       ...(firstTokenMs === undefined ? {} : { firstTokenMs }),
       durationMs: performance.now() - started,

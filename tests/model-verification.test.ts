@@ -12,7 +12,7 @@ let adminCookie = '';
 let providerAddress = '';
 let providerRequests: Record<string, unknown>[] = [];
 let providerAuthorizations: string[] = [];
-let nextProviderResponse: 'success' | 'missing_usage' | 'busy' | 'quota' | 'unauthorized' | 'server_error' | 'invalid_tool' | 'invalid_tool_text' | 'interrupted' | 'delayed_success' = 'success';
+let nextProviderResponse: 'success' | 'reported_cost' | 'missing_usage' | 'busy' | 'quota' | 'unauthorized' | 'server_error' | 'invalid_tool' | 'invalid_tool_text' | 'interrupted' | 'delayed_success' = 'success';
 let server: ReturnType<typeof createServer>;
 let controlledResponseStarted: Promise<void> = Promise.resolve();
 let controlledResponseGate: Promise<void> = Promise.resolve();
@@ -34,7 +34,7 @@ function writeTextChunk(response: ServerResponse, text: string): void {
   })}\n\n`);
 }
 
-function sendToolResponse(response: ServerResponse, argumentsValue: Record<string, unknown> = { ready: true, summary: 'streamed' }, includeUsage = true): void {
+function sendToolResponse(response: ServerResponse, argumentsValue: Record<string, unknown> = { ready: true, summary: 'streamed' }, includeUsage = true, cost?: number): void {
   if (!response.headersSent) response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
   response.write(`data: ${JSON.stringify({
     id: 'controlled',
@@ -54,7 +54,7 @@ function sendToolResponse(response: ServerResponse, argumentsValue: Record<strin
       finish_reason: null,
     }],
   })}\n\n`);
-  response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }], ...(includeUsage ? { usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 } } : {}) })}\n\n`);
+  response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }], ...(includeUsage ? { usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15, ...(cost === undefined ? {} : { cost }) } } : {}) })}\n\n`);
   response.end('data: [DONE]\n\n');
 }
 
@@ -107,7 +107,7 @@ async function startControlledProvider(): Promise<void> {
       }
       sendToolResponse(response, responseMode === 'invalid_tool'
         ? { ready: true, summary: 'streamed', unapproved: true }
-        : undefined, responseMode !== 'missing_usage');
+        : undefined, responseMode !== 'missing_usage', responseMode === 'reported_cost' ? 0.123 : undefined);
     })();
   });
   server.listen(0, '127.0.0.1');
@@ -684,6 +684,18 @@ describe('tracked provider model verification', () => {
       cost: { usd: null, provenance: 'unknown' },
     });
   }, 30_000);
+  it('records an amount communicated by the provider without treating pi-ai estimates as reported', async () => {
+    const config = await configureLocalModel('reviewer');
+    nextProviderResponse = 'reported_cost';
+    const receipt = await apiClient().verifyModel({ role: 'reviewer', modelConfigId: config.modelConfigId, approved: true });
+    const finished = await eventually(() => getSnapshot(receipt.verificationId), (value) => value.status === 'passed', 'Verification did not finish.');
+    expect((finished.attempts as Array<Record<string, unknown>>)[0]).toMatchObject({
+      providerReportedUsd: 0.123,
+      catalogEstimateUsd: null,
+      cost: { usd: 0.123, provenance: 'provider_reported' },
+    });
+  }, 30_000);
+
   it('marks readiness false, rejects writes, and closes project streams during web shutdown', async () => {
     const project = await createReadyProject();
     const stream = await openProjectStream(project.projectId, project.afterSeq);

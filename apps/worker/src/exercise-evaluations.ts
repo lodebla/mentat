@@ -269,11 +269,16 @@ async function runReviewerCycle(
         },
       });
       const usage = usageForCost(response.observedUsage);
-      const cost = costOfInvocation({
+      const estimate = costOfInvocation({
         attemptClass: 'received',
         accessMode: configuration.accessMode,
         ...(usage ? { usage } : {}),
         ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}),
+      });
+      const cost = response.providerReportedUsd === undefined ? estimate : costOfInvocation({
+        attemptClass: 'received',
+        accessMode: configuration.accessMode,
+        providerReportedUsd: response.providerReportedUsd,
       });
       // The raw output is persisted BEFORE validation, so a redelivery resumes without a new call.
       await recordProviderAttemptReceived(database.pool, {
@@ -281,6 +286,8 @@ async function runReviewerCycle(
         rawOutput: response.message,
         tokenUsage: storedUsage(response.observedUsage),
         costUsd: cost.usd,
+        catalogEstimateUsd: estimate.usd,
+        providerReportedUsd: response.providerReportedUsd ?? null,
         costProvenance: cost.provenance,
         completedAt: input.now(),
         durationMs: Math.round(response.durationMs),

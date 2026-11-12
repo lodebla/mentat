@@ -598,6 +598,8 @@ export const providerAttempts = pgTable(
     rawOutput: jsonb('raw_output').$type<Record<string, unknown>>(),
     tokenUsage: jsonb('token_usage').$type<Record<string, number>>(),
     costUsd: numeric('cost_usd'),
+    catalogEstimateUsd: numeric('catalog_estimate_usd'),
+    providerReportedUsd: numeric('provider_reported_usd'),
     costProvenance: text('cost_provenance'),
     partialText: text('partial_text'),
     partialTextAt: timestamp('partial_text_at', { withTimezone: true, mode: 'date' }),

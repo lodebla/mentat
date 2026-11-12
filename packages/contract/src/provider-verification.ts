@@ -207,6 +207,8 @@ export const ProviderAttemptSnapshotSchema = Type.Object({
   durationMs: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
   firstTokenMs: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
   usage: Type.Union([ProviderUsageSchema, Type.Null()]),
+  catalogEstimateUsd: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]),
+  providerReportedUsd: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]),
   cost: InvocationCostSchema,
 }, { additionalProperties: false });
 
