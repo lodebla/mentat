@@ -1,7 +1,7 @@
 export { fixedClock, systemClock } from './clock';
 export type { Clock } from './clock';
-export { planWithinBudget } from './budget';
-export type { BudgetCandidate, BudgetPlan } from './budget';
+export { planReviewQueue, planWithinBudget } from './budget';
+export type { BudgetCandidate, BudgetPlan, ReviewQueueCandidate } from './budget';
 export { calculateLearningState } from './progress';
 export type {
   AccessGrantedConcession,
@@ -143,6 +143,36 @@ export type {
 } from './selection';
 export type { ExerciseDifficultyBand } from './exercises';
 export type { PerceivedDifficulty } from './evidence';
+export {
+  ELO_ITEM_K,
+  ELO_LEARNER_K,
+  ELO_POLICY_VERSION,
+  ELO_PRIOR,
+  ELO_SCALE,
+  ELO_SCORE_MAPPING_VERSION,
+  applyEloUpdate,
+  calculateEloPrediction,
+  recalculateElo,
+} from './elo';
+export type {
+  EloDifficultyBand,
+  EloParameters,
+  EloPrediction,
+  EloPredictionInput,
+  EloRatingState,
+  EloLevel,
+} from './elo';
+export type {
+  EloPredictionUsedForUpdate,
+  EloSkipReason,
+  EloUpdateInput,
+  EloUpdateResult,
+} from './elo';
+export type {
+  EloRecalculationInput,
+  EloRecalculationObservation,
+  EloRecalculationResult,
+} from './elo';
 export {
   deriveRecallRating,
   getInitialMemorySchedulerPolicy,

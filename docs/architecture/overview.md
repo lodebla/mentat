@@ -6,12 +6,13 @@ knowledge:
   - decision
   - observed
 verified_against_commit: e4f88ba
+verified_against_commit: ed72fe736fef33f776908bad281779d0c4c64849
 sources:
-  - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 311-313, 477-506, 511-523"
+  - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 311-313, 413-435, 477-506, 511-523"
   - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
   - ".scratch/mentat-roadmap/spec.md | 15cbf64bbcbcb83fdc0fd240dd688ee464c597f7 | lines 136-159, 254-268"
   - ".scratch/mentat-roadmap/issues/02-validare-deterministicamente-una-struttura-proposta.md | 4154716328ca10c220bd4b1af4c7e93cb8ac6cff | lines 11-25"
-  - ".scratch/mentat-fondamenta/spec.md | 26adaa02513cfe8bd9b0ae1b01c76a16b0d48384 | lines 306-318"
+  - ".scratch/mentat-fondamenta/spec.md | 26adaa02513cfe8bd9b0ae1b01c76a16b0d48384 | lines 221-233, 306-318"
   - ".scratch/mentat-fondamenta/issues/07-engine-di-validita-e-riconferma.md | b3251eee0659febb46dd3f49def0cae0c191c33a | lines 11-28"
   - ".scratch/mentat-mvp/issues/16-account-segreti-consensi-cancellazione.md | ea2f722b787b994f7762ba76066a0e546382e66e | lines 119-125"
   - "apps/web/src/lib/config.ts | b3a02765609be9e3c2cd6b1aeb19128701d75982"
@@ -30,6 +31,21 @@ sources:
   - "packages/engine/src/exercises.test.ts | bc71c8992e10c51328625294d3fc3c1c692fab6a | lines 1-640"
   - "packages/engine/src/selection.ts | ae20c3d535348fa7924fa47cf0973dcc54592869 | lines 1-380"
   - "packages/engine/src/selection.test.ts | 755cecd6fbd0fb71a524aa0114bd1c90804ddfd7 | lines 1-464"
+  - "packages/engine/src/index.ts | ebab44640870001460fa9f48755067b57e80b48c | lines 1-181"
+  - "packages/engine/src/progress.ts | 12f091b071ba46f1e2fdc23b57dd47b8a6485ec7 | lines 1-875"
+  - "packages/engine/src/progress.test.ts | aa8df3c2dba5655b837bf200c0b0ed4319382edb | lines 1-1019"
+  - "packages/engine/src/elo.ts | 3433cb6c586a18e18b16beacd2ff24c2781665e1 | lines 1-330"
+  - "packages/engine/src/elo.test.ts | 0de5f6e2dd64785cb095c5aa29f3a518c1bc9bea | lines 1-503"
+  - "packages/engine/src/progress.ts | 12f091b071ba46f1e2fdc23b57dd47b8a6485ec7 | lines 567-586, 624-640, 795-800"
+  - "packages/engine/src/progress.test.ts | aa8df3c2dba5655b837bf200c0b0ed4319382edb | lines 487-537"
+  - "packages/engine/src/evidence.ts | b2ca1c462c7ba481e56e9304ceeb871024b77add | lines 1-100"
+  - "packages/engine/src/history.ts | ca056386c4e24422af459ce3ef964254f4d63bb8 | lines 1-349"
+  - "packages/engine/src/history.test.ts | 2fd8734da063952fe2e3ca21208a4a041019b732 | lines 1-432"
+  - "packages/engine/src/exercises.ts | 38052f6a058abb0d4463c2d522cd0618c90a0887 | lines 1-800"
+  - "packages/engine/src/exercises.test.ts | d1edb47dca974a9c2661e6f676f1b222ef3014a9 | lines 1-635"
+  - ".scratch/mentat-fondamenta/issues/09-engine-di-coda-e-budget-in-minuti.md | 134ea91e41182810797ab0e5c3cf310684ec4826 | lines 11-22"
+  - "packages/engine/src/budget.ts | bb0257da3e9031998bdf951ec1069f85c553cd73 | lines 47-130"
+  - "packages/engine/src/budget.test.ts | ecb985e9ec70d6158af57e924071c97706a189ba | lines 1-139"
   - "packages/engine/src/roadmap.ts | 65e94ff1abf7e240c6b20a557da6f108765ce5d6 | lines 1-200, 264-732, 734-1214"
   - "packages/engine/src/roadmap.test.ts | 74f4c6da9df6478d68f3d5e27e4520e35f739fd0 | lines 66-496"
   - "packages/engine/src/memory.ts | ab054b9af39d8a4a736f4c9bae62999367c3aab1 | lines 1-197"
@@ -41,6 +57,7 @@ sources:
 # Panoramica dell'architettura
 
 Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; R02 implementa validazione e calcolo puro degli effetti delle patch Roadmap; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer; V01 aggiunge la derivazione pura del richiamo e la ricostruzione FSRS; E03 implementa il selettore puro e versionato della difficoltà produttiva. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
+Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui; F02 aggiunge account self-hosted/managed, verifica email configurabile e isolamento applicativo. F03 implementa le funzioni pure di progresso e disponibilità; F07 aggiunge validità delle evidenze, riconferma e replay deterministico; F09 aggiunge la selezione deterministica della coda di review entro il budget; R02 implementa validazione e calcolo puro degli effetti delle patch Roadmap; E01 implementa validazione degli item, correzione chiusa e verifica/correzione dei verdetti del Reviewer; E02 implementa calcolo e ricalcolo Elo puri, senza somministrazione o persistenza; V01 aggiunge la derivazione pura del richiamo e la ricostruzione FSRS. Pool, somministrazione e le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
 
 ## Principio
 
@@ -86,6 +103,12 @@ Decisione dell'autore: quattro seam soltanto.
 3. **Browser:** pochi flussi Playwright su account di prova, con le simulazioni QA.
 4. **CLI `mentat`.**
 
+## Coda di review e budget (F09)
+
+`planReviewQueue(candidates, now, budgetSeconds)` è una funzione pura dell’engine: considera scaduti i target con `dueAt <= now` e aggiunge quelli con `needsVerification`, anche senza `dueAt`; esclude target archiviati, con esercizio attivo o in valutazione. Ordina prima le riconferme, poi per ritardo relativo (`max(0, now - dueAt) / (dueAt - lastRecallAt)`), infine per `targetId`. Somma `estimatedDurationSeconds` entro il budget in secondi ricevuto esplicitamente; la preferenza iniziale di Review vale 10 minuti.
+
+Il risultato contiene gli ID selezionati e quelli idonei esclusi dalla capienza; gli esclusi restano pendenti e non ricevono esiti impliciti. Il planner non modifica `dueAt`, ultima risposta o tempo trascorso. Review integra FSRS e persiste il piano versionato con `plannedFor`: spostare la proposta non sposta la scadenza di memoria.
+
 ## Implementazione F01
 
 `apps/web` valida il contratto TypeBox e usa `packages/sdk`; la creazione di un progetto è una ricevuta `accepted`, completata dal worker e confermata da SSE/snapshot. `packages/db` contiene schema Drizzle e migrazioni SQL incrementali. `apps/cli` emette il codice monouso iniziale. I test API ed e2e avviano web e worker reali con database temporanei Postgres.
@@ -108,7 +131,7 @@ Le concessioni storiche (`TargetStarted`, `TargetAttempted`, `TargetLearned`, `C
 
 La disponibilità standard richiede prerequisiti storicamente appresi. La raccomandazione rilassata controlla ogni prerequisito separatamente: orientamento corrente utilizzabile dal pretest, oppure tentativi reali su tutti i target distinti e almeno metà dei target appresi, arrotondata per eccesso. Una richiesta esplicita apre senza soglia e produce un audit per ogni lacuna; l'accesso persistente non diventa una raccomandazione per i successori. Il pretest orienta soltanto e non aggiunge evidenze.
 
-`calculateLearningState` conserva le proiezioni di padronanza e la validità del supporto senza ricalcolare gli intervalli FSRS. V01 aggiunge la derivazione pura di `recallOutcome` e rating e la ricostruzione della scheda, separate da progresso e padronanza.
+Padronanza ed FSRS restano proiezioni separate. `calculateLearningState` conserva le proiezioni di padronanza e la validità del supporto senza ricalcolare gli intervalli FSRS. E02 aggiunge calcolo Elo e replay cronologico per target, revisione e livello, ma non concede progresso, modifica la memoria FSRS o sceglie la difficoltà produttiva. FSRS mantiene una stima o pianificazione solo quando il supporto dichiarato è presente, attivo, sulla revisione corrente e non successivo a un chiarimento; altrimenti restituisce `unknown`. V01 aggiunge la derivazione pura di `recallOutcome` e rating e la ricostruzione della scheda, separate da progresso e padronanza.
 
 `replayLearningHistory(events, sequence)` ricostruisce i fatti di dominio e i risultati con le regole registrate fino alla sequenza inclusa, deduplicando gli eventi e ordinandoli per sequenza. Include evidenze e validità, concessioni, revisioni, pretest, attività, ritiro di item, patch, versioni dei piani, istantanee storiche di memoria e migrazioni di policy. Non rivaluta risposte né chiama modelli, e non ricostruisce log diagnostici o trascrizioni scadute.
 
@@ -136,6 +159,11 @@ Uno zero-target è bloccante anche nel calcolo del progresso: una milestone stor
 
 La funzione restituisce l'item completo con `poolItemVersion` e regola applicata, un blocco dopo due esiti consecutivi non `pass` durante `tutor_study`, oppure la richiesta di preparazione interattiva/background quando manca un item. Le fasce seguono esito e difficoltà dichiarata o una richiesta learner verificata; Elo non sposta la fascia. In L2 con review scaduta si preferiscono item `recall`, altrimenti si registra `recall_not_measured`; lo spareggio fra item usa ultima somministrazione e ID.
 
+## Motore Elo osservativo (E02)
+
+`calculateEloPrediction` produce la probabilità di `pass` prima della risposta; `applyEloUpdate` conserva separati l'esito didattico e il punteggio binario `full-pass-v1`. Entrambe ricevono lo stato e gli istanti dal chiamante, restituiscono valori non arrotondati e non scrivono dati.
+
+`recalculateElo` rigioca in ordine cronologico le evidenze di un target, revisione e livello dal prior. Gli aggiornamenti tengono il riferimento alla previsione originale, marcano esclusioni e duplicati come `skipped` senza variare lo stato e identificano il ricalcolo senza creare una nuova somministrazione. Il modulo non governa progresso, FSRS, persistenza o scelta della fascia.
 ## Derivazione del richiamo e ricostruzione FSRS (V01)
 
 `deriveRecallRating` usa soltanto `memoryMeasurement` e il verdetto validato: un `pass` su `recall` dà `success`/`Good`; `partial`, `fail` e «Non lo so» danno `failure`/`Again`; `empty`, `off_topic` e ogni item `none` danno `not_measured` senza rating. Restituisce la versione `recall-rating-v1` e non riceve la difficoltà percepita.
