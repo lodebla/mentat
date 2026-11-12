@@ -12,6 +12,7 @@ export type DatabaseEventListener = PoolClient;
 export const projectCreationQueue = 'project.create';
 export const repositoryImportQueue = 'repository.import';
 export const repositoryImportWorkType = 'import_repository';
+export const performanceProposalQueue = 'performance.propose';
 export const secretRotationQueue = 'secret.rotate';
 export interface DatabaseConnection {
   readonly db: NodePgDatabase<typeof schema>;
@@ -41,6 +42,7 @@ export * from './technical-retention';
 /** Queue that delivers a work item of this type; one place decides it for the web and the worker. */
 export function queueForWorkType(workType: string): string {
   if (workType === evaluateExerciseWorkType) return exerciseEvaluationQueue;
+  if (workType === 'propose_performances') return performanceProposalQueue;
   if (workType === repositoryImportWorkType) return repositoryImportQueue;
   return projectCreationQueue;
 }

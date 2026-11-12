@@ -7,6 +7,7 @@ import {
   createDatabase,
   exerciseEvaluationQueue,
   projectCreationQueue,
+  performanceProposalQueue,
   queueForWorkType,
   releaseWorkQueueClaim,
   repositoryImportQueue,
@@ -84,6 +85,7 @@ async function startRuntime(): Promise<WebRuntime> {
     await boss.start();
     await boss.createQueue(projectCreationQueue);
     await boss.createQueue(repositoryImportQueue);
+    await boss.createQueue(performanceProposalQueue);
     await boss.createQueue(exerciseEvaluationQueue);
     await boss.createQueue(secretRotationQueue);
     eventListener = await database.pool.connect();
@@ -123,7 +125,7 @@ export async function enqueueWork(runtime: WebRuntime, workId: string): Promise<
     [workId],
   );
   const queue = queueForWorkType(found.rows[0]?.work_type ?? '');
-  if (queue === exerciseEvaluationQueue) {
+  if (queue === exerciseEvaluationQueue || queue === performanceProposalQueue) {
     // Claim first so the API and the worker's dispatcher never queue the same work twice.
     if (!await claimWorkForQueue(runtime.database.pool, workId, runtime.clock.now())) return;
     try {
