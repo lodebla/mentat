@@ -8,7 +8,7 @@ knowledge:
 sources:
   - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 258-279, 316-411, 483-501"
   - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
-  - "packages/engine/src/index.ts | 3dee938f43ef81869cf2a5d670c4959886bb72bb | lines 1-40"
+  - "packages/engine/src/index.ts | 0207fc2b768c0a36db086361aeb10022d103c7e0 | lines 1-56"
   - "packages/engine/src/progress.ts | 471b8e29bfd07bb23017c706896b6ad0c0cefbb7 | lines 1-813"
   - "packages/engine/src/progress.test.ts | faed7f815ec6bc7189a3542a682310d138e49e27 | lines 1-828"
 ---

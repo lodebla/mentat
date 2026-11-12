@@ -38,3 +38,19 @@ export type {
   TargetRevisionRef,
   TargetStartedConcession,
 } from './progress';
+export {
+  DEFAULT_REPOSITORY_EXCLUSIONS,
+  MAX_REPOSITORY_ALIAS_HOPS,
+  MAX_REPOSITORY_FILE_BYTES,
+  importRepositoryContent,
+} from './repository-content';
+export type {
+  ExcludedRepositoryEntry,
+  IncludedRepositoryAlias,
+  IncludedRepositoryEntry,
+  IncludedRepositoryFile,
+  RepositoryContentImportOptions,
+  RepositoryContentImportResult,
+  RepositoryExclusionReason,
+  RepositoryTreeEntry,
+} from './repository-content';
