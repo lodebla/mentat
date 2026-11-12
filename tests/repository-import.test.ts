@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -380,6 +381,28 @@ describe('repository import public API', () => {
         repositorySource: { ref: 'refs/heads/main', snapshot: { commit: repositoryCommit } },
       },
     });
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      expect(await environment.runCli(['erase', '--project', createReceipt.projectId])).toBe('Project erased.');
+      await expect(client.readRepositoryFile(commitProject.projectId, 'README.md')).resolves.toMatchObject({
+        content: 'Repository fixture\n',
+      });
+      let stored = await database.pool.query(
+        'SELECT content FROM repository_contents WHERE account_id = $1',
+        [account.accountId],
+      );
+      expect(stored.rows.map((row) => Buffer.from(row.content).toString())).toContain('Repository fixture\n');
+      expect(await environment.runCli(['erase', '--project', commitProject.projectId])).toBe('Project erased.');
+      stored = await database.pool.query('SELECT content FROM repository_contents WHERE account_id = $1', [account.accountId]);
+      expect(stored.rows).toEqual([]);
+      cookie = '';
+      await otherClient.login({ identifier: otherAccount.email, password: 'another-long-test-password' });
+      await expect(otherClient.readRepositoryFile(otherProject.projectId, 'README.md')).resolves.toMatchObject({
+        content: 'Repository fixture\n',
+      });
+    } finally {
+      await database.pool.end();
+    }
   }, 90_000);
 
 });

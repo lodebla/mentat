@@ -177,7 +177,21 @@ async function eraseProject(
   await client.query('DELETE FROM exercise_evidences WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM work_items WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM object_lifecycle_events WHERE project_id = $1', [projectId]);
-  await client.query('DELETE FROM projects WHERE id = $1', [projectId]);
+  const removedProject = await client.query<{ account_id: string }>(
+    'DELETE FROM projects WHERE id = $1 RETURNING account_id',
+    [projectId],
+  );
+  const accountId = removedProject.rows[0]?.account_id;
+  if (accountId) {
+    await client.query(
+      `DELETE FROM repository_contents content
+       WHERE content.account_id = $1 AND NOT EXISTS (
+         SELECT 1 FROM repository_snapshot_files file
+         WHERE file.account_id = content.account_id AND file.digest = content.digest
+       )`,
+      [accountId],
+    );
+  }
   return existing ? 'already_erased' : 'erased';
 }
 
