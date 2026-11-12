@@ -7,7 +7,7 @@ export interface ModelConfigurationRecord {
   readonly role: string;
   readonly provider: string;
   readonly api: string;
-  readonly accessMode: 'api_key' | 'local';
+  readonly accessMode: 'api_key' | 'local' | 'subscription';
   readonly model: string;
   readonly endpointCredentialId: string | null;
   readonly apiKeyCredentialId: string | null;
@@ -61,7 +61,7 @@ interface ModelConfigurationRow {
   role: string;
   provider: string;
   api: string;
-  access_mode: 'api_key' | 'local';
+  access_mode: 'api_key' | 'local' | 'subscription';
   model: string;
   endpoint_credential_id: string | null;
   api_key_credential_id: string | null;

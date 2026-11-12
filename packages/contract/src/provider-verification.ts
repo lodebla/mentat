@@ -20,27 +20,73 @@ export const ProviderApiSchema = Type.Union([
   Type.Literal('anthropic-messages'),
 ]);
 
-export const ModelConfigurationRequestSchema = Type.Object(
-  {
-    role: ProviderRoleSchema,
-    provider: Type.Union([Type.Literal('openai'), Type.Literal('openai-compatible'), Type.Literal('anthropic')]),
-    api: ProviderApiSchema,
-    accessMode: Type.Union([Type.Literal('api_key'), Type.Literal('local')]),
-    model: Type.String({ minLength: 1, maxLength: 160 }),
-    endpointCredentialId: Type.Union([Uuid, Type.Null()]),
-    apiKeyCredentialId: Type.Union([Uuid, Type.Null()]),
-    parameters: Type.Object({
-      reasoningEffort: Type.Optional(Type.Union([
-        Type.Literal('minimal'),
-        Type.Literal('low'),
-        Type.Literal('medium'),
-        Type.Literal('high'),
-        Type.Literal('xhigh'),
-      ])),
-    }, { additionalProperties: false }),
-  },
-  { additionalProperties: false },
-);
+const ModelConfigurationCommonProperties = {
+  role: ProviderRoleSchema,
+  model: Type.String({ minLength: 1, maxLength: 160 }),
+  parameters: Type.Object({
+    reasoningEffort: Type.Optional(Type.Union([
+      Type.Literal('minimal'),
+      Type.Literal('low'),
+      Type.Literal('medium'),
+      Type.Literal('high'),
+      Type.Literal('xhigh'),
+    ])),
+  }, { additionalProperties: false }),
+};
+
+const OpenAIKeyConfigurationSchema = Type.Object({
+  ...ModelConfigurationCommonProperties,
+  provider: Type.Literal('openai'),
+  api: Type.Union([Type.Literal('openai-responses'), Type.Literal('openai-completions')]),
+  accessMode: Type.Literal('api_key'),
+  endpointCredentialId: Type.Null(),
+  apiKeyCredentialId: Uuid,
+}, { additionalProperties: false });
+
+const OpenAICompatibleKeyConfigurationSchema = Type.Object({
+  ...ModelConfigurationCommonProperties,
+  provider: Type.Literal('openai-compatible'),
+  api: Type.Union([Type.Literal('openai-responses'), Type.Literal('openai-completions')]),
+  accessMode: Type.Literal('api_key'),
+  endpointCredentialId: Uuid,
+  apiKeyCredentialId: Uuid,
+}, { additionalProperties: false });
+
+const OpenAICompatibleLocalConfigurationSchema = Type.Object({
+  ...ModelConfigurationCommonProperties,
+  provider: Type.Literal('openai-compatible'),
+  api: Type.Union([Type.Literal('openai-responses'), Type.Literal('openai-completions')]),
+  accessMode: Type.Literal('local'),
+  endpointCredentialId: Uuid,
+  apiKeyCredentialId: Type.Null(),
+}, { additionalProperties: false });
+
+const ChatGPTSubscriptionConfigurationSchema = Type.Object({
+  ...ModelConfigurationCommonProperties,
+  provider: Type.Literal('openai'),
+  api: Type.Literal('openai-responses'),
+  accessMode: Type.Literal('subscription'),
+  endpointCredentialId: Type.Null(),
+  apiKeyCredentialId: Type.Null(),
+}, { additionalProperties: false });
+
+const AnthropicKeyConfigurationSchema = Type.Object({
+  ...ModelConfigurationCommonProperties,
+  provider: Type.Literal('anthropic'),
+  api: Type.Literal('anthropic-messages'),
+  accessMode: Type.Literal('api_key'),
+  endpointCredentialId: Type.Null(),
+  apiKeyCredentialId: Uuid,
+}, { additionalProperties: false });
+
+export const ModelConfigurationRequestSchema = Type.Union([
+  OpenAIKeyConfigurationSchema,
+  OpenAICompatibleKeyConfigurationSchema,
+  OpenAICompatibleLocalConfigurationSchema,
+  ChatGPTSubscriptionConfigurationSchema,
+  AnthropicKeyConfigurationSchema,
+]);
+ 
 
 export const ModelConfigurationReceiptSchema = Type.Object(
   {
@@ -57,7 +103,7 @@ export const ModelConfigurationSnapshotSchema = Type.Object(
     modelConfigId: ModelConfigId,
     provider: Type.Union([Type.Literal('openai'), Type.Literal('openai-compatible'), Type.Literal('anthropic')]),
     api: ProviderApiSchema,
-    accessMode: Type.Union([Type.Literal('api_key'), Type.Literal('local')]),
+    accessMode: Type.Union([Type.Literal('api_key'), Type.Literal('local'), Type.Literal('subscription')]),
     model: Type.String({ minLength: 1, maxLength: 160 }),
     parameters: Type.Object({
       reasoningEffort: Type.Optional(Type.Union([

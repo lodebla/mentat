@@ -295,10 +295,10 @@ export const modelConfigurations = pgTable(
     check('model_configurations_role_check', sql`${table.role} in ('tutor', 'reviewer', 'solver', 'exercise_generator', 'roadmap_generator', 'artifact_generator', 'continuity_summary')`),
     check('model_configurations_provider_check', sql`${table.provider} in ('openai', 'openai-compatible', 'anthropic')`),
     check('model_configurations_api_check', sql`${table.api} in ('openai-responses', 'openai-completions', 'anthropic-messages')`),
-    check('model_configurations_access_mode_check', sql`${table.accessMode} in ('api_key', 'local')`),
+    check('model_configurations_access_mode_check', sql`${table.accessMode} in ('api_key', 'local', 'subscription')`),
     check(
       'model_configurations_access_credentials_check',
-      sql`(${table.accessMode} = 'local' AND ${table.apiKeyCredentialId} IS NULL) OR (${table.accessMode} = 'api_key' AND ${table.apiKeyCredentialId} IS NOT NULL)`,
+      sql`(${table.accessMode} = 'local' AND ${table.apiKeyCredentialId} IS NULL) OR (${table.accessMode} = 'api_key' AND ${table.apiKeyCredentialId} IS NOT NULL) OR (${table.accessMode} = 'subscription' AND ${table.provider} = 'openai' AND ${table.api} = 'openai-responses' AND ${table.endpointCredentialId} IS NULL AND ${table.apiKeyCredentialId} IS NULL)`,
     ),
   ],
 );
@@ -402,4 +402,13 @@ export const providerAttempts = pgTable(
     uniqueIndex('provider_attempts_verification_number_unique').on(table.verificationId, table.attemptNumber),
     index('provider_attempts_verification_idx').on(table.verificationId, table.attemptNumber),
   ],
+);
+ 
+export const instanceIdentity = pgTable(
+  'instance_identity',
+  {
+    singleton: boolean('singleton').notNull().default(true).primaryKey(),
+    chatgptAgentHostId: uuid('chatgpt_agent_host_id').notNull().unique(),
+  },
+  (table) => [check('instance_identity_singleton_check', sql`${table.singleton}`)],
 );

@@ -5,18 +5,87 @@ import type {
   AdminAccount,
   CredentialMetadata,
   CredentialVaultStatus,
+  ModelConfigurationList,
+  ModelConfigurationRequest,
+  ModelConfigurationSnapshot,
+  ModelVerificationSnapshot,
+  ProviderApi,
+  ProviderRole,
   PublicAuthConfiguration,
   Session,
 } from '@mentat/contract';
 import { MentatApiError, MentatClient } from '@mentat/sdk';
 
+const modelRoles: readonly {
+  role: ProviderRole;
+  label: string;
+  defaultModel: string;
+  defaultReasoningEffort: NonNullable<ModelConfigurationRequest['parameters']['reasoningEffort']>;
+}[] = [
+  { role: 'tutor', label: 'Tutor', defaultModel: 'gpt-6.1-sol', defaultReasoningEffort: 'low' },
+  { role: 'reviewer', label: 'Revisore', defaultModel: 'gpt-6.1-sol', defaultReasoningEffort: 'high' },
+  { role: 'solver', label: 'Solver', defaultModel: 'gpt-6-luna', defaultReasoningEffort: 'medium' },
+  { role: 'exercise_generator', label: 'Generatore di esercizi', defaultModel: 'gpt-6.1-sol', defaultReasoningEffort: 'medium' },
+  { role: 'roadmap_generator', label: 'Generatore di roadmap', defaultModel: 'gpt-6.1-sol', defaultReasoningEffort: 'medium' },
+  { role: 'artifact_generator', label: 'Generatore di artefatti', defaultModel: 'gpt-6.1-sol', defaultReasoningEffort: 'medium' },
+  { role: 'continuity_summary', label: 'Riassunto di continuità', defaultModel: 'gpt-6.1-terra', defaultReasoningEffort: 'low' },
+];
+
+const credentialLinkedDateFormatter = new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium' });
+
+const compatibilityStatusLabels: Record<ModelConfigurationSnapshot['verificationStatus'], string> = {
+  experimental: 'Sperimentale',
+  verified: 'Verificato',
+  limited: 'Limitato',
+  unsuitable: 'Non adatto',
+};
+
+const verificationStatusLabels: Record<ModelVerificationSnapshot['status'], string> = {
+  queued: 'In coda',
+  running: 'In corso',
+  passed: 'Verifica superata',
+  unsuitable: 'Non adatto',
+  failed: 'Verifica non riuscita',
+  rejected: 'Richiesta rifiutata',
+  configuration_error: 'Errore di configurazione',
+  uncertain: 'Esito incerto',
+  quota_exhausted: 'Quota esaurita',
+};
 export default function AdminPage() {
   const client = useMemo(() => new MentatClient(), []);
   const [session, setSession] = useState<Session | null>(null);
   const [configuration, setConfiguration] = useState<PublicAuthConfiguration | null>(null);
   const [accounts, setAccounts] = useState<readonly AdminAccount[]>([]);
   const [instanceCredentials, setInstanceCredentials] = useState<readonly CredentialMetadata[]>([]);
-  const [vaultStatus, setVaultStatus] = useState<CredentialVaultStatus | null>(null);
+  const [modelConfigurations, setModelConfigurations] = useState<ModelConfigurationList>([]);
+  const [modelRole, setModelRole] = useState<ProviderRole>('tutor');
+  const [modelProvider, setModelProvider] = useState<ModelConfigurationRequest['provider']>('openai');
+  const [modelApi, setModelApi] = useState<ProviderApi>('openai-responses');
+  const [modelAccessMode, setModelAccessMode] = useState<ModelConfigurationRequest['accessMode']>('api_key');
+  const [modelName, setModelName] = useState('gpt-6.1-sol');
+  const [reasoningEffort, setReasoningEffort] = useState<NonNullable<ModelConfigurationRequest['parameters']['reasoningEffort']>>('low');
+  const [apiKeyCredentialId, setApiKeyCredentialId] = useState('');
+  const [endpointCredentialId, setEndpointCredentialId] = useState('');
+  const [approvedModelConfigId, setApprovedModelConfigId] = useState<string | null>(null);
+  const [verificationId, setVerificationId] = useState<string | null>(null);
+  const [latestVerification, setLatestVerification] = useState<ModelVerificationSnapshot | null>(null);
+  const [modelMessage, setModelMessage] = useState('');
+  const availableApiKeys = useMemo(
+    () => instanceCredentials.filter((credential) => credential.kind === 'provider_api_key' && credential.provider === modelProvider),
+    [instanceCredentials, modelProvider],
+  );
+  const availableEndpoints = useMemo(
+    () => instanceCredentials.filter((credential) => credential.kind === 'provider_endpoint' && credential.provider === modelProvider),
+    [instanceCredentials, modelProvider],
+  );
+  const selectedApiKeyCredentialId = availableApiKeys.find((credential) => credential.credentialId === apiKeyCredentialId)?.credentialId
+    ?? availableApiKeys[0]?.credentialId
+    ?? '';
+  const selectedEndpointCredentialId = availableEndpoints.find((credential) => credential.credentialId === endpointCredentialId)?.credentialId
+    ?? availableEndpoints[0]?.credentialId
+    ?? '';
+  const subscriptionAvailable = modelProvider === 'openai' && modelApi === 'openai-responses';
+
   const [credentialKind, setCredentialKind] = useState<'provider_api_key' | 'provider_endpoint'>('provider_api_key');
   const [provider, setProvider] = useState('openai');
   const [credentialValue, setCredentialValue] = useState('');
@@ -47,7 +116,15 @@ export default function AdminPage() {
       setConfiguration(authConfig);
       setInstanceCredentials(credentialList);
       setVaultStatus(secretStatus);
-      if (authConfig.deploymentMode === 'self-hosted') setAccounts(await client.listAccounts());
+      if (authConfig.deploymentMode === 'self-hosted') {
+        setAccounts(await client.listAccounts());
+        try {
+          const modelList = await client.listModelConfigurations();
+          if (active) setModelConfigurations(modelList);
+        } catch (error) {
+          if (active) setModelMessage(error instanceof MentatApiError ? error.message : 'Impossibile caricare le configurazioni dei modelli.');
+        }
+      }
     }).catch(() => {
       if (active) setMessage('Accedi con un account amministratore per gestire questa istanza.');
     }).finally(() => {
@@ -55,6 +132,146 @@ export default function AdminPage() {
     });
     return () => { active = false; };
   }, [client]);
+  useEffect(() => {
+    if (!verificationId) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    async function pollVerification() {
+      try {
+        const snapshot = await client.getModelVerification(verificationId);
+        if (!active) return;
+        setLatestVerification(snapshot);
+        if (snapshot.status === 'queued' || snapshot.status === 'running') {
+          timer = setTimeout(() => void pollVerification(), 2_000);
+          return;
+        }
+        const refreshedConfigurations = await client.listModelConfigurations();
+        if (!active) return;
+        setModelConfigurations(refreshedConfigurations);
+        setModelMessage(`Verifica conclusa: ${verificationStatusLabels[snapshot.status]}.`);
+      } catch (error) {
+        if (active) {
+          setModelMessage(error instanceof MentatApiError ? error.message : 'Impossibile aggiornare lo stato della verifica.');
+        }
+      }
+      if (active) setVerificationId(null);
+    }
+
+    void pollVerification();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [client, verificationId]);
+
+  async function refreshModelConfigurations(): Promise<boolean> {
+    try {
+      setModelConfigurations(await client.listModelConfigurations());
+      return true;
+    } catch (error) {
+      setModelMessage(error instanceof MentatApiError ? error.message : 'Impossibile aggiornare le configurazioni dei modelli.');
+      return false;
+    }
+  }
+
+  function selectModelRole(nextRole: ProviderRole) {
+    const defaults = modelRoles.find((entry) => entry.role === nextRole);
+    if (!defaults) return;
+    setModelRole(nextRole);
+    setModelName(defaults.defaultModel);
+    setReasoningEffort(defaults.defaultReasoningEffort);
+    setApprovedModelConfigId(null);
+  }
+
+  function selectModelProvider(nextProvider: ModelConfigurationRequest['provider']) {
+    setModelProvider(nextProvider);
+    setModelApi(nextProvider === 'anthropic' ? 'anthropic-messages' : 'openai-responses');
+    setModelAccessMode((current) => {
+      if (current === 'subscription' || (current === 'local' && nextProvider !== 'openai-compatible')) return 'api_key';
+      return current;
+    });
+    setApiKeyCredentialId('');
+    setEndpointCredentialId('');
+  }
+
+  function selectModelApi(nextApi: ProviderApi) {
+    setModelApi(nextApi);
+    if (nextApi !== 'openai-responses' && modelAccessMode === 'subscription') setModelAccessMode('api_key');
+  }
+
+  async function saveModelConfiguration(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (modelAccessMode === 'api_key' && !selectedApiKeyCredentialId) {
+      setModelMessage('Collega o seleziona una chiave API d’istanza per il provider scelto.');
+      return;
+    }
+    if (modelProvider === 'openai-compatible' && !selectedEndpointCredentialId) {
+      setModelMessage('Collega o seleziona un endpoint per il provider OpenAI-compatible.');
+      return;
+    }
+    if (modelAccessMode === 'local' && modelProvider !== 'openai-compatible') {
+      setModelMessage('La modalità locale richiede un endpoint OpenAI-compatible.');
+      return;
+    }
+    if (modelAccessMode === 'subscription' && !subscriptionAvailable) {
+      setModelMessage('L’abbonamento è disponibile solo con OpenAI Responses.');
+      return;
+    }
+    setBusy(true);
+    setModelMessage('Salvataggio della configurazione del modello…');
+    try {
+      const receipt = await client.configureModel({
+        role: modelRole,
+        provider: modelProvider,
+        api: modelApi,
+        accessMode: modelAccessMode,
+        model: modelName.trim(),
+        endpointCredentialId: modelProvider === 'openai-compatible' ? selectedEndpointCredentialId : null,
+        apiKeyCredentialId: modelAccessMode === 'api_key' ? selectedApiKeyCredentialId : null,
+        parameters: { reasoningEffort },
+      });
+      setApprovedModelConfigId(null);
+      const refreshed = await refreshModelConfigurations();
+      setModelMessage(refreshed
+        ? `Configurazione per ${modelRoles.find((entry) => entry.role === receipt.role)?.label ?? receipt.role} salvata come sperimentale.`
+        : 'Configurazione salvata; non è stato possibile aggiornare l’elenco.');
+    } catch (error) {
+      setModelMessage(error instanceof MentatApiError ? error.message : 'Impossibile salvare la configurazione del modello.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function requestModelVerification(modelConfiguration: ModelConfigurationSnapshot) {
+    if (approvedModelConfigId !== modelConfiguration.modelConfigId) return;
+    if (!window.confirm(`Avviare una richiesta esplicita di verifica per ${modelConfiguration.role} (${modelConfiguration.model})? La verifica contatta il provider configurato.`)) return;
+    setBusy(true);
+    setModelMessage('Invio della verifica approvata…');
+    try {
+      const receipt = await client.verifyModel({
+        role: modelConfiguration.role,
+        approved: true,
+        modelConfigId: modelConfiguration.modelConfigId,
+      });
+      setApprovedModelConfigId(null);
+      setLatestVerification(null);
+      setVerificationId(receipt.verificationId);
+      setModelMessage('Verifica accettata; aggiornamento dello stato in corso.');
+    } catch (error) {
+      setModelMessage(error instanceof MentatApiError ? error.message : 'Impossibile avviare la verifica del modello.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function reloadModelConfigurations() {
+    setBusy(true);
+    setModelMessage('Aggiornamento delle configurazioni dal servizio…');
+    const refreshed = await refreshModelConfigurations();
+    if (refreshed) setModelMessage('Configurazioni e stati aggiornati dal servizio.');
+    setBusy(false);
+  }
 
   async function refreshCredentials() {
     const [credentialList, status] = await Promise.all([
@@ -206,7 +423,7 @@ export default function AdminPage() {
       <h1>Amministrazione dell’istanza</h1>
       <p>Accesso effettuato come {session.email}. Questa schermata mostra configurazione e account, non i contenuti o i progressi dei learner.</p>
       <p><a href="/account">Account e accessi personali</a></p>
-      <h2>Credenziali d’istanza</h2>
+      <h2 id="instance-credentials">Credenziali d’istanza</h2>
       <p>Le credenziali sono cifrate sul server. Il browser mostra soltanto tipo, provider, ultime quattro cifre e data di collegamento.</p>
       {vaultStatus && (
         <section aria-label="Stato della chiave master">
@@ -275,6 +492,195 @@ export default function AdminPage() {
         <li>Accesso con nome utente: {configuration.usernameLoginEnabled ? 'consentito' : 'non consentito'}</li>
       </ul>
       {!configuration.emailEnabled && <p>Senza SMTP le email restano non verificate e non sono disponibili invii. Password dimenticate: reimpostazione dall’host tramite CLI.</p>}
+      <section aria-labelledby="model-configurations-title">
+        <h2 id="model-configurations-title">Configurazione dei modelli</h2>
+        <p>Configura un provider per ciascun ruolo. Le nuove configurazioni sono sperimentali finché non viene approvata ed eseguita una verifica esplicita.</p>
+        <form onSubmit={saveModelConfiguration}>
+          <label htmlFor="model-role">Ruolo</label>
+          <select
+            id="model-role"
+            value={modelRole}
+            onChange={(event) => selectModelRole(event.target.value as ProviderRole)}
+            disabled={busy}
+          >
+            {modelRoles.map((entry) => <option key={entry.role} value={entry.role}>{entry.label}</option>)}
+          </select>
+          <label htmlFor="model-provider">Provider</label>
+          <select
+            id="model-provider"
+            value={modelProvider}
+            onChange={(event) => selectModelProvider(event.target.value as ModelConfigurationRequest['provider'])}
+            disabled={busy}
+          >
+            <option value="openai">OpenAI</option>
+            <option value="openai-compatible">OpenAI-compatible</option>
+            <option value="anthropic">Anthropic</option>
+          </select>
+          <label htmlFor="model-api">API</label>
+          <select
+            id="model-api"
+            value={modelApi}
+            onChange={(event) => selectModelApi(event.target.value as ProviderApi)}
+            disabled={busy}
+          >
+            {modelProvider === 'anthropic' ? (
+              <option value="anthropic-messages">Anthropic Messages</option>
+            ) : (
+              <>
+                <option value="openai-responses">OpenAI Responses</option>
+                <option value="openai-completions">OpenAI Completions</option>
+              </>
+            )}
+          </select>
+          <label htmlFor="model-access-mode">Modalità di accesso</label>
+          <select
+            id="model-access-mode"
+            value={modelAccessMode}
+            onChange={(event) => setModelAccessMode(event.target.value as ModelConfigurationRequest['accessMode'])}
+            disabled={busy}
+          >
+            <option value="api_key">Chiave API d’istanza</option>
+            <option value="local" disabled={modelProvider !== 'openai-compatible'}>Endpoint locale</option>
+            <option value="subscription" disabled={!subscriptionAvailable}>Abbonamento ChatGPT</option>
+          </select>
+          {modelProvider === 'openai-compatible' && (
+            <>
+              <label htmlFor="model-endpoint-credential">Endpoint OpenAI-compatible collegato</label>
+              <select
+                id="model-endpoint-credential"
+                value={selectedEndpointCredentialId}
+                onChange={(event) => setEndpointCredentialId(event.target.value)}
+                disabled={busy || availableEndpoints.length === 0}
+                required
+              >
+                <option value="">Seleziona un endpoint</option>
+                {availableEndpoints.map((credential) => (
+                  <option key={credential.credentialId} value={credential.credentialId}>
+                    {credential.provider} — collegato il {credentialLinkedDateFormatter.format(new Date(credential.linkedAt))}
+                  </option>
+                ))}
+              </select>
+              {availableEndpoints.length === 0 && <p>Nessun endpoint compatibile collegato. <a href="#instance-credentials">Collega un endpoint nelle credenziali d’istanza</a>.</p>}
+            </>
+          )}
+          {modelAccessMode === 'api_key' && (
+            <>
+              <label htmlFor="model-api-key-credential">Chiave API collegata per {modelProvider}</label>
+              <select
+                id="model-api-key-credential"
+                value={selectedApiKeyCredentialId}
+                onChange={(event) => setApiKeyCredentialId(event.target.value)}
+                disabled={busy || availableApiKeys.length === 0}
+                required
+              >
+                <option value="">Seleziona una chiave API</option>
+                {availableApiKeys.map((credential) => (
+                  <option key={credential.credentialId} value={credential.credentialId}>
+                    {credential.provider} — ultime cifre: {credential.lastFour ?? 'non disponibili'} — collegata il {credentialLinkedDateFormatter.format(new Date(credential.linkedAt))}
+                  </option>
+                ))}
+              </select>
+              {availableApiKeys.length === 0 && <p>Nessuna chiave API collegata per questo provider. <a href="#instance-credentials">Collega una chiave nelle credenziali d’istanza</a>.</p>}
+            </>
+          )}
+          {modelAccessMode === 'subscription' && (
+            <p>Con OpenAI Responses, ogni esecuzione usa l’OAuth ChatGPT personale della persona che richiede il lavoro; non viene usato un token dell’amministratore né una chiave API d’istanza.</p>
+          )}
+          <label htmlFor="model-name">Modello</label>
+          <input
+            id="model-name"
+            value={modelName}
+            onChange={(event) => setModelName(event.target.value)}
+            required
+            minLength={1}
+            maxLength={160}
+            disabled={busy}
+          />
+          <label htmlFor="model-reasoning-effort">Impegno di ragionamento</label>
+          <select
+            id="model-reasoning-effort"
+            value={reasoningEffort}
+            onChange={(event) => setReasoningEffort(event.target.value as NonNullable<ModelConfigurationRequest['parameters']['reasoningEffort']>)}
+            disabled={busy}
+          >
+            <option value="minimal">Minimo</option>
+            <option value="low">Basso</option>
+            <option value="medium">Medio</option>
+            <option value="high">Alto</option>
+            <option value="xhigh">Molto alto</option>
+          </select>
+          <button
+            type="submit"
+            disabled={busy || modelName.trim().length === 0 || (modelAccessMode === 'api_key' && !selectedApiKeyCredentialId) || (modelProvider === 'openai-compatible' && !selectedEndpointCredentialId)}
+          >
+            Salva configurazione per {modelRoles.find((entry) => entry.role === modelRole)?.label ?? modelRole}
+          </button>
+        </form>
+        <p>La modalità abbonamento è disponibile solo per OpenAI Responses. Gli endpoint locali richiedono un provider OpenAI-compatible. Le chiavi e gli endpoint vengono selezionati dalle credenziali d’istanza cifrate; i segreti non vengono mostrati qui.</p>
+        <h3>Compatibilità e configurazioni effettive</h3>
+        <p>Sperimentale: non ancora verificato. Verificato: i controlli di compatibilità previsti sono superati, senza garanzia di qualità o disponibilità. Limitato: la compatibilità presenta limiti noti. Non adatto: i controlli hanno rilevato un’incompatibilità. Se una configurazione non è disponibile o non è adatta, non viene selezionato automaticamente un provider o modello alternativo.</p>
+        <button type="button" disabled={busy} onClick={() => void reloadModelConfigurations()}>Aggiorna configurazioni e stati</button>
+        <ul>
+          {modelRoles.map((entry) => {
+            const modelConfiguration = modelConfigurations.find((candidate) => candidate.role === entry.role);
+            if (!modelConfiguration) {
+              return <li key={entry.role}><h4>{entry.label}</h4><p>Nessuna configurazione effettiva collegata.</p></li>;
+            }
+            const isApproved = approvedModelConfigId === modelConfiguration.modelConfigId;
+            const accessLabel = modelConfiguration.accessMode === 'subscription'
+              ? 'Abbonamento ChatGPT con OAuth del richiedente'
+              : modelConfiguration.accessMode === 'local'
+                ? 'Endpoint locale'
+                : 'Chiave API d’istanza';
+            const statusDescription = modelConfiguration.verificationStatus === 'experimental'
+              ? 'Non ancora verificato.'
+              : modelConfiguration.verificationStatus === 'verified'
+                ? 'I controlli di compatibilità previsti sono superati.'
+                : modelConfiguration.verificationStatus === 'limited'
+                  ? 'La compatibilità presenta limiti noti.'
+                  : 'I controlli hanno rilevato un’incompatibilità.';
+            return (
+              <li key={entry.role}>
+                <h4>{entry.label}</h4>
+                <dl>
+                  <dt>Provider e API</dt>
+                  <dd>{modelConfiguration.provider} — {modelConfiguration.api}</dd>
+                  <dt>Modalità di accesso</dt>
+                  <dd>{accessLabel}</dd>
+                  <dt>Modello</dt>
+                  <dd>{modelConfiguration.model} — ragionamento {modelConfiguration.parameters.reasoningEffort ?? 'non specificato'}</dd>
+                  <dt>Stato di compatibilità effettivo</dt>
+                  <dd><strong>{compatibilityStatusLabels[modelConfiguration.verificationStatus]}</strong> — {statusDescription}</dd>
+                </dl>
+                <label htmlFor={`approve-model-${entry.role}`}>
+                  <input
+                    id={`approve-model-${entry.role}`}
+                    type="checkbox"
+                    checked={isApproved}
+                    disabled={busy || verificationId !== null}
+                    onChange={(event) => setApprovedModelConfigId(event.target.checked ? modelConfiguration.modelConfigId : null)}
+                  />
+                  Approvo l’invio di una richiesta di verifica al provider per questa configurazione.
+                </label>
+                <button
+                  type="button"
+                  disabled={busy || verificationId !== null || !isApproved}
+                  onClick={() => void requestModelVerification(modelConfiguration)}
+                >
+                  Verifica esplicitamente {entry.label}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        {latestVerification && (
+          <section aria-label="Stato dell’ultima verifica" aria-live="polite">
+            <h4>Ultima verifica: {modelRoles.find((entry) => entry.role === latestVerification.role)?.label ?? latestVerification.role}</h4>
+            <p>{verificationStatusLabels[latestVerification.status]} — {latestVerification.attempts.length} tentativi registrati.</p>
+          </section>
+        )}
+        <p role="status" aria-live="polite">{modelMessage}</p>
+      </section>
       <h2>Crea un account learner</h2>
       <form method="post" onSubmit={submit}>
         <label htmlFor="account-email">Email</label>

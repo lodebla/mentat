@@ -33,6 +33,9 @@ import {
 } from '@mentat/db';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
 import { Value } from '@sinclair/typebox/value';
+import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
+import type { OAuthCredential } from '@earendil-works/pi-ai';
+import type { CredentialWrite } from '@mentat/secrets/vault';
 import { createPiModelSession, invokePiAi, ModelVerificationToolArgumentsSchema, PiAiInvocationError, roleRequiresToolVerification } from '@mentat/llm';
 
 interface InstanceCredential {
@@ -41,9 +44,18 @@ interface InstanceCredential {
   readonly provider: string;
 }
 
-interface WorkerCredentialVault {
+type PersonalOAuthCredential = InstanceCredential;
+
+export interface WorkerCredentialVault {
   listInstanceCredentials(): Promise<readonly InstanceCredential[]>;
-  readSecret(input: { readonly ownerKind: 'instance'; readonly credentialId: string }): Promise<string | null>;
+  listPersonalCredentials(accountId: string): Promise<readonly PersonalOAuthCredential[]>;
+  readSecret(
+    input:
+      | { readonly ownerKind: 'instance'; readonly credentialId: string }
+      | { readonly ownerKind: 'account'; readonly kind: 'provider_oauth'; readonly accountId: string; readonly credentialId: string },
+  ): Promise<string | null>;
+  store(input: CredentialWrite): Promise<unknown>;
+  withPersonalOAuthLock<T>(accountId: string, operation: () => Promise<T>): Promise<T>;
 }
 
 export interface ProviderVerificationWorkerInput {
@@ -58,7 +70,7 @@ interface RequestCapabilities {
   readonly parallelToolCallsDisabled: boolean;
 }
 
-function cycleAttempts(attempts: readonly ProviderAttemptRecord[]): CycleAttempt[] {
+export function cycleAttempts(attempts: readonly ProviderAttemptRecord[]): CycleAttempt[] {
   return attempts.flatMap((attempt): CycleAttempt[] => attempt.attemptClass ? [{
     class: attempt.attemptClass as AttemptClass,
     ...(attempt.cause ? { cause: attempt.cause as CycleAttempt['cause'] } : {}),
@@ -82,7 +94,35 @@ function asConfiguration(verification: ModelVerificationRecord): ModelConfigurat
   return candidate as ModelConfigurationRequest;
 }
 
-async function readProviderSecrets(vault: WorkerCredentialVault, configuration: ModelConfigurationRequest): Promise<{ endpoint: string | null; apiKey: string | null }> {
+function parsePersonalOAuthCredential(serialized: string): OAuthCredential {
+  let value: unknown;
+  try {
+    value = JSON.parse(serialized);
+  } catch {
+    throw new TypeError('The linked ChatGPT credential must be reconnected.');
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError('The linked ChatGPT credential must be reconnected.');
+  }
+  const credential = value as Record<string, unknown>;
+  if (credential.type !== 'oauth' ||
+    typeof credential.access !== 'string' || !credential.access.trim() ||
+    typeof credential.refresh !== 'string' || !credential.refresh.trim() ||
+    typeof credential.expires !== 'number' || !Number.isFinite(credential.expires) ||
+    typeof credential.clientId !== 'string' || !credential.clientId.trim() ||
+    !Array.isArray(credential.scopes) || !credential.scopes.every((scope) => typeof scope === 'string') ||
+    !credential.scopes.includes('chatgpt.tokens.use.direct')) {
+    throw new TypeError('The linked ChatGPT credential must be reconnected.');
+  }
+  return credential as OAuthCredential;
+}
+
+export async function readProviderSecrets(
+  vault: WorkerCredentialVault,
+  configuration: ModelConfigurationRequest,
+  requestedByAccountId?: string | null,
+  now: () => Date = () => new Date(),
+): Promise<{ endpoint: string | null; apiKey: string | null }> {
   const credentials = await vault.listInstanceCredentials();
   const endpointCredential = configuration.endpointCredentialId
     ? credentials.find((credential) => credential.credentialId === configuration.endpointCredentialId && credential.kind === 'provider_endpoint' && credential.provider === configuration.provider)
@@ -93,8 +133,48 @@ async function readProviderSecrets(vault: WorkerCredentialVault, configuration: 
     : undefined;
   if (configuration.apiKeyCredentialId && !keyCredential) throw new TypeError('The linked provider API key must be reconnected.');
   const endpoint = endpointCredential ? await vault.readSecret({ ownerKind: 'instance', credentialId: endpointCredential.credentialId }) : null;
-  const apiKey = keyCredential ? await vault.readSecret({ ownerKind: 'instance', credentialId: keyCredential.credentialId }) : null;
+  let apiKey = keyCredential ? await vault.readSecret({ ownerKind: 'instance', credentialId: keyCredential.credentialId }) : null;
   if ((endpointCredential && !endpoint) || (keyCredential && !apiKey)) throw new TypeError('The linked provider credential must be reconnected.');
+
+  if (configuration.accessMode === 'subscription') {
+    if (!requestedByAccountId) throw new TypeError('The ChatGPT subscription owner must reconnect their account.');
+    apiKey = await vault.withPersonalOAuthLock(requestedByAccountId, async () => {
+      const accountCredentials = await vault.listPersonalCredentials(requestedByAccountId);
+      const oauthCredential = accountCredentials.find((credential) =>
+        credential.kind === 'provider_oauth' && credential.provider === 'openai');
+      if (!oauthCredential) throw new TypeError('The ChatGPT subscription owner must reconnect their account.');
+      const serialized = await vault.readSecret({
+        ownerKind: 'account',
+        kind: 'provider_oauth',
+        accountId: requestedByAccountId,
+        credentialId: oauthCredential.credentialId,
+      });
+      if (!serialized) throw new TypeError('The ChatGPT subscription owner must reconnect their account.');
+      let credential = parsePersonalOAuthCredential(serialized);
+      if (credential.expires <= now().getTime()) {
+        const oauth = openaiProvider().auth.oauth;
+        if (!oauth) throw new TypeError('ChatGPT authentication is unavailable; reconnect the owner account.');
+        try {
+          credential = await oauth.refresh(credential, AbortSignal.timeout(30_000));
+        } catch (error) {
+          const message = error instanceof Error ? error.message : '';
+          if (/invalid_grant|unauthorized|\b401\b|reconnect/i.test(message)) {
+            throw new TypeError('The ChatGPT subscription owner must reconnect their account.');
+          }
+          throw new TypeError('ChatGPT token refresh failed; try the request again later.');
+        }
+        await vault.store({
+          ownerKind: 'account',
+          kind: 'provider_oauth',
+          accountId: requestedByAccountId,
+          provider: 'openai',
+          oauthCredential: credential,
+        });
+      }
+      return credential.access;
+    });
+  }
+
   return { endpoint, apiKey };
 }
 
@@ -263,7 +343,7 @@ export async function processProviderVerification(input: ProviderVerificationWor
   let session: ReturnType<typeof createPiModelSession>;
   try {
     configuration = asConfiguration(verification);
-    const secrets = await readProviderSecrets(input.vault, configuration);
+    const secrets = await readProviderSecrets(input.vault, configuration, verification.requestedByAccountId, input.now);
     session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
   } catch (error) {
     const message = failureMessage(error);

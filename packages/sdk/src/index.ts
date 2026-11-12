@@ -12,7 +12,9 @@ import {
   CredentialVaultStatusSchema,
   GitCredentialRequestSchema,
   InstanceCredentialRequestSchema,
-  PersonalOAuthCredentialRequestSchema,
+  ChatGPTOAuthCallbackRequestSchema,
+  ChatGPTOAuthLoginSnapshotSchema,
+  ChatGPTOAuthLoginStartedSchema,
   RecoverSecretsRequestSchema,
   CreateProjectRequestSchema,
   EventHistoryPageSchema,
@@ -44,7 +46,9 @@ import {
   type CredentialVaultStatus,
   type GitCredentialRequest,
   type InstanceCredentialRequest,
-  type PersonalOAuthCredentialRequest,
+  type ChatGPTOAuthCallbackRequest,
+  type ChatGPTOAuthLoginSnapshot,
+  type ChatGPTOAuthLoginStarted,
   type RecoverSecretsRequest,
   type ChangePasswordRequest,
   type AcceptedReceipt,
@@ -212,9 +216,34 @@ export class MentatClient {
     return this.request('/api/account/credentials', { method: 'GET' }, CredentialMetadataListSchema);
   }
 
-  async savePersonalOAuthCredential(input: PersonalOAuthCredentialRequest): Promise<CredentialMetadata> {
-    if (!Value.Check(PersonalOAuthCredentialRequestSchema, input)) throw new TypeError('Invalid personal OAuth credential.');
-    return this.request('/api/account/credentials', { method: 'PUT', body: JSON.stringify(input) }, CredentialMetadataSchema);
+  async beginChatGPTOAuthLogin(): Promise<ChatGPTOAuthLoginStarted> {
+    return this.request('/api/account/chatgpt-oauth', { method: 'POST' }, ChatGPTOAuthLoginStartedSchema);
+  }
+
+  async submitChatGPTOAuthCallback(loginId: string, callbackUrl: string): Promise<AuthMessage> {
+    const input: ChatGPTOAuthCallbackRequest = { callbackUrl };
+    if (!Value.Check(ChatGPTOAuthCallbackRequestSchema, input)) throw new TypeError('Invalid ChatGPT OAuth callback URL.');
+    return this.request(
+      `/api/account/chatgpt-oauth/${encodeURIComponent(loginId)}`,
+      { method: 'POST', body: JSON.stringify(input) },
+      CredentialMessageSchema,
+    );
+  }
+
+  async getChatGPTOAuthLogin(loginId: string): Promise<ChatGPTOAuthLoginSnapshot> {
+    return this.request(
+      `/api/account/chatgpt-oauth/${encodeURIComponent(loginId)}`,
+      { method: 'GET' },
+      ChatGPTOAuthLoginSnapshotSchema,
+    );
+  }
+
+  async cancelChatGPTOAuthLogin(loginId: string): Promise<AuthMessage> {
+    return this.request(
+      `/api/account/chatgpt-oauth/${encodeURIComponent(loginId)}`,
+      { method: 'DELETE' },
+      CredentialMessageSchema,
+    );
   }
 
   async disconnectPersonalCredential(credentialId: string): Promise<AuthMessage> {

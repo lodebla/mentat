@@ -196,14 +196,6 @@ export const InstanceCredentialRequestSchema = Type.Object(
   },
   { additionalProperties: false },
 );
-export const PersonalOAuthCredentialRequestSchema = Type.Object(
-  {
-    provider: Type.String({ pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$' }),
-    accessToken: Type.String({ minLength: 1, maxLength: 16384 }),
-    refreshToken: Type.Optional(Type.String({ minLength: 1, maxLength: 16384 })),
-  },
-  { additionalProperties: false },
-);
 export const GitCredentialRequestSchema = Type.Object(
   {
     sourceId: UuidSchema,
@@ -542,6 +534,7 @@ export const PageCursorSchema = Type.Integer({ minimum: 0 });
 
 export const ProjectEventTypeSchema = Type.Union(projectEventSchemas.map((event) => event.properties.type));
 export * from './provider-verification';
+export * from './chatgpt-oauth';
 
 
 export type BootstrapRequest = Static<typeof BootstrapRequestSchema>;
@@ -572,7 +565,6 @@ export type AuthMessage = Static<typeof AuthMessageSchema>;
 export type AdminAccount = Static<typeof AdminAccountSchema>;
 export type CredentialMetadata = Static<typeof CredentialMetadataSchema>;
 export type InstanceCredentialRequest = Static<typeof InstanceCredentialRequestSchema>;
-export type PersonalOAuthCredentialRequest = Static<typeof PersonalOAuthCredentialRequestSchema>;
 export type GitCredentialRequest = Static<typeof GitCredentialRequestSchema>;
 export type CredentialVaultStatus = Static<typeof CredentialVaultStatusSchema>;
 export type RecoverSecretsRequest = Static<typeof RecoverSecretsRequestSchema>;

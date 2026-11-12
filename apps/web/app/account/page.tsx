@@ -24,9 +24,10 @@ export default function AccountPage() {
   const [security, setSecurity] = useState<AccountSecurity | null>(null);
   const [personalCredentials, setPersonalCredentials] = useState<readonly CredentialMetadata[]>([]);
   const [gitCredentials, setGitCredentials] = useState<readonly CredentialMetadata[]>([]);
-  const [oauthProvider, setOauthProvider] = useState('openai');
-  const [accessToken, setAccessToken] = useState('');
-  const [refreshToken, setRefreshToken] = useState('');
+  const [chatGptLoginId, setChatGptLoginId] = useState<string | null>(null);
+  const [chatGptAuthorizationUrl, setChatGptAuthorizationUrl] = useState<string | null>(null);
+  const [chatGptLoginStatus, setChatGptLoginStatus] = useState<'pending' | 'connected' | 'failed' | null>(null);
+  const [chatGptCallbackUrl, setChatGptCallbackUrl] = useState('');
   const [gitSourceId, setGitSourceId] = useState('');
   const [gitOrigin, setGitOrigin] = useState('');
   const [gitToken, setGitToken] = useState('');
@@ -54,6 +55,59 @@ export default function AccountPage() {
     });
     return () => { active = false; };
   }, [client]);
+
+  useEffect(() => {
+    if (!chatGptLoginId || chatGptLoginStatus !== 'pending') return;
+
+    let active = true;
+    let timeout: number | undefined;
+    const poll = async () => {
+      try {
+        const login = await client.getChatGPTOAuthLogin(chatGptLoginId);
+        if (!active) return;
+        if (login.status === 'pending') {
+          timeout = window.setTimeout(() => void poll(), 1500);
+          return;
+        }
+
+        if (login.status === 'connected') {
+          let connectionMessage = 'ChatGPT collegato.';
+          let credentials: readonly CredentialMetadata[] | null = null;
+          try {
+            credentials = await client.getPersonalCredentials();
+          } catch (error) {
+            connectionMessage = error instanceof MentatApiError
+              ? `ChatGPT collegato, ma non è stato possibile aggiornare l’elenco delle credenziali: ${error.message}`
+              : 'ChatGPT collegato, ma non è stato possibile aggiornare l’elenco delle credenziali.';
+          }
+          if (!active) return;
+          if (credentials) setPersonalCredentials(credentials);
+          setChatGptLoginStatus('connected');
+          setChatGptAuthorizationUrl(null);
+          setMessage(connectionMessage);
+          return;
+        }
+
+        setChatGptLoginStatus('failed');
+        setChatGptAuthorizationUrl(null);
+        setMessage('La connessione ChatGPT non è riuscita. Avvia una nuova procedura per riprovare.');
+      } catch (error) {
+        if (!active) return;
+        setMessage(error instanceof MentatApiError ? error.message : 'Impossibile controllare lo stato della connessione ChatGPT.');
+        timeout = window.setTimeout(() => void poll(), 3000);
+      }
+    };
+
+    timeout = window.setTimeout(() => void poll(), 1000);
+    return () => {
+      active = false;
+      if (timeout !== undefined) window.clearTimeout(timeout);
+    };
+  }, [client, chatGptLoginId, chatGptLoginStatus]);
+
+  const chatGptConnected = personalCredentials.some(
+    (credential) => credential.kind === 'provider_oauth' && credential.provider.toLowerCase() === 'openai',
+  );
 
   async function refreshSecurity() {
     const details = await client.getAccountSecurity();
@@ -104,21 +158,50 @@ export default function AccountPage() {
     }
   }
 
-  async function savePersonalCredential(event: FormEvent<HTMLFormElement>) {
+  async function startChatGPTOAuth() {
+    setBusy(true);
+    setMessage('Avvio della connessione ChatGPT…');
+    try {
+      const login = await client.beginChatGPTOAuthLogin();
+      setChatGptLoginId(login.loginId);
+      setChatGptAuthorizationUrl(login.authorizationUrl);
+      setChatGptCallbackUrl('');
+      setChatGptLoginStatus('pending');
+      setMessage('Apri ChatGPT per autorizzare la connessione, poi inserisci qui l’URL di reindirizzamento.');
+    } catch (error) {
+      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile avviare la connessione ChatGPT.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitChatGPTOAuthCallback(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!chatGptLoginId) return;
     setBusy(true);
     try {
-      await client.savePersonalOAuthCredential({
-        provider: oauthProvider,
-        accessToken,
-        ...(refreshToken ? { refreshToken } : {}),
-      });
-      setAccessToken('');
-      setRefreshToken('');
-      await refreshCredentials();
-      setMessage('OAuth collegato. I token non vengono mostrati di nuovo.');
+      const result = await client.submitChatGPTOAuthCallback(chatGptLoginId, chatGptCallbackUrl);
+      setChatGptCallbackUrl('');
+      setMessage(result.message);
     } catch (error) {
-      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile collegare il token OAuth.');
+      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile completare la connessione ChatGPT.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelChatGPTOAuth() {
+    if (!chatGptLoginId) return;
+    setBusy(true);
+    try {
+      const result = await client.cancelChatGPTOAuthLogin(chatGptLoginId);
+      setChatGptLoginId(null);
+      setChatGptAuthorizationUrl(null);
+      setChatGptCallbackUrl('');
+      setChatGptLoginStatus(null);
+      setMessage(result.message);
+    } catch (error) {
+      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile annullare la connessione ChatGPT.');
     } finally {
       setBusy(false);
     }
@@ -183,6 +266,19 @@ export default function AccountPage() {
       {session.passwordChangeRequired && (
         <p role="alert">L’operatore ha reimpostato la password. Scegli una password personale prima di usare Mentat.</p>
       )}
+      <h2>Informazioni sui dati condivisi con i provider</h2>
+      <section aria-label="Informazioni sui dati dei provider">
+        <p>Prima di usare un modello, considera che Mentat può inviare al provider selezionato i dati necessari al ruolo e alla richiesta:</p>
+        <ul>
+          <li><strong>Tutor:</strong> messaggi dell’apprendente e contesto della conversazione.</li>
+          <li><strong>Reviewer:</strong> risposte dell’apprendente, esercizio e rubrica di valutazione.</li>
+          <li><strong>Generatori:</strong> obiettivi, estratti del repository e/o codice, secondo il generatore e il lavoro richiesto.</li>
+          <li><strong>Solver:</strong> risposta, problema e codice pertinente.</li>
+          <li><strong>Riassunto di continuità:</strong> testo delle sessioni precedenti necessario a creare il riassunto.</li>
+        </ul>
+        <p>Con ChatGPT, le richieste usano l’account OpenAI che colleghi qui e sono soggette ai termini, al piano, ai limiti e alle impostazioni di quell’account. Non possiamo garantire da questa pagina come un provider conservi, esamini o usi i dati (incluso per l’addestramento): dipende dal provider, dal modello e dall’endpoint, dall’account e dalle impostazioni e condizioni in vigore. I dati effettivamente inviati dipendono dalla richiesta e dal ruolo configurato; Mentat non passa automaticamente a un altro provider se quello scelto non è disponibile.</p>
+        <p>Claude non si collega tramite questo flusso OAuth: l’accesso a Claude è solo tramite chiave API. Questo avviso è informativo, non è una scelta o un consenso alla telemetria.</p>
+      </section>
       <h2>Cambia password</h2>
       <p>La modifica chiude tutti gli altri accessi; questo browser resta collegato.</p>
       <form onSubmit={changePassword}>
@@ -216,23 +312,45 @@ export default function AccountPage() {
         <p>Prima di gestire credenziali, scegli una password personale.</p>
       ) : (
         <>
-          <section aria-label="OAuth personale">
-            <h3>OAuth del tuo account</h3>
-            <p>Questi token sono disponibili soltanto per le chiamate del tuo account. Non vengono mostrati dopo il salvataggio.</p>
-            <form onSubmit={savePersonalCredential}>
-              <label htmlFor="oauth-provider">Provider</label>
-              <input id="oauth-provider" value={oauthProvider} onChange={(event) => setOauthProvider(event.target.value)} required maxLength={64} disabled={busy} />
-              <label htmlFor="oauth-access-token">Token di accesso</label>
-              <input id="oauth-access-token" type="password" autoComplete="new-password" value={accessToken} onChange={(event) => setAccessToken(event.target.value)} required disabled={busy} />
-              <label htmlFor="oauth-refresh-token">Token di rinnovo (opzionale)</label>
-              <input id="oauth-refresh-token" type="password" autoComplete="new-password" value={refreshToken} onChange={(event) => setRefreshToken(event.target.value)} disabled={busy} />
-              <button type="submit" disabled={busy}>Collega OAuth</button>
-            </form>
-            {personalCredentials.length === 0 ? <p>Nessun OAuth collegato.</p> : (
+          <section aria-label="Connessione ChatGPT">
+            <h3>Account ChatGPT</h3>
+            <p>Questa connessione è disponibile per installazioni self-hosted e usa solo l’accesso ufficiale “Sign in with ChatGPT”. Usa il tuo account ChatGPT; non inserire né condividere qui token di accesso o di rinnovo.</p>
+            {chatGptConnected && <p>Un account OpenAI è già collegato. Puoi scollegarlo dall’elenco delle credenziali qui sotto.</p>}
+            {chatGptLoginStatus === 'failed' && <p role="alert">La procedura di connessione non è riuscita. Puoi avviarne una nuova.</p>}
+            {chatGptLoginStatus === 'pending' && (
+              <>
+                <p role="status">Accesso ChatGPT in attesa di autorizzazione.</p>
+                {chatGptAuthorizationUrl && (
+                  <p>
+                    <a href={chatGptAuthorizationUrl} target="_blank" rel="noreferrer">Apri ChatGPT per autorizzare</a>
+                  </p>
+                )}
+                <p>Dopo l’autorizzazione, copia l’URL di reindirizzamento completo dalla barra degli indirizzi e inseriscilo qui.</p>
+                <form onSubmit={submitChatGPTOAuthCallback}>
+                  <label htmlFor="chatgpt-callback-url">URL di reindirizzamento ChatGPT</label>
+                  <input
+                    id="chatgpt-callback-url"
+                    type="text"
+                    inputMode="url"
+                    autoComplete="url"
+                    value={chatGptCallbackUrl}
+                    onChange={(event) => setChatGptCallbackUrl(event.target.value)}
+                    required
+                    disabled={busy}
+                  />
+                  <button type="submit" disabled={busy}>Invia URL di reindirizzamento</button>
+                </form>
+                <button type="button" disabled={busy} onClick={() => void cancelChatGPTOAuth()}>Annulla connessione</button>
+              </>
+            )}
+            {chatGptLoginStatus !== 'pending' && !chatGptConnected && (
+              <button type="button" disabled={busy} onClick={() => void startChatGPTOAuth()}>Collega ChatGPT</button>
+            )}
+            {personalCredentials.length === 0 ? <p>Nessuna credenziale OAuth personale collegata.</p> : (
               <ul>
                 {personalCredentials.map((credential) => (
                   <li key={credential.credentialId}>
-                    {credential.provider} — ultime cifre: {credential.lastFour ?? 'non disponibili'} — collegato il {formatDate(credential.linkedAt)}
+                    {credential.provider} — collegato il {formatDate(credential.linkedAt)}
                     {' — '}<button type="button" disabled={busy} onClick={() => void disconnectPersonalCredential(credential.credentialId)}>Scollega OAuth</button>
                   </li>
                 ))}

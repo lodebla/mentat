@@ -45,7 +45,7 @@ export interface CredentialVaultStatus {
 
 export type CredentialWrite =
   | { readonly ownerKind: 'instance'; readonly kind: 'provider_api_key' | 'provider_endpoint'; readonly provider: string; readonly value: string }
-  | { readonly ownerKind: 'account'; readonly kind: 'provider_oauth'; readonly accountId: string; readonly provider: string; readonly accessToken: string; readonly refreshToken?: string }
+  | { readonly ownerKind: 'account'; readonly kind: 'provider_oauth'; readonly accountId: string; readonly provider: 'openai'; readonly oauthCredential: Readonly<Record<string, unknown>> }
   | { readonly ownerKind: 'account'; readonly kind: 'git_token'; readonly accountId: string; readonly sourceId: string; readonly origin: string; readonly token: string };
 
 export type CredentialRead =
@@ -131,12 +131,48 @@ export function normalizeGitOrigin(value: string): string {
   return url.origin;
 }
 
+function validatedOAuthAccessToken(credential: Readonly<Record<string, unknown>>): string {
+  if (credential.type !== 'oauth' || typeof credential.access !== 'string' || !credential.access.trim() ||
+    typeof credential.refresh !== 'string' || !credential.refresh.trim() ||
+    typeof credential.expires !== 'number' || !Number.isFinite(credential.expires) ||
+    typeof credential.clientId !== 'string' || !credential.clientId.trim() ||
+    !Array.isArray(credential.scopes) || !credential.scopes.every((scope) => typeof scope === 'string')) {
+    throw new TypeError('Invalid ChatGPT OAuth credential.');
+  }
+  return credential.access;
+}
+
 export class CredentialVault {
   constructor(
     private readonly pool: Pool,
     private readonly keyFilePath = defaultMasterKeyPath(),
     private readonly now: () => Date = () => new Date(),
   ) {}
+
+  /**
+   * Serializes refresh/store/disconnect operations for one account across processes.
+   * The session advisory lock does not hold a database transaction during provider I/O.
+   */
+  async withPersonalOAuthLock<T>(accountId: string, operation: () => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    const lockKey = `mentat:personal-oauth:${accountId}`;
+    let locked = false;
+    try {
+      await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [lockKey]);
+      locked = true;
+      return await operation();
+    } finally {
+      let releaseError: Error | undefined;
+      if (locked) {
+        try {
+          await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [lockKey]);
+        } catch (error) {
+          releaseError = error instanceof Error ? error : new Error('Failed to release the OAuth account lock.');
+        }
+      }
+      client.release(releaseError);
+    }
+  }
 
   /** Create the first key only when the file is absent and there are no stored credentials. */
   async initialize(): Promise<CredentialVaultStatus> {
@@ -230,10 +266,11 @@ export class CredentialVault {
       const accountId = input.ownerKind === 'account' ? input.accountId : null;
       const sourceId = input.kind === 'git_token' ? input.sourceId : null;
       const sourceOrigin = input.kind === 'git_token' ? normalizeGitOrigin(input.origin) : null;
+      const oauthAccessToken = input.kind === 'provider_oauth' ? validatedOAuthAccessToken(input.oauthCredential) : null;
       const plaintext = input.kind === 'provider_oauth'
-        ? JSON.stringify({ accessToken: input.accessToken, ...(input.refreshToken ? { refreshToken: input.refreshToken } : {}) })
+        ? JSON.stringify(input.oauthCredential)
         : input.kind === 'git_token' ? input.token : input.value;
-      const lastFourValue = input.kind === 'provider_oauth' ? input.accessToken : plaintext;
+      const lastFourValue = oauthAccessToken ?? plaintext;
       const lastFour = lastFourValue.length >= 4 ? lastFourValue.slice(-4) : null;
       const kind = input.kind;
       const provider = input.kind === 'git_token' ? 'git' : input.provider;
