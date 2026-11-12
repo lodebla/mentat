@@ -1,8 +1,8 @@
-import { projectEvidenceValidity } from './evidence.js';
-import { normalizeCitation } from './exercises.js';
-import type { ExerciseDifficultyBand, ExerciseItem } from './exercises.js';
-import type { Evidence, EvidenceValidityEvent } from './evidence.js';
-import type { MemorySnapshot } from './progress.js';
+import { projectEvidenceValidity } from './evidence';
+import { normalizeCitation } from './exercises';
+import type { ExerciseDifficultyBand, ExerciseItem } from './exercises';
+import type { Evidence, EvidenceValidityEvent } from './evidence';
+import type { MemorySnapshot } from './progress';
 
 export const PRODUCTIVE_DIFFICULTY_POLICY_VERSION = 'productive-difficulty-v1';
 
