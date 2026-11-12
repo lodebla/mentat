@@ -158,6 +158,7 @@ export type {
   EloRecalculationObservation,
   EloRecalculationResult,
 } from './elo';
+export {
   deriveRecallRating,
   getInitialMemorySchedulerPolicy,
   reconstructMemory,
