@@ -483,6 +483,12 @@ describe('account bootstrap and ownership', () => {
     expect(await deactivated.json()).toMatchObject({ active: false, deactivatedAt: expect.any(String) });
     expect((await fetch(`${baseUrl}/api/auth/session`, { headers: { cookie: initialLogin.cookie } })).status).toBe(401);
     expect((await signIn()).response.status).toBe(403);
+    const rejectedWork = await fetch(`${baseUrl}/api/projects`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: initialLogin.cookie },
+      body: JSON.stringify({ commandId: newCommandId(), name: 'Attività durante la disattivazione' }),
+    });
+    expect(rejectedWork.status).toBe(401);
 
     const reactivatedByApi = await fetch(`${baseUrl}/api/admin/accounts/${accountId}`, {
       method: 'PATCH',
