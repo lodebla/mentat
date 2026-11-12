@@ -66,7 +66,7 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     await page.waitForURL('/account');
     await expect(page.getByRole('heading', { name: 'Account e accessi' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Accessi attivi' })).toBeVisible();
-    await expect(page.getByRole('listitem').filter({ hasText: 'Chrome' })).toContainText('Ultimo utilizzo');
+    await expect(page.getByRole('listitem').filter({ hasText: 'Chrome' }).first()).toContainText('Ultimo utilizzo');
     await expect(page.getByRole('button', { name: 'Revoca tutti gli accessi' })).toBeEnabled();
     await page.goto('/');
     await page.getByRole('link', { name: 'Amministrazione' }).click();
