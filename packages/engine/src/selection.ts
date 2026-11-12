@@ -40,6 +40,7 @@ export interface ExerciseSelectionInput {
   readonly now: Date;
   /** Includes exact retired versions referenced by evidence and current pool items. */
   readonly items: readonly ExerciseSelectionItem[];
+  /** Cross-session evidence history for the current learner. */
   readonly evidence: readonly Evidence[];
   readonly validityEvents: readonly EvidenceValidityEvent[];
   readonly learnerMessages: readonly LearnerMessage[];
