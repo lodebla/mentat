@@ -219,8 +219,16 @@ async function runReviewerCycle(
   });
   let consecutiveRejections = job.consecutiveRejections;
   let waitedMs = job.waitedMs;
+  const stillOwned = async (): Promise<boolean> => {
+    const current = await database.pool.query(
+      `SELECT 1 FROM work_items WHERE id = $1 AND status = 'running' AND lease_token = $2 AND cycle_id = $3`,
+      [lease.workId, lease.token, lease.runId],
+    );
+    return current.rowCount === 1;
+  };
 
   while (true) {
+    if (!await stillOwned()) return 'interrupted';
     const attempts = await listEvaluationAttempts(database.pool, lease.runId);
     const decision = decideNextInvocation('reviewer', cycleAttempts(attempts));
     if (decision.action === 'stop') {
@@ -325,6 +333,8 @@ async function runReviewerCycle(
         await recordEvaluationRejections(database.pool, lease.runId, 0, waitedMs);
       }
     } catch (error) {
+      if (!await stillOwned()) return 'interrupted';
+      if (attemptCreated && !(error instanceof PiAiInvocationError)) throw error;
       if (!attemptCreated) return configurationFailure(error);
       const observation: ProviderObservation = observationForError(error);
       const classification = classifyProviderAttempt(observation);

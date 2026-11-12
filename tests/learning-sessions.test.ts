@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import type { ModelConfigurationRequest } from '../packages/contract/src/index';
 import { MentatApiError, MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { CredentialVault } from '../packages/secrets/src/vault';
+import { processExerciseEvaluation } from '../apps/worker/src/exercise-evaluations';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 const openItem = {
@@ -363,4 +365,52 @@ describe('learner focus and suspended session continuity', () => {
     expect(resumedFocus.focus.sessions.find((session) => session.sessionId === sessionId)?.activities)
       .toContainEqual(expect.objectContaining({ exerciseId, phase: 'evaluated', evaluationRunId: completedExercise.evaluationRunId }));
   });
+  it('discards a provider result that arrives after its session was erased', async () => {
+    const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!disclosure) throw new Error('Missing reviewer disclosure.');
+    await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+    const projectId = await createReadyProject('Erasure of active provider work');
+    const activation = await client.activateSession(projectId, {
+      commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'private-node',
+    });
+    const sessionId = activation.refs.sessionId;
+    if (!sessionId) throw new Error('Missing session ID.');
+    const exerciseId = await seedExercise(projectId, sessionId);
+    const secret = 'replica valore precedente secret 883';
+    const submitted = await client.submitExerciseAnswer(projectId, {
+      commandId: newCommandId(), exerciseId,
+      answer: { kind: 'answer', response: { type: 'open_short', text: secret } },
+    });
+    const workId = submitted.refs.workId;
+    if (!workId) throw new Error('Missing evaluation work ID.');
+    await environment.killWorkers();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    providerEntered = entered.resolve;
+    providerGate = release.promise;
+    releaseProvider = release.resolve;
+    const errors = vi.spyOn(console, 'error');
+    try {
+      await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+      const vault = new CredentialVault(database.pool, environment.masterKeyFile, () => environment.clock.now());
+      const running = processExerciseEvaluation({ database, vault, boss: {} as never, now: () => environment.clock.now() }, workId);
+      await entered.promise;
+      expect(await environment.runCli(['erase', '--session', sessionId])).toBe('Session erased.');
+      release.resolve();
+      await running;
+      expect(errors).not.toHaveBeenCalled();
+      await expect(client.getExercise(projectId, exerciseId)).rejects.toMatchObject({ status: 404 });
+      const snapshot = await client.getProject(projectId);
+      expect(snapshot.focus.sessions).toEqual([]);
+      const history = await client.getProjectEventHistory(projectId, undefined, 100);
+      expect(JSON.stringify(history)).not.toContain(secret);
+      expect(history.events.filter((event) => event.type === 'exercise_evaluation_completed')).toHaveLength(0);
+    } finally {
+      errors.mockRestore();
+      release.resolve();
+      providerEntered = undefined;
+      providerGate = undefined;
+      releaseProvider = undefined;
+    }
+  }, 90_000);
 });
