@@ -4,8 +4,10 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@mentat/contract": "workspace:*",
     "@mentat/db": "workspace:*",
     "@mentat/engine": "workspace:*",
+    "@mentat/llm": "workspace:*",
     "argon2": "0.45.2"
   }
 }

@@ -22,6 +22,10 @@ import {
   AuthMessageSchema,
   BootstrapResponseSchema,
   PublicAuthConfigurationSchema,
+  ModelConfigurationListSchema,
+  ModelConfigurationReceiptSchema,
+  ModelVerificationReceiptSchema,
+  ModelVerificationSnapshotSchema,
   type CommandError,
   type AccountSecurity,
   type AccountStatusRequest,
@@ -44,6 +48,12 @@ import {
   type ClosedEvent,
   type ClientOutdatedEvent,
   type ManagedRegistrationRequest,
+  type ModelConfigurationList,
+  type ModelConfigurationReceipt,
+  type ModelConfigurationRequest,
+  type ModelVerificationReceipt,
+  type ModelVerificationRequest,
+  type ModelVerificationSnapshot,
   type PasswordResetRequest,
   type PublicAuthConfiguration,
   type ProvisionalProjectEvent,
@@ -108,6 +118,26 @@ export class MentatClient {
 
   async listAccounts(): Promise<readonly AdminAccount[]> {
     return this.request('/api/admin/accounts', { method: 'GET' }, AdminAccountsSchema);
+  }
+
+  async listModelConfigurations(): Promise<ModelConfigurationList> {
+    return this.request('/api/models/configurations', { method: 'GET' }, ModelConfigurationListSchema);
+  }
+
+  async configureModel(input: ModelConfigurationRequest): Promise<ModelConfigurationReceipt> {
+    return this.request('/api/models/configurations', { method: 'POST', body: JSON.stringify(input) }, ModelConfigurationReceiptSchema);
+  }
+
+  async verifyModel(input: ModelVerificationRequest): Promise<ModelVerificationReceipt> {
+    return this.request('/api/models/verify', { method: 'POST', body: JSON.stringify(input) }, ModelVerificationReceiptSchema);
+  }
+
+  async getModelVerification(verificationId: string): Promise<ModelVerificationSnapshot> {
+    return this.request(
+      `/api/models/verify/${encodeURIComponent(verificationId)}`,
+      { method: 'GET' },
+      ModelVerificationSnapshotSchema,
+    );
   }
 
   async updateAccountStatus(accountId: string, input: AccountStatusRequest): Promise<AdminAccount> {

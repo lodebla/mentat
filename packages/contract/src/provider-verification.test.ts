@@ -1,0 +1,105 @@
+import { Value } from '@sinclair/typebox/value';
+import { describe, expect, it } from 'vitest';
+import {
+  ModelConfigurationRequestSchema,
+  ModelConfigurationSnapshotSchema,
+  ModelVerificationReceiptSchema,
+  ModelVerificationRequestSchema,
+  ModelVerificationSnapshotSchema,
+} from './provider-verification';
+
+const uuid = '123e4567-e89b-42d3-a456-426614174001';
+const modelConfigId = 'a'.repeat(64);
+
+describe('provider verification contracts', () => {
+  it('returns only safe active-configuration metadata', () => {
+    const snapshot = {
+      role: 'reviewer',
+      modelConfigId,
+      provider: 'openai-compatible',
+      api: 'openai-completions',
+      accessMode: 'local',
+      model: 'local-test-model',
+      parameters: { reasoningEffort: 'high' },
+      verificationStatus: 'experimental',
+      createdAt: '2026-01-02T03:04:05.000Z',
+    };
+
+    expect(Value.Check(ModelConfigurationSnapshotSchema, snapshot)).toBe(true);
+    expect(Value.Check(ModelConfigurationSnapshotSchema, { ...snapshot, apiKeyCredentialId: uuid })).toBe(false);
+  });
+
+  it('accepts local OpenAI-compatible configurations without exposing a plaintext credential', () => {
+    const configuration = {
+      role: 'reviewer',
+      provider: 'openai-compatible',
+      api: 'openai-completions',
+      accessMode: 'local',
+      model: 'local-test-model',
+      endpointCredentialId: uuid,
+      apiKeyCredentialId: null,
+      parameters: { reasoningEffort: 'high' },
+    };
+
+    expect(Value.Check(ModelConfigurationRequestSchema, configuration)).toBe(true);
+    expect(Value.Check(ModelConfigurationRequestSchema, { ...configuration, apiKey: 'not-public' })).toBe(false);
+  });
+
+  it('requires an explicit approval and returns a receipt separate from verification state', () => {
+    expect(Value.Check(ModelVerificationRequestSchema, { role: 'reviewer', approved: true })).toBe(true);
+    expect(Value.Check(ModelVerificationRequestSchema, { role: 'reviewer', approved: false })).toBe(false);
+
+    const receipt = {
+      status: 'accepted',
+      verificationId: uuid,
+      workId: uuid,
+      role: 'reviewer',
+      modelConfigId,
+      acceptedAt: '2026-01-02T03:04:05.000Z',
+    };
+    expect(Value.Check(ModelVerificationReceiptSchema, receipt)).toBe(true);
+    expect(Value.Check(ModelVerificationReceiptSchema, { ...receipt, result: 'passed' })).toBe(false);
+  });
+
+  it('publishes attempt facts and the verification outcome without exposing raw provider output', () => {
+    const snapshot = {
+      verificationId: uuid,
+      workId: uuid,
+      cycleId: uuid,
+      role: 'reviewer',
+      modelConfigId,
+      status: 'passed',
+      approvedAt: '2026-01-02T03:04:05.000Z',
+      acceptedAt: '2026-01-02T03:04:05.000Z',
+      startedAt: '2026-01-02T03:04:06.000Z',
+      completedAt: '2026-01-02T03:04:07.000Z',
+      attempts: [{
+        providerAttemptId: uuid,
+        workId: uuid,
+        cycleId: uuid,
+        modelConfigId,
+        attemptNumber: 1,
+        status: 'received',
+        class: 'received',
+        validation: 'accepted',
+        unavailability: null,
+        startedAt: '2026-01-02T03:04:06.000Z',
+        completedAt: '2026-01-02T03:04:07.000Z',
+        durationMs: 1_000,
+        firstTokenMs: 100,
+        usage: { input: 12, output: 3 },
+        cost: { usd: null, provenance: 'unavailable' },
+      }],
+      outcome: {
+        result: 'passed',
+        streaming: 'passed',
+        strictTools: 'passed',
+        parallelToolCallsDisabled: 'passed',
+        sdkRetriesDisabled: 'passed',
+        textUtf8: 'passed',
+      },
+    };
+    expect(Value.Check(ModelVerificationSnapshotSchema, snapshot)).toBe(true);
+    expect(Value.Check(ModelVerificationSnapshotSchema, { ...snapshot, rawOutput: 'provider text' })).toBe(false);
+  });
+});

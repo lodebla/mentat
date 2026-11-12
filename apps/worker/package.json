@@ -7,8 +7,10 @@
     "start": "tsx src/main.ts"
   },
   "dependencies": {
+    "@mentat/contract": "workspace:*",
     "@mentat/db": "workspace:*",
     "@mentat/engine": "workspace:*",
+    "@mentat/llm": "workspace:*",
     "pg-boss": "12.38.2"
   }
 }

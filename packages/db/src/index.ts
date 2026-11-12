@@ -22,3 +22,4 @@ export function createDatabase(connectionString = process.env.DATABASE_URL): Dat
   const pool = new Pool({ connectionString, max: 10, application_name: 'mentat' });
   return { db: drizzle(pool, { schema }), pool };
 }
+export * from './provider-verifications';

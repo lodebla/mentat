@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest';
+import { defaultModelForRole, modelConfigurationId, roleRequiresToolVerification } from './model-configurations';
+
+const base = {
+  role: 'reviewer' as const,
+  provider: 'openai-compatible' as const,
+  api: 'openai-completions' as const,
+  accessMode: 'local' as const,
+  model: 'test-model',
+  endpointCredentialId: '123e4567-e89b-42d3-a456-426614174001',
+  apiKeyCredentialId: null,
+  parameters: { reasoningEffort: 'high' as const },
+};
+
+describe('model configuration identity', () => {
+  it('is stable for identical configurations and changes when any invocation input changes', () => {
+    const original = modelConfigurationId(base);
+    expect(original).toMatch(/^[a-f0-9]{64}$/);
+    expect(modelConfigurationId({ ...base, parameters: { reasoningEffort: 'high' } })).toBe(original);
+    expect(modelConfigurationId({ ...base, model: 'other-model' })).not.toBe(original);
+    expect(modelConfigurationId({ ...base, endpointCredentialId: '123e4567-e89b-42d3-a456-426614174002' })).not.toBe(original);
+  });
+
+  it('uses the approved initial model and reasoning defaults by role', () => {
+    expect(defaultModelForRole('tutor')).toEqual({ model: 'gpt-6.1-sol', reasoningEffort: 'low' });
+    expect(defaultModelForRole('reviewer')).toEqual({ model: 'gpt-6.1-sol', reasoningEffort: 'high' });
+    expect(defaultModelForRole('solver')).toEqual({ model: 'gpt-6-luna', reasoningEffort: 'medium' });
+    expect(defaultModelForRole('continuity_summary')).toEqual({ model: 'gpt-6.1-terra', reasoningEffort: 'low' });
+  });
+
+  it('requires an actual structured tool check for roles with tool contracts', () => {
+    expect(roleRequiresToolVerification('reviewer')).toBe(true);
+    expect(roleRequiresToolVerification('artifact_generator')).toBe(true);
+    expect(roleRequiresToolVerification('solver')).toBe(false);
+    expect(roleRequiresToolVerification('continuity_summary')).toBe(false);
+  });
+});

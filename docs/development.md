@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-11-15
+lastUpdated: 2026-11-12
 knowledge:
   - intent
   - observed
@@ -182,3 +182,11 @@ Registrare nel comando uno stato di lavoro persistente e la sua identità prima 
 ## Aggiungere una migrazione
 
 Aggiornare lo schema Drizzle in `packages/db/src/schema.ts` e aggiungere una migrazione SQL incrementale con prefisso numerico in `packages/db/migrations/`. Le migrazioni vengono applicate in ordine sotto advisory lock e registrate in `mentat_schema_migrations`; sono atomiche e non vanno riscritte dopo l’uso. Verificare `pnpm db:migrate` su un database temporaneo creato dal harness e includere la migrazione nei test API. Compose applica le migrazioni prima di avviare app e worker.
+
+## Verificare un provider
+
+Un operatore self-hosted collega prima le credenziali d’istanza con `mentat credentials set-instance`; API key ed endpoint sono letti da stdin e restano cifrati nel vault. `mentat models configure --request-json '<configurazione TypeBox>'` collega gli ID delle credenziali a un ruolo e salva una configurazione immutabile, identificata dal contenuto e dalla versione di pi-ai. `mentat models list` mostra solo metadati sicuri.
+
+La verifica è esplicita: `mentat models verify --role <ruolo> [--model-config-id <id>]` emette una ricevuta accettata e accoda il lavoro; non parte all’avvio né viene annullata dalla disconnessione del client. `mentat models status --id <verification-id>` legge lo snapshot. Le API amministrative corrispondenti sono `POST /api/models/configurations`, `GET /api/models/configurations`, `POST /api/models/verify` (con `approved: true`) e `GET /api/models/verify/<verification-id>`. Le configurazioni e gli snapshot pubblici non contengono plaintext o ID delle credenziali; il raw output resta soltanto nell’archivio interno degli attempt.
+
+Il worker crea l’attempt persistito prima della richiesta pi-ai, disattiva i retry SDK e conserva risposta grezza e usage prima della validazione. Una disconnessione del client non passa un segnale di cancellazione al provider. Le risposte con rifiuto certo sono riprogrammate secondo `waitAfterRejection`; i contatori di ruolo derivano dagli attempt persistiti, così una ripartenza non ripete un esito `uncertain`.

@@ -12,6 +12,7 @@
     "@mentat/contract": "workspace:*",
     "@mentat/db": "workspace:*",
     "@mentat/engine": "workspace:*",
+    "@mentat/llm": "workspace:*",
     "@mentat/sdk": "workspace:*",
     "@sinclair/typebox": "0.34.52",
     "argon2": "0.45.2",

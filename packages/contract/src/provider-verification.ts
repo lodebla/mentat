@@ -1,0 +1,209 @@
+import { Type, type Static } from '@sinclair/typebox';
+
+const Uuid = Type.String({ pattern: '^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$', minLength: 36, maxLength: 36 });
+const ModelConfigId = Type.String({ pattern: '^[a-f0-9]{64}$', minLength: 64, maxLength: 64 });
+const IsoDateTime = Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$' });
+
+export const ProviderRoleSchema = Type.Union([
+  Type.Literal('tutor'),
+  Type.Literal('reviewer'),
+  Type.Literal('solver'),
+  Type.Literal('exercise_generator'),
+  Type.Literal('roadmap_generator'),
+  Type.Literal('artifact_generator'),
+  Type.Literal('continuity_summary'),
+]);
+
+export const ProviderApiSchema = Type.Union([
+  Type.Literal('openai-responses'),
+  Type.Literal('openai-completions'),
+  Type.Literal('anthropic-messages'),
+]);
+
+export const ModelConfigurationRequestSchema = Type.Object(
+  {
+    role: ProviderRoleSchema,
+    provider: Type.Union([Type.Literal('openai'), Type.Literal('openai-compatible'), Type.Literal('anthropic')]),
+    api: ProviderApiSchema,
+    accessMode: Type.Union([Type.Literal('api_key'), Type.Literal('local')]),
+    model: Type.String({ minLength: 1, maxLength: 160 }),
+    endpointCredentialId: Type.Union([Uuid, Type.Null()]),
+    apiKeyCredentialId: Type.Union([Uuid, Type.Null()]),
+    parameters: Type.Object({
+      reasoningEffort: Type.Optional(Type.Union([
+        Type.Literal('minimal'),
+        Type.Literal('low'),
+        Type.Literal('medium'),
+        Type.Literal('high'),
+        Type.Literal('xhigh'),
+      ])),
+    }, { additionalProperties: false }),
+  },
+  { additionalProperties: false },
+);
+
+export const ModelConfigurationReceiptSchema = Type.Object(
+  {
+    modelConfigId: ModelConfigId,
+    role: ProviderRoleSchema,
+    status: Type.Literal('experimental'),
+    createdAt: IsoDateTime,
+  },
+  { additionalProperties: false },
+);
+export const ModelConfigurationSnapshotSchema = Type.Object(
+  {
+    role: ProviderRoleSchema,
+    modelConfigId: ModelConfigId,
+    provider: Type.Union([Type.Literal('openai'), Type.Literal('openai-compatible'), Type.Literal('anthropic')]),
+    api: ProviderApiSchema,
+    accessMode: Type.Union([Type.Literal('api_key'), Type.Literal('local')]),
+    model: Type.String({ minLength: 1, maxLength: 160 }),
+    parameters: Type.Object({
+      reasoningEffort: Type.Optional(Type.Union([
+        Type.Literal('minimal'),
+        Type.Literal('low'),
+        Type.Literal('medium'),
+        Type.Literal('high'),
+        Type.Literal('xhigh'),
+      ])),
+    }, { additionalProperties: false }),
+    verificationStatus: Type.Union([
+      Type.Literal('experimental'),
+      Type.Literal('verified'),
+      Type.Literal('limited'),
+      Type.Literal('unsuitable'),
+    ]),
+    createdAt: IsoDateTime,
+  },
+  { additionalProperties: false },
+);
+
+export const ModelConfigurationListSchema = Type.Array(ModelConfigurationSnapshotSchema);
+
+export const ModelVerificationRequestSchema = Type.Object(
+  {
+    role: ProviderRoleSchema,
+    approved: Type.Literal(true),
+    modelConfigId: Type.Optional(ModelConfigId),
+  },
+  { additionalProperties: false },
+);
+
+export const ModelVerificationReceiptSchema = Type.Object(
+  {
+    status: Type.Literal('accepted'),
+    verificationId: Uuid,
+    workId: Uuid,
+    role: ProviderRoleSchema,
+    modelConfigId: ModelConfigId,
+    acceptedAt: IsoDateTime,
+  },
+  { additionalProperties: false },
+);
+
+const ProviderAttemptClassSchema = Type.Union([
+  Type.Literal('rejected'),
+  Type.Literal('configuration_error'),
+  Type.Literal('failed'),
+  Type.Literal('uncertain'),
+  Type.Literal('received'),
+]);
+
+const ProviderUnavailabilitySchema = Type.Union([
+  Type.Literal('provider_busy'),
+  Type.Literal('quota_exhausted'),
+  Type.Literal('reconnect_required'),
+  Type.Literal('misconfigured'),
+]);
+
+const ProviderUsageSchema = Type.Object({
+  input: Type.Integer({ minimum: 0 }),
+  output: Type.Integer({ minimum: 0 }),
+  cacheRead: Type.Optional(Type.Integer({ minimum: 0 })),
+  cacheWrite: Type.Optional(Type.Integer({ minimum: 0 })),
+  reasoning: Type.Optional(Type.Integer({ minimum: 0 })),
+}, { additionalProperties: false });
+
+const InvocationCostSchema = Type.Object({
+  usd: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]),
+  provenance: Type.Union([
+    Type.Literal('provider_reported'),
+    Type.Literal('catalog_estimate'),
+    Type.Literal('subscription_equivalent'),
+    Type.Literal('not_executed'),
+    Type.Literal('unavailable'),
+    Type.Literal('unknown'),
+  ]),
+}, { additionalProperties: false });
+
+export const ProviderAttemptSnapshotSchema = Type.Object({
+  providerAttemptId: Uuid,
+  workId: Uuid,
+  cycleId: Uuid,
+  modelConfigId: ModelConfigId,
+  attemptNumber: Type.Integer({ minimum: 1 }),
+  status: Type.Union([
+    Type.Literal('sending'),
+    Type.Literal('rejected'),
+    Type.Literal('configuration_error'),
+    Type.Literal('failed'),
+    Type.Literal('uncertain'),
+    Type.Literal('received'),
+  ]),
+  class: Type.Union([ProviderAttemptClassSchema, Type.Null()]),
+  validation: Type.Union([Type.Literal('pending'), Type.Literal('accepted'), Type.Literal('refused'), Type.Null()]),
+  unavailability: Type.Union([ProviderUnavailabilitySchema, Type.Null()]),
+  startedAt: IsoDateTime,
+  completedAt: Type.Union([IsoDateTime, Type.Null()]),
+  durationMs: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
+  firstTokenMs: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
+  usage: Type.Union([ProviderUsageSchema, Type.Null()]),
+  cost: InvocationCostSchema,
+}, { additionalProperties: false });
+
+const CheckResultSchema = Type.Union([Type.Literal('passed'), Type.Literal('failed'), Type.Literal('not_applicable')]);
+const ModelVerificationOutcomeSchema = Type.Object({
+  result: Type.Union([Type.Literal('passed'), Type.Literal('unsuitable')]),
+  streaming: Type.Union([Type.Literal('passed'), Type.Literal('failed')]),
+  strictTools: CheckResultSchema,
+  parallelToolCallsDisabled: CheckResultSchema,
+  sdkRetriesDisabled: Type.Union([Type.Literal('passed'), Type.Literal('failed')]),
+  textUtf8: Type.Union([Type.Literal('passed'), Type.Literal('failed')]),
+}, { additionalProperties: false });
+
+export const ModelVerificationSnapshotSchema = Type.Object({
+  verificationId: Uuid,
+  workId: Uuid,
+  cycleId: Uuid,
+  role: ProviderRoleSchema,
+  modelConfigId: ModelConfigId,
+  status: Type.Union([
+    Type.Literal('queued'),
+    Type.Literal('running'),
+    Type.Literal('passed'),
+    Type.Literal('unsuitable'),
+    Type.Literal('failed'),
+    Type.Literal('rejected'),
+    Type.Literal('configuration_error'),
+    Type.Literal('uncertain'),
+    Type.Literal('quota_exhausted'),
+  ]),
+  approvedAt: IsoDateTime,
+  acceptedAt: IsoDateTime,
+  startedAt: Type.Union([IsoDateTime, Type.Null()]),
+  completedAt: Type.Union([IsoDateTime, Type.Null()]),
+  attempts: Type.Array(ProviderAttemptSnapshotSchema),
+  outcome: Type.Union([ModelVerificationOutcomeSchema, Type.Null()]),
+}, { additionalProperties: false });
+
+export type ProviderRole = Static<typeof ProviderRoleSchema>;
+export type ProviderApi = Static<typeof ProviderApiSchema>;
+export type ModelConfigurationRequest = Static<typeof ModelConfigurationRequestSchema>;
+export type ModelConfigurationReceipt = Static<typeof ModelConfigurationReceiptSchema>;
+export type ModelVerificationRequest = Static<typeof ModelVerificationRequestSchema>;
+export type ModelConfigurationSnapshot = Static<typeof ModelConfigurationSnapshotSchema>;
+export type ModelConfigurationList = Static<typeof ModelConfigurationListSchema>;
+export type ModelVerificationReceipt = Static<typeof ModelVerificationReceiptSchema>;
+export type ProviderAttemptSnapshot = Static<typeof ProviderAttemptSnapshotSchema>;
+export type ModelVerificationSnapshot = Static<typeof ModelVerificationSnapshotSchema>;

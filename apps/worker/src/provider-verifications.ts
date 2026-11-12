@@ -1,0 +1,415 @@
+import { randomUUID } from 'node:crypto';
+import type { PgBoss } from 'pg-boss';
+import {
+  classifyProviderAttempt,
+  costOfInvocation,
+  decideNextInvocation,
+  waitAfterRejection,
+  type AttemptClass,
+  type CycleAttempt,
+  type ProviderObservation,
+  type ProviderRole,
+  type TokenUsage,
+} from '@mentat/engine';
+import {
+  createProviderAttempt,
+  finishModelVerification,
+  getModelVerification,
+  listProviderAttempts,
+  modelVerificationQueue,
+  pendingModelVerifications,
+  recoverRunningModelVerifications,
+  recordModelConfigurationErrorAttempt,
+  recordProviderAttemptReceived,
+  recordProviderAttemptRequestCapabilities,
+  recordProviderRejectionAndRequeue,
+  startModelVerification,
+  updateProviderAttempt,
+  updateProviderAttemptValidation,
+  updateVerificationQueue,
+  type DatabaseConnection,
+  type ModelVerificationRecord,
+  type ProviderAttemptRecord,
+} from '@mentat/db';
+import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
+import { Value } from '@sinclair/typebox/value';
+import { createPiModelSession, invokePiAi, PiAiInvocationError, roleRequiresToolVerification } from '@mentat/llm';
+
+interface InstanceCredential {
+  readonly credentialId: string;
+  readonly kind: string;
+  readonly provider: string;
+}
+
+interface WorkerCredentialVault {
+  listInstanceCredentials(): Promise<readonly InstanceCredential[]>;
+  readSecret(input: { readonly ownerKind: 'instance'; readonly credentialId: string }): Promise<string | null>;
+}
+
+export interface ProviderVerificationWorkerInput {
+  readonly database: DatabaseConnection;
+  readonly boss: PgBoss;
+  readonly vault: WorkerCredentialVault;
+  readonly now: () => Date;
+}
+
+interface RequestCapabilities {
+  readonly strictTools: boolean;
+  readonly parallelToolCallsDisabled: boolean;
+}
+
+function cycleAttempts(attempts: readonly ProviderAttemptRecord[]): CycleAttempt[] {
+  return attempts.flatMap((attempt): CycleAttempt[] => attempt.attemptClass ? [{
+    class: attempt.attemptClass as AttemptClass,
+    ...(attempt.cause ? { cause: attempt.cause as CycleAttempt['cause'] } : {}),
+    ...(attempt.validation ? { validation: attempt.validation } : {}),
+    ...(attempt.unavailability ? { unavailability: attempt.unavailability as CycleAttempt['unavailability'] } : {}),
+  }] : []);
+}
+
+function asConfiguration(verification: ModelVerificationRecord): ModelConfigurationRequest {
+  const candidate = {
+    role: verification.role,
+    provider: verification.provider,
+    api: verification.api,
+    accessMode: verification.accessMode,
+    model: verification.model,
+    endpointCredentialId: verification.endpointCredentialId,
+    apiKeyCredentialId: verification.apiKeyCredentialId,
+    parameters: verification.parameters,
+  };
+  if (!Value.Check(ModelConfigurationRequestSchema, candidate)) throw new TypeError('Persisted model configuration is invalid.');
+  return candidate as ModelConfigurationRequest;
+}
+
+async function readProviderSecrets(vault: WorkerCredentialVault, configuration: ModelConfigurationRequest): Promise<{ endpoint: string | null; apiKey: string | null }> {
+  const credentials = await vault.listInstanceCredentials();
+  const endpointCredential = configuration.endpointCredentialId
+    ? credentials.find((credential) => credential.credentialId === configuration.endpointCredentialId && credential.kind === 'provider_endpoint' && credential.provider === configuration.provider)
+    : undefined;
+  if (configuration.endpointCredentialId && !endpointCredential) throw new TypeError('The linked provider endpoint must be reconnected.');
+  const keyCredential = configuration.apiKeyCredentialId
+    ? credentials.find((credential) => credential.credentialId === configuration.apiKeyCredentialId && credential.kind === 'provider_api_key' && credential.provider === configuration.provider)
+    : undefined;
+  if (configuration.apiKeyCredentialId && !keyCredential) throw new TypeError('The linked provider API key must be reconnected.');
+  const endpoint = endpointCredential ? await vault.readSecret({ ownerKind: 'instance', credentialId: endpointCredential.credentialId }) : null;
+  const apiKey = keyCredential ? await vault.readSecret({ ownerKind: 'instance', credentialId: keyCredential.credentialId }) : null;
+  if ((endpointCredential && !endpoint) || (keyCredential && !apiKey)) throw new TypeError('The linked provider credential must be reconnected.');
+  return { endpoint, apiKey };
+}
+
+function object(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function isUtf8(value: unknown): boolean {
+  if (typeof value === 'string') {
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(new TextEncoder().encode(value)) === value;
+    } catch {
+      return false;
+    }
+  }
+  if (Array.isArray(value)) return value.every(isUtf8);
+  const source = object(value);
+  return !source || Object.entries(source).every(([key, item]) => isUtf8(key) && isUtf8(item));
+}
+
+function textFromMessage(message: unknown): string {
+  const content = object(message)?.content;
+  if (!Array.isArray(content)) return '';
+  return content.flatMap((entry) => {
+    const value = object(entry);
+    return value?.type === 'text' && typeof value.text === 'string' ? [value.text] : [];
+  }).join('');
+}
+
+function verificationToolResult(message: unknown): { readonly ready: boolean; readonly summary: string } | null {
+  const content = object(message)?.content;
+  if (!Array.isArray(content)) return null;
+  for (const entry of content) {
+    const toolCall = object(entry);
+    if (toolCall?.type !== 'toolCall' || toolCall.name !== 'mentat_model_verification') continue;
+    const rawArguments = toolCall.arguments;
+    let args = object(rawArguments);
+    if (!args && typeof rawArguments === 'string') {
+      try {
+        args = object(JSON.parse(rawArguments));
+      } catch {
+        args = undefined;
+      }
+    }
+    if (args && typeof args.ready === 'boolean' && typeof args.summary === 'string' && args.summary.trim()) {
+      return { ready: args.ready, summary: args.summary };
+    }
+  }
+  return null;
+}
+
+function usageFromMessage(message: unknown): TokenUsage | undefined {
+  const usage = object(object(message)?.usage);
+  if (!usage || typeof usage.input !== 'number' || !Number.isInteger(usage.input) || usage.input < 0 ||
+      typeof usage.output !== 'number' || !Number.isInteger(usage.output) || usage.output < 0) return undefined;
+  return {
+    input: usage.input,
+    output: usage.output,
+    ...(typeof usage.cacheRead === 'number' && Number.isInteger(usage.cacheRead) && usage.cacheRead >= 0 ? { cacheRead: usage.cacheRead } : {}),
+    ...(typeof usage.cacheWrite === 'number' && Number.isInteger(usage.cacheWrite) && usage.cacheWrite >= 0 ? { cacheWrite: usage.cacheWrite } : {}),
+    ...(typeof usage.reasoning === 'number' && Number.isInteger(usage.reasoning) && usage.reasoning >= 0 ? { reasoning: usage.reasoning } : {}),
+  };
+}
+
+function storedUsage(usage: TokenUsage | undefined): Record<string, number> | null {
+  return usage ? Object.fromEntries(Object.entries(usage).filter((entry): entry is [string, number] => typeof entry[1] === 'number')) : null;
+}
+
+function observationForError(error: unknown): ProviderObservation {
+  if (error instanceof PiAiInvocationError) {
+    if (error.kind === 'silence') return { kind: 'stopped_by_mentat', reason: 'silence' };
+    if (error.kind === 'cancelled') return { kind: 'stopped_by_mentat', reason: 'cancelled' };
+    if (error.status !== undefined) {
+      const quota = /insufficient[_ -]quota|quota[_ -]exhausted|billing[_ -](?:hard[_ -])?limit|out of credits/i.test(error.message);
+      return { kind: 'http_error', status: error.status, quotaExhausted: quota };
+    }
+    if (error.code && /^(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|CERT_|ERR_TLS|ERR_SSL)/.test(error.code)) {
+      return { kind: 'connection_not_established' };
+    }
+  }
+  return { kind: 'interrupted_after_send' };
+}
+
+function failureMessage(error: unknown): string {
+  return error instanceof Error ? error.message.slice(0, 1_000) : 'Provider invocation failed.';
+}
+
+function outcomeFor(
+  verification: ModelVerificationRecord,
+  message: unknown,
+  capabilities: RequestCapabilities,
+  firstTokenMs: number | undefined,
+): Record<string, unknown> & { result: 'passed' | 'unsuitable' } {
+  const requiresTool = roleRequiresToolVerification(verification.role as ProviderRole);
+  const utf8 = isUtf8(message);
+  const toolResult = requiresTool ? verificationToolResult(message) : null;
+  const validOutput = requiresTool ? toolResult !== null && toolResult.ready : textFromMessage(message).trim().length > 0;
+  const strictTools = !requiresTool ? 'not_applicable' : capabilities.strictTools ? 'passed' : 'failed';
+  const parallel = !requiresTool ? 'not_applicable' : capabilities.parallelToolCallsDisabled ? 'passed' : 'failed';
+  const passed = utf8 && validOutput && firstTokenMs !== undefined &&
+    (!requiresTool || (strictTools === 'passed' && parallel === 'passed'));
+  return {
+    result: passed ? 'passed' : 'unsuitable',
+    streaming: firstTokenMs === undefined ? 'failed' : 'passed',
+    strictTools,
+    parallelToolCallsDisabled: parallel,
+    sdkRetriesDisabled: 'passed',
+    textUtf8: utf8 ? 'passed' : 'failed',
+  };
+}
+
+function capabilitiesFor(attempt: ProviderAttemptRecord | undefined, live: RequestCapabilities): RequestCapabilities {
+  return attempt?.requestCapabilities ?? live;
+}
+
+async function finish(
+  database: DatabaseConnection,
+  verification: ModelVerificationRecord,
+  status: string,
+  outcome: Record<string, unknown> | null,
+  now: Date,
+): Promise<void> {
+  await finishModelVerification(database.pool, {
+    verificationId: verification.verificationId,
+    role: verification.role,
+    modelConfigId: verification.modelConfigId,
+    status,
+    outcome,
+    now,
+  });
+}
+
+async function validateReceived(
+  database: DatabaseConnection,
+  verification: ModelVerificationRecord,
+  attempt: ProviderAttemptRecord,
+  liveCapabilities: RequestCapabilities,
+  now: Date,
+): Promise<boolean> {
+  const outcome = outcomeFor(verification, attempt.rawOutput, capabilitiesFor(attempt, liveCapabilities), attempt.firstTokenMs ?? undefined);
+  if (attempt.validation === 'pending') {
+    await updateProviderAttemptValidation(database.pool, attempt.providerAttemptId, outcome.result === 'passed' ? 'accepted' : 'refused');
+  }
+  if (outcome.result === 'passed') {
+    await finish(database, verification, 'passed', outcome, now);
+    return true;
+  }
+  const latest = await listProviderAttempts(database.pool, verification.verificationId);
+  const next = decideNextInvocation(verification.role as ProviderRole, cycleAttempts(latest));
+  if (next.action === 'send') return false;
+  await finish(database, verification, 'unsuitable', outcome, now);
+  return true;
+}
+
+export async function dispatchPendingProviderVerifications(input: ProviderVerificationWorkerInput): Promise<void> {
+  for (const verificationId of await pendingModelVerifications(input.database.pool, input.now())) {
+    const jobId = await input.boss.send(modelVerificationQueue, { verificationId }, { id: randomUUID(), retryLimit: 0 });
+    if (jobId) await updateVerificationQueue(input.database.pool, verificationId, input.now());
+  }
+}
+
+export async function processProviderVerification(input: ProviderVerificationWorkerInput, verificationId: string): Promise<void> {
+  const { database } = input;
+  if (!await startModelVerification(database.pool, verificationId, input.now())) return;
+  const verification = await getModelVerification(database.pool, verificationId);
+  if (!verification) return;
+  let configuration: ModelConfigurationRequest;
+  let session: ReturnType<typeof createPiModelSession>;
+  try {
+    configuration = asConfiguration(verification);
+    const secrets = await readProviderSecrets(input.vault, configuration);
+    session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
+  } catch (error) {
+    const message = failureMessage(error);
+    const unavailability = /credential|reconnect|api key/i.test(message) ? 'reconnect_required' : 'misconfigured';
+    await recordModelConfigurationErrorAttempt(database.pool, {
+      providerAttemptId: randomUUID(),
+      verification,
+      attemptNumber: (await listProviderAttempts(database.pool, verificationId)).length + 1,
+      now: input.now(),
+      unavailability,
+      message,
+    });
+    await finish(database, verification, 'configuration_error', null, input.now());
+    return;
+  }
+
+  while (true) {
+    const attempts = await listProviderAttempts(database.pool, verificationId);
+    const decision = decideNextInvocation(verification.role as ProviderRole, cycleAttempts(attempts));
+    if (decision.action === 'stop') {
+      const last = attempts.at(-1);
+      const unsuitable = decision.reason === 'limit_reached' && last?.cause === 'invalid_output';
+      const status = decision.reason === 'configuration_error' ? 'configuration_error'
+        : decision.reason === 'quota_exhausted' ? 'quota_exhausted'
+          : decision.reason === 'interrupted' ? 'uncertain'
+            : decision.reason === 'completed' ? 'passed'
+              : unsuitable ? 'unsuitable' : 'failed';
+      const outcome = last && (decision.reason === 'completed' || unsuitable)
+        ? outcomeFor(verification, last.rawOutput, capabilitiesFor(last, session.capabilities), last.firstTokenMs ?? undefined)
+        : null;
+      await finish(database, verification, status, outcome, input.now());
+      return;
+    }
+    if (decision.action === 'resume_validation') {
+      const last = attempts.at(-1);
+      if (!last) {
+        await finish(database, verification, 'failed', null, input.now());
+        return;
+      }
+      if (await validateReceived(database, verification, last, session.capabilities, input.now())) return;
+      continue;
+    }
+
+    const providerAttemptId = randomUUID();
+    await createProviderAttempt(database.pool, {
+      providerAttemptId,
+      verification,
+      attemptNumber: attempts.length + 1,
+      startedAt: input.now(),
+    });
+    const prompt = decision.reason === 'correction'
+      ? 'The preceding response did not satisfy the required technical check. Correct the output and call the required verification tool.'
+      : 'Run the single approved technical verification now.';
+    try {
+      const result = await invokePiAi({
+        ...session,
+        input: prompt,
+        silenceTimeoutMs: 60_000,
+        now: input.now,
+        onPayload: async (payload, model) => {
+          const requestPayload = session.onPayload(payload, model);
+          await recordProviderAttemptRequestCapabilities(database.pool, providerAttemptId, session.capabilities);
+          return requestPayload;
+        },
+      });
+      const usage = usageFromMessage(result.message);
+      const cost = costOfInvocation({
+        attemptClass: 'received',
+        accessMode: configuration.accessMode,
+        ...(usage ? { usage } : {}),
+        ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}),
+      });
+      const completedAt = input.now();
+      await recordProviderAttemptReceived(database.pool, {
+        providerAttemptId,
+        rawOutput: result.message,
+        tokenUsage: storedUsage(usage),
+        costUsd: cost.usd,
+        costProvenance: cost.provenance,
+        completedAt,
+        durationMs: Math.round(result.durationMs),
+        firstTokenMs: result.firstTokenMs === undefined ? null : Math.round(result.firstTokenMs),
+        providerStatus: result.response?.status ?? null,
+      });
+      const saved = await listProviderAttempts(database.pool, verificationId);
+      const received = saved.at(-1);
+      if (!received) throw new Error('Provider response was not persisted.');
+      if (await validateReceived(database, verification, received, session.capabilities, completedAt)) return;
+    } catch (error) {
+      const observation = observationForError(error);
+      const classification = classifyProviderAttempt(observation);
+      const completedAt = input.now();
+      const status = error instanceof PiAiInvocationError ? error.status ?? null : null;
+      const retryAfterMs = error instanceof PiAiInvocationError ? error.retryAfterMs ?? null : null;
+      const message = failureMessage(error);
+      if (classification.class === 'rejected' && classification.unavailability === 'provider_busy') {
+        const wait = waitAfterRejection({
+          mode: 'background',
+          consecutiveRejections: verification.consecutiveRejections + 1,
+          waitedMs: verification.waitedMs,
+          ...(retryAfterMs === null ? {} : { retryAfterMs }),
+        });
+        if (wait.action === 'requeue') {
+          await recordProviderRejectionAndRequeue(database.pool, {
+            providerAttemptId,
+            verificationId,
+            unavailability: 'provider_busy',
+            providerStatus: status,
+            retryAfterMs,
+            errorMessage: message,
+            completedAt,
+            durationMs: 0,
+            consecutiveRejections: verification.consecutiveRejections + 1,
+            waitedMs: verification.waitedMs + wait.waitMs,
+            delayMs: wait.waitMs,
+            now: completedAt,
+          });
+          return;
+        }
+      }
+      const cost = costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode });
+      await updateProviderAttempt(database.pool, {
+        providerAttemptId,
+        attemptClass: classification.class,
+        cause: classification.cause ?? null,
+        unavailability: classification.unavailability ?? null,
+        providerStatus: status,
+        retryAfterMs,
+        errorMessage: message,
+        costUsd: cost.usd,
+        costProvenance: cost.provenance,
+        completedAt,
+        durationMs: 0,
+      });
+  }
+}
+}
+
+export async function recoverProviderVerifications(input: ProviderVerificationWorkerInput): Promise<void> {
+  await recoverRunningModelVerifications(input.database.pool, input.now());
+}
+
+export async function startProviderVerificationDispatch(input: ProviderVerificationWorkerInput): Promise<void> {
+  await input.boss.createQueue(modelVerificationQueue);
+  await recoverProviderVerifications(input);
+  await dispatchPendingProviderVerifications(input);
+}
