@@ -27,6 +27,7 @@ export function createDatabase(connectionString = process.env.DATABASE_URL): Dat
 }
 export * from './provider-verifications';
 export * from './assessment';
+export * from './learning-sessions';
 export * from './evaluation-runs';
 export * from './object-lifecycle';
 export * from './targeted-erasure';

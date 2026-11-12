@@ -7,7 +7,7 @@ import {
   type ProjectGoal,
   type ProjectSnapshot,
 } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, recordObjectLifecycleTransition } from '@mentat/db';
+import { appendProjectEvent, canonicalJson, readProjectSessionFocus, recordObjectLifecycleTransition } from '@mentat/db';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
 import { getRuntime } from '../../../../../../src/lib/runtime';
@@ -125,6 +125,7 @@ export async function POST(
         goal: project.goal,
         status: project.status,
         asOfSeq: sequence,
+        focus: await readProjectSessionFocus(client, projectId) as ProjectSnapshot['focus'],
         createdAt: project.created_at.toISOString(),
         updatedAt: project.updated_at.toISOString(),
         archivedAt: transition.record.occurredAt.toISOString(),

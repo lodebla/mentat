@@ -1,0 +1,51 @@
+import { Type, type Static } from '@sinclair/typebox';
+import { ExerciseViewSchema } from './exercise-assessment';
+
+const Uuid = Type.String({ pattern: '^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$', minLength: 36, maxLength: 36 });
+const UuidV7 = Type.String({
+  pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+  minLength: 36,
+  maxLength: 36,
+});
+const IsoDateTime = Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$' });
+
+export const LearningSessionStatusSchema = Type.Union([Type.Literal('active'), Type.Literal('suspended')]);
+
+export const LearningSessionSchema = Type.Object(
+  {
+    sessionId: Uuid,
+    nodeId: Type.String({ minLength: 1, maxLength: 128, pattern: '\\S' }),
+    status: LearningSessionStatusSchema,
+    activationVersion: Type.Integer({ minimum: 1 }),
+    startedAt: IsoDateTime,
+    activatedAt: IsoDateTime,
+    suspendedAt: Type.Optional(IsoDateTime),
+    activities: Type.Array(ExerciseViewSchema),
+  },
+  { additionalProperties: false },
+);
+
+export const ProjectSessionFocusSchema = Type.Object(
+  {
+    projectId: Uuid,
+    activationVersion: Type.Integer({ minimum: 0 }),
+    activeSessionId: Type.Union([Uuid, Type.Null()]),
+    sessions: Type.Array(LearningSessionSchema),
+  },
+  { additionalProperties: false },
+);
+
+export const ActivateSessionRequestSchema = Type.Object(
+  {
+    commandId: UuidV7,
+    expectedActivationVersion: Type.Integer({ minimum: 0 }),
+    nodeId: Type.String({ minLength: 1, maxLength: 128, pattern: '\\S' }),
+    sessionId: Type.Optional(Uuid),
+  },
+  { additionalProperties: false },
+);
+
+export type LearningSessionStatus = Static<typeof LearningSessionStatusSchema>;
+export type LearningSession = Static<typeof LearningSessionSchema>;
+export type ProjectSessionFocus = Static<typeof ProjectSessionFocusSchema>;
+export type ActivateSessionRequest = Static<typeof ActivateSessionRequestSchema>;

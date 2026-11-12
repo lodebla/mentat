@@ -18,6 +18,7 @@ type JsonObject = Record<string, unknown>;
 export type CommandOutcome =
   | { readonly kind: 'accepted'; readonly receipt: JsonObject; readonly queueWorkId: string | null }
   | { readonly kind: 'completed'; readonly receipt: JsonObject; readonly queueWorkId: string | null }
+  | { readonly kind: 'stale'; readonly currentVersion: number }
   | { readonly kind: 'conflict'; readonly conflictType: string; readonly factId: string; readonly message: string }
   | { readonly kind: 'invalid_answer'; readonly message: string }
   | { readonly kind: 'invalid_request'; readonly message: string }
@@ -34,7 +35,7 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
-interface CommandScope {
+export interface CommandScope {
   readonly client: PoolClient;
   readonly accountId: string;
   readonly projectId: string;
@@ -53,7 +54,7 @@ async function pendingQueue(client: Queryable, workId: string | null | undefined
   return result.rowCount === 1 ? workId : null;
 }
 
-async function runCommand(
+export async function runCommand(
   pool: Pool,
   input: Omit<CommandScope, 'client'>,
   body: (scope: CommandScope) => Promise<CommandOutcome>,
@@ -131,7 +132,7 @@ async function runCommand(
   }
 }
 
-async function storeCommand(scope: CommandScope, receipt: JsonObject, seq: number, workId: string | null): Promise<void> {
+export async function storeCommand(scope: CommandScope, receipt: JsonObject, seq: number, workId: string | null): Promise<void> {
   await scope.client.query(
     `INSERT INTO commands (account_id, command_id, command_type, payload, project_id, work_id, seq, receipt, accepted_at)
      VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8::jsonb, $9)`,
@@ -149,6 +150,7 @@ export async function appendProjectEvent(
     readonly type: string;
     readonly now: Date;
     readonly causedBy?: string | null;
+    readonly sessionId?: string | null;
     readonly refs: Record<string, string>;
     readonly data: JsonObject;
     readonly supportDeleted?: boolean;
@@ -161,10 +163,10 @@ export async function appendProjectEvent(
   const seq = Number(next.rows[0]?.seq);
   const eventId = input.eventId ?? randomUUID();
   await client.query(
-    `INSERT INTO project_events (project_id, seq, event_id, schema_version, event_type, occurred_at, caused_by, refs, data, support_deleted)
-     VALUES ($1, $2, $3, 1, $4, $5, $6, $7::jsonb, $8::jsonb, $9)`,
-    [input.projectId, seq, eventId, input.type, input.now, input.causedBy ?? null, JSON.stringify(input.refs), JSON.stringify(input.data),
-      input.supportDeleted ?? false],
+    `INSERT INTO project_events (project_id, seq, event_id, schema_version, event_type, session_id, occurred_at, caused_by, refs, data, support_deleted)
+     VALUES ($1, $2, $3, 1, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10)`,
+    [input.projectId, seq, eventId, input.type, input.sessionId ?? null, input.now, input.causedBy ?? null,
+      JSON.stringify(input.refs), JSON.stringify(input.data), input.supportDeleted ?? false],
   );
   return { seq, eventId };
 }
@@ -173,6 +175,7 @@ interface AdministrationRow {
   id: string;
   account_id: string;
   project_id: string;
+  session_id: string | null;
   item: unknown;
   target_id: string;
   target_revision: number;
@@ -383,6 +386,7 @@ export async function submitExerciseAnswer(
       if (!view) throw new Error('The exercise view could not be built.');
       await appendProjectEvent(client, {
         projectId: input.projectId,
+        sessionId: exercise.session_id,
         eventId,
         type: 'exercise_answer_submitted',
         now: input.now,
@@ -486,6 +490,7 @@ export async function closeExerciseDifficulty(
       if (!view) throw new Error('The exercise view could not be built.');
       const event = await appendProjectEvent(client, {
         projectId: input.projectId,
+        sessionId: exercise.session_id,
         type: 'exercise_difficulty_closed',
         now: input.now,
         causedBy: input.commandId,
@@ -511,7 +516,7 @@ async function latestDifficultySeq(client: Queryable, projectId: string, exercis
   return eventSeq(client, exercise.answer_event_id);
 }
 
-function completedReceipt(
+export function completedReceipt(
   input: { readonly commandId: string; readonly projectId: string; readonly now: Date },
   refs: Record<string, string>,
   seq: number,
@@ -611,6 +616,7 @@ export async function retryExerciseEvaluation(
       if (!view) throw new Error('The exercise view could not be built.');
       const event = await appendProjectEvent(client, {
         projectId: input.projectId,
+        sessionId: exercise.session_id,
         type: 'exercise_evaluation_retried',
         now: input.now,
         causedBy: input.commandId,

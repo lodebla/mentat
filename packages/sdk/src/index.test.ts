@@ -45,6 +45,7 @@ const projectFact = {
     goal: { expectedKnowledge: 'Provisional state', expectedCapabilities: 'Resume a turn' },
     status: 'ready',
     asOfSeq: 1,
+    focus: { projectId, activationVersion: 0, activeSessionId: null, sessions: [] },
     createdAt: '2026-01-02T03:04:05.000Z',
     updatedAt: '2026-01-02T03:04:05.000Z',
   },

@@ -2,9 +2,10 @@ import { Value } from '@sinclair/typebox/value';
 import { listProjectModelVerificationWorks, type ProjectModelVerificationWorkRecord } from '@mentat/db';
 import { ProvisionalProjectEventSchema, type ProvisionalProjectEvent } from '@mentat/contract';
 import { authenticatedSession } from '../../../../../src/lib/auth';
-import { controlEvent, confirmedProjectEvent, projectEventFromRow, type ProjectEventRow } from '../../../../../src/lib/project-events';
+import { controlEvent, confirmedProjectEvent, isProjectSnapshotEventType, projectEventFromRow, type ProjectEventRow } from '../../../../../src/lib/project-events';
 import { errorResponse } from '../../../../../src/lib/http';
 import { getRuntime, isWebDraining } from '../../../../../src/lib/runtime';
+import { readProjectSnapshot } from '../../../../../src/lib/projects';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -303,6 +304,13 @@ export async function GET(
               return;
             }
 
+            if (events.rows.some((row) => isProjectSnapshotEventType(row.event_type))) {
+              const snapshot = await readProjectSnapshot(runtimeState.database, session.accountId, projectId, true);
+              if (!snapshot) throw new Error('The authorized project disappeared while projecting an event.');
+              for (const row of events.rows) {
+                if (isProjectSnapshotEventType(row.event_type)) row.data = { ...snapshot };
+              }
+            }
             let expectedSeq = cursor + 1;
             for (const row of events.rows) {
               if (row.seq !== expectedSeq) {

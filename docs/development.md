@@ -190,9 +190,11 @@ pnpm test:e2e
 
 ## Protocollo pubblico di comandi, viste e flussi
 
-`packages/contract/src` è la fonte condivisa degli schemi e dei tipi; `packages/sdk/src` li valida per ogni client pubblico. I ticket che aggiungono comandi, fatti o viste estendono questo contratto, senza introdurre ricevute, cursori o famiglie SSE parallele. Oggi il solo comando di progetto implementato è `POST /api/projects` (`create_project`); i route futuri sotto `/api/projects/{projectId}/commands/{tipo}` seguono le stesse regole.
+`packages/contract/src` è la fonte condivisa degli schemi e dei tipi; `packages/sdk/src` li valida per ogni client pubblico. I ticket che aggiungono comandi, fatti o viste estendono questo contratto, senza introdurre ricevute, cursori o famiglie SSE parallele. I comandi di progetto implementati sono `POST /api/projects` (`create_project`) e `POST /api/projects/{projectId}/commands/activate_session`.
 
 `create_project` riceve `topic` e `goal` con `expectedKnowledge` e `expectedCapabilities`, le risposte alle due domande iniziali; i fatti SSE e lo snapshot di `GET /api/projects/{projectId}` conservano entrambi i campi. La ricevuta `202 accepted` resta soltanto una conferma del comando e non contiene lo stato del progetto.
+
+`activate_session` riceve `commandId`, `expectedActivationVersion` e `nodeId`; per riprendere una sessione sospesa accetta anche `sessionId`. La versione è verificata sotto lock del progetto: nella stessa transazione il focus precedente viene sospeso, la destinazione attivata o ripresa, la versione incrementata e `session_switched` registrato. Un esercizio senza risposta blocca il cambio con `409 conflict`; una versione superata restituisce `409 stale` con lo snapshot da ricaricare. Lo snapshot include focus attivo e sospeso con le attività strutturate e i loro ID; le valutazioni tardive restano associate alla sessione d’origine e non cambiano il focus.
 
 ### Comandi e ricevute
 
@@ -214,7 +216,7 @@ Gli schemi per i casi sono già in `@mentat/contract`; oggi il percorso di creaz
 
 ### Snapshot e storico
 
-- `GET /api/projects` restituisce riepiloghi con `asOfSeq`; `GET /api/projects/{projectId}` restituisce lo snapshot corrente con `asOfSeq`. La query SQL che legge vista e ultima sequenza è una singola lettura MVCC coerente. Il primo render server di `/` usa lo stesso riepilogo del progetto, non uno stato duplicato lato browser.
+- `GET /api/projects` restituisce riepiloghi con `asOfSeq`; `GET /api/projects/{projectId}` restituisce lo snapshot corrente con `asOfSeq` e focus attivo/sospeso, comprese le attività strutturate. La query SQL che legge vista, focus e ultima sequenza è una singola lettura MVCC coerente. Il primo render server di `/` usa lo stesso riepilogo del progetto, non uno stato duplicato lato browser.
 - Dopo il primo snapshot, aprire il flusso con `after=<asOfSeq>`. Così ogni fatto committato fra GET e apertura SSE resta recuperabile.
 - `GET /api/projects/{projectId}/events/history?before=<seq>&limit=<n>` legge i fatti autoritativi, non l’indice temporaneo di consegna. `before` è esclusivo; `limit` predefinito 50, massimo 100. Ogni pagina restituisce eventi in ordine crescente di `seq`; `nextBefore` è la sequenza più vecchia della pagina se esistono fatti precedenti, altrimenti `null`. Passarlo come `before` per la pagina precedente.
 
@@ -229,6 +231,8 @@ Aprire un solo `EventSource` per progetto e scheda su `GET /api/projects/{projec
 | Controllo | `resync`, `client_outdated`, `closed`; `retry: 3000` e commento ping `: ping` ogni 15 secondi | Cursore scaduto/sconosciuto, buco nell’indice o tipo sconosciuto richiedono `resync`; una versione/protocollo incompatibile richiede `client_outdated`. `closed` termina la connessione senza ripresa. |
 
 `causedBy`, quando presente, è il `commandId` che ha causato il fatto. Un provvisorio non può sostituire il fatto: quando il lavoro è confermato, il client aggiorna la vista dal fatto/SSE oppure, in caso di riallineamento, dallo snapshot. Un delta non ancora persistito non è recuperabile; alla riconnessione il producer invia uno snapshot del testo salvato, e un'interruzione conserva soltanto l'ultimo testo persistito. I tipi e le viste sono versionati in `contract`; aggiungere una variante al contratto aggiorna anche l’elenco usato dall’SDK per ascoltare i nomi di evento.
+
+`session_switched` usa `ProjectSessionFocusSchema` come vista completa: versione, sessione attiva e sessioni sospese con gli esercizi conservati. L’esito di un esercizio completato su una sessione sospesa viene invece pubblicato sul suo `sessionId`; il client rilegge lo snapshot e non riattiva quel focus.
 
 ### Indice di consegna e recupero multi-istanza
 

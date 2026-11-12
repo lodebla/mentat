@@ -16,6 +16,13 @@ export interface ProjectEventRow {
   support_deleted: boolean;
 }
 
+export function isProjectSnapshotEventType(type: string): boolean {
+  return type === 'project_creation_accepted'
+    || type === 'project_created'
+    || type === 'project_archived'
+    || type === 'project_creation_failed';
+}
+
 export function projectEventFromRow(row: ProjectEventRow): ProjectEvent | null {
   const event: unknown = {
     v: row.schema_version,
