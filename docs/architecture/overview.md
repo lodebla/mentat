@@ -6,13 +6,16 @@ knowledge:
   - decision
   - observed
 sources:
-  - "learning-harness-mvp-spec.md | 949fb2efae510f58b668a891428b348ec4ae6b50 | lines 2771-2808, 2954-3009"
-  - ".scratch/mentat-mvp/specs.md | 13e0b96aca3f1706a2ba5f6c0ae369d506275256"
+  - "learning-harness-mvp-spec.md | 215ef73151c491ea62ef164552521e9aefff88a2 | lines 258-279, 316-411, 483-501"
+  - ".scratch/mentat-mvp/specs.md | 49f9f6171ddf0837b4006c800214992edbaecdb7 | lines 34-44"
+  - "packages/engine/src/index.ts | 0207fc2b768c0a36db086361aeb10022d103c7e0 | lines 1-56"
+  - "packages/engine/src/progress.ts | 471b8e29bfd07bb23017c706896b6ad0c0cefbb7 | lines 1-813"
+  - "packages/engine/src/progress.test.ts | faed7f815ec6bc7189a3542a682310d138e49e27 | lines 1-828"
 ---
 
 # Panoramica dell'architettura
 
-Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui. I flussi pedagogici restano architettura prevista; dettagli di avvio e test in [Sviluppo](../development.md).
+Stato: F01 implementa monorepo, autenticazione iniziale, comando di creazione progetto, worker pg-boss e harness dei seam descritti qui. F03 implementa le funzioni pure di progresso e disponibilità; le altre funzionalità pedagogiche restano previste. Dettagli di avvio e test in [Sviluppo](../development.md).
 
 ## Principio
 
@@ -63,3 +66,13 @@ Decisione dell'autore: quattro seam soltanto.
 `apps/web` valida il contratto TypeBox e usa `packages/sdk`; la creazione di un progetto è una ricevuta `accepted`, completata dal worker e confermata da SSE/snapshot. `packages/db` contiene schema Drizzle e migrazioni SQL incrementali. `apps/cli` emette il codice monouso iniziale. I test API ed e2e avviano web e worker reali con database temporanei Postgres.
 
 Sostituti ammessi solo ai confini del sistema: provider controllato al confine di pi-ai, orologio iniettato, origini Git/HTTP e DNS locali di test, cattura di email e push. Nessun seam sul worker e nessun test degli interni.
+
+## Engine del progresso (F03)
+
+`calculateLearningState` riceve separatamente la struttura immutabile della roadmap (`concepts`, prerequisiti, target, revisione e `requiredLevel`), lo stato personale già persistito, i nuovi fatti, parametri con versioni esplicite e l'ora. Non legge database, provider o orologio globale: Roadmap possiede grafo e revisioni, l'engine li consuma senza applicare patch.
+
+L'output separa le concessioni storiche (`TargetStarted`, `TargetAttempted`, `TargetLearned`, `ConceptLearned`, `AccessGranted`, `RelaxedUnlock`) dalle proiezioni correnti. Le proiezioni includono perimetro, supporto, istante di calcolo e versione delle regole. Un pass valido sul target e sulla revisione correnti, al livello richiesto, concede la milestone; una concessione già registrata resta anche se il supporto corrente viene meno o si aggiungono target.
+
+La disponibilità standard richiede prerequisiti storicamente appresi. La raccomandazione rilassata controlla ogni prerequisito separatamente: orientamento corrente utilizzabile dal pretest, oppure tentativi reali su tutti i target distinti e almeno metà dei target appresi, arrotondata per eccesso. Una richiesta esplicita apre senza soglia e produce un audit per ogni lacuna; l'accesso persistente non diventa una raccomandazione per i successori. Il pretest orienta soltanto e non aggiunge evidenze.
+
+Padronanza ed FSRS restano proiezioni separate: F03 non calcola Elo o intervalli di memoria. In assenza di uno stato di memoria esplicito l'output è `unknown` con `dueAt: null`; non esiste uno stato `Mastered`. Un concetto senza target produce un errore bloccante, mentre conteggi fuori dalla fascia raccomandata 3–7 sono avvisi.
