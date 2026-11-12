@@ -241,3 +241,5 @@ export type {
 } from './tutor-turn';
 export { decideReminder, DEFAULT_REMINDER_LIMITS } from './reminders';
 export type { ReminderChannel, ReminderDecision, ReminderInput, ReminderLimits } from './reminders';
+export { aggregateCosts, costOfInvocation } from './invocation-cost';
+export type { CatalogPrice, CostAggregate, CostProvenance, InvocationCost, InvocationCostInput, TokenUsage } from './invocation-cost';
