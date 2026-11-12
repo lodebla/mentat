@@ -22,9 +22,10 @@ export async function GET(request: Request): Promise<Response> {
     username: string | null;
     is_admin: boolean;
     email_verified_at: Date | null;
+    deactivated_at: Date | null;
     created_at: Date;
   }>(
-    `SELECT id, email, username, is_admin, email_verified_at, created_at
+    `SELECT id, email, username, is_admin, email_verified_at, deactivated_at, created_at
      FROM accounts ORDER BY created_at, id`,
   );
   const accounts: AdminAccount[] = result.rows.map((account) => ({
@@ -33,6 +34,8 @@ export async function GET(request: Request): Promise<Response> {
     username: account.username,
     isAdmin: account.is_admin,
     emailVerified: account.email_verified_at !== null,
+    active: account.deactivated_at === null,
+    deactivatedAt: account.deactivated_at?.toISOString() ?? null,
     createdAt: account.created_at.toISOString(),
   }));
   return jsonResponse(accounts);
@@ -97,6 +100,8 @@ export async function POST(request: Request): Promise<Response> {
     username,
     isAdmin: false,
     emailVerified: false,
+    active: true,
+    deactivatedAt: null,
     createdAt: now.toISOString(),
   };
   return jsonResponse(account, 201);

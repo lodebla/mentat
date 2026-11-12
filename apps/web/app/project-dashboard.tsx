@@ -144,6 +144,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
     <main>
       <h1>Mentat</h1>
       <p>Accesso effettuato come {account.email}.</p>
+      <p><a href="/account">Account e accessi</a></p>
       {account.isAdmin && <p><a href="/admin">Amministrazione</a></p>}
       <h2>Crea un progetto vuoto</h2>
       <form onSubmit={submit}>

@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-11-12
+lastUpdated: 2026-11-15
 knowledge:
   - intent
   - observed
@@ -10,41 +10,47 @@ sources:
   - "compose.yaml | 0671511cdb28ad0282bc04b67a372c2915af302f | lines 1-64"
   - "vitest.config.ts | 5467a6656b8a7f8abf7850d9ac2ae38bd7444be5 | lines 1-11"
   - "tests/walking-skeleton.test.ts | 727de2b672ebc15043257b6f66dcb1d54dbb729e"
-  - "tests/e2e/project-creation.spec.ts | de256a137c93f2152d431c0e1490915776920dfe"
-  - "tests/accounts.test.ts | 8e8180e438a65187d7ac33daa1a6a612e7028b2e"
-  - "packages/testing/src/index.ts | 9a7fccc2cae0f7187350af82359ef779427d04fb | lines 17-153"
-  - "apps/cli/src/index.ts | 0c5b897fdd646b4d9de5fa2a4f5ac716168c0e14 | lines 51-116"
+  - "tests/e2e/project-creation.spec.ts | 71439e9c7cb56a1f41049e621f59314f0272c71c"
+  - "tests/accounts.test.ts | 0fcd945c89038beb180f000df2f4af2178ef5bd9"
+  - "packages/testing/src/index.ts | dae908519d768dfecebdc272589f213d83598e70"
+  - "apps/cli/src/index.ts | ea559d6d590105738d2be65391acd64a41fd9de9"
   - "apps/web/src/lib/config.ts | b3a02765609be9e3c2cd6b1aeb19128701d75982 | lines 1-72"
-  - "apps/web/src/lib/auth.ts | a3cf15a4317d5710a345d5ad496f930e2f9ccdd7"
+  - "apps/web/src/lib/auth.ts | d01fd49cb409705d1991573d959e21b7102c081a"
   - "apps/web/src/lib/email.ts | cb3d6c27b6e1eb73fa6989930614cd9560e4321f"
   - "apps/web/app/api/auth/config/route.ts | 8894d1cd3eb5c70ceb2c4ac519bf1f965a24d0c6"
-  - "apps/web/app/api/auth/bootstrap/route.ts | 8d4328fe0fa609e70cfcbc1dfb67b5415f84c5ef"
-  - "apps/web/app/api/auth/login/route.ts | 69415b76c8b35714e68bae10ae5865ab3b7b4189"
+  - "apps/web/app/api/auth/bootstrap/route.ts | 0465a9083437db3c5a33eb5bbe783ac15d4b5936"
+  - "apps/web/app/api/auth/login/route.ts | fcc8771ffa766d38e985a59eac81d1b78373fc91"
   - "apps/web/app/api/auth/register/route.ts | fe2e7777bf0e2969e72e37f21449d2de39d2589b"
   - "apps/web/app/api/auth/verify-email/route.ts | 89ca04bead976b9b6499d9d4ad6664eb37f3b392"
   - "apps/web/app/api/auth/password-reset-requests/route.ts | 7489070ef0a1df8ae6e6173b53ff48972ba85a3f"
-  - "apps/web/app/api/auth/password-resets/route.ts | 04f820ecb8ab6f4a8ad37145ddd90e9926b578c0"
-  - "apps/web/app/api/admin/accounts/route.ts | d81113b64faf362040717738321a1b70342a1131"
-  - "apps/web/app/admin/page.tsx | 7c2b0a975b5fbb6e01b932c53a026af46669cd33"
-  - "packages/db/src/schema.ts | 1849de116384e0f21f372a2cb05daac9963eb308"
+  - "apps/web/app/api/auth/password-resets/route.ts | 223189c93465f19a1fb46d9ef8fdba89487f7ad2"
+  - "apps/web/app/api/admin/accounts/route.ts | 227988981eaebaa55d608ca9907d8380a74af994"
+  - "apps/web/app/admin/page.tsx | ccf5d32f1995e932985b1a8fa33191a935474562"
+  - "packages/db/src/schema.ts | 2bc53895ff59fd3638bbae6d8bcc85c2034032cc"
   - "packages/db/migrations/0002_accounts_auth.sql | 7db1d0278b4031efb5f32bae444809b77ba919c7 | lines 1-24"
   - "packages/db/src/index.ts | 9f38c8bafa6b7e1f75e3a15a8fdc6f1af7bb2735"
   - "packages/db/migrations/0003_public_event_delivery.sql | 3bdc973920f11179e5ae9119c33b703bcdb20b39"
-  - "packages/contract/src/index.ts | b73b23ec7f4fa3d4254ada860e2380ecbee6b26c"
+  - "packages/contract/src/index.ts | f2523a86fb660374c53779e104efb582f7537f05"
   - "packages/contract/src/index.test.ts | 0fac152b15f5bfb6a1aee0853c379874bdc84fde"
-  - "packages/sdk/src/index.ts | 160742c009639cb48f41e2bd374679a11467d398"
+  - "packages/sdk/src/index.ts | 2e26258850d71480f9d3b47d08cb4907fee81950"
   - "apps/web/src/lib/projects.ts | ea10b6769c2c8a7ab0d1132029558cdbacd39b94"
   - "apps/web/src/lib/project-events.ts | ecbf9595845c994c10128f65824150079e566adb"
   - "apps/web/src/lib/runtime.ts | 684fb4311b0ee6d69544bb43a241cc2e9c26156a"
-  - "apps/web/app/page.tsx | 06c25572d50672df0f843b09aa85ae4fd745645a"
-  - "apps/web/app/project-dashboard.tsx | c1066c66a29be801a57e48f40ce000193e6961ad"
-  - "apps/web/app/api/projects/route.ts | 1fe6eae5fe7457c4c25540def456624c4e03e133"
+  - "apps/web/app/page.tsx | 3b43fe614a94ab70ae8e8f5efb060cec120e93a7"
+  - "apps/web/app/project-dashboard.tsx | dc1d34243493c35482e2ca5211be503efcf5a3cc"
+  - "apps/web/app/api/projects/route.ts | b8a5d2acd909d79e9f7bfa0e0012e1676b9ada6a"
   - "apps/web/app/api/projects/[projectId]/route.ts | 8943c87ff3d48a87c2ed2e5246d2569849080d1f"
   - "apps/web/app/api/projects/[projectId]/events/route.ts | 81dab12bd5d7409338a82508fc01edf1f4ef9813"
   - "apps/web/app/api/projects/[projectId]/events/history/route.ts | f0565ba6ce540d7037689b832392bb00766c2412"
-  - "apps/worker/src/main.ts | c375d0ed0fbfd5e4a9941ac61998a08face78ec0"
+  - "apps/worker/src/main.ts | 8f5286e08ea2ada70535719a3da3cd75dd136254"
   - ".scratch/mentat-fondamenta/issues/05-protocollo-pubblico-completo-e-riallineamento-sse.md | 268969396e628e1eda6032ece4251ba44bff489b"
   - ".scratch/mentat-mvp/issues/12-contratto-api-streaming-ripresa.md | 4810f94a4bd08b1a9e71fc05d29e27b3cf051f15"
+  - "apps/web/app/account/page.tsx | ffe9f548565485ca39a5401b0f303de680ee0558"
+  - "apps/web/app/api/account/password/route.ts | b1abbaf1903af37b0ad96629291b990a0a7fbf96"
+  - "apps/web/app/api/account/security/route.ts | e220aaf09829db529889b71d20ac099dc909e607"
+  - "apps/web/app/api/account/sessions/route.ts | ab5d4c284a2aee0796279774fb072c6884900bdf"
+  - "apps/web/app/api/account/sessions/[sessionId]/route.ts | ee1653d16e84fcef7fddf09bbc492a9c23905e9c"
+  - "apps/web/app/api/admin/accounts/[accountId]/route.ts | 6ddfb3a2c3de8a25fc7fe99aa9985cd0a3173607"
 ---
 
 # Sviluppo
@@ -71,7 +77,16 @@ Senza SMTP (default self-hosted), l’accesso con password funziona ma l’email
 docker compose exec -T app pnpm mentat reset-password --email learner@example.test
 ```
 
-Il comando sostituisce la password, invalida le sessioni esistenti e stampa la nuova password nel terminale: comunicarla al learner tramite un canale privato. Non inserire credenziali in log condivisi o ticket.
+Il comando imposta una password temporanea, invalida tutte le sessioni e richiede al learner di sceglierne una nuova in `/account` prima di usare il resto dell’app. Il reset e ogni accesso con la password temporanea compaiono nella cronologia di sicurezza del learner; la CLI stampa la password temporanea nel terminale, da comunicare tramite un canale privato.
+
+Per sospendere o riattivare un account self-hosted senza cancellarne i dati:
+
+```sh
+docker compose exec -T app pnpm mentat deactivate-account --email learner@example.test
+docker compose exec -T app pnpm mentat reactivate-account --email learner@example.test
+```
+
+La disattivazione invalida gli accessi, impedisce il login e i nuovi lavori; la riattivazione non ripristina le sessioni precedenti. Non si eliminano progetti o dati di apprendimento e non si spostano le scadenze FSRS. Promemoria e pianificazione delle review non hanno ancora una persistenza in questo skeleton: i futuri consumatori devono escludere gli account con `deactivated_at` valorizzato.
 
 Per abilitare verifica e recupero email, configurare `MENTAT_SMTP_URL`, `MENTAT_SMTP_FROM` e `MENTAT_PUBLIC_URL` nell’ambiente Compose. URL e mittente SMTP devono essere configurati insieme e l’URL pubblico deve essere raggiungibile dal browser del destinatario. Bootstrap, account creati dall’amministratore e registrazione managed richiedono verifica prima del login; i link di verifica/reset sono monouso e scadono dopo 30 minuti. In `MENTAT_DEPLOYMENT_MODE=managed` SMTP e URL pubblico sono obbligatori, la registrazione è aperta e bootstrap/creazione del token iniziale sono disabilitati. Gli invii di registrazione e reset non rivelano se un’email è registrata.
 
@@ -155,6 +170,8 @@ Le forme di envelope sono condivise per i ticket successivi, ma le viste oltre l
 3. Implementare il route handler Next in `apps/web/app/api`; autenticare la sessione, controllare la proprietà e persistere comando, ricevuta, fatto e sequenza nella stessa transazione.
 4. La vista browser in `apps/web/app` applica gli oggetti solo da snapshot o eventi SSE. Dare ai controlli un nome accessibile e mostrare gli stati in parole; non trattare la ricevuta `accepted` come completamento.
 5. Aggiungere verifiche al seam API pubblica (Postgres e worker reali) e al flusso Playwright se cambia la vista. Non testare query o gestori interni.
+
+Per l’account personale, `/account` mostra browser/dispositivo e ultimo utilizzo senza indirizzi IP completi, consente di revocare una singola sessione o tutte e registra i reset e gli accessi con password temporanea. Un cambio password mantiene la sessione corrente e chiude le altre. In self-hosted, `PATCH /api/admin/accounts/<accountId>` sospende o riattiva l’account; l’autenticazione API e il worker controllano lo stato attivo prima di autorizzare una sessione o completare un lavoro.
 
 ## Aggiungere un lavoro worker
 

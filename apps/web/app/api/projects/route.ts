@@ -69,6 +69,19 @@ export async function POST(request: Request): Promise<Response> {
 
   try {
     await client.query('BEGIN');
+    const eligibility = await client.query<{ deactivated_at: Date | null; password_change_required: boolean }>(
+      'SELECT deactivated_at, password_change_required FROM accounts WHERE id = $1 FOR SHARE',
+      [session.accountId],
+    );
+    const account = eligibility.rows[0];
+    if (!account || account.deactivated_at) {
+      await client.query('ROLLBACK');
+      return errorResponse('account_deactivated', 'This account is disabled.', 403);
+    }
+    if (account.password_change_required) {
+      await client.query('ROLLBACK');
+      return errorResponse('password_change_required', 'Choose a new password before creating work.', 403);
+    }
     const inserted = await client.query(
       `INSERT INTO commands (account_id, command_id, command_type, payload, project_id, work_id, seq, receipt, accepted_at)
        VALUES ($1, $2, 'create_project', $3::jsonb, $4, $5, 1, $6::jsonb, $7)

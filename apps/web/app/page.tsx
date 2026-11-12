@@ -19,6 +19,16 @@ export default async function HomePage() {
       </main>
     );
   }
+  if (account.passwordChangeRequired) {
+    return (
+      <main>
+        <h1>Mentat</h1>
+        <h2>È richiesta una nuova password</h2>
+        <p>La password temporanea consente solo di aggiornare la password. Gli altri accessi sono stati chiusi.</p>
+        <a href="/account">Scegli una nuova password e controlla gli accessi</a>
+      </main>
+    );
+  }
 
   const projects = await listProjectSummaries(runtimeState.database, account.accountId);
   return <ProjectDashboard account={account} initialProjects={projects} />;
