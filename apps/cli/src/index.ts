@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import argon2 from 'argon2';
 import { fixedClock, systemClock } from '@mentat/engine';
 import { createDatabase } from '@mentat/db';
 
@@ -11,7 +12,17 @@ function currentTime(): Date {
   return systemClock.now();
 }
 
+function assertSelfHosted(): void {
+  const mode = process.env.MENTAT_DEPLOYMENT_MODE ?? 'self-hosted';
+  if (mode !== 'self-hosted') {
+    throw new Error(mode === 'managed'
+      ? 'This command is only available in self-hosted mode.'
+      : 'MENTAT_DEPLOYMENT_MODE must be self-hosted or managed.');
+  }
+}
+
 async function createBootstrapToken(json: boolean): Promise<void> {
+  assertSelfHosted();
   const database = createDatabase();
   try {
     const accounts = await database.pool.query<{ count: number }>('SELECT count(*)::int AS count FROM accounts');
@@ -37,14 +48,66 @@ async function createBootstrapToken(json: boolean): Promise<void> {
   }
 }
 
+async function resetPassword(emailInput: string): Promise<void> {
+  assertSelfHosted();
+  const email = emailInput.trim().toLowerCase();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new Error('Provide a valid account email.');
+  }
+
+  const database = createDatabase();
+  const now = currentTime();
+  let temporaryPassword = '';
+  try {
+    const client = await database.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await client.query<{ id: string }>(
+        'SELECT id FROM accounts WHERE lower(email) = $1 FOR UPDATE',
+        [email],
+      );
+      const account = result.rows[0];
+      if (!account) throw new Error('Account not found.');
+
+      temporaryPassword = randomBytes(24).toString('base64url');
+      const passwordHash = await argon2.hash(temporaryPassword, {
+        type: argon2.argon2id,
+        memoryCost: 19_456,
+        timeCost: 2,
+        parallelism: 1,
+      });
+      await client.query('UPDATE accounts SET password_hash = $2 WHERE id = $1', [account.id, passwordHash]);
+      await client.query(
+        'UPDATE sessions SET revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL',
+        [account.id, now],
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  } finally {
+    await database.pool.end();
+  }
+
+  console.log(`New password: ${temporaryPassword}`);
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
-  if (command !== 'bootstrap-token' || args.some((arg) => arg !== '--json')) {
-    console.error('Usage: mentat bootstrap-token [--json]');
-    process.exitCode = 2;
+  if (command === 'bootstrap-token' && args.every((arg) => arg === '--json')) {
+    await createBootstrapToken(args.includes('--json'));
     return;
   }
-  await createBootstrapToken(args.includes('--json'));
+  if (command === 'reset-password' && args.length === 2 && args[0] === '--email' && args[1]) {
+    await resetPassword(args[1]);
+    return;
+  }
+
+  console.error('Usage: mentat bootstrap-token [--json] | mentat reset-password --email <email>');
+  process.exitCode = 2;
 }
 
 main().catch((error: unknown) => {
