@@ -85,7 +85,7 @@ interface ModelVerificationRow extends ModelConfigurationRow {
   outcome: Record<string, unknown> | null;
 }
 
-interface ProviderAttemptRow {
+export interface ProviderAttemptRow {
   id: string;
   verification_id: string;
   work_id: string;
@@ -145,7 +145,7 @@ function mapVerification(row: ModelVerificationRow): ModelVerificationRecord {
   };
 }
 
-function mapAttempt(row: ProviderAttemptRow): ProviderAttemptRecord {
+export function mapAttempt(row: ProviderAttemptRow): ProviderAttemptRecord {
   return {
     providerAttemptId: row.id,
     workId: row.work_id,

@@ -1,4 +1,5 @@
 import { FormatRegistry, Type, type Static, type TSchema } from '@sinclair/typebox';
+import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
 
 FormatRegistry.Set('email', (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value));
 FormatRegistry.Set('uuid', (value) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value));
@@ -452,6 +453,12 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('project_creation_accepted', ProjectSnapshotSchema),
   confirmedProjectEventSchema('project_created', ProjectSnapshotSchema),
   confirmedProjectEventSchema('project_creation_failed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('exercise_answer_submitted', ExerciseViewSchema),
+  confirmedProjectEventSchema('exercise_difficulty_closed', ExerciseViewSchema),
+  confirmedProjectEventSchema('exercise_evaluation_completed', ExerciseViewSchema),
+  confirmedProjectEventSchema('exercise_evaluation_failed', ExerciseViewSchema),
+  confirmedProjectEventSchema('exercise_evaluation_retried', ExerciseViewSchema),
+  confirmedProjectEventSchema('review_budget_reserved', ReviewBudgetReservationViewSchema),
 ] as const;
 
 export const ProjectEventTypeValues = projectEventSchemas.map((event) => event.properties.type.const);
@@ -542,6 +549,7 @@ export const PageCursorSchema = Type.Integer({ minimum: 0 });
 
 export const ProjectEventTypeSchema = Type.Union(projectEventSchemas.map((event) => event.properties.type));
 export * from './provider-verification';
+export * from './exercise-assessment';
 
 
 export type BootstrapRequest = Static<typeof BootstrapRequestSchema>;
