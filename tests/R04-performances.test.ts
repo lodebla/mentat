@@ -40,4 +40,15 @@ it('persists a learner selection independently of the proposal size and replays 
   expect(await client.getProject(project.projectId)).toMatchObject({ performances: { version: 2, confirmed: changed } });
   const facts = await client.getProjectEventHistory(project.projectId, undefined, 100);
   expect(facts.events.filter(({ type }) => type === 'performances_confirmed')).toHaveLength(2);
+  const candidates = ['Analizzare una query', 'Ottimizzare una query'].map((statement) => ({
+    commandId: newCommandId(), expectedVersion: 2, performances: [{ id: crypto.randomUUID(), statement }],
+  }));
+  const outcomes = await Promise.all(candidates.map((candidate) => client.confirmPerformances(project.projectId, candidate).then(
+    (value) => ({ value, error: null }),
+    (error: unknown) => ({ value: null, error }),
+  )));
+  expect(outcomes.filter(({ value }) => value !== null)).toHaveLength(1);
+  expect(outcomes.filter(({ error }) => error !== null)[0]?.error).toMatchObject({ code: 'stale', status: 409 });
+  const winner = outcomes.findIndex(({ value }) => value !== null);
+  expect(await client.getProject(project.projectId)).toMatchObject({ performances: { version: 3, confirmed: candidates[winner]?.performances } });
 }, 90_000);
