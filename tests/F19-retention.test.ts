@@ -37,19 +37,19 @@ describe('technical retention', () => {
         );
         for (const [number, date] of [[1, old], [2, recent]] as const) {
           await database.pool.query(
-            `INSERT INTO provider_attempts (id, verification_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, completed_at, raw_output, partial_text, token_usage, cost_usd, cost_provenance)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, 'received', $8, $8, '{"secret":"raw"}', 'draft', '{"input":12}', 0.5, 'provider_reported')`,
+            `INSERT INTO provider_attempts (id, verification_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, completed_at, raw_output, partial_text, token_usage, cost_usd, cost_provenance, catalog_estimate_usd, provider_reported_usd)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'received', $8, $8, '{"secret":"raw"}', 'draft', '{"input":12}', 0.5, 'provider_reported', 0.4, 0.5)`,
             [randomUUID(), id, work, cycle, config, role, number, date],
           );
         }
       }
       expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 1 });
       const rows = await database.pool.query(
-        `SELECT verification_id, attempt_number, raw_output, partial_text, token_usage, cost_usd
+        `SELECT verification_id, attempt_number, raw_output, partial_text, token_usage, cost_usd, catalog_estimate_usd, provider_reported_usd
          FROM provider_attempts ORDER BY verification_id, attempt_number`,
       );
       const expired = rows.rows.find((row) => row.verification_id === closed && row.attempt_number === 1);
-      expect(expired).toMatchObject({ raw_output: null, partial_text: null, token_usage: { input: 12 }, cost_usd: '0.5' });
+      expect(expired).toMatchObject({ raw_output: null, partial_text: null, token_usage: { input: 12 }, cost_usd: '0.5', catalog_estimate_usd: '0.4', provider_reported_usd: '0.5' });
       expect(rows.rows.filter((row) => row.raw_output !== null)).toHaveLength(3);
       expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 0 });
       await database.pool.query(`UPDATE model_verifications SET status = 'passed' WHERE id = $1`, [active]);
