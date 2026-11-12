@@ -1,0 +1,83 @@
+/**
+ * When a review reminder may be sent (Review spec, «Promemoria»; decision Q10). Pure: the
+ * caller supplies the facts and the current instant, and delivers on the returned channel.
+ * Receiving a reminder is never study activity.
+ */
+
+export type ReminderChannel = 'email' | 'push';
+
+export interface ReminderLimits {
+  readonly maxPerDay: number;
+  /** Sends without any study activity in between after which reminders stop. */
+  readonly stopAfterUnanswered: number;
+}
+
+export const DEFAULT_REMINDER_LIMITS: ReminderLimits = { maxPerDay: 1, stopAfterUnanswered: 3 };
+
+export interface ReminderInput {
+  readonly accountActive: boolean;
+  readonly optedIn: boolean;
+  /** The single channel the learner chose. */
+  readonly channel: ReminderChannel | undefined;
+  /** Channels usable for this account now: instance service configured, address or subscription present. */
+  readonly availableChannels: Readonly<Record<ReminderChannel, boolean>>;
+  /** Local time chosen by the learner, `HH:MM`. */
+  readonly localTime: string;
+  /** IANA time zone of the learner. */
+  readonly timeZone: string;
+  /** Reviews whose memory deadline has passed at `now`. */
+  readonly dueReviewCount: number;
+  /** Instants of the reminders already sent, any order. */
+  readonly sentAt: readonly Date[];
+  /** Last effective study activity (an answer or a didactic interaction), not a login or page load. */
+  readonly lastStudyActivityAt: Date | undefined;
+}
+
+export type ReminderDecision =
+  | { readonly send: true; readonly channel: ReminderChannel; readonly localDate: string }
+  | {
+      readonly send: false;
+      readonly reason:
+        | 'account_inactive'
+        | 'not_opted_in'
+        | 'no_channel'
+        | 'channel_unavailable'
+        | 'before_chosen_time'
+        | 'nothing_due'
+        | 'already_sent_today'
+        | 'stopped_until_study';
+    };
+
+function localClock(instant: Date, timeZone: string): { date: string; minutes: number } {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(instant);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((entry) => entry.type === type)?.value ?? '';
+  return { date: `${part('year')}-${part('month')}-${part('day')}`, minutes: Number(part('hour')) * 60 + Number(part('minute')) };
+}
+
+export function decideReminder(input: ReminderInput, now: Date, limits: ReminderLimits = DEFAULT_REMINDER_LIMITS): ReminderDecision {
+  const time = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(input.localTime);
+  if (!time) throw new RangeError('localTime must be HH:MM.');
+  if (!input.accountActive) return { send: false, reason: 'account_inactive' };
+  if (!input.optedIn) return { send: false, reason: 'not_opted_in' };
+  if (!input.channel) return { send: false, reason: 'no_channel' };
+  // Never falls back to the other channel: the learner chose one.
+  if (!input.availableChannels[input.channel]) return { send: false, reason: 'channel_unavailable' };
+
+  const unanswered = input.sentAt.filter((sent) => !input.lastStudyActivityAt || sent.getTime() > input.lastStudyActivityAt.getTime()).length;
+  if (unanswered >= limits.stopAfterUnanswered) return { send: false, reason: 'stopped_until_study' };
+
+  const local = localClock(now, input.timeZone);
+  if (local.minutes < Number(time[1]) * 60 + Number(time[2])) return { send: false, reason: 'before_chosen_time' };
+  const sentToday = input.sentAt.filter((sent) => localClock(sent, input.timeZone).date === local.date).length;
+  if (sentToday >= limits.maxPerDay) return { send: false, reason: 'already_sent_today' };
+  if (input.dueReviewCount <= 0) return { send: false, reason: 'nothing_due' };
+  return { send: true, channel: input.channel, localDate: local.date };
+}
