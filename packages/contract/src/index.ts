@@ -593,6 +593,7 @@ export const RoadmapViewSchema = Type.Object({
 }, { additionalProperties: false });
 export const GenerateRoadmapRequestSchema = Type.Object({
   commandId: UuidV7Schema, expectedPerformanceVersion: Type.Integer({ minimum: 0 }),
+  expectedRoadmapVersion: Type.Optional(Type.Integer({ minimum: 0 })),
   modification: Type.Optional(Type.String({ minLength: 1, maxLength: 5000, pattern: '\\S' })),
 }, { additionalProperties: false });
 export const ApproveRoadmapRequestSchema = Type.Object({

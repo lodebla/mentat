@@ -18,8 +18,8 @@ export async function POST(request: Request, context: { params: Promise<{ projec
   const { projectId } = await context.params;
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(projectId)) return errorResponse('not_found', 'Project not found.', 404);
   const input: unknown = await readJson(request);
-  if (!Value.Check(GenerateRoadmapRequestSchema, input)) return errorResponse('invalid_request', 'Provide a valid performance version.', 400);
-  const payload = { expectedPerformanceVersion: input.expectedPerformanceVersion, ...(input.modification ? { modification: input.modification } : {}) };
+  if (!Value.Check(GenerateRoadmapRequestSchema, input) || (input.modification && input.expectedRoadmapVersion === undefined)) return errorResponse('invalid_request', 'Provide valid performance and proposal versions.', 400);
+  const payload = { expectedPerformanceVersion: input.expectedPerformanceVersion, ...(input.expectedRoadmapVersion !== undefined ? { expectedRoadmapVersion: input.expectedRoadmapVersion } : {}), ...(input.modification ? { modification: input.modification } : {}) };
   const client = await state.database.pool.connect();
   let workId: string = randomUUID();
   let receipt: AcceptedReceipt;
@@ -42,6 +42,8 @@ export async function POST(request: Request, context: { params: Promise<{ projec
       if (!snapshot) { await client.query('ROLLBACK'); return errorResponse('not_found', 'Project not found.', 404); }
       const performanceVersion = snapshot.performances?.version ?? 0;
       if (performanceVersion !== input.expectedPerformanceVersion) { await client.query('ROLLBACK'); return jsonResponse({ error: 'stale', message: 'Reload the current performances.', currentVersion: performanceVersion, snapshotUrl: `/api/projects/${projectId}` }, 409); }
+      if (input.expectedRoadmapVersion !== undefined && input.expectedRoadmapVersion !== (snapshot.roadmap?.version ?? 0)) { await client.query('ROLLBACK'); return jsonResponse({ error: 'stale', message: 'Reload the current roadmap.', currentVersion: snapshot.roadmap?.version ?? 0, snapshotUrl: `/api/projects/${projectId}` }, 409); }
+      if (input.modification && snapshot.roadmap?.status !== 'proposed') { await client.query('ROLLBACK'); return jsonResponse({ error: 'conflict', message: 'There is no proposal to modify.', conflictType: 'roadmap_unavailable', factId: projectId }, 409); }
       if (snapshot.status !== 'ready' || !snapshot.performances?.confirmed.length || snapshot.roadmap?.status === 'approved') { await client.query('ROLLBACK'); return jsonResponse({ error: 'conflict', message: 'Confirmed performances are required and the roadmap must not be approved.', conflictType: 'roadmap_unavailable', factId: projectId }, 409); }
       const now = state.clock.now();
       const version = (snapshot.roadmap?.version ?? 0) + 1;

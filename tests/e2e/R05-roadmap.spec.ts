@@ -35,6 +35,7 @@ test('a test learner reviews and explicitly approves a roadmap, then reconnects'
     await page.getByTestId('bootstrap-submit').click();
     await page.waitForURL('/');
     await page.getByTestId('telemetry-choice-submit').click();
+    await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
     const setup = await page.evaluate(async (endpoint) => {
       const credentialResponse = await fetch('/api/admin/credentials', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'provider_endpoint', provider: 'openai-compatible', value: endpoint }) });
       const credential = await credentialResponse.json() as { credentialId: string };
@@ -50,6 +51,7 @@ test('a test learner reviews and explicitly approves a roadmap, then reconnects'
     });
     await page.goto('/');
     await page.getByTestId('telemetry-choice-submit').click();
+    await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
     await page.getByLabel('Argomento').fill('SQL');
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Capire le join');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Scrivere query');

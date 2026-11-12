@@ -4,7 +4,7 @@ import { useState } from 'react';
 import type { ProjectSnapshot } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 
-type Pending = { kind: 'generate'; commandId: string; expectedPerformanceVersion: number; modification?: string } | { kind: 'approve'; commandId: string; expectedVersion: number };
+type Pending = { kind: 'generate'; commandId: string; expectedPerformanceVersion: number; expectedRoadmapVersion?: number; modification?: string } | { kind: 'approve'; commandId: string; expectedVersion: number };
 
 export function RoadmapReview({ snapshot, client, onReload }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void }) {
   const [modification, setModification] = useState('');
@@ -18,7 +18,7 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
     try {
       localStorage.setItem(key, JSON.stringify(command));
       if (command.kind === 'generate') {
-        await client.generateRoadmap(snapshot.projectId, { commandId: command.commandId, expectedPerformanceVersion: command.expectedPerformanceVersion, ...(command.modification ? { modification: command.modification } : {}) });
+        await client.generateRoadmap(snapshot.projectId, { commandId: command.commandId, expectedPerformanceVersion: command.expectedPerformanceVersion, ...(command.expectedRoadmapVersion !== undefined ? { expectedRoadmapVersion: command.expectedRoadmapVersion } : {}), ...(command.modification ? { modification: command.modification } : {}) });
         setMessage('Generazione richiesta; attendo il risultato confermato.');
       } else {
         await client.approveRoadmap(snapshot.projectId, { commandId: command.commandId, expectedVersion: command.expectedVersion });
@@ -40,7 +40,7 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
     if (saved) {
       try { void send(JSON.parse(saved) as Pending); return; } catch { localStorage.removeItem(key); }
     }
-    if (kind === 'generate') void send({ kind, commandId: newCommandId(), expectedPerformanceVersion: snapshot.performances?.version ?? 0, ...(modification.trim() ? { modification: modification.trim() } : {}) });
+    if (kind === 'generate') void send({ kind, commandId: newCommandId(), expectedPerformanceVersion: snapshot.performances?.version ?? 0, ...(roadmap ? { expectedRoadmapVersion: roadmap.version } : {}), ...(modification.trim() ? { modification: modification.trim() } : {}) });
     else if (roadmap) void send({ kind, commandId: newCommandId(), expectedVersion: roadmap.version });
   }
 

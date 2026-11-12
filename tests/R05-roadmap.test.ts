@@ -15,6 +15,7 @@ let performanceId = '';
 let projectId = '';
 let invalidResponses = 0;
 let warningResponses = 0;
+let providerFaults = 0;
 let providerCalls = 0;
 let holdProvider: (() => void) | null = null;
 let releaseProvider: (() => void) | null = null;
@@ -32,6 +33,12 @@ beforeAll(async () => {
     request.on('data', (chunk: Buffer) => { providerInput += chunk.toString('utf8'); });
     request.on('end', () => {
       providerCalls += 1;
+      if (providerFaults > 0) {
+        providerFaults -= 1;
+        response.writeHead(500, { 'content-type': 'application/json' });
+        response.end('{"error":"provider failure"}');
+        return;
+      }
       const invalid = invalidResponses > 0;
       if (invalid) invalidResponses -= 1;
       const warning = warningResponses > 0;
@@ -123,12 +130,14 @@ it('uses finite corrections and one new cycle, then refuses a blocking proposal'
   expect(providerInput).toContain('acyclicity');
   invalidResponses = 8;
   providerCalls = 0;
-  await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1, modification: 'Rivedi i prerequisiti' });
+  await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1, expectedRoadmapVersion: snapshot.roadmap!.version, modification: 'Rivedi i prerequisiti' });
   snapshot = await client.getProject(project.projectId);
   const deadline2 = Date.now() + 45_000;
   while (Date.now() < deadline2 && snapshot.roadmap?.status !== 'proposed' && snapshot.roadmap?.status !== 'failed') { await delay(100); snapshot = await client.getProject(project.projectId); }
   expect(snapshot.roadmap).toMatchObject({ status: 'failed', proposal: null });
   expect(providerCalls).toBe(8);
+  expect(providerInput).toContain('Rivedi i prerequisiti');
+  expect(providerInput).toContain('previousProposal');
   const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${project.projectId}/commands/approve_roadmap`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ commandId: newCommandId(), expectedVersion: snapshot.roadmap!.version }) });
   expect(response.status).toBe(409);
 }, 120_000);
@@ -228,4 +237,20 @@ it('counts an interrupted send after worker redelivery rather than resetting its
   while (Date.now() < deadline && snapshot.roadmap?.status !== 'proposed' && snapshot.roadmap?.status !== 'failed') { await delay(100); snapshot = await client.getProject(project.projectId); }
   expect(snapshot.roadmap?.status).toBe('proposed');
   expect(providerCalls).toBe(5);
+}, 120_000);
+
+it('reports a provider failure without presenting a usable roadmap', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  const project = await client.createProject({ commandId: newCommandId(), topic: 'SQL guasto', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
+  while ((await client.getProject(project.projectId)).status !== 'ready') await delay(100);
+  performanceId = crypto.randomUUID();
+  await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+  providerCalls = 0;
+  providerFaults = 8;
+  await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+  let snapshot = await client.getProject(project.projectId);
+  const deadline = Date.now() + 45_000;
+  while (Date.now() < deadline && snapshot.roadmap?.status !== 'proposed' && snapshot.roadmap?.status !== 'failed') { await delay(100); snapshot = await client.getProject(project.projectId); }
+  expect(snapshot.roadmap).toMatchObject({ status: 'failed', proposal: null });
+  expect(providerCalls).toBe(8);
 }, 120_000);
