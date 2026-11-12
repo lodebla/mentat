@@ -65,6 +65,8 @@ services:
       MENTAT_MASTER_KEY_FILE: ${MENTAT_MASTER_KEY_FILE:-/var/lib/mentat/keys/master-key.json}
       MENTAT_GIT_INTERNAL_HOSTS: ${MENTAT_GIT_INTERNAL_HOSTS:-}
       MENTAT_LEARN_REPOSITORY_URL: ${MENTAT_LEARN_REPOSITORY_URL:-}
+      MENTAT_CHART_DATA_ENABLED: ${MENTAT_CHART_DATA_ENABLED:-true}
+      MENTAT_CHART_DATA_HOSTS: ${MENTAT_CHART_DATA_HOSTS:-}
     volumes:
       - mentat-keyring:/var/lib/mentat/keys
     command: ["pnpm", "--filter", "@mentat/worker", "start"]
