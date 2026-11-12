@@ -82,6 +82,10 @@ export class MentatClient {
     return this.request('/api/admin/accounts', { method: 'POST', body: JSON.stringify(input) }, AdminAccountSchema);
   }
 
+  async listAccounts(): Promise<readonly AdminAccount[]> {
+    return this.request('/api/admin/accounts', { method: 'GET' }, AdminAccountsSchema);
+  }
+
   async updateAccountStatus(accountId: string, input: AccountStatusRequest): Promise<AdminAccount> {
     return this.request(`/api/admin/accounts/${encodeURIComponent(accountId)}`, {
       method: 'PATCH',

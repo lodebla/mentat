@@ -186,6 +186,7 @@ export type ManagedRegistrationRequest = Static<typeof ManagedRegistrationReques
 export type CreateAccountRequest = Static<typeof CreateAccountRequestSchema>;
 export type EmailAddressRequest = Static<typeof EmailAddressRequestSchema>;
 export type EmailTokenRequest = Static<typeof EmailTokenRequestSchema>;
+export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
 export type PasswordResetRequest = Static<typeof PasswordResetRequestSchema>;
 export type AuthMessage = Static<typeof AuthMessageSchema>;
 export type AdminAccount = Static<typeof AdminAccountSchema>;

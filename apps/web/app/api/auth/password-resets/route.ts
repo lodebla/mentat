@@ -32,6 +32,7 @@ export async function POST(request: Request): Promise<Response> {
       await client.query('ROLLBACK');
       return errorResponse('invalid_link', 'The password-reset link is invalid, expired, or already used.', 400);
     }
+    const passwordHash = await hashPassword(input.password);
 
     await client.query(
       'UPDATE accounts SET password_hash = $2, password_change_required = false WHERE id = $1',
