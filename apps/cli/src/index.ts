@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
 import { PgBoss } from 'pg-boss';
 import { fixedClock, systemClock } from '@mentat/engine';
-import { createDatabase, eraseTargetedObject, secretRotationQueue } from '@mentat/db';
+import { applyTechnicalRetention, createDatabase, eraseTargetedObject, secretRotationQueue } from '@mentat/db';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { runModelsCommand } from './models';
 import { instanceCapabilities } from '../../../packages/instance/src/capabilities';
@@ -449,6 +449,15 @@ async function main(): Promise<void> {
     else for (const [name, capability] of Object.entries(capabilities)) console.log(`${name}: ${capability.available ? 'available' : capability.reason}`);
     return;
   }
+  if (command === 'retention' && args.length === 1 && args[0] === 'apply') {
+    const database = createDatabase();
+    try {
+      console.log(JSON.stringify(await applyTechnicalRetention(database.pool, currentTime())));
+    } finally {
+      await database.pool.end();
+    }
+    return;
+  }
   if (command === 'measurements' && args.length === 1 && args[0] === 'costs') {
     await showCostMeasurements();
     return;
@@ -495,7 +504,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.error('Usage: mentat erase --project <id> | --session <id> | mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance> | mentat models <list|configure|verify|status> | mentat measurements costs');
+  console.error('Usage: mentat retention apply | mentat erase --project <id> | --session <id> | mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance> | mentat models <list|configure|verify|status> | mentat measurements <costs|jobs>');
   process.exitCode = 2;
 }
 
