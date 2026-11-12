@@ -102,6 +102,9 @@ beforeAll(async () => {
   git(['branch', '-M', 'main'], source);
   git(['remote', 'add', 'origin', bare], source);
   git(['push', 'origin', 'main'], source);
+  git(['branch', 'release/main'], source);
+  git(['branch', 'release/isolated'], source);
+  git(['push', 'origin', 'refs/heads/release/main', 'refs/heads/release/isolated'], source);
   git(['tag', 'main'], source);
   git(['push', 'origin', 'refs/tags/main'], source);
   git(['tag', 'v1.0'], source);
@@ -327,6 +330,15 @@ describe('repository import public API', () => {
       content: 'Repository fixture\n',
     });
     expect(await environment.runCli(['erase', '--project', redirectProject.projectId])).toBe('Project erased.');
+    const nestedProject = await client.createProject({
+      commandId: newCommandId(), topic: 'Nested repository reference',
+      goal: { expectedKnowledge: 'Select the exact reference.', expectedCapabilities: 'Reject a suffix-only match.' },
+    });
+    await awaitProjectEvent(nestedProject.projectId, nestedProject.seq - 1, 'project_created');
+    const nestedImport = await client.importRepository(nestedProject.projectId, {
+      commandId: newCommandId(), url: repositoryUrl, reference: 'isolated',
+    });
+    await awaitProjectEvent(nestedProject.projectId, nestedImport.seq, 'repository_import_failed');
     const failedProject = await client.createProject({
       commandId: newCommandId(),
       topic: 'Repository unavailable',

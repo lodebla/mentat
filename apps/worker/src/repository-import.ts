@@ -391,7 +391,8 @@ function resolveRequestedReference(
   if (exact) return { selected: exact.name };
   if (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(requested)) return { selected: requested };
   if (requested.startsWith('refs/')) return {};
-  const choices = references.filter((reference) => reference.name.endsWith(`/${requested}`));
+  const choices = references.filter((reference) =>
+    reference.name === `refs/heads/${requested}` || reference.name === `refs/tags/${requested}`);
   if (choices.length === 1) return { selected: choices[0]?.name };
   if (choices.length > 1) return { choices };
   return {};
