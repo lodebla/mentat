@@ -323,6 +323,21 @@ describe('transactional contracts of evaluative work', () => {
     await expect(client.getExercise(projectId, other)).resolves.toMatchObject({ phase: 'awaiting_answer' });
   }, 90_000);
 
+  it('paginates event history without overlapping multi-event pages', async () => {
+    const projectId = await createReadyProject('History pagination');
+    const exerciseId = await seedExercise(projectId, choiceItem);
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: choiceAnswer });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+    await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
+    const all = await client.getProjectEventHistory(projectId, undefined, 100);
+    expect(all.events.length).toBeGreaterThan(2);
+    const newest = await client.getProjectEventHistory(projectId, undefined, 2);
+    expect(newest.nextBefore).not.toBeNull();
+    const older = await client.getProjectEventHistory(projectId, newest.nextBefore ?? undefined, 2);
+    expect(older.events.map((event) => event.seq)).toEqual(all.events.slice(-4, -2).map((event) => event.seq));
+    expect(newest.events.map((event) => event.seq)).toEqual(all.events.slice(-2).map((event) => event.seq));
+  }, 90_000);
+
   it('blocks the work until difficulty is closed, then enables and evaluates it in one atomic step', async () => {
     providerScript = [];
     providerRequests = 0;
