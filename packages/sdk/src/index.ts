@@ -2,18 +2,27 @@ import { Value } from '@sinclair/typebox/value';
 import type { Static, TSchema } from '@sinclair/typebox';
 import {
   AcceptedReceiptSchema,
+  ClientOutdatedEventSchema,
+  ClosedEventSchema,
+  CommandErrorSchema,
   AccountSecuritySchema,
   CreateProjectRequestSchema,
-  ErrorResponseSchema,
+  EventHistoryPageSchema,
+  PageCursorSchema,
+  PageSizeSchema,
   ProjectEventSchema,
+  ProjectEventTypeValues,
   ProjectListSchema,
   ProjectSnapshotSchema,
+  ProvisionalProjectEventSchema,
+  ResyncEventSchema,
   SessionSchema,
   AdminAccountSchema,
   AdminAccountsSchema,
   AuthMessageSchema,
   BootstrapResponseSchema,
   PublicAuthConfigurationSchema,
+  type CommandError,
   type AccountSecurity,
   type AccountStatusRequest,
   type ChangePasswordRequest,
@@ -31,9 +40,14 @@ import {
   type CreateAccountRequest,
   type EmailAddressRequest,
   type EmailTokenRequest,
+  type EventHistoryPage,
+  type ClosedEvent,
+  type ClientOutdatedEvent,
   type ManagedRegistrationRequest,
   type PasswordResetRequest,
   type PublicAuthConfiguration,
+  type ProvisionalProjectEvent,
+  type ResyncEvent,
 } from '@mentat/contract';
 import { v7 as uuidv7 } from 'uuid';
 
@@ -42,6 +56,7 @@ export class MentatApiError extends Error {
     message: string,
     readonly status: number,
     readonly code: string,
+    readonly details: CommandError | null,
   ) {
     super(message);
     this.name = 'MentatApiError';
@@ -51,6 +66,15 @@ export class MentatApiError extends Error {
 export interface MentatClientOptions {
   readonly baseUrl?: string;
   readonly fetch?: typeof fetch;
+}
+
+export interface ProjectSubscriptionHandlers {
+  readonly onFact: (event: ProjectEvent) => void;
+  readonly onProvisional: (event: ProvisionalProjectEvent) => void;
+  readonly onResync: (event: ResyncEvent) => void;
+  readonly onClientOutdated: (event: ClientOutdatedEvent) => void;
+  readonly onClosed: (event: ClosedEvent) => void;
+  readonly onError?: (error: Event) => void;
 }
 
 export class MentatClient {
@@ -144,31 +168,102 @@ export class MentatClient {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}`, { method: 'GET' }, ProjectSnapshotSchema);
   }
 
-  subscribeProject(
-    projectId: string,
-    after: number,
-    onEvent: (event: ProjectEvent) => void,
-    onError?: (error: Event) => void,
-  ): EventSource {
+  async getProjectEventHistory(projectId: string, before?: number, limit = 50): Promise<EventHistoryPage> {
+    if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) {
+      throw new RangeError('The history cursor must be a positive sequence.');
+    }
+    if (!Value.Check(PageSizeSchema, limit)) {
+      throw new RangeError('The history page size must be between 1 and 100.');
+    }
+    const query = new URLSearchParams({ limit: String(limit) });
+    if (before !== undefined) query.set('before', String(before));
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/events/history?${query.toString()}`,
+      { method: 'GET' },
+      EventHistoryPageSchema,
+    );
+  }
+
+  subscribeProject(projectId: string, after: number, handlers: ProjectSubscriptionHandlers): EventSource {
+    if (!Value.Check(PageCursorSchema, after)) {
+      throw new RangeError('The project event cursor must be a non-negative sequence.');
+    }
     const source = new EventSource(
-      `${this.baseUrl}/api/projects/${encodeURIComponent(projectId)}/events?after=${encodeURIComponent(String(after))}`,
+      `${this.baseUrl}/api/projects/${encodeURIComponent(projectId)}/events?after=${encodeURIComponent(String(after))}&protocol=1`,
       { withCredentials: true },
     );
-    for (const type of ['project_creation_accepted', 'project_created', 'project_creation_failed'] as const) {
+    const decode = (event: Event): unknown => {
+      if (!(event instanceof MessageEvent)) return null;
+      try {
+        return JSON.parse(event.data);
+      } catch {
+        return null;
+      }
+    };
+    const outdatedVersion = (payload: unknown): number | null => {
+      if (typeof payload !== 'object' || payload === null || !('v' in payload)) return null;
+      return typeof payload.v === 'number' && payload.v > 1 ? payload.v : null;
+    };
+    const resync = () => {
+      source.close();
+      handlers.onResync({ v: 1, reason: 'unknown_event_type' });
+    };
+    const handleUnsupported = (payload: unknown) => {
+      source.close();
+      const version = outdatedVersion(payload);
+      if (version !== null) {
+        handlers.onClientOutdated({ v: 1, reason: 'protocol_incompatible', requiredProtocol: version });
+      } else {
+        handlers.onResync({ v: 1, reason: 'unknown_event_type' });
+      }
+    };
+
+    for (const type of ProjectEventTypeValues) {
       source.addEventListener(type, (event) => {
-        if (!(event instanceof MessageEvent)) {
-          return;
-        }
-        const payload: unknown = JSON.parse(event.data);
-        if (Value.Check(ProjectEventSchema, payload)) {
-          onEvent(payload);
+        const payload = decode(event);
+        if (Value.Check(ProjectEventSchema, payload) && payload.type === type) {
+          handlers.onFact(payload);
         } else {
-          source.close();
-          onError?.(new Event('invalid-event'));
+          handleUnsupported(payload);
         }
       });
     }
-    source.onerror = (error) => onError?.(error);
+    source.addEventListener('provisional', (event) => {
+      const payload = decode(event);
+      if (Value.Check(ProvisionalProjectEventSchema, payload)) {
+        handlers.onProvisional(payload);
+      } else {
+        handleUnsupported(payload);
+      }
+    });
+    source.addEventListener('resync', (event) => {
+      const payload = decode(event);
+      if (Value.Check(ResyncEventSchema, payload)) {
+        source.close();
+        handlers.onResync(payload);
+      } else {
+        resync();
+      }
+    });
+    source.addEventListener('client_outdated', (event) => {
+      const payload = decode(event);
+      if (Value.Check(ClientOutdatedEventSchema, payload)) {
+        source.close();
+        handlers.onClientOutdated(payload);
+      } else {
+        handleUnsupported(payload);
+      }
+    });
+    source.addEventListener('closed', (event) => {
+      const payload = decode(event);
+      if (Value.Check(ClosedEventSchema, payload)) {
+        source.close();
+        handlers.onClosed(payload);
+      } else {
+        handleUnsupported(payload);
+      }
+    });
+    source.onerror = (error) => handlers.onError?.(error);
     return source;
   }
 
@@ -180,11 +275,12 @@ export class MentatClient {
     });
     const payload: unknown = await response.json().catch(() => null);
     if (!response.ok) {
-      const errorPayload = Value.Check(ErrorResponseSchema, payload) ? payload : null;
+      const errorPayload = Value.Check(CommandErrorSchema, payload) ? payload : null;
       throw new MentatApiError(
         errorPayload?.message ?? 'Mentat request failed.',
         response.status,
         errorPayload?.error ?? 'request_failed',
+        errorPayload,
       );
     }
     if (!Value.Check(schema, payload)) {

@@ -134,9 +134,10 @@ async function completeWork(database: DatabaseConnection, work: WorkRow, now: Da
       [work.project_id, now],
     );
     await client.query(
-      `INSERT INTO project_events (project_id, seq, event_id, event_type, occurred_at, caused_by, data)
-       VALUES ($1, $2, $3, 'project_created', $4, $5, $6::jsonb)`,
-      [work.project_id, seq, randomUUID(), now, work.command_id, JSON.stringify(snapshot)],
+      `INSERT INTO project_events
+         (project_id, seq, event_id, schema_version, event_type, occurred_at, caused_by, refs, data)
+       VALUES ($1, $2, $3, 1, 'project_created', $4, $5, $6::jsonb, $7::jsonb)`,
+      [work.project_id, seq, randomUUID(), now, work.command_id, JSON.stringify({ projectId: work.project_id }), JSON.stringify(snapshot)],
     );
     await client.query(
       `UPDATE work_items SET status = 'completed', completed_seq = $2, completed_at = $3, outcome = $4::jsonb
@@ -207,9 +208,10 @@ async function failWork(database: DatabaseConnection, work: WorkRow, now: Date):
     };
     await client.query('UPDATE projects SET status = $2, updated_at = $3 WHERE id = $1', [work.project_id, 'failed', now]);
     await client.query(
-      `INSERT INTO project_events (project_id, seq, event_id, event_type, occurred_at, caused_by, data)
-       VALUES ($1, $2, $3, 'project_creation_failed', $4, $5, $6::jsonb)`,
-      [work.project_id, seq, randomUUID(), now, work.command_id, JSON.stringify(snapshot)],
+      `INSERT INTO project_events
+         (project_id, seq, event_id, schema_version, event_type, occurred_at, caused_by, refs, data)
+       VALUES ($1, $2, $3, 1, 'project_creation_failed', $4, $5, $6::jsonb, $7::jsonb)`,
+      [work.project_id, seq, randomUUID(), now, work.command_id, JSON.stringify({ projectId: work.project_id }), JSON.stringify(snapshot)],
     );
     await client.query(
       `UPDATE work_items SET status = 'failed', completed_seq = $2, completed_at = $3, outcome = $4::jsonb

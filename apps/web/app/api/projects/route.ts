@@ -1,14 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { Value } from '@sinclair/typebox/value';
-import { CreateProjectRequestSchema, type AcceptedReceipt, type ProjectSummary } from '@mentat/contract';
+import { CreateProjectRequestSchema, type AcceptedReceipt } from '@mentat/contract';
 import { authenticatedSession } from '../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../src/lib/http';
 import { enqueueWork, getRuntime } from '../../../src/lib/runtime';
+import { listProjectSummaries } from '../../../src/lib/projects';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 interface ExistingCommand {
+  command_type: string;
   payload: { name: string };
   receipt: AcceptedReceipt;
   work_id: string;
@@ -23,24 +25,7 @@ export async function GET(request: Request): Promise<Response> {
     return errorResponse('unauthorized', 'Sign in to continue.', 401);
   }
 
-  const result = await runtimeState.database.pool.query<{
-    id: string;
-    name: string;
-    status: ProjectSummary['status'];
-    as_of_seq: number;
-  }>(
-    `SELECT p.id, p.name, p.status,
-            COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq
-     FROM projects p WHERE p.account_id = $1 ORDER BY p.created_at DESC`,
-    [session.accountId],
-  );
-  const projects: ProjectSummary[] = result.rows.map((row) => ({
-    projectId: row.id,
-    name: row.name,
-    status: row.status,
-    asOfSeq: row.as_of_seq,
-  }));
-  return jsonResponse(projects);
+  return jsonResponse(await listProjectSummaries(runtimeState.database, session.accountId));
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -65,6 +50,7 @@ export async function POST(request: Request): Promise<Response> {
     commandId: input.commandId,
     workId,
     projectId,
+    refs: { projectId },
     seq: 1,
     acceptedAt,
   };
@@ -77,7 +63,7 @@ export async function POST(request: Request): Promise<Response> {
     updatedAt: acceptedAt,
   };
   const client = await runtimeState.database.pool.connect();
-  let effectiveReceipt = receipt;
+  let effectiveReceipt: AcceptedReceipt = receipt;
   let effectiveWorkId: string = workId;
   let shouldQueue = true;
 
@@ -105,7 +91,7 @@ export async function POST(request: Request): Promise<Response> {
 
     if (inserted.rowCount === 0) {
       const prior = await client.query<ExistingCommand>(
-        `SELECT c.payload, c.receipt, c.work_id,
+        `SELECT c.command_type, c.payload, c.receipt, c.work_id,
                 w.status AS work_status, w.queued_at
          FROM commands c JOIN work_items w ON w.id = c.work_id
          WHERE c.account_id = $1 AND c.command_id = $2`,
@@ -116,7 +102,7 @@ export async function POST(request: Request): Promise<Response> {
         throw new Error('The existing command could not be read.');
       }
       await client.query('COMMIT');
-      if (previous.payload.name !== input.name) {
+      if (previous.command_type !== 'create_project' || previous.payload.name !== input.name) {
         return errorResponse('command_id_reused', 'This commandId was already used with a different payload.', 409);
       }
       effectiveReceipt = previous.receipt;
@@ -128,9 +114,10 @@ export async function POST(request: Request): Promise<Response> {
         [projectId, session.accountId, input.name, 'creating', now],
       );
       await client.query(
-        `INSERT INTO project_events (project_id, seq, event_id, event_type, occurred_at, caused_by, data)
-         VALUES ($1, 1, $2, 'project_creation_accepted', $3, $4, $5::jsonb)`,
-        [projectId, eventId, now, input.commandId, JSON.stringify(initialSnapshot)],
+        `INSERT INTO project_events
+           (project_id, seq, event_id, schema_version, event_type, occurred_at, caused_by, refs, data)
+         VALUES ($1, 1, $2, 1, 'project_creation_accepted', $3, $4, $5::jsonb, $6::jsonb)`,
+        [projectId, eventId, now, input.commandId, JSON.stringify({ projectId }), JSON.stringify(initialSnapshot)],
       );
       await client.query(
         `INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at)
