@@ -8,6 +8,11 @@ import {
   ProjectListSchema,
   ProjectSnapshotSchema,
   SessionSchema,
+  AdminAccountSchema,
+  AdminAccountsSchema,
+  AuthMessageSchema,
+  BootstrapResponseSchema,
+  PublicAuthConfigurationSchema,
   type AcceptedReceipt,
   type BootstrapRequest,
   type CreateProjectRequest,
@@ -16,6 +21,15 @@ import {
   type ProjectSnapshot,
   type ProjectSummary,
   type Session,
+  type AdminAccount,
+  type AuthMessage,
+  type BootstrapResponse,
+  type CreateAccountRequest,
+  type EmailAddressRequest,
+  type EmailTokenRequest,
+  type ManagedRegistrationRequest,
+  type PasswordResetRequest,
+  type PublicAuthConfiguration,
 } from '@mentat/contract';
 import { v7 as uuidv7 } from 'uuid';
 
@@ -44,12 +58,44 @@ export class MentatClient {
     this.fetcher = (options.fetch ?? globalThis.fetch).bind(globalThis);
   }
 
-  async bootstrap(input: BootstrapRequest): Promise<Session> {
-    return this.request('/api/auth/bootstrap', { method: 'POST', body: JSON.stringify(input) }, SessionSchema);
+  async bootstrap(input: BootstrapRequest): Promise<BootstrapResponse> {
+    return this.request('/api/auth/bootstrap', { method: 'POST', body: JSON.stringify(input) }, BootstrapResponseSchema);
   }
 
   async login(input: LoginRequest): Promise<Session> {
     return this.request('/api/auth/login', { method: 'POST', body: JSON.stringify(input) }, SessionSchema);
+  }
+
+  async getAuthConfiguration(): Promise<PublicAuthConfiguration> {
+    return this.request('/api/auth/config', { method: 'GET' }, PublicAuthConfigurationSchema);
+  }
+
+  async register(input: ManagedRegistrationRequest): Promise<AuthMessage> {
+    return this.request('/api/auth/register', { method: 'POST', body: JSON.stringify(input) }, AuthMessageSchema);
+  }
+
+  async createAccount(input: CreateAccountRequest): Promise<AdminAccount> {
+    return this.request('/api/admin/accounts', { method: 'POST', body: JSON.stringify(input) }, AdminAccountSchema);
+  }
+
+  async listAccounts(): Promise<readonly AdminAccount[]> {
+    return this.request('/api/admin/accounts', { method: 'GET' }, AdminAccountsSchema);
+  }
+
+  async requestEmailVerification(input: EmailAddressRequest): Promise<AuthMessage> {
+    return this.request('/api/auth/verification-requests', { method: 'POST', body: JSON.stringify(input) }, AuthMessageSchema);
+  }
+
+  async verifyEmail(input: EmailTokenRequest): Promise<AuthMessage> {
+    return this.request('/api/auth/verify-email', { method: 'POST', body: JSON.stringify(input) }, AuthMessageSchema);
+  }
+
+  async requestPasswordReset(input: EmailAddressRequest): Promise<AuthMessage> {
+    return this.request('/api/auth/password-reset-requests', { method: 'POST', body: JSON.stringify(input) }, AuthMessageSchema);
+  }
+
+  async resetPassword(input: PasswordResetRequest): Promise<AuthMessage> {
+    return this.request('/api/auth/password-resets', { method: 'POST', body: JSON.stringify(input) }, AuthMessageSchema);
   }
 
   async getSession(): Promise<Session> {

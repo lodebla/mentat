@@ -7,7 +7,7 @@ knowledge:
 
 # Mentat — documentazione
 
-Indice per persone e agenti. F01 aggiunge il primo percorso eseguibile; `observed` indica ciò che codice e test dimostrano.
+Indice per persone e agenti. F01–F02 aggiungono i primi percorsi eseguibili; `observed` indica ciò che codice e test dimostrano.
 
 ## Fonti canoniche
 
