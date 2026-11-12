@@ -43,7 +43,7 @@ export class ProviderUsageObserver {
     const usage = record(event?.usage) ?? record(record(event?.message)?.usage) ?? record(record(event?.response)?.usage);
     if (!usage) return;
     const prompt = count(usage.prompt_tokens);
-    const reported = usage.cost;
+    const reported = usage.cost_usd ?? (usage.cost_currency === 'USD' ? usage.cost : undefined);
     if (typeof reported === 'number' && Number.isFinite(reported) && reported >= 0) this.reportedUsd = reported;
     const input = count(usage.input_tokens);
     const output = count(usage.completion_tokens) ?? count(usage.output_tokens);

@@ -332,6 +332,28 @@ export const workItems = pgTable(
   ],
 );
 
+export const workerExecutions = pgTable('worker_executions', {
+  id: uuid('id').primaryKey(),
+  jobId: uuid('job_id').notNull(),
+  workId: uuid('work_id'),
+  cycleId: uuid('cycle_id'),
+  projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+  accountId: uuid('account_id').references(() => accounts.id, { onDelete: 'cascade' }),
+  workType: text('work_type').notNull(),
+  priority: integer('priority').notNull(),
+  slot: integer('slot'),
+  backendPid: integer('backend_pid').notNull(),
+  backendStartedAt: timestamp('backend_started_at', { withTimezone: true, mode: 'date' }).notNull(),
+  queuedAt: timestamp('queued_at', { withTimezone: true, mode: 'date' }),
+  claimedAt: timestamp('claimed_at', { withTimezone: true, mode: 'date' }).notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }),
+  completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }),
+  outcome: text('outcome'),
+}, (table) => [
+  check('worker_executions_slot_check', sql`${table.slot} IS NULL OR ${table.slot} > 0`),
+  index('worker_executions_work_id_idx').on(table.workId),
+]);
+
 export const projectEvents = pgTable(
   'project_events',
   {

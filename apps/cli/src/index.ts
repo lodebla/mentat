@@ -273,7 +273,7 @@ async function enqueueRotation(): Promise<void> {
   try {
     await boss.start();
     await boss.createQueue(secretRotationQueue);
-    await boss.send(secretRotationQueue, {}, { retryLimit: 5, retryDelay: 30, expireInSeconds: 300 });
+    await boss.send(secretRotationQueue, {}, { retryLimit: 5, retryDelay: 30, expireInSeconds: 300, priority: -1 });
   } finally {
     await boss.stop({ graceful: true, timeout: 10_000 }).catch(() => undefined);
   }
@@ -406,10 +406,43 @@ async function showCostMeasurements(): Promise<void> {
   }
 }
 
+async function showJobMeasurements(): Promise<void> {
+  assertSelfHosted();
+  const database = createDatabase();
+  try {
+    const result = await database.pool.query<{ type: string; running: number; waiting: number; completed: number; mean_wait_ms: number | null; mean_duration_ms: number | null }>(
+      `SELECT work_type AS type,
+              count(*) FILTER (WHERE started_at IS NOT NULL AND completed_at IS NULL)::int AS running,
+              count(*) FILTER (WHERE started_at IS NULL AND completed_at IS NULL)::int AS waiting,
+              count(*) FILTER (WHERE completed_at IS NOT NULL)::int AS completed,
+              avg(EXTRACT(epoch FROM (started_at - queued_at)) * 1000)::float8 AS mean_wait_ms,
+              avg(EXTRACT(epoch FROM (completed_at - started_at)) * 1000)::float8 AS mean_duration_ms
+       FROM worker_executions GROUP BY work_type ORDER BY work_type`,
+    );
+    console.log(JSON.stringify({
+      running: result.rows.reduce((sum, row) => sum + row.running, 0),
+      waiting: result.rows.reduce((sum, row) => sum + row.waiting, 0),
+      byType: Object.fromEntries(result.rows.map((row) => [row.type, {
+        running: row.running,
+        waiting: row.waiting,
+        completed: row.completed,
+        meanWaitMs: row.mean_wait_ms,
+        meanDurationMs: row.mean_duration_ms,
+      }])),
+    }));
+  } finally {
+    await database.pool.end();
+  }
+}
+
 async function main(): Promise<void> {
   const [command, ...args] = process.argv.slice(2);
   if (command === 'measurements' && args.length === 1 && args[0] === 'costs') {
     await showCostMeasurements();
+    return;
+  }
+  if (command === 'measurements' && args.length === 1 && args[0] === 'jobs') {
+    await showJobMeasurements();
     return;
   }
   if (command === 'erase') {

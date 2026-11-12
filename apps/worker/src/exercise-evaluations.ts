@@ -371,7 +371,7 @@ export async function dispatchPendingEvaluations(input: ExerciseEvaluationWorker
   for (const workId of await pendingEvaluationWorks(input.database.pool)) {
     if (!await claimWorkForQueue(input.database.pool, workId, input.now())) continue;
     try {
-      await input.boss.send(exerciseEvaluationQueue, { workId }, { id: randomUUID(), retryLimit: 0 });
+      await input.boss.send(exerciseEvaluationQueue, { workId }, { id: randomUUID(), retryLimit: 0, priority: 1 });
     } catch (error) {
       await releaseWorkQueueClaim(input.database.pool, workId);
       throw error;
