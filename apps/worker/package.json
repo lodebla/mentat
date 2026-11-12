@@ -15,6 +15,7 @@
     "@mentat/engine": "workspace:*",
     "@mentat/llm": "workspace:*",
     "@sinclair/typebox": "0.34.52",
+    "pele": "1.13.0",
     "pg-boss": "12.38.2"
   }
 }

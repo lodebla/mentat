@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { readLimits } from '../../../packages/instance/src/limits';
 import { PgBoss } from 'pg-boss';
 import { fixedClock, systemClock, type Clock } from '@mentat/engine';
 import {
+  applyTechnicalRetention,
   claimWorkForQueue,
   createDatabase,
   exerciseEvaluationQueue,
@@ -344,7 +346,7 @@ async function main(): Promise<void> {
 
   const database = createDatabase(connectionString);
   const clock = configuredClock();
-  const configuredSlots = Number(process.env.MENTAT_WORKER_SLOTS ?? '4');
+  const configuredSlots = Number(process.env.MENTAT_WORKER_SLOTS || readLimits().workerConcurrency);
   const slotsDatabase = createDatabase(connectionString, Number.isSafeInteger(configuredSlots) && configuredSlots > 0 ? Math.max(32, configuredSlots * 4 + 4) : 32);
   const slots = new WorkerSlots(slotsDatabase, () => clock.now());
   await slots.recover();
@@ -401,10 +403,23 @@ async function main(): Promise<void> {
     if (job) await slots.run({ jobId: job.id, type: 'secret_rotation', interactive: false }, () => runCredentialRotation(vault));
   });
   if (vaultStatus.rotationInProgress) await enqueueCredentialRotation(boss);
+  await applyTechnicalRetention(database.pool, clock.now());
   await dispatchPending(database, boss, clock);
   let stopping = false;
   let dispatchRunning = false;
   let dispatchInProgress: Promise<void> = Promise.resolve();
+  let retentionInProgress: Promise<void> = Promise.resolve();
+  let retentionRunning = false;
+  const retain = () => {
+    if (stopping || retentionRunning) return;
+    retentionRunning = true;
+    retentionInProgress = applyTechnicalRetention(database.pool, clock.now())
+      .then(() => undefined)
+      .catch((error: unknown) => { console.error('Technical retention failed:', error); })
+      .finally(() => { retentionRunning = false; });
+  };
+  const retentionTimer = setInterval(retain, 24 * 60 * 60 * 1000);
+  retentionTimer.unref();
   const dispatch = () => {
     if (stopping || dispatchRunning) return;
     dispatchRunning = true;
@@ -425,12 +440,14 @@ async function main(): Promise<void> {
     if (shutdownPromise) return shutdownPromise;
     stopping = true;
     clearInterval(dispatchTimer);
+    clearInterval(retentionTimer);
     console.log('WORKER_DRAINING');
     shutdownPromise = (async () => {
       try {
         await Promise.all([
           boss.stop({ graceful: true, timeout: 60_000 }),
           dispatchInProgress,
+          retentionInProgress,
         ]);
       } finally {
         await Promise.all([database.pool.end(), slotsDatabase.pool.end()]);

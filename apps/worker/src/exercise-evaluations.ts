@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { PgBoss } from 'pg-boss';
+import { readLimits } from '../../../packages/instance/src/limits';
 import { Value } from '@sinclair/typebox/value';
 import {
   EXERCISE_ENGINE_VERSION,
@@ -60,7 +61,7 @@ import {
 } from './provider-verifications';
 
 const EVALUATION_POLICY_VERSION = 'assessment-commit-v1';
-const REVIEWER_SILENCE_TIMEOUT_MS = 60_000;
+const REVIEWER_SILENCE_TIMEOUT_MS = readLimits().modelSilenceMs;
 
 export interface ExerciseEvaluationWorkerInput extends Pick<ProviderVerificationWorkInput, 'oauth' | 'fetch'> {
   readonly database: DatabaseConnection;

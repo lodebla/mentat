@@ -1,6 +1,8 @@
 import { Value } from '@sinclair/typebox/value';
 import type { Static, TSchema } from '@sinclair/typebox';
 import {
+  InstanceCapabilitiesSchema,
+  type InstanceCapabilities,
   AcceptedReceiptSchema,
   ArchiveProjectRequestSchema,
   ClientOutdatedEventSchema,
@@ -182,6 +184,10 @@ export class MentatClient {
   async listAccounts(): Promise<readonly AdminAccount[]> {
     return this.request('/api/admin/accounts', { method: 'GET' }, AdminAccountsSchema);
   }
+  async getCapabilities(): Promise<InstanceCapabilities> {
+    return this.request('/api/admin/capabilities', { method: 'GET' }, InstanceCapabilitiesSchema);
+  }
+
 
   async listModelConfigurations(): Promise<ModelConfigurationList> {
     return this.request('/api/models/configurations', { method: 'GET' }, ModelConfigurationListSchema);
