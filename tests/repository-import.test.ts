@@ -341,7 +341,7 @@ describe('repository import public API', () => {
     writeFileSync(join(source, 'README.md'), 'Repository fixture changed\n');
     git(['add', 'README.md'], source);
     git(['commit', '-m', 'Update fixture after import'], source);
-    git(['push', 'origin', 'main'], source);
+    git(['push', 'origin', 'refs/heads/main'], source);
     await expect(client.readRepositoryFile(createReceipt.projectId, 'README.md')).resolves.toMatchObject({
       content: 'Repository fixture\n',
     });
