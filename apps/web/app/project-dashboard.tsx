@@ -817,7 +817,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                               placeholder="refs/heads/main, refs/tags/v1.0 o SHA del commit"
                             />
                             <button type="submit" disabled={repositoryBusy !== null || busy}>
-                              {repositoryBusy === project.projectId ? 'Importazione in corso…' : 'Importa repository'}
+                              {repositoryBusy === project.projectId ? 'Importazione in corso…' : repositoryImport?.status === 'failed' ? 'Riprova' : 'Importa repository'}
                             </button>
                           </form>
                         )}

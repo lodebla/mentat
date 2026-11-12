@@ -18,11 +18,10 @@ import {
 import type { ProjectSnapshot, RepositoryImportReport, RepositoryImportState, RepositoryReference } from '@mentat/contract';
 import { appendProjectEvent, readProjectSessionFocus, type DatabaseConnection, type DatabaseEventListener } from '@mentat/db';
 
-const maximumTransferredBytes = 1_000_000_000;
 const maximumPostBytes = 16 * 1024 * 1024;
 const maximumTreeOutputBytes = 64 * 1024 * 1024;
-const maximumBatchOutputBytes = maximumTransferredBytes + 64 * 1024 * 1024;
-const { repositoryMaxFiles: maximumRepositoryFiles, repositoryMaxTextBytes: maximumRepositoryTextBytes, repositorySilenceMs } = readLimits();
+const { repositoryMaxFiles: maximumRepositoryFiles, repositoryMaxTextBytes: maximumRepositoryTextBytes, repositoryMaxTransferBytes: maximumTransferredBytes, repositorySilenceMs } = readLimits();
+const maximumBatchOutputBytes = Math.max(maximumTransferredBytes, maximumRepositoryTextBytes) + 64 * 1024 * 1024;
 
 interface ImportWorkRow {
   readonly id: string;
@@ -293,7 +292,7 @@ async function startGitBridge(repositoryUrl: string): Promise<GitBridge> {
   const resetSilenceTimer = () => {
     clearTimeout(silenceTimer);
     silenceTimer = setTimeout(() => {
-      bridgeFailure = { code: 'repository_unavailable', message: 'Il server Git non risponde. Riprova.' };
+      bridgeFailure = { code: 'repository_silence', message: 'Il server Git non risponde. Riprova.' };
       abortController.abort();
     }, repositorySilenceMs);
   };
@@ -343,7 +342,7 @@ async function startGitBridge(repositoryUrl: string): Promise<GitBridge> {
         resetSilenceTimer();
         transferredBytes += count;
         if (transferredBytes > maximumTransferredBytes) {
-          throw new RepositoryImportFailure('repository_too_large', 'Il repository supera il limite di trasferimento consentito.');
+          throw new RepositoryImportFailure('repository_transfer_limit', 'Il repository è troppo grande da scaricare (oltre 1 GB). Le esclusioni non riducono il trasferimento.');
         }
       });
     })().catch((error: unknown) => {
@@ -352,6 +351,7 @@ async function startGitBridge(repositoryUrl: string): Promise<GitBridge> {
           ? { code: error.code, message: error.publicMessage }
           : egressFailure(error, repositoryUrl);
       }
+      if (error instanceof RepositoryImportFailure && error.code === 'repository_transfer_limit') abortController.abort();
       if (!response.headersSent) response.writeHead(502).end();
       else response.destroy();
     }).finally(() => {
@@ -431,9 +431,6 @@ function parseTree(output: Buffer): GitTreeRecord[] {
       throw new RepositoryImportFailure('repository_unavailable', 'L’albero del repository non è leggibile.');
     }
     records.push({ mode, type, objectId, path: Buffer.from(record.subarray(separator + 1)) });
-    if (records.length > maximumRepositoryFiles * 4) {
-      throw new RepositoryImportFailure('repository_too_large', 'Il repository supera il limite di file consentito.');
-    }
     start = end + 1;
   }
   return records;
@@ -485,9 +482,6 @@ async function loadRepositoryTree(
     maximumTreeOutputBytes,
   );
   const records = parseTree(treeOutput);
-  if (records.length > maximumRepositoryFiles * 4) {
-    throw new RepositoryImportFailure('repository_too_large', 'Il repository supera il limite di file consentito.');
-  }
   const blobIds = [...new Set(records.filter((record) => record.type === 'blob').map((record) => record.objectId))];
   const checkOutput = await runGit(
     ['-C', repositoryDirectory, 'cat-file', '--batch-check'],
@@ -834,7 +828,19 @@ async function performImport(importing: ImportRow): Promise<
     const tree = await loadRepositoryTree(repositoryDirectory, commit, environment);
     const content = importRepositoryContent(tree);
     if (content.counts.files > maximumRepositoryFiles || content.counts.bytes > maximumRepositoryTextBytes) {
-      throw new RepositoryImportFailure('repository_too_large', 'Il repository supera il limite di contenuto consentito.');
+      const folders = new Map<string, number>();
+      for (const entry of content.included) {
+        let slash = entry.path.indexOf('/');
+        while (slash >= 0) {
+          const folder = entry.path.slice(0, slash);
+          folders.set(folder, (folders.get(folder) ?? 0) + (entry.kind === 'file' ? entry.bytes.byteLength : 0));
+          slash = entry.path.indexOf('/', slash + 1);
+        }
+      }
+      const largest = [...folders].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, 5).map(([folder]) => folder.slice(0, 60)).join(', ');
+      const detail = largest ? ` Cartelle più grandi da escludere: ${largest}.` : '';
+      throw new RepositoryImportFailure('repository_content_limit', `Il repository supera il limite di contenuto consentito.${detail}`);
     }
     return {
       status: 'completed',
