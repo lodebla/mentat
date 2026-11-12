@@ -9,6 +9,7 @@ export default function RegisterPage() {
   const [configuration, setConfiguration] = useState<PublicAuthConfiguration | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [birthYear, setBirthYear] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -23,7 +24,7 @@ export default function RegisterPage() {
     setBusy(true);
     setMessage('Invio della richiesta…');
     try {
-      const result = await client.register({ email, password });
+      const result = await client.register({ email, password, birthYear: Number(birthYear) });
       setMessage(result.message);
       setPassword('');
     } catch (error) {
@@ -44,6 +45,18 @@ export default function RegisterPage() {
       <form method="post" onSubmit={submit}>
         <label htmlFor="email">Email</label>
         <input id="email" name="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required autoComplete="email" />
+        <label htmlFor="registration-birth-year">Anno di nascita (raccogliamo solo l’anno)</label>
+        <input
+          id="registration-birth-year"
+          name="birthYear"
+          type="number"
+          min={1900}
+          max={new Date().getUTCFullYear()}
+          step={1}
+          value={birthYear}
+          onChange={(event) => setBirthYear(event.target.value)}
+          required
+        />
         <label htmlFor="password">Password (almeno 12 caratteri)</label>
         <input id="password" name="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} required minLength={12} autoComplete="new-password" />
         <button type="submit" disabled={busy || !configuration?.registrationOpen}>Registrati</button>

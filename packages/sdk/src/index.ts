@@ -7,12 +7,14 @@ import {
   ProjectEventSchema,
   ProjectListSchema,
   ProjectSnapshotSchema,
+  SaveTelemetryPreferencesRequestSchema,
   SessionSchema,
   AdminAccountSchema,
   AdminAccountsSchema,
   AuthMessageSchema,
   BootstrapResponseSchema,
   PublicAuthConfigurationSchema,
+  TelemetryPreferencesSchema,
   type AcceptedReceipt,
   type BootstrapRequest,
   type CreateProjectRequest,
@@ -29,6 +31,8 @@ import {
   type EmailTokenRequest,
   type ManagedRegistrationRequest,
   type PasswordResetRequest,
+  type SaveTelemetryPreferencesRequest,
+  type TelemetryPreferences,
   type PublicAuthConfiguration,
 } from '@mentat/contract';
 import { v7 as uuidv7 } from 'uuid';
@@ -101,6 +105,21 @@ export class MentatClient {
   async getSession(): Promise<Session> {
     return this.request('/api/auth/session', { method: 'GET' }, SessionSchema);
   }
+  async getTelemetryPreferences(): Promise<TelemetryPreferences> {
+    return this.request('/api/telemetry/preferences', { method: 'GET' }, TelemetryPreferencesSchema);
+  }
+
+  async saveTelemetryPreferences(input: SaveTelemetryPreferencesRequest): Promise<TelemetryPreferences> {
+    if (!Value.Check(SaveTelemetryPreferencesRequestSchema, input)) {
+      throw new TypeError('Invalid telemetry preference decision.');
+    }
+    return this.request(
+      '/api/telemetry/preferences',
+      { method: 'PUT', body: JSON.stringify(input) },
+      TelemetryPreferencesSchema,
+    );
+  }
+
 
   async createProject(input: CreateProjectRequest): Promise<AcceptedReceipt> {
     if (!Value.Check(CreateProjectRequestSchema, input)) {

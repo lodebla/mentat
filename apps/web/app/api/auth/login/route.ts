@@ -1,6 +1,6 @@
 import { Value } from '@sinclair/typebox/value';
 import { LoginRequestSchema } from '@mentat/contract';
-import { clearLoginAttempts, consumeLoginAttempt, createSession, verifyPassword } from '../../../../src/lib/auth';
+import { clearLoginAttempts, consumeLoginAttempt, createSession, isMinorBirthYear, verifyPassword } from '../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../src/lib/http';
 import { getRuntime } from '../../../../src/lib/runtime';
 
@@ -21,6 +21,7 @@ export async function POST(request: Request): Promise<Response> {
   const client = await runtimeState.database.pool.connect();
   try {
     await client.query('BEGIN');
+    const now = runtimeState.clock.now();
     const result = await client.query<{
       id: string;
       email: string;
@@ -28,8 +29,10 @@ export async function POST(request: Request): Promise<Response> {
       password_hash: string;
       is_admin: boolean;
       email_verified_at: Date | null;
+      birth_year: number | null;
+      is_test: boolean;
     }>(
-      `SELECT id, email, username, password_hash, is_admin, email_verified_at
+      `SELECT id, email, username, password_hash, is_admin, email_verified_at, birth_year, is_test
        FROM accounts
        WHERE lower(email) = $1 OR ($2::boolean AND lower(username) = $1)
        ORDER BY CASE WHEN lower(email) = $1 THEN 0 ELSE 1 END
@@ -55,6 +58,8 @@ export async function POST(request: Request): Promise<Response> {
       username: account.username,
       isAdmin: account.is_admin,
       emailVerified: account.email_verified_at !== null,
+      isTestAccount: account.is_test,
+      isMinor: isMinorBirthYear(account.birth_year, now),
     }, client);
     await client.query('COMMIT');
     return jsonResponse(created.session, 200, { 'set-cookie': created.cookie });

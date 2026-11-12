@@ -9,24 +9,35 @@ sources:
   - "package.json | e65eb7c8b155d3aac6ff0a263da628119dbea06f | lines 10-17"
   - "compose.yaml | 0671511cdb28ad0282bc04b67a372c2915af302f | lines 1-64"
   - "vitest.config.ts | 5467a6656b8a7f8abf7850d9ac2ae38bd7444be5 | lines 1-11"
-  - "tests/walking-skeleton.test.ts | fa7306a8b9b03bcfcb6d5aca75cabc3de3ae9c43 | lines 45-100"
-  - "tests/e2e/project-creation.spec.ts | a8a11948e04b2569960c43a09a6d21a922f1ed76 | lines 1-98"
-  - "tests/accounts.test.ts | 8e8180e438a65187d7ac33daa1a6a612e7028b2e"
-  - "packages/testing/src/index.ts | 9a7fccc2cae0f7187350af82359ef779427d04fb | lines 17-153"
-  - "apps/cli/src/index.ts | 0c5b897fdd646b4d9de5fa2a4f5ac716168c0e14 | lines 51-116"
+  - "tests/walking-skeleton.test.ts | 04198fbfbf7369ff48c6ae9dec182b5e4fc86cbe | lines 54-113"
+  - "tests/e2e/project-creation.spec.ts | e1abab52f4a08141eb03763055cda89a8d6b34af | lines 1-100"
+  - "tests/accounts.test.ts | 389967db82be8b80ab637b2e6420bdf2ad439526"
+  - "packages/testing/src/index.ts | 807f34c23d0f1c30fca71ccbb0b11c1512d0ed88 | lines 17-153"
+  - "apps/cli/src/index.ts | d8630ba1f1034938461b82f59b6ace34c842d5de | lines 97-205"
   - "apps/web/src/lib/config.ts | b3a02765609be9e3c2cd6b1aeb19128701d75982 | lines 1-72"
-  - "apps/web/src/lib/auth.ts | a3cf15a4317d5710a345d5ad496f930e2f9ccdd7"
+  - "apps/web/src/lib/auth.ts | 6f575002d0b7c33a00d25158834a32da77d56d77"
   - "apps/web/src/lib/email.ts | cb3d6c27b6e1eb73fa6989930614cd9560e4321f"
   - "apps/web/app/api/auth/config/route.ts | 8894d1cd3eb5c70ceb2c4ac519bf1f965a24d0c6"
-  - "apps/web/app/api/auth/bootstrap/route.ts | 8d4328fe0fa609e70cfcbc1dfb67b5415f84c5ef"
-  - "apps/web/app/api/auth/login/route.ts | 69415b76c8b35714e68bae10ae5865ab3b7b4189"
-  - "apps/web/app/api/auth/register/route.ts | fe2e7777bf0e2969e72e37f21449d2de39d2589b"
+  - "apps/web/app/api/auth/bootstrap/route.ts | 0c21de1bf81ba3e3a253ca73a928eb4d226d3ce1"
+  - "apps/web/app/api/auth/login/route.ts | ff10e4651a028d8504adcb8a2b1201c520592970"
+  - "apps/web/app/api/auth/register/route.ts | 6298d2cc86054810f195ef8883c0da1951e064b7"
   - "apps/web/app/api/auth/verify-email/route.ts | 89ca04bead976b9b6499d9d4ad6664eb37f3b392"
   - "apps/web/app/api/auth/password-reset-requests/route.ts | 7489070ef0a1df8ae6e6173b53ff48972ba85a3f"
   - "apps/web/app/api/auth/password-resets/route.ts | 04f820ecb8ab6f4a8ad37145ddd90e9926b578c0"
-  - "apps/web/app/api/admin/accounts/route.ts | d81113b64faf362040717738321a1b70342a1131"
-  - "apps/web/app/admin/page.tsx | 7c2b0a975b5fbb6e01b932c53a026af46669cd33"
-  - "packages/db/src/schema.ts | 73853efcb1a38ebbf5a89e3149aa8b48012e7853 | lines 15-74"
+  - "apps/web/app/api/admin/accounts/route.ts | ee685c50c804134dc6cc110f7d9c4e4260b6deca"
+  - "apps/web/app/admin/page.tsx | 372ed731d473c7128ffd7df9605b068275ebdcdb"
+  - "apps/web/app/bootstrap/page.tsx | ab006d7ad4b8c40a7f0c6ba90830f8e6a401bba5"
+  - "apps/web/app/register/page.tsx | 6d6a1b514bd4a57b77a47b48cecd5ef6f185d047"
+  - "apps/web/app/page.tsx | e710a41b5ecc6968d7400555cba2dbca0575cfb5"
+  - "apps/web/app/telemetry/page.tsx | af663a6e40993b779de75a79964fccc868ca6cbb"
+  - "apps/web/app/telemetry-settings.tsx | 630b39960ef0a9cbf4987342e754247eac74085f"
+  - "apps/web/app/api/telemetry/preferences/route.ts | a4a39399ba925267cc35cbcacdbc16b917bacdc8"
+  - "apps/web/src/lib/telemetry.ts | 4b87fa08f534941331336ec45a9362bdc01ea592"
+  - "apps/web/src/lib/runtime.ts | 2f2ed2d1d4d2a7851d7740f3ed4b958e2f3981dc"
+  - "packages/db/src/schema.ts | a8706e7ccb77bff7c33fce36ff1855b538ded677 | lines 15-99"
+  - "packages/db/migrations/0003_accounts_telemetry.sql | fea71042d64ffb4f98ae10a8e335d5121761671e"
+  - "packages/contract/src/index.ts | d3fa59b0a5172d972d2c5d01de61f4a73143f744"
+  - "packages/sdk/src/index.ts | e2f5d363dabcdf9177bab2724e9275b3ac9abf4c"
   - "packages/db/migrations/0002_accounts_auth.sql | 7db1d0278b4031efb5f32bae444809b77ba919c7 | lines 1-24"
 ---
 
@@ -57,6 +68,18 @@ docker compose exec -T app pnpm mentat reset-password --email learner@example.te
 Il comando sostituisce la password, invalida le sessioni esistenti e stampa la nuova password nel terminale: comunicarla al learner tramite un canale privato. Non inserire credenziali in log condivisi o ticket.
 
 Per abilitare verifica e recupero email, configurare `MENTAT_SMTP_URL`, `MENTAT_SMTP_FROM` e `MENTAT_PUBLIC_URL` nell’ambiente Compose. URL e mittente SMTP devono essere configurati insieme e l’URL pubblico deve essere raggiungibile dal browser del destinatario. Bootstrap, account creati dall’amministratore e registrazione managed richiedono verifica prima del login; i link di verifica/reset sono monouso e scadono dopo 30 minuti. In `MENTAT_DEPLOYMENT_MODE=managed` SMTP e URL pubblico sono obbligatori, la registrazione è aperta e bootstrap/creazione del token iniziale sono disabilitati. Gli invii di registrazione e reset non rivelano se un’email è registrata.
+
+### Account di prova e telemetria
+
+Bootstrap, registrazione managed e creazione amministrativa raccolgono soltanto l’anno di nascita. La registrazione managed rifiuta chi non ha ancora compiuto 14 anni; Qualità e Contenuti non sono attivabili fino al 31 dicembre dell’anno in cui si compiono 18 anni. Da `/admin` l’amministratore può fissare `Account di prova` alla creazione: resta un normale learner con login, proprietà e accessi applicativi ordinari, ma la classificazione è immutabile e ne esclude i dati da Qualità, Contenuti e metriche. Non esistono token personali QA, endpoint di test o accessi diretti al worker; la preparazione ripetibile per CI usa il comando self-hosted:
+
+```sh
+docker compose exec -T app pnpm mentat create-test-account --email qa@example.test --password <password> --birth-year 1995 [--json]
+```
+
+Il comando riusa un account di prova esistente solo se anno e password corrispondono; rifiuta di convertire un account reale. Fornire una password dedicata tramite il canale di segreti usato per i test: CLI e argomenti di processo non sostituiscono la gestione sicura delle credenziali.
+
+Prima dell’accesso alla home browser, admin e learner devono completare una scelta per i livelli di telemetria. Diagnostica e Qualità partono attive con opt-out, Contenuti parte disattivo; l’autorizzazione effettiva combina la scelta dell’istanza self-hosted con quella dell’account, mentre managed usa la scelta dell’account. Minorenni e account di prova non possono attivare Qualità o Contenuti; una revoca blocca subito nuovi invii. `/telemetry` mostra finalità, versione e destinazione configurata. In assenza di `MENTAT_TELEMETRY_DESTINATION` mostra che non è configurata alcuna destinazione e che non si inviano dati; la pipeline di raccolta non è implementata in questo MVP. Simulazioni e vista tester appartengono a Iterazione continua.
 
 Per cambiare la porta host: `MENTAT_PORT=3417 docker compose up --build`; Compose conserva account, progetti e lavori nel volume Postgres. `docker compose down` conserva il volume; `docker compose down -v` lo elimina.
 

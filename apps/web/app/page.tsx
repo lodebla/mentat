@@ -1,8 +1,9 @@
 'use client';
 
 import { FormEvent, useEffect, useMemo, useState } from 'react';
-import type { ProjectEvent, ProjectSummary, Session } from '@mentat/contract';
+import type { ProjectEvent, ProjectSummary, Session, TelemetryPreferences } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
+import { TelemetrySettings } from './telemetry-settings';
 
 interface PendingCommand {
   readonly commandId: string;
@@ -12,6 +13,7 @@ interface PendingCommand {
 export default function HomePage() {
   const client = useMemo(() => new MentatClient(), []);
   const [account, setAccount] = useState<Session | null>(null);
+  const [telemetry, setTelemetry] = useState<TelemetryPreferences | null>(null);
   const [projects, setProjects] = useState<readonly ProjectSummary[]>([]);
   const [name, setName] = useState('');
   const [pending, setPending] = useState<PendingCommand | null>(null);
@@ -21,22 +23,33 @@ export default function HomePage() {
 
   useEffect(() => {
     let active = true;
+    let authenticated = false;
     const streams: EventSource[] = [];
-    void client.getSession().then(async (session) => {
-      const listed = await client.listProjects();
-      if (!active) return;
-      setAccount(session);
-      setProjects(listed);
-      for (const project of listed) {
-        if (project.status === 'creating') {
-          streams.push(client.subscribeProject(project.projectId, project.asOfSeq, (event) => applyEvent(event)));
+    void (async () => {
+      try {
+        const session = await client.getSession();
+        authenticated = true;
+        if (!active) return;
+        setAccount(session);
+        const choices = await client.getTelemetryPreferences();
+        if (!active) return;
+        setTelemetry(choices);
+        if (choices.requiresChoice) return;
+        const listed = await client.listProjects();
+        if (!active) return;
+        setProjects(listed);
+        for (const project of listed) {
+          if (project.status === 'creating') {
+            streams.push(client.subscribeProject(project.projectId, project.asOfSeq, (event) => applyEvent(event)));
+          }
         }
+      } catch {
+        if (active && !authenticated) setAccount(null);
+        else if (active) setMessage('Le scelte telemetriche non sono disponibili.');
+      } finally {
+        if (active) setLoading(false);
       }
-    }).catch(() => {
-      if (active) setAccount(null);
-    }).finally(() => {
-      if (active) setLoading(false);
-    });
+    })();
 
     function applyEvent(event: ProjectEvent) {
       const summary: ProjectSummary = {
@@ -108,10 +121,28 @@ export default function HomePage() {
     );
   }
 
+  if (!telemetry) {
+    return <main><h1>Mentat</h1><p role="status">{message || 'Le scelte telemetriche non sono disponibili.'}</p><a href="/telemetry">Apri le preferenze telemetriche</a></main>;
+  }
+  if (telemetry.requiresChoice) {
+    return (
+      <TelemetrySettings
+        initial={telemetry}
+        required
+        onSaved={(saved) => {
+          setTelemetry(saved);
+          if (!saved.requiresChoice) window.location.reload();
+        }}
+      />
+    );
+  }
+
   return (
     <main>
       <h1>Mentat</h1>
       <p>Accesso effettuato come {account.email}.</p>
+      {account.isTestAccount && <p>Account di prova: resta escluso da Qualità, Contenuti e metriche di prodotto.</p>}
+      <p><a href="/telemetry">Preferenze telemetriche</a></p>
       {account.isAdmin && <p><a href="/admin">Amministrazione</a></p>}
       <h2>Crea un progetto vuoto</h2>
       <form onSubmit={submit}>

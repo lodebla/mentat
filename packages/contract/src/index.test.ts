@@ -4,7 +4,7 @@ import { BootstrapRequestSchema, ProjectSnapshotSchema, UuidV7Schema } from './i
 
 describe('contract formats', () => {
   it('validates email, UUID, and ISO date-time formats', () => {
-    const bootstrap = { code: 'A'.repeat(43), email: 'first@example.test', password: 'a-long-test-password' };
+    const bootstrap = { code: 'A'.repeat(43), email: 'first@example.test', password: 'a-long-test-password', birthYear: 1990 };
     expect(Value.Check(BootstrapRequestSchema, bootstrap)).toBe(true);
     expect(Value.Check(BootstrapRequestSchema, { ...bootstrap, email: 'not-an-email' })).toBe(false);
 

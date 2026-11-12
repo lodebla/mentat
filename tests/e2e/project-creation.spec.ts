@@ -35,11 +35,14 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     await expect(page.getByTestId('bootstrap-submit')).toBeEnabled();
     await page.getByLabel('Codice monouso').fill(code);
     await page.getByLabel('Email').fill('browser@example.test');
+    await page.getByLabel('Anno di nascita (raccogliamo solo l’anno)').fill('1990');
     await page.getByLabel('Password (almeno 12 caratteri)').fill('a-browser-test-password');
     await page.getByTestId('bootstrap-submit').click();
     await page.waitForURL('/', { timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Prima scelta sulla telemetria' })).toBeVisible();
+    await expect(page.getByText(/nessuna configurata; nessun dato telemetrico viene inviato/)).toBeVisible();
+    await page.getByTestId('telemetry-choice-submit').click();
     await expect(page.getByRole('heading', { name: 'Crea un progetto vuoto' })).toBeVisible();
-
     await page.getByLabel('Nome progetto').fill('Progetto Playwright');
     const acceptedResponse = page.waitForResponse((response) =>
       response.url().endsWith('/api/projects') && response.request().method() === 'POST',
@@ -68,8 +71,32 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     await expect(page.getByText(/non i contenuti o i progressi dei learner/)).toBeVisible();
     await page.getByLabel('Email', { exact: true }).fill('learner@example.test');
     await page.getByLabel('Password iniziale (almeno 12 caratteri)').fill('a-learner-test-password');
+    await page.getByLabel('Anno di nascita (raccogliamo solo l’anno)').fill('1995');
+    await page.getByLabel(/Account di prova \(fissato alla creazione/).check();
     await page.getByRole('button', { name: 'Crea account' }).click();
-    await expect(page.getByRole('listitem').filter({ hasText: 'learner@example.test' })).toContainText('email non verificata');
+    const testAccount = page.getByRole('listitem').filter({ hasText: 'learner@example.test' });
+    await expect(testAccount).toContainText('email non verificata');
+    await expect(testAccount).toContainText('account di prova');
+
+    await page.context().clearCookies();
+    await page.goto('/login');
+    await page.getByLabel('Email').fill('learner@example.test');
+    await page.getByLabel('Password').fill('a-learner-test-password');
+    await page.getByTestId('login-submit').click();
+    await page.waitForURL('/', { timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Prima scelta sulla telemetria' })).toBeVisible();
+    await expect(page.getByText(/resta escluso da Qualità, Contenuti e metriche di prodotto/)).toBeVisible();
+    await expect(page.getByLabel(/Includi il mio account in Qualità/)).toBeDisabled();
+    await expect(page.getByLabel(/Autorizzo l’invio dei contenuti del mio account/)).toBeDisabled();
+    await page.getByTestId('telemetry-choice-submit').click();
+    await expect(page.getByRole('heading', { name: 'Crea un progetto vuoto' })).toBeVisible();
+    await page.getByLabel('Nome progetto').fill('Progetto account di prova');
+    const testProjectResponse = page.waitForResponse((response) =>
+      response.url().endsWith('/api/projects') && response.request().method() === 'POST',
+    );
+    await page.getByTestId('create-project').click();
+    expect((await testProjectResponse).status()).toBe(202);
+    await expect(page.getByRole('status')).toContainText('Progetto creato: Progetto account di prova.');
   } finally {
     const browserState = await page.evaluate(() => {
       const form = document.querySelector('form');

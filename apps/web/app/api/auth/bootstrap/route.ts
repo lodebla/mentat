@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Value } from '@sinclair/typebox/value';
 import { BootstrapRequestSchema } from '@mentat/contract';
-import { createSession, hashPassword, hashSecret, issueEmailToken } from '../../../../src/lib/auth';
+import { createSession, hashPassword, hashSecret, isMinorBirthYear, issueEmailToken } from '../../../../src/lib/auth';
 import { logAuthenticationEmailFailure, sendAuthenticationEmail } from '../../../../src/lib/email';
 import { errorResponse, jsonResponse, readJson } from '../../../../src/lib/http';
 import { getRuntime } from '../../../../src/lib/runtime';
@@ -20,6 +20,9 @@ export async function POST(request: Request): Promise<Response> {
   }
   if (!runtimeState.auth.usernameLoginEnabled && input.username !== undefined) {
     return errorResponse('invalid_request', 'Username login is disabled for this instance.', 400);
+  }
+  if (input.birthYear > runtimeState.clock.now().getUTCFullYear()) {
+    return errorResponse('invalid_request', 'Enter a valid year of birth.', 400);
   }
 
   const now = runtimeState.clock.now();
@@ -49,8 +52,8 @@ export async function POST(request: Request): Promise<Response> {
 
     const passwordHash = await hashPassword(input.password);
     await client.query(
-      'INSERT INTO accounts (id, email, username, password_hash, is_admin, created_at) VALUES ($1, $2, $3, $4, true, $5)',
-      [accountId, email, username, passwordHash, now],
+      'INSERT INTO accounts (id, email, username, password_hash, is_admin, birth_year, created_at) VALUES ($1, $2, $3, $4, true, $5, $6)',
+      [accountId, email, username, passwordHash, input.birthYear, now],
     );
     if (runtimeState.auth.emailEnabled) {
       verificationToken = await issueEmailToken(client, accountId, 'verify_email', now);
@@ -85,6 +88,8 @@ export async function POST(request: Request): Promise<Response> {
     username,
     isAdmin: true,
     emailVerified: false,
+    isTestAccount: false,
+    isMinor: isMinorBirthYear(input.birthYear, now),
   });
   return jsonResponse(created.session, 201, { 'set-cookie': created.cookie });
 }

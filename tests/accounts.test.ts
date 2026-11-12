@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
+import { createServer as createHttpServer } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
+let telemetryCapture: { destination: string; requestCount(): number; close(): Promise<void> } | undefined;
 let adminCookie = '';
 let adminEmail = '';
 let adminPassword = '';
@@ -82,13 +84,49 @@ async function createSmtpCapture(): Promise<SmtpCapture> {
     },
   };
 }
+async function createTelemetryCapture(): Promise<{ destination: string; requestCount(): number; close(): Promise<void> }> {
+  let requestCount = 0;
+  const server = createHttpServer((_request, response) => {
+    requestCount += 1;
+    response.writeHead(204).end();
+  });
+  const { promise, resolve, reject } = Promise.withResolvers<void>();
+  server.once('error', reject);
+  server.listen(0, '127.0.0.1', resolve);
+  await promise;
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('The telemetry capture server did not get a TCP port.');
+  return {
+    destination: `http://127.0.0.1:${address.port}/otlp`,
+    requestCount: () => requestCount,
+    close: () => {
+      const completion = Promise.withResolvers<void>();
+      server.close((error) => error ? completion.reject(error) : completion.resolve());
+      return completion.promise;
+    },
+  };
+}
+
 describe('account bootstrap and ownership', () => {
   beforeAll(async () => {
-    environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowInsecureCookies: false });
+    const capture = await createTelemetryCapture();
+    telemetryCapture = capture;
+    try {
+      environment = await createTestEnvironment({
+        telemetryDestination: capture.destination,
+        startWeb: true,
+        startWorker: true,
+        allowInsecureCookies: false,
+      });
+    } catch (error) {
+      await capture.close();
+      throw error;
+    }
   }, 90_000);
 
   afterAll(async () => {
     await environment?.close();
+    await telemetryCapture?.close();
   }, 30_000);
 
   it('serializes concurrent first-account creation even when each request has a different valid code', async () => {
@@ -103,12 +141,12 @@ describe('account bootstrap and ownership', () => {
       fetch(`${baseUrl}/api/auth/bootstrap`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ code: firstCode, email: 'first@example.test', password: 'a-first-test-password' }),
+        body: JSON.stringify({ code: firstCode, email: 'first@example.test', password: 'a-first-test-password', birthYear: 1990 }),
       }),
       fetch(`${baseUrl}/api/auth/bootstrap`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ code: secondCode, email: 'second@example.test', password: 'a-second-test-password' }),
+        body: JSON.stringify({ code: secondCode, email: 'second@example.test', password: 'a-second-test-password', birthYear: 1990 }),
       }),
     ]);
 
@@ -126,6 +164,273 @@ describe('account bootstrap and ownership', () => {
     expect(accountList.status).toBe(200);
     expect(await accountList.json()).toHaveLength(1);
   });
+  it('creates test accounts through the administrator API and keeps their learner access without telemetry eligibility', async () => {
+    const baseUrl = environment.baseUrl;
+    if (!baseUrl) throw new Error('The test web server did not start.');
+
+    const created = await fetch(`${baseUrl}/api/admin/accounts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({
+        email: 'qa-account@example.test',
+        password: 'a-qa-account-test-password',
+        birthYear: 1995,
+        isTest: true,
+      }),
+    });
+    expect(created.status, environment.logs).toBe(201);
+    expect(await created.json()).toMatchObject({ email: 'qa-account@example.test', isTest: true });
+
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'qa-account@example.test', password: 'a-qa-account-test-password' }),
+    });
+    expect(login.status, environment.logs).toBe(200);
+    const learnerCookie = login.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    expect(await login.json()).toMatchObject({ isTestAccount: true });
+
+    const project = await fetch(`${baseUrl}/api/projects`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: learnerCookie },
+      body: JSON.stringify({ commandId: newCommandId(), name: 'QA project' }),
+    });
+    expect(project.status, environment.logs).toBe(202);
+
+    const preferences = await fetch(`${baseUrl}/api/telemetry/preferences`, {
+      headers: { cookie: learnerCookie },
+    });
+    expect(preferences.status, environment.logs).toBe(200);
+    const preferenceState = await preferences.json() as Record<string, unknown>;
+    expect(preferenceState).toMatchObject({
+      isTestAccount: true,
+      requiresChoice: true,
+      destination: telemetryCapture?.destination,
+      purposes: {
+        diagnostics: expect.any(String),
+        quality: expect.any(String),
+        content: expect.any(String),
+      },
+      authorized: { diagnostics: false, quality: false, content: false },
+    });
+
+    const attemptedOptIn = await fetch(`${baseUrl}/api/telemetry/preferences`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie: learnerCookie },
+      body: JSON.stringify({ account: { quality: true, content: true } }),
+    });
+    expect(attemptedOptIn.status, environment.logs).toBe(403);
+    const learnerAdministration = await fetch(`${baseUrl}/api/admin/accounts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: learnerCookie },
+      body: JSON.stringify({
+        email: 'forbidden-account@example.test',
+        password: 'a-forbidden-account-password',
+        birthYear: 1995,
+        isTest: false,
+      }),
+    });
+    expect(learnerAdministration.status).toBe(403);
+
+    const markerMutation = await fetch(`${baseUrl}/api/admin/accounts`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({ email: 'qa-account@example.test', isTest: false }),
+    });
+    expect(markerMutation.status).toBe(405);
+  });
+  it('records scoped telemetry choices, applies effective policy, and revokes quality/content immediately', async () => {
+    const baseUrl = environment.baseUrl;
+    if (!baseUrl) throw new Error('The test web server did not start.');
+
+    const administrator = await fetch(`${baseUrl}/api/auth/session`, { headers: { cookie: adminCookie } });
+    const administratorSession = await administrator.json() as { accountId: string };
+    const initialResponse = await fetch(`${baseUrl}/api/telemetry/preferences`, { headers: { cookie: adminCookie } });
+    expect(initialResponse.status, environment.logs).toBe(200);
+    expect(await initialResponse.json()).toMatchObject({
+      deploymentMode: 'self-hosted',
+      destination: telemetryCapture?.destination,
+      requiresChoice: true,
+      choices: {
+        account: { diagnostics: null, quality: true, content: false },
+        instance: { diagnostics: true, quality: true, content: false },
+      },
+      authorized: { diagnostics: false, quality: false, content: false },
+    });
+
+    const savedInstance = await fetch(`${baseUrl}/api/telemetry/preferences`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({
+        account: { quality: true, content: false },
+        instance: { diagnostics: true, quality: true, content: true },
+      }),
+    });
+    expect(savedInstance.status, environment.logs).toBe(200);
+    const administratorPreferences = await savedInstance.json() as Record<string, unknown>;
+    expect(administratorPreferences).toMatchObject({
+      requiresChoice: false,
+      authorized: { diagnostics: true, quality: true, content: false },
+    });
+
+    const learnerCreation = await fetch(`${baseUrl}/api/admin/accounts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({
+        email: 'telemetry-learner@example.test',
+        password: 'a-telemetry-learner-password',
+        birthYear: 1995,
+      }),
+    });
+    expect(learnerCreation.status, environment.logs).toBe(201);
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'telemetry-learner@example.test', password: 'a-telemetry-learner-password' }),
+    });
+    expect(login.status, environment.logs).toBe(200);
+    const learnerCookie = login.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    const learner = await login.json() as { accountId: string; isTestAccount: boolean; isMinor: boolean };
+    expect(learner).toMatchObject({ isTestAccount: false, isMinor: false });
+    const initialLearnerPreferences = await fetch(`${baseUrl}/api/telemetry/preferences`, { headers: { cookie: learnerCookie } });
+    expect(await initialLearnerPreferences.json()).toMatchObject({
+      requiresChoice: true,
+      authorized: { diagnostics: false, quality: false, content: false },
+    });
+
+    const optedIn = await fetch(`${baseUrl}/api/telemetry/preferences`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie: learnerCookie },
+      body: JSON.stringify({ account: { quality: true, content: true } }),
+    });
+    expect(optedIn.status, environment.logs).toBe(200);
+    expect(await optedIn.json()).toMatchObject({
+      requiresChoice: false,
+      authorized: { diagnostics: true, quality: true, content: true },
+    });
+
+    const revoked = await fetch(`${baseUrl}/api/telemetry/preferences`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie: learnerCookie },
+      body: JSON.stringify({ account: { quality: false, content: false } }),
+    });
+    expect(revoked.status, environment.logs).toBe(200);
+    const revokedPreferences = await revoked.json() as {
+      authorized: { diagnostics: boolean; quality: boolean; content: boolean };
+      decisions: Array<Record<string, unknown>>;
+    };
+    expect(revokedPreferences.authorized).toEqual({ diagnostics: true, quality: false, content: false });
+    expect(revokedPreferences.decisions).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        scope: 'account',
+        accountId: learner.accountId,
+        authorAccountId: learner.accountId,
+        level: 'quality',
+        enabled: false,
+        destination: telemetryCapture?.destination,
+        informationVersion: 'telemetry-v1',
+        decidedAt: environment.clock.now().toISOString(),
+      }),
+      expect.objectContaining({
+        scope: 'instance',
+        accountId: null,
+        authorAccountId: administratorSession.accountId,
+        level: 'diagnostics',
+        enabled: true,
+        destination: telemetryCapture?.destination,
+        informationVersion: 'telemetry-v1',
+      }),
+    ]));
+    const birthYearChange = await fetch(`${baseUrl}/api/telemetry/preferences`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie: learnerCookie },
+      body: JSON.stringify({ birthYear: 1994, account: { quality: false, content: false } }),
+    });
+    expect(birthYearChange.status).toBe(409);
+    const minorCreation = await fetch(`${baseUrl}/api/admin/accounts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: adminCookie },
+      body: JSON.stringify({
+        email: 'minor@example.test',
+        password: 'a-minor-test-password',
+        birthYear: 2008,
+      }),
+    });
+    expect(minorCreation.status, environment.logs).toBe(201);
+    const minorLogin = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: 'minor@example.test', password: 'a-minor-test-password' }),
+    });
+    expect(minorLogin.status, environment.logs).toBe(200);
+    const minorCookie = minorLogin.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    expect(await minorLogin.json()).toMatchObject({ isMinor: true });
+    const minorOptIn = await fetch(`${baseUrl}/api/telemetry/preferences`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie: minorCookie },
+      body: JSON.stringify({ account: { quality: true, content: false } }),
+    });
+    expect(minorOptIn.status, environment.logs).toBe(403);
+    const minorOptOut = await fetch(`${baseUrl}/api/telemetry/preferences`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', cookie: minorCookie },
+      body: JSON.stringify({ account: { quality: false, content: false } }),
+    });
+    expect(minorOptOut.status, environment.logs).toBe(200);
+    expect(await minorOptOut.json()).toMatchObject({
+      requiresChoice: false,
+      authorized: { diagnostics: true, quality: false, content: false },
+    });
+    expect(telemetryCapture?.requestCount()).toBe(0);
+  });
+
+  it('prepares test accounts idempotently through the self-hosted CLI without converting real accounts', async () => {
+    const baseUrl = environment.baseUrl;
+    if (!baseUrl) throw new Error('The test web server did not start.');
+    const args = [
+      'create-test-account',
+      '--email', 'cli-qa-account@example.test',
+      '--password', 'a-cli-qa-account-password',
+      '--birth-year', '1995',
+      '--json',
+    ];
+    const first = JSON.parse(await environment.runCli(args)) as { accountId: string; email: string; birthYear: number; isTest: boolean };
+    const second = JSON.parse(await environment.runCli(args)) as { accountId: string; email: string; birthYear: number; isTest: boolean };
+    expect(first).toMatchObject({
+      email: 'cli-qa-account@example.test',
+      birthYear: 1995,
+      isTest: true,
+    });
+    expect(second).toEqual(first);
+    await expect(environment.runCli([
+      'create-test-account',
+      '--email', adminEmail,
+      '--password', adminPassword,
+      '--birth-year', '1990',
+    ])).rejects.toThrow(/cannot be converted to a test account/);
+
+    const login = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ identifier: first.email, password: 'a-cli-qa-account-password' }),
+    });
+    expect(login.status, environment.logs).toBe(200);
+    const learnerCookie = login.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    expect(await login.json()).toMatchObject({ accountId: first.accountId, isTestAccount: true });
+    const project = await fetch(`${baseUrl}/api/projects`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: learnerCookie },
+      body: JSON.stringify({ commandId: newCommandId(), name: 'CLI QA project' }),
+    });
+    expect(project.status, environment.logs).toBe(202);
+    const preferences = await fetch(`${baseUrl}/api/telemetry/preferences`, { headers: { cookie: learnerCookie } });
+    expect(await preferences.json()).toMatchObject({
+      isTestAccount: true,
+      authorized: { diagnostics: false, quality: false, content: false },
+    });
+    expect(telemetryCapture?.requestCount()).toBe(0);
+  });
+
 
   it('authenticates an unverified self-hosted account and limits repeated password attempts', async () => {
     const baseUrl = environment.baseUrl;
@@ -143,7 +448,7 @@ describe('account bootstrap and ownership', () => {
     const closedRegistration = await fetch(`${baseUrl}/api/auth/register`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ email: 'closed@example.test', password: 'a-closed-account-password' }),
+      body: JSON.stringify({ email: 'closed@example.test', password: 'a-closed-account-password', birthYear: 1990 }),
     });
     expect(closedRegistration.status).toBe(404);
 
@@ -185,23 +490,24 @@ describe('account bootstrap and ownership', () => {
     const shortPassword = await fetch(`${baseUrl}/api/admin/accounts`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: adminCookie },
-      body: JSON.stringify({ email: 'short@example.test', password: 'too-short' }),
+      body: JSON.stringify({ email: 'short@example.test', password: 'too-short', birthYear: 1990 }),
     });
     expect(shortPassword.status).toBe(400);
     const created = await fetch(`${baseUrl}/api/admin/accounts`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: adminCookie },
-      body: JSON.stringify({ email: 'learner@example.test', password: 'a-learner-test-password' }),
+      body: JSON.stringify({ email: 'learner@example.test', password: 'a-learner-test-password', birthYear: 1990 }),
     });
     expect(created.status).toBe(201);
     expect(await created.json()).toMatchObject({ email: 'learner@example.test', isAdmin: false, emailVerified: false });
 
     const accountsResponse = await fetch(`${baseUrl}/api/admin/accounts`, { headers: { cookie: adminCookie } });
     const accounts = await accountsResponse.json() as Array<Record<string, unknown>>;
-    expect(accounts).toHaveLength(2);
-    expect(accounts[1]).not.toHaveProperty('passwordHash');
-    expect(accounts[1]).not.toHaveProperty('projects');
-    expect(accounts[1]).not.toHaveProperty('answers');
+    const learnerAccount = accounts.find((account) => account.email === 'learner@example.test');
+    expect(learnerAccount).toMatchObject({ email: 'learner@example.test', isAdmin: false, isTest: false });
+    expect(learnerAccount).not.toHaveProperty('passwordHash');
+    expect(learnerAccount).not.toHaveProperty('projects');
+    expect(learnerAccount).not.toHaveProperty('answers');
 
     const learnerLogin = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
@@ -281,6 +587,7 @@ describe('account bootstrap and ownership', () => {
           email: 'owner@example.test',
           username: 'owner',
           password: 'a-bootstrap-test-password',
+          birthYear: 1990,
         }),
       });
       expect(bootstrap.status).toBe(201);
@@ -301,6 +608,7 @@ describe('account bootstrap and ownership', () => {
           email: 'learner@example.test',
           username: 'learner',
           password: 'a-learner-test-password',
+          birthYear: 1990,
         }),
       });
       expect(learner.status).toBe(201);
@@ -326,15 +634,23 @@ describe('account bootstrap and ownership', () => {
         startWeb: true,
         startWorker: false,
         deploymentMode: 'managed',
+        telemetryDestination: telemetryCapture?.destination,
         smtp: { url: mail.url, from: 'no-reply@example.test', publicUrl: 'http://mentat.example.test' },
       });
       let baseUrl = managedEnvironment.baseUrl;
       if (!baseUrl) throw new Error('The test web server did not start.');
 
+      const underageRegistration = await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'underage@example.test', password: 'a-managed-test-password', birthYear: 2013 }),
+      });
+      expect(underageRegistration.status).toBe(400);
+
       const registration = await fetch(`${baseUrl}/api/auth/register`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email: 'managed@example.test', password: 'a-managed-test-password' }),
+        body: JSON.stringify({ email: 'managed@example.test', password: 'a-managed-test-password', birthYear: 1990 }),
       });
       expect(registration.status, managedEnvironment.logs).toBe(202);
       expect(registration.headers.get('set-cookie')).toBeNull();
@@ -370,6 +686,35 @@ describe('account bootstrap and ownership', () => {
         body: JSON.stringify({ identifier: 'managed@example.test', password: 'a-managed-test-password' }),
       });
       expect(authenticated.status).toBe(200);
+      const managedCookie = authenticated.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+      const managedPreferences = await fetch(`${baseUrl}/api/telemetry/preferences`, { headers: { cookie: managedCookie } });
+      expect(await managedPreferences.json()).toMatchObject({
+        deploymentMode: 'managed',
+        destination: telemetryCapture?.destination,
+        requiresChoice: true,
+        canConfigureInstance: false,
+        choices: {
+          account: { diagnostics: true, quality: true, content: false },
+          instance: null,
+        },
+        authorized: { diagnostics: false, quality: false, content: false },
+      });
+      const managedOptOut = await fetch(`${baseUrl}/api/telemetry/preferences`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', cookie: managedCookie },
+        body: JSON.stringify({ account: { diagnostics: true, quality: false, content: false } }),
+      });
+      expect(managedOptOut.status, managedEnvironment.logs).toBe(200);
+      expect(await managedOptOut.json()).toMatchObject({
+        requiresChoice: false,
+        authorized: { diagnostics: true, quality: false, content: false },
+      });
+      await expect(managedEnvironment.runCli([
+        'create-test-account',
+        '--email', 'managed-qa@example.test',
+        '--password', 'a-managed-qa-password',
+        '--birth-year', '1995',
+      ])).rejects.toThrow(/only available in self-hosted mode/);
       const oldCookie = authenticated.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
       const resetRequest = await fetch(`${baseUrl}/api/auth/password-reset-requests`, {
         method: 'POST',
@@ -447,7 +792,7 @@ describe('account bootstrap and ownership', () => {
       const expiredRegistration = await fetch(`${baseUrl}/api/auth/register`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email: 'expired@example.test', password: 'a-managed-expired-password' }),
+        body: JSON.stringify({ email: 'expired@example.test', password: 'a-managed-expired-password', birthYear: 1990 }),
       });
       expect(expiredRegistration.status).toBe(202);
       const expiredVerificationToken = mail.messages[3]?.match(/[?&]token=([A-Za-z0-9_-]+)/)?.[1];
@@ -485,6 +830,7 @@ describe('account bootstrap and ownership', () => {
           code: await createBootstrapCode(smtpEnvironment),
           email: 'owner@example.test',
           password: 'a-bootstrap-test-password',
+          birthYear: 1990,
         }),
       });
       expect(bootstrap.status).toBe(202);

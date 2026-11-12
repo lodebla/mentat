@@ -12,6 +12,8 @@ export default function AdminPage() {
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [birthYear, setBirthYear] = useState('');
+  const [isTest, setIsTest] = useState(false);
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -46,10 +48,14 @@ export default function AdminPage() {
         email,
         ...(configuration?.usernameLoginEnabled && username ? { username } : {}),
         password,
+        birthYear: Number(birthYear),
+        isTest,
       });
       setAccounts((current) => [created, ...current]);
       setEmail('');
       setUsername('');
+      setBirthYear('');
+      setIsTest(false);
       setPassword('');
       setMessage(configuration?.emailEnabled
         ? 'Account creato. La persona deve verificare l’email prima di accedere.'
@@ -99,6 +105,28 @@ export default function AdminPage() {
         )}
         <label htmlFor="account-password">Password iniziale (almeno 12 caratteri)</label>
         <input id="account-password" name="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} required minLength={12} autoComplete="new-password" />
+        <label htmlFor="account-birth-year">Anno di nascita (raccogliamo solo l’anno)</label>
+        <input
+          id="account-birth-year"
+          name="birthYear"
+          type="number"
+          min={1900}
+          max={new Date().getUTCFullYear()}
+          step={1}
+          value={birthYear}
+          onChange={(event) => setBirthYear(event.target.value)}
+          required
+        />
+        <label htmlFor="account-test-flag">
+          <input
+            id="account-test-flag"
+            name="isTest"
+            type="checkbox"
+            checked={isTest}
+            onChange={(event) => setIsTest(event.target.checked)}
+          />
+          Account di prova (fissato alla creazione, escluso da Qualità, Contenuti e metriche)
+        </label>
         <button type="submit" disabled={busy}>Crea account</button>
       </form>
       <h2>Account dell’istanza</h2>
@@ -109,6 +137,7 @@ export default function AdminPage() {
               <strong>{account.email}</strong>
               {account.username ? ` — ${account.username}` : ''}
               {account.isAdmin ? ' — amministratore e learner' : ' — learner'}
+              {account.isTest && ' — account di prova'}
               {account.emailVerified ? ' — email verificata' : configuration.emailEnabled ? ' — email da verificare' : ' — email non verificata'}
               {!account.emailVerified && configuration.emailEnabled && (
                 <> — <button type="button" onClick={() => void resendVerification(account)}>Invia link di verifica</button></>
@@ -119,6 +148,7 @@ export default function AdminPage() {
       )}
       <p role="status" aria-live="polite">{message}</p>
       <a href="/">Torna a Mentat</a>
+      <a href="/telemetry">Preferenze telemetriche dell’istanza</a>
     </main>
   );
 }

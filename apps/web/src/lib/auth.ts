@@ -18,6 +18,16 @@ export interface SessionAccount {
   readonly username: string | null;
   readonly isAdmin: boolean;
   readonly emailVerified: boolean;
+  readonly isTestAccount: boolean;
+  readonly isMinor: boolean;
+}
+
+export function isMinorBirthYear(birthYear: number | null, now: Date): boolean {
+  return birthYear === null || now.getUTCFullYear() <= birthYear + 18;
+}
+
+export function meetsManagedMinimumAge(birthYear: number, now: Date): boolean {
+  return birthYear <= now.getUTCFullYear() - 14;
 }
 
 export function hashSecret(secret: string): string {
@@ -81,17 +91,20 @@ export async function authenticatedSession(runtime: WebRuntime, request: Request
     return null;
   }
 
+  const now = runtime.clock.now();
   const result = await runtime.database.pool.query<{
     account_id: string;
     email: string;
     username: string | null;
     is_admin: boolean;
     email_verified_at: Date | null;
+    birth_year: number | null;
+    is_test: boolean;
   }>(
-    `SELECT a.id AS account_id, a.email, a.username, a.is_admin, a.email_verified_at
+    `SELECT a.id AS account_id, a.email, a.username, a.is_admin, a.email_verified_at, a.birth_year, a.is_test
      FROM sessions s JOIN accounts a ON a.id = s.account_id
      WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2`,
-    [hashSecret(token), runtime.clock.now()],
+    [hashSecret(token), now],
   );
   const account = result.rows[0];
   return account
@@ -101,6 +114,8 @@ export async function authenticatedSession(runtime: WebRuntime, request: Request
         username: account.username,
         isAdmin: account.is_admin,
         emailVerified: account.email_verified_at !== null,
+        isTestAccount: account.is_test,
+        isMinor: isMinorBirthYear(account.birth_year, now),
       }
     : null;
 }

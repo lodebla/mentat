@@ -21,6 +21,7 @@ export interface TestEnvironmentOptions {
   readonly deploymentMode?: 'self-hosted' | 'managed';
   readonly allowUsernames?: boolean;
   readonly allowInsecureCookies?: boolean;
+  readonly telemetryDestination?: string;
   readonly smtp?: {
     readonly url: string;
     readonly from: string;
@@ -66,6 +67,8 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   childEnvironment.MENTAT_DEPLOYMENT_MODE = options.deploymentMode ?? 'self-hosted';
   if (options.allowUsernames) childEnvironment.MENTAT_ALLOW_USERNAMES = 'true';
   else delete childEnvironment.MENTAT_ALLOW_USERNAMES;
+  if (options.telemetryDestination) childEnvironment.MENTAT_TELEMETRY_DESTINATION = options.telemetryDestination;
+  else delete childEnvironment.MENTAT_TELEMETRY_DESTINATION;
   if (options.smtp) {
     childEnvironment.MENTAT_SMTP_URL = options.smtp.url;
     childEnvironment.MENTAT_SMTP_FROM = options.smtp.from;
