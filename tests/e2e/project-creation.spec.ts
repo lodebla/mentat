@@ -53,6 +53,7 @@ test('a self-hosted administrator bootstraps, logs in without SMTP, manages an a
     await page.context().clearCookies();
     await page.goto('/login');
     await expect(page.getByText(/Servizi email assenti/)).toBeVisible();
+    await expect(page.getByText(/reimpostarla dalla CLI dell’host/)).toBeVisible();
     await expect(page.getByRole('link', { name: 'Password dimenticata' })).toHaveCount(0);
     await page.getByLabel('Email').fill('browser@example.test');
     await page.getByLabel('Password').fill('a-browser-test-password');
