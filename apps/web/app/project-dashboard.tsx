@@ -17,7 +17,7 @@ function isPendingCommand(value: unknown): value is PendingCommand {
   if (typeof goal !== 'object' || goal === null) return false;
   const values = goal as Record<string, unknown>;
   return typeof candidate.commandId === 'string'
-    && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){2}7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(candidate.commandId)
+    && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(candidate.commandId)
     && typeof candidate.topic === 'string'
     && typeof values.expectedKnowledge === 'string'
     && typeof values.expectedCapabilities === 'string';

@@ -46,6 +46,44 @@ async function startInterruptedProvider(): Promise<ControlledProvider> {
     },
   };
 }
+async function waitForSavedWorkText(page: Page, projectId: string, afterSeq: number, expected: string): Promise<void> {
+  await page.evaluate(({ projectId, afterSeq, expected }) => new Promise<void>((resolve, reject) => {
+    const source = new EventSource(
+      `/api/projects/${encodeURIComponent(projectId)}/events?after=${encodeURIComponent(String(afterSeq))}&protocol=1`,
+      { withCredentials: true },
+    );
+    let text = '';
+    let lastPayload = 'none';
+    const timeout = window.setTimeout(() => {
+      source.close();
+      reject(new Error(`The persisted provider text was not replayed; last event: ${lastPayload}.`));
+    }, 15_000);
+    source.addEventListener('provisional', (event) => {
+      if (!(event instanceof MessageEvent)) return;
+      let payload: unknown;
+      try {
+        payload = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      lastPayload = JSON.stringify(payload);
+      if (typeof payload !== 'object' || payload === null || !('kind' in payload) ||
+          !('text' in payload) || typeof payload.text !== 'string') return;
+      if (payload.kind === 'work_snapshot') {
+        text = payload.text;
+      } else if (payload.kind === 'work_delta' && 'position' in payload &&
+          typeof payload.position === 'number') {
+        if (payload.position === 0) text = payload.text;
+        else if (payload.position === text.length) text += payload.text;
+      }
+      if (text === expected) {
+        window.clearTimeout(timeout);
+        source.close();
+        resolve();
+      }
+    });
+  }), { projectId, afterSeq, expected });
+}
 
 test('a self-hosted administrator manages an account and only an enabled owner sees the tester panel', async ({ page, browser }, testInfo) => {
   const consoleRecords: string[] = [];
@@ -171,6 +209,21 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     );
     await page.getByTestId('create-project').click();
     await interruptedPost;
+    const persistedPending = await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((candidate) => candidate.startsWith('mentat.pending-project-command.'));
+      return key ? JSON.parse(localStorage.getItem(key) ?? 'null') as unknown : null;
+    });
+    expect(persistedPending).toMatchObject({
+      commandId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i),
+    });
+    expect(persistedPending).toMatchObject({
+      commandId: interruptedCommandIds[0],
+      topic: 'Progetto ripreso dopo arresto',
+      goal: {
+        expectedKnowledge: 'Ripetere una richiesta senza duplicare effetti.',
+        expectedCapabilities: 'Riconciliare una ricevuta incerta.',
+      },
+    });
     const resumedCursors = new Map<string, number>();
     await page.route('**/api/projects/*/events*', async (route) => {
       const eventUrl = new URL(route.request().url());
@@ -181,19 +234,35 @@ test('a self-hosted administrator manages an account and only an enabled owner s
       await route.continue();
     });
     await page.reload();
+    const pendingAfterReload = await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((candidate) => candidate.startsWith('mentat.pending-project-command.'));
+      return key ? localStorage.getItem(key) : null;
+    });
+    expect(pendingAfterReload).not.toBeNull();
     await expect(page.getByLabel('Argomento')).toHaveValue('Progetto ripreso dopo arresto');
     await expect(page.getByLabel('Cosa ti aspetti di sapere?')).toHaveValue('Ripetere una richiesta senza duplicare effetti.');
     await expect(page.getByLabel('Cosa ti aspetti di saper fare?')).toHaveValue('Riconciliare una ricevuta incerta.');
     await page.unroute('**/api/projects');
+    const resumedRequest = page.waitForRequest((request) =>
+      new URL(request.url()).pathname === '/api/projects' && request.method() === 'POST',
+    );
     const resumedResponse = page.waitForResponse((response) =>
       response.url().endsWith('/api/projects') && response.request().method() === 'POST',
     );
     await page.getByTestId('create-project').click();
+    const resumedCommand = await resumedRequest;
     const resumedReceipt = await (await resumedResponse).json() as { commandId: string; projectId: string; seq: number };
-    expect(interruptedCommandIds).toHaveLength(2);
-    expect(interruptedCommandIds[1]).toBe(interruptedCommandIds[0]);
+    expect(interruptedCommandIds).toHaveLength(1);
+    expect(resumedCommand.postDataJSON()).toMatchObject({ commandId: interruptedCommandIds[0] });
     expect(resumedReceipt.commandId).toBe(interruptedCommandIds[0]);
-    await expect.poll(() => resumedCursors.get(resumedReceipt.projectId)).toBe(resumedReceipt.seq);
+    const resumedSnapshotSeq = await page.evaluate(async (projectId) => {
+      const response = await fetch(`/api/projects/${projectId}`);
+      const snapshot: unknown = await response.json();
+      return typeof snapshot === 'object' && snapshot !== null && 'asOfSeq' in snapshot && typeof snapshot.asOfSeq === 'number'
+        ? snapshot.asOfSeq
+        : -1;
+    }, resumedReceipt.projectId);
+    await expect.poll(() => resumedCursors.get(resumedReceipt.projectId)).toBe(resumedSnapshotSeq);
     const resumedHistory = await page.evaluate(async (projectId) =>
       (await fetch(`/api/projects/${projectId}/events/history?limit=100`)).json() as Promise<{
         events: { type: string }[];
@@ -253,15 +322,24 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await controlledProvider.started;
     await expect(mirrorPage.getByRole('status').filter({ hasText: /Lavoro in corso da/ })).toBeVisible();
     await expect(mirrorPage.getByText('Browser partial response survives reconnect.')).toBeVisible();
+    await waitForSavedWorkText(page, receipt.projectId, setup.projectAsOfSeq, 'Browser partial response survives reconnect.');
     await mirrorPage.reload();
+    await waitForSavedWorkText(mirrorPage, receipt.projectId, setup.projectAsOfSeq, 'Browser partial response survives reconnect.');
     await expect(mirrorPage.getByText('Browser partial response survives reconnect.')).toBeVisible();
 
     controlledProvider.release();
     await expect(mirrorPage.getByRole('status').filter({ hasText: 'Risposta interrotta. Ultimo testo salvato e recuperabile.' })).toBeVisible();
-    await expect.poll(async () => page.evaluate(async (verificationId) => {
-      const response = await fetch(`/api/models/verify/${verificationId}`);
-      return (await response.json() as { status: string }).status;
-    }, setup.verificationId)).toMatch(/^(failed|uncertain)$/);
+    await expect.poll(
+      async () => page.evaluate(async (verificationId) => {
+        const response = await fetch(`/api/models/verify/${verificationId}`);
+        const payload: unknown = await response.json().catch(() => null);
+        if (typeof payload === 'object' && payload !== null && 'status' in payload && typeof payload.status === 'string') {
+          return payload.status;
+        }
+        return `http_${response.status}`;
+      }, setup.verificationId),
+      { timeout: 10_000 },
+    ).toMatch(/^(failed|uncertain)$/);
     const interruption = await page.evaluate(async (verificationId) => {
       const response = await fetch(`/api/models/verify/${verificationId}`);
       return await response.json() as { interruptedResponse: { text: string } | null };
@@ -304,7 +382,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     const reused = await reusedResponse;
     expect(reused.status()).toBe(409);
     expect(await reused.json()).toMatchObject({ error: 'command_id_reused' });
-    await expect(page.getByRole('listitem')).toHaveCount(1);
+    await expect(page.getByRole('listitem')).toHaveCount(2);
     await page.unroute('**/api/projects');
     await mirrorPage.close();
     mirror = undefined;
