@@ -616,6 +616,16 @@ async function startImportWork(
   const client = await database.pool.connect();
   try {
     await client.query('BEGIN');
+    const owner = await client.query<{ account_id: string }>('SELECT account_id FROM work_items WHERE id = $1', [workId]);
+    const accountId = owner.rows[0]?.account_id;
+    if (!accountId) {
+      await client.query('COMMIT');
+      return null;
+    }
+    const activeAccount = await client.query(
+      'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
+      [accountId],
+    );
     const workResult = await client.query<ImportWorkRow>(
       `SELECT id, account_id, project_id, command_id, status
        FROM work_items WHERE id = $1 FOR UPDATE`,
@@ -626,10 +636,6 @@ async function startImportWork(
       await client.query('COMMIT');
       return null;
     }
-    const activeAccount = await client.query(
-      'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
-      [work.account_id],
-    );
     if (activeAccount.rowCount === 0) {
       await client.query(`UPDATE work_items SET status = 'accepted', queued_at = NULL WHERE id = $1`, [workId]);
       await client.query('COMMIT');
@@ -689,6 +695,10 @@ async function finishImportWork(
   const client = await database.pool.connect();
   try {
     await client.query('BEGIN');
+    const activeAccount = await client.query(
+      'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
+      [work.account_id],
+    );
     const current = await client.query<ImportWorkRow & { lease_token: string | null }>(
       `SELECT id, account_id, project_id, command_id, status, lease_token FROM work_items WHERE id = $1 FOR UPDATE`,
       [work.id],
@@ -698,10 +708,6 @@ async function finishImportWork(
       await client.query('COMMIT');
       return;
     }
-    const activeAccount = await client.query(
-      'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
-      [work.account_id],
-    );
     if (activeAccount.rowCount === 0) {
       await client.query(`UPDATE work_items SET status = 'accepted', queued_at = NULL WHERE id = $1`, [work.id]);
       await client.query(`UPDATE repository_imports SET status = 'accepted', updated_at = $2 WHERE id = $1`, [importing.id, outcome.now]);
