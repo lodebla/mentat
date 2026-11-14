@@ -62,7 +62,7 @@ const CompletionSpaceSchema = Type.Object(
 const ExerciseItemFields = {
   itemId: NonEmptyStringSchema,
   knowledgeTarget: NonEmptyStringSchema,
-  targetRevision: Type.Integer({ minimum: 1 }),
+  targetRevision: Type.Union([Type.Integer({ minimum: 1 }), NonEmptyStringSchema]),
   memoryMeasurement: MemoryMeasurementSchema,
   difficultyBand: DifficultyBandSchema,
   level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
