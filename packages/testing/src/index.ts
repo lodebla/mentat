@@ -16,6 +16,32 @@ const workerServer = resolve(repositoryRoot, 'apps/worker/src/main.ts');
 const cliEntrypoint = resolve(repositoryRoot, 'apps/cli/src/index.ts');
 const migrationCommand = ['db:migrate'];
 
+const activeEnvironments = new Set<() => Promise<void>>();
+let terminating = false;
+function terminateEnvironments(code: number): void {
+  if (terminating) return;
+  terminating = true;
+  void Promise.allSettled([...activeEnvironments].map((cleanup) => cleanup())).then(() => process.exit(code));
+}
+const onSigterm = () => terminateEnvironments(143);
+const onSigint = () => terminateEnvironments(130);
+
+function registerEnvironment(cleanup: () => Promise<void>): void {
+  if (activeEnvironments.size === 0) {
+    process.on('SIGTERM', onSigterm);
+    process.on('SIGINT', onSigint);
+  }
+  activeEnvironments.add(cleanup);
+}
+
+function unregisterEnvironment(cleanup: () => Promise<void>): void {
+  activeEnvironments.delete(cleanup);
+  if (activeEnvironments.size === 0) {
+    process.off('SIGTERM', onSigterm);
+    process.off('SIGINT', onSigint);
+  }
+}
+
 export interface TestEnvironmentOptions {
   readonly clock?: Clock;
   readonly startWeb?: boolean;
@@ -94,19 +120,30 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
 
   let currentBaseUrl: string | null = null;
   const buildDirectory = resolve(repositoryRoot, 'apps/web', `.next-test-${databaseName}`);
-  const cleanup = async (): Promise<void> => {
-    try {
-      await stopProcesses(children);
-      await adminPool.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
-    } finally {
+  const { promise: initialized, resolve: finishInitialization } = Promise.withResolvers<void>();
+  let cleaning: Promise<void> | undefined;
+  const cleanup = (): Promise<void> => {
+    cleaning ??= (async () => {
       try {
-        await adminPool.end();
+        await stopProcesses(children);
+        await adminPool.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
       } finally {
-        rmSync(keyringDirectory, { recursive: true, force: true });
-        rmSync(buildDirectory, { recursive: true, force: true });
+        try {
+          await adminPool.end();
+        } finally {
+          rmSync(keyringDirectory, { recursive: true, force: true });
+          rmSync(buildDirectory, { recursive: true, force: true });
+          unregisterEnvironment(cleanupOnSignal);
+        }
       }
-    }
+    })();
+    return cleaning;
   };
+  const cleanupOnSignal = async (): Promise<void> => {
+    await initialized;
+    await cleanup();
+  };
+  registerEnvironment(cleanupOnSignal);
   let closed = false;
 
   try {
@@ -211,6 +248,8 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   } catch (error) {
     await cleanup().catch(() => undefined);
     throw error;
+  } finally {
+    finishInitialization();
   }
 }
 
