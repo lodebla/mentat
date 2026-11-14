@@ -181,6 +181,38 @@ it('keeps a live provider invocation when another worker starts', async () => {
   expect(providerCalls).toBe(1);
 }, 120_000);
 
+it('recovers a delivered roadmap job interrupted while waiting for a slot', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  const project = await client.createProject({ commandId: newCommandId(), topic: 'SQL slot interrotto', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
+  while ((await client.getProject(project.projectId)).status !== 'ready') await delay(100);
+  performanceId = crypto.randomUUID();
+  await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+  const pool = createDatabase(environment.databaseUrl).pool;
+  const blocker = await pool.connect();
+  try {
+    for (let slot = 1; slot <= 4; slot++) await blocker.query('SELECT pg_advisory_lock($1, $2)', [1296389185, slot]);
+    await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    const deadline = Date.now() + 30_000;
+    let waiting = false;
+    while (Date.now() < deadline && !waiting) {
+      const result = await pool.query(`SELECT 1 FROM worker_executions WHERE project_id = $1 AND work_type = 'generate_roadmap' AND started_at IS NULL AND completed_at IS NULL`, [project.projectId]);
+      waiting = result.rowCount === 1;
+      if (!waiting) await delay(100);
+    }
+    expect(waiting).toBe(true);
+    await environment.killWorkers();
+  } finally {
+    await blocker.query('SELECT pg_advisory_unlock_all()');
+    blocker.release();
+    await pool.end();
+  }
+  await environment.startWorker();
+  const deadline = Date.now() + 30_000;
+  let snapshot = await client.getProject(project.projectId);
+  while (Date.now() < deadline && snapshot.roadmap?.status !== 'proposed') { await delay(100); snapshot = await client.getProject(project.projectId); }
+  expect(snapshot.roadmap?.status).toBe('proposed');
+}, 120_000);
+
 it('reuses an output stored before a worker crash without another provider call', async () => {
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
   const project = await client.createProject({ commandId: newCommandId(), topic: 'SQL ripresa', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
