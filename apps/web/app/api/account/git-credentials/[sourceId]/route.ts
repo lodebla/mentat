@@ -16,7 +16,9 @@ export async function DELETE(
   const { sourceId } = await context.params;
   if (!Value.Check(UuidSchema, sourceId)) return errorResponse('not_found', 'Git source not found.', 404);
   const client = await route.runtime.database.pool.connect();
+  const lock = `mentat:git-credential:${route.session.accountId}:${sourceId}`;
   try {
+    await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [lock]);
     await client.query('BEGIN');
     const owner = await client.query<{ project_id: string }>(
       `SELECT project_id FROM repository_sources WHERE id = $1 AND account_id = $2
@@ -67,6 +69,7 @@ export async function DELETE(
     await client.query('ROLLBACK').catch(() => undefined);
     return errorResponse('credential_store_locked', 'Impossibile scollegare la credenziale Git.', 503);
   } finally {
+    await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [lock]).catch(() => undefined);
     client.release();
   }
 }

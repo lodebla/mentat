@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, RepositoryImportReportView, Session, TesterViewState } from '@mentat/contract';
+import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, Session, TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, provisionalKey, type ProvisionalDisplay } from './provisional-state';
@@ -102,11 +102,20 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   const [repositoryReportReasons, setRepositoryReportReasons] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [repositoryReports, setRepositoryReports] = useState<ReadonlyMap<string, RepositoryImportReportView>>(() => new Map());
   const [repositoryReferences, setRepositoryReferences] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [repositoryPrivate, setRepositoryPrivate] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const [repositoryTokens, setRepositoryTokens] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [providerDisclosures, setProviderDisclosures] = useState<readonly ProviderDisclosure[] | null>(null);
   const [repositoryHistory, setRepositoryHistory] = useState<ReadonlyMap<string, { events: readonly ProjectEvent[]; nextBefore: number | null }>>(() => new Map());
   const pendingFocusCommands = useRef(new Map<string, PendingFocusCommand>());
   const staleFocusProjects = useRef(new Set<string>());
   const active = useRef(false);
   const pendingStorageKey = pendingCommandStorageKey(account.accountId);
+
+  useEffect(() => {
+    let mounted = true;
+    void client.getProviderDisclosures().then((items) => { if (mounted) setProviderDisclosures(items); }).catch(() => undefined);
+    return () => { mounted = false; };
+  }, [client]);
 
   useEffect(() => {
     const restored = restorePendingCommand(pendingStorageKey);
@@ -186,6 +195,8 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       || event.type === 'repository_import_failed'
       || event.type === 'repository_import_succeeded'
       || event.type === 'repository_import_cancelled'
+      || event.type === 'repository_credential_disconnected'
+      || event.type === 'repository_credential_connected'
       || event.type === 'performances_confirmed'
       || event.type === 'performance_proposal_accepted'
       || event.type === 'performance_proposal_completed'
@@ -491,10 +502,18 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
     setRepositoryBusy(projectId);
     setMessage('Invio del comando di importazione…');
     try {
+      const snapshot = projectSnapshots.get(projectId);
+      const isPrivate = repositoryPrivate.get(projectId) ?? snapshot?.repositoryImport?.private ?? false;
+      const token = repositoryTokens.get(projectId) ?? '';
+      if (isPrivate && token) {
+        await client.saveGitCredential({ sourceId: projectId, origin: new URL(repositoryUrl).origin, token });
+        setRepositoryTokens((current) => new Map(current).set(projectId, ''));
+      }
       const receipt = await client.importRepository(projectId, {
         commandId: newCommandId(),
         url: repositoryUrl,
         ...(selectedReference ? { reference: selectedReference } : {}),
+        ...(isPrivate ? { private: true } : {}),
       });
       setMessage('Importazione accettata. Attendo la conferma del worker.');
       subscribeProject(projectId, receipt.seq - 1);
@@ -504,6 +523,35 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       setRepositoryBusy(null);
     }
   }
+  async function disconnectRepositoryCredential(projectId: string, sourceId: string) {
+    setRepositoryBusy(projectId);
+    try {
+      const result = await client.disconnectGitCredential(sourceId);
+      setMessage(result.message);
+      applySnapshot(await client.getProject(projectId));
+    } catch (error) {
+      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile scollegare la credenziale.');
+    } finally {
+      setRepositoryBusy(null);
+    }
+  }
+  async function reconnectRepositoryCredential(projectId: string, sourceId: string, url: string) {
+    const token = repositoryTokens.get(projectId) ?? '';
+    if (!token) return;
+    setRepositoryBusy(projectId);
+    try {
+      await client.saveGitCredential({ sourceId, origin: new URL(url).origin, token });
+      setRepositoryTokens((current) => new Map(current).set(projectId, ''));
+      applySnapshot(await client.getProject(projectId));
+      setMessage('Credenziale Git collegata.');
+    } catch (error) {
+      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile collegare la credenziale.');
+    } finally {
+      setRepositoryBusy(null);
+    }
+  }
+
+
   async function cancelRepositoryImport(projectId: string) {
     setRepositoryBusy(projectId);
     try {
@@ -637,6 +685,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
             const repositoryReference = repositoryReferences.get(project.projectId) ?? '';
             const selectedReason = repositoryReportReasons.get(project.projectId) ?? '';
             const repositoryReport = repositoryReports.get(project.projectId);
+            const isPrivate = repositoryPrivate.get(project.projectId) ?? repositoryImport?.private ?? false;
             const excludedEntries = repositoryReport?.entries ?? repositorySource?.snapshot.importReport.excluded ?? [];
             const provisionals = [...provisionalTurns].filter(([key]) => key.startsWith(`${project.projectId}:`));
             return (
@@ -710,6 +759,15 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                 {snapshot?.status === 'ready' && (
                   <section aria-label={`Repository Git per ${snapshot.topic}`}>
                     <h3>Repository Git</h3>
+                    {(repositorySource?.private || repositoryImport?.private) && (
+                      <div>
+                        <p>{(repositorySource?.credential ?? repositoryImport?.credential)
+                          ? `Token Git · ultimi quattro: ${(repositorySource?.credential ?? repositoryImport?.credential)?.lastFour ?? 'non disponibili'} · collegato il ${(repositorySource?.credential ?? repositoryImport?.credential)?.linkedAt}`
+                          : 'Credenziale Git da ricollegare.'}</p>
+                        <p>La revoca del token sul servizio Git resta a tuo carico.</p>
+                        <button type="button" disabled={repositoryBusy !== null} onClick={() => void disconnectRepositoryCredential(project.projectId, repositorySource?.sourceId ?? project.projectId)}>Scollega</button>
+                      </div>
+                    )}
                     <button type="button" onClick={() => void loadRepositoryHistory(project.projectId)}>Cronologia importazioni</button>
                     {repositoryHistory.has(project.projectId) && (
                       <section aria-label="Cronologia importazioni">
@@ -732,6 +790,13 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                     )}
                     {repositorySource ? (
                       <>
+                        {repositorySource.private && !repositorySource.credential && (
+                          <form onSubmit={(event) => { event.preventDefault(); void reconnectRepositoryCredential(project.projectId, repositorySource.sourceId, repositorySource.url); }}>
+                            <label htmlFor={`reconnect-token-${project.projectId}`}>Token Git personale</label>
+                            <input id={`reconnect-token-${project.projectId}`} type="password" autoComplete="off" required value={repositoryTokens.get(project.projectId) ?? ''} onChange={(event) => { const value = event.currentTarget.value; setRepositoryTokens((current) => new Map(current).set(project.projectId, value)); }} />
+                            <button type="submit" disabled={repositoryBusy !== null}>Ricollega</button>
+                          </form>
+                        )}
                         <p>Riferimento completo: <code>{repositorySource.ref}</code></p>
                         <p>Commit immutabile: <code>{repositorySource.snapshot.commit}</code></p>
                         <p>
@@ -781,7 +846,11 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                             <button
                               type="button"
                               disabled={repositoryBusy !== null}
-                              onClick={() => setRepositoryUrl(project.projectId, repositoryImport.redirectUrl ?? '')}
+                              onClick={() => {
+                                void disconnectRepositoryCredential(project.projectId, project.projectId);
+                                setRepositoryTokens((current) => new Map(current).set(project.projectId, ''));
+                                setRepositoryUrl(project.projectId, repositoryImport.redirectUrl ?? '');
+                              }}
                             >
                               Usa il nuovo indirizzo
                             </button>
@@ -811,6 +880,19 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                             void startRepositoryImport(project.projectId, repositoryUrl, repositoryReference);
                           }}>
                             <fieldset disabled={repositoryImport?.status === 'importing'}>
+                            <label>
+                              <input type="checkbox" checked={isPrivate} onChange={(event) => { const checked = event.currentTarget.checked; setRepositoryPrivate((current) => new Map(current).set(project.projectId, checked)); }} />
+                              Repository privato
+                            </label>
+                            {isPrivate && (
+                              <div>
+                                <p>Usa un token in sola lettura limitato a questo repository.</p>
+                                <p>Istruzioni: <a href="https://docs.github.com/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens">GitHub</a> · <a href="https://docs.gitlab.com/user/profile/personal_access_tokens/">GitLab</a> · <a href="https://forgejo.org/docs/latest/user/token-scope/">Forgejo/Gitea</a></p>
+                                <p>Il contenuto verrà inviato a: {providerDisclosures === null ? 'informativa non disponibile' : providerDisclosures.length === 0 ? 'nessun provider configurato' : providerDisclosures.map((item) => `${item.provider} ${item.model} (${item.role})`).join(', ')}.</p>
+                                <label htmlFor={`repository-token-${project.projectId}`}>Token Git personale</label>
+                                <input id={`repository-token-${project.projectId}`} type="password" autoComplete="off" value={repositoryTokens.get(project.projectId) ?? ''} onChange={(event) => { const value = event.currentTarget.value; setRepositoryTokens((current) => new Map(current).set(project.projectId, value)); }} required={!repositoryImport?.credential || repositoryImport.errorCode === 'token_rejected'} />
+                              </div>
+                            )}
                             <label htmlFor={`repository-url-${project.projectId}`}>URL HTTPS del repository</label>
                             <input
                               id={`repository-url-${project.projectId}`}
@@ -829,8 +911,8 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                               maxLength={1024}
                               placeholder="refs/heads/main, refs/tags/v1.0 o SHA del commit"
                             />
-                            <button type="submit" disabled={repositoryBusy !== null || busy}>
-                              {repositoryBusy === project.projectId || repositoryImport?.status === 'importing' ? 'Importazione in corso…' : repositoryImport?.status === 'failed' ? 'Riprova' : 'Importa repository'}
+                            <button type="submit" disabled={repositoryBusy !== null || busy || (isPrivate && providerDisclosures === null)}>
+                              {repositoryBusy === project.projectId || repositoryImport?.status === 'importing' ? 'Importazione in corso…' : repositoryImport?.errorCode === 'token_rejected' ? 'Aggiorna token e importa' : repositoryImport?.errorCode === 'credential_missing' ? 'Ricollega e importa' : repositoryImport?.status === 'failed' ? 'Riprova' : 'Importa repository'}
                             </button>
                             </fieldset>
                           </form>

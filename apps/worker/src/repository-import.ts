@@ -53,6 +53,9 @@ interface ProjectSnapshotRow {
   readonly status: ProjectSnapshot['status'];
   readonly created_at: Date;
   readonly updated_at: Date;
+  readonly source_private: boolean | null;
+  readonly import_private: boolean | null;
+  readonly git_credential: { kind: 'git_token'; lastFour: string | null; linkedAt: string } | null;
   readonly source_id: string | null;
   readonly source_url: string | null;
   readonly source_ref: string | null;
@@ -325,6 +328,8 @@ async function startGitBridge(repositoryUrl: string, token: string | undefined, 
         method: request.method as 'GET' | 'POST',
         ...(body === undefined ? {} : { body }),
         headers: (url) => token && url.origin === new URL(repositoryUrl).origin
+          && ((url.pathname.endsWith('/info/refs') && url.searchParams.get('service') === 'git-upload-pack')
+            || url.pathname.endsWith('/git-upload-pack'))
           ? { ...headers, authorization: `Basic ${Buffer.from(`git:${token}`).toString('base64')}` }
           : headers,
       });
@@ -537,6 +542,11 @@ async function readProjectSnapshot(
   const result = await client.query<ProjectSnapshotRow>(
     `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at,
             source.id AS source_id, source.url AS source_url, source.ref AS source_ref,
+            source.private AS source_private, latest.private AS import_private,
+            (SELECT jsonb_build_object('kind', c.kind, 'lastFour', c.last_four,
+              'linkedAt', to_char(c.linked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+             FROM secret_credentials c WHERE c.account_id = p.account_id AND c.kind = 'git_token'
+               AND c.source_id = COALESCE(source.id, p.id) LIMIT 1) AS git_credential,
             snapshot.id AS snapshot_id, snapshot.commit_id AS snapshot_commit, snapshot.ref AS snapshot_ref,
             snapshot.created_at AS snapshot_created_at, snapshot.counts AS snapshot_counts,
             snapshot.import_report AS snapshot_report,
@@ -567,6 +577,7 @@ async function readProjectSnapshot(
     ? {
         sourceId: row.source_id,
         url: row.source_url,
+        ...(row.source_private ? { private: true, credential: row.git_credential } : {}),
         ref: row.source_ref,
         snapshot: {
           snapshotId: row.snapshot_id,
@@ -596,6 +607,7 @@ async function readProjectSnapshot(
         reference: row.import_reference,
         availableReferences: row.import_available_references ?? [],
         ...(row.import_redirect_url ? { redirectUrl: row.import_redirect_url } : {}),
+        ...(row.import_private ? { private: true, credential: row.git_credential } : {}),
         ...(row.import_error_code ? { errorCode: row.import_error_code } : {}),
         ...(row.import_message ? { message: row.import_message } : {}),
       }

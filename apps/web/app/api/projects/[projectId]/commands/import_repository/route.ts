@@ -5,10 +5,11 @@ import {
   type AcceptedReceipt,
   type ProjectSnapshot,
 } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, readObjectLifecycleEvent, readProjectSessionFocus, repositoryImportWorkType } from '@mentat/db';
+import { appendProjectEvent, canonicalJson, readObjectLifecycleEvent, repositoryImportWorkType } from '@mentat/db';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
 import { enqueueWork, getRuntime } from '../../../../../../src/lib/runtime';
+import { readProjectSnapshot } from '../../../../../../src/lib/projects';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -165,6 +166,13 @@ export async function POST(
         [projectId],
       );
       const priorImport = priorImportResult.rows[0];
+      if (priorImport?.status === 'redirect_required' && priorImport.url !== normalized.href) {
+        await poolClient.query(
+          `DELETE FROM secret_credentials WHERE owner_kind = 'account' AND account_id = $1
+           AND kind = 'git_token' AND source_id = $2 AND source_origin <> $3`,
+          [session.accountId, projectId, new URL(normalized.href).origin],
+        );
+      }
       if (input.reference !== undefined && priorImport?.status === 'awaiting_reference') {
         if (priorImport.url !== normalized.href) {
           await poolClient.query('ROLLBACK');
@@ -194,23 +202,6 @@ export async function POST(
         seq,
         acceptedAt,
       };
-      const snapshot: ProjectSnapshot = {
-        projectId,
-        topic: project.topic,
-        goal: project.goal,
-        status: project.status,
-        focus: await readProjectSessionFocus(poolClient, projectId) as ProjectSnapshot['focus'],
-        asOfSeq: seq,
-        createdAt: project.created_at.toISOString(),
-        updatedAt: acceptedAt,
-        repositorySource: null,
-        repositoryImport: {
-          status: 'importing',
-          url: normalized.href,
-          reference: input.reference ?? null,
-          availableReferences: [],
-        },
-      };
 
       await poolClient.query(
         `INSERT INTO commands (account_id, command_id, command_type, payload, project_id, work_id, seq, receipt, accepted_at)
@@ -229,6 +220,8 @@ export async function POST(
         [repositoryImportId, session.accountId, projectId, input.commandId, workId, normalized.href, input.reference ?? null, now, input.private ?? false],
       );
       await poolClient.query('UPDATE projects SET updated_at = $2 WHERE id = $1', [projectId, now]);
+      const snapshot = await readProjectSnapshot(poolClient, session.accountId, projectId);
+      if (!snapshot) throw new Error('Project unavailable');
       await appendProjectEvent(poolClient, {
         projectId,
         eventId,
@@ -236,7 +229,7 @@ export async function POST(
         now,
         causedBy: input.commandId,
         refs: { projectId, repositoryImportId, workId },
-        data: snapshot,
+        data: { ...snapshot, asOfSeq: seq },
       });
       await poolClient.query('COMMIT');
       shouldQueue = true;
