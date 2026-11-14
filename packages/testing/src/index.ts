@@ -93,6 +93,20 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   childEnvironment.NEXT_DIST_DIR = `.next-test-${databaseName}`;
 
   let currentBaseUrl: string | null = null;
+  const buildDirectory = resolve(repositoryRoot, 'apps/web', `.next-test-${databaseName}`);
+  const cleanup = async (): Promise<void> => {
+    try {
+      await stopProcesses(children);
+      await adminPool.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+    } finally {
+      try {
+        await adminPool.end();
+      } finally {
+        rmSync(keyringDirectory, { recursive: true, force: true });
+        rmSync(buildDirectory, { recursive: true, force: true });
+      }
+    }
+  };
   let closed = false;
 
   try {
@@ -191,17 +205,11 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
       async close() {
         if (closed) return;
         closed = true;
-        await stopProcesses(children);
-        await adminPool.query(`DROP DATABASE IF EXISTS \"${databaseName}\" WITH (FORCE)`);
-        await adminPool.end();
-        rmSync(keyringDirectory, { recursive: true, force: true });
+        await cleanup();
       },
     };
   } catch (error) {
-    await stopProcesses(children);
-    await adminPool.query(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`).catch(() => undefined);
-    await adminPool.end();
-    rmSync(keyringDirectory, { recursive: true, force: true });
+    await cleanup().catch(() => undefined);
     throw error;
   }
 }

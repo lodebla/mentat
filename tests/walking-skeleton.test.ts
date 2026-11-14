@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId, type MentatApiError } from '../packages/sdk/src/index';
@@ -50,7 +52,10 @@ describe('walking skeleton public API and CLI', () => {
   }, 90_000);
 
   afterAll(async () => {
-    await environment?.close();
+    if (!environment) return;
+    const buildDirectory = resolve(process.cwd(), 'apps/web', `.next-test-${environment.databaseName}`);
+    await environment.close();
+    expect(existsSync(buildDirectory)).toBe(false);
   }, 30_000);
 
   it('protects access, accepts a command, completes it through the worker, streams the fact, and remains idempotent after restart', async () => {
