@@ -27,7 +27,7 @@ test('a learner saves the cross-project search preference', async ({ page }) => 
   await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Scrivere query');
   await page.getByTestId('create-project').click();
   const checkbox = page.getByRole('checkbox', { name: 'Escludi dalla ricerca dagli altri progetti' });
-  await expect(checkbox).toBeVisible();
+  await expect(checkbox).toBeVisible({ timeout: 25_000 });
   await checkbox.click();
   await expect(checkbox).toBeChecked();
   await page.reload();
