@@ -9,6 +9,9 @@ import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from
 
 let environment: TestEnvironment;
 let root: string;
+const previousGlobalGitConfig = process.env.GIT_CONFIG_GLOBAL;
+const previousSystemGitConfig = process.env.GIT_CONFIG_SYSTEM;
+const previousRepositoryRoot = process.env.MENTAT_REPOSITORY_ROOT;
 let cookie = '';
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -53,9 +56,12 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await environment?.close();
-  delete process.env.MENTAT_REPOSITORY_ROOT;
-  delete process.env.GIT_CONFIG_GLOBAL;
-  delete process.env.GIT_CONFIG_SYSTEM;
+  if (previousRepositoryRoot === undefined) delete process.env.MENTAT_REPOSITORY_ROOT;
+  else process.env.MENTAT_REPOSITORY_ROOT = previousRepositoryRoot;
+  if (previousGlobalGitConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+  else process.env.GIT_CONFIG_GLOBAL = previousGlobalGitConfig;
+  if (previousSystemGitConfig === undefined) delete process.env.GIT_CONFIG_SYSTEM;
+  else process.env.GIT_CONFIG_SYSTEM = previousSystemGitConfig;
   if (root) rmSync(root, { recursive: true, force: true });
 }, 30_000);
 

@@ -68,3 +68,43 @@ test('does not offer local folders when no root is configured', async ({ page })
     await environment.close();
   }
 });
+
+test('a detached local HEAD is shown as a commit and requires a branch for an update', async ({ page }) => {
+  const root = mkdtempSync(join(tmpdir(), 'mentat-g07-detached-'));
+  const repository = join(root, 'learner', 'detached');
+  mkdirSync(repository, { recursive: true });
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: repository, stdio: 'ignore' });
+  git('init', '-b', 'main');
+  git('config', 'user.name', 'Learner');
+  git('config', 'user.email', 'learner@example.test');
+  writeFileSync(join(repository, 'README.md'), 'committed\n');
+  git('add', '.');
+  git('commit', '-m', 'initial');
+  git('checkout', '--detach');
+  process.env.MENTAT_REPOSITORY_ROOT = root;
+  const environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true });
+  try {
+    await page.goto(`${environment.baseUrl}/bootstrap`);
+    await page.getByLabel('Codice monouso').fill(await createBootstrapCode(environment));
+    await page.getByLabel('Email').fill('detached-browser@example.test');
+    await page.getByLabel('Nome utente (opzionale)').fill('learner');
+    await page.getByLabel('Anno di nascita (raccogliamo solo l’anno)').fill('1990');
+    await page.getByLabel('Password (almeno 12 caratteri)').fill('a-browser-test-password');
+    await page.getByTestId('bootstrap-submit').click();
+    await page.waitForURL(`${environment.baseUrl}/`);
+    await page.getByTestId('telemetry-choice-submit').click();
+    await page.getByLabel('Argomento').fill('HEAD staccato');
+    await page.getByLabel('Cosa ti aspetti di sapere?').fill('Git');
+    await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Leggere il codice');
+    await page.getByRole('button', { name: 'Crea progetto' }).click();
+    await page.getByRole('button', { name: 'Cartella locale' }).click();
+    await page.getByLabel('Repository locale', { exact: true }).selectOption('detached');
+    await page.getByRole('button', { name: 'Importa cartella locale' }).click();
+    await expect(page.getByText('HEAD era staccato: per un aggiornamento scegli un branch.')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/Riferimento completo:/)).toContainText(/[0-9a-f]{40}/);
+  } finally {
+    await environment.close();
+    delete process.env.MENTAT_REPOSITORY_ROOT;
+    rmSync(root, { recursive: true, force: true });
+  }
+});

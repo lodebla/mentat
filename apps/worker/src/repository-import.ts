@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
@@ -387,7 +387,7 @@ async function startGitBridge(repositoryUrl: string, timer?: RepositoryTimer, si
 async function startLocalGitBridge(repositoryDirectory: string, environment: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<GitBridge> {
   let transferredBytes = 0;
   let failure: BridgeFailure | undefined;
-  const children = new Set<ReturnType<typeof spawn>>();
+  const children = new Set<ChildProcess>();
   const abort = () => { for (const child of children) child.kill('SIGKILL'); };
   signal?.addEventListener('abort', abort, { once: true });
   const count = (bytes: number) => {
