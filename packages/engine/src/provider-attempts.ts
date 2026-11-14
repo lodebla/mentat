@@ -114,8 +114,8 @@ export const ROLE_INVOCATION_LIMITS: Readonly<Record<Exclude<ProviderRole, 'tuto
   solver: 1,
   exercise_generator: 1,
   continuity_summary: 2,
-  // Faults consume the attempts these generators already have: 1 + 3 corrections + 1 restart; 3 attempts.
-  roadmap_generator: 5,
+  // A roadmap cycle has one initial invocation and three corrections; a restart starts a separate cycle.
+  roadmap_generator: 4,
   artifact_generator: 3,
 };
 

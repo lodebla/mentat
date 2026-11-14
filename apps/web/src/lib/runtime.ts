@@ -8,6 +8,7 @@ import {
   exerciseEvaluationQueue,
   projectCreationQueue,
   performanceProposalQueue,
+  roadmapGenerationQueue,
   queueForWorkType,
   repositoryImportQueue,
   secretRotationQueue,
@@ -85,6 +86,7 @@ async function startRuntime(): Promise<WebRuntime> {
     await boss.createQueue(projectCreationQueue);
     await boss.createQueue(repositoryImportQueue);
     await boss.createQueue(performanceProposalQueue);
+    await boss.createQueue(roadmapGenerationQueue);
     await boss.createQueue(exerciseEvaluationQueue);
     await boss.createQueue(secretRotationQueue);
     eventListener = await database.pool.connect();
@@ -124,10 +126,10 @@ export async function enqueueWork(runtime: WebRuntime, workId: string): Promise<
     [workId],
   );
   const queue = queueForWorkType(found.rows[0]?.work_type ?? '');
-  if (queue === exerciseEvaluationQueue || queue === performanceProposalQueue) {
+  if (queue === exerciseEvaluationQueue || queue === performanceProposalQueue || queue === roadmapGenerationQueue || queue === repositoryImportQueue) {
     await claimWorkForQueue(runtime.database.pool, workId, runtime.clock.now(), (client) =>
       runtime.boss.send(queue, { workId }, {
-        id: randomUUID(), retryLimit: 0, priority: 1,
+        id: randomUUID(), retryLimit: 0, priority: queue === repositoryImportQueue ? -1 : 1,
         db: { executeSql: (text, values) => client.query(text, values) },
       }));
     return;
