@@ -158,6 +158,29 @@ it('uses finite corrections and one new cycle, then refuses a blocking proposal'
   expect(response.status).toBe(409);
 }, 120_000);
 
+it('keeps a live provider invocation when another worker starts', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  const project = await client.createProject({ commandId: newCommandId(), topic: 'SQL worker concorrenti', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
+  while ((await client.getProject(project.projectId)).status !== 'ready') await delay(100);
+  performanceId = crypto.randomUUID();
+  await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+  providerCalls = 0;
+  const arrived = Promise.withResolvers<void>();
+  holdProvider = arrived.resolve;
+  await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+  await arrived.promise;
+  await environment.startWorker();
+  await delay(3_000);
+  holdProvider = null;
+  releaseProvider?.();
+  releaseProvider = null;
+  const deadline = Date.now() + 30_000;
+  let snapshot = await client.getProject(project.projectId);
+  while (Date.now() < deadline && snapshot.roadmap?.status !== 'proposed') { await delay(100); snapshot = await client.getProject(project.projectId); }
+  expect(snapshot.roadmap?.status).toBe('proposed');
+  expect(providerCalls).toBe(1);
+}, 120_000);
+
 it('reuses an output stored before a worker crash without another provider call', async () => {
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
   const project = await client.createProject({ commandId: newCommandId(), topic: 'SQL ripresa', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });

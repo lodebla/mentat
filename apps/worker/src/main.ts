@@ -363,7 +363,7 @@ async function main(): Promise<void> {
   await boss.createQueue(exercisePreparationQueue);
   await boss.createQueue(secretRotationQueue);
   await boss.createQueue(exerciseEvaluationQueue);
-  await database.pool.query(`UPDATE work_items SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE work_type IN ('propose_performances', 'generate_roadmap') AND status = 'running'`);
+  await database.pool.query(`UPDATE work_items w SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE w.work_type IN ('propose_performances', 'generate_roadmap') AND w.status = 'running' AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id = w.id AND e.completed_at IS NULL)`);
   await database.pool.query(`UPDATE work_items w SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE w.work_type = 'prepare_exercise' AND w.status = 'running' AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id = w.id AND e.completed_at IS NULL)`);
   const providerVerifications: ProviderVerificationWorkerInput = {
     database,
