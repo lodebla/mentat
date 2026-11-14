@@ -82,6 +82,7 @@ test('a test learner reviews and explicitly approves a roadmap, then reconnects'
     await expect(review.getByRole('button', { name: 'Approva roadmap' })).toBeEnabled();
     await review.getByRole('button', { name: 'Approva roadmap' }).click();
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
+    await expect(editor.getByRole('button', { name: 'Conferma prestazioni' })).toBeDisabled();
     await page.reload();
     await expect(page.getByRole('region', { name: 'Roadmap per SQL' }).getByText('Roadmap approvata', { exact: false })).toBeVisible();
   } finally {

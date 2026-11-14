@@ -129,6 +129,19 @@ it('commits an explicit approval once and recovers it from the public snapshot a
   expect((await reconnected.getProject(projectId)).roadmap).toMatchObject({ status: 'approved', version: command.expectedVersion });
 }, 120_000);
 
+it('rejects direct performance changes after roadmap approval', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  const before = await client.getProject(projectId);
+  const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/commands/confirm_performances`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ commandId: newCommandId(), expectedVersion: before.performances!.version, performances: [{ id: performanceId, statement: 'Modificata' }] }),
+  });
+  expect(response.status).toBe(409);
+  const after = await client.getProject(projectId);
+  expect(after.performances?.confirmed).toEqual(before.performances?.confirmed);
+  expect(after.roadmap).toEqual(before.roadmap);
+});
+
 it('uses finite corrections and one new cycle, then refuses a blocking proposal', async () => {
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
   const project = await client.createProject({ commandId: newCommandId(), topic: 'SQL ripartenza', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
