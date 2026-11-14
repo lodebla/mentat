@@ -1,7 +1,9 @@
 import { UuidSchema } from '@mentat/contract';
+import { appendProjectEvent } from '@mentat/db';
 import { Value } from '@sinclair/typebox/value';
-import { credentialErrorResponse, credentialRouteContext } from '../../../../../src/lib/credentials';
+import { credentialRouteContext } from '../../../../../src/lib/credentials';
 import { errorResponse, jsonResponse } from '../../../../../src/lib/http';
+import { readProjectSnapshot } from '../../../../../src/lib/projects';
 
 export const runtime = 'nodejs';
 
@@ -12,12 +14,59 @@ export async function DELETE(
   const route = await credentialRouteContext(request, 'account');
   if (route instanceof Response) return route;
   const { sourceId } = await context.params;
-  if (!Value.Check(UuidSchema, sourceId)) return errorResponse('not_found', 'Git credential not found.', 404);
+  if (!Value.Check(UuidSchema, sourceId)) return errorResponse('not_found', 'Git source not found.', 404);
+  const client = await route.runtime.database.pool.connect();
   try {
-    const removed = await route.runtime.vault.deleteGitCredential(route.session.accountId, sourceId);
-    if (!removed) return errorResponse('not_found', 'Git credential not found.', 404);
+    await client.query('BEGIN');
+    const owner = await client.query<{ project_id: string }>(
+      `SELECT project_id FROM repository_sources WHERE id = $1 AND account_id = $2
+       UNION ALL SELECT id FROM projects WHERE id = $1 AND account_id = $2 LIMIT 1`,
+      [sourceId, route.session.accountId],
+    );
+    const projectId = owner.rows[0]?.project_id;
+    if (!projectId) {
+      await client.query('ROLLBACK');
+      return errorResponse('not_found', 'Git source not found.', 404);
+    }
+    const active = await client.query<{ id: string; work_id: string }>(
+      `SELECT i.id, i.work_id FROM repository_imports i JOIN work_items w ON w.id = i.work_id
+       WHERE i.project_id = $1 AND i.account_id = $2 AND i.private
+         AND i.status IN ('accepted', 'running') AND w.status IN ('accepted', 'running') FOR UPDATE OF w`,
+      [projectId, route.session.accountId],
+    );
+    const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [projectId, route.session.accountId]);
+    if (!project.rowCount) {
+      await client.query('ROLLBACK');
+      return errorResponse('not_found', 'Git source not found.', 404);
+    }
+    const removed = await client.query(
+      `DELETE FROM secret_credentials WHERE owner_kind = 'account' AND account_id = $1 AND kind = 'git_token' AND source_id = $2`,
+      [route.session.accountId, sourceId],
+    );
+    const importing = active.rows[0];
+    const now = route.runtime.clock.now();
+    if (importing) {
+      await client.query("UPDATE work_items SET status = 'completed', lease_token = NULL, completed_at = $2, outcome = $3::jsonb WHERE id = $1", [importing.work_id, now, JSON.stringify({ status: 'cancelled' })]);
+      await client.query("UPDATE repository_imports SET status = 'cancelled', message = 'Credenziale Git scollegata: da ricollegare.', completed_at = $2, updated_at = $2 WHERE id = $1", [importing.id, now]);
+      await client.query("SELECT pg_notify('repository_import_cancelled', $1)", [importing.work_id]);
+    }
+    if (removed.rowCount || importing) {
+      await client.query('UPDATE projects SET updated_at = $2 WHERE id = $1', [projectId, now]);
+      const snapshot = await readProjectSnapshot(client, route.session.accountId, projectId);
+      if (!snapshot) throw new Error('Project unavailable');
+      const seq = snapshot.asOfSeq + 1;
+      await appendProjectEvent(client, {
+        projectId, type: importing ? 'repository_import_cancelled' : 'repository_credential_disconnected', now,
+        refs: { projectId, sourceId, ...(importing ? { repositoryImportId: importing.id, workId: importing.work_id } : {}) },
+        data: { ...snapshot, asOfSeq: seq },
+      });
+    }
+    await client.query('COMMIT');
     return jsonResponse({ message: 'Token Git eliminato subito. Revocalo anche presso il servizio Git per questa origine.' });
-  } catch (error) {
-    return credentialErrorResponse(error);
+  } catch {
+    await client.query('ROLLBACK').catch(() => undefined);
+    return errorResponse('credential_store_locked', 'Impossibile scollegare la credenziale Git.', 503);
+  } finally {
+    client.release();
   }
 }

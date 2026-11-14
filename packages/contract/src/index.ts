@@ -421,6 +421,7 @@ export const ImportRepositoryRequestSchema = Type.Object(
     commandId: UuidV7Schema,
     url: Type.String({ minLength: 1, maxLength: 2048 }),
     reference: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
+    private: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false },
 );
@@ -689,6 +690,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('repository_redirect_required', ProjectSnapshotSchema),
   confirmedProjectEventSchema('repository_import_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('repository_import_succeeded', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('repository_credential_disconnected', ProjectSnapshotSchema),
   confirmedProjectEventSchema('repository_import_cancelled', ProjectSnapshotSchema),
   confirmedProjectEventSchema('performances_confirmed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('performance_proposal_accepted', ProjectSnapshotSchema),

@@ -17,6 +17,7 @@ import {
 } from '@mentat/engine';
 import type { ProjectSnapshot, RepositoryImportReport, RepositoryImportState, RepositoryReference } from '@mentat/contract';
 import { appendProjectEvent, readProjectSessionFocus, type DatabaseConnection, type DatabaseEventListener } from '@mentat/db';
+import type { CredentialVault } from '@mentat/secrets/vault';
 import { createRepositorySilenceTimer, type RepositoryTimer } from './repository-silence';
 
 const maximumPostBytes = 16 * 1024 * 1024;
@@ -41,6 +42,7 @@ interface ImportRow {
   readonly url: string;
   readonly reference: string | null;
   readonly available_references: RepositoryReference[];
+  readonly private: boolean;
   readonly status: string;
 }
 
@@ -283,7 +285,7 @@ async function streamResponseBody(
   response.end();
 }
 
-async function startGitBridge(repositoryUrl: string, timer?: RepositoryTimer, signal?: AbortSignal): Promise<GitBridge> {
+async function startGitBridge(repositoryUrl: string, token: string | undefined, timer?: RepositoryTimer, signal?: AbortSignal): Promise<GitBridge> {
   const allowedInternalHosts = parseInternalGitHosts();
   const egressPolicy = egressPolicyFor(repositoryUrl, allowedInternalHosts);
   const abortController = new AbortController();
@@ -322,11 +324,15 @@ async function startGitBridge(repositoryUrl: string, timer?: RepositoryTimer, si
         signal: abortController.signal,
         method: request.method as 'GET' | 'POST',
         ...(body === undefined ? {} : { body }),
-        headers: () => headers,
+        headers: (url) => token && url.origin === new URL(repositoryUrl).origin
+          ? { ...headers, authorization: `Basic ${Buffer.from(`git:${token}`).toString('base64')}` }
+          : headers,
       });
       remoteBase = repositoryBaseFromFinalUrl(remote.finalUrl);
       if (remote.status === 401 || remote.status === 403) {
-        bridgeFailure = { code: 'remote_rejected', message: 'Il server Git ha rifiutato l’accesso al repository.' };
+        bridgeFailure = token
+          ? { code: 'token_rejected', message: `Token non accettato da ${new URL(repositoryUrl).host}: aggiornalo.` }
+          : { code: 'remote_rejected', message: 'Il server Git ha rifiutato l’accesso al repository.' };
         remote.body.destroy();
         response.writeHead(502).end();
         return;
@@ -642,7 +648,7 @@ async function startImportWork(
       return null;
     }
     const importResult = await client.query<ImportRow>(
-      `SELECT id, account_id, project_id, command_id, work_id, url, reference, available_references, status
+      `SELECT id, account_id, project_id, command_id, work_id, url, reference, available_references, status, private
        FROM repository_imports WHERE work_id = $1 FOR UPDATE`,
       [workId],
     );
@@ -727,9 +733,9 @@ async function finishImportWork(
       sourceId = outcome.source.id;
       snapshotId = outcome.source.snapshotId;
       await client.query(
-        `INSERT INTO repository_sources (id, account_id, project_id, url, ref, current_snapshot_id, created_at)
-         VALUES ($1, $2, $3, $4, $5, NULL, $6)`,
-        [sourceId, work.account_id, work.project_id, outcome.source.url, outcome.source.reference, outcome.now],
+        `INSERT INTO repository_sources (id, account_id, project_id, url, ref, current_snapshot_id, created_at, private)
+         VALUES ($1, $2, $3, $4, $5, NULL, $6, $7)`,
+        [sourceId, work.account_id, work.project_id, outcome.source.url, outcome.source.reference, outcome.now, importing.private],
       );
       await client.query(
         `INSERT INTO repository_snapshots
@@ -796,7 +802,7 @@ async function finishImportWork(
   }
 }
 
-async function performImport(importing: ImportRow, timer?: RepositoryTimer, signal?: AbortSignal): Promise<
+async function performImport(importing: ImportRow, token: string | undefined, timer?: RepositoryTimer, signal?: AbortSignal): Promise<
   | { readonly status: 'awaiting_reference'; readonly references: readonly RepositoryReference[] }
   | { readonly status: 'completed'; readonly reference: string; readonly commit: string; readonly report: RepositoryImportReport; readonly entries: readonly IncludedRepositoryEntry[] }
 > {
@@ -814,7 +820,7 @@ async function performImport(importing: ImportRow, timer?: RepositoryTimer, sign
   try {
     await mkdir(home, { recursive: true });
     await runGit(['init', '--bare', '--quiet', '--template=/dev/null', repositoryDirectory], environment);
-    bridge = await startGitBridge(importing.url, timer, signal);
+    bridge = await startGitBridge(importing.url, token, timer, signal);
     const remoteRefsOutput = await runGit(['ls-remote', '--heads', '--tags', bridge.url], environment);
     const bridgeFailure = bridge.failure();
     if (bridgeFailure) throw new RepositoryImportFailure(bridgeFailure.code, bridgeFailure.message, bridgeFailure.redirectUrl);
@@ -881,6 +887,7 @@ async function performImport(importing: ImportRow, timer?: RepositoryTimer, sign
 
 async function processLockedRepositoryImport(
   database: DatabaseConnection,
+  vault: CredentialVault,
   now: () => Date,
   workId: string,
   timer?: RepositoryTimer,
@@ -890,7 +897,23 @@ async function processLockedRepositoryImport(
   if (!start) return;
   const { work, importing, lease } = start;
   try {
-    const result = await performImport(importing, timer, signal);
+    let token: string | undefined;
+    if (importing.private) {
+      const credential = (await vault.listGitCredentials(work.account_id)).find((item) =>
+        item.sourceId === work.project_id && item.origin === new URL(importing.url).origin);
+      if (credential) {
+        try {
+          token = await vault.readSecret({
+            ownerKind: 'account', kind: 'git_token', accountId: work.account_id,
+            credentialId: credential.credentialId, sourceId: work.project_id, origin: new URL(importing.url).origin,
+          }) ?? undefined;
+        } catch {
+          token = undefined;
+        }
+      }
+      if (!token) throw new RepositoryImportFailure('credential_missing', 'Credenziale Git da ricollegare.');
+    }
+    const result = await performImport(importing, token, timer, signal);
     if (result.status === 'awaiting_reference') {
       await finishImportWork(database, work, importing, lease, {
         status: 'awaiting_reference',
@@ -900,7 +923,7 @@ async function processLockedRepositoryImport(
       });
       return;
     }
-    const sourceId = randomUUID();
+    const sourceId = importing.private ? work.project_id : randomUUID();
     const snapshotId = randomUUID();
     await finishImportWork(database, work, importing, lease, {
       status: 'completed',
@@ -1001,7 +1024,7 @@ export async function recoverInterruptedRepositoryImports(database: DatabaseConn
   }
 }
 
-export async function processRepositoryImport(database: DatabaseConnection, now: () => Date, workId: string): Promise<void> {
+export async function processRepositoryImport(database: DatabaseConnection, vault: CredentialVault, now: () => Date, workId: string): Promise<void> {
   const client = await database.pool.connect();
   let acquired = false;
   const cancellation = new AbortController();
@@ -1016,7 +1039,7 @@ export async function processRepositoryImport(database: DatabaseConnection, now:
       [importLockKey(workId)],
     );
     acquired = lock.rows[0]?.acquired === true;
-    if (acquired) await processLockedRepositoryImport(database, now, workId, undefined, cancellation.signal);
+    if (acquired) await processLockedRepositoryImport(database, vault, now, workId, undefined, cancellation.signal);
   } finally {
     try {
       await client.query('UNLISTEN repository_import_cancelled');

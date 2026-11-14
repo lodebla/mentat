@@ -70,6 +70,7 @@ export async function POST(
   const payload = {
     url: normalized.href,
     ...(input.reference === undefined ? {} : { reference: input.reference }),
+    ...(input.private ? { private: true } : {}),
   };
   const poolClient = await runtime.database.pool.connect();
   let receipt: AcceptedReceipt;
@@ -223,9 +224,9 @@ export async function POST(
       );
       await poolClient.query(
         `INSERT INTO repository_imports
-           (id, account_id, project_id, command_id, work_id, url, reference, status, accepted_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'accepted', $8, $8)`,
-        [repositoryImportId, session.accountId, projectId, input.commandId, workId, normalized.href, input.reference ?? null, now],
+           (id, account_id, project_id, command_id, work_id, url, reference, status, accepted_at, updated_at, private)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'accepted', $8, $8, $9)`,
+        [repositoryImportId, session.accountId, projectId, input.commandId, workId, normalized.href, input.reference ?? null, now, input.private ?? false],
       );
       await poolClient.query('UPDATE projects SET updated_at = $2 WHERE id = $1', [projectId, now]);
       await appendProjectEvent(poolClient, {
