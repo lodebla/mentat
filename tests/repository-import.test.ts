@@ -562,6 +562,38 @@ describe('repository import public API', () => {
     }
   }, 90_000);
 
+  it('does not recreate a project erased during a download', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      const account = await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-erasure@example.test',
+        password: 'a-long-erasure-password', birthYear: 1990,
+      });
+      if ('message' in account) throw new Error(account.message);
+    }
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Erasure during import',
+      goal: { expectedKnowledge: 'Understand erasure.', expectedCapabilities: 'Discard late downloads.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>(), closed: Promise.withResolvers<void>() };
+    heldImport = gate;
+    try {
+      await client.importRepository(project.projectId, {
+        commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main',
+      });
+      await gate.entered.promise;
+      expect(await environment.runCli(['erase', '--project', project.projectId])).toBe('Project erased.');
+      gate.release.resolve();
+      await gate.closed.promise;
+      await expect(client.getProject(project.projectId)).rejects.toMatchObject({ status: 404 });
+      await expect(client.readRepositoryFile(project.projectId, 'README.md')).rejects.toMatchObject({ status: 404 });
+    } finally {
+      heldImport = null;
+      gate.release.resolve();
+    }
+  }, 90_000);
+
   it('resumes one interrupted import after a worker restart', async () => {
     const client = clientAtCurrentAddress();
     if (!cookie) {
