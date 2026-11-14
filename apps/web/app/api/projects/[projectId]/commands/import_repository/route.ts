@@ -63,7 +63,13 @@ export async function POST(
   if (!Value.Check(ImportRepositoryRequestSchema, input)) {
     return errorResponse('invalid_request', 'Provide a commandId, HTTPS repository URL, and optional reference.', 400);
   }
-  const normalized = normalizedRepositoryUrl(input.url);
+  const local = input.url.startsWith('local:');
+  const localPath = local ? input.url.slice('local:'.length) : '';
+  if (local && (runtime.auth.deploymentMode !== 'self-hosted' || !process.env.MENTAT_LOCAL_REPOSITORY_ROOT || !session.username
+    || !localPath || localPath.startsWith('/') || localPath.split('/').some((part) => !part || part === '.' || part === '..' || part.includes('\\')))) {
+    return errorResponse('invalid_request', 'Percorso locale non consentito.', 400);
+  }
+  const normalized = local ? { href: input.url } : normalizedRepositoryUrl(input.url);
   if (normalized.error) return errorResponse('invalid_request', normalized.error, 400);
 
   const now = runtime.clock.now();

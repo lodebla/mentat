@@ -18,6 +18,7 @@ import {
 import type { ProjectSnapshot, RepositoryImportReport, RepositoryImportState, RepositoryReference } from '@mentat/contract';
 import { appendProjectEvent, readProjectSessionFocus, type DatabaseConnection, type DatabaseEventListener } from '@mentat/db';
 import { createRepositorySilenceTimer, type RepositoryTimer } from './repository-silence';
+import { LocalRepositoryError, snapshotLocalRepository } from './local-repository';
 
 const maximumPostBytes = 16 * 1024 * 1024;
 const maximumTreeOutputBytes = 64 * 1024 * 1024;
@@ -42,6 +43,7 @@ interface ImportRow {
   readonly reference: string | null;
   readonly available_references: RepositoryReference[];
   readonly status: string;
+  readonly username: string | null;
 }
 
 interface ProjectSnapshotRow {
@@ -642,8 +644,9 @@ async function startImportWork(
       return null;
     }
     const importResult = await client.query<ImportRow>(
-      `SELECT id, account_id, project_id, command_id, work_id, url, reference, available_references, status
-       FROM repository_imports WHERE work_id = $1 FOR UPDATE`,
+      `SELECT i.id, i.account_id, i.project_id, i.command_id, i.work_id, i.url, i.reference, i.available_references, i.status,
+              (SELECT username FROM accounts WHERE id = i.account_id) AS username
+       FROM repository_imports i WHERE i.work_id = $1 FOR UPDATE`,
       [workId],
     );
     const importing = importResult.rows[0];
@@ -814,26 +817,48 @@ async function performImport(importing: ImportRow, timer?: RepositoryTimer, sign
   try {
     await mkdir(home, { recursive: true });
     await runGit(['init', '--bare', '--quiet', '--template=/dev/null', repositoryDirectory], environment);
-    bridge = await startGitBridge(importing.url, timer, signal);
-    const remoteRefsOutput = await runGit(['ls-remote', '--heads', '--tags', bridge.url], environment);
-    const bridgeFailure = bridge.failure();
+    let sourceUrl: string;
+    let requested = importing.reference;
+    let gitArguments: string[] = [];
+    if (importing.url.startsWith('local:')) {
+      const root = process.env.MENTAT_LOCAL_REPOSITORY_ROOT;
+      if (!root || !importing.username || process.env.MENTAT_DEPLOYMENT_MODE === 'managed') {
+        throw new RepositoryImportFailure('configuration_error', 'Cartella locale non disponibile.');
+      }
+      const localSource = join(temporaryDirectory, 'local.git');
+      await runGit(['init', '--bare', '--quiet', '--template=/dev/null', localSource], environment);
+      try {
+        const initialReference = await snapshotLocalRepository(root, importing.username, importing.url.slice(6), localSource, maximumTransferredBytes);
+        requested ??= initialReference;
+      } catch (error) {
+        if (error instanceof LocalRepositoryError) throw new RepositoryImportFailure('local_repository_invalid', error.message);
+        throw new RepositoryImportFailure('local_repository_invalid', 'Percorso locale non consentito o non disponibile.');
+      }
+      sourceUrl = localSource;
+      gitArguments = ['-c', 'protocol.file.allow=always'];
+    } else {
+      bridge = await startGitBridge(importing.url, timer, signal);
+      sourceUrl = bridge.url;
+    }
+    const remoteRefsOutput = await runGit([...gitArguments, 'ls-remote', '--heads', '--tags', sourceUrl], environment);
+    const bridgeFailure = bridge?.failure();
     if (bridgeFailure) throw new RepositoryImportFailure(bridgeFailure.code, bridgeFailure.message, bridgeFailure.redirectUrl);
     const references = parseReferences(remoteRefsOutput);
-    if (references.length === 0) {
+    if (references.length === 0 && !requested?.match(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)) {
       throw new RepositoryImportFailure('no_references', 'Il repository non pubblica branch o tag importabili.');
     }
-    const selected = resolveRequestedReference(importing.reference, references);
+    const selected = resolveRequestedReference(requested, references);
     if (selected.choices) return { status: 'awaiting_reference', references: selected.choices };
     if (!selected.selected) {
       throw new RepositoryImportFailure('reference_not_found', 'Scegli un branch, un tag o un commit disponibile.');
     }
     const fullReference = selected.selected;
     await runGit([
-      '-C', repositoryDirectory,
+      ...gitArguments, '-C', repositoryDirectory,
       'fetch', '--quiet', '--depth=1', '--no-tags', '--no-recurse-submodules', '--filter=blob:limit=1000000',
-      bridge.url, fullReference,
+      sourceUrl, fullReference,
     ], environment);
-    const fetchFailure = bridge.failure();
+    const fetchFailure = bridge?.failure();
     if (fetchFailure) throw new RepositoryImportFailure(fetchFailure.code, fetchFailure.message, fetchFailure.redirectUrl);
     const commitOutput = await runGit(['-C', repositoryDirectory, 'rev-parse', 'FETCH_HEAD^{commit}'], environment);
     const commit = commitOutput.toString('ascii').trim();
