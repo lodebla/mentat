@@ -174,6 +174,7 @@ export async function readProjectSnapshot(
       redirect_required: 'redirect_required',
       failed: 'failed',
       completed: 'completed',
+      cancelled: 'cancelled',
       replaced: 'failed',
     };
     const importStatus = project.import_status === null ? undefined : importStatuses[project.import_status];

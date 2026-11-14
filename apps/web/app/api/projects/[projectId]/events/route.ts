@@ -160,6 +160,18 @@ export async function GET(
         }
         const initial = firstWorkPoll;
         const now = runtimeState.clock.now().getTime();
+        const imports = await runtimeState.database.pool.query<{ id: string; accepted_seq: number; started_at: Date }>(
+          `SELECT id, accepted_seq, started_at FROM work_items
+           WHERE project_id = $1 AND work_type = 'import_repository' AND status = 'running' AND started_at IS NOT NULL`,
+          [projectId],
+        );
+        for (const importing of imports.rows) {
+          if (!sendProvisional({
+            v: 1, projectId, kind: 'work_progress', workId: importing.id,
+            afterSeq: Number(importing.accepted_seq),
+            elapsedSeconds: Math.max(0, Math.floor((now - importing.started_at.getTime()) / 1_000)),
+          })) return;
+        }
         for (const work of works) {
           let state = workStates.get(work.workId);
           if (!state) {

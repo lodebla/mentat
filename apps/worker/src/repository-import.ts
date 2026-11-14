@@ -259,10 +259,12 @@ async function streamResponseBody(
   response.end();
 }
 
-async function startGitBridge(repositoryUrl: string, timer?: RepositoryTimer): Promise<GitBridge> {
+async function startGitBridge(repositoryUrl: string, timer?: RepositoryTimer, signal?: AbortSignal): Promise<GitBridge> {
   const allowedInternalHosts = parseInternalGitHosts();
   const egressPolicy = egressPolicyFor(repositoryUrl, allowedInternalHosts);
   const abortController = new AbortController();
+  if (signal?.aborted) abortController.abort();
+  else signal?.addEventListener('abort', () => abortController.abort(), { once: true });
   let remoteBase = repositoryUrl;
   let transferredBytes = 0;
   let bridgeFailure: BridgeFailure | undefined;
@@ -515,6 +517,16 @@ async function startImportWork(
   const client = await database.pool.connect();
   try {
     await client.query('BEGIN');
+    const owner = await client.query<{ account_id: string }>('SELECT account_id FROM work_items WHERE id = $1', [workId]);
+    const accountId = owner.rows[0]?.account_id;
+    if (!accountId) {
+      await client.query('COMMIT');
+      return null;
+    }
+    const activeAccount = await client.query(
+      'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
+      [accountId],
+    );
     const workResult = await client.query<ImportWorkRow>(
       `SELECT id, account_id, project_id, command_id, status
        FROM work_items WHERE id = $1 FOR UPDATE`,
@@ -525,10 +537,6 @@ async function startImportWork(
       await client.query('COMMIT');
       return null;
     }
-    const activeAccount = await client.query(
-      'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
-      [work.account_id],
-    );
     if (activeAccount.rowCount === 0) {
       await client.query(`UPDATE work_items SET status = 'accepted', queued_at = NULL WHERE id = $1`, [workId]);
       await client.query('COMMIT');
@@ -588,6 +596,10 @@ async function finishImportWork(
   const client = await database.pool.connect();
   try {
     await client.query('BEGIN');
+    const activeAccount = await client.query(
+      'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
+      [work.account_id],
+    );
     const current = await client.query<ImportWorkRow & { lease_token: string | null }>(
       `SELECT id, account_id, project_id, command_id, status, lease_token FROM work_items WHERE id = $1 FOR UPDATE`,
       [work.id],
@@ -597,10 +609,6 @@ async function finishImportWork(
       await client.query('COMMIT');
       return;
     }
-    const activeAccount = await client.query(
-      'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
-      [work.account_id],
-    );
     if (activeAccount.rowCount === 0) {
       await client.query(`UPDATE work_items SET status = 'accepted', queued_at = NULL WHERE id = $1`, [work.id]);
       await client.query(`UPDATE repository_imports SET status = 'accepted', updated_at = $2 WHERE id = $1`, [importing.id, outcome.now]);
@@ -672,7 +680,7 @@ async function finishImportWork(
       type: outcome.eventType,
       now: outcome.now,
       causedBy: work.command_id,
-      refs: { projectId: work.project_id, repositoryImportId: importing.id, ...(sourceId ? { sourceId } : {}), ...(snapshotId ? { snapshotId } : {}) },
+      refs: { projectId: work.project_id, repositoryImportId: importing.id, workId: work.id, ...(sourceId ? { sourceId } : {}), ...(snapshotId ? { snapshotId } : {}) },
       data,
     });
     const workStatus = outcome.status === 'failed' ? 'failed' : 'completed';
@@ -689,7 +697,7 @@ async function finishImportWork(
   }
 }
 
-async function performImport(importing: ImportRow, timer?: RepositoryTimer): Promise<
+async function performImport(importing: ImportRow, timer?: RepositoryTimer, signal?: AbortSignal): Promise<
   | { readonly status: 'awaiting_reference'; readonly references: readonly RepositoryReference[] }
   | { readonly status: 'completed'; readonly reference: string; readonly commit: string; readonly report: RepositoryImportReport; readonly entries: readonly IncludedRepositoryEntry[] }
 > {
@@ -707,7 +715,7 @@ async function performImport(importing: ImportRow, timer?: RepositoryTimer): Pro
   try {
     await mkdir(home, { recursive: true });
     await runGit(['init', '--bare', '--quiet', '--template=/dev/null', repositoryDirectory], environment);
-    bridge = await startGitBridge(importing.url, timer);
+    bridge = await startGitBridge(importing.url, timer, signal);
     const remoteRefsOutput = await runGit(['ls-remote', '--heads', '--tags', bridge.url], environment);
     const bridgeFailure = bridge.failure();
     if (bridgeFailure) throw new RepositoryImportFailure(bridgeFailure.code, bridgeFailure.message, bridgeFailure.redirectUrl);
@@ -777,12 +785,13 @@ async function processLockedRepositoryImport(
   now: () => Date,
   workId: string,
   timer?: RepositoryTimer,
+  signal?: AbortSignal,
 ): Promise<void> {
   const start = await startImportWork(database, workId, now());
   if (!start) return;
   const { work, importing, lease } = start;
   try {
-    const result = await performImport(importing, timer);
+    const result = await performImport(importing, timer, signal);
     if (result.status === 'awaiting_reference') {
       await finishImportWork(database, work, importing, lease, {
         status: 'awaiting_reference',
@@ -859,20 +868,60 @@ export async function recoverInterruptedRepositoryImports(database: DatabaseConn
       client.release();
     }
   }
+  const directories = await readdir(tmpdir());
+  const candidates = directories.flatMap((name) => {
+    const match = /^mentat-repository-([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})-/i.exec(name);
+    return match?.[1] ? [match[1]] : [];
+  });
+  if (candidates.length === 0) return;
+  const abandoned = await database.pool.query<{ id: string }>(
+    `SELECT work_id AS id FROM repository_imports WHERE status = 'cancelled' AND work_id = ANY($1::uuid[])`,
+    [candidates],
+  );
+  for (const { id } of abandoned.rows) {
+    const prefix = `mentat-repository-${id}-`;
+    const matching = directories.filter((name) => name.startsWith(prefix));
+    if (matching.length === 0) continue;
+    const client = await database.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const lock = await client.query<{ acquired: boolean }>(
+        'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired',
+        [importLockKey(id)],
+      );
+      if (lock.rows[0]?.acquired) {
+        for (const name of matching) await rm(join(tmpdir(), name), { recursive: true, force: true });
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
 }
 
 export async function processRepositoryImport(database: DatabaseConnection, now: () => Date, workId: string): Promise<void> {
   const client = await database.pool.connect();
   let acquired = false;
+  const cancellation = new AbortController();
+  const onNotification = (notification: { channel: string; payload?: string }) => {
+    if (notification.channel === 'repository_import_cancelled' && notification.payload === workId) cancellation.abort();
+  };
   try {
+    client.on('notification', onNotification);
+    await client.query('LISTEN repository_import_cancelled');
     const lock = await client.query<{ acquired: boolean }>(
       'SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS acquired',
       [importLockKey(workId)],
     );
     acquired = lock.rows[0]?.acquired === true;
-    if (acquired) await processLockedRepositoryImport(database, now, workId);
+    if (acquired) await processLockedRepositoryImport(database, now, workId, undefined, cancellation.signal);
   } finally {
     try {
+      await client.query('UNLISTEN repository_import_cancelled');
+      client.off('notification', onNotification);
       if (acquired) await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [importLockKey(workId)]);
     } finally {
       client.release();
