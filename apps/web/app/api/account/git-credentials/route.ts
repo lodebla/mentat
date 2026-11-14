@@ -45,24 +45,25 @@ export async function PUT(request: Request): Promise<Response> {
     if (source.url && new URL(source.url).origin !== origin.origin) {
       return jsonResponse({ error: 'invalid_request', message: 'The credential origin must match the Git source.' }, 400);
     }
+    await client.query('BEGIN');
+    const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [source.project_id, context.session.accountId]);
+    if (!project.rowCount) {
+      await client.query('ROLLBACK');
+      return jsonResponse({ error: 'not_found', message: 'Git source not found.' }, 404);
+    }
     const credential = await context.runtime.vault.store({
       ownerKind: 'account', kind: 'git_token', accountId: context.session.accountId,
       sourceId: input.sourceId, origin: input.origin, token: input.token,
+    }, client);
+    const now = context.runtime.clock.now();
+    await client.query('UPDATE projects SET updated_at = $2 WHERE id = $1', [source.project_id, now]);
+    const snapshot = await readProjectSnapshot(client, context.session.accountId, source.project_id);
+    if (!snapshot) throw new Error('Project unavailable');
+    const seq = snapshot.asOfSeq + 1;
+    await appendProjectEvent(client, {
+      projectId: source.project_id, type: 'repository_credential_connected', now,
+      refs: { projectId: source.project_id, sourceId: input.sourceId }, data: { ...snapshot, asOfSeq: seq },
     });
-    await client.query('BEGIN');
-    const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [source.project_id, context.session.accountId]);
-    if (project.rowCount) {
-      const now = context.runtime.clock.now();
-      await client.query('UPDATE projects SET updated_at = $2 WHERE id = $1', [source.project_id, now]);
-      const snapshot = await readProjectSnapshot(client, context.session.accountId, source.project_id);
-      if (snapshot) {
-        const seq = snapshot.asOfSeq + 1;
-        await appendProjectEvent(client, {
-          projectId: source.project_id, type: 'repository_credential_connected', now,
-          refs: { projectId: source.project_id, sourceId: input.sourceId }, data: { ...snapshot, asOfSeq: seq },
-        });
-      }
-    }
     await client.query('COMMIT');
     return jsonResponse(credential);
   } catch (error) {

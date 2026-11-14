@@ -760,7 +760,7 @@ describe('repository import public API', () => {
       await client.saveGitCredential({ sourceId: project.projectId, origin: new URL(repositoryUrl).origin, token });
       const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${project.projectId}/commands/import_repository`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/private.git'), reference: 'refs/heads/main', private: true }),
+        body: JSON.stringify({ commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/private.git'), reference: repositoryCommit, private: true }),
       });
       expect(response.status).toBe(202);
       const receipt = await response.json() as { seq: number };
@@ -780,6 +780,12 @@ describe('repository import public API', () => {
       expect(retained.repositorySource).toMatchObject({ private: true, credential: null, snapshot: { commit: repositoryCommit } });
       expect(JSON.stringify(retained) + disconnectedStream).not.toContain(token);
       await expect(client.readRepositoryFile(project.projectId, 'README.md')).resolves.toMatchObject({ content: 'Repository fixture\n' });
+      await client.saveGitCredential({ sourceId: project.projectId, origin: new URL(repositoryUrl).origin, token });
+      const connectedStream = await awaitProjectEvent(project.projectId, retained.asOfSeq, 'repository_credential_connected');
+      expect((await client.getProject(project.projectId)).repositorySource).toMatchObject({
+        private: true, credential: { kind: 'git_token', lastFour: '4815' }, snapshot: { commit: repositoryCommit },
+      });
+      expect(connectedStream).not.toContain(token);
     } finally {
       expectedAuthorization = null;
     }
