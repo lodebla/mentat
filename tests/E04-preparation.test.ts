@@ -12,7 +12,7 @@ let server: Server;
 let performanceId = '';
 let solverInput = '';
 let projectId = '';
-let mode: 'keep' | 'revise' | 'hold' | 'invalid_draft' | 'invalid_final' | 'changed_target' | 'solver_fault' | 'solver_hang' = 'keep';
+let mode: 'keep' | 'revise' | 'hold' | 'invalid_draft' | 'invalid_final' | 'changed_target' | 'solver_fault' | 'solver_hang' | 'numeric_draft' | 'numeric_final' = 'keep';
 let providerCalls: string[] = [];
 let solverStarted: (() => void) | undefined;
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
@@ -49,7 +49,7 @@ it('requires an approved roadmap before accepting exercise preparation', async (
 }, 90_000);
 
 it('prepares an item through independent solver and reports admission in snapshot and history', async () => {
-  let item = { itemId: 'item1', knowledgeTarget: 't1', targetRevision: 'r1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: 'Quale join mantiene tutte le righe a sinistra?', options: [{ id: 'a', text: 'LEFT JOIN', correct: true }, { id: 'b', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 30, version: 1, status: 'draft' };
+  let item: { itemId: string; knowledgeTarget: string; targetRevision: string | number; memoryMeasurement: string; difficultyBand: string; level: number; type: string; prompt: string; options: { id: string; text: string; correct: boolean }[]; estimatedDurationSeconds: number; version: number; status: string } = { itemId: 'item1', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: 'Quale join mantiene tutte le righe a sinistra?', options: [{ id: 'a', text: 'LEFT JOIN', correct: true }, { id: 'b', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 30, version: 1, status: 'draft' };
   server = createServer((request, response) => {
     let body = '';
     request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
@@ -64,15 +64,15 @@ it('prepares an item through independent solver and reports admission in snapsho
       let output: unknown;
       if (name === 'propose_roadmap') output = {
         version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }],
-        targets: [{ id: 't1', conceptId: 'joins', revision: 'r1', statement: 'Spiegare una join', requiredLevel: 2 }, { id: 't2', conceptId: 'joins', revision: 'r1', statement: 'Scrivere una join', requiredLevel: 3 }, { id: 't3', conceptId: 'joins', revision: 'r1', statement: 'Scegliere una join', requiredLevel: 3 }],
+        targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }, { id: 't2', conceptId: 'joins', revision: 'r1', statement: 'Scrivere una join', requiredLevel: 3 }, { id: 't3', conceptId: 'joins', revision: 'r1', statement: 'Scegliere una join', requiredLevel: 3 }],
         performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }],
       };
       else if (name === 'submit_exercise_draft') {
-        item = { ...item, itemId: mode === 'keep' ? 'item1' : crypto.randomUUID() };
+        item = { ...item, targetRevision: mode === 'numeric_draft' ? 1 : '1', itemId: mode === 'keep' ? 'item1' : crypto.randomUUID() };
         output = { item: mode === 'invalid_draft' ? { ...item, estimatedDurationSeconds: 0 } : item };
       }
       else if (name === 'submit_solver_feedback') { solverInput = body; output = { answer: 'INNER JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }; }
-      else output = { decision: mode === 'revise' || mode === 'changed_target' ? 'revise' : 'keep', rationale: 'Il risolutore ha confuso inner e left join.', unresolvedSubstantialIssue: mode === 'hold', item: mode === 'invalid_final' ? { ...item, estimatedDurationSeconds: 0 } : mode === 'changed_target' ? { ...item, knowledgeTarget: 't2' } : mode === 'revise' ? { ...item, prompt: 'Nella tabella A, quale join mantiene tutte le righe a sinistra?' } : item };
+      else output = { decision: mode === 'revise' || mode === 'changed_target' ? 'revise' : 'keep', rationale: 'Il risolutore ha confuso inner e left join.', unresolvedSubstantialIssue: mode === 'hold', item: mode === 'numeric_draft' ? { ...item, targetRevision: '1' } : mode === 'numeric_final' ? { ...item, targetRevision: 1 } : mode === 'invalid_final' ? { ...item, estimatedDurationSeconds: 0 } : mode === 'changed_target' ? { ...item, knowledgeTarget: 't2' } : mode === 'revise' ? { ...item, prompt: 'Nella tabella A, quale join mantiene tutte le righe a sinistra?' } : item };
       response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
       response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
       response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
@@ -109,7 +109,7 @@ it('prepares an item through independent solver and reports admission in snapsho
   snapshot = await client.getProject(project.projectId);
   const deadline2 = Date.now() + 40_000;
   while (Date.now() < deadline2 && snapshot.exercisePreparations?.[0]?.status === 'pending') { await delay(100); snapshot = await client.getProject(project.projectId); }
-  expect(snapshot.exercisePreparations?.[0]).toMatchObject({ status: 'admitted', targetRevision: 'r1', itemId: 'item1' });
+  expect(snapshot.exercisePreparations?.[0]).toMatchObject({ status: 'admitted', targetRevision: '1', itemId: 'item1' });
   expect(snapshot.focus).toEqual(beforePreparation.focus);
   expect(snapshot.roadmap).toEqual(beforePreparation.roadmap);
   expect(solverInput).not.toContain('correct');
@@ -140,6 +140,18 @@ it('prepares an item through independent solver and reports admission in snapsho
     const evidence = await database.pool.query('SELECT id FROM exercise_evidences WHERE project_id = $1', [projectId]);
     expect(evidence.rows).toHaveLength(0);
   } finally { await database.pool.end(); }
+}, 120_000);
+
+it('admits equivalent numeric and string target revisions in either direction', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  for (const scenario of ['numeric_draft', 'numeric_final'] as const) {
+    mode = scenario;
+    const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const deadline = Date.now() + 40_000;
+    let view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId);
+    while (Date.now() < deadline && view?.status === 'pending') { await delay(100); view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId); }
+    expect(view?.status).toBe('admitted');
+  }
 }, 120_000);
 
 it('holds unresolved problems and never retries invalid drafts, invalid finals, or solver faults', async () => {

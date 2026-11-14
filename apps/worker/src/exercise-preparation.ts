@@ -107,7 +107,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     if (!decisionValid) throw new Error('invalid_decision');
     const finalItem = { ...decision.item, status: 'validated' as const };
     const checks = validateExerciseItem(finalItem);
-    const matchesDraft = finalItem.knowledgeTarget === initialItem.knowledgeTarget && finalItem.targetRevision === initialItem.targetRevision && finalItem.level === initialItem.level && finalItem.itemId === initialItem.itemId && !(initialItem.memoryMeasurement === 'recall' && finalItem.memoryMeasurement !== 'recall');
+    const matchesDraft = finalItem.knowledgeTarget === initialItem.knowledgeTarget && String(finalItem.targetRevision) === String(initialItem.targetRevision) && finalItem.level === initialItem.level && finalItem.itemId === initialItem.itemId && !(initialItem.memoryMeasurement === 'recall' && finalItem.memoryMeasurement !== 'recall');
     await database.pool.query('UPDATE exercise_preparations SET final_item = $2::jsonb, final_checks = $3::jsonb WHERE work_id = $1', [workId, JSON.stringify(decision.item), JSON.stringify({ ...checks, matchesDraft })]);
     if (decision.decision === 'hold' || decision.unresolvedSubstantialIssue) status = 'hold';
     else {
