@@ -612,6 +612,22 @@ export const ApproveRoadmapRequestSchema = Type.Object({
   commandId: UuidV7Schema, expectedVersion: Type.Integer({ minimum: 1 }),
 }, { additionalProperties: false });
 
+export const PrepareExerciseRequestSchema = Type.Object({
+  commandId: UuidV7Schema,
+  targetId: Type.String({ minLength: 1, pattern: '\\S' }),
+  level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
+}, { additionalProperties: false });
+export type PrepareExerciseRequest = Static<typeof PrepareExerciseRequestSchema>;
+export const ExercisePreparationViewSchema = Type.Object({
+  workId: UuidSchema,
+  targetId: Type.String({ minLength: 1 }),
+  targetRevision: Type.String({ minLength: 1 }),
+  level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
+  status: Type.Union([Type.Literal('pending'), Type.Literal('admitted'), Type.Literal('hold'), Type.Literal('failed')]),
+  itemId: Type.Union([Type.String(), Type.Null()]),
+  failure: Type.Union([Type.String(), Type.Null()]),
+}, { additionalProperties: false });
+
 export const ProjectStateSchema = Type.Union([Type.Literal('creating'), Type.Literal('ready'), Type.Literal('failed')]);
 
 export const ProjectSnapshotSchema = Type.Object(
@@ -628,6 +644,7 @@ export const ProjectSnapshotSchema = Type.Object(
     repositoryImport: Type.Union([RepositoryImportStateSchema, Type.Null()]),
     performances: Type.Optional(PerformanceSelectionSchema),
     roadmap: Type.Optional(RoadmapViewSchema),
+    exercisePreparations: Type.Optional(Type.Array(ExercisePreparationViewSchema)),
     archivedAt: Type.Optional(Type.Union([IsoDateTimeSchema, Type.Null()])),
   },
   { additionalProperties: false },
@@ -711,6 +728,9 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('roadmap_generation_completed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('roadmap_generation_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('roadmap_approved', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('exercise_preparation_accepted', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('exercise_preparation_completed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('exercise_preparation_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_answer_submitted', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_difficulty_closed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_completed', ExerciseViewSchema),
