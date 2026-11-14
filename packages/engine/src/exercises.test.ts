@@ -90,6 +90,10 @@ const completionItem = {
 };
 
 describe('validateExerciseItem', () => {
+  it('accepts the approved roadmap revision identifier without loss', () => {
+    expect(validateExerciseItem({ ...openItem, targetRevision: 'r1' }).valid).toBe(true);
+  });
+
   it('accepts the normative open, single-choice, and repository-location items', () => {
     expect(validateExerciseItem(openItem).valid).toBe(true);
     expect(validateExerciseItem(multipleChoiceItem).valid).toBe(true);

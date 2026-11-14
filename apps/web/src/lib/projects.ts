@@ -41,6 +41,7 @@ interface ProjectSnapshotRow {
   performance_starting_point: string | null;
   performance_proposal_status: NonNullable<ProjectSnapshot['performances']>['proposalStatus'] | null;
   roadmap: ProjectSnapshot['roadmap'] | null;
+  exercise_preparations: NonNullable<ProjectSnapshot['exercisePreparations']>;
 }
 
 type ProjectSnapshotExecutor = Parameters<typeof readProjectSessionFocus>[0];
@@ -115,7 +116,12 @@ export async function readProjectSnapshot(
                 'version', roadmap.version, 'status', roadmap.status, 'proposal', roadmap.proposal,
                 'issues', roadmap.issues, 'performanceVersion', roadmap.performance_version,
                 'failure', roadmap.failure, 'approvedAt', roadmap.approved_at
-              ) END AS roadmap
+              ) END AS roadmap,
+              COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                'workId', ep.work_id, 'targetId', ep.target_id, 'targetRevision', ep.target_revision,
+                'level', ep.level, 'status', ep.status, 'itemId', ep.item_id, 'failure', ep.failure
+              ) ORDER BY w.accepted_seq) FROM exercise_preparations ep
+              JOIN work_items w ON w.id = ep.work_id WHERE ep.project_id = p.id), '[]'::jsonb) AS exercise_preparations
        FROM projects p
        LEFT JOIN project_performance_selections performances ON performances.project_id = p.id
        LEFT JOIN project_roadmaps roadmap ON roadmap.project_id = p.id
@@ -195,6 +201,7 @@ export async function readProjectSnapshot(
       repositorySource,
       repositoryImport,
       ...(project.roadmap ? { roadmap: project.roadmap } : {}),
+      exercisePreparations: project.exercise_preparations,
       ...(project.performance_version !== null && project.performance_confirmed !== null
         ? { performances: {
             version: project.performance_version, confirmed: project.performance_confirmed,

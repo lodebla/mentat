@@ -20,7 +20,7 @@ export interface EloParameters {
 
 export interface EloRatingState {
   readonly targetId: string;
-  readonly targetRevision: number;
+  readonly targetRevision: ExerciseItem['targetRevision'];
   readonly level: EloLevel;
   readonly rating: number;
   readonly observations: number;
@@ -38,7 +38,7 @@ export interface EloPrediction {
   readonly predictionId: string;
   readonly predictedAt: string;
   readonly targetId: string;
-  readonly targetRevision: number;
+  readonly targetRevision: ExerciseItem['targetRevision'];
   readonly level: EloLevel;
   readonly itemId: string;
   readonly itemVersion: number;
@@ -133,7 +133,7 @@ export interface EloUpdateInput {
   readonly prediction: EloPrediction;
   readonly evidence: Evidence;
   readonly validity: EvidenceValidity;
-  readonly currentTargetRevision: number;
+  readonly currentTargetRevision: ExerciseItem['targetRevision'];
   readonly updatedAt: string;
   readonly ratingState?: EloRatingState;
   readonly appliedEvidenceIds?: ReadonlySet<string>;
@@ -269,7 +269,7 @@ export interface EloRecalculationInput {
   readonly reason: 'evidence_excluded';
   readonly recalculatedAt: string;
   readonly targetId: string;
-  readonly targetRevision: number;
+  readonly targetRevision: ExerciseItem['targetRevision'];
   readonly level: EloLevel;
   readonly observations: readonly EloRecalculationObservation[];
 }

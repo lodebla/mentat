@@ -1,0 +1,176 @@
+import { createServer, type Server } from 'node:http';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { createDatabase } from '../packages/db/src/index';
+import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+
+let environment: TestEnvironment;
+let cookie = '';
+let server: Server;
+let performanceId = '';
+let solverInput = '';
+let projectId = '';
+let mode: 'keep' | 'revise' | 'hold' | 'invalid_draft' | 'invalid_final' | 'changed_target' | 'solver_fault' | 'solver_hang' = 'keep';
+let providerCalls: string[] = [];
+let solverStarted: (() => void) | undefined;
+const authenticatedFetch: typeof fetch = async (input, init = {}) => {
+  const headers = new Headers(init.headers);
+  if (cookie) headers.set('cookie', cookie);
+  const response = await fetch(input, { ...init, headers });
+  const setCookie = response.headers.get('set-cookie');
+  if (setCookie) cookie = setCookie.split(';', 1)[0] ?? '';
+  return response;
+};
+
+beforeAll(async () => {
+  environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+}, 90_000);
+afterAll(async () => {
+  await environment?.close();
+  if (server) {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    server.close(() => resolve());
+    await promise;
+  }
+}, 30_000);
+
+it('requires an approved roadmap before accepting exercise preparation', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  await client.bootstrap({ code: await createBootstrapCode(environment), email: 'exercise@example.test', password: 'a-long-test-password', birthYear: 1990 });
+  const project = await client.createProject({ commandId: newCommandId(), topic: 'SQL', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
+  while ((await client.getProject(project.projectId)).status !== 'ready') await delay(100);
+  const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${project.projectId}/commands/prepare_exercise`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ commandId: newCommandId(), targetId: 't1', level: 1 }),
+  });
+  expect(response.status).toBe(409);
+}, 90_000);
+
+it('prepares an item through independent solver and reports admission in snapshot and history', async () => {
+  let item = { itemId: 'item1', knowledgeTarget: 't1', targetRevision: 'r1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: 'Quale join mantiene tutte le righe a sinistra?', options: [{ id: 'a', text: 'LEFT JOIN', correct: true }, { id: 'b', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 30, version: 1, status: 'draft' };
+  server = createServer((request, response) => {
+    let body = '';
+    request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
+    request.on('end', () => {
+      const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[] };
+      const name = input.tools[0]!.function.name;
+      providerCalls.push(name);
+      if (name === 'submit_solver_feedback' && mode === 'solver_hang') { solverStarted?.(); return; }
+      if (name === 'submit_solver_feedback' && mode === 'solver_fault') {
+        response.writeHead(500, { 'content-type': 'application/json' }); response.end('{"error":"unavailable"}'); return;
+      }
+      let output: unknown;
+      if (name === 'propose_roadmap') output = {
+        version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }],
+        targets: [{ id: 't1', conceptId: 'joins', revision: 'r1', statement: 'Spiegare una join', requiredLevel: 2 }, { id: 't2', conceptId: 'joins', revision: 'r1', statement: 'Scrivere una join', requiredLevel: 3 }, { id: 't3', conceptId: 'joins', revision: 'r1', statement: 'Scegliere una join', requiredLevel: 3 }],
+        performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }],
+      };
+      else if (name === 'submit_exercise_draft') {
+        item = { ...item, itemId: mode === 'keep' ? 'item1' : crypto.randomUUID() };
+        output = { item: mode === 'invalid_draft' ? { ...item, estimatedDurationSeconds: 0 } : item };
+      }
+      else if (name === 'submit_solver_feedback') { solverInput = body; output = { answer: 'INNER JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }; }
+      else output = { decision: mode === 'revise' || mode === 'changed_target' ? 'revise' : 'keep', rationale: 'Il risolutore ha confuso inner e left join.', unresolvedSubstantialIssue: mode === 'hold', item: mode === 'invalid_final' ? { ...item, estimatedDurationSeconds: 0 } : mode === 'changed_target' ? { ...item, knowledgeTarget: 't2' } : mode === 'revise' ? { ...item, prompt: 'Nella tabella A, quale join mantiene tutte le righe a sinistra?' } : item };
+      response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+      response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
+      response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
+      response.end('data: [DONE]\n\n');
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Provider not listening');
+  await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);
+  const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
+  const endpointCredentialId = credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId;
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver']] as const) {
+    await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
+  }
+  const project = await client.createProject({ commandId: newCommandId(), topic: 'SQL', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
+  projectId = project.projectId;
+  while ((await client.getProject(project.projectId)).status !== 'ready') await delay(100);
+  performanceId = crypto.randomUUID();
+  await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+  await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+  let snapshot = await client.getProject(project.projectId);
+  const deadline = Date.now() + 40_000;
+  while (Date.now() < deadline && snapshot.roadmap?.status !== 'proposed' && snapshot.roadmap?.status !== 'failed') { await delay(100); snapshot = await client.getProject(project.projectId); }
+  expect(snapshot.roadmap?.status).toBe('proposed');
+  await client.approveRoadmap(project.projectId, { commandId: newCommandId(), expectedVersion: snapshot.roadmap!.version });
+  const command = { commandId: newCommandId(), targetId: 't1', level: 1 as const };
+  const receipt = await client.prepareExercise(project.projectId, command);
+  expect(await client.prepareExercise(project.projectId, command)).toEqual(receipt);
+  expect(receipt.status).toBe('accepted');
+  snapshot = await client.getProject(project.projectId);
+  const deadline2 = Date.now() + 40_000;
+  while (Date.now() < deadline2 && snapshot.exercisePreparations?.[0]?.status === 'pending') { await delay(100); snapshot = await client.getProject(project.projectId); }
+  expect(snapshot.exercisePreparations?.[0]).toMatchObject({ status: 'admitted', targetRevision: 'r1', itemId: 'item1' });
+  expect(solverInput).not.toContain('correct');
+  expect(solverInput).not.toContain('referenceAnswer');
+  const history = await client.getProjectEventHistory(project.projectId);
+  expect(history.events.some(({ type }) => type === 'exercise_preparation_completed')).toBe(true);
+  const controller = new AbortController();
+  const stream = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/events?after=${receipt.seq - 1}&protocol=1`, { signal: controller.signal });
+  const reader = stream.body!.getReader();
+  let text = '';
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  try {
+    while (!text.includes('event: exercise_preparation_completed')) {
+      const next = await reader.read();
+      if (next.done) break;
+      text += new TextDecoder().decode(next.value);
+    }
+  } finally { clearTimeout(timer); controller.abort(); await reader.cancel().catch(() => undefined); }
+  expect(text).toContain('event: exercise_preparation_accepted');
+  expect(text).toContain('event: exercise_preparation_completed');
+  const database = createDatabase(environment.databaseUrl);
+  try {
+    const trace = await database.pool.query('SELECT draft, solver_input, solver_feedback, decision, final_item, initial_checks, final_checks FROM exercise_preparations WHERE work_id = $1', [receipt.workId]);
+    expect(trace.rows[0]).toMatchObject({ draft: { status: 'draft' }, solver_feedback: { answer: 'INNER JOIN' }, decision: { decision: 'keep' }, final_item: { status: 'validated', estimatedDurationSeconds: 30 }, initial_checks: { valid: true }, final_checks: { valid: true } });
+    const calls = await database.pool.query('SELECT role, cost_provenance FROM provider_attempts WHERE exercise_preparation_work_id = $1 ORDER BY attempt_number', [receipt.workId]);
+    expect(calls.rows.map(({ role }) => role)).toEqual(['exercise_generator', 'solver', 'exercise_generator']);
+    expect(calls.rows.every(({ cost_provenance }) => typeof cost_provenance === 'string')).toBe(true);
+  } finally { await database.pool.end(); }
+}, 120_000);
+
+it('holds unresolved problems and never retries invalid drafts, invalid finals, or solver faults', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  for (const scenario of ['revise', 'hold', 'invalid_draft', 'invalid_final', 'changed_target', 'solver_fault'] as const) {
+    mode = scenario;
+    providerCalls = [];
+    const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const deadline = Date.now() + 40_000;
+    let view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId);
+    while (Date.now() < deadline && view?.status === 'pending') {
+      await delay(100);
+      view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId);
+    }
+    expect(view?.status).toBe(scenario === 'revise' ? 'admitted' : scenario === 'hold' ? 'hold' : 'failed');
+    expect(providerCalls.filter((name) => name === 'submit_solver_feedback')).toHaveLength(scenario === 'invalid_draft' ? 0 : 1);
+    expect(providerCalls.filter((name) => name === 'submit_exercise_draft')).toHaveLength(1);
+    expect(providerCalls.filter((name) => name === 'submit_exercise_decision')).toHaveLength(scenario === 'invalid_draft' || scenario === 'solver_fault' ? 0 : 1);
+  }
+}, 120_000);
+
+it('does not repeat a solver invocation whose result became uncertain after a worker crash', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  mode = 'solver_hang';
+  providerCalls = [];
+  const started = Promise.withResolvers<void>();
+  solverStarted = started.resolve;
+  const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+  await started.promise;
+  await environment.killWorkers();
+  solverStarted = undefined;
+  await environment.startWorker();
+  const deadline = Date.now() + 40_000;
+  let view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId);
+  while (Date.now() < deadline && view?.status === 'pending') { await delay(100); view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId); }
+  expect(view?.status).toBe('failed');
+  expect(providerCalls.filter((name) => name === 'submit_solver_feedback')).toHaveLength(1);
+  expect(providerCalls.filter((name) => name === 'submit_exercise_decision')).toHaveLength(0);
+}, 120_000);
