@@ -142,9 +142,24 @@ beforeAll(async () => {
           { ...process.env, GIT_PROTOCOL: protocol },
         );
         response.writeHead(200, { 'content-type': 'application/x-git-upload-pack-advertisement' });
-        response.end(protocol === 'version=2'
+        const body = protocol === 'version=2'
           ? advertisement
-          : Buffer.concat([packet('# service=git-upload-pack\n'), Buffer.from('0000'), advertisement]));
+          : Buffer.concat([packet('# service=git-upload-pack\n'), Buffer.from('0000'), advertisement]);
+        if (pathname.startsWith('/slow.git/')) {
+          // Real timed chunks exercise the worker's silence timer across processes.
+          let offset = 0;
+          const timer = setInterval(() => {
+            if (offset === 6 || response.destroyed) {
+              clearInterval(timer);
+              if (!response.destroyed) response.end(body.subarray(offset));
+            } else {
+              response.write(body.subarray(offset, offset + 1));
+              offset += 1;
+            }
+          }, 150);
+        } else {
+          response.end(body);
+        }
         return;
       }
       if (request.method === 'POST' && pathname.endsWith('/git-upload-pack')) {
@@ -759,6 +774,16 @@ it('stops a silent Git server using the configured silence limit', async () => {
     expect(JSON.parse(await isolated.runCli(['measurements', 'jobs']))).toMatchObject({
       repositoryImports: { contentLimit: 0, transferLimit: 0, silence: 1 },
     });
+    const activeProject = await client.createProject({
+      commandId: newCommandId(), topic: 'Slow active Git',
+      goal: { expectedKnowledge: 'Repository structure', expectedCapabilities: 'Read a file' },
+    });
+    await awaitProjectEvent(activeProject.projectId, activeProject.seq - 1, 'project_created');
+    const activeImport = await client.importRepository(activeProject.projectId, {
+      commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/slow.git'), reference: 'refs/heads/main',
+    });
+    await awaitProjectEvent(activeProject.projectId, activeImport.seq, 'repository_import_succeeded');
+    await expect(client.readRepositoryFile(activeProject.projectId, 'README.md')).resolves.toMatchObject({ path: 'README.md' });
   } finally {
     await isolated?.close();
     environment = originalEnvironment;
