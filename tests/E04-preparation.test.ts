@@ -1,6 +1,9 @@
 import { createServer, type Server } from 'node:http';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
@@ -15,6 +18,8 @@ let projectId = '';
 let mode: 'keep' | 'revise' | 'hold' | 'invalid_draft' | 'invalid_final' | 'changed_target' | 'solver_fault' | 'solver_hang' | 'numeric_draft' | 'numeric_final' = 'keep';
 let providerCalls: string[] = [];
 let solverStarted: (() => void) | undefined;
+let limitsDirectory = '';
+const originalLimits = process.env.MENTAT_LIMITS_FILE;
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
   if (cookie) headers.set('cookie', cookie);
@@ -25,9 +30,16 @@ const authenticatedFetch: typeof fetch = async (input, init = {}) => {
 };
 
 beforeAll(async () => {
+  limitsDirectory = mkdtempSync(join(tmpdir(), 'mentat-preparation-'));
+  const limits = JSON.parse(readFileSync('config/limits.json', 'utf8')) as Record<string, number>;
+  process.env.MENTAT_LIMITS_FILE = join(limitsDirectory, 'limits.json');
+  writeFileSync(process.env.MENTAT_LIMITS_FILE, JSON.stringify({ ...limits, modelSilenceMs: 2_000 }));
   environment = await createTestEnvironment({ startWeb: true, startWorker: true });
 }, 90_000);
 afterAll(async () => {
+  if (originalLimits === undefined) delete process.env.MENTAT_LIMITS_FILE;
+  else process.env.MENTAT_LIMITS_FILE = originalLimits;
+  rmSync(limitsDirectory, { recursive: true, force: true });
   await environment?.close();
   if (server) {
     const { promise, resolve } = Promise.withResolvers<void>();
@@ -176,6 +188,16 @@ it('holds unresolved problems and never retries invalid drafts, invalid finals, 
     expect(providerCalls.filter((name) => name === 'submit_exercise_decision')).toHaveLength(scenario === 'invalid_draft' || scenario === 'solver_fault' ? 0 : 1);
   }
 }, 120_000);
+
+it('applies the configured silence timeout to preparation calls', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  mode = 'solver_hang';
+  const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+  const deadline = Date.now() + 12_000;
+  let view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId);
+  while (Date.now() < deadline && view?.status === 'pending') { await delay(100); view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId); }
+  expect(view?.status).toBe('failed');
+}, 30_000);
 
 it('does not repeat a solver invocation whose result became uncertain after a worker crash', async () => {
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
