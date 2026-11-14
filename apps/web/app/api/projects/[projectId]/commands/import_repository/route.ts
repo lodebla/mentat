@@ -65,7 +65,7 @@ export async function POST(
   }
   const local = input.url.startsWith('local:');
   const localPath = local ? input.url.slice('local:'.length) : '';
-  if (local && (runtime.auth.deploymentMode !== 'self-hosted' || !process.env.MENTAT_LOCAL_REPOSITORY_ROOT || !session.username
+  if (local && (runtime.auth.deploymentMode !== 'self-hosted' || !process.env.MENTAT_REPOSITORY_ROOT || !session.username
     || !localPath || localPath.startsWith('/') || localPath.split('/').some((part) => !part || part === '.' || part === '..' || part.includes('\\')))) {
     return errorResponse('invalid_request', 'Percorso locale non consentito.', 400);
   }

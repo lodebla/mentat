@@ -55,6 +55,7 @@ interface ProjectSnapshotRow {
   readonly updated_at: Date;
   readonly source_id: string | null;
   readonly source_url: string | null;
+  readonly source_private: boolean | null;
   readonly source_ref: string | null;
   readonly snapshot_id: string | null;
   readonly snapshot_commit: string | null;
@@ -383,6 +384,77 @@ async function startGitBridge(repositoryUrl: string, timer?: RepositoryTimer, si
   };
 }
 
+async function startLocalGitBridge(repositoryDirectory: string, environment: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<GitBridge> {
+  let transferredBytes = 0;
+  let failure: BridgeFailure | undefined;
+  const children = new Set<ReturnType<typeof spawn>>();
+  const abort = () => { for (const child of children) child.kill('SIGKILL'); };
+  signal?.addEventListener('abort', abort, { once: true });
+  const count = (bytes: number) => {
+    transferredBytes += bytes;
+    if (transferredBytes > maximumTransferredBytes) {
+      throw new RepositoryImportFailure('repository_transfer_limit', 'Il repository è troppo grande da scaricare (oltre 1 GB). Le esclusioni non riducono il trasferimento.');
+    }
+  };
+  const server = createServer((request, response) => {
+    void (async () => {
+      signal?.throwIfAborted();
+      const advertisement = request.method === 'GET' && (request.url ?? '').startsWith('/info/refs?service=git-upload-pack');
+      const upload = request.method === 'POST' && request.url === '/git-upload-pack';
+      if (!advertisement && !upload) { response.writeHead(404).end(); return; }
+      const body = upload ? await readPostBody(request) : undefined;
+      const child = spawn('git', ['-c', 'uploadpack.allowFilter=true', 'upload-pack', '--stateless-rpc',
+        ...(advertisement ? ['--advertise-refs'] : []), repositoryDirectory], {
+        env: { ...environment, GIT_PROTOCOL: 'version=0' }, stdio: ['pipe', 'pipe', 'ignore'],
+      });
+      children.add(child);
+      response.once('close', () => { if (!response.writableFinished) child.kill('SIGKILL'); });
+      const exit = Promise.withResolvers<void>();
+      child.once('error', exit.reject);
+      child.once('close', (code) => code === 0 ? exit.resolve() : exit.reject(new Error('Git upload-pack failed')));
+      void exit.promise.catch(() => undefined);
+      child.stdin.on('error', () => undefined);
+      child.stdin.end(body);
+      try {
+        response.writeHead(200, { 'content-type': advertisement ? 'application/x-git-upload-pack-advertisement' : 'application/x-git-upload-pack-result' });
+        if (advertisement) {
+          const payload = Buffer.from('# service=git-upload-pack\n');
+          const header = Buffer.concat([Buffer.from((payload.length + 4).toString(16).padStart(4, '0')), payload, Buffer.from('0000')]);
+          count(header.length);
+          response.write(header);
+        }
+        await streamResponseBody(child.stdout, response, count);
+        await exit.promise;
+      } finally {
+        children.delete(child);
+        child.kill('SIGKILL');
+        await exit.promise.catch(() => undefined);
+      }
+    })().catch((error: unknown) => {
+      if (!failure) failure = error instanceof RepositoryImportFailure
+        ? { code: error.code, message: error.publicMessage }
+        : { code: 'repository_unavailable', message: 'Il repository non è disponibile o non è leggibile.' };
+      if (!response.headersSent) response.writeHead(502).end();
+      else response.destroy();
+    });
+  });
+  const listening = Promise.withResolvers<void>();
+  server.once('error', listening.reject);
+  server.listen(0, '127.0.0.1', listening.resolve);
+  await listening.promise;
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Local Git bridge failed.');
+  return {
+    url: `http://127.0.0.1:${address.port}/`,
+    failure: () => failure,
+    async close() {
+      signal?.removeEventListener('abort', abort);
+      abort();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
 function parseReferences(output: Buffer): RepositoryReference[] {
   const references = new Map<string, string>();
   for (const line of output.toString('utf8').split('\n')) {
@@ -532,7 +604,7 @@ async function readProjectSnapshot(
 ): Promise<ProjectSnapshot> {
   const result = await client.query<ProjectSnapshotRow>(
     `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at,
-            source.id AS source_id, source.url AS source_url, source.ref AS source_ref,
+            source.id AS source_id, source.url AS source_url, source.ref AS source_ref, source.is_private AS source_private,
             snapshot.id AS snapshot_id, snapshot.commit_id AS snapshot_commit, snapshot.ref AS snapshot_ref,
             snapshot.created_at AS snapshot_created_at, snapshot.counts AS snapshot_counts,
             snapshot.import_report AS snapshot_report,
@@ -563,6 +635,7 @@ async function readProjectSnapshot(
     ? {
         sourceId: row.source_id,
         url: row.source_url,
+        isPrivate: row.source_private ?? false,
         ref: row.source_ref,
         snapshot: {
           snapshotId: row.snapshot_id,
@@ -730,9 +803,10 @@ async function finishImportWork(
       sourceId = outcome.source.id;
       snapshotId = outcome.source.snapshotId;
       await client.query(
-        `INSERT INTO repository_sources (id, account_id, project_id, url, ref, current_snapshot_id, created_at)
-         VALUES ($1, $2, $3, $4, $5, NULL, $6)`,
-        [sourceId, work.account_id, work.project_id, outcome.source.url, outcome.source.reference, outcome.now],
+        `INSERT INTO repository_sources (id, account_id, project_id, url, ref, current_snapshot_id, created_at, is_private)
+         VALUES ($1, $2, $3, $4, $5, NULL, $6, $7)`,
+        [sourceId, work.account_id, work.project_id, outcome.source.url, outcome.source.reference, outcome.now,
+          outcome.source.url.startsWith('local:') || parseInternalGitHosts().some((host) => host.host === new URL(outcome.source!.url).host.toLowerCase())],
       );
       await client.query(
         `INSERT INTO repository_snapshots
@@ -814,33 +888,35 @@ async function performImport(importing: ImportRow, timer?: RepositoryTimer, sign
   const repositoryDirectory = join(temporaryDirectory, 'repository.git');
   const environment = gitEnvironment(home);
   let bridge: GitBridge | undefined;
+  let localSnapshot: { reference: string; close(): Promise<void> } | undefined;
   try {
     await mkdir(home, { recursive: true });
     await runGit(['init', '--bare', '--quiet', '--template=/dev/null', repositoryDirectory], environment);
     let sourceUrl: string;
     let requested = importing.reference;
-    let gitArguments: string[] = [];
     if (importing.url.startsWith('local:')) {
-      const root = process.env.MENTAT_LOCAL_REPOSITORY_ROOT;
+      const root = process.env.MENTAT_REPOSITORY_ROOT;
       if (!root || !importing.username || process.env.MENTAT_DEPLOYMENT_MODE === 'managed') {
         throw new RepositoryImportFailure('configuration_error', 'Cartella locale non disponibile.');
       }
       const localSource = join(temporaryDirectory, 'local.git');
       await runGit(['init', '--bare', '--quiet', '--template=/dev/null', localSource], environment);
       try {
-        const initialReference = await snapshotLocalRepository(root, importing.username, importing.url.slice(6), localSource, maximumTransferredBytes);
-        requested ??= initialReference;
+        localSnapshot = await snapshotLocalRepository(root, importing.username, importing.url.slice(6), localSource, signal);
+        requested ??= localSnapshot.reference;
       } catch (error) {
-        if (error instanceof LocalRepositoryError) throw new RepositoryImportFailure('local_repository_invalid', error.message);
+        if (error instanceof LocalRepositoryError) throw new RepositoryImportFailure(
+          error.message.includes('limite di trasferimento') ? 'repository_transfer_limit' : 'local_repository_invalid', error.message,
+        );
         throw new RepositoryImportFailure('local_repository_invalid', 'Percorso locale non consentito o non disponibile.');
       }
-      sourceUrl = localSource;
-      gitArguments = ['-c', 'protocol.file.allow=always'];
+      bridge = await startLocalGitBridge(localSource, environment, signal);
+      sourceUrl = bridge.url;
     } else {
       bridge = await startGitBridge(importing.url, timer, signal);
       sourceUrl = bridge.url;
     }
-    const remoteRefsOutput = await runGit([...gitArguments, 'ls-remote', '--heads', '--tags', sourceUrl], environment);
+    const remoteRefsOutput = await runGit(['ls-remote', '--heads', '--tags', sourceUrl], environment);
     const bridgeFailure = bridge?.failure();
     if (bridgeFailure) throw new RepositoryImportFailure(bridgeFailure.code, bridgeFailure.message, bridgeFailure.redirectUrl);
     const references = parseReferences(remoteRefsOutput);
@@ -854,7 +930,7 @@ async function performImport(importing: ImportRow, timer?: RepositoryTimer, sign
     }
     const fullReference = selected.selected;
     await runGit([
-      ...gitArguments, '-C', repositoryDirectory,
+      '-C', repositoryDirectory,
       'fetch', '--quiet', '--depth=1', '--no-tags', '--no-recurse-submodules', '--filter=blob:limit=1000000',
       sourceUrl, fullReference,
     ], environment);
@@ -900,6 +976,7 @@ async function performImport(importing: ImportRow, timer?: RepositoryTimer, sign
     throw new RepositoryImportFailure('repository_unavailable', 'Il repository non è disponibile o non è leggibile.');
   } finally {
     await bridge?.close().catch(() => undefined);
+    await localSnapshot?.close().catch(() => undefined);
     await rm(temporaryDirectory, { recursive: true, force: true });
   }
 }

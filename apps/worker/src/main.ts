@@ -30,6 +30,7 @@ import {
   type ExerciseEvaluationWorkerInput,
 } from './exercise-evaluations';
 import { processRepositoryImport, recoverInterruptedRepositoryImports } from './repository-import';
+import { processLocalRepositoryListings } from './local-repository-listings';
 import { processPerformanceProposal } from './performance-proposals';
 import { processRoadmapGeneration } from './roadmap-generation';
 import { WorkerSlots } from './worker-slots';
@@ -433,6 +434,7 @@ async function main(): Promise<void> {
       dispatchPending(database, boss, clock),
       dispatchPendingProviderVerifications(providerVerifications),
       dispatchPendingEvaluations(exerciseEvaluations),
+      processLocalRepositoryListings(database),
     ]).then(() => undefined).catch(() => undefined).finally(() => {
       dispatchRunning = false;
     });
