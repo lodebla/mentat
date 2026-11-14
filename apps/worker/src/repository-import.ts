@@ -49,6 +49,7 @@ interface ProjectSnapshotRow {
   readonly topic: string;
   readonly goal: ProjectSnapshot['goal'];
   readonly status: ProjectSnapshot['status'];
+  readonly exclude_from_other_projects_search: boolean;
   readonly created_at: Date;
   readonly updated_at: Date;
   readonly source_id: string | null;
@@ -527,7 +528,7 @@ async function readProjectSnapshot(
   seq: number,
 ): Promise<ProjectSnapshot> {
   const result = await client.query<ProjectSnapshotRow>(
-    `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at,
+    `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at, p.exclude_from_other_projects_search,
             source.id AS source_id, source.url AS source_url, source.ref AS source_ref,
             snapshot.id AS snapshot_id, snapshot.commit_id AS snapshot_commit, snapshot.ref AS snapshot_ref,
             snapshot.created_at AS snapshot_created_at, snapshot.counts AS snapshot_counts,
@@ -596,6 +597,7 @@ async function readProjectSnapshot(
     topic: row.topic,
     goal: row.goal,
     status: row.status,
+    excludeFromOtherProjectsSearch: row.exclude_from_other_projects_search,
     focus: focus as ProjectSnapshot['focus'],
     asOfSeq: seq,
     createdAt: row.created_at.toISOString(),
