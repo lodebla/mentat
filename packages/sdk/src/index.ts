@@ -24,6 +24,7 @@ import {
   ProposePerformancesRequestSchema,
   GenerateRoadmapRequestSchema,
   ApproveRoadmapRequestSchema,
+  SetSearchExclusionRequestSchema,
   ImportRepositoryRequestSchema,
   RepositoryFileSchema,
   RepositoryImportReportViewSchema,
@@ -80,6 +81,7 @@ import {
   type ProposePerformancesRequest,
   type GenerateRoadmapRequest,
   type ApproveRoadmapRequest,
+  type SetSearchExclusionRequest,
   type ActivateSessionRequest,
   type LoginRequest,
   type ProjectEvent,
@@ -405,6 +407,12 @@ export class MentatClient {
   async approveRoadmap(projectId: string, input: ApproveRoadmapRequest): Promise<CompletedReceipt> {
     if (!Value.Check(ApproveRoadmapRequestSchema, input)) throw new TypeError('Invalid roadmap approval command.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/approve_roadmap`,
+      { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+
+  async setSearchExclusion(projectId: string, input: SetSearchExclusionRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(SetSearchExclusionRequestSchema, input)) throw new TypeError('Invalid search exclusion command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/set_search_exclusion`,
       { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
   }
 

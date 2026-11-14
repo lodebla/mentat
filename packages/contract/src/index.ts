@@ -599,6 +599,10 @@ export const GenerateRoadmapRequestSchema = Type.Object({
 export const ApproveRoadmapRequestSchema = Type.Object({
   commandId: UuidV7Schema, expectedVersion: Type.Integer({ minimum: 1 }),
 }, { additionalProperties: false });
+export const SetSearchExclusionRequestSchema = Type.Object({
+  commandId: UuidV7Schema,
+  excludeFromOtherProjectsSearch: Type.Boolean(),
+}, { additionalProperties: false });
 
 export const ProjectStateSchema = Type.Union([Type.Literal('creating'), Type.Literal('ready'), Type.Literal('failed')]);
 
@@ -616,6 +620,7 @@ export const ProjectSnapshotSchema = Type.Object(
     repositoryImport: Type.Union([RepositoryImportStateSchema, Type.Null()]),
     performances: Type.Optional(PerformanceSelectionSchema),
     roadmap: Type.Optional(RoadmapViewSchema),
+    excludeFromOtherProjectsSearch: Type.Optional(Type.Boolean()),
     archivedAt: Type.Optional(Type.Union([IsoDateTimeSchema, Type.Null()])),
   },
   { additionalProperties: false },
@@ -696,6 +701,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('roadmap_generation_completed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('roadmap_generation_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('roadmap_approved', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('project_search_exclusion_changed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_answer_submitted', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_difficulty_closed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_completed', ExerciseViewSchema),
@@ -851,6 +857,7 @@ export type ConfirmPerformancesRequest = Static<typeof ConfirmPerformancesReques
 export type ProposePerformancesRequest = Static<typeof ProposePerformancesRequestSchema>;
 export type GenerateRoadmapRequest = Static<typeof GenerateRoadmapRequestSchema>;
 export type ApproveRoadmapRequest = Static<typeof ApproveRoadmapRequestSchema>;
+export type SetSearchExclusionRequest = Static<typeof SetSearchExclusionRequestSchema>;
 export type TargetPerformance = Static<typeof TargetPerformanceSchema>;
 export type EmailTokenRequest = Static<typeof EmailTokenRequestSchema>;
 export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
