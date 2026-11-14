@@ -557,5 +557,6 @@ describe('credential ownership, encryption and recovery', () => {
       expect(environment.logs).not.toContain(secret);
     }
     rmSync(masterKeyBackup, { force: true });
-  }, 120_000);
+    // This scenario includes four real server restarts and cold route compilation.
+  }, 480_000);
 });
