@@ -786,6 +786,7 @@ describe('repository import public API', () => {
         private: true, credential: { kind: 'git_token', lastFour: '4815' }, snapshot: { commit: repositoryCommit },
       });
       expect(connectedStream).not.toContain(token);
+      expect(environment.logs).not.toContain(token);
     } finally {
       expectedAuthorization = null;
     }

@@ -874,7 +874,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                             </ul>
                           </>
                         )}
-                        {(!repositoryImport || repositoryImport.status !== 'awaiting_reference') && (
+                        {(!repositoryImport || repositoryImport.status !== 'awaiting_reference' || (isPrivate && !repositoryImport.credential)) && (
                           <form onSubmit={(event) => {
                             event.preventDefault();
                             void startRepositoryImport(project.projectId, repositoryUrl, repositoryReference);
@@ -890,7 +890,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                                 <p>Istruzioni: <a href="https://docs.github.com/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens">GitHub</a> · <a href="https://docs.gitlab.com/user/profile/personal_access_tokens/">GitLab</a> · <a href="https://forgejo.org/docs/latest/user/token-scope/">Forgejo/Gitea</a></p>
                                 <p>Il contenuto verrà inviato a: {providerDisclosures === null ? 'informativa non disponibile' : providerDisclosures.length === 0 ? 'nessun provider configurato' : providerDisclosures.map((item) => `${item.provider} ${item.model} (${item.role})`).join(', ')}.</p>
                                 <label htmlFor={`repository-token-${project.projectId}`}>Token Git personale</label>
-                                <input id={`repository-token-${project.projectId}`} type="password" autoComplete="off" value={repositoryTokens.get(project.projectId) ?? ''} onChange={(event) => { const value = event.currentTarget.value; setRepositoryTokens((current) => new Map(current).set(project.projectId, value)); }} required={!repositoryImport?.credential || repositoryImport.errorCode === 'token_rejected'} />
+                                <input id={`repository-token-${project.projectId}`} type="password" autoComplete="off" value={repositoryTokens.get(project.projectId) ?? ''} onChange={(event) => { const value = event.currentTarget.value; setRepositoryTokens((current) => new Map(current).set(project.projectId, value)); }} required={!repositoryImport?.credential || repositoryImport.errorCode === 'token_rejected' || repositoryImport.errorCode === 'credential_missing'} />
                               </div>
                             )}
                             <label htmlFor={`repository-url-${project.projectId}`}>URL HTTPS del repository</label>
