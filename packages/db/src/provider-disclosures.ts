@@ -14,10 +14,12 @@ interface CurrentDisclosureRow {
   endpoint_credential_id: string | null;
   verification_status: string;
   conditions_summary: string | null;
+  endpoint_ciphertext: string | null;
 }
 
-interface DisclosureConfigRow extends Omit<CurrentDisclosureRow, 'conditions_summary'> {
+interface DisclosureConfigRow extends Omit<CurrentDisclosureRow, 'conditions_summary' | 'endpoint_ciphertext'> {
   endpoint_conditions_summary: string | null;
+  endpoint_ciphertext: string | null;
 }
 
 export interface ProviderDisclosureRecord {
@@ -43,6 +45,7 @@ function disclosureId(row: CurrentDisclosureRow): string {
     row.access_mode,
     row.model,
     row.conditions_summary,
+    row.endpoint_ciphertext,
   ])).digest('hex');
 }
 
@@ -62,7 +65,7 @@ function publicDisclosure(row: CurrentDisclosureRow, acknowledgedAt: Date | null
 }
 
 async function currentForRole(pool: Queryable, role: string, lock: boolean): Promise<CurrentDisclosureRow | null> {
-  const config = await pool.query<Omit<CurrentDisclosureRow, 'conditions_summary'>>(
+  const config = await pool.query<Omit<CurrentDisclosureRow, 'conditions_summary' | 'endpoint_ciphertext'>>(
     `SELECT r.role, c.model_config_id, c.provider, c.api, c.access_mode, c.model,
             c.endpoint_credential_id, r.verification_status
      FROM model_role_configurations r
@@ -73,18 +76,19 @@ async function currentForRole(pool: Queryable, role: string, lock: boolean): Pro
   const selected = config.rows[0];
   if (!selected) return null;
   const conditions = selected.endpoint_credential_id
-    ? await pool.query<{ conditions_summary: string | null }>(
-        `SELECT conditions_summary FROM secret_credentials WHERE id = $1${lock ? ' FOR SHARE' : ''}`,
+    ? await pool.query<{ conditions_summary: string | null; ciphertext: string }>(
+        `SELECT conditions_summary, ciphertext FROM secret_credentials WHERE id = $1${lock ? ' FOR SHARE' : ''}`,
         [selected.endpoint_credential_id],
       )
     : null;
-  return { ...selected, conditions_summary: conditions?.rows[0]?.conditions_summary ?? null };
+  return { ...selected, conditions_summary: conditions?.rows[0]?.conditions_summary ?? null, endpoint_ciphertext: conditions?.rows[0]?.ciphertext ?? null };
 }
 
 export async function listProviderDisclosures(pool: Pool, accountId: string): Promise<readonly ProviderDisclosureRecord[]> {
   const configs = await pool.query<DisclosureConfigRow>(
     `SELECT r.role, c.model_config_id, c.provider, c.api, c.access_mode, c.model,
-            c.endpoint_credential_id, r.verification_status, endpoint.conditions_summary AS endpoint_conditions_summary
+            c.endpoint_credential_id, r.verification_status, endpoint.conditions_summary AS endpoint_conditions_summary,
+            endpoint.ciphertext AS endpoint_ciphertext
      FROM model_role_configurations r
      JOIN model_configurations c ON c.model_config_id = r.model_config_id
      LEFT JOIN secret_credentials endpoint ON endpoint.id = c.endpoint_credential_id

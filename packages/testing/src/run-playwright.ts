@@ -24,6 +24,9 @@ for (const testFile of testFiles) {
       ...process.env,
       MENTAT_BASE_URL: baseUrl,
       MENTAT_E2E_BOOTSTRAP_TOKEN: code,
+      DATABASE_URL: environment.databaseUrl,
+      MENTAT_MASTER_KEY_FILE: environment.masterKeyFile,
+      MENTAT_TEST_MODE: '1',
     };
     const playwright = spawn('pnpm', ['exec', 'playwright', 'test', testFile], {
       cwd: repositoryRoot,

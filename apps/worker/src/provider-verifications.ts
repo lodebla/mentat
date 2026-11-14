@@ -123,6 +123,7 @@ export async function readProviderSecrets(
   requestedByAccountId?: string | null,
   now: () => Date = () => new Date(),
   oauthAuth?: OAuthAuth,
+  personalLockHeld = false,
 ): Promise<{ endpoint: string | null; apiKey: string | null }> {
   const endpointCredential = configuration.endpointCredentialId
     ? await vault.getInstanceCredential(configuration.endpointCredentialId)
@@ -138,7 +139,7 @@ export async function readProviderSecrets(
 
   if (configuration.accessMode === 'subscription') {
     if (!requestedByAccountId) throw new TypeError('The ChatGPT subscription owner must reconnect their account.');
-    apiKey = await vault.withPersonalOAuthLock(requestedByAccountId, async () => {
+    const resolvePersonalCredential = async () => {
       const accountCredentials = await vault.listPersonalCredentials(requestedByAccountId);
       const oauthCredential = accountCredentials.find((credential) =>
         credential.kind === 'provider_oauth' && credential.provider === 'openai');
@@ -172,7 +173,10 @@ export async function readProviderSecrets(
         });
       }
       return credential.access;
-    });
+    };
+    apiKey = personalLockHeld
+      ? await resolvePersonalCredential()
+      : await vault.withPersonalOAuthLock(requestedByAccountId, resolvePersonalCredential);
   }
 
   return { endpoint, apiKey };

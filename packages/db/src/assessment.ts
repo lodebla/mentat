@@ -614,6 +614,18 @@ export async function retryExerciseEvaluation(
         await storeCommand(scope, receipt, start, run.workId);
         return { kind: 'accepted', receipt, queueWorkId: await pendingQueue(client, run.workId) };
       }
+      if (
+        exercise.answer.kind !== 'dont_know' &&
+        typeof exercise.item === 'object' && exercise.item !== null &&
+        'type' in exercise.item && exercise.item.type === 'open_short'
+      ) {
+        const disclosure = await getCurrentProviderDisclosure(client, 'reviewer', true);
+        if (disclosure && disclosure.verificationStatus !== 'unsuitable' &&
+            !await isProviderDisclosureAcknowledged(client, input.accountId, 'reviewer', disclosure.disclosureId)) {
+          return { kind: 'provider_disclosure_required', role: 'reviewer', disclosureId: disclosure.disclosureId };
+        }
+      }
+
 
       const cycle = await client.query<{ next: number }>(
         'SELECT COALESCE(max(cycle_number), 0) + 1 AS next FROM exercise_evaluation_runs WHERE work_id = $1',

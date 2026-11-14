@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -18,6 +19,7 @@ let repositoryCommit: string;
 let redirectPath: string | null = null;
 let fixtureProtocol = 'version=0';
 let redirectTarget: string | null = null;
+let heldImport: { readonly entered: { resolve(): void }; readonly release: { readonly promise: Promise<void>; resolve(): void } } | null = null;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -82,7 +84,7 @@ beforeAll(async () => {
   const certificatePath = join(fixtureDirectory, 'cert.pem');
   execFileSync('openssl', [
     'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=127.0.0.1',
-    '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', keyPath, '-out', certificatePath,
+    '-addext', 'subjectAltName=IP:127.0.0.1,IP:127.0.0.2', '-keyout', keyPath, '-out', certificatePath,
   ], { stdio: 'ignore' });
   certificate = readFileSync(certificatePath, 'utf8');
 
@@ -101,6 +103,9 @@ beforeAll(async () => {
   git(['branch', '-M', 'main'], source);
   git(['remote', 'add', 'origin', bare], source);
   git(['push', 'origin', 'main'], source);
+  git(['branch', 'release/main'], source);
+  git(['branch', 'release/isolated'], source);
+  git(['push', 'origin', 'refs/heads/release/main', 'refs/heads/release/isolated'], source);
   git(['tag', 'main'], source);
   git(['push', 'origin', 'refs/tags/main'], source);
   git(['tag', 'v1.0'], source);
@@ -113,6 +118,10 @@ beforeAll(async () => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
       const pathname = request.url ?? '';
+      if (pathname.startsWith('/held.git/') && heldImport) {
+        heldImport.entered.resolve();
+        await heldImport.release.promise;
+      }
       if (redirectPath === pathname && redirectTarget !== null) {
         response.writeHead(302, { location: redirectTarget }).end();
         return;
@@ -153,10 +162,10 @@ beforeAll(async () => {
       response.writeHead(500).end();
     });
   });
-  await new Promise<void>((resolve) => fixture.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => fixture.listen(0, '0.0.0.0', resolve));
   const port = (fixture.address() as AddressInfo).port;
   repositoryUrl = `https://127.0.0.1:${port}/repository.git`;
-  process.env.MENTAT_GIT_INTERNAL_HOSTS = `127.0.0.1:${port}`;
+  process.env.MENTAT_GIT_INTERNAL_HOSTS = `127.0.0.1:${port},127.0.0.2:${port}`;
   process.env.NODE_EXTRA_CA_CERTS = certificatePath;
   environment = await createTestEnvironment({ startWeb: true, startWorker: true });
 }, 90_000);
@@ -214,8 +223,15 @@ describe('repository import public API', () => {
       url: sameHostRedirectUrl,
       reference: 'refs/heads/main',
     });
-    await awaitProjectEvent(createReceipt.projectId, selected.seq, 'repository_import_succeeded');
+    const successStream = await awaitProjectEvent(createReceipt.projectId, selected.seq, 'repository_import_succeeded');
     const snapshot = await client.getProject(createReceipt.projectId);
+    const successData = successStream.split('\n').find((line) => line.startsWith('data: '));
+    if (!successData) throw new Error('Missing import success payload.');
+    const successEvent: unknown = JSON.parse(successData.slice(6));
+    if (!successEvent || typeof successEvent !== 'object' || !('data' in successEvent)) {
+      throw new Error('Invalid import success payload.');
+    }
+    expect(successEvent.data).toEqual(snapshot);
     expect(snapshot.repositoryImport).toMatchObject({ status: 'completed' });
     expect(snapshot.repositorySource).toMatchObject({
       url: sameHostRedirectUrl,
@@ -301,7 +317,7 @@ describe('repository import public API', () => {
     });
     await awaitProjectEvent(redirectProject.projectId, redirectProject.seq - 1, 'project_created');
     redirectPath = '/redirect-cross.git/info/refs?service=git-upload-pack';
-    redirectTarget = 'https://moved.example.test/repository.git/info/refs?service=git-upload-pack';
+    redirectTarget = repositoryUrl.replace('127.0.0.1', '127.0.0.2') + '/info/refs?service=git-upload-pack';
     const moved = await client.importRepository(redirectProject.projectId, {
       commandId: newCommandId(),
       url: repositoryUrl.replace('/repository.git', '/redirect-cross.git'),
@@ -312,9 +328,46 @@ describe('repository import public API', () => {
     expect(redirected.repositorySource).toBeNull();
     expect(redirected.repositoryImport).toMatchObject({
       status: 'redirect_required',
-      redirectUrl: 'https://moved.example.test/repository.git/info/refs?service=git-upload-pack',
+      redirectUrl: repositoryUrl.replace('127.0.0.1', '127.0.0.2'),
     });
     await expect(client.getRepositoryImportReport(redirectProject.projectId)).rejects.toMatchObject({ status: 404 });
+    redirectPath = null;
+    redirectTarget = null;
+    const followed = await client.importRepository(redirectProject.projectId, {
+      commandId: newCommandId(),
+      url: repositoryUrl.replace('127.0.0.1', '127.0.0.2'),
+      reference: 'refs/heads/main',
+    });
+    await awaitProjectEvent(redirectProject.projectId, followed.seq, 'repository_import_succeeded');
+    await expect(client.readRepositoryFile(redirectProject.projectId, 'README.md')).resolves.toMatchObject({
+      content: 'Repository fixture\n',
+    });
+    expect(await environment.runCli(['erase', '--project', redirectProject.projectId])).toBe('Project erased.');
+    const nestedProject = await client.createProject({
+      commandId: newCommandId(), topic: 'Nested repository reference',
+      goal: { expectedKnowledge: 'Select the exact reference.', expectedCapabilities: 'Reject a suffix-only match.' },
+    });
+    await awaitProjectEvent(nestedProject.projectId, nestedProject.seq - 1, 'project_created');
+    const nestedImport = await client.importRepository(nestedProject.projectId, {
+      commandId: newCommandId(), url: repositoryUrl, reference: 'isolated',
+    });
+    await awaitProjectEvent(nestedProject.projectId, nestedImport.seq, 'repository_import_failed');
+    const longRedirectProject = await client.createProject({
+      commandId: newCommandId(), topic: 'Oversized repository redirect',
+      goal: { expectedKnowledge: 'Handle remote redirects.', expectedCapabilities: 'Keep the project readable.' },
+    });
+    await awaitProjectEvent(longRedirectProject.projectId, longRedirectProject.seq - 1, 'project_created');
+    redirectPath = '/redirect-long.git/info/refs?service=git-upload-pack';
+    redirectTarget = `https://moved.example.test/${'x'.repeat(2500)}/info/refs?service=git-upload-pack`;
+    const longRedirect = await client.importRepository(longRedirectProject.projectId, {
+      commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/redirect-long.git'),
+    });
+    await awaitProjectEvent(longRedirectProject.projectId, longRedirect.seq, 'repository_import_failed');
+    await expect(client.getProject(longRedirectProject.projectId)).resolves.toMatchObject({
+      repositoryImport: { status: 'failed' },
+    });
+    redirectPath = null;
+    redirectTarget = null;
     const failedProject = await client.createProject({
       commandId: newCommandId(),
       topic: 'Repository unavailable',
@@ -374,12 +427,103 @@ describe('repository import public API', () => {
       repositorySource: { ref: 'refs/heads/main', snapshot: { commit: repositoryCommit } },
       repositoryImport: { status: 'completed' },
     });
+    await expect(client.readRepositoryFile(createReceipt.projectId, 'README.md')).rejects.toMatchObject({ status: 404 });
+    await expect(client.getRepositoryImportReport(createReceipt.projectId)).rejects.toMatchObject({ status: 404 });
+    const archivedEmpty = await client.createProject({
+      commandId: newCommandId(), topic: 'Archived empty repository',
+      goal: { expectedKnowledge: 'Archive an empty project.', expectedCapabilities: 'Keep it inactive.' },
+    });
+    await awaitProjectEvent(archivedEmpty.projectId, archivedEmpty.seq - 1, 'project_created');
+    await client.archiveProject(archivedEmpty.projectId, { commandId: newCommandId() });
+    await expect(client.importRepository(archivedEmpty.projectId, {
+      commandId: newCommandId(), url: repositoryUrl,
+    })).rejects.toMatchObject({ status: 404 });
     const archivedHistory = await client.getProjectEventHistory(createReceipt.projectId, undefined, 50, { includeArchived: true });
     expect(archivedHistory.events.find((event) => event.type === 'project_archived')).toMatchObject({
       data: {
         archivedAt: archived.lifecycle.occurredAt,
         repositorySource: { ref: 'refs/heads/main', snapshot: { commit: repositoryCommit } },
       },
+    });
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      expect(await environment.runCli(['erase', '--project', createReceipt.projectId])).toBe('Project erased.');
+      await expect(client.readRepositoryFile(commitProject.projectId, 'README.md')).resolves.toMatchObject({
+        content: 'Repository fixture\n',
+      });
+      let stored = await database.pool.query(
+        'SELECT content FROM repository_contents WHERE account_id = $1',
+        [account.accountId],
+      );
+      expect(stored.rows.map((row) => Buffer.from(row.content).toString())).toContain('Repository fixture\n');
+      expect(await environment.runCli(['erase', '--project', commitProject.projectId])).toBe('Project erased.');
+      stored = await database.pool.query('SELECT content FROM repository_contents WHERE account_id = $1', [account.accountId]);
+      expect(stored.rows).toEqual([]);
+      cookie = '';
+      await otherClient.login({ identifier: otherAccount.email, password: 'another-long-test-password' });
+      await expect(otherClient.readRepositoryFile(otherProject.projectId, 'README.md')).resolves.toMatchObject({
+        content: 'Repository fixture\n',
+      });
+    } finally {
+      await database.pool.end();
+    }
+  }, 90_000);
+
+  it('resumes one interrupted import after a worker restart', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      const account = await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-restart@example.test',
+        password: 'a-long-restart-password', birthYear: 1990,
+      });
+      if ('message' in account) throw new Error(account.message);
+    }
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Interrupted repository import',
+      goal: { expectedKnowledge: 'Understand recovery.', expectedCapabilities: 'Resume the same import.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+    heldImport = gate;
+    try {
+      const command = { commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main' };
+      const receipt = await client.importRepository(project.projectId, command);
+      await gate.entered.promise;
+      await environment.killWorkers();
+      heldImport = null;
+      gate.release.resolve();
+      await environment.startWorker();
+      await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_succeeded');
+      expect(await client.importRepository(project.projectId, command)).toEqual(receipt);
+      await expect(client.readRepositoryFile(project.projectId, 'README.md')).resolves.toMatchObject({ path: 'README.md' });
+      const history = await client.getProjectEventHistory(project.projectId, undefined, 100);
+      expect(history.events.filter((event) => event.type === 'repository_import_succeeded')).toHaveLength(1);
+    } finally {
+      heldImport = null;
+      gate.release.resolve();
+    }
+  }, 90_000);
+
+  it('blocks a repository resolving to a forbidden address at the worker boundary', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      const account = await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-egress@example.test',
+        password: 'a-long-egress-password', birthYear: 1990,
+      });
+      if ('message' in account) throw new Error(account.message);
+    }
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Blocked repository address',
+      goal: { expectedKnowledge: 'Understand egress.', expectedCapabilities: 'Reject private addresses.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const receipt = await client.importRepository(project.projectId, {
+      commandId: newCommandId(), url: 'https://169.254.169.254/repository.git', reference: 'refs/heads/main',
+    });
+    await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_failed');
+    expect(await client.getProject(project.projectId)).toMatchObject({
+      repositorySource: null, repositoryImport: { status: 'failed', errorCode: 'address_blocked' },
     });
   }, 90_000);
 

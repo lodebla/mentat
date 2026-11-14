@@ -177,7 +177,21 @@ async function eraseProject(
   await client.query('DELETE FROM exercise_evidences WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM work_items WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM object_lifecycle_events WHERE project_id = $1', [projectId]);
-  await client.query('DELETE FROM projects WHERE id = $1', [projectId]);
+  const removedProject = await client.query<{ account_id: string }>(
+    'DELETE FROM projects WHERE id = $1 RETURNING account_id',
+    [projectId],
+  );
+  const accountId = removedProject.rows[0]?.account_id;
+  if (accountId) {
+    await client.query(
+      `DELETE FROM repository_contents content
+       WHERE content.account_id = $1 AND NOT EXISTS (
+         SELECT 1 FROM repository_snapshot_files file
+         WHERE file.account_id = content.account_id AND file.digest = content.digest
+       )`,
+      [accountId],
+    );
+  }
   return existing ? 'already_erased' : 'erased';
 }
 
@@ -309,12 +323,17 @@ async function eraseSession(
   now: Date,
 ): Promise<ErasureOutcome> {
   const existing = await existingDeletion(client, 'session', sessionId);
+  const learningSession = await client.query<{ project_id: string }>(
+    'SELECT project_id FROM learning_sessions WHERE id = $1',
+    [sessionId],
+  );
+  const learningProjectId = learningSession.rows[0]?.project_id;
   const source = await client.query<SessionFactRow>(
     `SELECT project_id, seq, event_id, event_type, session_id, caused_by, refs
      FROM project_events WHERE session_id = $1 ORDER BY project_id, seq`,
     [sessionId],
   );
-  if (source.rows.length === 0) return (await existingDeletion(client, 'session', sessionId)) ? 'already_erased' : 'not_found';
+  if (source.rows.length === 0 && !learningProjectId) return (await existingDeletion(client, 'session', sessionId)) ? 'already_erased' : 'not_found';
 
   const sourceRows = source.rows;
   let affected = await readSessionFacts(
@@ -325,7 +344,7 @@ async function eraseSession(
   );
   const lockedProjectIds = new Set<string>();
   while (true) {
-    const nextProjectIds = [...new Set(affected.map((row) => row.project_id))]
+    const nextProjectIds = [...new Set([...affected.map((row) => row.project_id), ...(learningProjectId ? [learningProjectId] : [])])]
       .filter((id) => !lockedProjectIds.has(id))
       .sort();
     if (nextProjectIds.length === 0) break;
@@ -349,7 +368,7 @@ async function eraseSession(
      FROM project_events WHERE session_id = $1 ORDER BY project_id, seq`,
     [sessionId],
   );
-  if (latestSource.rows.length === 0) return (await existingDeletion(client, 'session', sessionId)) ? 'already_erased' : 'not_found';
+  if (latestSource.rows.length === 0 && !learningProjectId) return (await existingDeletion(client, 'session', sessionId)) ? 'already_erased' : 'not_found';
   affected = await readSessionFacts(
     client,
     sessionId,
@@ -360,9 +379,16 @@ async function eraseSession(
   const finalReferences = referenceIds(affected, sessionId);
 
   const deletion = await recordDeletion(client, 'session', sessionId, now, existing);
-  const projectIds = [...new Set(affected.map((row) => row.project_id))].sort();
+  const projectIds = [...new Set([...affected.map((row) => row.project_id), ...(learningProjectId ? [learningProjectId] : [])])].sort();
   const affectedEventIds = [...new Set(affected.map((row) => row.event_id))];
-  const exerciseIds = idsForReference(affected, 'exerciseId');
+  const sessionExercises = await client.query<{ id: string }>(
+    'SELECT id FROM exercise_administrations WHERE session_id = $1',
+    [sessionId],
+  );
+  const exerciseIds = [...new Set([
+    ...idsForReference(affected, 'exerciseId'),
+    ...sessionExercises.rows.map((row) => row.id),
+  ])];
   const workIds = idsForReference(affected, 'workId');
   const evaluationRunIds = idsForReference(affected, 'evaluationRunId');
   const affectedCommandIds = [...new Set(affected.flatMap((row) => row.caused_by ? [row.caused_by] : []))];
@@ -399,6 +425,28 @@ async function eraseSession(
   await client.query(
     'DELETE FROM exercise_administrations WHERE project_id = ANY($1::uuid[]) AND id = ANY($2::uuid[])',
     [projectIds, exerciseIds],
+  );
+  const removedSessions = await client.query<{ project_id: string }>(
+    'DELETE FROM learning_sessions WHERE id = $1 RETURNING project_id',
+    [sessionId],
+  );
+  for (const session of removedSessions.rows) {
+    await client.query(
+      'UPDATE projects SET activation_version = activation_version + 1 WHERE id = $1',
+      [session.project_id],
+    );
+  }
+  // Later switches can contain a snapshot of this session without referencing it.
+  await client.query(
+    `UPDATE project_events
+     SET data = jsonb_set(data, '{sessions}',
+       COALESCE((SELECT jsonb_agg(entry.value ORDER BY entry.ordinality)
+                 FROM jsonb_array_elements(data->'sessions') WITH ORDINALITY AS entry(value, ordinality)
+                 WHERE entry.value->>'sessionId' <> $2), '[]'::jsonb))
+     WHERE project_id = ANY($1::uuid[]) AND event_type = 'session_switched'
+       AND jsonb_typeof(data->'sessions') = 'array'
+       AND data->'sessions' @> jsonb_build_array(jsonb_build_object('sessionId', $2::text))`,
+    [projectIds, sessionId],
   );
 
   await client.query(

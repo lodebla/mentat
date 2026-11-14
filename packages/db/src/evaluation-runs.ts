@@ -51,6 +51,7 @@ export type EvaluationFailureReason =
   | 'key_check_missing'
   | 'secret_corrupt'
   | 'misconfigured'
+  | 'provider_disclosure_required'
   | 'limit_reached'
   | 'interrupted'
   | 'invalid_item';

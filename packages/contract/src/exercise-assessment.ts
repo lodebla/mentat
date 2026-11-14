@@ -98,6 +98,7 @@ export const ExerciseFailureReasonSchema = Type.Union([
   Type.Literal('key_check_missing'),
   Type.Literal('secret_corrupt'),
   Type.Literal('misconfigured'),
+  Type.Literal('provider_disclosure_required'),
   Type.Literal('limit_reached'),
   Type.Literal('interrupted'),
   Type.Literal('invalid_item'),
