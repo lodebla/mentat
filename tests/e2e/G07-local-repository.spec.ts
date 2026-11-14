@@ -28,12 +28,21 @@ test('the learner selects a private local repository and imports its committed b
     await page.getByTestId('bootstrap-submit').click();
     await page.waitForURL(`${environment.baseUrl}/`);
     await page.getByTestId('telemetry-choice-submit').click();
+    await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], 'http://127.0.0.1:1/v1\n');
+    const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
+    const endpointCredentialId = credentials.find((credential) => credential.kind === 'provider_endpoint')?.credentialId;
+    if (!endpointCredentialId) throw new Error('Missing test provider endpoint.');
+    const configured = await page.request.post(`${environment.baseUrl}/api/models/configurations`, { data: {
+      role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local',
+      model: 'local-test-model', endpointCredentialId, apiKeyCredentialId: null, parameters: {},
+    } });
+    expect(configured.status()).toBe(201);
     await page.getByLabel('Argomento').fill('Repository locale');
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Struttura del repository');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Leggere il codice');
     await page.getByRole('button', { name: 'Crea progetto' }).click();
     await page.getByRole('button', { name: 'Cartella locale' }).click();
-    await expect(page.getByText(/Il contenuto verrà inviato a:/)).toBeVisible();
+    await expect(page.getByText(/Il contenuto verrà inviato a: openai-compatible \(tutor\)/)).toBeVisible();
     await expect(page.getByText(/modifiche non salvate in un commit/)).toBeVisible();
     await page.getByLabel('Repository locale', { exact: true }).selectOption('repo');
     await page.getByRole('button', { name: 'Importa cartella locale' }).click();
