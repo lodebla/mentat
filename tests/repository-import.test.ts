@@ -832,7 +832,7 @@ describe('repository import public API', () => {
     }
   }, 90_000);
 
-  it('reports a missing private credential as requiring reconnection', async () => {
+  it('reports missing and unreadable private credentials as requiring reconnection', async () => {
     const client = clientAtCurrentAddress();
     if (!cookie) {
       await client.bootstrap({
@@ -853,6 +853,21 @@ describe('repository import public API', () => {
     expect((await client.getProject(project.projectId)).repositoryImport).toMatchObject({
       private: true, credential: null, errorCode: 'credential_missing', message: expect.stringContaining('da ricollegare'),
     });
+    await client.saveGitCredential({ sourceId: project.projectId, origin: new URL(repositoryUrl).origin, token: 'temporary-private-token-1234' });
+    const masterKey = readFileSync(environment.masterKeyFile);
+    try {
+      writeFileSync(environment.masterKeyFile, 'invalid keyring');
+      const retry = await client.importRepository(project.projectId, {
+        commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/private.git'),
+        reference: 'refs/heads/main', private: true,
+      });
+      await awaitProjectEvent(project.projectId, retry.seq, 'repository_import_failed');
+      expect((await client.getProject(project.projectId)).repositoryImport).toMatchObject({
+        private: true, errorCode: 'credential_missing', message: expect.stringContaining('da ricollegare'),
+      });
+    } finally {
+      writeFileSync(environment.masterKeyFile, masterKey);
+    }
   }, 90_000);
 
   it('requires a replacement when the Git server rejects a private token', async () => {
