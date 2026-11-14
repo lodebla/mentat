@@ -717,6 +717,26 @@ describe('repository import public API', () => {
     }
   }, 90_000);
 
+  it('does not link a Git credential to a source that the learner does not own', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-credential-owner@example.test',
+        password: 'a-long-test-password', birthYear: 1990,
+      });
+    }
+    const response = await authenticatedFetch(`${environment.baseUrl}/api/account/git-credentials`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        sourceId: '11111111-1111-4111-8111-111111111111',
+        origin: new URL(repositoryUrl).origin,
+        token: 'personal-token-not-for-another-source',
+      }),
+    });
+    expect(response.status).toBe(404);
+  }, 90_000);
+
   it('blocks a repository resolving to a forbidden address at the worker boundary', async () => {
     const client = clientAtCurrentAddress();
     if (!cookie) {
