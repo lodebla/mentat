@@ -805,11 +805,12 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                             </ul>
                           </>
                         )}
-                        {(!repositoryImport || repositoryImport.status === 'failed' || repositoryImport.status === 'redirect_required' || repositoryImport.status === 'cancelled') && (
+                        {(!repositoryImport || repositoryImport.status !== 'awaiting_reference') && (
                           <form onSubmit={(event) => {
                             event.preventDefault();
                             void startRepositoryImport(project.projectId, repositoryUrl, repositoryReference);
                           }}>
+                            <fieldset disabled={repositoryImport?.status === 'importing'}>
                             <label htmlFor={`repository-url-${project.projectId}`}>URL HTTPS del repository</label>
                             <input
                               id={`repository-url-${project.projectId}`}
@@ -829,8 +830,9 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                               placeholder="refs/heads/main, refs/tags/v1.0 o SHA del commit"
                             />
                             <button type="submit" disabled={repositoryBusy !== null || busy}>
-                              {repositoryBusy === project.projectId ? 'Importazione in corso…' : repositoryImport?.status === 'failed' ? 'Riprova' : 'Importa repository'}
+                              {repositoryBusy === project.projectId || repositoryImport?.status === 'importing' ? 'Importazione in corso…' : repositoryImport?.status === 'failed' ? 'Riprova' : 'Importa repository'}
                             </button>
+                            </fieldset>
                           </form>
                         )}
                       </>

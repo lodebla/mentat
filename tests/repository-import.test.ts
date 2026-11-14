@@ -594,6 +594,44 @@ describe('repository import public API', () => {
     }
   }, 90_000);
 
+  it('blocks commands while an account is deactivated and resumes its import after reactivation', async () => {
+    const previousCookie = cookie;
+    const email = 'repository-deactivated@example.test';
+    const password = 'a-long-deactivation-password';
+    await environment.runCli(['create-test-account', '--email', email, '--password', password, '--birth-year', '1990']);
+    cookie = '';
+    const client = clientAtCurrentAddress();
+    await client.login({ identifier: email, password });
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Deactivated during import',
+      goal: { expectedKnowledge: 'Understand deactivation.', expectedCapabilities: 'Resume pending work.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>(), closed: Promise.withResolvers<void>() };
+    heldImport = gate;
+    try {
+      const receipt = await client.importRepository(project.projectId, {
+        commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main',
+      });
+      await gate.entered.promise;
+      expect(await environment.runCli(['deactivate-account', '--email', email])).toBe('Account deactivated.');
+      await expect(client.importRepository(project.projectId, { commandId: newCommandId(), url: repositoryUrl }))
+        .rejects.toMatchObject({ status: 401 });
+      gate.release.resolve();
+      await gate.closed.promise;
+      heldImport = null;
+      expect(await environment.runCli(['reactivate-account', '--email', email])).toBe('Account reactivated.');
+      cookie = '';
+      await client.login({ identifier: email, password });
+      await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_succeeded');
+      await expect(client.readRepositoryFile(project.projectId, 'README.md')).resolves.toMatchObject({ path: 'README.md' });
+    } finally {
+      heldImport = null;
+      gate.release.resolve();
+      cookie = previousCookie;
+    }
+  }, 90_000);
+
   it('resumes one interrupted import after a worker restart', async () => {
     const client = clientAtCurrentAddress();
     if (!cookie) {
