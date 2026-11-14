@@ -558,6 +558,109 @@ it('stops a silent Git server using the configured silence limit', async () => {
       repositorySource: null,
       repositoryImport: { status: 'failed', message: expect.stringContaining('non risponde') },
     });
+    expect(JSON.parse(await isolated.runCli(['measurements', 'jobs']))).toMatchObject({
+      repositoryImports: { contentLimit: 0, transferLimit: 0, silence: 1 },
+    });
+  } finally {
+    await isolated?.close();
+    environment = originalEnvironment;
+    cookie = originalCookie;
+    if (previousLimits === undefined) delete process.env.MENTAT_LIMITS_FILE;
+    else process.env.MENTAT_LIMITS_FILE = previousLimits;
+  }
+}, 90_000);
+
+it.each([
+  { name: 'text', limit: { repositoryMaxTextBytes: 20 } },
+  { name: 'file count', limit: { repositoryMaxFiles: 1 } },
+])('reports the largest folders when the configured $name limit is exceeded, then permits a clean retry', async ({ name, limit }) => {
+  const originalEnvironment = environment;
+  const originalCookie = cookie;
+  const previousLimits = process.env.MENTAT_LIMITS_FILE;
+  const limitsFile = join(fixtureDirectory, 'small-limits.json');
+  const limits = JSON.parse(readFileSync('config/limits.json', 'utf8')) as Record<string, number>;
+  writeFileSync(limitsFile, JSON.stringify({ ...limits, ...limit }));
+  process.env.MENTAT_LIMITS_FILE = limitsFile;
+  let isolated: TestEnvironment | undefined;
+  try {
+    const source = join(fixtureDirectory, 'source');
+    mkdirSync(join(source, 'largest'), { recursive: true });
+    writeFileSync(join(source, 'largest', `${name}.txt`), 'A sizeable text file\n');
+    git(['add', '.'], source);
+    git(['commit', '-m', 'Add a folder'], source);
+    git(['push', 'origin', 'refs/heads/main'], source);
+    isolated = await createTestEnvironment({ startWeb: true, startWorker: true });
+    environment = isolated;
+    cookie = '';
+    const client = clientAtCurrentAddress();
+    const code = await createBootstrapCode(isolated);
+    await client.bootstrap({ code, email: 'limits@example.test', password: 'a-long-test-password', birthYear: 1990 });
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Repository limit',
+      goal: { expectedKnowledge: 'Repository structure', expectedCapabilities: 'Read a file' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const receipt = await client.importRepository(project.projectId, {
+      commandId: newCommandId(), url: repositoryUrl, reference: 'refs/heads/main',
+    });
+    await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_failed');
+    expect(await client.getProject(project.projectId)).toMatchObject({
+      repositorySource: null,
+      repositoryImport: { status: 'failed', message: expect.stringContaining('largest') },
+    });
+    const measurements = await isolated.runCli(['measurements', 'jobs']);
+    expect(JSON.parse(measurements)).toMatchObject({ repositoryImports: { contentLimit: 1, transferLimit: 0, silence: 0 } });
+    expect(measurements).not.toContain('largest');
+    expect(measurements).not.toContain(project.projectId);
+    const retry = await client.importRepository(project.projectId, {
+      commandId: newCommandId(), url: repositoryUrl, reference: 'refs/tags/main',
+    });
+    await awaitProjectEvent(project.projectId, retry.seq, 'repository_import_succeeded');
+    expect(await client.getProject(project.projectId)).toMatchObject({
+      repositoryImport: { status: 'completed' },
+      repositorySource: { snapshot: { commit: repositoryCommit } },
+    });
+  } finally {
+    await isolated?.close();
+    environment = originalEnvironment;
+    cookie = originalCookie;
+    if (previousLimits === undefined) delete process.env.MENTAT_LIMITS_FILE;
+    else process.env.MENTAT_LIMITS_FILE = previousLimits;
+  }
+}, 90_000);
+
+it('reports a configured transfer limit without suggesting exclusions', async () => {
+  const originalEnvironment = environment;
+  const originalCookie = cookie;
+  const previousLimits = process.env.MENTAT_LIMITS_FILE;
+  const limitsFile = join(fixtureDirectory, 'transfer-limits.json');
+  const limits = JSON.parse(readFileSync('config/limits.json', 'utf8')) as Record<string, number>;
+  writeFileSync(limitsFile, JSON.stringify({ ...limits, repositoryMaxTransferBytes: 1 }));
+  process.env.MENTAT_LIMITS_FILE = limitsFile;
+  let isolated: TestEnvironment | undefined;
+  try {
+    isolated = await createTestEnvironment({ startWeb: true, startWorker: true });
+    environment = isolated;
+    cookie = '';
+    const client = clientAtCurrentAddress();
+    const code = await createBootstrapCode(isolated);
+    await client.bootstrap({ code, email: 'transfer@example.test', password: 'a-long-test-password', birthYear: 1990 });
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Transfer limit',
+      goal: { expectedKnowledge: 'Repository structure', expectedCapabilities: 'Read a file' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const receipt = await client.importRepository(project.projectId, {
+      commandId: newCommandId(), url: repositoryUrl, reference: 'refs/heads/main',
+    });
+    await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_failed');
+    expect(await client.getProject(project.projectId)).toMatchObject({
+      repositorySource: null,
+      repositoryImport: { status: 'failed', message: expect.stringContaining('esclusioni non riducono') },
+    });
+    expect(JSON.parse(await isolated.runCli(['measurements', 'jobs']))).toMatchObject({
+      repositoryImports: { contentLimit: 0, transferLimit: 1, silence: 0 },
+    });
   } finally {
     await isolated?.close();
     environment = originalEnvironment;
