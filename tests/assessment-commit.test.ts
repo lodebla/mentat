@@ -320,6 +320,10 @@ describe('transactional contracts of evaluative work', () => {
       ['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'],
       `${providerAddress}\n`,
     );
+    const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
+    const endpoint = credentials.find((credential) => credential.kind === 'provider_endpoint');
+    if (!endpoint) throw new Error('The restored endpoint credential was not stored.');
+    endpointCredentialId = endpoint.credentialId;
     const restored = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
     if (!restored) throw new Error('Missing restored reviewer disclosure.');
     await client.acknowledgeProviderDisclosure({ role: restored.role, disclosureId: restored.disclosureId });
