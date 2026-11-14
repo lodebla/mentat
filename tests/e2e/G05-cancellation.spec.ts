@@ -1,26 +1,49 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer } from 'node:https';
+import { createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { createBootstrapCode, createTestEnvironment } from '../../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
 
-test('two tabs observe a cancelled repository import after reload', async ({ browser }) => {
-  const directory = mkdtempSync(join(tmpdir(), 'mentat-g05-browser-'));
+let directory: string;
+let server: Server;
+let port: number;
+let environment: TestEnvironment;
+let oldHosts: string | undefined;
+let oldCerts: string | undefined;
+const entered = Promise.withResolvers<void>();
+
+test.beforeAll(async () => {
+  directory = mkdtempSync(join(tmpdir(), 'mentat-g05-browser-'));
   const key = join(directory, 'key.pem');
   const cert = join(directory, 'cert.pem');
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', key, '-out', cert], { stdio: 'ignore' });
-  const entered = Promise.withResolvers<void>();
-  const server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, () => entered.resolve());
+  server = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (_request, response) => {
+    response.writeHead(200, { 'content-type': 'application/x-git-upload-pack-advertisement' });
+    response.write('001e');
+    entered.resolve();
+  });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const port = (server.address() as AddressInfo).port;
-  const oldHosts = process.env.MENTAT_GIT_INTERNAL_HOSTS;
-  const oldCerts = process.env.NODE_EXTRA_CA_CERTS;
+  port = (server.address() as AddressInfo).port;
+  oldHosts = process.env.MENTAT_GIT_INTERNAL_HOSTS;
+  oldCerts = process.env.NODE_EXTRA_CA_CERTS;
   process.env.MENTAT_GIT_INTERNAL_HOSTS = `127.0.0.1:${port}`;
   process.env.NODE_EXTRA_CA_CERTS = cert;
-  const environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+  environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+});
+
+test.afterAll(async () => {
+  await environment?.close();
+  server?.closeAllConnections();
+  if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
+  if (oldHosts === undefined) delete process.env.MENTAT_GIT_INTERNAL_HOSTS; else process.env.MENTAT_GIT_INTERNAL_HOSTS = oldHosts;
+  if (oldCerts === undefined) delete process.env.NODE_EXTRA_CA_CERTS; else process.env.NODE_EXTRA_CA_CERTS = oldCerts;
+  if (directory) rmSync(directory, { recursive: true, force: true });
+});
+
+test('two tabs observe a cancelled repository import after reload', async ({ browser }) => {
   const context = await browser.newContext({ baseURL: environment.baseUrl ?? undefined });
   try {
     const page = await context.newPage();
@@ -46,6 +69,8 @@ test('two tabs observe a cancelled repository import after reload', async ({ bro
     await expect(repository.getByRole('button', { name: 'Annulla' })).toBeVisible();
     const mirrorRepository = mirror.getByRole('region', { name: 'Repository Git per Importazione annullata' });
     await expect(mirrorRepository.getByRole('button', { name: 'Annulla' })).toBeVisible();
+    await expect(mirrorRepository.getByRole('button', { name: 'Importazione in corso…' })).toBeDisabled();
+    await expect(page.getByTestId('provisional-response')).toContainText('Lavoro in corso');
     await mirrorRepository.getByRole('button', { name: 'Annulla' }).click();
     await expect(repository.getByText('Annullata dal learner.')).toBeVisible();
     await page.reload();
@@ -55,11 +80,5 @@ test('two tabs observe a cancelled repository import after reload', async ({ bro
     await expect(repository.getByRole('region', { name: 'Cronologia importazioni' })).toContainText('Annullata dal learner');
   } finally {
     await context.close();
-    await environment.close();
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    if (oldHosts === undefined) delete process.env.MENTAT_GIT_INTERNAL_HOSTS; else process.env.MENTAT_GIT_INTERNAL_HOSTS = oldHosts;
-    if (oldCerts === undefined) delete process.env.NODE_EXTRA_CA_CERTS; else process.env.NODE_EXTRA_CA_CERTS = oldCerts;
-    rmSync(directory, { recursive: true, force: true });
   }
 });
