@@ -238,7 +238,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       } else if (event.type === 'repository_import_failed') {
         setMessage(event.data.repositoryImport?.message ?? 'Importazione del repository non riuscita.');
       } else if (event.type === 'repository_import_cancelled') {
-        setMessage('Importazione annullata dal learner.');
+        setMessage(event.data.repositoryImport?.message ?? 'Importazione annullata dal learner.');
       } else if (event.type === 'performances_confirmed') {
         setMessage('Prestazioni confermate.');
       } else if (event.type === 'performance_proposal_accepted') {
@@ -774,7 +774,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                         <ul>
                           {repositoryHistory.get(project.projectId)?.events.map((event) => (
                             <li key={event.eventId}>
-                              {event.type === 'repository_import_cancelled' ? 'Annullata dal learner'
+                              {event.type === 'repository_import_cancelled' ? event.data.repositoryImport?.message ?? 'Annullata dal learner'
                                 : event.type === 'repository_import_succeeded' ? 'Importazione completata'
                                   : event.type === 'repository_import_failed' ? 'Importazione non riuscita'
                                     : event.type === 'repository_redirect_required' ? 'Nuovo indirizzo richiesto'
@@ -838,7 +838,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                             <button type="button" disabled={repositoryBusy !== null} onClick={() => void cancelRepositoryImport(project.projectId)}>Annulla</button>
                           </>
                         )}
-                        {repositoryImport?.status === 'cancelled' && <p role="status">Annullata dal learner.</p>}
+                        {repositoryImport?.status === 'cancelled' && <p role="status">{repositoryImport.message ?? 'Annullata dal learner.'}</p>}
                         {repositoryImport?.status === 'failed' && <p role="status">{repositoryImport.message ?? 'Importazione non riuscita.'}</p>}
                         {repositoryImport?.status === 'redirect_required' && repositoryImport.redirectUrl && (
                           <>
