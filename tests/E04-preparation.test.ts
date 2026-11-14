@@ -101,6 +101,7 @@ it('prepares an item through independent solver and reports admission in snapsho
   while (Date.now() < deadline && snapshot.roadmap?.status !== 'proposed' && snapshot.roadmap?.status !== 'failed') { await delay(100); snapshot = await client.getProject(project.projectId); }
   expect(snapshot.roadmap?.status).toBe('proposed');
   await client.approveRoadmap(project.projectId, { commandId: newCommandId(), expectedVersion: snapshot.roadmap!.version });
+  const beforePreparation = await client.getProject(project.projectId);
   const command = { commandId: newCommandId(), targetId: 't1', level: 1 as const };
   const receipt = await client.prepareExercise(project.projectId, command);
   expect(await client.prepareExercise(project.projectId, command)).toEqual(receipt);
@@ -109,6 +110,8 @@ it('prepares an item through independent solver and reports admission in snapsho
   const deadline2 = Date.now() + 40_000;
   while (Date.now() < deadline2 && snapshot.exercisePreparations?.[0]?.status === 'pending') { await delay(100); snapshot = await client.getProject(project.projectId); }
   expect(snapshot.exercisePreparations?.[0]).toMatchObject({ status: 'admitted', targetRevision: 'r1', itemId: 'item1' });
+  expect(snapshot.focus).toEqual(beforePreparation.focus);
+  expect(snapshot.roadmap).toEqual(beforePreparation.roadmap);
   expect(solverInput).not.toContain('correct');
   expect(solverInput).not.toContain('referenceAnswer');
   const history = await client.getProjectEventHistory(project.projectId);
@@ -134,6 +137,8 @@ it('prepares an item through independent solver and reports admission in snapsho
     const calls = await database.pool.query('SELECT role, cost_provenance FROM provider_attempts WHERE exercise_preparation_work_id = $1 ORDER BY attempt_number', [receipt.workId]);
     expect(calls.rows.map(({ role }) => role)).toEqual(['exercise_generator', 'solver', 'exercise_generator']);
     expect(calls.rows.every(({ cost_provenance }) => typeof cost_provenance === 'string')).toBe(true);
+    const evidence = await database.pool.query('SELECT id FROM exercise_evidences WHERE project_id = $1', [projectId]);
+    expect(evidence.rows).toHaveLength(0);
   } finally { await database.pool.end(); }
 }, 120_000);
 
@@ -150,6 +155,10 @@ it('holds unresolved problems and never retries invalid drafts, invalid finals, 
       view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId);
     }
     expect(view?.status).toBe(scenario === 'revise' ? 'admitted' : scenario === 'hold' ? 'hold' : 'failed');
+    const events = (await client.getProjectEventHistory(projectId)).events;
+    const terminal = events.find((event) => event.refs.workId === receipt.workId && (event.type === 'exercise_preparation_completed' || event.type === 'exercise_preparation_failed'));
+    expect(terminal?.type).toBe(scenario === 'revise' || scenario === 'hold' ? 'exercise_preparation_completed' : 'exercise_preparation_failed');
+    expect(terminal?.data).toMatchObject({ exercisePreparations: expect.arrayContaining([expect.objectContaining({ workId: receipt.workId, status: view?.status })]) });
     expect(providerCalls.filter((name) => name === 'submit_solver_feedback')).toHaveLength(scenario === 'invalid_draft' ? 0 : 1);
     expect(providerCalls.filter((name) => name === 'submit_exercise_draft')).toHaveLength(1);
     expect(providerCalls.filter((name) => name === 'submit_exercise_decision')).toHaveLength(scenario === 'invalid_draft' || scenario === 'solver_fault' ? 0 : 1);

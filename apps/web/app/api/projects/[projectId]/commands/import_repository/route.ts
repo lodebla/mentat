@@ -5,10 +5,11 @@ import {
   type AcceptedReceipt,
   type ProjectSnapshot,
 } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, readObjectLifecycleEvent, readProjectSessionFocus, repositoryImportWorkType } from '@mentat/db';
+import { appendProjectEvent, canonicalJson, readObjectLifecycleEvent, repositoryImportWorkType } from '@mentat/db';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
 import { enqueueWork, getRuntime } from '../../../../../../src/lib/runtime';
+import { readProjectSnapshot } from '../../../../../../src/lib/projects';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -191,23 +192,6 @@ export async function POST(
         seq,
         acceptedAt,
       };
-      const snapshot: ProjectSnapshot = {
-        projectId,
-        topic: project.topic,
-        goal: project.goal,
-        status: project.status,
-        focus: await readProjectSessionFocus(poolClient, projectId) as ProjectSnapshot['focus'],
-        asOfSeq: seq,
-        createdAt: project.created_at.toISOString(),
-        updatedAt: acceptedAt,
-        repositorySource: null,
-        repositoryImport: {
-          status: 'importing',
-          url: normalized.href,
-          reference: input.reference ?? null,
-          availableReferences: [],
-        },
-      };
 
       await poolClient.query(
         `INSERT INTO commands (account_id, command_id, command_type, payload, project_id, work_id, seq, receipt, accepted_at)
@@ -226,6 +210,9 @@ export async function POST(
         [repositoryImportId, session.accountId, projectId, input.commandId, workId, normalized.href, input.reference ?? null, now],
       );
       await poolClient.query('UPDATE projects SET updated_at = $2 WHERE id = $1', [projectId, now]);
+      const currentSnapshot = await readProjectSnapshot(poolClient, session.accountId, projectId);
+      if (!currentSnapshot) throw new Error('Project unavailable');
+      const snapshot: ProjectSnapshot = { ...currentSnapshot, asOfSeq: seq };
       await appendProjectEvent(poolClient, {
         projectId,
         eventId,

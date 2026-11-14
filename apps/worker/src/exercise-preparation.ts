@@ -84,7 +84,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
         throw error;
       }
     };
-    const draftOutput = await invoke(1, generator, draftTool, { targetId: work.target_id, targetRevision: work.target_revision, statement: work.target_statement, level: work.level, itemId: workId }, 'Create a self-contained exercise. Include all material needed to answer. Use the supplied itemId, preserve target, revision and level, set status to draft, and provide a positive estimated duration.');
+    const draftOutput = await invoke(1, generator, draftTool, { targetId: work.target_id, targetRevision: work.target_revision, statement: work.target_statement, level: work.level, itemId: workId }, 'Create a self-contained exercise. Include all material needed to answer, but do not reveal the solution or private criteria in learner-facing text or materials. Use the supplied itemId, preserve target, revision and level, set status to draft, and provide a positive estimated duration.');
     const draft = draftOutput && typeof draftOutput === 'object' && 'item' in draftOutput ? draftOutput.item : null;
     const initial = validateExerciseItem(draft);
     const draftValid = initial.valid && initial.item.knowledgeTarget === work.target_id && String(initial.item.targetRevision) === work.target_revision && initial.item.level === work.level && initial.item.status === 'draft';
