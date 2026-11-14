@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import type { ProjectSnapshot } from '@mentat/contract';
+import { performanceConcepts } from '@mentat/engine';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 
 type Pending = { kind: 'generate'; commandId: string; expectedPerformanceVersion: number; expectedRoadmapVersion?: number; modification?: string } | { kind: 'approve'; commandId: string; expectedVersion: number };
@@ -58,7 +59,13 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
         {node.prerequisiteIds.length > 0 && <p>Prerequisiti: {node.prerequisiteIds.join(', ')}</p>}
         <ul>{roadmap.proposal!.targets.filter((target) => target.conceptId === node.id).map((target) => <li key={target.id}>{target.statement} — livello minimo L{target.requiredLevel}</li>)}</ul>
       </li>)}</ul>
-      <ul>{roadmap.proposal.performances.map((performance) => <li key={performance.id}>{performance.description}: {performance.conceptIds.length ? performance.conceptIds.join(', ') : 'prestazione non coperta'}</li>)}</ul>
+      <ul>{roadmap.proposal.performances.map((performance) => {
+        const conceptIds = performanceConcepts(roadmap.proposal!, performance);
+        return <li key={performance.id}>
+          {performance.description}: {conceptIds.length ? `${conceptIds.length} nodi necessari` : 'prestazione non coperta'}
+          {conceptIds.length > 0 && <ol>{conceptIds.map((id) => <li key={id}>{roadmap.proposal!.concepts.find((concept) => concept.id === id)?.title}</li>)}</ol>}
+        </li>;
+      })}</ul>
     </>}
     {roadmap?.status !== 'approved' && <>
       {roadmap?.status === 'proposed' && <><label htmlFor={`roadmap-modification-${snapshot.projectId}`}>Chiedi una modifica</label><textarea id={`roadmap-modification-${snapshot.projectId}`} maxLength={5000} value={modification} onChange={(event) => setModification(event.target.value)} /></>}
