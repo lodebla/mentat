@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId, type MentatApiError } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -172,6 +173,23 @@ describe('walking skeleton public API and CLI', () => {
       'project_creation_accepted',
     ].sort());
 
+    // Losing the delivery index forces resynchronization but does not erase domain history.
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      await database.pool.query('DELETE FROM project_event_deliveries WHERE project_id = $1', [receipt.projectId]);
+    } finally {
+      await database.pool.end();
+    }
+    const expiredController = new AbortController();
+    const expiredStream = await authenticatedFetch(
+      `${baseUrl}/api/projects/${receipt.projectId}/events?after=1`,
+      { signal: expiredController.signal },
+    );
+    const expiredTranscript = await waitForSseEvent(expiredStream, expiredController, 'resync');
+    expect(expiredTranscript).toContain('"reason":"cursor_expired"');
+    await expect(client.getProject(receipt.projectId)).resolves.toMatchObject({ status: 'ready', topic, goal });
+    expect((await client.getProjectEventHistory(receipt.projectId, undefined, 100)).events.map((event) => event.seq)).toEqual([1, 2]);
+
     await environment.restart();
     const restartedClient = clientAtCurrentAddress();
     const retried = await restartedClient.createProject(command);
@@ -186,6 +204,36 @@ describe('walking skeleton public API and CLI', () => {
       code: 'command_id_reused',
       details: { error: 'command_id_reused', message: 'This commandId was already used with a different payload.' },
     } satisfies Partial<MentatApiError>);
+  }, 90_000);
+
+  it('replays a fact committed between the snapshot and stream connection', async () => {
+    const baseUrl = environment.baseUrl;
+    if (!baseUrl) throw new Error('The test web server did not start.');
+    const client = clientAtCurrentAddress();
+    await environment.killWorkers();
+    let projectId: string;
+    let snapshotSeq: number;
+    try {
+      const receipt = await client.createProject({
+        commandId: newCommandId(),
+        topic: 'Snapshot to stream',
+        goal: { expectedKnowledge: 'Event replay', expectedCapabilities: 'Recover missed events' },
+      });
+      projectId = receipt.projectId;
+      const snapshot = await client.getProject(projectId);
+      snapshotSeq = snapshot.asOfSeq;
+      expect(snapshotSeq).toBe(1);
+    } finally {
+      await environment.startWorker();
+    }
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    const controller = new AbortController();
+    const stream = await authenticatedFetch(
+      `${baseUrl}/api/projects/${projectId}/events?after=${snapshotSeq}`,
+      { signal: controller.signal },
+    );
+    const transcript = await waitForSseEvent(stream, controller, 'project_created');
+    expect(transcript).toContain('"topic":"Snapshot to stream"');
   }, 90_000);
 
   it('does not issue another bootstrap token after the first account exists', async () => {

@@ -59,6 +59,7 @@ export const secretCredentials = pgTable(
     linkedAt: timestamp('linked_at', { withTimezone: true, mode: 'date' }).notNull(),
     keyId: text('key_id').notNull(),
     ciphertext: text('ciphertext').notNull(),
+    active: boolean('active').notNull().default(true),
   },
   (table) => [
     check(
@@ -80,7 +81,7 @@ export const secretCredentials = pgTable(
     index('secret_credentials_key_idx').on(table.keyId),
     uniqueIndex('secret_credentials_instance_provider_unique')
       .on(table.kind, table.provider)
-      .where(sql`${table.ownerKind} = 'instance'`),
+      .where(sql`${table.ownerKind} = 'instance' AND ${table.active}`),
     uniqueIndex('secret_credentials_account_oauth_unique')
       .on(table.accountId, table.provider)
       .where(sql`${table.kind} = 'provider_oauth'`),
@@ -663,7 +664,7 @@ export const providerAttempts = pgTable(
     check('provider_attempts_class_check', sql`${table.attemptClass} IS NULL OR ${table.attemptClass} in ('rejected', 'configuration_error', 'failed', 'uncertain', 'received')`),
     check('provider_attempts_cause_check', sql`${table.cause} IS NULL OR ${table.cause} in ('provider_fault', 'invalid_output', 'stopped')`),
     check('provider_attempts_validation_check', sql`${table.validation} IS NULL OR ${table.validation} in ('pending', 'accepted', 'refused')`),
-    check('provider_attempts_unavailability_check', sql`${table.unavailability} IS NULL OR ${table.unavailability} in ('provider_busy', 'quota_exhausted', 'reconnect_required', 'misconfigured')`),
+    check('provider_attempts_unavailability_check', sql`${table.unavailability} IS NULL OR ${table.unavailability} in ('provider_busy', 'quota_exhausted', 'reconnect_required', 'misconfigured', 'key_missing', 'key_unreadable', 'key_wrong', 'key_check_missing', 'secret_corrupt')`),
     check('provider_attempts_duration_check', sql`${table.durationMs} IS NULL OR ${table.durationMs} >= 0`),
     check('provider_attempts_first_token_check', sql`${table.firstTokenMs} IS NULL OR ${table.firstTokenMs} >= 0`),
     check('provider_attempts_retry_after_check', sql`${table.retryAfterMs} IS NULL OR ${table.retryAfterMs} >= 0`),

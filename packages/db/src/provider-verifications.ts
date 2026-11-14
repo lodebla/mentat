@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 
 export const modelVerificationQueue = 'models.verify';
 
@@ -385,16 +385,28 @@ export async function listProjectModelVerificationWorks(
   return result.rows;
 }
 
-export async function updateVerificationQueue(
+export async function enqueueModelVerification(
   pool: Pool,
   verificationId: string,
-  queuedAt: Date,
+  now: Date,
+  enqueue: (client: PoolClient) => Promise<unknown>,
 ): Promise<void> {
-  await pool.query(
-    `UPDATE model_verifications SET queued_at = $2, updated_at = $2
-     WHERE id = $1 AND status = 'queued' AND queued_at IS NULL`,
-    [verificationId, queuedAt],
-  );
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const claimed = await client.query(
+      `UPDATE model_verifications SET queued_at = $2, updated_at = $2
+       WHERE id = $1 AND status = 'queued' AND queued_at IS NULL AND available_at <= $2`,
+      [verificationId, now],
+    );
+    if (claimed.rowCount === 1) await enqueue(client);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function pendingModelVerifications(pool: Pool, now: Date): Promise<readonly string[]> {
@@ -410,7 +422,7 @@ export async function pendingModelVerifications(pool: Pool, now: Date): Promise<
 export async function startModelVerification(pool: Pool, verificationId: string, now: Date): Promise<boolean> {
   const result = await pool.query(
     `UPDATE model_verifications SET status = 'running', started_at = COALESCE(started_at, $2),
-       queued_at = NULL, updated_at = $2 WHERE id = $1 AND status = 'queued'`,
+       queued_at = NULL, updated_at = $2 WHERE id = $1 AND status = 'queued' AND available_at <= $2`,
     [verificationId, now],
   );
   return result.rowCount === 1;
@@ -443,7 +455,7 @@ export async function recordModelConfigurationErrorAttempt(
     readonly verification: ModelVerificationRecord;
     readonly attemptNumber: number;
     readonly now: Date;
-    readonly unavailability: 'reconnect_required' | 'misconfigured';
+    readonly unavailability: 'reconnect_required' | 'misconfigured' | 'key_missing' | 'key_unreadable' | 'key_wrong' | 'key_check_missing' | 'secret_corrupt';
     readonly message: string;
   },
 ): Promise<void> {

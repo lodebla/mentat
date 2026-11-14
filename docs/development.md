@@ -287,7 +287,7 @@ Per l’account personale, `/account` mostra browser/dispositivo e ultimo utiliz
 
 Registrare nel comando uno stato di lavoro persistente e la sua identità prima dell’invio. Aggiungere il nome di coda e il dispatcher in `apps/web/src/lib/runtime.ts`, quindi il gestore idempotente in `apps/worker/src/main.ts`. Il gestore registra avvio, tentativi, esito e sequenza nella stessa transazione che conferma il fatto; una riconsegna non deve ripetere effetti già committati. L’app accoda anche i lavori accettati non ancora inviati dopo un riavvio. Verificare l’intero percorso dal comando API, non invocare il worker direttamente nel test.
 
-La coda si sceglie per `work_type` (`queueForWorkType` in `packages/db`): un nuovo tipo non rientra in `dispatchPending` di `create_project`. I lavori di valutazione si reclamano con `claimWorkForQueue` prima di `boss.send`, rinnovano il token di possesso a ogni acquisizione e confermano il risultato solo se token, ciclo e versione coincidono; vedi `docs/architecture/assessment-commit.md`. Chi estende il worker ai test di crash usa `environment.killWorkers()` e `environment.startWorker()`.
+La coda si sceglie per `work_type` (`queueForWorkType` in `packages/db`): un nuovo tipo non rientra in `dispatchPending` di `create_project`. I lavori di valutazione reclamano e inseriscono il messaggio pg-boss nella stessa transazione; rinnovano il token di possesso a ogni acquisizione e confermano il risultato solo se token, ciclo e versione coincidono; vedi `docs/architecture/assessment-commit.md`. Chi estende il worker ai test di crash usa `environment.killWorkers()` e `environment.startWorker()`.
 
 ## Fermare, aggiornare e riprendere
 
@@ -304,6 +304,8 @@ Aggiornare lo schema Drizzle in `packages/db/src/schema.ts` e aggiungere una mig
 ## Verificare un provider
 
 Un operatore self-hosted collega prima le credenziali d’istanza con `mentat credentials set-instance`; API key ed endpoint sono letti da stdin e restano cifrati nel vault. `mentat models configure --request-json '<configurazione TypeBox>'` collega gli ID delle credenziali a un ruolo e salva una configurazione immutabile, identificata dal contenuto e dalla versione di pi-ai. `mentat models list` mostra solo metadati sicuri.
+
+La sostituzione di un endpoint crea una nuova versione cifrata e una nuova configurazione sperimentale per ogni ruolo che lo usa: la verifica precedente non vale per il nuovo server. Le configurazioni storiche conservano il riferimento alla versione precedente dell'endpoint.
 
 La verifica è esplicita: `mentat models verify [ruolo] [--model-config-id <id>]` accoda la verifica approvata dall’operatore per il ruolo indicato; senza ruolo, accoda una verifica per ciascun ruolo configurato. Non parte all’avvio né viene annullata dalla disconnessione del client. `mentat models status --id <verification-id>` legge lo snapshot. Le API amministrative corrispondenti sono `POST /api/models/configurations`, `GET /api/models/configurations`, `POST /api/models/verify` (con `approved: true`) e `GET /api/models/verify/<verification-id>`. `POST /api/models/verify` accetta opzionalmente `projectId`, soltanto per un progetto dell’amministratore, per trasmettere la preview operativa del lavoro nel flusso di progetto. La preview usa `workId`, non una voce Tutor; `failed` e `uncertain` rendono recuperabile `interruptedResponse` nello snapshot amministrativo. Le configurazioni e gli snapshot non contengono ID delle credenziali; il raw output resta soltanto nell’archivio interno degli attempt.
 

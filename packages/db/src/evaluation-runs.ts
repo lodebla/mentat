@@ -45,6 +45,11 @@ export type EvaluationFailureReason =
   | 'provider_busy'
   | 'quota_exhausted'
   | 'reconnect_required'
+  | 'key_missing'
+  | 'key_unreadable'
+  | 'key_wrong'
+  | 'key_check_missing'
+  | 'secret_corrupt'
   | 'misconfigured'
   | 'limit_reached'
   | 'interrupted'
@@ -58,17 +63,58 @@ export type FailureOutcome =
   | { readonly status: 'recorded'; readonly seq: number }
   | { readonly status: 'discarded'; readonly reason: 'stale_lease' | 'superseded' | 'account_inactive' };
 
-/** Claims a work for queueing exactly once; a lost claim means another dispatcher already queued it. */
-export async function claimWorkForQueue(pool: Pool, workId: string, now: Date): Promise<boolean> {
-  const result = await pool.query(
-    `UPDATE work_items SET queued_at = $2 WHERE id = $1 AND status = 'accepted' AND queued_at IS NULL`,
-    [workId, now],
-  );
-  return result.rowCount === 1;
+/** Atomically claim and enqueue a work, so a crash cannot leave an orphaned claim. */
+export async function claimWorkForQueue(
+  pool: Pool,
+  workId: string,
+  now: Date,
+  enqueue: (client: PoolClient) => Promise<unknown>,
+): Promise<boolean> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query(
+      `UPDATE work_items SET queued_at = $2 WHERE id = $1 AND status = 'accepted' AND queued_at IS NULL`,
+      [workId, now],
+    );
+    if (result.rowCount === 1) await enqueue(client);
+    await client.query('COMMIT');
+    return result.rowCount === 1;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
-export async function releaseWorkQueueClaim(pool: Pool, workId: string): Promise<void> {
-  await pool.query(`UPDATE work_items SET queued_at = NULL WHERE id = $1 AND status = 'accepted'`, [workId]);
+/** Recover claims left by older versions that could crash before creating a queue message. */
+export async function recoverOrphanedEvaluationClaims(pool: Pool): Promise<void> {
+  await pool.query(
+    `UPDATE work_items w SET queued_at = NULL
+     WHERE w.work_type = $1 AND w.status = 'accepted' AND w.queued_at IS NOT NULL
+       AND NOT EXISTS (
+         SELECT 1 FROM pgboss.job j
+         WHERE j.name = $2 AND j.data->>'workId' = w.id::text
+           AND j.state IN ('created', 'retry', 'active')
+       )`,
+    [evaluateExerciseWorkType, exerciseEvaluationQueue],
+  );
+}
+
+/** Pin the reviewer once per cycle, including cycles started before this column existed. */
+export async function pinEvaluationReviewer(pool: Pool, runId: string, candidateId: string | null): Promise<string | null> {
+  const result = await pool.query<{ reviewer_model_config_id: string | null }>(
+    `UPDATE exercise_evaluation_runs r
+     SET reviewer_model_config_id = COALESCE(
+       r.reviewer_model_config_id,
+       (SELECT model_config_id FROM provider_attempts WHERE evaluation_run_id = r.id ORDER BY attempt_number LIMIT 1),
+       $2
+     )
+     WHERE r.id = $1 RETURNING reviewer_model_config_id`,
+    [runId, candidateId],
+  );
+  return result.rows[0]?.reviewer_model_config_id ?? null;
 }
 
 /** Evaluation works ready to dispatch: enabled (metadata closed), never queued. */
@@ -375,7 +421,7 @@ export async function recordEvaluationConfigurationError(
     readonly modelConfigId: string | null;
     readonly role: string;
     readonly attemptNumber: number;
-    readonly unavailability: 'reconnect_required' | 'misconfigured';
+    readonly unavailability: 'reconnect_required' | 'misconfigured' | 'key_missing' | 'key_unreadable' | 'key_wrong' | 'key_check_missing' | 'secret_corrupt';
     readonly message: string;
     readonly now: Date;
   },

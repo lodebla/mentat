@@ -11,7 +11,6 @@ import {
   projectCreationQueue,
   performanceProposalQueue,
   queueForWorkType,
-  releaseWorkQueueClaim,
   repositoryImportQueue,
   secretRotationQueue,
   type DatabaseConnection,
@@ -66,13 +65,11 @@ async function dispatchPending(database: DatabaseConnection, boss: PgBoss, clock
   );
   for (const { id, work_type } of pending.rows) {
     if (work_type === 'propose_performances') {
-      if (!await claimWorkForQueue(database.pool, id, clock.now())) continue;
-      try {
-        await boss.send(performanceProposalQueue, { workId: id }, { id: randomUUID(), retryLimit: 0, priority: 1 });
-      } catch (error) {
-        await releaseWorkQueueClaim(database.pool, id);
-        throw error;
-      }
+      await claimWorkForQueue(database.pool, id, clock.now(), (client) =>
+        boss.send(performanceProposalQueue, { workId: id }, {
+          id: randomUUID(), retryLimit: 0, priority: 1,
+          db: { executeSql: (text, values) => client.query(text, values) },
+        }));
       continue;
     }
     await boss.send(queueForWorkType(work_type), { workId: id }, { id, retryLimit: 0, priority: work_type === 'create_project' ? 1 : -1 });

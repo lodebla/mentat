@@ -28,7 +28,7 @@ import {
   startModelVerification,
   updateProviderAttempt,
   updateProviderAttemptValidation,
-  updateVerificationQueue,
+  enqueueModelVerification,
   type DatabaseConnection,
   type ModelVerificationRecord,
   type ProviderAttemptRecord,
@@ -37,7 +37,7 @@ import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from 
 import { Value } from '@sinclair/typebox/value';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import type { FetchFunction, OAuthAuth, OAuthCredential } from '@earendil-works/pi-ai';
-import type { CredentialWrite } from '@mentat/secrets/vault';
+import { CredentialVaultError, type CredentialWrite } from '@mentat/secrets/vault';
 import { createPiModelSession, invokePiAi, ModelVerificationToolArgumentsSchema, PiAiInvocationError, roleRequiresToolVerification, type ProviderRequestCapabilities } from '@mentat/llm';
 
 interface InstanceCredential {
@@ -48,7 +48,7 @@ interface InstanceCredential {
 
 type PersonalOAuthCredential = InstanceCredential;
 export interface WorkerCredentialVault {
-  listInstanceCredentials(): Promise<readonly InstanceCredential[]>;
+  getInstanceCredential(credentialId: string): Promise<InstanceCredential | null>;
   listPersonalCredentials(accountId: string): Promise<readonly PersonalOAuthCredential[]>;
   readSecret(
     input:
@@ -124,15 +124,14 @@ export async function readProviderSecrets(
   now: () => Date = () => new Date(),
   oauthAuth?: OAuthAuth,
 ): Promise<{ endpoint: string | null; apiKey: string | null }> {
-  const credentials = await vault.listInstanceCredentials();
   const endpointCredential = configuration.endpointCredentialId
-    ? credentials.find((credential) => credential.credentialId === configuration.endpointCredentialId && credential.kind === 'provider_endpoint' && credential.provider === configuration.provider)
+    ? await vault.getInstanceCredential(configuration.endpointCredentialId)
     : undefined;
-  if (configuration.endpointCredentialId && !endpointCredential) throw new TypeError('The linked provider endpoint must be reconnected.');
+  if (configuration.endpointCredentialId && (!endpointCredential || endpointCredential.kind !== 'provider_endpoint' || endpointCredential.provider !== configuration.provider)) throw new TypeError('The linked provider endpoint must be reconnected.');
   const keyCredential = configuration.apiKeyCredentialId
-    ? credentials.find((credential) => credential.credentialId === configuration.apiKeyCredentialId && credential.kind === 'provider_api_key' && credential.provider === configuration.provider)
+    ? await vault.getInstanceCredential(configuration.apiKeyCredentialId)
     : undefined;
-  if (configuration.apiKeyCredentialId && !keyCredential) throw new TypeError('The linked provider API key must be reconnected.');
+  if (configuration.apiKeyCredentialId && (!keyCredential || keyCredential.kind !== 'provider_api_key' || keyCredential.provider !== configuration.provider)) throw new TypeError('The linked provider API key must be reconnected.');
   const endpoint = endpointCredential ? await vault.readSecret({ ownerKind: 'instance', credentialId: endpointCredential.credentialId }) : null;
   let apiKey = keyCredential ? await vault.readSecret({ ownerKind: 'instance', credentialId: keyCredential.credentialId }) : null;
   if ((endpointCredential && !endpoint) || (keyCredential && !apiKey)) throw new TypeError('The linked provider credential must be reconnected.');
@@ -254,6 +253,23 @@ export function failureMessage(error: unknown): string {
   return error instanceof Error ? error.message.slice(0, 1_000) : 'Provider invocation failed.';
 }
 
+export function configurationUnavailability(error: unknown):
+  'reconnect_required' | 'misconfigured' | 'key_missing' | 'key_unreadable' | 'key_wrong' | 'key_check_missing' | 'secret_corrupt' {
+  if (error instanceof CredentialVaultError) {
+    switch (error.code) {
+      case 'key_missing':
+      case 'key_unreadable':
+      case 'key_wrong':
+      case 'key_check_missing':
+      case 'secret_corrupt':
+        return error.code;
+      default:
+        return 'misconfigured';
+    }
+  }
+  return /credential|reconnect|api key/i.test(failureMessage(error)) ? 'reconnect_required' : 'misconfigured';
+}
+
 function outcomeFor(
   verification: ModelVerificationRecord,
   message: unknown,
@@ -278,8 +294,8 @@ function outcomeFor(
   };
 }
 
-function capabilitiesFor(attempt: ProviderAttemptRecord | undefined, live: ProviderRequestCapabilities): ProviderRequestCapabilities {
-  return attempt?.requestCapabilities ?? live;
+function capabilitiesFor(attempt: ProviderAttemptRecord): ProviderRequestCapabilities {
+  return attempt.requestCapabilities ?? { strictTools: false, parallelToolCallsDisabled: false };
 }
 
 async function finish(
@@ -303,10 +319,9 @@ async function validateReceived(
   database: DatabaseConnection,
   verification: ModelVerificationRecord,
   attempt: ProviderAttemptRecord,
-  liveCapabilities: ProviderRequestCapabilities,
   now: Date,
 ): Promise<boolean> {
-  const outcome = outcomeFor(verification, attempt.rawOutput, capabilitiesFor(attempt, liveCapabilities), attempt.firstTokenMs ?? undefined);
+  const outcome = outcomeFor(verification, attempt.rawOutput, capabilitiesFor(attempt), attempt.firstTokenMs ?? undefined);
   if (attempt.validation === 'pending') {
     await updateProviderAttemptValidation(database.pool, attempt.providerAttemptId, outcome.result === 'passed' ? 'accepted' : 'refused');
   }
@@ -323,8 +338,11 @@ async function validateReceived(
 
 export async function dispatchPendingProviderVerifications(input: ProviderVerificationWorkerInput): Promise<void> {
   for (const verificationId of await pendingModelVerifications(input.database.pool, input.now())) {
-    const jobId = await input.boss.send(modelVerificationQueue, { verificationId }, { id: randomUUID(), retryLimit: 0, priority: -1 });
-    if (jobId) await updateVerificationQueue(input.database.pool, verificationId, input.now());
+    await enqueueModelVerification(input.database.pool, verificationId, input.now(), (client) =>
+      input.boss.send(modelVerificationQueue, { verificationId }, {
+        id: randomUUID(), retryLimit: 0, priority: -1,
+        db: { executeSql: (text, values) => client.query(text, values) },
+      }));
   }
 }
 
@@ -333,26 +351,6 @@ export async function processProviderVerification(input: ProviderVerificationWor
   if (!await startModelVerification(database.pool, verificationId, input.now())) return;
   const verification = await getModelVerification(database.pool, verificationId);
   if (!verification) return;
-  let configuration: ModelConfigurationRequest;
-  let session: ReturnType<typeof createPiModelSession>;
-  try {
-    configuration = asConfiguration(verification);
-    const secrets = await readProviderSecrets(input.vault, configuration, verification.requestedByAccountId, input.now, input.oauth);
-    session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
-  } catch (error) {
-    const message = failureMessage(error);
-    const unavailability = /credential|reconnect|api key/i.test(message) ? 'reconnect_required' : 'misconfigured';
-    await recordModelConfigurationErrorAttempt(database.pool, {
-      providerAttemptId: randomUUID(),
-      verification,
-      attemptNumber: (await listProviderAttempts(database.pool, verificationId)).length + 1,
-      now: input.now(),
-      unavailability,
-      message,
-    });
-    await finish(database, verification, 'configuration_error', null, input.now());
-    return;
-  }
 
   while (true) {
     const attempts = await listProviderAttempts(database.pool, verificationId);
@@ -366,7 +364,7 @@ export async function processProviderVerification(input: ProviderVerificationWor
             : decision.reason === 'completed' ? 'passed'
               : unsuitable ? 'unsuitable' : 'failed';
       const outcome = last && (decision.reason === 'completed' || unsuitable)
-        ? outcomeFor(verification, last.rawOutput, capabilitiesFor(last, session.capabilities), last.firstTokenMs ?? undefined)
+        ? outcomeFor(verification, last.rawOutput, capabilitiesFor(last), last.firstTokenMs ?? undefined)
         : null;
       await finish(database, verification, status, outcome, input.now());
       return;
@@ -377,8 +375,29 @@ export async function processProviderVerification(input: ProviderVerificationWor
         await finish(database, verification, 'failed', null, input.now());
         return;
       }
-      if (await validateReceived(database, verification, last, session.capabilities, input.now())) return;
+      if (await validateReceived(database, verification, last, input.now())) return;
       continue;
+    }
+
+    let configuration: ModelConfigurationRequest;
+    let session: ReturnType<typeof createPiModelSession>;
+    try {
+      configuration = asConfiguration(verification);
+      const secrets = await readProviderSecrets(input.vault, configuration, verification.requestedByAccountId, input.now, input.oauth);
+      session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
+    } catch (error) {
+      const message = failureMessage(error);
+      const unavailability = configurationUnavailability(error);
+      await recordModelConfigurationErrorAttempt(database.pool, {
+        providerAttemptId: randomUUID(),
+        verification,
+        attemptNumber: attempts.length + 1,
+        now: input.now(),
+        unavailability,
+        message,
+      });
+      await finish(database, verification, 'configuration_error', null, input.now());
+      return;
     }
 
     const providerAttemptId = randomUUID();
@@ -468,7 +487,7 @@ export async function processProviderVerification(input: ProviderVerificationWor
       const saved = await listProviderAttempts(database.pool, verificationId);
       const received = saved.at(-1);
       if (!received) throw new Error('Provider response was not persisted.');
-      if (await validateReceived(database, verification, received, session.capabilities, completedAt)) return;
+      if (await validateReceived(database, verification, received, completedAt)) return;
     } catch (error) {
       if (!partialSaveStopped) await stopPartialSave();
       const observation = observationForError(error);

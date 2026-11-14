@@ -16,7 +16,8 @@ export type ProviderRole =
 export type AttemptClass = 'rejected' | 'configuration_error' | 'failed' | 'uncertain' | 'received';
 
 /** Why the provider cannot serve the role right now; shown as distinct states, never mixed. */
-export type ProviderUnavailability = 'provider_busy' | 'quota_exhausted' | 'reconnect_required' | 'misconfigured';
+export type ProviderUnavailability = 'provider_busy' | 'quota_exhausted' | 'reconnect_required' | 'misconfigured'
+  | 'key_missing' | 'key_unreadable' | 'key_wrong' | 'key_check_missing' | 'secret_corrupt';
 
 export type ProviderObservation =
   /** DNS failure, refused connection or TLS failure before the request body was sent. */
@@ -204,7 +205,7 @@ export function waitAfterRejection(input: RejectionWaitInput, parameters: Reject
     return { action: 'requeue', waitMs: Math.max(backoff, input.retryAfterMs ?? 0) };
   }
   const remaining = parameters.interactiveTotalMs - input.waitedMs;
-  const waitMs = input.retryAfterMs ?? Math.min(INTERACTIVE_FIRST_WAIT_MS * 2 ** exponent, remaining);
+  const waitMs = input.retryAfterMs || Math.min(INTERACTIVE_FIRST_WAIT_MS * 2 ** exponent, remaining);
   if (remaining <= 0 || waitMs > remaining) return { action: 'give_up' };
   return { action: 'wait', waitMs };
 }

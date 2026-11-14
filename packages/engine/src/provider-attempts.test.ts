@@ -147,6 +147,13 @@ describe('waitAfterRejection', () => {
     expect(waitAfterRejection({ mode: 'interactive', consecutiveRejections: 1, waitedMs: 0, retryAfterMs: 120_000 })).toEqual({ action: 'give_up' });
   });
 
+  it('makes progress when the provider repeatedly sends Retry-After zero', () => {
+    expect(waitAfterRejection({ mode: 'interactive', consecutiveRejections: 1, waitedMs: 0, retryAfterMs: 0 }))
+      .toEqual({ action: 'wait', waitMs: 2_000 });
+    expect(waitAfterRejection({ mode: 'interactive', consecutiveRejections: 3, waitedMs: 6_000, retryAfterMs: 0 }))
+      .toEqual({ action: 'wait', waitMs: 8_000 });
+  });
+
   it('requeues background work with a growing wait between thirty seconds and fifteen minutes', () => {
     const waits = [1, 2, 3, 4, 5, 6, 7, 50].map((consecutiveRejections) => waitAfterRejection({ mode: 'background', consecutiveRejections, waitedMs: 0 }));
     expect(waits).toEqual([30_000, 60_000, 120_000, 240_000, 480_000, 900_000, 900_000, 900_000].map((waitMs) => ({ action: 'requeue', waitMs })));
