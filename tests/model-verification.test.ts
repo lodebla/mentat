@@ -741,6 +741,31 @@ describe('tracked provider model verification', () => {
     }
   }, 60_000);
 
+  it('recovers a verification acquired from the queue while waiting for a worker slot', async () => {
+    const roles = ['reviewer', 'solver', 'artifact_generator', 'roadmap_generator'] as const;
+    const configurations = await Promise.all(roles.map((role) => configureLocalModel(role)));
+    const previousRequests = providerRequests.length;
+    holdNextProviderResponse();
+    holdAllProviderResponses = true;
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      await Promise.all(roles.slice(0, 3).map((role, index) => apiClient().verifyModel({ role, modelConfigId: configurations[index]!.modelConfigId, approved: true })));
+      await eventually(async () => providerRequests.length, (count) => count === previousRequests + 3, 'Three background jobs did not start.');
+      const waiting = await apiClient().verifyModel({ role: roles[3], modelConfigId: configurations[3]!.modelConfigId, approved: true });
+      await eventually(async () => (await database.pool.query(`SELECT count(*)::int AS n FROM worker_executions WHERE work_id = (SELECT work_id FROM model_verifications WHERE id = $1) AND slot IS NULL AND completed_at IS NULL`, [waiting.verificationId])).rows[0].n as number, (count) => count === 1, 'Fourth verification did not enter the slot queue.');
+      await environment.killWorkers();
+      holdAllProviderResponses = false;
+      releaseControlledResponse();
+      await environment.startWorker();
+      const result = await eventually(() => getSnapshot(waiting.verificationId), (value) => value.status === 'passed', 'Waiting verification was not recovered.');
+      expect(result.status).toBe('passed');
+    } finally {
+      holdAllProviderResponses = false;
+      releaseControlledResponse();
+      await database.pool.end();
+    }
+  }, 60_000);
+
   it('versions a replaced endpoint and invalidates the previous model verification', async () => {
     const original = await configureLocalModel('reviewer');
     const before = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as Array<{ credentialId: string; kind: string }>;
