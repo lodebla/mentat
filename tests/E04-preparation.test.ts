@@ -173,6 +173,9 @@ it('does not repeat a solver invocation whose result became uncertain after a wo
   solverStarted = started.resolve;
   const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
   await started.promise;
+  await environment.startWorker();
+  expect((await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId)?.status).toBe('pending');
+  expect(providerCalls.filter((name) => name === 'submit_solver_feedback')).toHaveLength(1);
   await environment.killWorkers();
   solverStarted = undefined;
   await environment.startWorker();
@@ -183,3 +186,18 @@ it('does not repeat a solver invocation whose result became uncertain after a wo
   expect(providerCalls.filter((name) => name === 'submit_solver_feedback')).toHaveLength(1);
   expect(providerCalls.filter((name) => name === 'submit_exercise_decision')).toHaveLength(0);
 }, 120_000);
+
+it('rejects a configuration that uses the same model for generator and solver', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
+  const endpointCredentialId = credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId;
+  await client.configureModel({ role: 'solver', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'generator', endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
+  mode = 'keep';
+  providerCalls = [];
+  const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+  const deadline = Date.now() + 40_000;
+  let view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId);
+  while (Date.now() < deadline && view?.status === 'pending') { await delay(100); view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId); }
+  expect(view).toMatchObject({ status: 'failed', failure: 'independent_models_required' });
+  expect(providerCalls).toEqual([]);
+}, 90_000);
