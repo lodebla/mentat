@@ -108,8 +108,8 @@ describe('decideNextInvocation', () => {
   it('makes generator faults consume the attempts they already have', () => {
     expect(decideNextInvocation('artifact_generator', [invalid, fault])).toEqual({ action: 'send', reason: 'correction' });
     expect(decideNextInvocation('artifact_generator', [invalid, fault, uncertain])).toEqual({ action: 'stop', reason: 'limit_reached' });
-    expect(decideNextInvocation('roadmap_generator', [refused, refused, fault, refused])).toEqual({ action: 'send', reason: 'correction' });
-    expect(decideNextInvocation('roadmap_generator', [refused, refused, fault, refused, invalid])).toEqual({ action: 'stop', reason: 'limit_reached' });
+    expect(decideNextInvocation('roadmap_generator', [refused, fault, refused])).toEqual({ action: 'send', reason: 'correction' });
+    expect(decideNextInvocation('roadmap_generator', [refused, refused, fault, refused])).toEqual({ action: 'stop', reason: 'limit_reached' });
   });
 
   it('fails a Tutor turn at the third refused response and keeps one fault repetition as a separate budget', () => {
@@ -145,6 +145,13 @@ describe('waitAfterRejection', () => {
     expect(waitAfterRejection({ mode: 'interactive', consecutiveRejections: 1, waitedMs: 10_000, retryAfterMs: 50_000 })).toEqual({ action: 'wait', waitMs: 50_000 });
     expect(waitAfterRejection({ mode: 'interactive', consecutiveRejections: 1, waitedMs: 10_000, retryAfterMs: 50_001 })).toEqual({ action: 'give_up' });
     expect(waitAfterRejection({ mode: 'interactive', consecutiveRejections: 1, waitedMs: 0, retryAfterMs: 120_000 })).toEqual({ action: 'give_up' });
+  });
+
+  it('makes progress when the provider repeatedly sends Retry-After zero', () => {
+    expect(waitAfterRejection({ mode: 'interactive', consecutiveRejections: 1, waitedMs: 0, retryAfterMs: 0 }))
+      .toEqual({ action: 'wait', waitMs: 2_000 });
+    expect(waitAfterRejection({ mode: 'interactive', consecutiveRejections: 3, waitedMs: 6_000, retryAfterMs: 0 }))
+      .toEqual({ action: 'wait', waitMs: 8_000 });
   });
 
   it('requeues background work with a growing wait between thirty seconds and fifteen minutes', () => {

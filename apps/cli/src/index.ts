@@ -421,9 +421,20 @@ async function showJobMeasurements(): Promise<void> {
               avg(EXTRACT(epoch FROM (completed_at - started_at)) * 1000)::float8 AS mean_duration_ms
        FROM worker_executions GROUP BY work_type ORDER BY work_type`,
     );
+    const imports = await database.pool.query<{ content_limit: number; transfer_limit: number; silence: number }>(
+      `SELECT count(*) FILTER (WHERE outcome->>'errorCode' = 'repository_content_limit')::int AS content_limit,
+              count(*) FILTER (WHERE outcome->>'errorCode' = 'repository_transfer_limit')::int AS transfer_limit,
+              count(*) FILTER (WHERE outcome->>'errorCode' = 'repository_silence')::int AS silence
+       FROM work_items WHERE work_type = 'import_repository'`,
+    );
     console.log(JSON.stringify({
       running: result.rows.reduce((sum, row) => sum + row.running, 0),
       waiting: result.rows.reduce((sum, row) => sum + row.waiting, 0),
+      repositoryImports: {
+        contentLimit: imports.rows[0]?.content_limit ?? 0,
+        transferLimit: imports.rows[0]?.transfer_limit ?? 0,
+        silence: imports.rows[0]?.silence ?? 0,
+      },
       byType: Object.fromEntries(result.rows.map((row) => [row.type, {
         running: row.running,
         waiting: row.waiting,

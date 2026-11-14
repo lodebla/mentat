@@ -18,7 +18,7 @@ Codice: `packages/db/src/assessment.ts` (comandi), `packages/db/src/evaluation-r
 - **Un solo commit.** Evidenza (unica per somministrazione, immutabile), ciclo, lavoro, somministrazione e fatto `exercise_evaluation_completed` nascono insieme. Elo/FSRS/permessi sono di E05 e si agganciano qui.
 - **Recupero.** L'output grezzo è salvato in `provider_attempts` prima della validazione: una riconsegna con tentativo `received` riprende la validazione senza nuova chiamata (`decideNextInvocation`); un tentativo `sending` al riavvio diventa `uncertain` e consuma il limite del ruolo. I contatori vengono sempre dai tentativi persistiti del ciclo. Un fallimento tecnico chiude il ciclo in `error` senza evidenza né `fail`; `retry_exercise_evaluation` apre un nuovo `evaluationRunId` sullo stesso lavoro e risposta (nessun limite, un solo ciclo attivo) e dopo `evaluated` restituisce l'evidenza esistente.
 - **Chiamate esterne fuori dalle transazioni.** Il provider è chiamato solo dal worker, fra due transazioni brevi.
-- **Coda.** `queueForWorkType` sceglie la coda; i lavori di valutazione si reclamano con `claimWorkForQueue` (UPDATE condizionale) prima di `boss.send` con ID casuale, così API e dispatcher non accodano due volte.
+- **Coda.** `queueForWorkType` sceglie la coda; il claim condizionale e l'inserimento del messaggio pg-boss con ID casuale condividono una transazione, così API e dispatcher non accodano due volte e un crash non lascia un claim orfano. All'avvio si recuperano anche i claim orfani creati dalle versioni precedenti.
 
 ## Budget per learner
 

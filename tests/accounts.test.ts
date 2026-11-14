@@ -748,6 +748,27 @@ describe('account bootstrap and ownership', () => {
     }));
     expect(security.sessions.every((entry) => !('ipAddress' in entry))).toBe(true);
 
+    const project = await fetch(`${baseUrl}/api/projects`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: first.cookie },
+      body: JSON.stringify({
+        commandId: newCommandId(),
+        topic: 'Session stream',
+        goal: { expectedKnowledge: 'Session security', expectedCapabilities: 'Revoke access' },
+      }),
+    });
+    expect(project.status).toBe(202);
+    const { projectId } = await project.json() as { projectId: string };
+    const streamAbort = new AbortController();
+    const stream = await fetch(`${baseUrl}/api/projects/${projectId}/events?after=0`, {
+      headers: { cookie: second.cookie },
+      signal: streamAbort.signal,
+    });
+    expect(stream.status).toBe(200);
+    if (!stream.body) throw new Error('Missing event stream.');
+    const streamReader = stream.body.getReader();
+    await streamReader.read();
+
     const secondSession = security.sessions.find((entry) => entry.browser === 'Firefox');
     if (typeof secondSession?.sessionId !== 'string') throw new Error('The browser session did not include its public identifier.');
     const revoked = await fetch(`${baseUrl}/api/account/sessions/${secondSession.sessionId}`, {
@@ -755,6 +776,17 @@ describe('account bootstrap and ownership', () => {
       headers: { cookie: first.cookie },
     });
     expect(revoked.status).toBe(200);
+    try {
+      await Promise.race([
+        (async () => {
+          while (!(await streamReader.read()).done) { /* drain events sent before revocation */ }
+        })(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Revoked event stream remained open.')), 3_000)),
+      ]);
+    } finally {
+      streamAbort.abort();
+      await streamReader.cancel().catch(() => undefined);
+    }
     const revokedAccess = await fetch(`${baseUrl}/api/auth/session`, { headers: { cookie: second.cookie } });
     expect(revokedAccess.status).toBe(401);
 
@@ -825,6 +857,11 @@ describe('account bootstrap and ownership', () => {
     expect(temporaryLogin.status).toBe(200);
     expect(await temporaryLogin.json()).toMatchObject({ passwordChangeRequired: true });
     const temporaryCookie = temporaryLogin.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    const temporaryHome = await fetch(`${baseUrl}/`, { headers: { cookie: temporaryCookie } });
+    expect(temporaryHome.status).toBe(200);
+    const temporaryHomeHtml = await temporaryHome.text();
+    expect(temporaryHomeHtml).toContain('È richiesta una nuova password');
+    expect(temporaryHomeHtml).toContain('href="/account"');
     expect((await fetch(`${baseUrl}/api/projects`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: temporaryCookie },

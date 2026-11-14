@@ -72,7 +72,7 @@ export async function GET(
       if (isProjectSnapshotEventType(row.event_type)) row.data = { ...snapshot };
     }
   }
-  const events = pageRows.reverse().map(projectEventFromRow);
+  const events = [...pageRows].reverse().map(projectEventFromRow);
   if (events.some((event) => event === null)) {
     return errorResponse('event_contract_invalid', 'The event history uses an incompatible contract.', 503);
   }

@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 export default async function HomePage() {
   const runtimeState = await getRuntime();
   const request = new Request('http://mentat.local/', { headers: new Headers(await headers()) });
-  const account = await authenticatedSession(runtimeState, request);
+  const account = await authenticatedSession(runtimeState, request, { allowPasswordChangeRequired: true });
   if (!account) {
     return (
       <main>

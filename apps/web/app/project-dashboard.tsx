@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, RepositoryImportReportView, Session, TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
+import { applyProvisionalEvent, clearProjectProvisionals, provisionalKey, type ProvisionalDisplay } from './provisional-state';
+import { RoadmapReview } from './roadmap-review';
 
 interface PendingCommand {
   readonly commandId: string;
@@ -63,14 +65,6 @@ function clearPendingCommand(storageKey: string): void {
 function pendingCommandStorageKey(accountId: string): string {
   return `mentat.pending-project-command.${accountId}`;
 }
-interface ProvisionalDisplay {
-  readonly turnId: string | null;
-  readonly workId: string | null;
-  readonly position: number;
-  readonly state: 'streaming' | 'revising' | 'retracted' | 'interrupted' | 'provider_busy' | 'work_progress' | 'reconnecting';
-  readonly text: string;
-  readonly progressText?: string;
-}
 
 interface ProjectDashboardProps {
   readonly account: Session;
@@ -101,6 +95,8 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const streams = useRef(new Map<string, EventSource>());
+  const archivedProjects = useRef(new Set<string>());
+  const minimumSnapshotSeq = useRef(new Map<string, number>());
   const [repositoryUrls, setRepositoryUrls] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [repositoryBusy, setRepositoryBusy] = useState<string | null>(null);
   const [repositoryReportReasons, setRepositoryReportReasons] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -123,6 +119,8 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   }, [pendingStorageKey]);
 
   const applySnapshot = useCallback((snapshot: ProjectSnapshot) => {
+    if (archivedProjects.current.has(snapshot.projectId)) return;
+    if (snapshot.asOfSeq < (minimumSnapshotSeq.current.get(snapshot.projectId) ?? 0)) return;
     const summary = summaryFromSnapshot(snapshot);
     setProjects((current) => {
       const existing = current.find((project) => project.projectId === summary.projectId);
@@ -138,6 +136,45 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   }, []);
 
   const applyEvent = useCallback((event: ProjectEvent) => {
+    if (event.type === 'project_archived') {
+      archivedProjects.current.add(event.projectId);
+      streams.current.get(event.projectId)?.close();
+      streams.current.delete(event.projectId);
+      setProjects((current) => current.filter((project) => project.projectId !== event.projectId));
+      setProjectSnapshots((current) => {
+        const next = new Map(current);
+        next.delete(event.projectId);
+        return next;
+      });
+      setProvisionalTurns((current) => clearProjectProvisionals(current, event.projectId));
+      setRepositoryReports((current) => {
+        const next = new Map(current);
+        next.delete(event.projectId);
+        return next;
+      });
+      setMessage('Il progetto è stato archiviato.');
+      return;
+    }
+    if (event.type === 'session_support_deleted' || event.type === 'project_support_deleted') {
+      minimumSnapshotSeq.current.set(event.projectId, Math.max(
+        minimumSnapshotSeq.current.get(event.projectId) ?? 0, event.seq,
+      ));
+      pendingFocusCommands.current.delete(event.projectId);
+      setProjectSnapshots((current) => {
+        const next = new Map(current);
+        next.delete(event.projectId);
+        return next;
+      });
+      setProvisionalTurns((current) => clearProjectProvisionals(current, event.projectId));
+      void client.getProject(event.projectId).then((snapshot) => {
+        if (active.current) applySnapshot(snapshot);
+      }).catch(() => {
+        if (active.current) setMessage('Il supporto è stato cancellato. Ricarica per riallineare il progetto.');
+      });
+      setMessage('Il supporto è stato cancellato su richiesta.');
+      return;
+    }
+    if (event.seq < (minimumSnapshotSeq.current.get(event.projectId) ?? 0)) return;
     if (
       event.type === 'project_creation_accepted'
       || event.type === 'project_created'
@@ -151,15 +188,17 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       || event.type === 'performance_proposal_accepted'
       || event.type === 'performance_proposal_completed'
       || event.type === 'performance_proposal_failed'
+      || event.type === 'roadmap_generation_accepted'
+      || event.type === 'roadmap_generation_completed'
+      || event.type === 'roadmap_generation_failed'
+      || event.type === 'roadmap_approved'
     ) {
       applySnapshot(event.data);
       const confirmedTurnId = event.refs.turnId;
       if (confirmedTurnId) {
         setProvisionalTurns((current) => {
-          const existing = current.get(event.projectId);
-          if (existing?.turnId !== confirmedTurnId) return current;
           const next = new Map(current);
-          next.delete(event.projectId);
+          next.delete(provisionalKey(event.projectId, 'turn', confirmedTurnId));
           return next;
         });
       }
@@ -185,6 +224,14 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
         setMessage('Il Tutor ha proposto le prestazioni.');
       } else if (event.type === 'performance_proposal_failed') {
         setMessage('La proposta non è disponibile per un errore tecnico.');
+      } else if (event.type === 'roadmap_generation_accepted') {
+        setMessage('Generazione della roadmap in corso.');
+      } else if (event.type === 'roadmap_generation_completed') {
+        setMessage('La proposta di roadmap è pronta da esaminare.');
+      } else if (event.type === 'roadmap_generation_failed') {
+        setMessage('La generazione della roadmap non è riuscita.');
+      } else if (event.type === 'roadmap_approved') {
+        setMessage('Roadmap approvata e confermata.');
       } else {
         setMessage('Repository importato e snapshot disponibile.');
       }
@@ -214,128 +261,14 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
     }
   }, [applySnapshot, client]);
   const applyProvisional = useCallback((event: ProvisionalProjectEvent) => {
-    setProvisionalTurns((current) => {
-      const next = new Map(current);
-      const previous = current.get(event.projectId);
-      switch (event.kind) {
-        case 'tutor_delta': {
-          if (previous?.turnId === event.turnId) {
-            if (previous.position !== event.position) return current;
-            next.set(event.projectId, {
-              turnId: event.turnId,
-              workId: null,
-              position: event.position + event.text.length,
-              state: 'streaming',
-              text: previous.text + event.text,
-            });
-          } else if (event.position === 0) {
-            next.set(event.projectId, {
-              turnId: event.turnId,
-              workId: null,
-              position: event.text.length,
-              state: 'streaming',
-              text: event.text,
-            });
-          }
-          break;
-        }
-        case 'tutor_retracted':
-          next.set(event.projectId, {
-            turnId: event.turnId,
-            workId: null,
-            position: 0,
-            state: 'revising',
-            text: '',
-          });
-          break;
-        case 'turn_snapshot':
-          next.set(event.projectId, {
-            turnId: event.turnId,
-            workId: null,
-            position: event.position,
-            state: 'streaming',
-            text: event.text,
-          });
-          break;
-        case 'work_delta': {
-          if (previous?.workId === event.workId && previous.state === 'streaming') {
-            if (previous.position !== event.position) return current;
-            next.set(event.projectId, {
-              turnId: null,
-              workId: event.workId,
-              position: event.position + event.text.length,
-              state: 'streaming',
-              text: previous.text + event.text,
-            });
-          } else if (event.position === 0) {
-            next.set(event.projectId, {
-              turnId: null,
-              workId: event.workId,
-              position: event.text.length,
-              state: 'streaming',
-              text: event.text,
-            });
-          }
-          break;
-        }
-        case 'work_retracted':
-          next.set(event.projectId, {
-            turnId: null,
-            workId: event.workId,
-            position: 0,
-            state: 'retracted',
-            text: '',
-          });
-          break;
-        case 'work_snapshot':
-          next.set(event.projectId, {
-            turnId: null,
-            workId: event.workId,
-            position: event.position,
-            state: 'streaming',
-            text: event.text,
-          });
-          break;
-        case 'work_interrupted':
-          next.set(event.projectId, {
-            turnId: null,
-            workId: event.workId,
-            position: event.position,
-            state: 'interrupted',
-            text: event.text,
-          });
-          break;
-        case 'provider_busy':
-          next.set(event.projectId, {
-            turnId: null,
-            workId: event.workId,
-            position: 0,
-            state: 'provider_busy',
-            text: `Il provider è occupato. Nuovo tentativo fra ${event.waitSeconds} secondi.`,
-          });
-          break;
-        case 'work_progress': {
-          const previousWork = previous?.workId === event.workId ? previous : null;
-          next.set(event.projectId, {
-            turnId: null,
-            workId: event.workId,
-            position: previousWork?.position ?? 0,
-            state: previousWork?.text ? 'streaming' : 'work_progress',
-            text: previousWork?.text ?? '',
-            progressText: `Lavoro in corso da ${event.elapsedSeconds} secondi.`,
-          });
-          break;
-        }
-      }
-      return next;
-    });
+    setProvisionalTurns((current) => applyProvisionalEvent(current, event));
   }, []);
   const markStreamReconnecting = useCallback((projectId: string) => {
     setProvisionalTurns((current) => {
-      const previous = current.get(projectId);
-      if (!previous) return current;
       const next = new Map(current);
-      next.set(projectId, { ...previous, state: 'reconnecting' });
+      for (const [key, value] of current) {
+        if (key.startsWith(`${projectId}:`)) next.set(key, { ...value, state: 'reconnecting' });
+      }
       return next;
     });
   }, []);
@@ -667,7 +600,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
             const selectedReason = repositoryReportReasons.get(project.projectId) ?? '';
             const repositoryReport = repositoryReports.get(project.projectId);
             const excludedEntries = repositoryReport?.entries ?? repositorySource?.snapshot.importReport.excluded ?? [];
-            const provisional = provisionalTurns.get(project.projectId);
+            const provisionals = [...provisionalTurns].filter(([key]) => key.startsWith(`${project.projectId}:`));
             return (
               <li key={project.projectId}>
                 <strong>{project.topic}</strong> — {project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}
@@ -680,6 +613,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                       <p><strong>Tu:</strong> {snapshot.goal?.expectedCapabilities ?? 'Risposta non registrata.'}</p>
                     </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
                       <h3>Focus didattico</h3>
                       <p>Versione di attivazione: <span data-testid={`activation-version-${snapshot.projectId}`}>{snapshot.focus.activationVersion}</span>.</p>
@@ -831,7 +765,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                               placeholder="refs/heads/main, refs/tags/v1.0 o SHA del commit"
                             />
                             <button type="submit" disabled={repositoryBusy !== null || busy}>
-                              {repositoryBusy === project.projectId ? 'Importazione in corso…' : 'Importa repository'}
+                              {repositoryBusy === project.projectId ? 'Importazione in corso…' : repositoryImport?.status === 'failed' ? 'Riprova' : 'Importa repository'}
                             </button>
                           </form>
                         )}
@@ -839,8 +773,8 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                 )}
               </section>
             )}
-                {provisional && (
-                  <section
+                {provisionals.map(([key, provisional]) => (
+                  <section key={key}
                     aria-label={provisional.workId ? `Stato del lavoro per ${project.topic}` : `Stato provvisorio del Tutor per ${project.topic}`}
                     data-testid="provisional-response"
                   >
@@ -868,7 +802,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                       <p>{provisional.text}</p>
                     )}
                   </section>
-                )}
+                ))}
               </li>
             );
           })}
