@@ -26,6 +26,7 @@ import {
   PrepareExerciseRequestSchema,
   ApproveRoadmapRequestSchema,
   ImportRepositoryRequestSchema,
+  LocalRepositoryListSchema,
   RepositoryFileSchema,
   RepositoryImportReportViewSchema,
   EventHistoryPageSchema,
@@ -440,6 +441,9 @@ export class MentatClient {
       { method: 'POST', body: JSON.stringify(input) },
       ProjectArchiveResponseSchema,
     );
+  }
+  async listLocalRepositories(): Promise<{ repositories: string[] }> {
+    return this.request('/api/repositories/local', { method: 'GET' }, LocalRepositoryListSchema);
   }
   async importRepository(projectId: string, input: ImportRepositoryRequest): Promise<AcceptedReceipt> {
     if (!Value.Check(ImportRepositoryRequestSchema, input)) throw new TypeError('Invalid repository-import command.');
