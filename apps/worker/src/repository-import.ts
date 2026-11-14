@@ -283,10 +283,12 @@ async function streamResponseBody(
   response.end();
 }
 
-async function startGitBridge(repositoryUrl: string, timer?: RepositoryTimer): Promise<GitBridge> {
+async function startGitBridge(repositoryUrl: string, timer?: RepositoryTimer, signal?: AbortSignal): Promise<GitBridge> {
   const allowedInternalHosts = parseInternalGitHosts();
   const egressPolicy = egressPolicyFor(repositoryUrl, allowedInternalHosts);
   const abortController = new AbortController();
+  if (signal?.aborted) abortController.abort();
+  else signal?.addEventListener('abort', () => abortController.abort(), { once: true });
   let remoteBase = repositoryUrl;
   let transferredBytes = 0;
   let bridgeFailure: BridgeFailure | undefined;
@@ -577,6 +579,7 @@ async function readProjectSnapshot(
     redirect_required: 'redirect_required',
     failed: 'failed',
     completed: 'completed',
+    cancelled: 'cancelled',
     replaced: 'failed',
   };
   const importStatus = row.import_status === null ? undefined : importStatuses[row.import_status];
@@ -770,7 +773,7 @@ async function finishImportWork(
       type: outcome.eventType,
       now: outcome.now,
       causedBy: work.command_id,
-      refs: { projectId: work.project_id, repositoryImportId: importing.id, ...(sourceId ? { sourceId } : {}), ...(snapshotId ? { snapshotId } : {}) },
+      refs: { projectId: work.project_id, repositoryImportId: importing.id, workId: work.id, ...(sourceId ? { sourceId } : {}), ...(snapshotId ? { snapshotId } : {}) },
       data,
     });
     const workStatus = outcome.status === 'failed' ? 'failed' : 'completed';
@@ -787,7 +790,7 @@ async function finishImportWork(
   }
 }
 
-async function performImport(importing: ImportRow, timer?: RepositoryTimer): Promise<
+async function performImport(importing: ImportRow, timer?: RepositoryTimer, signal?: AbortSignal): Promise<
   | { readonly status: 'awaiting_reference'; readonly references: readonly RepositoryReference[] }
   | { readonly status: 'completed'; readonly reference: string; readonly commit: string; readonly report: RepositoryImportReport; readonly entries: readonly IncludedRepositoryEntry[] }
 > {
@@ -805,7 +808,7 @@ async function performImport(importing: ImportRow, timer?: RepositoryTimer): Pro
   try {
     await mkdir(home, { recursive: true });
     await runGit(['init', '--bare', '--quiet', '--template=/dev/null', repositoryDirectory], environment);
-    bridge = await startGitBridge(importing.url, timer);
+    bridge = await startGitBridge(importing.url, timer, signal);
     const remoteRefsOutput = await runGit(['ls-remote', '--heads', '--tags', bridge.url], environment);
     const bridgeFailure = bridge.failure();
     if (bridgeFailure) throw new RepositoryImportFailure(bridgeFailure.code, bridgeFailure.message, bridgeFailure.redirectUrl);
@@ -875,12 +878,13 @@ async function processLockedRepositoryImport(
   now: () => Date,
   workId: string,
   timer?: RepositoryTimer,
+  signal?: AbortSignal,
 ): Promise<void> {
   const start = await startImportWork(database, workId, now());
   if (!start) return;
   const { work, importing, lease } = start;
   try {
-    const result = await performImport(importing, timer);
+    const result = await performImport(importing, timer, signal);
     if (result.status === 'awaiting_reference') {
       await finishImportWork(database, work, importing, lease, {
         status: 'awaiting_reference',
@@ -962,15 +966,23 @@ export async function recoverInterruptedRepositoryImports(database: DatabaseConn
 export async function processRepositoryImport(database: DatabaseConnection, now: () => Date, workId: string): Promise<void> {
   const client = await database.pool.connect();
   let acquired = false;
+  const cancellation = new AbortController();
+  const onNotification = (notification: { channel: string; payload?: string }) => {
+    if (notification.channel === 'repository_import_cancelled' && notification.payload === workId) cancellation.abort();
+  };
   try {
+    client.on('notification', onNotification);
+    await client.query('LISTEN repository_import_cancelled');
     const lock = await client.query<{ acquired: boolean }>(
       'SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS acquired',
       [importLockKey(workId)],
     );
     acquired = lock.rows[0]?.acquired === true;
-    if (acquired) await processLockedRepositoryImport(database, now, workId);
+    if (acquired) await processLockedRepositoryImport(database, now, workId, undefined, cancellation.signal);
   } finally {
     try {
+      await client.query('UNLISTEN repository_import_cancelled');
+      client.off('notification', onNotification);
       if (acquired) await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [importLockKey(workId)]);
     } finally {
       client.release();

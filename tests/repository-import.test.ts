@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createDatabase } from '../packages/db/src/index';
+import { createDatabase, invalidateAccountRepositoryImports } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -19,7 +19,7 @@ let repositoryCommit: string;
 let redirectPath: string | null = null;
 let fixtureProtocol = 'version=0';
 let redirectTarget: string | null = null;
-let heldImport: { readonly entered: { resolve(): void }; readonly release: { readonly promise: Promise<void>; resolve(): void } } | null = null;
+let heldImport: { readonly entered: { resolve(): void }; readonly release: { readonly promise: Promise<void>; resolve(): void }; readonly closed?: { resolve(): void } } | null = null;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -119,6 +119,7 @@ beforeAll(async () => {
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
       const pathname = request.url ?? '';
       if (pathname.startsWith('/held.git/') && heldImport) {
+        response.once('close', () => heldImport?.closed?.resolve());
         heldImport.entered.resolve();
         await heldImport.release.promise;
       }
@@ -465,6 +466,98 @@ describe('repository import public API', () => {
         content: 'Repository fixture\n',
       });
     } finally {
+      await database.pool.end();
+    }
+  }, 90_000);
+
+  it('cancels a running import without publishing it and rejects concurrent imports', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      const account = await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-cancel@example.test',
+        password: 'a-long-cancel-password', birthYear: 1990,
+      });
+      if ('message' in account) throw new Error(account.message);
+    }
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Cancelled repository import',
+      goal: { expectedKnowledge: 'Understand cancellation.', expectedCapabilities: 'Stop an import.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>(), closed: Promise.withResolvers<void>() };
+    heldImport = gate;
+    try {
+      const commands = [
+        { commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main' },
+        { commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main' },
+      ];
+      const results = await Promise.allSettled(commands.map((command) => client.importRepository(project.projectId, command)));
+      const acceptedIndex = results.findIndex((result) => result.status === 'fulfilled');
+      expect(acceptedIndex).toBeGreaterThanOrEqual(0);
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+      expect(results.find((result) => result.status === 'rejected')).toMatchObject({ reason: { status: 409, code: 'conflict' } });
+      const result = results[acceptedIndex];
+      const command = commands[acceptedIndex];
+      if (!command || !result || result.status !== 'fulfilled') throw new Error('No import accepted.');
+      const receipt = result.value;
+      await gate.entered.promise;
+      const progress = await awaitProjectEvent(project.projectId, receipt.seq, 'provisional');
+      expect(progress).toContain('"kind":"work_progress"');
+      expect(progress).toContain(`"workId":"${receipt.workId}"`);
+      expect(await client.importRepository(project.projectId, command)).toEqual(receipt);
+      await expect(client.importRepository(project.projectId, { ...command, commandId: newCommandId() }))
+        .rejects.toMatchObject({ status: 409, code: 'conflict' });
+      const cancel = await authenticatedFetch(`${environment.baseUrl}/api/projects/${project.projectId}/commands/cancel_repository_import`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ commandId: newCommandId() }),
+      });
+      expect(cancel.status).toBe(200);
+      await gate.closed.promise;
+      await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_cancelled');
+      expect(await client.getProject(project.projectId)).toMatchObject({
+        repositorySource: null, repositoryImport: { status: 'cancelled' },
+      });
+    } finally {
+      heldImport = null;
+      gate.release.resolve();
+    }
+  }, 90_000);
+
+  it('invalidates active imports for account closure before a late result can publish', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      const account = await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-close@example.test',
+        password: 'a-long-close-password', birthYear: 1990,
+      });
+      if ('message' in account) throw new Error(account.message);
+    }
+    const account = await client.getSession();
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Account closure during import',
+      goal: { expectedKnowledge: 'Understand invalidation.', expectedCapabilities: 'Discard late results.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>(), closed: Promise.withResolvers<void>() };
+    heldImport = gate;
+    const database = createDatabase(environment.databaseUrl);
+    const connection = await database.pool.connect();
+    try {
+      await client.importRepository(project.projectId, {
+        commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main',
+      });
+      await gate.entered.promise;
+      await connection.query('BEGIN');
+      expect(await invalidateAccountRepositoryImports(connection, account.accountId, new Date())).toBe(1);
+      await connection.query('COMMIT');
+      await gate.closed.promise;
+      expect(await client.getProject(project.projectId)).toMatchObject({ repositorySource: null, repositoryImport: { status: 'cancelled' } });
+      const history = await client.getProjectEventHistory(project.projectId, undefined, 100);
+      expect(history.events.filter((event) => event.type === 'repository_import_succeeded')).toHaveLength(0);
+    } finally {
+      heldImport = null;
+      gate.release.resolve();
+      connection.release();
       await database.pool.end();
     }
   }, 90_000);

@@ -184,6 +184,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       || event.type === 'repository_redirect_required'
       || event.type === 'repository_import_failed'
       || event.type === 'repository_import_succeeded'
+      || event.type === 'repository_import_cancelled'
       || event.type === 'performances_confirmed'
       || event.type === 'performance_proposal_accepted'
       || event.type === 'performance_proposal_completed'
@@ -202,6 +203,14 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
           return next;
         });
       }
+      if (event.type.startsWith('repository_') && event.type !== 'repository_import_accepted' && event.refs.workId) {
+        const workId = event.refs.workId;
+        setProvisionalTurns((current) => {
+          const next = new Map(current);
+          next.delete(provisionalKey(event.projectId, 'work', workId));
+          return next;
+        });
+      }
       if (event.type === 'project_creation_accepted') {
         setMessage(`Progetto in creazione: ${event.data.topic}.`);
       } else if (event.type === 'project_created') {
@@ -216,6 +225,8 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
         setMessage('Il repository si è spostato. Scegli se usare il nuovo indirizzo.');
       } else if (event.type === 'repository_import_failed') {
         setMessage(event.data.repositoryImport?.message ?? 'Importazione del repository non riuscita.');
+      } else if (event.type === 'repository_import_cancelled') {
+        setMessage('Importazione annullata dal learner.');
       } else if (event.type === 'performances_confirmed') {
         setMessage('Prestazioni confermate.');
       } else if (event.type === 'performance_proposal_accepted') {
@@ -492,6 +503,17 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       setRepositoryBusy(null);
     }
   }
+  async function cancelRepositoryImport(projectId: string) {
+    setRepositoryBusy(projectId);
+    try {
+      await client.cancelRepositoryImport(projectId, { commandId: newCommandId() });
+    } catch (error) {
+      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile annullare l’importazione.');
+    } finally {
+      setRepositoryBusy(null);
+    }
+  }
+
 
   async function loadRepositoryReport(projectId: string, reason: string) {
     try {
@@ -709,7 +731,13 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                       </>
                     ) : (
                       <>
-                        {repositoryImport?.status === 'importing' && <p>Importazione del repository in corso.</p>}
+                        {repositoryImport?.status === 'importing' && (
+                          <>
+                            <p role="status">Importazione del repository in corso.</p>
+                            <button type="button" disabled={repositoryBusy !== null} onClick={() => void cancelRepositoryImport(project.projectId)}>Annulla</button>
+                          </>
+                        )}
+                        {repositoryImport?.status === 'cancelled' && <p role="status">Annullata dal learner.</p>}
                         {repositoryImport?.status === 'failed' && <p role="status">{repositoryImport.message ?? 'Importazione non riuscita.'}</p>}
                         {repositoryImport?.status === 'redirect_required' && repositoryImport.redirectUrl && (
                           <>
@@ -741,7 +769,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                             </ul>
                           </>
                         )}
-                        {(!repositoryImport || repositoryImport.status === 'failed' || repositoryImport.status === 'redirect_required') && (
+                        {(!repositoryImport || repositoryImport.status === 'failed' || repositoryImport.status === 'redirect_required' || repositoryImport.status === 'cancelled') && (
                           <form onSubmit={(event) => {
                             event.preventDefault();
                             void startRepositoryImport(project.projectId, repositoryUrl, repositoryReference);

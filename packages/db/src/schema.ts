@@ -513,7 +513,7 @@ export const repositoryImports = pgTable(
     uniqueIndex('repository_imports_command_unique').on(table.accountId, table.commandId),
     check(
       'repository_imports_status_check',
-      sql`${table.status} in ('accepted', 'running', 'awaiting_reference', 'completed', 'failed', 'redirect_required', 'replaced')`,
+      sql`${table.status} in ('accepted', 'running', 'awaiting_reference', 'completed', 'failed', 'redirect_required', 'replaced', 'cancelled')`,
     ),
     index('repository_imports_project_latest_idx').on(table.projectId, table.acceptedAt),
   ],
