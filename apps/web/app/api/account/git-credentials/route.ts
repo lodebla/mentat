@@ -24,7 +24,7 @@ export async function PUT(request: Request): Promise<Response> {
   let origin: URL;
   try {
     origin = new URL(input.origin);
-    if (origin.protocol !== 'https:' || origin.origin !== input.origin) throw new Error('Invalid origin');
+    if (origin.protocol !== 'https:' || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) throw new Error('Invalid origin');
   } catch {
     return jsonResponse({ error: 'invalid_request', message: 'Use the exact HTTPS origin for this Git source.' }, 400);
   }

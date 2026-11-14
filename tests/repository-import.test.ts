@@ -814,7 +814,16 @@ describe('repository import public API', () => {
         });
         await awaitProjectEvent(project.projectId, receipt.seq, change === 'port' ? 'repository_import_failed' : 'repository_redirect_required');
         expect(redirectedAuthorization).toBe(change === 'port' ? undefined : null);
-        if (change === 'host') expect((await client.getProject(project.projectId)).repositoryImport?.redirectUrl).toBe(repositoryUrl.replace('127.0.0.1', '127.0.0.2'));
+        if (change === 'host') {
+          const movedUrl = repositoryUrl.replace('127.0.0.1', '127.0.0.2');
+          expect((await client.getProject(project.projectId)).repositoryImport?.redirectUrl).toBe(movedUrl);
+          const followed = await client.importRepository(project.projectId, {
+            commandId: newCommandId(), url: movedUrl, reference: 'refs/heads/main', private: true,
+          });
+          await awaitProjectEvent(project.projectId, followed.seq, 'repository_import_failed');
+          expect((await client.getProject(project.projectId)).repositoryImport).toMatchObject({ errorCode: 'credential_missing', credential: null });
+          expect((await client.getGitCredentials()).some((item) => item.sourceId === project.projectId)).toBe(false);
+        }
       }
     } finally {
       expectedAuthorization = null;
