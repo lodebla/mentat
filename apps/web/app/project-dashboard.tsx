@@ -838,7 +838,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                             <button type="button" disabled={repositoryBusy !== null} onClick={() => void cancelRepositoryImport(project.projectId)}>Annulla</button>
                           </>
                         )}
-                        {repositoryImport?.status === 'cancelled' && <p role="status">{repositoryImport.message ?? 'Annullata dal learner.'}</p>}
+                        {repositoryImport?.status === 'cancelled' && <p role="status">{repositoryImport.message === 'Annullata dal learner' ? 'Annullata dal learner.' : repositoryImport.message ?? 'Annullata dal learner.'}</p>}
                         {repositoryImport?.status === 'failed' && <p role="status">{repositoryImport.message ?? 'Importazione non riuscita.'}</p>}
                         {repositoryImport?.status === 'redirect_required' && repositoryImport.redirectUrl && (
                           <>
