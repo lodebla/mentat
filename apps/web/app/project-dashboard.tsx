@@ -102,6 +102,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   const [repositoryReportReasons, setRepositoryReportReasons] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [repositoryReports, setRepositoryReports] = useState<ReadonlyMap<string, RepositoryImportReportView>>(() => new Map());
   const [repositoryReferences, setRepositoryReferences] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [repositoryHistory, setRepositoryHistory] = useState<ReadonlyMap<string, { events: readonly ProjectEvent[]; nextBefore: number | null }>>(() => new Map());
   const pendingFocusCommands = useRef(new Map<string, PendingFocusCommand>());
   const staleFocusProjects = useRef(new Set<string>());
   const active = useRef(false);
@@ -184,6 +185,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       || event.type === 'repository_redirect_required'
       || event.type === 'repository_import_failed'
       || event.type === 'repository_import_succeeded'
+      || event.type === 'repository_import_cancelled'
       || event.type === 'performances_confirmed'
       || event.type === 'performance_proposal_accepted'
       || event.type === 'performance_proposal_completed'
@@ -202,6 +204,14 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
           return next;
         });
       }
+      if (event.type.startsWith('repository_') && event.type !== 'repository_import_accepted' && event.refs.workId) {
+        const workId = event.refs.workId;
+        setProvisionalTurns((current) => {
+          const next = new Map(current);
+          next.delete(provisionalKey(event.projectId, 'work', workId));
+          return next;
+        });
+      }
       if (event.type === 'project_creation_accepted') {
         setMessage(`Progetto in creazione: ${event.data.topic}.`);
       } else if (event.type === 'project_created') {
@@ -216,6 +226,8 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
         setMessage('Il repository si è spostato. Scegli se usare il nuovo indirizzo.');
       } else if (event.type === 'repository_import_failed') {
         setMessage(event.data.repositoryImport?.message ?? 'Importazione del repository non riuscita.');
+      } else if (event.type === 'repository_import_cancelled') {
+        setMessage('Importazione annullata dal learner.');
       } else if (event.type === 'performances_confirmed') {
         setMessage('Prestazioni confermate.');
       } else if (event.type === 'performance_proposal_accepted') {
@@ -492,6 +504,32 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       setRepositoryBusy(null);
     }
   }
+  async function cancelRepositoryImport(projectId: string) {
+    setRepositoryBusy(projectId);
+    try {
+      await client.cancelRepositoryImport(projectId, { commandId: newCommandId() });
+    } catch (error) {
+      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile annullare l’importazione.');
+    } finally {
+      setRepositoryBusy(null);
+    }
+  }
+  async function loadRepositoryHistory(projectId: string, before?: number) {
+    try {
+      const page = await client.getProjectEventHistory(projectId, before, 100);
+      const events = page.events.filter((event) =>
+        event.type === 'repository_import_succeeded' || event.type === 'repository_import_failed'
+        || event.type === 'repository_import_cancelled' || event.type === 'repository_redirect_required'
+        || event.type === 'repository_reference_selection_required');
+      setRepositoryHistory((current) => new Map(current).set(projectId, {
+        events: before === undefined ? events : [...(current.get(projectId)?.events ?? []), ...events],
+        nextBefore: page.nextBefore,
+      }));
+    } catch (error) {
+      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile caricare la cronologia delle importazioni.');
+    }
+  }
+
 
   async function loadRepositoryReport(projectId: string, reason: string) {
     try {
@@ -672,6 +710,26 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                 {snapshot?.status === 'ready' && (
                   <section aria-label={`Repository Git per ${snapshot.topic}`}>
                     <h3>Repository Git</h3>
+                    <button type="button" onClick={() => void loadRepositoryHistory(project.projectId)}>Cronologia importazioni</button>
+                    {repositoryHistory.has(project.projectId) && (
+                      <section aria-label="Cronologia importazioni">
+                        <ul>
+                          {repositoryHistory.get(project.projectId)?.events.map((event) => (
+                            <li key={event.eventId}>
+                              {event.type === 'repository_import_cancelled' ? 'Annullata dal learner'
+                                : event.type === 'repository_import_succeeded' ? 'Importazione completata'
+                                  : event.type === 'repository_import_failed' ? 'Importazione non riuscita'
+                                    : event.type === 'repository_redirect_required' ? 'Nuovo indirizzo richiesto'
+                                      : 'Scelta del riferimento richiesta'}
+                              {' — '}{event.recordedAt}
+                            </li>
+                          ))}
+                        </ul>
+                        {repositoryHistory.get(project.projectId)?.nextBefore != null && (
+                          <button type="button" onClick={() => void loadRepositoryHistory(project.projectId, repositoryHistory.get(project.projectId)?.nextBefore ?? undefined)}>Mostra importazioni precedenti</button>
+                        )}
+                      </section>
+                    )}
                     {repositorySource ? (
                       <>
                         <p>Riferimento completo: <code>{repositorySource.ref}</code></p>
@@ -709,7 +767,13 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                       </>
                     ) : (
                       <>
-                        {repositoryImport?.status === 'importing' && <p>Importazione del repository in corso.</p>}
+                        {repositoryImport?.status === 'importing' && (
+                          <>
+                            <p role="status">Importazione del repository in corso.</p>
+                            <button type="button" disabled={repositoryBusy !== null} onClick={() => void cancelRepositoryImport(project.projectId)}>Annulla</button>
+                          </>
+                        )}
+                        {repositoryImport?.status === 'cancelled' && <p role="status">Annullata dal learner.</p>}
                         {repositoryImport?.status === 'failed' && <p role="status">{repositoryImport.message ?? 'Importazione non riuscita.'}</p>}
                         {repositoryImport?.status === 'redirect_required' && repositoryImport.redirectUrl && (
                           <>
@@ -741,11 +805,12 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                             </ul>
                           </>
                         )}
-                        {(!repositoryImport || repositoryImport.status === 'failed' || repositoryImport.status === 'redirect_required') && (
+                        {(!repositoryImport || repositoryImport.status !== 'awaiting_reference') && (
                           <form onSubmit={(event) => {
                             event.preventDefault();
                             void startRepositoryImport(project.projectId, repositoryUrl, repositoryReference);
                           }}>
+                            <fieldset disabled={repositoryImport?.status === 'importing'}>
                             <label htmlFor={`repository-url-${project.projectId}`}>URL HTTPS del repository</label>
                             <input
                               id={`repository-url-${project.projectId}`}
@@ -765,8 +830,9 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                               placeholder="refs/heads/main, refs/tags/v1.0 o SHA del commit"
                             />
                             <button type="submit" disabled={repositoryBusy !== null || busy}>
-                              {repositoryBusy === project.projectId ? 'Importazione in corso…' : repositoryImport?.status === 'failed' ? 'Riprova' : 'Importa repository'}
+                              {repositoryBusy === project.projectId || repositoryImport?.status === 'importing' ? 'Importazione in corso…' : repositoryImport?.status === 'failed' ? 'Riprova' : 'Importa repository'}
                             </button>
+                            </fieldset>
                           </form>
                         )}
                       </>
