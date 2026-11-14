@@ -619,6 +619,13 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
+                      <h3>Informazioni sul percorso</h3>
+                      <p>Proposta di partenza: non ancora disponibile.</p>
+                      <p>Patch pendenti e revisioni: non ancora disponibili.</p>
+                      <p>Progresso storico e padronanza corrente: non ancora disponibili.</p>
+                      <p>Memoria e piano di review: non ancora disponibili.</p>
+                    </section>
                     <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
                       <h3>Focus didattico</h3>
                       <p>Versione di attivazione: <span data-testid={`activation-version-${snapshot.projectId}`}>{snapshot.focus.activationVersion}</span>.</p>

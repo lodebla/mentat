@@ -28,6 +28,11 @@ test('a learner saves the cross-project search preference', async ({ page }) => 
   await page.getByTestId('create-project').click();
   const checkbox = page.getByRole('checkbox', { name: 'Escludi dalla ricerca dagli altri progetti' });
   await expect(checkbox).toBeVisible({ timeout: 25_000 });
+  const information = page.getByRole('region', { name: 'Informazioni sul percorso per SQL' });
+  await expect(information.getByText('Proposta di partenza: non ancora disponibile.')).toBeVisible();
+  await expect(information.getByText('Patch pendenti e revisioni: non ancora disponibili.')).toBeVisible();
+  await expect(information.getByText('Progresso storico e padronanza corrente: non ancora disponibili.')).toBeVisible();
+  await expect(information.getByText('Memoria e piano di review: non ancora disponibili.')).toBeVisible();
   await checkbox.click();
   await expect(checkbox).toBeChecked();
   await page.reload();
