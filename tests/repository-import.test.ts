@@ -764,6 +764,10 @@ describe('repository import public API', () => {
       });
       expect(response.status).toBe(202);
       const receipt = await response.json() as { seq: number };
+      const acceptedStream = await awaitProjectEvent(project.projectId, receipt.seq - 1, 'repository_import_accepted');
+      expect(acceptedStream).toContain('"private":true');
+      expect(acceptedStream).toContain('"lastFour":"4815"');
+      expect(acceptedStream).not.toContain(token);
       const stream = await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_succeeded');
       const snapshot = await client.getProject(project.projectId);
       expect(snapshot.repositorySource?.snapshot.commit).toBe(repositoryCommit);
