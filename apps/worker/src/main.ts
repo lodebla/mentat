@@ -7,6 +7,7 @@ import {
   claimWorkForQueue,
   createDatabase,
   exerciseEvaluationQueue,
+  exercisePreparationQueue,
   modelVerificationQueue,
   projectCreationQueue,
   performanceProposalQueue,
@@ -32,6 +33,7 @@ import {
 import { processRepositoryImport, recoverInterruptedRepositoryImports } from './repository-import';
 import { processPerformanceProposal } from './performance-proposals';
 import { processRoadmapGeneration } from './roadmap-generation';
+import { processExercisePreparation } from './exercise-preparation';
 import { WorkerSlots } from './worker-slots';
 
 interface CreateProjectJob {
@@ -63,11 +65,11 @@ async function dispatchPending(database: DatabaseConnection, boss: PgBoss, clock
     `SELECT w.id, w.work_type FROM work_items w
      JOIN accounts a ON a.id = w.account_id
      WHERE w.status = 'accepted' AND w.queued_at IS NULL AND a.deactivated_at IS NULL
-       AND w.work_type IN ('create_project', 'import_repository', 'propose_performances', 'generate_roadmap')
+       AND w.work_type IN ('create_project', 'import_repository', 'propose_performances', 'generate_roadmap', 'prepare_exercise')
      ORDER BY w.accepted_at`,
   );
   for (const { id, work_type } of pending.rows) {
-    if (work_type === 'propose_performances' || work_type === 'import_repository' || work_type === 'generate_roadmap') {
+    if (work_type === 'propose_performances' || work_type === 'import_repository' || work_type === 'generate_roadmap' || work_type === 'prepare_exercise') {
       await claimWorkForQueue(database.pool, id, clock.now(), (client) =>
         boss.send(queueForWorkType(work_type), { workId: id }, {
           id: randomUUID(), retryLimit: 0, priority: work_type === 'import_repository' ? -1 : 1,
@@ -358,9 +360,11 @@ async function main(): Promise<void> {
   await boss.createQueue(repositoryImportQueue);
   await boss.createQueue(performanceProposalQueue);
   await boss.createQueue(roadmapGenerationQueue);
+  await boss.createQueue(exercisePreparationQueue);
   await boss.createQueue(secretRotationQueue);
   await boss.createQueue(exerciseEvaluationQueue);
   await database.pool.query(`UPDATE work_items SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE work_type IN ('propose_performances', 'generate_roadmap') AND status = 'running'`);
+  await database.pool.query(`UPDATE work_items w SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE w.work_type = 'prepare_exercise' AND w.status = 'running' AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id = w.id AND e.completed_at IS NULL)`);
   const providerVerifications: ProviderVerificationWorkerInput = {
     database,
     boss,
@@ -403,6 +407,11 @@ async function main(): Promise<void> {
   await boss.work<CreateProjectJob>(roadmapGenerationQueue, { localConcurrency: slots.capacity }, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
       await slots.run({ jobId: job.id, type: 'generate_roadmap', interactive: true, workId: job.data.workId }, () => processRoadmapGeneration(database, vault, () => clock.now(), job.data.workId));
+    }
+  });
+  await boss.work<CreateProjectJob>(exercisePreparationQueue, { localConcurrency: slots.capacity }, async ([job]) => {
+    if (job?.data && typeof job.data.workId === 'string') {
+      await slots.run({ jobId: job.id, type: 'prepare_exercise', interactive: true, workId: job.data.workId }, () => processExercisePreparation(database, vault, () => clock.now(), job.data.workId));
     }
   });
   await boss.work(secretRotationQueue, { localConcurrency: 1 }, async ([job]) => {

@@ -15,8 +15,9 @@ import {
   type IncludedRepositoryEntry,
   type RepositoryTreeEntry,
 } from '@mentat/engine';
-import type { ProjectSnapshot, RepositoryImportReport, RepositoryImportState, RepositoryReference } from '@mentat/contract';
-import { appendProjectEvent, readProjectSessionFocus, type DatabaseConnection, type DatabaseEventListener } from '@mentat/db';
+import type { ProjectSnapshot, RepositoryImportReport, RepositoryReference } from '@mentat/contract';
+import { appendProjectEvent, type DatabaseConnection, type DatabaseEventListener } from '@mentat/db';
+import { readProjectSnapshot as readSharedProjectSnapshot } from '../../web/src/lib/projects';
 import { createRepositorySilenceTimer, type RepositoryTimer } from './repository-silence';
 
 const maximumPostBytes = 16 * 1024 * 1024;
@@ -44,31 +45,6 @@ interface ImportRow {
   readonly status: string;
 }
 
-interface ProjectSnapshotRow {
-  readonly id: string;
-  readonly topic: string;
-  readonly goal: ProjectSnapshot['goal'];
-  readonly status: ProjectSnapshot['status'];
-  readonly created_at: Date;
-  readonly updated_at: Date;
-  readonly source_id: string | null;
-  readonly source_url: string | null;
-  readonly source_ref: string | null;
-  readonly snapshot_id: string | null;
-  readonly snapshot_commit: string | null;
-  readonly snapshot_ref: string | null;
-  readonly snapshot_created_at: Date | null;
-  readonly snapshot_counts: RepositoryImportReport['counts'] | null;
-  readonly snapshot_report: RepositoryImportReport | null;
-  readonly import_id: string | null;
-  readonly import_status: string | null;
-  readonly import_url: string | null;
-  readonly import_reference: string | null;
-  readonly import_available_references: RepositoryReference[] | null;
-  readonly import_redirect_url: string | null;
-  readonly import_error_code: string | null;
-  readonly import_message: string | null;
-}
 
 interface GitTreeRecord {
   readonly mode: string;
@@ -528,84 +504,9 @@ async function readProjectSnapshot(
   accountId: string,
   seq: number,
 ): Promise<ProjectSnapshot> {
-  const result = await client.query<ProjectSnapshotRow>(
-    `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at,
-            source.id AS source_id, source.url AS source_url, source.ref AS source_ref,
-            snapshot.id AS snapshot_id, snapshot.commit_id AS snapshot_commit, snapshot.ref AS snapshot_ref,
-            snapshot.created_at AS snapshot_created_at, snapshot.counts AS snapshot_counts,
-            snapshot.import_report AS snapshot_report,
-            latest.id AS import_id, latest.status AS import_status, latest.url AS import_url,
-            latest.reference AS import_reference, latest.available_references AS import_available_references,
-            latest.redirect_url AS import_redirect_url, latest.error_code AS import_error_code,
-            latest.message AS import_message
-     FROM projects p
-     LEFT JOIN repository_sources source ON source.project_id = p.id AND source.account_id = p.account_id
-     LEFT JOIN repository_snapshots snapshot ON snapshot.id = source.current_snapshot_id
-       AND snapshot.account_id = source.account_id
-     LEFT JOIN LATERAL (
-       SELECT i.* FROM repository_imports i
-       JOIN work_items import_work ON import_work.id = i.work_id
-       WHERE i.project_id = p.id AND i.account_id = p.account_id
-       ORDER BY i.accepted_at DESC, import_work.accepted_seq DESC LIMIT 1
-     ) latest ON true
-     WHERE p.id = $1 AND p.account_id = $2`,
-    [projectId, accountId],
-  );
-  const row = result.rows[0];
-  if (!row) throw new RepositoryImportFailure('project_missing', 'Il progetto non è disponibile.');
-  const focus = await readProjectSessionFocus(client, projectId);
-
-  const repositorySource = row.source_id && row.source_url && row.source_ref
-    && row.snapshot_id && row.snapshot_commit && row.snapshot_ref
-    && row.snapshot_created_at && row.snapshot_counts && row.snapshot_report
-    ? {
-        sourceId: row.source_id,
-        url: row.source_url,
-        ref: row.source_ref,
-        snapshot: {
-          snapshotId: row.snapshot_id,
-          commit: row.snapshot_commit,
-          ref: row.snapshot_ref,
-          createdAt: row.snapshot_created_at.toISOString(),
-          counts: row.snapshot_counts,
-          importReport: row.snapshot_report,
-        },
-      }
-    : null;
-  const importStatuses: Record<string, RepositoryImportState['status']> = {
-    accepted: 'importing',
-    running: 'importing',
-    awaiting_reference: 'awaiting_reference',
-    redirect_required: 'redirect_required',
-    failed: 'failed',
-    completed: 'completed',
-    cancelled: 'cancelled',
-    replaced: 'failed',
-  };
-  const importStatus = row.import_status === null ? undefined : importStatuses[row.import_status];
-  const repositoryImport = row.import_id && row.import_url && importStatus
-    ? {
-        status: importStatus,
-        url: row.import_url,
-        reference: row.import_reference,
-        availableReferences: row.import_available_references ?? [],
-        ...(row.import_redirect_url ? { redirectUrl: row.import_redirect_url } : {}),
-        ...(row.import_error_code ? { errorCode: row.import_error_code } : {}),
-        ...(row.import_message ? { message: row.import_message } : {}),
-      }
-    : null;
-  return {
-    projectId: row.id,
-    topic: row.topic,
-    goal: row.goal,
-    status: row.status,
-    focus: focus as ProjectSnapshot['focus'],
-    asOfSeq: seq,
-    createdAt: row.created_at.toISOString(),
-    updatedAt: row.updated_at.toISOString(),
-    repositorySource,
-    repositoryImport,
-  };
+  const snapshot = await readSharedProjectSnapshot(client, accountId, projectId, true);
+  if (!snapshot) throw new RepositoryImportFailure('project_missing', 'Il progetto non è disponibile.');
+  return { ...snapshot, asOfSeq: seq };
 }
 
 async function startImportWork(
