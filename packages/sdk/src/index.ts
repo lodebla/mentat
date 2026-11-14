@@ -23,6 +23,7 @@ import {
   ConfirmPerformancesRequestSchema,
   ProposePerformancesRequestSchema,
   GenerateRoadmapRequestSchema,
+  PrepareExerciseRequestSchema,
   ApproveRoadmapRequestSchema,
   SetSearchExclusionRequestSchema,
   ImportRepositoryRequestSchema,
@@ -80,6 +81,7 @@ import {
   type ConfirmPerformancesRequest,
   type ProposePerformancesRequest,
   type GenerateRoadmapRequest,
+  type PrepareExerciseRequest,
   type ApproveRoadmapRequest,
   type SetSearchExclusionRequest,
   type ActivateSessionRequest,
@@ -401,6 +403,12 @@ export class MentatClient {
   async generateRoadmap(projectId: string, input: GenerateRoadmapRequest): Promise<AcceptedReceipt> {
     if (!Value.Check(GenerateRoadmapRequestSchema, input)) throw new TypeError('Invalid roadmap generation command.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/generate_roadmap`,
+      { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
+  }
+
+  async prepareExercise(projectId: string, input: PrepareExerciseRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(PrepareExerciseRequestSchema, input)) throw new TypeError('Invalid exercise preparation command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/prepare_exercise`,
       { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
   }
 

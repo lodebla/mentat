@@ -215,6 +215,8 @@ pnpm test:e2e
 `set_search_exclusion` salva la preferenza del progetto «Escludi dalla ricerca dagli altri progetti»; snapshot e fatto `project_search_exclusion_changed` riportano `excludeFromOtherProjectsSearch`. Il filtro è responsabilità del consumatore Tutor, non della persistenza Roadmap.
 
 
+`prepare_exercise` richiede un target della roadmap approvata e il livello: la ricevuta conferma solo l'accettazione. Snapshot ed eventi distinguono preparazione in corso, ammissione nel pool, `hold` e guasto; un nuovo tentativo richiede un nuovo comando. Generatore e risolutore richiedono configurazioni di modelli distinti; il risolutore riceve soltanto il testo e le opzioni senza soluzione. La traccia conservata comprende input, feedback, controlli e decisione: `validated` indica il processo completato, non una garanzia di verità.
+
 `activate_session` riceve `commandId`, `expectedActivationVersion` e `nodeId`; per riprendere una sessione sospesa accetta anche `sessionId`. La versione è verificata sotto lock del progetto: nella stessa transazione il focus precedente viene sospeso, la destinazione attivata o ripresa, la versione incrementata e `session_switched` registrato. Un esercizio senza risposta blocca il cambio con `409 conflict`; una versione superata restituisce `409 stale` con lo snapshot da ricaricare. Lo snapshot include focus attivo e sospeso con le attività strutturate e i loro ID; le valutazioni tardive restano associate alla sessione d’origine e non cambiano il focus.
 
 ### Comandi e ricevute

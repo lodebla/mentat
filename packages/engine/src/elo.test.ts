@@ -158,6 +158,14 @@ describe('Elo guessing correction', () => {
 });
 
 describe('Elo revision priors', () => {
+  it('matches an integer example revision to the same roadmap string revision', () => {
+    const prediction = predictWith({ ...openItem, targetRevision: '1' }, 'intermediate', {
+      targetId: 'target', targetRevision: 1, level: 2, rating: 1250, observations: 3,
+    });
+    expect(prediction.learnerRatingAtPrediction).toBe(1250);
+    expect(prediction.observationsAtPrediction).toBe(3);
+  });
+
   it('starts a new target revision at the prior with no observations', () => {
     const nextRevision = { ...openItem, targetRevision: 2 };
     const prediction = predictWith(nextRevision, 'intermediate', {
@@ -218,6 +226,15 @@ function evidenceFor(prediction: EloPrediction, id: string, verdict: EvidenceVer
 }
 
 describe('elo-v1 updates', () => {
+  it('matches numeric and string representations of the same target revision', () => {
+    const prediction = predict(openItem, 'intermediate');
+    const update = applyEloUpdate({
+      prediction, evidence: evidenceFor(prediction, 'same-revision', 'pass'), validity: 'active',
+      currentTargetRevision: '1', updatedAt: '2026-01-01T00:02:00.000Z',
+    });
+    expect(update.updateStatus).toBe('applied');
+  });
+
   it.each([
     { difficultyBand: 'easy', verdict: 'pass', expectedDelta: 15.376196694530698 },
     { difficultyBand: 'easy', verdict: 'partial', expectedDelta: -48.6238033054693 },

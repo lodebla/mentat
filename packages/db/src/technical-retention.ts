@@ -21,6 +21,9 @@ export async function applyTechnicalRetention(pool: Pool, now: Date): Promise<{ 
        )) OR (a.roadmap_generation_work_id IS NOT NULL AND EXISTS (
          SELECT 1 FROM roadmap_generation_runs r WHERE r.work_id = a.roadmap_generation_work_id
            AND r.completed_at IS NOT NULL
+       )) OR (a.exercise_preparation_work_id IS NOT NULL AND EXISTS (
+         SELECT 1 FROM exercise_preparations p WHERE p.work_id = a.exercise_preparation_work_id
+           AND p.completed_at IS NOT NULL
        )))`,
     [cutoff],
   );

@@ -232,6 +232,9 @@ describe('repository import public API', () => {
       throw new Error('Invalid import success payload.');
     }
     expect(successEvent.data).toEqual(snapshot);
+    const history = await client.getProjectEventHistory(createReceipt.projectId);
+    const accepted = history.events.find((event) => event.type === 'repository_import_accepted' && event.causedBy === selected.commandId);
+    expect(accepted?.data).toMatchObject({ exercisePreparations: [] });
     expect(snapshot.repositoryImport).toMatchObject({ status: 'completed' });
     expect(snapshot.repositorySource).toMatchObject({
       url: sameHostRedirectUrl,
