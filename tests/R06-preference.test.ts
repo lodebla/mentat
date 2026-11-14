@@ -30,3 +30,14 @@ it('persists search exclusion as an idempotent public project fact', async () =>
   const history = await client.getProjectEventHistory(created.projectId);
   expect(history.events.filter((event) => event.type === 'project_search_exclusion_changed')).toMatchObject([{ data: { excludeFromOtherProjectsSearch: true } }]);
 }, 120_000);
+
+it('keeps the preference in the later project-created event', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  await environment.killWorkers();
+  const created = await client.createProject({ commandId: newCommandId(), topic: 'Altro', goal: { expectedKnowledge: 'Dati', expectedCapabilities: 'Usarli' } });
+  await client.setSearchExclusion(created.projectId, { commandId: newCommandId(), excludeFromOtherProjectsSearch: true });
+  await environment.startWorker();
+  while ((await client.getProject(created.projectId)).status !== 'ready') await delay(100);
+  const history = await client.getProjectEventHistory(created.projectId);
+  expect(history.events.filter((event) => event.type === 'project_created')).toMatchObject([{ data: { excludeFromOtherProjectsSearch: true } }]);
+}, 120_000);
