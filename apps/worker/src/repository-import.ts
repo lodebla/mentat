@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,12 +17,12 @@ import {
 } from '@mentat/engine';
 import type { ProjectSnapshot, RepositoryImportReport, RepositoryImportState, RepositoryReference } from '@mentat/contract';
 import { appendProjectEvent, readProjectSessionFocus, type DatabaseConnection, type DatabaseEventListener } from '@mentat/db';
+import { createRepositorySilenceTimer, type RepositoryTimer } from './repository-silence';
 
-const maximumTransferredBytes = 1_000_000_000;
 const maximumPostBytes = 16 * 1024 * 1024;
 const maximumTreeOutputBytes = 64 * 1024 * 1024;
-const maximumBatchOutputBytes = maximumTransferredBytes + 64 * 1024 * 1024;
-const { repositoryMaxFiles: maximumRepositoryFiles, repositoryMaxTextBytes: maximumRepositoryTextBytes, repositorySilenceMs } = readLimits();
+const { repositoryMaxFiles: maximumRepositoryFiles, repositoryMaxTextBytes: maximumRepositoryTextBytes, repositoryMaxTransferBytes: maximumTransferredBytes, repositorySilenceMs } = readLimits();
+const maximumBatchOutputBytes = Math.max(maximumTransferredBytes, maximumRepositoryTextBytes) + 64 * 1024 * 1024;
 
 interface ImportWorkRow {
   readonly id: string;
@@ -240,11 +240,13 @@ function egressFailure(error: unknown, repositoryUrl: string): BridgeFailure {
     if (error.code === 'host_not_allowed' && error.location) {
       const target = safeRedirectUrl(error.location, repositoryUrl);
       const origin = new URL(repositoryUrl);
-      if (target && new URL(target).hostname.toLowerCase() !== origin.hostname.toLowerCase()) {
+      const redirectUrl = target ? repositoryBaseFromFinalUrl(target) : undefined;
+      if (target && redirectUrl && redirectUrl.length <= 2048 &&
+          new URL(target).hostname.toLowerCase() !== origin.hostname.toLowerCase()) {
         return {
           code: 'redirect_required',
-          message: `Il repository è stato spostato a: ${target}`,
-          redirectUrl: target,
+          message: 'Il repository è stato spostato. Conferma il nuovo indirizzo per continuare.',
+          redirectUrl,
         };
       }
     }
@@ -281,7 +283,7 @@ async function streamResponseBody(
   response.end();
 }
 
-async function startGitBridge(repositoryUrl: string): Promise<GitBridge> {
+async function startGitBridge(repositoryUrl: string, timer?: RepositoryTimer): Promise<GitBridge> {
   const allowedInternalHosts = parseInternalGitHosts();
   const egressPolicy = egressPolicyFor(repositoryUrl, allowedInternalHosts);
   const abortController = new AbortController();
@@ -289,18 +291,14 @@ async function startGitBridge(repositoryUrl: string): Promise<GitBridge> {
   let transferredBytes = 0;
   let bridgeFailure: BridgeFailure | undefined;
   let activeRequests = 0;
-  let silenceTimer: ReturnType<typeof setTimeout> | undefined;
-  const resetSilenceTimer = () => {
-    clearTimeout(silenceTimer);
-    silenceTimer = setTimeout(() => {
-      bridgeFailure = { code: 'repository_unavailable', message: 'Il server Git non risponde. Riprova.' };
-      abortController.abort();
-    }, repositorySilenceMs);
-  };
+  const silenceTimer = createRepositorySilenceTimer(() => {
+    bridgeFailure = { code: 'repository_silence', message: 'Il server Git non risponde. Riprova.' };
+    abortController.abort();
+  }, repositorySilenceMs, timer);
 
   const server = createServer((request, response) => {
     activeRequests += 1;
-    resetSilenceTimer();
+    silenceTimer.reset();
     void (async () => {
       if (request.method !== 'GET' && request.method !== 'POST') {
         response.writeHead(405).end();
@@ -340,10 +338,10 @@ async function startGitBridge(repositoryUrl: string): Promise<GitBridge> {
       const contentTypeHeader = remote.headers['content-type'];
       response.writeHead(remote.status, typeof contentTypeHeader === 'string' ? { 'content-type': contentTypeHeader } : {});
       await streamResponseBody(remote.body, response, (count) => {
-        resetSilenceTimer();
+        silenceTimer.reset();
         transferredBytes += count;
         if (transferredBytes > maximumTransferredBytes) {
-          throw new RepositoryImportFailure('repository_too_large', 'Il repository supera il limite di trasferimento consentito.');
+          throw new RepositoryImportFailure('repository_transfer_limit', 'Il repository è troppo grande da scaricare (oltre 1 GB). Le esclusioni non riducono il trasferimento.');
         }
       });
     })().catch((error: unknown) => {
@@ -352,11 +350,12 @@ async function startGitBridge(repositoryUrl: string): Promise<GitBridge> {
           ? { code: error.code, message: error.publicMessage }
           : egressFailure(error, repositoryUrl);
       }
+      if (error instanceof RepositoryImportFailure && error.code === 'repository_transfer_limit') abortController.abort();
       if (!response.headersSent) response.writeHead(502).end();
       else response.destroy();
     }).finally(() => {
       activeRequests -= 1;
-      if (activeRequests === 0) clearTimeout(silenceTimer);
+      if (activeRequests === 0) silenceTimer.clear();
     });
   });
   const listening = Promise.withResolvers<void>();
@@ -373,7 +372,7 @@ async function startGitBridge(repositoryUrl: string): Promise<GitBridge> {
     url: `http://127.0.0.1:${address.port}/`,
     failure: () => bridgeFailure,
     async close() {
-      clearTimeout(silenceTimer);
+      silenceTimer.clear();
       abortController.abort();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
@@ -408,7 +407,8 @@ function resolveRequestedReference(
   if (exact) return { selected: exact.name };
   if (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(requested)) return { selected: requested };
   if (requested.startsWith('refs/')) return {};
-  const choices = references.filter((reference) => reference.name.endsWith(`/${requested}`));
+  const choices = references.filter((reference) =>
+    reference.name === `refs/heads/${requested}` || reference.name === `refs/tags/${requested}`);
   if (choices.length === 1) return { selected: choices[0]?.name };
   if (choices.length > 1) return { choices };
   return {};
@@ -431,9 +431,6 @@ function parseTree(output: Buffer): GitTreeRecord[] {
       throw new RepositoryImportFailure('repository_unavailable', 'L’albero del repository non è leggibile.');
     }
     records.push({ mode, type, objectId, path: Buffer.from(record.subarray(separator + 1)) });
-    if (records.length > maximumRepositoryFiles * 4) {
-      throw new RepositoryImportFailure('repository_too_large', 'Il repository supera il limite di file consentito.');
-    }
     start = end + 1;
   }
   return records;
@@ -485,9 +482,6 @@ async function loadRepositoryTree(
     maximumTreeOutputBytes,
   );
   const records = parseTree(treeOutput);
-  if (records.length > maximumRepositoryFiles * 4) {
-    throw new RepositoryImportFailure('repository_too_large', 'Il repository supera il limite di file consentito.');
-  }
   const blobIds = [...new Set(records.filter((record) => record.type === 'blob').map((record) => record.objectId))];
   const checkOutput = await runGit(
     ['-C', repositoryDirectory, 'cat-file', '--batch-check'],
@@ -615,7 +609,7 @@ async function startImportWork(
   database: DatabaseConnection,
   workId: string,
   now: Date,
-): Promise<{ readonly work: ImportWorkRow; readonly importing: ImportRow } | null> {
+): Promise<{ readonly work: ImportWorkRow; readonly importing: ImportRow; readonly lease: string } | null> {
   const client = await database.pool.connect();
   try {
     await client.query('BEGIN');
@@ -648,14 +642,15 @@ async function startImportWork(
       await client.query('COMMIT');
       return null;
     }
+    const lease = randomUUID();
     await client.query(
-      `UPDATE work_items SET status = 'running', started_at = COALESCE(started_at, $2), attempt_count = attempt_count + 1
+      `UPDATE work_items SET status = 'running', lease_token = $3, started_at = COALESCE(started_at, $2), attempt_count = attempt_count + 1
        WHERE id = $1`,
-      [workId, now],
+      [workId, now, lease],
     );
     await client.query(`UPDATE repository_imports SET status = 'running', updated_at = $2 WHERE id = $1`, [importing.id, now]);
     await client.query('COMMIT');
-    return { work, importing };
+    return { work, importing, lease };
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
     throw error;
@@ -668,6 +663,7 @@ async function finishImportWork(
   database: DatabaseConnection,
   work: ImportWorkRow,
   importing: ImportRow,
+  lease: string,
   outcome: {
     readonly status: 'awaiting_reference' | 'completed' | 'failed' | 'redirect_required';
     readonly eventType: string;
@@ -690,12 +686,12 @@ async function finishImportWork(
   const client = await database.pool.connect();
   try {
     await client.query('BEGIN');
-    const current = await client.query<ImportWorkRow>(
-      `SELECT id, account_id, project_id, command_id, status FROM work_items WHERE id = $1 FOR UPDATE`,
+    const current = await client.query<ImportWorkRow & { lease_token: string | null }>(
+      `SELECT id, account_id, project_id, command_id, status, lease_token FROM work_items WHERE id = $1 FOR UPDATE`,
       [work.id],
     );
     const currentWork = current.rows[0];
-    if (!currentWork || currentWork.status === 'completed' || currentWork.status === 'failed') {
+    if (!currentWork || currentWork.status !== 'running' || currentWork.lease_token !== lease) {
       await client.query('COMMIT');
       return;
     }
@@ -791,13 +787,17 @@ async function finishImportWork(
   }
 }
 
-async function performImport(importing: ImportRow): Promise<
+async function performImport(importing: ImportRow, timer?: RepositoryTimer): Promise<
   | { readonly status: 'awaiting_reference'; readonly references: readonly RepositoryReference[] }
   | { readonly status: 'completed'; readonly reference: string; readonly commit: string; readonly report: RepositoryImportReport; readonly entries: readonly IncludedRepositoryEntry[] }
 > {
   const git = gitCapability();
   if (!git.available) throw new RepositoryImportFailure('configuration_error', git.reason ?? 'Git non disponibile.');
-  const temporaryDirectory = await mkdtemp(join(tmpdir(), 'mentat-repository-'));
+  const prefix = `mentat-repository-${importing.work_id}-`;
+  for (const name of await readdir(tmpdir())) {
+    if (name.startsWith(prefix)) await rm(join(tmpdir(), name), { recursive: true, force: true });
+  }
+  const temporaryDirectory = await mkdtemp(join(tmpdir(), prefix));
   const home = join(temporaryDirectory, 'home');
   const repositoryDirectory = join(temporaryDirectory, 'repository.git');
   const environment = gitEnvironment(home);
@@ -805,7 +805,7 @@ async function performImport(importing: ImportRow): Promise<
   try {
     await mkdir(home, { recursive: true });
     await runGit(['init', '--bare', '--quiet', '--template=/dev/null', repositoryDirectory], environment);
-    bridge = await startGitBridge(importing.url);
+    bridge = await startGitBridge(importing.url, timer);
     const remoteRefsOutput = await runGit(['ls-remote', '--heads', '--tags', bridge.url], environment);
     const bridgeFailure = bridge.failure();
     if (bridgeFailure) throw new RepositoryImportFailure(bridgeFailure.code, bridgeFailure.message, bridgeFailure.redirectUrl);
@@ -834,7 +834,19 @@ async function performImport(importing: ImportRow): Promise<
     const tree = await loadRepositoryTree(repositoryDirectory, commit, environment);
     const content = importRepositoryContent(tree);
     if (content.counts.files > maximumRepositoryFiles || content.counts.bytes > maximumRepositoryTextBytes) {
-      throw new RepositoryImportFailure('repository_too_large', 'Il repository supera il limite di contenuto consentito.');
+      const folders = new Map<string, number>();
+      for (const entry of content.included) {
+        let slash = entry.path.indexOf('/');
+        while (slash >= 0) {
+          const folder = entry.path.slice(0, slash);
+          folders.set(folder, (folders.get(folder) ?? 0) + (entry.kind === 'file' ? entry.bytes.byteLength : 0));
+          slash = entry.path.indexOf('/', slash + 1);
+        }
+      }
+      const largest = [...folders].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .slice(0, 5).map(([folder]) => folder.slice(0, 60)).join(', ');
+      const detail = largest ? ` Cartelle più grandi da escludere: ${largest}.` : '';
+      throw new RepositoryImportFailure('repository_content_limit', `Il repository supera il limite di contenuto consentito.${detail}`);
     }
     return {
       status: 'completed',
@@ -858,18 +870,19 @@ async function performImport(importing: ImportRow): Promise<
   }
 }
 
-export async function processRepositoryImport(
+async function processLockedRepositoryImport(
   database: DatabaseConnection,
   now: () => Date,
   workId: string,
+  timer?: RepositoryTimer,
 ): Promise<void> {
   const start = await startImportWork(database, workId, now());
   if (!start) return;
-  const { work, importing } = start;
+  const { work, importing, lease } = start;
   try {
-    const result = await performImport(importing);
+    const result = await performImport(importing, timer);
     if (result.status === 'awaiting_reference') {
-      await finishImportWork(database, work, importing, {
+      await finishImportWork(database, work, importing, lease, {
         status: 'awaiting_reference',
         eventType: 'repository_reference_selection_required',
         now: now(),
@@ -879,7 +892,7 @@ export async function processRepositoryImport(
     }
     const sourceId = randomUUID();
     const snapshotId = randomUUID();
-    await finishImportWork(database, work, importing, {
+    await finishImportWork(database, work, importing, lease, {
       status: 'completed',
       eventType: 'repository_import_succeeded',
       now: now(),
@@ -900,12 +913,67 @@ export async function processRepositoryImport(
       ? { code: error.code, message: error.publicMessage, ...(error.redirectUrl ? { redirectUrl: error.redirectUrl } : {}) }
       : { code: 'repository_unavailable', message: 'Il repository non è disponibile o non è leggibile.' };
     const redirected = failure.code === 'redirect_required' && failure.redirectUrl !== undefined;
-    await finishImportWork(database, work, importing, {
+    await finishImportWork(database, work, importing, lease, {
       status: redirected ? 'redirect_required' : 'failed',
       eventType: redirected ? 'repository_redirect_required' : 'repository_import_failed',
       now: now(),
       reference: importing.reference ?? undefined,
       failure,
     });
+  }
+}
+
+function importLockKey(workId: string): string {
+  return `mentat:repository-import:${workId}`;
+}
+
+export async function recoverInterruptedRepositoryImports(database: DatabaseConnection): Promise<void> {
+  const running = await database.pool.query<{ id: string }>(
+    `SELECT id FROM work_items WHERE work_type = 'import_repository' AND status = 'running' ORDER BY id`,
+  );
+  for (const { id } of running.rows) {
+    const client = await database.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const lock = await client.query<{ acquired: boolean }>(
+        'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired',
+        [importLockKey(id)],
+      );
+      if (lock.rows[0]?.acquired) {
+        const recovered = await client.query(
+          `UPDATE work_items SET status = 'accepted', queued_at = NULL, lease_token = NULL
+           WHERE id = $1 AND work_type = 'import_repository' AND status = 'running' RETURNING id`,
+          [id],
+        );
+        if (recovered.rowCount) {
+          await client.query(`UPDATE repository_imports SET status = 'accepted' WHERE work_id = $1 AND status = 'running'`, [id]);
+        }
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+}
+
+export async function processRepositoryImport(database: DatabaseConnection, now: () => Date, workId: string): Promise<void> {
+  const client = await database.pool.connect();
+  let acquired = false;
+  try {
+    const lock = await client.query<{ acquired: boolean }>(
+      'SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS acquired',
+      [importLockKey(workId)],
+    );
+    acquired = lock.rows[0]?.acquired === true;
+    if (acquired) await processLockedRepositoryImport(database, now, workId);
+  } finally {
+    try {
+      if (acquired) await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [importLockKey(workId)]);
+    } finally {
+      client.release();
+    }
   }
 }

@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Pool, PoolClient } from 'pg';
+import type { ModelConfigurationRequest } from '@mentat/contract';
+import { createImmutableModelConfiguration } from '@mentat/llm';
 import {
   createKeyCheck,
   generateMasterKey,
@@ -237,9 +239,18 @@ export class CredentialVault {
   async listInstanceCredentials(): Promise<readonly CredentialMetadata[]> {
     const result = await this.pool.query<CredentialRow>(
       `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext
-       FROM secret_credentials WHERE owner_kind = 'instance' ORDER BY kind, provider, linked_at, id`,
+       FROM secret_credentials WHERE owner_kind = 'instance' AND active ORDER BY kind, provider, linked_at, id`,
     );
     return result.rows.map(toMetadata);
+  }
+
+  async getInstanceCredential(credentialId: string): Promise<CredentialMetadata | null> {
+    const result = await this.pool.query<CredentialRow>(
+      `SELECT id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext
+       FROM secret_credentials WHERE owner_kind = 'instance' AND id = $1`,
+      [credentialId],
+    );
+    return result.rows[0] ? toMetadata(result.rows[0]) : null;
   }
 
   async listPersonalCredentials(accountId: string): Promise<readonly CredentialMetadata[]> {
@@ -280,11 +291,13 @@ export class CredentialVault {
       const existing = await client.query<{ id: string }>(
         `SELECT id FROM secret_credentials
          WHERE owner_kind = $1 AND account_id IS NOT DISTINCT FROM $2 AND kind = $3
-           AND provider = $4 AND source_id IS NOT DISTINCT FROM $5
+           AND provider = $4 AND source_id IS NOT DISTINCT FROM $5 AND active
          FOR UPDATE`,
         [input.ownerKind, accountId, kind, provider, sourceId],
       );
-      const id = existing.rows[0]?.id ?? randomUUID();
+      const oldEndpointId = kind === 'provider_endpoint' ? existing.rows[0]?.id : undefined;
+      const id = oldEndpointId ? randomUUID() : existing.rows[0]?.id ?? randomUUID();
+      if (oldEndpointId) await client.query('UPDATE secret_credentials SET active = false WHERE id = $1', [oldEndpointId]);
       const binding = bindingFor({
         id,
         ownerKind: input.ownerKind,
@@ -301,7 +314,7 @@ export class CredentialVault {
       const linkedAt = this.now();
       const values = [id, input.ownerKind, accountId, kind, provider, sourceId, sourceOrigin, conditionsSummary,
         lastFour, linkedAt, sealed.keyId, sealed.ciphertext];
-      const saved = existing.rows[0]
+      const saved = existing.rows[0] && !oldEndpointId
         ? await client.query<CredentialRow>(
             `UPDATE secret_credentials
              SET source_origin = $2, conditions_summary = $3, last_four = $4, linked_at = $5, key_id = $6, ciphertext = $7
@@ -316,6 +329,39 @@ export class CredentialVault {
              RETURNING id, owner_kind, account_id, kind, provider, source_id, source_origin, conditions_summary, last_four, linked_at, key_id, ciphertext`,
             values,
           );
+      if (oldEndpointId) {
+        const configurations = await client.query<{
+          role: ModelConfigurationRequest['role']; provider: ModelConfigurationRequest['provider'];
+          api: ModelConfigurationRequest['api']; access_mode: ModelConfigurationRequest['accessMode'];
+          model: string; api_key_credential_id: string | null; parameters: ModelConfigurationRequest['parameters'];
+        }>(
+          `SELECT c.role, c.provider, c.api, c.access_mode, c.model, c.api_key_credential_id, c.parameters
+           FROM model_role_configurations r JOIN model_configurations c ON c.model_config_id = r.model_config_id
+           WHERE c.endpoint_credential_id = $1 FOR UPDATE OF r`,
+          [oldEndpointId],
+        );
+        for (const row of configurations.rows) {
+          const configuration = createImmutableModelConfiguration({
+            role: row.role, provider: row.provider, api: row.api, accessMode: row.access_mode,
+            model: row.model, endpointCredentialId: id, apiKeyCredentialId: row.api_key_credential_id,
+            parameters: row.parameters,
+          } as ModelConfigurationRequest);
+          await client.query(
+            `INSERT INTO model_configurations
+              (model_config_id, role, provider, api, access_mode, model, endpoint_credential_id, api_key_credential_id,
+               parameters, prompt_version, pi_ai_version, created_by_account_id, created_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NULL,$12) ON CONFLICT (model_config_id) DO NOTHING`,
+            [configuration.modelConfigId, configuration.role, configuration.provider, configuration.api, configuration.accessMode,
+              configuration.model, configuration.endpointCredentialId, configuration.apiKeyCredentialId, configuration.parameters,
+              configuration.promptVersion, configuration.piAiVersion, linkedAt],
+          );
+          await client.query(
+            `UPDATE model_role_configurations SET model_config_id = $2, verification_status = 'experimental',
+             verification_outcome = NULL, updated_at = $3 WHERE role = $1`,
+            [row.role, configuration.modelConfigId, linkedAt],
+          );
+        }
+      }
       const row = saved.rows[0];
       if (!row) throw new Error('Credential write did not return a row.');
       return toMetadata(row);

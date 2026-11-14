@@ -1,0 +1,59 @@
+import type { ProvisionalProjectEvent } from '@mentat/contract';
+
+export interface ProvisionalDisplay {
+  readonly turnId: string | null;
+  readonly workId: string | null;
+  readonly position: number;
+  readonly state: 'streaming' | 'revising' | 'retracted' | 'interrupted' | 'provider_busy' | 'work_progress' | 'reconnecting';
+  readonly text: string;
+  readonly progressText?: string;
+}
+
+export function provisionalKey(projectId: string, kind: 'turn' | 'work', id: string): string {
+  return `${projectId}:${kind}:${id}`;
+}
+
+export function clearProjectProvisionals(current: ReadonlyMap<string, ProvisionalDisplay>, projectId: string): ReadonlyMap<string, ProvisionalDisplay> {
+  return new Map([...current].filter(([key]) => !key.startsWith(`${projectId}:`)));
+}
+
+export function applyProvisionalEvent(current: ReadonlyMap<string, ProvisionalDisplay>, event: ProvisionalProjectEvent): ReadonlyMap<string, ProvisionalDisplay> {
+  const isTurn = 'turnId' in event;
+  const key = isTurn ? provisionalKey(event.projectId, 'turn', event.turnId) : provisionalKey(event.projectId, 'work', event.workId);
+  const previous = current.get(key);
+  const next = new Map(current);
+  switch (event.kind) {
+    case 'tutor_delta':
+    case 'work_delta': {
+      if (previous?.state === 'streaming') {
+        if (previous.position !== event.position) return current;
+        next.set(key, { ...previous, position: event.position + event.text.length, text: previous.text + event.text });
+      } else if (event.position === 0) {
+        next.set(key, { turnId: isTurn ? event.turnId : null, workId: isTurn ? null : event.workId, position: event.text.length, state: 'streaming', text: event.text });
+      }
+      break;
+    }
+    case 'tutor_retracted':
+      next.set(key, { turnId: event.turnId, workId: null, position: 0, state: 'revising', text: '' });
+      break;
+    case 'turn_snapshot':
+      next.set(key, { turnId: event.turnId, workId: null, position: event.position, state: 'streaming', text: event.text });
+      break;
+    case 'work_retracted':
+      next.set(key, { turnId: null, workId: event.workId, position: 0, state: 'retracted', text: '' });
+      break;
+    case 'work_snapshot':
+      next.set(key, { turnId: null, workId: event.workId, position: event.position, state: 'streaming', text: event.text });
+      break;
+    case 'work_interrupted':
+      next.set(key, { turnId: null, workId: event.workId, position: event.position, state: 'interrupted', text: event.text });
+      break;
+    case 'provider_busy':
+      next.set(key, { turnId: null, workId: event.workId, position: 0, state: 'provider_busy', text: `Il provider è occupato. Nuovo tentativo fra ${event.waitSeconds} secondi.` });
+      break;
+    case 'work_progress':
+      next.set(key, { turnId: null, workId: event.workId, position: previous?.position ?? 0, state: previous?.text ? 'streaming' : 'work_progress', text: previous?.text ?? '', progressText: `Lavoro in corso da ${event.elapsedSeconds} secondi.` });
+      break;
+  }
+  return next;
+}

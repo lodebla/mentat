@@ -40,6 +40,7 @@ interface ProjectSnapshotRow {
   performance_diagnostic: NonNullable<ProjectSnapshot['performances']>['diagnostic'] | null;
   performance_starting_point: string | null;
   performance_proposal_status: NonNullable<ProjectSnapshot['performances']>['proposalStatus'] | null;
+  roadmap: ProjectSnapshot['roadmap'] | null;
 }
 
 type ProjectSnapshotExecutor = Parameters<typeof readProjectSessionFocus>[0];
@@ -109,9 +110,15 @@ export async function readProjectSnapshot(
               latest.message AS import_message, performances.version AS performance_version,
               performances.confirmed AS performance_confirmed, performances.proposed AS performance_proposed,
               performances.diagnostic AS performance_diagnostic, performances.estimated_starting_point AS performance_starting_point,
-              performances.proposal_status AS performance_proposal_status
+              performances.proposal_status AS performance_proposal_status,
+              CASE WHEN roadmap.project_id IS NULL THEN NULL ELSE jsonb_build_object(
+                'version', roadmap.version, 'status', roadmap.status, 'proposal', roadmap.proposal,
+                'issues', roadmap.issues, 'performanceVersion', roadmap.performance_version,
+                'failure', roadmap.failure, 'approvedAt', roadmap.approved_at
+              ) END AS roadmap
        FROM projects p
        LEFT JOIN project_performance_selections performances ON performances.project_id = p.id
+       LEFT JOIN project_roadmaps roadmap ON roadmap.project_id = p.id
        LEFT JOIN LATERAL (
          SELECT transition, occurred_at
          FROM object_lifecycle_events
@@ -187,6 +194,7 @@ export async function readProjectSnapshot(
       ...(project.archived_at ? { archivedAt: project.archived_at.toISOString() } : {}),
       repositorySource,
       repositoryImport,
+      ...(project.roadmap ? { roadmap: project.roadmap } : {}),
       ...(project.performance_version !== null && project.performance_confirmed !== null
         ? { performances: {
             version: project.performance_version, confirmed: project.performance_confirmed,
