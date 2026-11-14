@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
+import { rename } from 'node:fs/promises';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ExerciseView, ModelConfigurationRequest } from '../packages/contract/src/index';
@@ -268,6 +269,62 @@ describe('transactional contracts of evaluative work', () => {
     ]);
   }, 30_000);
 
+  it('requires the current disclosure when an accepted answer is evaluated or retried', async () => {
+    const projectId = await createReadyProject('Changed reviewer disclosure');
+    const exerciseId = await seedExercise(projectId, openItem);
+    const prior = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!prior) throw new Error('Missing reviewer disclosure.');
+    await client.acknowledgeProviderDisclosure({ role: prior.role, disclosureId: prior.disclosureId });
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: openAnswer });
+    await client.configureModel({
+      role: 'reviewer', provider: 'openai-compatible', api: 'openai-completions',
+      accessMode: 'local', model: 'different-reviewer', endpointCredentialId,
+      apiKeyCredentialId: null, parameters: { reasoningEffort: 'high' },
+    });
+    const current = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!current) throw new Error('Missing changed reviewer disclosure.');
+    const requests = providerRequests;
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+    await eventually(
+      () => client.getExercise(projectId, exerciseId),
+      (view) => view.phase === 'error',
+      'The evaluation did not stop for changed provider information.',
+    );
+    expect(providerRequests).toBe(requests);
+    await expectApiError(client.retryExerciseEvaluation(projectId, {
+      commandId: newCommandId(), exerciseId,
+    }), 428, 'provider_disclosure_required');
+    await client.acknowledgeProviderDisclosure({ role: current.role, disclosureId: current.disclosureId });
+    await client.retryExerciseEvaluation(projectId, { commandId: newCommandId(), exerciseId });
+    await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not resume.');
+  }, 90_000);
+
+  it('requires a new disclosure when an endpoint credential is redirected to another origin', async () => {
+    const before = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!before) throw new Error('Missing reviewer disclosure.');
+    await client.acknowledgeProviderDisclosure({ role: before.role, disclosureId: before.disclosureId });
+    await environment.runCli(
+      ['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'],
+      'http://127.0.0.1:45678/v1\n',
+    );
+    const after = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!after) throw new Error('Missing changed reviewer disclosure.');
+    expect(after.disclosureId).not.toBe(before.disclosureId);
+    expect(after.acknowledgedAt).toBeNull();
+    const projectId = await createReadyProject('Changed endpoint disclosure');
+    const exerciseId = await seedExercise(projectId, openItem);
+    await expectApiError(client.submitExerciseAnswer(projectId, {
+      commandId: newCommandId(), exerciseId, answer: openAnswer,
+    }), 428, 'provider_disclosure_required');
+    await environment.runCli(
+      ['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'],
+      `${providerAddress}\n`,
+    );
+    const restored = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!restored) throw new Error('Missing restored reviewer disclosure.');
+    await client.acknowledgeProviderDisclosure({ role: restored.role, disclosureId: restored.disclosureId });
+  }, 90_000);
+
   it('keeps the submitted answer immutable: repeats return one work item, a different answer conflicts', async () => {
     providerScript = [];
     const projectId = await createReadyProject('Immutable answers');
@@ -321,6 +378,21 @@ describe('transactional contracts of evaluative work', () => {
       'invalid_answer',
     );
     await expect(client.getExercise(projectId, other)).resolves.toMatchObject({ phase: 'awaiting_answer' });
+  }, 90_000);
+
+  it('paginates event history without overlapping multi-event pages', async () => {
+    const projectId = await createReadyProject('History pagination');
+    const exerciseId = await seedExercise(projectId, choiceItem);
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: choiceAnswer });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+    await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
+    const all = await client.getProjectEventHistory(projectId, undefined, 100);
+    expect(all.events.length).toBeGreaterThan(2);
+    const newest = await client.getProjectEventHistory(projectId, undefined, 2);
+    expect(newest.nextBefore).not.toBeNull();
+    const older = await client.getProjectEventHistory(projectId, newest.nextBefore ?? undefined, 2);
+    expect(older.events.map((event) => event.seq)).toEqual(all.events.slice(-4, -2).map((event) => event.seq));
+    expect(newest.events.map((event) => event.seq)).toEqual(all.events.slice(-2).map((event) => event.seq));
   }, 90_000);
 
   it('blocks the work until difficulty is closed, then enables and evaluates it in one atomic step', async () => {
@@ -408,6 +480,31 @@ describe('transactional contracts of evaluative work', () => {
     });
     expect(providerRequests).toBe(0);
   }, 90_000);
+  it('reports a missing instance master key rather than asking to reconnect a provider', async () => {
+    const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (disclosure) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+    const projectId = await createReadyProject('Locked provider vault');
+    const exerciseId = await seedExercise(projectId, openItem);
+    await environment.killWorkers();
+    const savedKey = `${environment.masterKeyFile}.saved`;
+    await rename(environment.masterKeyFile, savedKey);
+    try {
+      await environment.startWorker();
+      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: openAnswer });
+      await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+      const failed = await eventually(
+        () => client.getExercise(projectId, exerciseId),
+        (view) => view.phase === 'error',
+        'The locked credential store did not surface an error.',
+      );
+      expect(failed).toMatchObject({ failure: { reason: 'key_missing' } });
+    } finally {
+      await environment.killWorkers();
+      await rename(savedKey, environment.masterKeyFile);
+      await environment.startWorker();
+    }
+  }, 90_000);
+
 
   it('turns technical failures into an error without evidence, then retries on the same answer', async () => {
     providerRequests = 0;
@@ -478,9 +575,47 @@ describe('transactional contracts of evaluative work', () => {
     expect(providerRequests).toBe(2);
   }, 90_000);
 
+  it('recovers an accepted evaluation whose queue claim outlived the enqueue process', async () => {
+    providerRequests = 0;
+    providerScript = [];
+    const reviewer = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!reviewer) throw new Error('The reviewer provider disclosure was not published.');
+    await client.acknowledgeProviderDisclosure({ role: reviewer.role, disclosureId: reviewer.disclosureId });
+    const projectId = await createReadyProject('Lost queue claim');
+    const exerciseId = await seedExercise(projectId, openItem);
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: openAnswer });
+    await environment.killWorkers();
+    try {
+      await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+      const work = await database.pool.query<{ id: string }>(
+        `SELECT id FROM work_items WHERE exercise_id = $1 AND status = 'accepted'`,
+        [exerciseId],
+      );
+      const workId = work.rows[0]?.id;
+      if (!workId) throw new Error('No accepted evaluation work.');
+      // Reproduce a crash after the durable claim and before the queue message was persisted.
+      await database.pool.query(`DELETE FROM pgboss.job WHERE name = 'exercise.evaluate' AND data->>'workId' = $1`, [workId]);
+      await database.pool.query('UPDATE work_items SET queued_at = now() WHERE id = $1', [workId]);
+    } finally {
+      await environment.startWorker();
+    }
+    const recovered = await eventually(
+      () => client.getExercise(projectId, exerciseId),
+      (view) => view.phase === 'evaluated',
+      'The evaluation with a lost queue message was not recovered.',
+      8_000,
+    );
+    expect(recovered).toMatchObject({ evidence: { outcome: 'partial' } });
+    expect(providerRequests).toBe(1);
+  }, 120_000);
+
   it('recovers a stored output after a crash without a new provider call and commits once', async () => {
     providerRequests = 0;
     providerScript = [];
+    const originalReviewer = (await client.listModelConfigurations()).find((entry) => entry.role === 'reviewer');
+    if (!originalReviewer) throw new Error('Missing reviewer configuration.');
+    const initialDisclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (initialDisclosure) await client.acknowledgeProviderDisclosure({ role: initialDisclosure.role, disclosureId: initialDisclosure.disclosureId });
     const projectId = await createReadyProject('Crash recovery');
     const exerciseId = await seedExercise(projectId, openItem);
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: openAnswer });
@@ -501,26 +636,48 @@ describe('transactional contracts of evaluative work', () => {
       blocker.release();
     }
     await expect(client.getExercise(projectId, exerciseId)).resolves.toMatchObject({ phase: 'evaluating' });
-    // Age the received attempt while its evaluation is still open: retention must not break crash recovery.
+    // An open evaluation must retain its received output through retention and recovery.
     await database.pool.query(
       `UPDATE provider_attempts SET completed_at = $2
        WHERE evaluation_run_id = (SELECT cycle_id FROM work_items WHERE exercise_id = $1)`,
       [exerciseId, new Date(environment.clock.now().getTime() - 91 * 86_400_000)],
     );
     expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 0 });
-
-
-    await environment.startWorker();
-    const recovered = await eventually(
-      () => client.getExercise(projectId, exerciseId),
-      (view) => view.phase === 'evaluated',
-      'The recovered output was not committed.',
-    );
-    expect(recovered).toMatchObject({ evidence: { outcome: 'partial' } });
-    expect(providerRequests).toBe(1);
-    expect(await eventsOf(projectId, 'exercise_evaluation_completed')).toHaveLength(1);
-    expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 1 });
-    expect(await client.getExercise(projectId, exerciseId)).toEqual(recovered);
+    await client.configureModel({
+      role: 'reviewer', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local',
+      model: 'replacement-model', endpointCredentialId, apiKeyCredentialId: null,
+      parameters: { reasoningEffort: 'high' },
+    });
+    const savedKey = `${environment.masterKeyFile}.saved`;
+    await rename(environment.masterKeyFile, savedKey);
+    try {
+      await environment.startWorker();
+      const recovered = await eventually(
+        () => client.getExercise(projectId, exerciseId),
+        (view) => view.phase === 'evaluated',
+        'The recovered output was not committed without the master key.',
+      );
+      expect(recovered).toMatchObject({ evidence: { outcome: 'partial' } });
+      expect(providerRequests).toBe(1);
+      expect(await eventsOf(projectId, 'exercise_evaluation_completed')).toHaveLength(1);
+      const evidence = await database.pool.query<{ reviewer_version: string }>(
+        'SELECT reviewer_version FROM exercise_evidences WHERE exercise_id = $1', [exerciseId],
+      );
+      expect(evidence.rows[0]?.reviewer_version).toContain(originalReviewer.modelConfigId.slice(0, 12));
+      expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 1 });
+      expect(await client.getExercise(projectId, exerciseId)).toEqual(recovered);
+    } finally {
+      await environment.killWorkers();
+      await rename(savedKey, environment.masterKeyFile);
+      await client.configureModel({
+        role: 'reviewer', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local',
+        model: originalReviewer.model, endpointCredentialId, apiKeyCredentialId: null,
+        parameters: { reasoningEffort: 'high' },
+      });
+      const reviewer = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+      if (reviewer) await client.acknowledgeProviderDisclosure({ role: reviewer.role, disclosureId: reviewer.disclosureId });
+      await environment.startWorker();
+    }
   }, 120_000);
 
   it('discards a late result from a superseded possession token', async () => {
@@ -557,6 +714,38 @@ describe('transactional contracts of evaluative work', () => {
     await environment.killWorkers();
     await environment.startWorker();
   }, 120_000);
+
+  it('returns command_id_reused for concurrent reuse across projects', async () => {
+    const projectA = await createReadyProject('Command collision A');
+    const projectB = await createReadyProject('Command collision B');
+    const exerciseA = await seedExercise(projectA, choiceItem);
+    const exerciseB = await seedExercise(projectB, choiceItem);
+    const commandId = newCommandId();
+    const blocker = await database.pool.connect();
+    let results: PromiseSettledResult<unknown>[];
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query('LOCK TABLE commands IN SHARE MODE');
+      const pending = Promise.allSettled([
+        client.submitExerciseAnswer(projectA, { commandId, exerciseId: exerciseA, answer: choiceAnswer }),
+        client.submitExerciseAnswer(projectB, { commandId, exerciseId: exerciseB, answer: choiceAnswer }),
+      ]);
+      await eventually(async () => {
+        const result = await database.pool.query<{ count: string }>(
+          `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+        );
+        return Number(result.rows[0]?.count ?? 0);
+      }, (count) => count >= 2, 'Both concurrent commands did not reach the lock barrier.');
+      await blocker.query('COMMIT');
+      results = await pending;
+    } finally {
+      await blocker.query('ROLLBACK').catch(() => undefined);
+      blocker.release();
+    }
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+    expect(rejected?.reason).toMatchObject({ status: 409, code: 'command_id_reused' });
+  }, 90_000);
 
   it('reserves the learner budget atomically across projects without serialising their jobs', async () => {
     providerRequests = 0;

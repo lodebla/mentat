@@ -22,6 +22,8 @@ import {
   CreateProjectRequestSchema,
   ConfirmPerformancesRequestSchema,
   ProposePerformancesRequestSchema,
+  GenerateRoadmapRequestSchema,
+  ApproveRoadmapRequestSchema,
   ImportRepositoryRequestSchema,
   RepositoryFileSchema,
   RepositoryImportReportViewSchema,
@@ -76,6 +78,8 @@ import {
   type CreateProjectRequest,
   type ConfirmPerformancesRequest,
   type ProposePerformancesRequest,
+  type GenerateRoadmapRequest,
+  type ApproveRoadmapRequest,
   type ActivateSessionRequest,
   type LoginRequest,
   type ProjectEvent,
@@ -392,6 +396,18 @@ export class MentatClient {
       { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
   }
 
+  async generateRoadmap(projectId: string, input: GenerateRoadmapRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(GenerateRoadmapRequestSchema, input)) throw new TypeError('Invalid roadmap generation command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/generate_roadmap`,
+      { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
+  }
+
+  async approveRoadmap(projectId: string, input: ApproveRoadmapRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(ApproveRoadmapRequestSchema, input)) throw new TypeError('Invalid roadmap approval command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/approve_roadmap`,
+      { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+
   async listProjects(options: { readonly includeArchived?: boolean } = {}): Promise<readonly ProjectSummary[]> {
     const query = options.includeArchived ? '?includeArchived=true' : '';
     return this.request(`/api/projects${query}`, { method: 'GET' }, ProjectListSchema);
@@ -425,6 +441,15 @@ export class MentatClient {
       AcceptedReceiptSchema,
     );
   }
+  async cancelRepositoryImport(projectId: string, input: ArchiveProjectRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(ArchiveProjectRequestSchema, input)) throw new TypeError('Invalid cancellation command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/cancel_repository_import`,
+      { method: 'POST', body: JSON.stringify(input) },
+      CompletedReceiptSchema,
+    );
+  }
+
 
   async getRepositoryImportReport(projectId: string, reason?: string): Promise<RepositoryImportReportView> {
     const query = reason === undefined ? '' : `?reason=${encodeURIComponent(reason)}`;

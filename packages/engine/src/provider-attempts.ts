@@ -16,7 +16,8 @@ export type ProviderRole =
 export type AttemptClass = 'rejected' | 'configuration_error' | 'failed' | 'uncertain' | 'received';
 
 /** Why the provider cannot serve the role right now; shown as distinct states, never mixed. */
-export type ProviderUnavailability = 'provider_busy' | 'quota_exhausted' | 'reconnect_required' | 'misconfigured';
+export type ProviderUnavailability = 'provider_busy' | 'quota_exhausted' | 'reconnect_required' | 'misconfigured'
+  | 'key_missing' | 'key_unreadable' | 'key_wrong' | 'key_check_missing' | 'secret_corrupt';
 
 export type ProviderObservation =
   /** DNS failure, refused connection or TLS failure before the request body was sent. */
@@ -113,8 +114,8 @@ export const ROLE_INVOCATION_LIMITS: Readonly<Record<Exclude<ProviderRole, 'tuto
   solver: 1,
   exercise_generator: 1,
   continuity_summary: 2,
-  // Faults consume the attempts these generators already have: 1 + 3 corrections + 1 restart; 3 attempts.
-  roadmap_generator: 5,
+  // A roadmap cycle has one initial invocation and three corrections; a restart starts a separate cycle.
+  roadmap_generator: 4,
   artifact_generator: 3,
 };
 
@@ -204,7 +205,7 @@ export function waitAfterRejection(input: RejectionWaitInput, parameters: Reject
     return { action: 'requeue', waitMs: Math.max(backoff, input.retryAfterMs ?? 0) };
   }
   const remaining = parameters.interactiveTotalMs - input.waitedMs;
-  const waitMs = input.retryAfterMs ?? Math.min(INTERACTIVE_FIRST_WAIT_MS * 2 ** exponent, remaining);
+  const waitMs = input.retryAfterMs || Math.min(INTERACTIVE_FIRST_WAIT_MS * 2 ** exponent, remaining);
   if (remaining <= 0 || waitMs > remaining) return { action: 'give_up' };
   return { action: 'wait', waitMs };
 }

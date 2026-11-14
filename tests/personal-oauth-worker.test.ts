@@ -1,11 +1,14 @@
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
+import { randomUUID } from 'node:crypto';
 import { getModelVerification, listProviderAttempts } from '../packages/db/src/provider-verifications';
 import { CredentialVault } from '../packages/secrets/src/vault';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ModelConfigurationRequest } from '../packages/contract/src/index';
-import { MentatClient } from '../packages/sdk/src/index';
+import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 import { processProviderVerification, type ProviderVerificationWorkerInput } from '../apps/worker/src/provider-verifications';
+import { processExerciseEvaluation } from '../apps/worker/src/exercise-evaluations';
+import { disconnectPersonalChatGPTCredential } from '../apps/web/src/lib/chatgpt-oauth';
 
 let environment: TestEnvironment;
 let database: DatabaseConnection;
@@ -202,4 +205,69 @@ describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => 
     expect(secondAccountAuthorizations.length).toBeGreaterThan(0);
     expect(secondAccountAuthorizations.every((authorization) => authorization === 'Bearer fresh-second')).toBe(true);
   }, 60_000);
+  it('does not reuse a disconnected personal token after the reviewer is busy', async () => {
+    await database.pool.query('UPDATE accounts SET is_admin = false WHERE id = $1', [secondAdminId]);
+    await database.pool.query('UPDATE accounts SET is_admin = true WHERE id = $1', [firstAdminId]);
+    const client = adminClient();
+    const stored = await vault.store({
+      ownerKind: 'account', kind: 'provider_oauth', accountId: firstAdminId, provider: 'openai',
+      oauthCredential: { ...expiredCredential('first', environment.clock.now().getTime()), expires: environment.clock.now().getTime() + 60_000 },
+    });
+    await client.configureModel({
+      role: 'reviewer', provider: 'openai', api: 'openai-responses', accessMode: 'subscription',
+      model: 'gpt-6.1-sol', endpointCredentialId: null, apiKeyCredentialId: null,
+      parameters: { reasoningEffort: 'medium' },
+    });
+    const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');
+    if (!disclosure) throw new Error('Missing reviewer disclosure.');
+    await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+    await environment.startWorker();
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Disconnect during reviewer retry',
+      goal: { expectedKnowledge: 'Understand retry.', expectedCapabilities: 'Disconnect safely.' },
+    });
+    // The independently running worker completes project creation asynchronously.
+    for (let i = 0; i < 150; i += 1) {
+      if ((await client.getProject(project.projectId)).status === 'ready') break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect((await client.getProject(project.projectId)).status).toBe('ready');
+    await environment.killWorkers();
+    const exerciseId = randomUUID();
+    const item = {
+      itemId: 'oauth-review', knowledgeTarget: 'oauth', targetRevision: 1, memoryMeasurement: 'none',
+      difficultyBand: 'intermediate', level: 2, type: 'open_short', prompt: 'Why?',
+      estimatedDurationSeconds: 90, referenceAnswer: 'Because.', evaluation: { criteria: [{ id: 'c1', text: 'Explains why' }] },
+      version: 1, status: 'validated',
+    };
+    await database.pool.query(
+      `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, shown_at)
+       VALUES ($1, $2, $3, $4::jsonb, 'oauth', 1, now())`,
+      [exerciseId, firstAdminId, project.projectId, JSON.stringify(item)],
+    );
+    const submitted = await client.submitExerciseAnswer(project.projectId, {
+      commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: 'Because.' } },
+    });
+    const workId = submitted.refs.workId;
+    if (!workId) throw new Error('The evaluation receipt did not include its work ID.');
+    await client.closeExerciseDifficulty(project.projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+    const firstRequest = Promise.withResolvers<void>();
+    let calls = 0;
+    const running = processExerciseEvaluation({
+      database, vault, boss: {} as never, now: () => environment.clock.now(),
+      fetch: async () => {
+        calls += 1;
+        firstRequest.resolve();
+        return new Response(JSON.stringify({ error: { message: 'Rate limit reached' } }), {
+          status: 429, headers: { 'content-type': 'application/json', 'retry-after': '2' },
+        });
+      },
+    }, workId);
+    await firstRequest.promise;
+    const disconnected = await disconnectPersonalChatGPTCredential(firstAdminId, stored.credentialId, vault, async () => false);
+    expect(disconnected).toMatchObject({ revoked: false });
+    await running;
+    expect(calls).toBe(1);
+    expect(await client.getExercise(project.projectId, exerciseId)).toMatchObject({ phase: 'error' });
+  }, 90_000);
 });

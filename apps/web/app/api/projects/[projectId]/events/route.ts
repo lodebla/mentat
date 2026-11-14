@@ -1,7 +1,7 @@
 import { Value } from '@sinclair/typebox/value';
 import { listProjectModelVerificationWorks, type ProjectModelVerificationWorkRecord } from '@mentat/db';
 import { ProvisionalProjectEventSchema, type ProvisionalProjectEvent } from '@mentat/contract';
-import { authenticatedSession } from '../../../../../src/lib/auth';
+import { authenticatedSession, currentSessionTokenHash } from '../../../../../src/lib/auth';
 import { controlEvent, confirmedProjectEvent, isProjectSnapshotEventType, projectEventFromRow, type ProjectEventRow } from '../../../../../src/lib/project-events';
 import { errorResponse } from '../../../../../src/lib/http';
 import { getRuntime, isWebDraining } from '../../../../../src/lib/runtime';
@@ -87,6 +87,16 @@ export async function GET(
   let onDraining: (() => void) | undefined;
   let onNotification: ((notifiedProjectId: string) => void) | undefined;
   let firstWorkPoll = true;
+  const tokenHash = currentSessionTokenHash(request);
+  const stillAuthorized = async (): Promise<boolean> => {
+    const result = await runtimeState.database.pool.query(
+      `SELECT 1 FROM sessions s JOIN accounts a ON a.id = s.account_id
+       WHERE s.token_hash = $1 AND s.account_id = $2 AND s.revoked_at IS NULL
+         AND s.expires_at > $3 AND a.deactivated_at IS NULL AND NOT a.password_change_required`,
+      [tokenHash, session.accountId, runtimeState.clock.now()],
+    );
+    return result.rowCount !== 0;
+  };
   const workStates = new Map<string, ProvisionalWorkState>();
 
   const stream = new ReadableStream<Uint8Array>({
@@ -143,12 +153,25 @@ export async function GET(
       });
       const pollWork = async () => {
         const works = await listProjectModelVerificationWorks(runtimeState.database.pool, projectId);
+        if (!await stillAuthorized()) { close(); return; }
         const currentWorkIds = new Set(works.map((work) => work.workId));
         for (const workId of workStates.keys()) {
           if (!currentWorkIds.has(workId)) workStates.delete(workId);
         }
         const initial = firstWorkPoll;
         const now = runtimeState.clock.now().getTime();
+        const imports = await runtimeState.database.pool.query<{ id: string; accepted_seq: number; started_at: Date }>(
+          `SELECT id, accepted_seq, started_at FROM work_items
+           WHERE project_id = $1 AND work_type = 'import_repository' AND status = 'running' AND started_at IS NOT NULL`,
+          [projectId],
+        );
+        for (const importing of imports.rows) {
+          if (!sendProvisional({
+            v: 1, projectId, kind: 'work_progress', workId: importing.id,
+            afterSeq: Number(importing.accepted_seq),
+            elapsedSeconds: Math.max(0, Math.floor((now - importing.started_at.getTime()) / 1_000)),
+          })) return;
+        }
         for (const work of works) {
           let state = workStates.get(work.workId);
           if (!state) {
@@ -249,6 +272,7 @@ export async function GET(
         if (closed || polling) return;
         polling = true;
         try {
+          if (!await stillAuthorized()) { close(); return; }
           if (protocol !== projectStreamProtocolVersion) {
             sendControl('client_outdated', {
               v: 1,
@@ -302,6 +326,7 @@ export async function GET(
                 if (isProjectSnapshotEventType(row.event_type)) row.data = { ...snapshot };
               }
             }
+            if (!await stillAuthorized()) { close(); return; }
             let expectedSeq = cursor + 1;
             for (const row of events.rows) {
               if (row.seq !== expectedSeq) {

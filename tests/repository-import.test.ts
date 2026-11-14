@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase, invalidateAccountRepositoryImports } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -18,6 +19,7 @@ let repositoryCommit: string;
 let redirectPath: string | null = null;
 let fixtureProtocol = 'version=0';
 let redirectTarget: string | null = null;
+let heldImport: { readonly entered: { resolve(): void }; readonly release: { readonly promise: Promise<void>; resolve(): void }; readonly closed?: { resolve(): void } } | null = null;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -82,7 +84,7 @@ beforeAll(async () => {
   const certificatePath = join(fixtureDirectory, 'cert.pem');
   execFileSync('openssl', [
     'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=127.0.0.1',
-    '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', keyPath, '-out', certificatePath,
+    '-addext', 'subjectAltName=IP:127.0.0.1,IP:127.0.0.2', '-keyout', keyPath, '-out', certificatePath,
   ], { stdio: 'ignore' });
   certificate = readFileSync(certificatePath, 'utf8');
 
@@ -101,6 +103,9 @@ beforeAll(async () => {
   git(['branch', '-M', 'main'], source);
   git(['remote', 'add', 'origin', bare], source);
   git(['push', 'origin', 'main'], source);
+  git(['branch', 'release/main'], source);
+  git(['branch', 'release/isolated'], source);
+  git(['push', 'origin', 'refs/heads/release/main', 'refs/heads/release/isolated'], source);
   git(['tag', 'main'], source);
   git(['push', 'origin', 'refs/tags/main'], source);
   git(['tag', 'v1.0'], source);
@@ -113,6 +118,11 @@ beforeAll(async () => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
       const pathname = request.url ?? '';
+      if (pathname.startsWith('/held.git/') && heldImport) {
+        response.once('close', () => heldImport?.closed?.resolve());
+        heldImport.entered.resolve();
+        await heldImport.release.promise;
+      }
       if (redirectPath === pathname && redirectTarget !== null) {
         response.writeHead(302, { location: redirectTarget }).end();
         return;
@@ -132,9 +142,24 @@ beforeAll(async () => {
           { ...process.env, GIT_PROTOCOL: protocol },
         );
         response.writeHead(200, { 'content-type': 'application/x-git-upload-pack-advertisement' });
-        response.end(protocol === 'version=2'
+        const body = protocol === 'version=2'
           ? advertisement
-          : Buffer.concat([packet('# service=git-upload-pack\n'), Buffer.from('0000'), advertisement]));
+          : Buffer.concat([packet('# service=git-upload-pack\n'), Buffer.from('0000'), advertisement]);
+        if (pathname.startsWith('/slow.git/')) {
+          // Real timed chunks exercise the worker's silence timer across processes.
+          let offset = 0;
+          const timer = setInterval(() => {
+            if (offset === 6 || response.destroyed) {
+              clearInterval(timer);
+              if (!response.destroyed) response.end(body.subarray(offset));
+            } else {
+              response.write(body.subarray(offset, offset + 1));
+              offset += 1;
+            }
+          }, 150);
+        } else {
+          response.end(body);
+        }
         return;
       }
       if (request.method === 'POST' && pathname.endsWith('/git-upload-pack')) {
@@ -153,10 +178,10 @@ beforeAll(async () => {
       response.writeHead(500).end();
     });
   });
-  await new Promise<void>((resolve) => fixture.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => fixture.listen(0, '0.0.0.0', resolve));
   const port = (fixture.address() as AddressInfo).port;
   repositoryUrl = `https://127.0.0.1:${port}/repository.git`;
-  process.env.MENTAT_GIT_INTERNAL_HOSTS = `127.0.0.1:${port}`;
+  process.env.MENTAT_GIT_INTERNAL_HOSTS = `127.0.0.1:${port},127.0.0.2:${port}`;
   process.env.NODE_EXTRA_CA_CERTS = certificatePath;
   environment = await createTestEnvironment({ startWeb: true, startWorker: true });
 }, 90_000);
@@ -214,8 +239,16 @@ describe('repository import public API', () => {
       url: sameHostRedirectUrl,
       reference: 'refs/heads/main',
     });
-    await awaitProjectEvent(createReceipt.projectId, selected.seq, 'repository_import_succeeded');
+    const successStream = await awaitProjectEvent(createReceipt.projectId, selected.seq, 'repository_import_succeeded');
     const snapshot = await client.getProject(createReceipt.projectId);
+    const successData = successStream.split('\n\n').find((frame) => frame.includes('event: repository_import_succeeded'))
+      ?.split('\n').find((line) => line.startsWith('data: '));
+    if (!successData) throw new Error('Missing import success payload.');
+    const successEvent: unknown = JSON.parse(successData.slice(6));
+    if (!successEvent || typeof successEvent !== 'object' || !('data' in successEvent)) {
+      throw new Error('Invalid import success payload.');
+    }
+    expect(successEvent.data).toEqual(snapshot);
     expect(snapshot.repositoryImport).toMatchObject({ status: 'completed' });
     expect(snapshot.repositorySource).toMatchObject({
       url: sameHostRedirectUrl,
@@ -301,7 +334,7 @@ describe('repository import public API', () => {
     });
     await awaitProjectEvent(redirectProject.projectId, redirectProject.seq - 1, 'project_created');
     redirectPath = '/redirect-cross.git/info/refs?service=git-upload-pack';
-    redirectTarget = 'https://moved.example.test/repository.git/info/refs?service=git-upload-pack';
+    redirectTarget = repositoryUrl.replace('127.0.0.1', '127.0.0.2') + '/info/refs?service=git-upload-pack';
     const moved = await client.importRepository(redirectProject.projectId, {
       commandId: newCommandId(),
       url: repositoryUrl.replace('/repository.git', '/redirect-cross.git'),
@@ -312,9 +345,46 @@ describe('repository import public API', () => {
     expect(redirected.repositorySource).toBeNull();
     expect(redirected.repositoryImport).toMatchObject({
       status: 'redirect_required',
-      redirectUrl: 'https://moved.example.test/repository.git/info/refs?service=git-upload-pack',
+      redirectUrl: repositoryUrl.replace('127.0.0.1', '127.0.0.2'),
     });
     await expect(client.getRepositoryImportReport(redirectProject.projectId)).rejects.toMatchObject({ status: 404 });
+    redirectPath = null;
+    redirectTarget = null;
+    const followed = await client.importRepository(redirectProject.projectId, {
+      commandId: newCommandId(),
+      url: repositoryUrl.replace('127.0.0.1', '127.0.0.2'),
+      reference: 'refs/heads/main',
+    });
+    await awaitProjectEvent(redirectProject.projectId, followed.seq, 'repository_import_succeeded');
+    await expect(client.readRepositoryFile(redirectProject.projectId, 'README.md')).resolves.toMatchObject({
+      content: 'Repository fixture\n',
+    });
+    expect(await environment.runCli(['erase', '--project', redirectProject.projectId])).toBe('Project erased.');
+    const nestedProject = await client.createProject({
+      commandId: newCommandId(), topic: 'Nested repository reference',
+      goal: { expectedKnowledge: 'Select the exact reference.', expectedCapabilities: 'Reject a suffix-only match.' },
+    });
+    await awaitProjectEvent(nestedProject.projectId, nestedProject.seq - 1, 'project_created');
+    const nestedImport = await client.importRepository(nestedProject.projectId, {
+      commandId: newCommandId(), url: repositoryUrl, reference: 'isolated',
+    });
+    await awaitProjectEvent(nestedProject.projectId, nestedImport.seq, 'repository_import_failed');
+    const longRedirectProject = await client.createProject({
+      commandId: newCommandId(), topic: 'Oversized repository redirect',
+      goal: { expectedKnowledge: 'Handle remote redirects.', expectedCapabilities: 'Keep the project readable.' },
+    });
+    await awaitProjectEvent(longRedirectProject.projectId, longRedirectProject.seq - 1, 'project_created');
+    redirectPath = '/redirect-long.git/info/refs?service=git-upload-pack';
+    redirectTarget = `https://moved.example.test/${'x'.repeat(2500)}/info/refs?service=git-upload-pack`;
+    const longRedirect = await client.importRepository(longRedirectProject.projectId, {
+      commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/redirect-long.git'),
+    });
+    await awaitProjectEvent(longRedirectProject.projectId, longRedirect.seq, 'repository_import_failed');
+    await expect(client.getProject(longRedirectProject.projectId)).resolves.toMatchObject({
+      repositoryImport: { status: 'failed' },
+    });
+    redirectPath = null;
+    redirectTarget = null;
     const failedProject = await client.createProject({
       commandId: newCommandId(),
       topic: 'Repository unavailable',
@@ -374,12 +444,299 @@ describe('repository import public API', () => {
       repositorySource: { ref: 'refs/heads/main', snapshot: { commit: repositoryCommit } },
       repositoryImport: { status: 'completed' },
     });
+    await expect(client.readRepositoryFile(createReceipt.projectId, 'README.md')).rejects.toMatchObject({ status: 404 });
+    await expect(client.getRepositoryImportReport(createReceipt.projectId)).rejects.toMatchObject({ status: 404 });
+    const archivedEmpty = await client.createProject({
+      commandId: newCommandId(), topic: 'Archived empty repository',
+      goal: { expectedKnowledge: 'Archive an empty project.', expectedCapabilities: 'Keep it inactive.' },
+    });
+    await awaitProjectEvent(archivedEmpty.projectId, archivedEmpty.seq - 1, 'project_created');
+    await client.archiveProject(archivedEmpty.projectId, { commandId: newCommandId() });
+    await expect(client.importRepository(archivedEmpty.projectId, {
+      commandId: newCommandId(), url: repositoryUrl,
+    })).rejects.toMatchObject({ status: 404 });
     const archivedHistory = await client.getProjectEventHistory(createReceipt.projectId, undefined, 50, { includeArchived: true });
     expect(archivedHistory.events.find((event) => event.type === 'project_archived')).toMatchObject({
       data: {
         archivedAt: archived.lifecycle.occurredAt,
         repositorySource: { ref: 'refs/heads/main', snapshot: { commit: repositoryCommit } },
       },
+    });
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      expect(await environment.runCli(['erase', '--project', createReceipt.projectId])).toBe('Project erased.');
+      await expect(client.readRepositoryFile(commitProject.projectId, 'README.md')).resolves.toMatchObject({
+        content: 'Repository fixture\n',
+      });
+      let stored = await database.pool.query(
+        'SELECT content FROM repository_contents WHERE account_id = $1',
+        [account.accountId],
+      );
+      expect(stored.rows.map((row) => Buffer.from(row.content).toString())).toContain('Repository fixture\n');
+      expect(await environment.runCli(['erase', '--project', commitProject.projectId])).toBe('Project erased.');
+      stored = await database.pool.query('SELECT content FROM repository_contents WHERE account_id = $1', [account.accountId]);
+      expect(stored.rows).toEqual([]);
+      cookie = '';
+      await otherClient.login({ identifier: otherAccount.email, password: 'another-long-test-password' });
+      await expect(otherClient.readRepositoryFile(otherProject.projectId, 'README.md')).resolves.toMatchObject({
+        content: 'Repository fixture\n',
+      });
+    } finally {
+      await database.pool.end();
+    }
+  }, 90_000);
+
+  it('cancels a running import without publishing it and rejects concurrent imports', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      const account = await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-cancel@example.test',
+        password: 'a-long-cancel-password', birthYear: 1990,
+      });
+      if ('message' in account) throw new Error(account.message);
+    }
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Cancelled repository import',
+      goal: { expectedKnowledge: 'Understand cancellation.', expectedCapabilities: 'Stop an import.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>(), closed: Promise.withResolvers<void>() };
+    heldImport = gate;
+    try {
+      const commands = [
+        { commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main' },
+        { commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main' },
+      ];
+      const results = await Promise.allSettled(commands.map((command) => client.importRepository(project.projectId, command)));
+      const acceptedIndex = results.findIndex((result) => result.status === 'fulfilled');
+      expect(acceptedIndex).toBeGreaterThanOrEqual(0);
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+      expect(results.find((result) => result.status === 'rejected')).toMatchObject({ reason: { status: 409, code: 'conflict' } });
+      const result = results[acceptedIndex];
+      const command = commands[acceptedIndex];
+      if (!command || !result || result.status !== 'fulfilled') throw new Error('No import accepted.');
+      const receipt = result.value;
+      await gate.entered.promise;
+      const progress = await awaitProjectEvent(project.projectId, receipt.seq, 'provisional');
+      expect(progress).toContain('"kind":"work_progress"');
+      expect(progress).toContain(`"workId":"${receipt.workId}"`);
+      expect(await client.importRepository(project.projectId, command)).toEqual(receipt);
+      await expect(client.importRepository(project.projectId, { ...command, commandId: newCommandId() }))
+        .rejects.toMatchObject({ status: 409, code: 'conflict' });
+      const cancel = await authenticatedFetch(`${environment.baseUrl}/api/projects/${project.projectId}/commands/cancel_repository_import`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ commandId: newCommandId() }),
+      });
+      expect(cancel.status).toBe(200);
+      await gate.closed.promise;
+      await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_cancelled');
+      expect(await client.getProject(project.projectId)).toMatchObject({
+        repositorySource: null, repositoryImport: { status: 'cancelled' },
+      });
+    } finally {
+      heldImport = null;
+      gate.release.resolve();
+    }
+  }, 90_000);
+
+  it('invalidates active imports for account closure before a late result can publish', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      const account = await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-close@example.test',
+        password: 'a-long-close-password', birthYear: 1990,
+      });
+      if ('message' in account) throw new Error(account.message);
+    }
+    const account = await client.getSession();
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Account closure during import',
+      goal: { expectedKnowledge: 'Understand invalidation.', expectedCapabilities: 'Discard late results.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>(), closed: Promise.withResolvers<void>() };
+    heldImport = gate;
+    const database = createDatabase(environment.databaseUrl);
+    const connection = await database.pool.connect();
+    try {
+      await client.importRepository(project.projectId, {
+        commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main',
+      });
+      await gate.entered.promise;
+      await connection.query('BEGIN');
+      expect(await invalidateAccountRepositoryImports(connection, account.accountId, new Date())).toBe(1);
+      await connection.query('COMMIT');
+      await gate.closed.promise;
+      expect(await client.getProject(project.projectId)).toMatchObject({ repositorySource: null, repositoryImport: { status: 'cancelled' } });
+      const history = await client.getProjectEventHistory(project.projectId, undefined, 100);
+      expect(history.events.filter((event) => event.type === 'repository_import_succeeded')).toHaveLength(0);
+    } finally {
+      heldImport = null;
+      gate.release.resolve();
+      connection.release();
+      await database.pool.end();
+    }
+  }, 90_000);
+
+  it('does not recreate a project erased during a download', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      const account = await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-erasure@example.test',
+        password: 'a-long-erasure-password', birthYear: 1990,
+      });
+      if ('message' in account) throw new Error(account.message);
+    }
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Erasure during import',
+      goal: { expectedKnowledge: 'Understand erasure.', expectedCapabilities: 'Discard late downloads.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>(), closed: Promise.withResolvers<void>() };
+    heldImport = gate;
+    try {
+      await client.importRepository(project.projectId, {
+        commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main',
+      });
+      await gate.entered.promise;
+      expect(await environment.runCli(['erase', '--project', project.projectId])).toBe('Project erased.');
+      gate.release.resolve();
+      await gate.closed.promise;
+      await expect(client.getProject(project.projectId)).rejects.toMatchObject({ status: 404 });
+      await expect(client.readRepositoryFile(project.projectId, 'README.md')).rejects.toMatchObject({ status: 404 });
+    } finally {
+      heldImport = null;
+      gate.release.resolve();
+    }
+  }, 90_000);
+
+  it('blocks commands while an account is deactivated and resumes its import after reactivation', async () => {
+    const previousCookie = cookie;
+    const email = 'repository-deactivated@example.test';
+    const password = 'a-long-deactivation-password';
+    await environment.runCli(['create-test-account', '--email', email, '--password', password, '--birth-year', '1990']);
+    cookie = '';
+    const client = clientAtCurrentAddress();
+    await client.login({ identifier: email, password });
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Deactivated during import',
+      goal: { expectedKnowledge: 'Understand deactivation.', expectedCapabilities: 'Resume pending work.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>(), closed: Promise.withResolvers<void>() };
+    heldImport = gate;
+    try {
+      const receipt = await client.importRepository(project.projectId, {
+        commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main',
+      });
+      await gate.entered.promise;
+      expect(await environment.runCli(['deactivate-account', '--email', email])).toBe('Account deactivated.');
+      await expect(client.importRepository(project.projectId, { commandId: newCommandId(), url: repositoryUrl }))
+        .rejects.toMatchObject({ status: 401 });
+      gate.release.resolve();
+      await gate.closed.promise;
+      heldImport = null;
+      expect(await environment.runCli(['reactivate-account', '--email', email])).toBe('Account reactivated.');
+      cookie = '';
+      await client.login({ identifier: email, password });
+      await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_succeeded');
+      await expect(client.readRepositoryFile(project.projectId, 'README.md')).resolves.toMatchObject({ path: 'README.md' });
+    } finally {
+      heldImport = null;
+      gate.release.resolve();
+      cookie = previousCookie;
+    }
+  }, 90_000);
+
+  it('resumes one interrupted import after a worker restart', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      const account = await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-restart@example.test',
+        password: 'a-long-restart-password', birthYear: 1990,
+      });
+      if ('message' in account) throw new Error(account.message);
+    }
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Interrupted repository import',
+      goal: { expectedKnowledge: 'Understand recovery.', expectedCapabilities: 'Resume the same import.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+    heldImport = gate;
+    try {
+      const command = { commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main' };
+      const receipt = await client.importRepository(project.projectId, command);
+      await gate.entered.promise;
+      await environment.killWorkers();
+      heldImport = null;
+      gate.release.resolve();
+      await environment.startWorker();
+      await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_succeeded');
+      expect(await client.importRepository(project.projectId, command)).toEqual(receipt);
+      await expect(client.readRepositoryFile(project.projectId, 'README.md')).resolves.toMatchObject({ path: 'README.md' });
+      const history = await client.getProjectEventHistory(project.projectId, undefined, 100);
+      expect(history.events.filter((event) => event.type === 'repository_import_succeeded')).toHaveLength(1);
+    } finally {
+      heldImport = null;
+      gate.release.resolve();
+    }
+  }, 90_000);
+
+  it('removes an abandoned temporary directory when an interrupted import is cancelled', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      const account = await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-cancel-restart@example.test',
+        password: 'a-long-restart-password', birthYear: 1990,
+      });
+      if ('message' in account) throw new Error(account.message);
+    }
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Cancel interrupted import',
+      goal: { expectedKnowledge: 'Understand cleanup.', expectedCapabilities: 'Remove temporary resources.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+    heldImport = gate;
+    try {
+      const receipt = await client.importRepository(project.projectId, {
+        commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main',
+      });
+      await gate.entered.promise;
+      await environment.killWorkers();
+      expect(readdirSync(tmpdir()).some((name) => name.startsWith(`mentat-repository-${receipt.workId}-`))).toBe(true);
+      await client.cancelRepositoryImport(project.projectId, { commandId: newCommandId() });
+      heldImport = null;
+      gate.release.resolve();
+      await environment.startWorker();
+      expect(readdirSync(tmpdir()).some((name) => name.startsWith(`mentat-repository-${receipt.workId}-`))).toBe(false);
+    } finally {
+      heldImport = null;
+      gate.release.resolve();
+    }
+  }, 90_000);
+
+  it('blocks a repository resolving to a forbidden address at the worker boundary', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      const account = await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-egress@example.test',
+        password: 'a-long-egress-password', birthYear: 1990,
+      });
+      if ('message' in account) throw new Error(account.message);
+    }
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Blocked repository address',
+      goal: { expectedKnowledge: 'Understand egress.', expectedCapabilities: 'Reject private addresses.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const receipt = await client.importRepository(project.projectId, {
+      commandId: newCommandId(), url: 'https://169.254.169.254/repository.git', reference: 'refs/heads/main',
+    });
+    await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_failed');
+    expect(await client.getProject(project.projectId)).toMatchObject({
+      repositorySource: null, repositoryImport: { status: 'failed', errorCode: 'address_blocked' },
     });
   }, 90_000);
 
@@ -413,6 +770,119 @@ it('stops a silent Git server using the configured silence limit', async () => {
     expect(await client.getProject(project.projectId)).toMatchObject({
       repositorySource: null,
       repositoryImport: { status: 'failed', message: expect.stringContaining('non risponde') },
+    });
+    expect(JSON.parse(await isolated.runCli(['measurements', 'jobs']))).toMatchObject({
+      repositoryImports: { contentLimit: 0, transferLimit: 0, silence: 1 },
+    });
+    const activeProject = await client.createProject({
+      commandId: newCommandId(), topic: 'Slow active Git',
+      goal: { expectedKnowledge: 'Repository structure', expectedCapabilities: 'Read a file' },
+    });
+    await awaitProjectEvent(activeProject.projectId, activeProject.seq - 1, 'project_created');
+    const activeImport = await client.importRepository(activeProject.projectId, {
+      commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/slow.git'), reference: 'refs/heads/main',
+    });
+    await awaitProjectEvent(activeProject.projectId, activeImport.seq, 'repository_import_succeeded');
+    await expect(client.readRepositoryFile(activeProject.projectId, 'README.md')).resolves.toMatchObject({ path: 'README.md' });
+  } finally {
+    await isolated?.close();
+    environment = originalEnvironment;
+    cookie = originalCookie;
+    if (previousLimits === undefined) delete process.env.MENTAT_LIMITS_FILE;
+    else process.env.MENTAT_LIMITS_FILE = previousLimits;
+  }
+}, 90_000);
+
+it.each([
+  { name: 'text', limit: { repositoryMaxTextBytes: 20 } },
+  { name: 'file count', limit: { repositoryMaxFiles: 1 } },
+])('reports the largest folders when the configured $name limit is exceeded, then permits a clean retry', async ({ name, limit }) => {
+  const originalEnvironment = environment;
+  const originalCookie = cookie;
+  const previousLimits = process.env.MENTAT_LIMITS_FILE;
+  const limitsFile = join(fixtureDirectory, 'small-limits.json');
+  const limits = JSON.parse(readFileSync('config/limits.json', 'utf8')) as Record<string, number>;
+  writeFileSync(limitsFile, JSON.stringify({ ...limits, ...limit }));
+  process.env.MENTAT_LIMITS_FILE = limitsFile;
+  let isolated: TestEnvironment | undefined;
+  try {
+    const source = join(fixtureDirectory, 'source');
+    mkdirSync(join(source, 'largest'), { recursive: true });
+    writeFileSync(join(source, 'largest', `${name}.txt`), 'A sizeable text file\n');
+    git(['add', '.'], source);
+    git(['commit', '-m', 'Add a folder'], source);
+    git(['push', 'origin', 'refs/heads/main'], source);
+    isolated = await createTestEnvironment({ startWeb: true, startWorker: true });
+    environment = isolated;
+    cookie = '';
+    const client = clientAtCurrentAddress();
+    const code = await createBootstrapCode(isolated);
+    await client.bootstrap({ code, email: 'limits@example.test', password: 'a-long-test-password', birthYear: 1990 });
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Repository limit',
+      goal: { expectedKnowledge: 'Repository structure', expectedCapabilities: 'Read a file' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const receipt = await client.importRepository(project.projectId, {
+      commandId: newCommandId(), url: repositoryUrl, reference: 'refs/heads/main',
+    });
+    await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_failed');
+    expect(await client.getProject(project.projectId)).toMatchObject({
+      repositorySource: null,
+      repositoryImport: { status: 'failed', message: expect.stringContaining('largest') },
+    });
+    const measurements = await isolated.runCli(['measurements', 'jobs']);
+    expect(JSON.parse(measurements)).toMatchObject({ repositoryImports: { contentLimit: 1, transferLimit: 0, silence: 0 } });
+    expect(measurements).not.toContain('largest');
+    expect(measurements).not.toContain(project.projectId);
+    const retry = await client.importRepository(project.projectId, {
+      commandId: newCommandId(), url: repositoryUrl, reference: 'refs/tags/main',
+    });
+    await awaitProjectEvent(project.projectId, retry.seq, 'repository_import_succeeded');
+    expect(await client.getProject(project.projectId)).toMatchObject({
+      repositoryImport: { status: 'completed' },
+      repositorySource: { snapshot: { commit: repositoryCommit } },
+    });
+  } finally {
+    await isolated?.close();
+    environment = originalEnvironment;
+    cookie = originalCookie;
+    if (previousLimits === undefined) delete process.env.MENTAT_LIMITS_FILE;
+    else process.env.MENTAT_LIMITS_FILE = previousLimits;
+  }
+}, 90_000);
+
+it('reports a configured transfer limit without suggesting exclusions', async () => {
+  const originalEnvironment = environment;
+  const originalCookie = cookie;
+  const previousLimits = process.env.MENTAT_LIMITS_FILE;
+  const limitsFile = join(fixtureDirectory, 'transfer-limits.json');
+  const limits = JSON.parse(readFileSync('config/limits.json', 'utf8')) as Record<string, number>;
+  writeFileSync(limitsFile, JSON.stringify({ ...limits, repositoryMaxTransferBytes: 1 }));
+  process.env.MENTAT_LIMITS_FILE = limitsFile;
+  let isolated: TestEnvironment | undefined;
+  try {
+    isolated = await createTestEnvironment({ startWeb: true, startWorker: true });
+    environment = isolated;
+    cookie = '';
+    const client = clientAtCurrentAddress();
+    const code = await createBootstrapCode(isolated);
+    await client.bootstrap({ code, email: 'transfer@example.test', password: 'a-long-test-password', birthYear: 1990 });
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Transfer limit',
+      goal: { expectedKnowledge: 'Repository structure', expectedCapabilities: 'Read a file' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const receipt = await client.importRepository(project.projectId, {
+      commandId: newCommandId(), url: repositoryUrl, reference: 'refs/heads/main',
+    });
+    await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_failed');
+    expect(await client.getProject(project.projectId)).toMatchObject({
+      repositorySource: null,
+      repositoryImport: { status: 'failed', message: expect.stringContaining('esclusioni non riducono') },
+    });
+    expect(JSON.parse(await isolated.runCli(['measurements', 'jobs']))).toMatchObject({
+      repositoryImports: { contentLimit: 0, transferLimit: 1, silence: 0 },
     });
   } finally {
     await isolated?.close();

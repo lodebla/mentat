@@ -20,15 +20,19 @@ import {
   createEvaluationAttempt,
   exerciseEvaluationQueue,
   failEvaluation,
+  getModelConfiguration,
+  getCurrentProviderDisclosure,
+  isProviderDisclosureAcknowledged,
   listActiveModelConfigurations,
   listEvaluationAttempts,
   pendingEvaluationWorks,
+  pinEvaluationReviewer,
   recordEvaluationConfigurationError,
   recordEvaluationRejections,
   recordProviderAttemptReceived,
   recordProviderAttemptRequestCapabilities,
   recoverRunningEvaluations,
-  releaseWorkQueueClaim,
+  recoverOrphanedEvaluationClaims,
   updateProviderAttempt,
   updateProviderAttemptValidation,
   type DatabaseConnection,
@@ -42,7 +46,6 @@ import {
   createPiModelSession,
   invokePiAi,
   PiAiInvocationError,
-  type PiModelSession,
   REVIEWER_PROMPT_VERSION,
   REVIEWER_SYSTEM_PROMPT,
   REVIEWER_VERDICT_TOOL,
@@ -51,6 +54,7 @@ import {
 } from '@mentat/llm';
 import {
   cycleAttempts,
+  configurationUnavailability,
   failureMessage,
   observationForError,
   readProviderSecrets,
@@ -172,13 +176,17 @@ async function runReviewerCycle(
   const answer = job.answer as Extract<Answer, { kind: 'answer' }>;
   const learnerAnswer = typeof answer.response.text === 'string' ? answer.response.text : '';
 
-  const active = (await listActiveModelConfigurations(database.pool)).find(({ role }) => role === 'reviewer');
-  if (!active || active.verificationStatus === 'unsuitable') return 'misconfigured';
+  const current = (await listActiveModelConfigurations(database.pool)).find(({ role }) => role === 'reviewer');
+  const pinnedId = await pinEvaluationReviewer(
+    database.pool, lease.runId, current && current.verificationStatus !== 'unsuitable' ? current.modelConfigId : null,
+  );
+  const active = pinnedId ? await getModelConfiguration(database.pool, 'reviewer', pinnedId) : null;
+  if (!active) return 'misconfigured';
   const reviewerVersion = `${REVIEWER_PROMPT_VERSION}/${active.modelConfigId.slice(0, 12)}`;
 
   const configurationFailure = async (error: unknown): Promise<EvaluationFailureReason> => {
     const message = failureMessage(error);
-    const unavailability = /credential|reconnect|api key/i.test(message) ? 'reconnect_required' : 'misconfigured';
+    const unavailability = configurationUnavailability(error);
     await recordEvaluationConfigurationError(database.pool, {
       providerAttemptId: randomUUID(),
       lease,
@@ -192,26 +200,6 @@ async function runReviewerCycle(
     return unavailability;
   };
 
-  let configuration: ModelConfigurationRequest;
-  let session: PiModelSession;
-  try {
-    const candidate = {
-      role: active.role,
-      provider: active.provider,
-      api: active.api,
-      accessMode: active.accessMode,
-      model: active.model,
-      endpointCredentialId: active.endpointCredentialId,
-      apiKeyCredentialId: active.apiKeyCredentialId,
-      parameters: active.parameters,
-    };
-    if (!Value.Check(ModelConfigurationRequestSchema, candidate)) throw new TypeError('Persisted model configuration is invalid.');
-    configuration = candidate as ModelConfigurationRequest;
-    const secrets = await readProviderSecrets(input.vault, configuration, lease.accountId, input.now, input.oauth);
-    session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
-  } catch (error) {
-    return configurationFailure(error);
-  }
 
   const userMessage = reviewerUserMessage({
     prompt: item.prompt,
@@ -221,8 +209,18 @@ async function runReviewerCycle(
   });
   let consecutiveRejections = job.consecutiveRejections;
   let waitedMs = job.waitedMs;
+  let rejectionStartedAt: number | undefined;
+  const previouslyWaitedMs = job.waitedMs;
+  const stillOwned = async (): Promise<boolean> => {
+    const current = await database.pool.query(
+      `SELECT 1 FROM work_items WHERE id = $1 AND status = 'running' AND lease_token = $2 AND cycle_id = $3`,
+      [lease.workId, lease.token, lease.runId],
+    );
+    return current.rowCount === 1;
+  };
 
   while (true) {
+    if (!await stillOwned()) return 'interrupted';
     const attempts = await listEvaluationAttempts(database.pool, lease.runId);
     const decision = decideNextInvocation('reviewer', cycleAttempts(attempts));
     if (decision.action === 'stop') {
@@ -232,7 +230,10 @@ async function runReviewerCycle(
         const result = accepted ? reviewerResult(job, accepted.rawOutput, reviewerVersion) : null;
         return result ?? 'interrupted';
       }
-      if (decision.reason === 'configuration_error') return decision.unavailability === 'reconnect_required' ? 'reconnect_required' : 'misconfigured';
+      if (decision.reason === 'configuration_error') {
+        const reason = decision.unavailability;
+        return reason === 'provider_busy' || reason === 'quota_exhausted' || !reason ? 'misconfigured' : reason;
+      }
       if (decision.reason === 'quota_exhausted') return 'quota_exhausted';
       if (decision.reason === 'interrupted') return 'interrupted';
       return 'limit_reached';
@@ -244,17 +245,51 @@ async function runReviewerCycle(
       if (result) return result;
       continue;
     }
+    let configuration: ModelConfigurationRequest;
+    try {
+      const candidate = {
+        role: active.role,
+        provider: active.provider,
+        api: active.api,
+        accessMode: active.accessMode,
+        model: active.model,
+        endpointCredentialId: active.endpointCredentialId,
+        apiKeyCredentialId: active.apiKeyCredentialId,
+        parameters: active.parameters,
+      };
+      if (!Value.Check(ModelConfigurationRequestSchema, candidate)) throw new TypeError('Persisted model configuration is invalid.');
+      configuration = candidate as ModelConfigurationRequest;
+    } catch (error) {
+      return configurationFailure(error);
+    }
+    // Keep the selected disclosure and its endpoint stable until the request
+    // has finished; an administrator cannot redirect it after authorization.
+    const disclosureLock = await database.pool.connect();
+    try {
+      await disclosureLock.query('BEGIN');
+      const disclosure = await getCurrentProviderDisclosure(disclosureLock, 'reviewer', true);
+      if (!disclosure || disclosure.modelConfigId !== active.modelConfigId ||
+          !await isProviderDisclosureAcknowledged(disclosureLock, lease.accountId, 'reviewer', disclosure.disclosureId)) {
+        await disclosureLock.query('ROLLBACK');
+        disclosureLock.release();
+        return 'provider_disclosure_required';
+      }
+    } catch (error) {
+      await disclosureLock.query('ROLLBACK').catch(() => undefined);
+      disclosureLock.release();
+      return configurationFailure(error);
+    }
 
     const providerAttemptId = randomUUID();
-    await createEvaluationAttempt(database.pool, {
-      providerAttemptId,
-      lease,
-      modelConfigId: active.modelConfigId,
-      role: 'reviewer',
-      attemptNumber: attempts.length + 1,
-      startedAt: input.now(),
-    });
-    try {
+    let attemptCreated = false;
+    const invoke = async (personalLockHeld: boolean) => {
+      const secrets = await readProviderSecrets(input.vault, configuration, lease.accountId, input.now, input.oauth, personalLockHeld);
+      const session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
+      await createEvaluationAttempt(database.pool, {
+        providerAttemptId, lease, modelConfigId: active.modelConfigId, role: 'reviewer',
+        attemptNumber: attempts.length + 1, startedAt: input.now(),
+      });
+      attemptCreated = true;
       const response = await invokePiAi({
         ...session,
         input: userMessage,
@@ -268,6 +303,15 @@ async function runReviewerCycle(
           await recordProviderAttemptRequestCapabilities(database.pool, providerAttemptId, session.capabilities);
           return requestPayload;
         },
+      });
+      return { response, session };
+    };
+    try {
+      const { response, session } = await (configuration.accessMode === 'subscription'
+        ? input.vault.withPersonalOAuthLock(lease.accountId, () => invoke(true))
+        : invoke(false)).finally(async () => {
+        await disclosureLock.query('ROLLBACK').catch(() => undefined);
+        disclosureLock.release();
       });
       const usage = usageForCost(response.observedUsage);
       const estimate = costOfInvocation({
@@ -300,6 +344,9 @@ async function runReviewerCycle(
         await recordEvaluationRejections(database.pool, lease.runId, 0, waitedMs);
       }
     } catch (error) {
+      if (!await stillOwned()) return 'interrupted';
+      if (attemptCreated && !(error instanceof PiAiInvocationError)) throw error;
+      if (!attemptCreated) return configurationFailure(error);
       const observation: ProviderObservation = observationForError(error);
       const classification = classifyProviderAttempt(observation);
       const status = error instanceof PiAiInvocationError ? error.status ?? null : null;
@@ -321,6 +368,8 @@ async function runReviewerCycle(
       });
       if (classification.class === 'rejected' && classification.unavailability === 'provider_busy') {
         consecutiveRejections += 1;
+        rejectionStartedAt ??= performance.now();
+        waitedMs = Math.max(waitedMs, previouslyWaitedMs + Math.floor(performance.now() - rejectionStartedAt));
         const wait = waitAfterRejection({
           mode: 'interactive',
           consecutiveRejections,
@@ -370,18 +419,17 @@ export async function processExerciseEvaluation(input: ExerciseEvaluationWorkerI
 
 export async function dispatchPendingEvaluations(input: ExerciseEvaluationWorkerInput): Promise<void> {
   for (const workId of await pendingEvaluationWorks(input.database.pool)) {
-    if (!await claimWorkForQueue(input.database.pool, workId, input.now())) continue;
-    try {
-      await input.boss.send(exerciseEvaluationQueue, { workId }, { id: randomUUID(), retryLimit: 0, priority: 1 });
-    } catch (error) {
-      await releaseWorkQueueClaim(input.database.pool, workId);
-      throw error;
-    }
+    await claimWorkForQueue(input.database.pool, workId, input.now(), (client) =>
+      input.boss.send(exerciseEvaluationQueue, { workId }, {
+        id: randomUUID(), retryLimit: 0, priority: 1,
+        db: { executeSql: (text, values) => client.query(text, values) },
+      }));
   }
 }
 
 export async function startExerciseEvaluationDispatch(input: ExerciseEvaluationWorkerInput): Promise<void> {
   await recoverRunningEvaluations(input.database.pool, input.now());
+  await recoverOrphanedEvaluationClaims(input.database.pool);
   await dispatchPendingEvaluations(input);
 }
 

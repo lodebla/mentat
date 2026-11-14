@@ -37,7 +37,13 @@ export async function GET(
        AND file.account_id = source.account_id
      JOIN repository_contents content ON content.account_id = file.account_id
        AND content.digest = file.digest
-     WHERE source.project_id = $1 AND source.account_id = $2 AND file.path = $3`,
+     LEFT JOIN LATERAL (
+       SELECT transition FROM object_lifecycle_events
+       WHERE project_id = source.project_id AND object_type = 'project' AND object_id = source.project_id::text
+       ORDER BY transition_order DESC LIMIT 1
+     ) lifecycle ON true
+     WHERE source.project_id = $1 AND source.account_id = $2 AND file.path = $3
+       AND lifecycle.transition IS DISTINCT FROM 'archived'`,
     [projectId, session.accountId, requestedPaths[0]],
   );
   const file = result.rows[0];
