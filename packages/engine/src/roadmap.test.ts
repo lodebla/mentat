@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   calculateLearningState,
   calculateRoadmapPatch,
+  performanceConcepts,
   importRepositoryContent,
   validateRepositoryCodeRef,
   validateRoadmap,
@@ -62,6 +63,21 @@ function calculatePatch(
 ) {
   return calculateRoadmapPatch({ roadmap, operations, now: at });
 }
+describe('performanceConcepts', () => {
+  it('orders distinct direct and indirect prerequisites before their dependents', () => {
+    const roadmap = proposal({
+      concepts: [
+        concept('d', { prerequisiteIds: ['b', 'c', 'a'] }),
+        concept('c', { prerequisiteIds: ['a'] }),
+        concept('b', { prerequisiteIds: ['a'] }),
+        concept('a'),
+      ],
+      performances: [performance('p', ['d', 'c'])],
+    });
+    expect(performanceConcepts(roadmap, roadmap.performances[0]!)).toEqual(['a', 'b', 'c', 'd']);
+  });
+});
+
 
 describe('validateRoadmap', () => {
   it('accepts complete structures and retains every explicit pedagogical edge', () => {
