@@ -79,7 +79,7 @@ function guessingProbability(item: ExerciseItem): number {
 export function calculateEloPrediction(input: EloPredictionInput): EloPrediction {
   const { item, ratingState } = input;
   const ratingMatchesItem = ratingState?.targetId === item.knowledgeTarget
-    && ratingState.targetRevision === item.targetRevision
+    && String(ratingState.targetRevision) === String(item.targetRevision)
     && ratingState.level === item.level;
   const learnerRating = ratingMatchesItem ? ratingState.rating : ELO_PRIOR;
   const observations = ratingMatchesItem ? ratingState.observations : 0;
@@ -163,7 +163,7 @@ export interface EloUpdateResult {
 
 function matchingRatingState(state: EloRatingState | undefined, prediction: EloPrediction): state is EloRatingState {
   return state?.targetId === prediction.targetId
-    && state.targetRevision === prediction.targetRevision
+    && String(state.targetRevision) === String(prediction.targetRevision)
     && state.level === prediction.level;
 }
 
@@ -181,7 +181,7 @@ function updateSkipReason(input: EloUpdateInput): EloSkipReason | null {
   if (input.validity !== 'active') return input.validity;
   if (evidence.afterClarification) return 'after_clarification';
   if (evidence.targetRevision !== String(input.currentTargetRevision)
-    || prediction.targetRevision !== input.currentTargetRevision) return 'revision_mismatch';
+    || String(prediction.targetRevision) !== String(input.currentTargetRevision)) return 'revision_mismatch';
   if (evidence.targetId !== prediction.targetId
     || evidence.targetRevision !== String(prediction.targetRevision)
     || evidence.level !== prediction.level
@@ -286,7 +286,7 @@ function recalculationScopeSkipReason(
   input: EloRecalculationInput,
 ): EloSkipReason | undefined {
   if (observation.evidence.targetRevision !== String(input.targetRevision)
-    || observation.prediction.targetRevision !== input.targetRevision) return 'revision_mismatch';
+    || String(observation.prediction.targetRevision) !== String(input.targetRevision)) return 'revision_mismatch';
   if (observation.evidence.targetId !== input.targetId
     || observation.prediction.targetId !== input.targetId
     || observation.evidence.level !== input.level
