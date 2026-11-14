@@ -12,7 +12,7 @@ let adminCookie = '';
 let providerAddress = '';
 let providerRequests: Record<string, unknown>[] = [];
 let providerAuthorizations: string[] = [];
-let nextProviderResponse: 'success' | 'reported_cost' | 'missing_usage' | 'busy' | 'quota' | 'unauthorized' | 'server_error' | 'invalid_tool' | 'invalid_tool_text' | 'interrupted' | 'delayed_success' = 'success';
+let nextProviderResponse: 'success' | 'reported_cost' | 'missing_usage' | 'busy' | 'quota' | 'unauthorized' | 'server_error' | 'invalid_tool' | 'invalid_tool_text' | 'interrupted' | 'usage_interrupted' | 'delayed_success' = 'success';
 let server: ReturnType<typeof createServer>;
 let controlledResponseStarted: Promise<void> = Promise.resolve();
 let controlledResponseGate: Promise<void> = Promise.resolve();
@@ -90,12 +90,14 @@ async function startControlledProvider(): Promise<void> {
         sendToolResponse(response);
         return;
       }
-      if (responseMode === 'interrupted') {
+      if (responseMode === 'interrupted' || responseMode === 'usage_interrupted') {
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
         writeTextChunk(response, 'Interruption saved in the provider attempt.');
+        if (responseMode === 'usage_interrupted') response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [], usage: { prompt_tokens: 12, completion_tokens: 3, cost_usd: 0.123 } })}\n\n`);
         markControlledResponseStarted();
         await controlledResponseGate;
-        response.destroy();
+        if (responseMode === 'usage_interrupted') response.end('data: {"error":{"message":"stream failed","type":"server_error"}}\n\n');
+        else response.destroy();
         return;
       }
       if (responseMode === 'invalid_tool_text') {
@@ -713,6 +715,21 @@ describe('tracked provider model verification', () => {
     expect((finished.attempts as Array<Record<string, unknown>>)[0]).toMatchObject({
       providerReportedUsd: 0.123,
       catalogEstimateUsd: null,
+      cost: { usd: 0.123, provenance: 'provider_reported' },
+    });
+  }, 30_000);
+
+  it('retains observed usage and provider cost when a stream fails', async () => {
+    const config = await configureLocalModel('reviewer');
+    holdNextProviderResponse();
+    nextProviderResponse = 'usage_interrupted';
+    const receipt = await apiClient().verifyModel({ role: 'reviewer', modelConfigId: config.modelConfigId, approved: true });
+    await controlledResponseStarted;
+    releaseControlledResponse();
+    const finished = await eventually(() => getSnapshot(receipt.verificationId), (value) => value.status === 'failed' || value.status === 'passed', 'Interrupted verification did not finish.');
+    expect((finished.attempts as Array<Record<string, unknown>>)[0]).toMatchObject({
+      usage: { input: 12, output: 3 },
+      providerReportedUsd: 0.123,
       cost: { usd: 0.123, provenance: 'provider_reported' },
     });
   }, 30_000);

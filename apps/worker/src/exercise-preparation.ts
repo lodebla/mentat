@@ -80,8 +80,12 @@ export async function processExercisePreparation(database: DatabaseConnection, v
         return argumentsOf(response.message, tool.name);
       } catch (error) {
         const classification = classifyProviderAttempt(observationForError(error));
-        const cost = costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode });
-        await updateProviderAttempt(database.pool, { providerAttemptId: attemptId, attemptClass: classification.class, cause: classification.cause ?? null, unavailability: classification.unavailability ?? null, providerStatus: error instanceof PiAiInvocationError ? error.status ?? null : null, retryAfterMs: error instanceof PiAiInvocationError ? error.retryAfterMs ?? null : null, errorMessage: failureMessage(error), costUsd: cost.usd, costProvenance: cost.provenance, completedAt: now(), durationMs: error instanceof PiAiInvocationError ? Math.round(error.durationMs ?? 0) : 0 });
+        const observed = error instanceof PiAiInvocationError ? error.observedUsage : undefined;
+        const reported = error instanceof PiAiInvocationError ? error.providerReportedUsd : undefined;
+        const usage = usageForCost(observed);
+        const estimate = costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) });
+        const cost = reported === undefined ? estimate : costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode, providerReportedUsd: reported });
+        await updateProviderAttempt(database.pool, { providerAttemptId: attemptId, attemptClass: classification.class, cause: classification.cause ?? null, unavailability: classification.unavailability ?? null, providerStatus: error instanceof PiAiInvocationError ? error.status ?? null : null, retryAfterMs: error instanceof PiAiInvocationError ? error.retryAfterMs ?? null : null, errorMessage: failureMessage(error), tokenUsage: storedUsage(observed), catalogEstimateUsd: estimate.usd, providerReportedUsd: reported ?? null, costUsd: cost.usd, costProvenance: cost.provenance, completedAt: now(), durationMs: error instanceof PiAiInvocationError ? Math.round(error.durationMs ?? 0) : 0 });
         throw error;
       }
     };
