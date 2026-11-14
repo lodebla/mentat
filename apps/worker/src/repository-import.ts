@@ -967,6 +967,38 @@ export async function recoverInterruptedRepositoryImports(database: DatabaseConn
       client.release();
     }
   }
+  const directories = await readdir(tmpdir());
+  const candidates = directories.flatMap((name) => {
+    const match = /^mentat-repository-([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})-/i.exec(name);
+    return match?.[1] ? [match[1]] : [];
+  });
+  if (candidates.length === 0) return;
+  const abandoned = await database.pool.query<{ id: string }>(
+    `SELECT work_id AS id FROM repository_imports WHERE status = 'cancelled' AND work_id = ANY($1::uuid[])`,
+    [candidates],
+  );
+  for (const { id } of abandoned.rows) {
+    const prefix = `mentat-repository-${id}-`;
+    const matching = directories.filter((name) => name.startsWith(prefix));
+    if (matching.length === 0) continue;
+    const client = await database.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const lock = await client.query<{ acquired: boolean }>(
+        'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired',
+        [importLockKey(id)],
+      );
+      if (lock.rows[0]?.acquired) {
+        for (const name of matching) await rm(join(tmpdir(), name), { recursive: true, force: true });
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
 }
 
 export async function processRepositoryImport(database: DatabaseConnection, now: () => Date, workId: string): Promise<void> {

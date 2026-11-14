@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -226,7 +226,8 @@ describe('repository import public API', () => {
     });
     const successStream = await awaitProjectEvent(createReceipt.projectId, selected.seq, 'repository_import_succeeded');
     const snapshot = await client.getProject(createReceipt.projectId);
-    const successData = successStream.split('\n').find((line) => line.startsWith('data: '));
+    const successData = successStream.split('\n\n').find((frame) => frame.includes('event: repository_import_succeeded'))
+      ?.split('\n').find((line) => line.startsWith('data: '));
     if (!successData) throw new Error('Missing import success payload.');
     const successEvent: unknown = JSON.parse(successData.slice(6));
     if (!successEvent || typeof successEvent !== 'object' || !('data' in successEvent)) {
@@ -661,6 +662,40 @@ describe('repository import public API', () => {
       await expect(client.readRepositoryFile(project.projectId, 'README.md')).resolves.toMatchObject({ path: 'README.md' });
       const history = await client.getProjectEventHistory(project.projectId, undefined, 100);
       expect(history.events.filter((event) => event.type === 'repository_import_succeeded')).toHaveLength(1);
+    } finally {
+      heldImport = null;
+      gate.release.resolve();
+    }
+  }, 90_000);
+
+  it('removes an abandoned temporary directory when an interrupted import is cancelled', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      const account = await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-cancel-restart@example.test',
+        password: 'a-long-restart-password', birthYear: 1990,
+      });
+      if ('message' in account) throw new Error(account.message);
+    }
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Cancel interrupted import',
+      goal: { expectedKnowledge: 'Understand cleanup.', expectedCapabilities: 'Remove temporary resources.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+    heldImport = gate;
+    try {
+      const receipt = await client.importRepository(project.projectId, {
+        commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/held.git'), reference: 'refs/heads/main',
+      });
+      await gate.entered.promise;
+      await environment.killWorkers();
+      expect(readdirSync(tmpdir()).some((name) => name.startsWith(`mentat-repository-${receipt.workId}-`))).toBe(true);
+      await client.cancelRepositoryImport(project.projectId, { commandId: newCommandId() });
+      heldImport = null;
+      gate.release.resolve();
+      await environment.startWorker();
+      expect(readdirSync(tmpdir()).some((name) => name.startsWith(`mentat-repository-${receipt.workId}-`))).toBe(false);
     } finally {
       heldImport = null;
       gate.release.resolve();
