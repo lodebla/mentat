@@ -9,7 +9,7 @@ describe('accessible roadmap state', () => {
       expect(describeMapState({ ...base, current })).toContain(`Stato attuale: ${current}.`);
     }
     for (const progress of ['non iniziato', 'in corso'] as const) expect(describeMapState({ ...base, progress })).toContain(`Progresso storico: ${progress}`);
-    for (const availability of ['disponibile', 'non disponibile'] as const) expect(describeMapState({ ...base, availability })).toContain(`Disponibilità: ${availability}.`);
+    for (const availability of ['disponibile', 'non disponibile', 'consigliabile con riserva'] as const) expect(describeMapState({ ...base, availability })).toContain(`Disponibilità: ${availability}.`);
     expect(describeMapState({ ...base, recommended: false })).toContain('Non consigliato.');
   });
 });
