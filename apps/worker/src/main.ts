@@ -368,7 +368,15 @@ async function main(): Promise<void> {
   await boss.createQueue(exercisePreparationQueue);
   await boss.createQueue(secretRotationQueue);
   await boss.createQueue(exerciseEvaluationQueue);
-  await database.pool.query(`UPDATE work_items SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE work_type IN ('propose_performances', 'generate_roadmap') AND status = 'running'`);
+  await database.pool.query(`UPDATE work_items w SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE w.work_type IN ('propose_performances', 'generate_roadmap') AND w.status = 'running' AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id = w.id AND e.completed_at IS NULL)`);
+  await database.pool.query(`UPDATE pgboss.job j SET state = 'failed', completed_on = now()
+    WHERE j.state = 'active' AND EXISTS (
+      SELECT 1 FROM worker_executions e WHERE e.job_id = j.id AND e.outcome = 'interrupted'
+        AND e.work_type IN ('propose_performances', 'generate_roadmap')
+    )`);
+  await database.pool.query(`UPDATE work_items w SET queued_at = NULL
+    WHERE w.work_type IN ('propose_performances', 'generate_roadmap') AND w.status = 'accepted' AND w.queued_at IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM pgboss.job j WHERE j.data->>'workId' = w.id::text AND j.state IN ('created', 'retry', 'active'))`);
   await database.pool.query(`UPDATE work_items w SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE w.work_type = 'prepare_exercise' AND w.status = 'running' AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id = w.id AND e.completed_at IS NULL)`);
   const providerVerifications: ProviderVerificationWorkerInput = {
     database,

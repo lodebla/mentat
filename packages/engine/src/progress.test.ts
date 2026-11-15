@@ -843,6 +843,23 @@ describe('calculateLearningState availability', () => {
       ...facts,
       accessRequest: { id: 'pretest-open', conceptId: 'c', kind: 'recommendation' },
     });
+    const failResponse = {
+      evidenceId: 'direct-fail', targetId: 'pre-target', targetRevision: 'r1',
+      response: 'I do not know.', verdict: 'fail' as const, occurredAt: '2025-12-31T00:00:00.000Z',
+    };
+    const withEarlierDirectFailure = evaluate(roadmapInput, {
+      ...facts,
+      evidence: [...facts.evidence, exercise({ id: 'direct-fail', targetId: 'pre-target', outcome: 'fail', response: failResponse.response, answeredAt: failResponse.occurredAt })],
+      pretestOrientations: [...facts.pretestOrientations, {
+        id: 'direct-needs-check', conceptId: 'pre', origin: 'direct', status: 'needs_check',
+        roadmapVersion: 'roadmap-v1', targetRevisions: [{ targetId: 'pre-target', revision: 'r1' }],
+        supportEvidenceIds: ['direct-fail'], supportOrientationIds: [], supportResponses: [failResponse],
+        occurredAt: '2025-12-31T00:00:00.000Z',
+      }],
+    });
+    expect(withEarlierDirectFailure.projections.availability.find(({ conceptId }) => conceptId === 'c')).toMatchObject({
+      availability: 'locked', recommendation: null, prerequisites: [{ knownFromPretest: false }],
+    });
 
     expect(result.projections.availability.find(({ conceptId }) => conceptId === 'c')).toMatchObject({
       availability: 'available_relaxed',
