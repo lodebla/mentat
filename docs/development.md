@@ -335,6 +335,7 @@ docker compose exec -T app pnpm mentat capabilities --json
 ```
 
 Senza `MENTAT_SOURCE_COMMIT` la build dichiara `unknown`, non un commit inventato. Il file `/app/build-info.json` contiene URL, commit e versione; `MENTAT_LEARN_REPOSITORY_URL` sovrascrive l'URL per l'istanza. `GET /api/admin/capabilities` richiede un amministratore self-hosted e, come la CLI, indica disponibilità e motivo delle funzioni disattivate. `MENTAT_GIT_INTERNAL_HOSTS` contiene host Git interni precisi separati da virgole, eventualmente con porta: sono trattati come fonti private.
+La lista è vuota per default e autorizza solo l'host e la porta indicati, non la rete interna in generale. Prima di ogni importazione remota l'interfaccia mostra i provider e i ruoli configurati; se l'informativa non è disponibile l'importazione dalla pagina resta bloccata. Le fonti intranet rimangono private anche senza token e i futuri esportatori del livello Contenuti devono escluderle.
 
 Gli import Git interrotti sono rimessi in coda dal worker mantenendo la stessa identità di lavoro, con un solo tentativo attivo alla volta; i temporanei dei tentativi precedenti vengono rimossi prima del nuovo tentativo. Un redirect verso un altro host richiede una scelta esplicita dell'utente.
 
