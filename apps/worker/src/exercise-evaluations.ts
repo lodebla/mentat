@@ -11,6 +11,7 @@ import {
   evaluateReviewerVerdict,
   scoreClosedAnswer,
   waitAfterRejection,
+  type CatalogPrice,
   type ProviderObservation,
 } from '@mentat/engine';
 import {
@@ -282,9 +283,11 @@ async function runReviewerCycle(
 
     const providerAttemptId = randomUUID();
     let attemptCreated = false;
+    let catalogPrice: CatalogPrice | undefined;
     const invoke = async (personalLockHeld: boolean) => {
       const secrets = await readProviderSecrets(input.vault, configuration, lease.accountId, input.now, input.oauth, personalLockHeld);
       const session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
+      catalogPrice = session.catalogPrice;
       await createEvaluationAttempt(database.pool, {
         providerAttemptId, lease, modelConfigId: active.modelConfigId, role: 'reviewer',
         attemptNumber: attempts.length + 1, startedAt: input.now(),
@@ -351,7 +354,11 @@ async function runReviewerCycle(
       const classification = classifyProviderAttempt(observation);
       const status = error instanceof PiAiInvocationError ? error.status ?? null : null;
       const retryAfterMs = error instanceof PiAiInvocationError ? error.retryAfterMs ?? null : null;
-      const cost = costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode });
+      const observed = error instanceof PiAiInvocationError ? error.observedUsage : undefined;
+      const reported = error instanceof PiAiInvocationError ? error.providerReportedUsd : undefined;
+      const usage = usageForCost(observed);
+      const estimate = costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(catalogPrice ? { catalogPrice } : {}) });
+      const cost = reported === undefined ? estimate : costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode, providerReportedUsd: reported });
       await updateProviderAttempt(database.pool, {
         providerAttemptId,
         attemptClass: classification.class,
@@ -361,6 +368,9 @@ async function runReviewerCycle(
         retryAfterMs,
         errorMessage: failureMessage(error),
         costUsd: cost.usd,
+        tokenUsage: storedUsage(observed),
+        catalogEstimateUsd: estimate.usd,
+        providerReportedUsd: reported ?? null,
         costProvenance: cost.provenance,
         completedAt: input.now(),
         durationMs: error instanceof PiAiInvocationError ? Math.round(error.durationMs ?? 0) : 0,

@@ -6,6 +6,7 @@ import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from 
 import { ExerciseItemSchema, validateExerciseItem, classifyProviderAttempt, costOfInvocation, type ExerciseItem } from '@mentat/engine';
 import { appendProjectEvent, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, updateProviderAttempt, type DatabaseConnection, type ModelConfigurationRecord } from '@mentat/db';
 import { createPiModelSession, invokePiAi, PiAiInvocationError } from '@mentat/llm';
+import { readLimits } from '../../../packages/instance/src/limits';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
 import { failureMessage, observationForError, readProviderSecrets, storedUsage, usageForCost, type WorkerCredentialVault } from './provider-verifications';
 
@@ -71,7 +72,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
       const inserted = await database.pool.query(`INSERT INTO provider_attempts (id, exercise_preparation_work_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, cost_provenance) SELECT $1, w.id, w.id, $3, $4, $5, $6, 'sending', $7, 'unknown' FROM work_items w JOIN accounts a ON a.id = w.account_id WHERE w.id = $2 AND w.status = 'running' AND w.lease_token = $8 AND a.deactivated_at IS NULL`, [attemptId, workId, randomUUID(), config.modelConfigId, config.role, number, now(), token]);
       if (!inserted.rowCount) throw new Error('work_superseded');
       try {
-        const response = await invokePiAi({ ...session, input: JSON.stringify(input), systemPrompt, tools: [tool], silenceTimeoutMs: 60_000, now, onPayload: async (payload, model) => { const adjusted = session.onPayload(payload, model); await recordProviderAttemptRequestCapabilities(database.pool, attemptId, session.capabilities); return adjusted; } });
+        const response = await invokePiAi({ ...session, input: JSON.stringify(input), systemPrompt, tools: [tool], silenceTimeoutMs: readLimits().modelSilenceMs, now, onPayload: async (payload, model) => { const adjusted = session.onPayload(payload, model); await recordProviderAttemptRequestCapabilities(database.pool, attemptId, session.capabilities); return adjusted; } });
         const usage = usageForCost(response.observedUsage);
         const estimate = costOfInvocation({ attemptClass: 'received', accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) });
         const cost = response.providerReportedUsd === undefined ? estimate : costOfInvocation({ attemptClass: 'received', accessMode: configuration.accessMode, providerReportedUsd: response.providerReportedUsd });
@@ -79,8 +80,12 @@ export async function processExercisePreparation(database: DatabaseConnection, v
         return argumentsOf(response.message, tool.name);
       } catch (error) {
         const classification = classifyProviderAttempt(observationForError(error));
-        const cost = costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode });
-        await updateProviderAttempt(database.pool, { providerAttemptId: attemptId, attemptClass: classification.class, cause: classification.cause ?? null, unavailability: classification.unavailability ?? null, providerStatus: error instanceof PiAiInvocationError ? error.status ?? null : null, retryAfterMs: error instanceof PiAiInvocationError ? error.retryAfterMs ?? null : null, errorMessage: failureMessage(error), costUsd: cost.usd, costProvenance: cost.provenance, completedAt: now(), durationMs: error instanceof PiAiInvocationError ? Math.round(error.durationMs ?? 0) : 0 });
+        const observed = error instanceof PiAiInvocationError ? error.observedUsage : undefined;
+        const reported = error instanceof PiAiInvocationError ? error.providerReportedUsd : undefined;
+        const usage = usageForCost(observed);
+        const estimate = costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) });
+        const cost = reported === undefined ? estimate : costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode, providerReportedUsd: reported });
+        await updateProviderAttempt(database.pool, { providerAttemptId: attemptId, attemptClass: classification.class, cause: classification.cause ?? null, unavailability: classification.unavailability ?? null, providerStatus: error instanceof PiAiInvocationError ? error.status ?? null : null, retryAfterMs: error instanceof PiAiInvocationError ? error.retryAfterMs ?? null : null, errorMessage: failureMessage(error), tokenUsage: storedUsage(observed), catalogEstimateUsd: estimate.usd, providerReportedUsd: reported ?? null, costUsd: cost.usd, costProvenance: cost.provenance, completedAt: now(), durationMs: error instanceof PiAiInvocationError ? Math.round(error.durationMs ?? 0) : 0 });
         throw error;
       }
     };
@@ -107,7 +112,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     if (!decisionValid) throw new Error('invalid_decision');
     const finalItem = { ...decision.item, status: 'validated' as const };
     const checks = validateExerciseItem(finalItem);
-    const matchesDraft = finalItem.knowledgeTarget === initialItem.knowledgeTarget && finalItem.targetRevision === initialItem.targetRevision && finalItem.level === initialItem.level && finalItem.itemId === initialItem.itemId && !(initialItem.memoryMeasurement === 'recall' && finalItem.memoryMeasurement !== 'recall');
+    const matchesDraft = finalItem.knowledgeTarget === initialItem.knowledgeTarget && String(finalItem.targetRevision) === String(initialItem.targetRevision) && finalItem.level === initialItem.level && finalItem.itemId === initialItem.itemId && !(initialItem.memoryMeasurement === 'recall' && finalItem.memoryMeasurement !== 'recall');
     await database.pool.query('UPDATE exercise_preparations SET final_item = $2::jsonb, final_checks = $3::jsonb WHERE work_id = $1', [workId, JSON.stringify(decision.item), JSON.stringify({ ...checks, matchesDraft })]);
     if (decision.decision === 'hold' || decision.unresolvedSubstantialIssue) status = 'hold';
     else {

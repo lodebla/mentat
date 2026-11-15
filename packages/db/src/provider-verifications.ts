@@ -538,16 +538,19 @@ export async function updateProviderAttempt(
     readonly completedAt: Date;
     readonly durationMs: number;
     readonly firstTokenMs?: number | null;
+    readonly tokenUsage?: Record<string, number> | null;
+    readonly catalogEstimateUsd?: number | null;
+    readonly providerReportedUsd?: number | null;
   },
 ): Promise<void> {
   await pool.query(
     `UPDATE provider_attempts SET status = $2, attempt_class = $2, cause = $3, unavailability = $4,
        provider_status = $5, retry_after_ms = $6, error_message = $7, cost_usd = $8, cost_provenance = $9,
-       completed_at = $10, duration_ms = $11, first_token_ms = $12
+       completed_at = $10, duration_ms = $11, first_token_ms = $12, token_usage = $13, catalog_estimate_usd = $14, provider_reported_usd = $15
      WHERE id = $1 AND status = 'sending'`,
     [input.providerAttemptId, input.attemptClass, input.cause, input.unavailability, input.providerStatus,
       input.retryAfterMs, input.errorMessage, input.costUsd, input.costProvenance, input.completedAt,
-      input.durationMs, input.firstTokenMs ?? null],
+      input.durationMs, input.firstTokenMs ?? null, input.tokenUsage ?? null, input.catalogEstimateUsd ?? null, input.providerReportedUsd ?? null],
   );
 }
 

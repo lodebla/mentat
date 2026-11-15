@@ -48,6 +48,8 @@ export class PiAiInvocationError extends Error {
     readonly code?: string,
     readonly durationMs?: number,
     readonly firstTokenMs?: number,
+    readonly observedUsage?: ObservedUsage,
+    readonly providerReportedUsd?: number,
   ) {
     super(message);
   }
@@ -208,7 +210,7 @@ export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvoca
   } catch (error) {
     const durationMs = performance.now() - started;
     if (error instanceof PiAiInvocationError) {
-      throw new PiAiInvocationError(error.kind, error.message, error.status, error.retryAfterMs, error.code, durationMs, firstTokenMs);
+      throw new PiAiInvocationError(error.kind, error.message, error.status, error.retryAfterMs, error.code, durationMs, firstTokenMs, usageObserver.value(), usageObserver.providerReportedUsd());
     }
     if (input.signal?.aborted) {
       throw new PiAiInvocationError(
@@ -219,6 +221,8 @@ export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvoca
         undefined,
         durationMs,
         firstTokenMs,
+        usageObserver.value(),
+        usageObserver.providerReportedUsd(),
       );
     }
     const status = response?.status ?? errorStatus(error);
@@ -230,6 +234,8 @@ export async function invokePiAi(input: PiAiInvocationInput): Promise<PiAiInvoca
       errorCode(error),
       durationMs,
       firstTokenMs,
+      usageObserver.value(),
+      usageObserver.providerReportedUsd(),
     );
   } finally {
     input.signal?.removeEventListener('abort', abortFromParent);
