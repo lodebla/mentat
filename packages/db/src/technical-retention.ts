@@ -18,6 +18,9 @@ export async function applyTechnicalRetention(pool: Pool, now: Date): Promise<{ 
        )) OR (a.evaluation_run_id IS NOT NULL AND EXISTS (
          SELECT 1 FROM exercise_evaluation_runs r WHERE r.id = a.evaluation_run_id
            AND r.status IN ('evaluated', 'error')
+      )) OR (a.performance_proposal_work_id IS NOT NULL AND EXISTS (
+        SELECT 1 FROM performance_proposal_runs r WHERE r.work_id = a.performance_proposal_work_id
+          AND r.completed_at IS NOT NULL
        )) OR (a.roadmap_generation_work_id IS NOT NULL AND EXISTS (
          SELECT 1 FROM roadmap_generation_runs r WHERE r.work_id = a.roadmap_generation_work_id
            AND r.completed_at IS NOT NULL

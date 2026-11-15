@@ -1,3 +1,7 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId, type MentatApiError } from '../packages/sdk/src/index';
@@ -50,7 +54,10 @@ describe('walking skeleton public API and CLI', () => {
   }, 90_000);
 
   afterAll(async () => {
-    await environment?.close();
+    if (!environment) return;
+    const buildDirectory = resolve(process.cwd(), 'apps/web', `.next-test-${environment.databaseName}`);
+    await environment.close();
+    expect(existsSync(buildDirectory)).toBe(false);
   }, 30_000);
 
   it('protects access, accepts a command, completes it through the worker, streams the fact, and remains idempotent after restart', async () => {
@@ -240,3 +247,49 @@ describe('walking skeleton public API and CLI', () => {
     await expect(environment.runCli(['bootstrap-token', '--json'])).rejects.toThrow(/Bootstrap is closed/);
   });
 });
+
+it('cleans up its web server and build directory on SIGTERM', async () => {
+  const script = `
+    import { createTestEnvironment } from './packages/testing/src/index.ts';
+    const environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+    const pids = process._getActiveHandles().filter((handle) => handle.constructor.name === 'ChildProcess').map((handle) => handle.pid);
+    console.log('ENVIRONMENT_READY ' + JSON.stringify({ baseUrl: environment.baseUrl, databaseName: environment.databaseName, pids }));
+  `;
+  const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+    cwd: process.cwd(), env: process.env, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let children: number[] = [];
+  let cleaned = false;
+  try {
+    const { promise: readyPromise, resolve: resolveReady, reject } = Promise.withResolvers<{
+      baseUrl: string; databaseName: string; pids: number[];
+    }>();
+    let stdout = '';
+    let stderr = '';
+    child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+      const match = stdout.match(/ENVIRONMENT_READY (.+)\n/);
+      if (match?.[1]) resolveReady(JSON.parse(match[1]) as { baseUrl: string; databaseName: string; pids: number[] });
+    });
+    child.once('exit', () => reject(new Error(`Environment exited early: ${stderr}`)));
+    const ready = await readyPromise;
+    children = ready.pids;
+    expect(children).toHaveLength(2);
+    const exited = once(child, 'exit');
+    child.kill('SIGTERM');
+    const [code, signal] = await exited;
+    expect({ code, signal }).toEqual({ code: 143, signal: null });
+    await expect(fetch(ready.baseUrl, { signal: AbortSignal.timeout(5_000) })).rejects.toThrow();
+    for (const pid of children) expect(() => process.kill(pid, 0)).toThrow();
+    expect(existsSync(resolve(process.cwd(), 'apps/web', `.next-test-${ready.databaseName}`))).toBe(false);
+    cleaned = true;
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    if (!cleaned) {
+      for (const pid of children) {
+        try { process.kill(pid, 'SIGKILL'); } catch { /* already stopped */ }
+      }
+    }
+  }
+}, 120_000);

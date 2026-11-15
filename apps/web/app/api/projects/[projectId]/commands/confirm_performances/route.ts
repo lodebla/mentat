@@ -50,6 +50,10 @@ export async function POST(request: Request, context: { params: Promise<{ projec
       await client.query('ROLLBACK');
       return jsonResponse({ error: 'conflict', message: 'Project is not ready.', conflictType: 'project_not_ready', factId: projectId }, 409);
     }
+    if (snapshotBefore.roadmap?.status === 'approved') {
+      await client.query('ROLLBACK');
+      return jsonResponse({ error: 'conflict', message: 'Approved roadmaps require a confirmed patch to change performances.', conflictType: 'roadmap_approved', factId: projectId }, 409);
+    }
     await client.query(`INSERT INTO project_performance_selections (project_id, version, confirmed) VALUES ($1, $2, $3::jsonb)
       ON CONFLICT (project_id) DO UPDATE SET version = EXCLUDED.version, confirmed = EXCLUDED.confirmed`, [projectId, version + 1, JSON.stringify(input.performances)]);
     const snapshot = await readProjectSnapshot(client, session.accountId, projectId);
