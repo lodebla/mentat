@@ -1,5 +1,6 @@
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { getModelVerification, listProviderAttempts } from '../packages/db/src/provider-verifications';
 import { CredentialVault } from '../packages/secrets/src/vault';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -185,6 +186,23 @@ describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => 
       state: 'reconnect_required',
       retryAt: null,
     });
+    await environment.startWorker();
+    const project = await client.createProject({ commandId: newCommandId(), topic: 'SQL status', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
+    const readyDeadline = Date.now() + 30_000;
+    while ((await client.getProject(project.projectId)).status !== 'ready' && Date.now() < readyDeadline) await delay(100);
+    await environment.killWorkers();
+    await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: randomUUID(), statement: 'Query' }] });
+    await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    const run = await database.pool.query<{ work_id: string; cycle_id: string }>('SELECT work_id, cycle_id FROM roadmap_generation_runs WHERE project_id = $1', [project.projectId]);
+    const roadmapModel = configured.find((entry) => entry.role === 'roadmap_generator')!;
+    await database.pool.query(`INSERT INTO provider_attempts (id, roadmap_generation_work_id, work_id, cycle_id, model_config_id, role, attempt_number, status, attempt_class, unavailability, started_at, completed_at)
+      VALUES ($1, $2, $2, $3, $4, 'roadmap_generator', 1, 'configuration_error', 'configuration_error', 'quota_exhausted', $5, $6)`,
+    [randomUUID(), run.rows[0]!.work_id, run.rows[0]!.cycle_id, roadmapModel.modelConfigId, environment.clock.now(), new Date(environment.clock.now().getTime() + 1000)]);
+    await expect(client.getPersonalProviderStatus()).resolves.toMatchObject({ state: 'quota_exhausted' });
+    const secondLogin = await fetch(`${baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: 'oauth-second-admin@example.test', password: 'oauth-second-admin-password' }) });
+    const secondCookie = secondLogin.headers.get('set-cookie')!.split(';', 1)[0]!;
+    const secondStatus = await fetch(`${baseUrl}/api/account/provider-status`, { headers: { cookie: secondCookie } });
+    expect(await secondStatus.json()).toMatchObject({ state: 'unknown' });
 
     await database.pool.query('UPDATE accounts SET is_admin = false WHERE id = $1', [firstAdminId]);
     await database.pool.query('UPDATE accounts SET is_admin = true WHERE id = $1', [secondAdminId]);
