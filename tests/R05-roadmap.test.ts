@@ -175,6 +175,12 @@ it('accepts a structural change after approval without changing the active roadm
   const history = await client.getProjectEventHistory(projectId);
   expect(history.events.filter((event) => event.type === 'roadmap_patch_requested')).toHaveLength(2);
   expect(history.events.filter((event) => event.type === 'roadmap_patch_proposed')).toHaveLength(2);
+  const proposalFact = history.events.find((event) => event.type === 'roadmap_patch_proposed' && event.causedBy === revision.commandId);
+  expect(proposalFact).toMatchObject({
+    occurredAt: expect.any(String), recordedAt: expect.any(String),
+    refs: { projectId, workId: settled.roadmapPatch!.workId },
+    data: { roadmapPatch: { version: 2, baseVersion: command.expectedRoadmapVersion, previousWorkId: current.roadmapPatch!.workId, createdAt: expect.any(String), completedAt: expect.any(String), operations: settled.roadmapPatch!.operations, effects: settled.roadmapPatch!.effects, issues: settled.roadmapPatch!.issues } },
+  });
   await environment.restart();
   const reconnected = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
   expect((await reconnected.getProject(projectId)).roadmapPatch).toEqual(settled.roadmapPatch);
