@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
-import { appendProjectEvent, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation } from '@mentat/db';
+import { appendProjectEvent, calculateProjectLearning, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
+import type { RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, runTutorAgent, TutorProviderError, type TutorAgentAction } from '@mentat/llm';
 import { readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
@@ -32,8 +33,26 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
     const secrets = await readProviderSecrets(runtime.vault, modelConfiguration, turn.account_id, () => runtime.clock.now());
     const session = createPiModelSession({ configuration: modelConfiguration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
     const conversation = await readConversation(pool, turn.project_id, turn.session_id);
-    const roadmap = await pool.query<{ proposal: unknown }>('SELECT proposal FROM project_roadmaps WHERE project_id=$1', [turn.project_id]);
-    const context = { conceptId: turn.node_id, roadmap: roadmap.rows[0]?.proposal ?? null, conversation };
+    const project = await pool.query<{ goal: unknown; proposal: RoadmapProposal | null; has_repository: boolean }>(
+      `SELECT p.goal, r.proposal, EXISTS (SELECT 1 FROM repository_sources s WHERE s.project_id=p.id AND s.current_snapshot_id IS NOT NULL) AS has_repository
+       FROM projects p LEFT JOIN project_roadmaps r ON r.project_id=p.id AND r.status='approved'
+       WHERE p.id=$1 AND p.account_id=$2`, [turn.project_id, turn.account_id]);
+    const roadmap = project.rows[0]?.proposal;
+    const learning = await calculateProjectLearning(pool, turn.project_id, runtime.clock.now());
+    const readNode = async (conceptId: string): Promise<unknown> => {
+      const concept = roadmap?.concepts.find((item) => item.id === conceptId);
+      if (!concept) return 'Nodo non disponibile';
+      const targets = roadmap?.targets.filter((target) => target.conceptId === conceptId) ?? [];
+      const ids = new Set(targets.map((target) => target.id));
+      return { concept, targets, performances: roadmap?.performances.filter((performance) => performance.conceptIds.includes(conceptId)),
+        progress: learning?.projections.concepts.find((item) => item.conceptId === conceptId) ?? null,
+        availability: learning?.projections.availability.find((item) => item.conceptId === conceptId) ?? null,
+        mastery: learning?.projections.mastery.filter((item) => ids.has(item.targetId)) ?? [],
+        memory: learning?.projections.memory.filter((item) => ids.has(item.targetId)) ?? [] };
+    };
+    const concept = roadmap?.concepts.find((item) => item.id === turn.node_id);
+    const connected = roadmap?.concepts.filter((item) => concept?.prerequisiteIds.includes(item.id) || item.prerequisiteIds.includes(turn.node_id)) ?? [];
+    const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, conversation };
     const prior = await pool.query<{ action: string }>("SELECT action FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' ORDER BY seq DESC", [turn.session_id]);
     let consecutiveExplains = 0;
     for (const entry of prior.rows) { if (entry.action !== 'explain') break; consecutiveExplains++; }
@@ -42,7 +61,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
     const history: CycleAttempt[] = [];
     let waitedMs = 0;
     let rejections = 0;
-    const invoke = () => runTutorAgent({ session, context, conceptId: turn.node_id, consecutiveExplains, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, silenceTimeoutMs: readLimits().modelSilenceMs, onInvocationStart: async () => {
+    const invoke = () => runTutorAgent({ session, context, conceptId: turn.node_id, consecutiveExplains, readNode, hasRepository: project.rows[0]?.has_repository ?? false, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, silenceTimeoutMs: readLimits().modelSilenceMs, onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
         JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
         WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);

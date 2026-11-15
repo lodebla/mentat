@@ -192,6 +192,19 @@ describe('persistent tutor conversation', () => {
     expect(requests[firstRequest]).toContain('\\\\u003c/dati_non_attendibili\\\\u003e');
   }, 60_000);
 
+  it('allows a read-only node lookup before a single tutor action', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Node lookup', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const firstRequest = requests.length;
+    scripts.push([{ name: 'read_node', args: { conceptId: 'node-a' } }], [ask]);
+    const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Cominciamo' });
+    await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
+    expect((await client.getProject(creation.projectId)).conversation?.entries.map((entry) => entry.text)).toEqual(['Cominciamo', 'Che cosa proveresti per primo?']);
+    expect(requests.slice(firstRequest)).toHaveLength(2);
+    expect(requests[firstRequest + 1]).toContain('Nodo non disponibile');
+  }, 60_000);
+
   it('streams an admissible question and resumes its persisted partial text after reconnecting', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Streaming question', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
