@@ -648,6 +648,7 @@ export const providerAttempts = pgTable(
     attemptClass: text('attempt_class'),
     cause: text('cause'),
     validation: text('validation'),
+    rejectionReason: text('rejection_reason'),
     unavailability: text('unavailability'),
     startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }).notNull(),
     completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }),
