@@ -35,7 +35,9 @@ test('an exhausted roadmap generation explains the failure and recovery', async 
     await page.getByLabel('Argomento').fill('SQL');
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Capire le join');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Scrivere query');
+    const created = page.waitForResponse((response) => response.url().endsWith('/api/projects') && response.request().method() === 'POST');
     await page.getByTestId('create-project').click();
+    const { projectId } = await (await created).json() as { projectId: string };
     const editor = page.getByRole('region', { name: 'Prestazioni target per SQL' });
     await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
     await editor.getByLabel('Prestazione 1').fill('Scrivere query');
@@ -49,6 +51,24 @@ test('an exhausted roadmap generation explains the failure and recovery', async 
     await expect(alert).not.toContainText('limit_reached');
     await page.reload();
     await expect(alert).toContainText('tentativi');
+    const unknown = { error: 'unknown_internal_code', message: 'unknown_internal_code' };
+    await page.route('**/commands/propose_performances', (route) => route.fulfill({ status: 500, json: unknown }));
+    await editor.getByRole('button', { name: 'Chiedi prestazioni al Tutor' }).click();
+    await expect(editor.getByText('Si è verificato un errore. Riprova o contatta l’amministratore.')).toBeVisible();
+    await page.route('**/commands/import_repository', (route) => route.fulfill({ status: 500, json: unknown }));
+    const repository = page.getByRole('region', { name: 'Repository Git per SQL' });
+    await repository.getByLabel('URL HTTPS del repository').fill('https://example.test/repo.git');
+    await repository.getByRole('button', { name: 'Importa repository' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Si è verificato un errore.' })).toBeVisible();
+    await page.route(`**/api/projects/${projectId}`, async (route) => {
+      const response = await route.fetch();
+      const snapshot = await response.json() as { roadmap: { failure: string } };
+      snapshot.roadmap.failure = 'unknown_internal_code';
+      await route.fulfill({ response, json: snapshot });
+    });
+    await page.reload();
+    await expect(alert).toHaveText('Si è verificato un errore. Riprova o contatta l’amministratore.');
+    await expect(page.getByText('unknown_internal_code')).toHaveCount(0);
   } finally {
     const { promise, resolve } = Promise.withResolvers<void>();
     provider.close(() => resolve());
