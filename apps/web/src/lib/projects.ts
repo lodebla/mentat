@@ -18,6 +18,7 @@ interface ProjectSnapshotRow {
   as_of_seq: number;
   source_id: string | null;
   source_url: string | null;
+  source_private: boolean | null;
   source_ref: string | null;
   snapshot_id: string | null;
   snapshot_commit: string | null;
@@ -101,7 +102,7 @@ export async function readProjectSnapshot(
       `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at,
               COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq,
               CASE WHEN lifecycle.transition = 'archived' THEN lifecycle.occurred_at ELSE NULL END AS archived_at,
-              source.id AS source_id, source.url AS source_url, source.ref AS source_ref,
+              source.id AS source_id, source.url AS source_url, source.ref AS source_ref, source.is_private AS source_private,
               snapshot.id AS snapshot_id, snapshot.commit_id AS snapshot_commit, snapshot.ref AS snapshot_ref,
               snapshot.created_at AS snapshot_created_at, snapshot.counts AS snapshot_counts,
               snapshot.import_report AS snapshot_report,
@@ -156,6 +157,7 @@ export async function readProjectSnapshot(
       ? {
           sourceId: project.source_id,
           url: project.source_url,
+          isPrivate: project.source_private ?? false,
           ref: project.source_ref,
           snapshot: {
             snapshotId: project.snapshot_id,
@@ -174,6 +176,7 @@ export async function readProjectSnapshot(
       redirect_required: 'redirect_required',
       failed: 'failed',
       completed: 'completed',
+      cancelled: 'cancelled',
       replaced: 'failed',
     };
     const importStatus = project.import_status === null ? undefined : importStatuses[project.import_status];

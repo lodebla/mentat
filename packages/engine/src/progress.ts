@@ -450,9 +450,10 @@ function hasCurrentPretestSupport(
         { targetId: response.targetId, revision: response.targetRevision },
       ])).values(),
     ];
-    return orientation.status === 'verified_l2' &&
+    return (orientation.status === 'verified_l2'
+      ? orientation.supportResponses.every(({ verdict }) => verdict === 'pass')
+      : orientation.status === 'needs_check' && orientation.supportResponses.some(({ verdict }) => verdict === 'fail' || verdict === 'partial')) &&
       orientation.supportOrientationIds.length === 0 &&
-      orientation.supportResponses.every(({ verdict }) => verdict === 'pass') &&
       sameTargetScope(orientation.targetRevisions, supportedTargetRevisions) &&
       orientation.targetRevisions.every(({ targetId, revision }) => {
         const target = targetsById.get(targetId);
@@ -461,7 +462,7 @@ function hasCurrentPretestSupport(
           orientation.supportResponses.some((response) =>
             response.targetId === targetId &&
             response.targetRevision === revision &&
-            response.verdict === 'pass',
+            (orientation.status !== 'verified_l2' || response.verdict === 'pass'),
           );
       });
   }
@@ -738,6 +739,13 @@ export function calculateLearningState(input: LearningInput): LearningResult {
   const knownFromPretest = (conceptId: string): boolean => {
     const orientation = pretestByConcept.get(conceptId);
     if (!orientation || !USABLE_PRETEST_STATUSES[orientation.status]) return false;
+    if (orientation.origin === 'inferred') {
+      const direct = facts.pretestOrientations
+        .filter((candidate) => candidate.conceptId === conceptId && candidate.origin === 'direct' &&
+          hasCurrentPretestSupport(candidate, pretestOrientationsById, roadmap.version, targetsByConcept, targetsById, evidenceById, validityById))
+        .sort((a, b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt) || b.id.localeCompare(a.id))[0];
+      if (direct?.status === 'needs_check') return false;
+    }
     return hasCurrentPretestSupport(
       orientation,
       pretestOrientationsById,

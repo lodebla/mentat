@@ -413,6 +413,13 @@ export const projectEventDeliveries = pgTable(
   ],
 );
 
+export const localRepositoryListings = pgTable('local_repository_listings', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  repositories: jsonb('repositories').$type<string[] | null>(),
+}, (table) => [check('local_repository_listings_repositories_check', sql`${table.repositories} IS NULL OR jsonb_typeof(${table.repositories}) = 'array'`)]);
+
 export const repositorySources = pgTable(
   'repository_sources',
   {
@@ -420,6 +427,7 @@ export const repositorySources = pgTable(
     accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
     projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
     url: text('url').notNull(),
+    isPrivate: boolean('is_private').notNull().default(false),
     ref: text('ref').notNull(),
     currentSnapshotId: uuid('current_snapshot_id'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
@@ -513,7 +521,7 @@ export const repositoryImports = pgTable(
     uniqueIndex('repository_imports_command_unique').on(table.accountId, table.commandId),
     check(
       'repository_imports_status_check',
-      sql`${table.status} in ('accepted', 'running', 'awaiting_reference', 'completed', 'failed', 'redirect_required', 'replaced')`,
+      sql`${table.status} in ('accepted', 'running', 'awaiting_reference', 'completed', 'failed', 'redirect_required', 'replaced', 'cancelled')`,
     ),
     index('repository_imports_project_latest_idx').on(table.projectId, table.acceptedAt),
   ],

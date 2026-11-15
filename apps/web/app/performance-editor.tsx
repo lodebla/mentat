@@ -62,7 +62,9 @@ export function PerformanceEditor({ snapshot, client, onReload }: { snapshot: Pr
       </li>)}</ul>
       {snapshot.performances.estimatedStartingPoint && <p>Punto di partenza stimato: {snapshot.performances.estimatedStartingPoint}</p>}
     </div>}
+    {snapshot.roadmap?.status === 'approved' && <p>Le prestazioni di una roadmap approvata possono essere modificate solo tramite una patch confermata.</p>}
     <form onSubmit={(event) => void confirm(event)}>
+      <fieldset disabled={snapshot.roadmap?.status === 'approved'}>
       {draft.map((performance, index) => <div key={performance.id}>
         <label htmlFor={`performance-${performance.id}`}>Prestazione {index + 1}</label>
         <input id={`performance-${performance.id}`} value={performance.statement} required maxLength={5000}
@@ -71,6 +73,7 @@ export function PerformanceEditor({ snapshot, client, onReload }: { snapshot: Pr
       </div>)}
       <button type="button" onClick={() => setDraft((current) => [...current, { id: crypto.randomUUID(), statement: '' }])}>Aggiungi prestazione</button>
       <button type="submit" disabled={busy}>Conferma prestazioni</button>
+      </fieldset>
     </form>
     <p aria-live="polite">{message}</p>
   </section>;

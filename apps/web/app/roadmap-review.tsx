@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ProjectSnapshot } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 
@@ -10,13 +10,21 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
   const [modification, setModification] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [pending, setPending] = useState<Pending | null>(null);
   const roadmap = snapshot.roadmap;
   const key = `mentat.roadmap-command.${snapshot.projectId}`;
+  useEffect(() => {
+    const saved = localStorage.getItem(key);
+    if (saved) {
+      try { setPending(JSON.parse(saved) as Pending); } catch { localStorage.removeItem(key); }
+    }
+  }, [key]);
 
   async function send(command: Pending) {
     setBusy(true);
     try {
       localStorage.setItem(key, JSON.stringify(command));
+      setPending(command);
       if (command.kind === 'generate') {
         await client.generateRoadmap(snapshot.projectId, { commandId: command.commandId, expectedPerformanceVersion: command.expectedPerformanceVersion, ...(command.expectedRoadmapVersion !== undefined ? { expectedRoadmapVersion: command.expectedRoadmapVersion } : {}), ...(command.modification ? { modification: command.modification } : {}) });
         setMessage('Generazione richiesta; attendo il risultato confermato.');
@@ -25,23 +33,30 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
         setMessage('Approvazione inviata; attendo lo stato confermato.');
       }
       localStorage.removeItem(key);
+      setPending(null);
       onReload(await client.getProject(snapshot.projectId));
     } catch (error) {
       if (error instanceof MentatApiError && (error.code === 'stale' || error.code === 'conflict')) {
         localStorage.removeItem(key);
+        setPending(null);
         onReload(await client.getProject(snapshot.projectId));
       }
       setMessage(error instanceof Error ? error.message : 'Comando non confermato. Puoi riprovare.');
     } finally { setBusy(false); }
   }
 
-  function issue(kind: 'generate' | 'approve') {
-    const saved = localStorage.getItem(key);
-    if (saved) {
-      try { void send(JSON.parse(saved) as Pending); return; } catch { localStorage.removeItem(key); }
+  async function issue(kind: 'generate' | 'approve') {
+    const current = pending ? await client.getProject(snapshot.projectId) : snapshot;
+    if (pending) onReload(current);
+    const currentRoadmap = current.roadmap;
+    if (currentRoadmap?.status === 'approved') {
+      localStorage.removeItem(key);
+      setPending(null);
+      setMessage('La roadmap è già approvata.');
+      return;
     }
-    if (kind === 'generate') void send({ kind, commandId: newCommandId(), expectedPerformanceVersion: snapshot.performances?.version ?? 0, ...(roadmap ? { expectedRoadmapVersion: roadmap.version } : {}), ...(modification.trim() ? { modification: modification.trim() } : {}) });
-    else if (roadmap) void send({ kind, commandId: newCommandId(), expectedVersion: roadmap.version });
+    if (kind === 'generate') void send({ kind, commandId: newCommandId(), expectedPerformanceVersion: current.performances?.version ?? 0, ...(currentRoadmap ? { expectedRoadmapVersion: currentRoadmap.version } : {}), ...(modification.trim() ? { modification: modification.trim() } : {}) });
+    else if (currentRoadmap) void send({ kind, commandId: newCommandId(), expectedVersion: currentRoadmap.version });
   }
 
   return <section aria-label={`Roadmap per ${snapshot.topic}`}>
@@ -62,9 +77,10 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
     </>}
     {roadmap?.status !== 'approved' && <>
       {roadmap?.status === 'proposed' && <><label htmlFor={`roadmap-modification-${snapshot.projectId}`}>Chiedi una modifica</label><textarea id={`roadmap-modification-${snapshot.projectId}`} maxLength={5000} value={modification} onChange={(event) => setModification(event.target.value)} /></>}
-      <button type="button" disabled={busy || !snapshot.performances?.confirmed.length || roadmap?.status === 'pending'} onClick={() => issue('generate')}>{roadmap?.status === 'proposed' ? 'Richiedi modifica' : 'Genera roadmap'}</button>
-      {roadmap?.status === 'proposed' && <button type="button" disabled={busy || roadmap.issues.some((issue) => issue.severity === 'blocking')} onClick={() => issue('approve')}>Approva roadmap</button>}
+      <button type="button" disabled={busy || !snapshot.performances?.confirmed.length || roadmap?.status === 'pending'} onClick={() => void issue('generate')}>{roadmap?.status === 'proposed' ? 'Richiedi modifica' : 'Genera roadmap'}</button>
+      {roadmap?.status === 'proposed' && <button type="button" disabled={busy || roadmap.issues.some((issue) => issue.severity === 'blocking')} onClick={() => void issue('approve')}>Approva roadmap</button>}
     </>}
+    {pending && <button type="button" disabled={busy} onClick={() => void send(pending)}>Ripeti {pending.kind === 'approve' ? 'approvazione' : 'richiesta di generazione'} non confermata</button>}
     <p aria-live="polite">{message}</p>
   </section>;
 }

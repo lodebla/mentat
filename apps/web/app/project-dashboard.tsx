@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, RepositoryImportReportView, Session, TesterViewState } from '@mentat/contract';
+import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProviderDisclosure, ProvisionalProjectEvent, RepositoryImportReportView, Session, TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, provisionalKey, type ProvisionalDisplay } from './provisional-state';
@@ -69,6 +69,7 @@ function pendingCommandStorageKey(accountId: string): string {
 interface ProjectDashboardProps {
   readonly account: Session;
   readonly initialProjects: readonly ProjectSummary[];
+  readonly localRepositoriesEnabled: boolean;
 }
 
 function summaryFromSnapshot(snapshot: ProjectSnapshot): ProjectSummary {
@@ -81,7 +82,7 @@ function summaryFromSnapshot(snapshot: ProjectSnapshot): ProjectSummary {
   };
 }
 
-export default function ProjectDashboard({ account, initialProjects }: ProjectDashboardProps) {
+export default function ProjectDashboard({ account, initialProjects, localRepositoriesEnabled }: ProjectDashboardProps) {
   const client = useMemo(() => new MentatClient(), []);
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
   const [testerView, setTesterView] = useState<TesterViewState | null>(null);
@@ -98,10 +99,16 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
   const archivedProjects = useRef(new Set<string>());
   const minimumSnapshotSeq = useRef(new Map<string, number>());
   const [repositoryUrls, setRepositoryUrls] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [localProject, setLocalProject] = useState<string | null>(null);
+  const [localRepositories, setLocalRepositories] = useState<readonly string[]>([]);
+  const [localSelection, setLocalSelection] = useState('');
+  const [localProviders, setLocalProviders] = useState<readonly ProviderDisclosure[] | null>(null);
+  const [localError, setLocalError] = useState(false);
   const [repositoryBusy, setRepositoryBusy] = useState<string | null>(null);
   const [repositoryReportReasons, setRepositoryReportReasons] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [repositoryReports, setRepositoryReports] = useState<ReadonlyMap<string, RepositoryImportReportView>>(() => new Map());
   const [repositoryReferences, setRepositoryReferences] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [repositoryHistory, setRepositoryHistory] = useState<ReadonlyMap<string, { events: readonly ProjectEvent[]; nextBefore: number | null }>>(() => new Map());
   const pendingFocusCommands = useRef(new Map<string, PendingFocusCommand>());
   const staleFocusProjects = useRef(new Set<string>());
   const active = useRef(false);
@@ -184,6 +191,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       || event.type === 'repository_redirect_required'
       || event.type === 'repository_import_failed'
       || event.type === 'repository_import_succeeded'
+      || event.type === 'repository_import_cancelled'
       || event.type === 'performances_confirmed'
       || event.type === 'performance_proposal_accepted'
       || event.type === 'performance_proposal_completed'
@@ -202,6 +210,14 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
           return next;
         });
       }
+      if (event.type.startsWith('repository_') && event.type !== 'repository_import_accepted' && event.refs.workId) {
+        const workId = event.refs.workId;
+        setProvisionalTurns((current) => {
+          const next = new Map(current);
+          next.delete(provisionalKey(event.projectId, 'work', workId));
+          return next;
+        });
+      }
       if (event.type === 'project_creation_accepted') {
         setMessage(`Progetto in creazione: ${event.data.topic}.`);
       } else if (event.type === 'project_created') {
@@ -216,6 +232,8 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
         setMessage('Il repository si è spostato. Scegli se usare il nuovo indirizzo.');
       } else if (event.type === 'repository_import_failed') {
         setMessage(event.data.repositoryImport?.message ?? 'Importazione del repository non riuscita.');
+      } else if (event.type === 'repository_import_cancelled') {
+        setMessage('Importazione annullata dal learner.');
       } else if (event.type === 'performances_confirmed') {
         setMessage('Prestazioni confermate.');
       } else if (event.type === 'performance_proposal_accepted') {
@@ -472,6 +490,22 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
     setRepositoryUrls((current) => new Map(current).set(projectId, url));
   }
 
+  async function showLocalRepositories(projectId: string) {
+    setLocalProject(projectId);
+    setLocalSelection('');
+    setLocalProviders(null);
+    setLocalError(false);
+    setLocalRepositories([]);
+    try {
+      const [listing, providers] = await Promise.all([client.listLocalRepositories(), client.getProviderDisclosures()]);
+      setLocalRepositories(listing.repositories);
+      setLocalProviders(providers);
+    } catch {
+      setLocalError(true);
+      setMessage('Impossibile caricare cartelle e informativa provider. Riprova.');
+    }
+  }
+
   async function startRepositoryImport(projectId: string, url: string, reference?: string) {
     const repositoryUrl = url.trim();
     if (!repositoryUrl || repositoryBusy !== null) return;
@@ -492,6 +526,32 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
       setRepositoryBusy(null);
     }
   }
+  async function cancelRepositoryImport(projectId: string) {
+    setRepositoryBusy(projectId);
+    try {
+      await client.cancelRepositoryImport(projectId, { commandId: newCommandId() });
+    } catch (error) {
+      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile annullare l’importazione.');
+    } finally {
+      setRepositoryBusy(null);
+    }
+  }
+  async function loadRepositoryHistory(projectId: string, before?: number) {
+    try {
+      const page = await client.getProjectEventHistory(projectId, before, 100);
+      const events = page.events.filter((event) =>
+        event.type === 'repository_import_succeeded' || event.type === 'repository_import_failed'
+        || event.type === 'repository_import_cancelled' || event.type === 'repository_redirect_required'
+        || event.type === 'repository_reference_selection_required');
+      setRepositoryHistory((current) => new Map(current).set(projectId, {
+        events: before === undefined ? events : [...(current.get(projectId)?.events ?? []), ...events],
+        nextBefore: page.nextBefore,
+      }));
+    } catch (error) {
+      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile caricare la cronologia delle importazioni.');
+    }
+  }
+
 
   async function loadRepositoryReport(projectId: string, reason: string) {
     try {
@@ -672,10 +732,33 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                 {snapshot?.status === 'ready' && (
                   <section aria-label={`Repository Git per ${snapshot.topic}`}>
                     <h3>Repository Git</h3>
+                    <button type="button" onClick={() => void loadRepositoryHistory(project.projectId)}>Cronologia importazioni</button>
+                    {repositoryHistory.has(project.projectId) && (
+                      <section aria-label="Cronologia importazioni">
+                        <ul>
+                          {repositoryHistory.get(project.projectId)?.events.map((event) => (
+                            <li key={event.eventId}>
+                              {event.type === 'repository_import_cancelled' ? 'Annullata dal learner'
+                                : event.type === 'repository_import_succeeded' ? 'Importazione completata'
+                                  : event.type === 'repository_import_failed' ? 'Importazione non riuscita'
+                                    : event.type === 'repository_redirect_required' ? 'Nuovo indirizzo richiesto'
+                                      : 'Scelta del riferimento richiesta'}
+                              {' — '}{event.recordedAt}
+                            </li>
+                          ))}
+                        </ul>
+                        {repositoryHistory.get(project.projectId)?.nextBefore != null && (
+                          <button type="button" onClick={() => void loadRepositoryHistory(project.projectId, repositoryHistory.get(project.projectId)?.nextBefore ?? undefined)}>Mostra importazioni precedenti</button>
+                        )}
+                      </section>
+                    )}
                     {repositorySource ? (
                       <>
                         <p>Riferimento completo: <code>{repositorySource.ref}</code></p>
                         <p>Commit immutabile: <code>{repositorySource.snapshot.commit}</code></p>
+                        {repositorySource.url.startsWith('local:') && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(repositorySource.ref) && (
+                          <p>HEAD era staccato: per un aggiornamento scegli un branch.</p>
+                        )}
                         <p>
                           {repositorySource.snapshot.counts.files} file, {repositorySource.snapshot.counts.bytes} byte inclusi,
                           {' '}{repositorySource.snapshot.counts.excluded} esclusioni.
@@ -709,7 +792,13 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                       </>
                     ) : (
                       <>
-                        {repositoryImport?.status === 'importing' && <p>Importazione del repository in corso.</p>}
+                        {repositoryImport?.status === 'importing' && (
+                          <>
+                            <p role="status">Importazione del repository in corso.</p>
+                            <button type="button" disabled={repositoryBusy !== null} onClick={() => void cancelRepositoryImport(project.projectId)}>Annulla</button>
+                          </>
+                        )}
+                        {repositoryImport?.status === 'cancelled' && <p role="status">Annullata dal learner.</p>}
                         {repositoryImport?.status === 'failed' && <p role="status">{repositoryImport.message ?? 'Importazione non riuscita.'}</p>}
                         {repositoryImport?.status === 'redirect_required' && repositoryImport.redirectUrl && (
                           <>
@@ -741,11 +830,12 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                             </ul>
                           </>
                         )}
-                        {(!repositoryImport || repositoryImport.status === 'failed' || repositoryImport.status === 'redirect_required') && (
+                        {(!repositoryImport || repositoryImport.status !== 'awaiting_reference') && (
                           <form onSubmit={(event) => {
                             event.preventDefault();
                             void startRepositoryImport(project.projectId, repositoryUrl, repositoryReference);
                           }}>
+                            <fieldset disabled={repositoryImport?.status === 'importing'}>
                             <label htmlFor={`repository-url-${project.projectId}`}>URL HTTPS del repository</label>
                             <input
                               id={`repository-url-${project.projectId}`}
@@ -765,9 +855,37 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                               placeholder="refs/heads/main, refs/tags/v1.0 o SHA del commit"
                             />
                             <button type="submit" disabled={repositoryBusy !== null || busy}>
-                              {repositoryBusy === project.projectId ? 'Importazione in corso…' : repositoryImport?.status === 'failed' ? 'Riprova' : 'Importa repository'}
+                              {repositoryBusy === project.projectId || repositoryImport?.status === 'importing' ? 'Importazione in corso…' : repositoryImport?.status === 'failed' ? 'Riprova' : 'Importa repository'}
                             </button>
+                            </fieldset>
                           </form>
+                        )}
+                        {localRepositoriesEnabled && repositoryImport?.status !== 'importing' && (
+                          <section aria-label="Importa da cartella locale">
+                            <button type="button" onClick={() => void showLocalRepositories(project.projectId)}>Cartella locale</button>
+                            {localProject === project.projectId && (
+                              <>
+                                <p>Si importa l’ultimo commit del branch attivo: le modifiche non salvate in un commit e i file non tracciati restano fuori.</p>
+                                {localError ? <p role="alert">Impossibile caricare cartelle e informativa provider. Riprova.</p> : localProviders === null ? <p role="status">Caricamento cartelle e informativa provider…</p> : (
+                                  <form onSubmit={(event) => {
+                                    event.preventDefault();
+                                    if (localSelection) void startRepositoryImport(project.projectId, `local:${localSelection}`);
+                                  }}>
+                                    <p>Il contenuto verrà inviato a: {localProviders.length
+                                      ? localProviders.map((provider) => `${provider.provider} (${provider.role})`).join(', ')
+                                      : 'nessun provider configurato'}. La cartella locale è privata e non viene inviata nel livello Contenuti.</p>
+                                    <label htmlFor={`local-repository-${project.projectId}`}>Repository locale</label>
+                                    <select id={`local-repository-${project.projectId}`} value={localSelection} onChange={(event) => setLocalSelection(event.currentTarget.value)} required>
+                                      <option value="">Scegli una cartella</option>
+                                      {localRepositories.map((path) => <option key={path} value={path}>{path}</option>)}
+                                    </select>
+                                    {localRepositories.length === 0 && <p>Nessun repository disponibile nella tua cartella.</p>}
+                                    <button type="submit" disabled={!localSelection || repositoryBusy !== null}>Importa cartella locale</button>
+                                  </form>
+                                )}
+                              </>
+                            )}
+                          </section>
                         )}
                       </>
                 )}
