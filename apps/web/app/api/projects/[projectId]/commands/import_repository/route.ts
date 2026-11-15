@@ -64,7 +64,13 @@ export async function POST(
   if (!Value.Check(ImportRepositoryRequestSchema, input)) {
     return errorResponse('invalid_request', 'Provide a commandId, HTTPS repository URL, and optional reference.', 400);
   }
-  const normalized = normalizedRepositoryUrl(input.url);
+  const local = input.url.startsWith('local:');
+  const localPath = local ? input.url.slice('local:'.length) : '';
+  if (local && (runtime.auth.deploymentMode !== 'self-hosted' || !process.env.MENTAT_REPOSITORY_ROOT || !session.username
+    || !localPath || localPath.startsWith('/') || localPath.split('/').some((part) => !part || part === '.' || part === '..' || part.includes('\\')))) {
+    return errorResponse('invalid_request', 'Percorso locale non consentito.', 400);
+  }
+  const normalized = local ? { href: input.url } : normalizedRepositoryUrl(input.url);
   if (normalized.error) return errorResponse('invalid_request', normalized.error, 400);
 
   const now = runtime.clock.now();
@@ -91,6 +97,8 @@ export async function POST(
       await poolClient.query('ROLLBACK');
       return errorResponse('password_change_required', 'Choose a new password before importing a repository.', 403);
     }
+    await poolClient.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify([session.accountId, input.commandId])]);
+
 
     const projectResult = await poolClient.query<ProjectRow>(
       'SELECT topic, goal, status, created_at FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE',
@@ -219,7 +227,7 @@ export async function POST(
         type: 'repository_import_accepted',
         now,
         causedBy: input.commandId,
-        refs: { projectId, repositoryImportId },
+        refs: { projectId, repositoryImportId, workId },
         data: snapshot,
       });
       await poolClient.query('COMMIT');

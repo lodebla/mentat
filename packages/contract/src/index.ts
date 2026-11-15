@@ -425,6 +425,10 @@ export const ImportRepositoryRequestSchema = Type.Object(
   { additionalProperties: false },
 );
 
+export const LocalRepositoryListSchema = Type.Object({
+  repositories: Type.Array(Type.String({ minLength: 1, maxLength: 2048 })),
+}, { additionalProperties: false });
+
 export const RepositoryReferenceSchema = Type.Object(
   {
     name: Type.String({ minLength: 1, maxLength: 1024 }),
@@ -476,6 +480,7 @@ export const RepositorySourceSchema = Type.Object(
   {
     sourceId: UuidSchema,
     url: Type.String({ minLength: 1, maxLength: 2048 }),
+    isPrivate: Type.Optional(Type.Boolean()),
     ref: Type.String({ minLength: 1, maxLength: 1024 }),
     snapshot: RepositorySnapshotSchema,
   },
@@ -490,6 +495,7 @@ export const RepositoryImportStateSchema = Type.Object(
       Type.Literal('redirect_required'),
       Type.Literal('failed'),
       Type.Literal('completed'),
+      Type.Literal('cancelled'),
     ]),
     url: Type.String({ minLength: 1, maxLength: 2048 }),
     reference: Type.Union([Type.String({ minLength: 1, maxLength: 1024 }), Type.Null()]),
@@ -710,6 +716,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('repository_redirect_required', ProjectSnapshotSchema),
   confirmedProjectEventSchema('repository_import_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('repository_import_succeeded', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('repository_import_cancelled', ProjectSnapshotSchema),
   confirmedProjectEventSchema('performances_confirmed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('performance_proposal_accepted', ProjectSnapshotSchema),
   confirmedProjectEventSchema('performance_proposal_completed', ProjectSnapshotSchema),

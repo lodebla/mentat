@@ -40,6 +40,7 @@ export * from './provider-disclosures';
 export * from './object-lifecycle';
 export * from './targeted-erasure';
 export * from './technical-retention';
+export * from './repository-imports';
 
 /** Queue that delivers a work item of this type; one place decides it for the web and the worker. */
 export function queueForWorkType(workType: string): string {

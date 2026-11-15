@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
@@ -19,6 +19,7 @@ import type { ProjectSnapshot, RepositoryImportReport, RepositoryReference } fro
 import { appendProjectEvent, type DatabaseConnection, type DatabaseEventListener } from '@mentat/db';
 import { readProjectSnapshot as readSharedProjectSnapshot } from '../../web/src/lib/projects';
 import { createRepositorySilenceTimer, type RepositoryTimer } from './repository-silence';
+import { LocalRepositoryError, snapshotLocalRepository } from './local-repository';
 
 const maximumPostBytes = 16 * 1024 * 1024;
 const maximumTreeOutputBytes = 64 * 1024 * 1024;
@@ -43,6 +44,7 @@ interface ImportRow {
   readonly reference: string | null;
   readonly available_references: RepositoryReference[];
   readonly status: string;
+  readonly username: string | null;
 }
 
 
@@ -260,10 +262,12 @@ async function streamResponseBody(
   response.end();
 }
 
-async function startGitBridge(repositoryUrl: string, timer?: RepositoryTimer): Promise<GitBridge> {
+async function startGitBridge(repositoryUrl: string, timer?: RepositoryTimer, signal?: AbortSignal): Promise<GitBridge> {
   const allowedInternalHosts = parseInternalGitHosts();
   const egressPolicy = egressPolicyFor(repositoryUrl, allowedInternalHosts);
   const abortController = new AbortController();
+  if (signal?.aborted) abortController.abort();
+  else signal?.addEventListener('abort', () => abortController.abort(), { once: true });
   let remoteBase = repositoryUrl;
   let transferredBytes = 0;
   let bridgeFailure: BridgeFailure | undefined;
@@ -351,6 +355,77 @@ async function startGitBridge(repositoryUrl: string, timer?: RepositoryTimer): P
     async close() {
       silenceTimer.clear();
       abortController.abort();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+async function startLocalGitBridge(repositoryDirectory: string, environment: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<GitBridge> {
+  let transferredBytes = 0;
+  let failure: BridgeFailure | undefined;
+  const children = new Set<ChildProcess>();
+  const abort = () => { for (const child of children) child.kill('SIGKILL'); };
+  signal?.addEventListener('abort', abort, { once: true });
+  const count = (bytes: number) => {
+    transferredBytes += bytes;
+    if (transferredBytes > maximumTransferredBytes) {
+      throw new RepositoryImportFailure('repository_transfer_limit', 'Il repository è troppo grande da scaricare (oltre 1 GB). Le esclusioni non riducono il trasferimento.');
+    }
+  };
+  const server = createServer((request, response) => {
+    void (async () => {
+      signal?.throwIfAborted();
+      const advertisement = request.method === 'GET' && (request.url ?? '').startsWith('/info/refs?service=git-upload-pack');
+      const upload = request.method === 'POST' && request.url === '/git-upload-pack';
+      if (!advertisement && !upload) { response.writeHead(404).end(); return; }
+      const body = upload ? await readPostBody(request) : undefined;
+      const child = spawn('git', ['-c', 'uploadpack.allowFilter=true', 'upload-pack', '--stateless-rpc',
+        ...(advertisement ? ['--advertise-refs'] : []), repositoryDirectory], {
+        env: { ...environment, GIT_PROTOCOL: 'version=0' }, stdio: ['pipe', 'pipe', 'ignore'],
+      });
+      children.add(child);
+      response.once('close', () => { if (!response.writableFinished) child.kill('SIGKILL'); });
+      const exit = Promise.withResolvers<void>();
+      child.once('error', exit.reject);
+      child.once('close', (code) => code === 0 ? exit.resolve() : exit.reject(new Error('Git upload-pack failed')));
+      void exit.promise.catch(() => undefined);
+      child.stdin.on('error', () => undefined);
+      child.stdin.end(body);
+      try {
+        response.writeHead(200, { 'content-type': advertisement ? 'application/x-git-upload-pack-advertisement' : 'application/x-git-upload-pack-result' });
+        if (advertisement) {
+          const payload = Buffer.from('# service=git-upload-pack\n');
+          const header = Buffer.concat([Buffer.from((payload.length + 4).toString(16).padStart(4, '0')), payload, Buffer.from('0000')]);
+          count(header.length);
+          response.write(header);
+        }
+        await streamResponseBody(child.stdout, response, count);
+        await exit.promise;
+      } finally {
+        children.delete(child);
+        child.kill('SIGKILL');
+        await exit.promise.catch(() => undefined);
+      }
+    })().catch((error: unknown) => {
+      if (!failure) failure = error instanceof RepositoryImportFailure
+        ? { code: error.code, message: error.publicMessage }
+        : { code: 'repository_unavailable', message: 'Il repository non è disponibile o non è leggibile.' };
+      if (!response.headersSent) response.writeHead(502).end();
+      else response.destroy();
+    });
+  });
+  const listening = Promise.withResolvers<void>();
+  server.once('error', listening.reject);
+  server.listen(0, '127.0.0.1', listening.resolve);
+  await listening.promise;
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Local Git bridge failed.');
+  return {
+    url: `http://127.0.0.1:${address.port}/`,
+    failure: () => failure,
+    async close() {
+      signal?.removeEventListener('abort', abort);
+      abort();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
@@ -516,6 +591,16 @@ async function startImportWork(
   const client = await database.pool.connect();
   try {
     await client.query('BEGIN');
+    const owner = await client.query<{ account_id: string }>('SELECT account_id FROM work_items WHERE id = $1', [workId]);
+    const accountId = owner.rows[0]?.account_id;
+    if (!accountId) {
+      await client.query('COMMIT');
+      return null;
+    }
+    const activeAccount = await client.query(
+      'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
+      [accountId],
+    );
     const workResult = await client.query<ImportWorkRow>(
       `SELECT id, account_id, project_id, command_id, status
        FROM work_items WHERE id = $1 FOR UPDATE`,
@@ -526,18 +611,15 @@ async function startImportWork(
       await client.query('COMMIT');
       return null;
     }
-    const activeAccount = await client.query(
-      'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
-      [work.account_id],
-    );
     if (activeAccount.rowCount === 0) {
       await client.query(`UPDATE work_items SET status = 'accepted', queued_at = NULL WHERE id = $1`, [workId]);
       await client.query('COMMIT');
       return null;
     }
     const importResult = await client.query<ImportRow>(
-      `SELECT id, account_id, project_id, command_id, work_id, url, reference, available_references, status
-       FROM repository_imports WHERE work_id = $1 FOR UPDATE`,
+      `SELECT i.id, i.account_id, i.project_id, i.command_id, i.work_id, i.url, i.reference, i.available_references, i.status,
+              (SELECT username FROM accounts WHERE id = i.account_id) AS username
+       FROM repository_imports i WHERE i.work_id = $1 FOR UPDATE`,
       [workId],
     );
     const importing = importResult.rows[0];
@@ -589,6 +671,10 @@ async function finishImportWork(
   const client = await database.pool.connect();
   try {
     await client.query('BEGIN');
+    const activeAccount = await client.query(
+      'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
+      [work.account_id],
+    );
     const current = await client.query<ImportWorkRow & { lease_token: string | null }>(
       `SELECT id, account_id, project_id, command_id, status, lease_token FROM work_items WHERE id = $1 FOR UPDATE`,
       [work.id],
@@ -598,10 +684,6 @@ async function finishImportWork(
       await client.query('COMMIT');
       return;
     }
-    const activeAccount = await client.query(
-      'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
-      [work.account_id],
-    );
     if (activeAccount.rowCount === 0) {
       await client.query(`UPDATE work_items SET status = 'accepted', queued_at = NULL WHERE id = $1`, [work.id]);
       await client.query(`UPDATE repository_imports SET status = 'accepted', updated_at = $2 WHERE id = $1`, [importing.id, outcome.now]);
@@ -621,9 +703,10 @@ async function finishImportWork(
       sourceId = outcome.source.id;
       snapshotId = outcome.source.snapshotId;
       await client.query(
-        `INSERT INTO repository_sources (id, account_id, project_id, url, ref, current_snapshot_id, created_at)
-         VALUES ($1, $2, $3, $4, $5, NULL, $6)`,
-        [sourceId, work.account_id, work.project_id, outcome.source.url, outcome.source.reference, outcome.now],
+        `INSERT INTO repository_sources (id, account_id, project_id, url, ref, current_snapshot_id, created_at, is_private)
+         VALUES ($1, $2, $3, $4, $5, NULL, $6, $7)`,
+        [sourceId, work.account_id, work.project_id, outcome.source.url, outcome.source.reference, outcome.now,
+          outcome.source.url.startsWith('local:') || parseInternalGitHosts().some((host) => host.host === new URL(outcome.source!.url).host.toLowerCase())],
       );
       await client.query(
         `INSERT INTO repository_snapshots
@@ -673,7 +756,7 @@ async function finishImportWork(
       type: outcome.eventType,
       now: outcome.now,
       causedBy: work.command_id,
-      refs: { projectId: work.project_id, repositoryImportId: importing.id, ...(sourceId ? { sourceId } : {}), ...(snapshotId ? { snapshotId } : {}) },
+      refs: { projectId: work.project_id, repositoryImportId: importing.id, workId: work.id, ...(sourceId ? { sourceId } : {}), ...(snapshotId ? { snapshotId } : {}) },
       data,
     });
     const workStatus = outcome.status === 'failed' ? 'failed' : 'completed';
@@ -690,7 +773,7 @@ async function finishImportWork(
   }
 }
 
-async function performImport(importing: ImportRow, timer?: RepositoryTimer): Promise<
+async function performImport(importing: ImportRow, timer?: RepositoryTimer, signal?: AbortSignal): Promise<
   | { readonly status: 'awaiting_reference'; readonly references: readonly RepositoryReference[] }
   | { readonly status: 'completed'; readonly reference: string; readonly commit: string; readonly report: RepositoryImportReport; readonly entries: readonly IncludedRepositoryEntry[] }
 > {
@@ -705,18 +788,42 @@ async function performImport(importing: ImportRow, timer?: RepositoryTimer): Pro
   const repositoryDirectory = join(temporaryDirectory, 'repository.git');
   const environment = gitEnvironment(home);
   let bridge: GitBridge | undefined;
+  let localSnapshot: { reference: string; close(): Promise<void> } | undefined;
   try {
     await mkdir(home, { recursive: true });
     await runGit(['init', '--bare', '--quiet', '--template=/dev/null', repositoryDirectory], environment);
-    bridge = await startGitBridge(importing.url, timer);
-    const remoteRefsOutput = await runGit(['ls-remote', '--heads', '--tags', bridge.url], environment);
-    const bridgeFailure = bridge.failure();
+    let sourceUrl: string;
+    let requested = importing.reference;
+    if (importing.url.startsWith('local:')) {
+      const root = process.env.MENTAT_REPOSITORY_ROOT;
+      if (!root || !importing.username || process.env.MENTAT_DEPLOYMENT_MODE === 'managed') {
+        throw new RepositoryImportFailure('configuration_error', 'Cartella locale non disponibile.');
+      }
+      const localSource = join(temporaryDirectory, 'local.git');
+      await runGit(['init', '--bare', '--quiet', '--template=/dev/null', localSource], environment);
+      try {
+        localSnapshot = await snapshotLocalRepository(root, importing.username, importing.url.slice(6), localSource, signal);
+        requested ??= localSnapshot.reference;
+      } catch (error) {
+        if (error instanceof LocalRepositoryError) throw new RepositoryImportFailure(
+          error.message.includes('limite di trasferimento') ? 'repository_transfer_limit' : 'local_repository_invalid', error.message,
+        );
+        throw new RepositoryImportFailure('local_repository_invalid', 'Percorso locale non consentito o non disponibile.');
+      }
+      bridge = await startLocalGitBridge(localSource, environment, signal);
+      sourceUrl = bridge.url;
+    } else {
+      bridge = await startGitBridge(importing.url, timer, signal);
+      sourceUrl = bridge.url;
+    }
+    const remoteRefsOutput = await runGit(['ls-remote', '--heads', '--tags', sourceUrl], environment);
+    const bridgeFailure = bridge?.failure();
     if (bridgeFailure) throw new RepositoryImportFailure(bridgeFailure.code, bridgeFailure.message, bridgeFailure.redirectUrl);
     const references = parseReferences(remoteRefsOutput);
-    if (references.length === 0) {
+    if (references.length === 0 && !requested?.match(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)) {
       throw new RepositoryImportFailure('no_references', 'Il repository non pubblica branch o tag importabili.');
     }
-    const selected = resolveRequestedReference(importing.reference, references);
+    const selected = resolveRequestedReference(requested, references);
     if (selected.choices) return { status: 'awaiting_reference', references: selected.choices };
     if (!selected.selected) {
       throw new RepositoryImportFailure('reference_not_found', 'Scegli un branch, un tag o un commit disponibile.');
@@ -725,9 +832,9 @@ async function performImport(importing: ImportRow, timer?: RepositoryTimer): Pro
     await runGit([
       '-C', repositoryDirectory,
       'fetch', '--quiet', '--depth=1', '--no-tags', '--no-recurse-submodules', '--filter=blob:limit=1000000',
-      bridge.url, fullReference,
+      sourceUrl, fullReference,
     ], environment);
-    const fetchFailure = bridge.failure();
+    const fetchFailure = bridge?.failure();
     if (fetchFailure) throw new RepositoryImportFailure(fetchFailure.code, fetchFailure.message, fetchFailure.redirectUrl);
     const commitOutput = await runGit(['-C', repositoryDirectory, 'rev-parse', 'FETCH_HEAD^{commit}'], environment);
     const commit = commitOutput.toString('ascii').trim();
@@ -769,6 +876,7 @@ async function performImport(importing: ImportRow, timer?: RepositoryTimer): Pro
     throw new RepositoryImportFailure('repository_unavailable', 'Il repository non è disponibile o non è leggibile.');
   } finally {
     await bridge?.close().catch(() => undefined);
+    await localSnapshot?.close().catch(() => undefined);
     await rm(temporaryDirectory, { recursive: true, force: true });
   }
 }
@@ -778,12 +886,13 @@ async function processLockedRepositoryImport(
   now: () => Date,
   workId: string,
   timer?: RepositoryTimer,
+  signal?: AbortSignal,
 ): Promise<void> {
   const start = await startImportWork(database, workId, now());
   if (!start) return;
   const { work, importing, lease } = start;
   try {
-    const result = await performImport(importing, timer);
+    const result = await performImport(importing, timer, signal);
     if (result.status === 'awaiting_reference') {
       await finishImportWork(database, work, importing, lease, {
         status: 'awaiting_reference',
@@ -860,20 +969,60 @@ export async function recoverInterruptedRepositoryImports(database: DatabaseConn
       client.release();
     }
   }
+  const directories = await readdir(tmpdir());
+  const candidates = directories.flatMap((name) => {
+    const match = /^mentat-repository-([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})-/i.exec(name);
+    return match?.[1] ? [match[1]] : [];
+  });
+  if (candidates.length === 0) return;
+  const abandoned = await database.pool.query<{ id: string }>(
+    `SELECT work_id AS id FROM repository_imports WHERE status = 'cancelled' AND work_id = ANY($1::uuid[])`,
+    [candidates],
+  );
+  for (const { id } of abandoned.rows) {
+    const prefix = `mentat-repository-${id}-`;
+    const matching = directories.filter((name) => name.startsWith(prefix));
+    if (matching.length === 0) continue;
+    const client = await database.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const lock = await client.query<{ acquired: boolean }>(
+        'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired',
+        [importLockKey(id)],
+      );
+      if (lock.rows[0]?.acquired) {
+        for (const name of matching) await rm(join(tmpdir(), name), { recursive: true, force: true });
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
 }
 
 export async function processRepositoryImport(database: DatabaseConnection, now: () => Date, workId: string): Promise<void> {
   const client = await database.pool.connect();
   let acquired = false;
+  const cancellation = new AbortController();
+  const onNotification = (notification: { channel: string; payload?: string }) => {
+    if (notification.channel === 'repository_import_cancelled' && notification.payload === workId) cancellation.abort();
+  };
   try {
+    client.on('notification', onNotification);
+    await client.query('LISTEN repository_import_cancelled');
     const lock = await client.query<{ acquired: boolean }>(
       'SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS acquired',
       [importLockKey(workId)],
     );
     acquired = lock.rows[0]?.acquired === true;
-    if (acquired) await processLockedRepositoryImport(database, now, workId);
+    if (acquired) await processLockedRepositoryImport(database, now, workId, undefined, cancellation.signal);
   } finally {
     try {
+      await client.query('UNLISTEN repository_import_cancelled');
+      client.off('notification', onNotification);
       if (acquired) await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [importLockKey(workId)]);
     } finally {
       client.release();

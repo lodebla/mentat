@@ -27,6 +27,7 @@ import {
   ApproveRoadmapRequestSchema,
   SetSearchExclusionRequestSchema,
   ImportRepositoryRequestSchema,
+  LocalRepositoryListSchema,
   RepositoryFileSchema,
   RepositoryImportReportViewSchema,
   EventHistoryPageSchema,
@@ -449,6 +450,9 @@ export class MentatClient {
       ProjectArchiveResponseSchema,
     );
   }
+  async listLocalRepositories(): Promise<{ repositories: string[] }> {
+    return this.request('/api/repositories/local', { method: 'GET' }, LocalRepositoryListSchema);
+  }
   async importRepository(projectId: string, input: ImportRepositoryRequest): Promise<AcceptedReceipt> {
     if (!Value.Check(ImportRepositoryRequestSchema, input)) throw new TypeError('Invalid repository-import command.');
     return this.request(
@@ -457,6 +461,15 @@ export class MentatClient {
       AcceptedReceiptSchema,
     );
   }
+  async cancelRepositoryImport(projectId: string, input: ArchiveProjectRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(ArchiveProjectRequestSchema, input)) throw new TypeError('Invalid cancellation command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/cancel_repository_import`,
+      { method: 'POST', body: JSON.stringify(input) },
+      CompletedReceiptSchema,
+    );
+  }
+
 
   async getRepositoryImportReport(projectId: string, reason?: string): Promise<RepositoryImportReportView> {
     const query = reason === undefined ? '' : `?reason=${encodeURIComponent(reason)}`;
