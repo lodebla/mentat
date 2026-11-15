@@ -29,9 +29,19 @@ export class WorkerSlots {
 
   async recover(): Promise<void> {
     await this.database.pool.query(
-      `UPDATE worker_executions e SET completed_at = $1, outcome = 'interrupted'
-       WHERE completed_at IS NULL AND NOT EXISTS
-         (SELECT 1 FROM pg_stat_activity a WHERE a.pid = e.backend_pid AND a.backend_start = e.backend_started_at)`,
+      `WITH interrupted AS (
+         UPDATE worker_executions e SET completed_at = $1, outcome = 'interrupted'
+         WHERE completed_at IS NULL AND NOT EXISTS
+           (SELECT 1 FROM pg_stat_activity a WHERE a.pid = e.backend_pid AND a.backend_start = e.backend_started_at)
+         RETURNING e.id, e.work_id, e.slot
+       ), reset_work AS (
+         UPDATE work_items w SET queued_at = NULL
+         WHERE w.status = 'accepted' AND EXISTS (SELECT 1 FROM interrupted i WHERE i.work_id = w.id AND i.slot IS NULL)
+           AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id = w.id AND e.completed_at IS NULL AND e.id NOT IN (SELECT id FROM interrupted))
+       )
+       UPDATE model_verifications v SET queued_at = NULL
+       WHERE v.status = 'queued' AND EXISTS (SELECT 1 FROM interrupted i WHERE i.work_id = v.work_id AND i.slot IS NULL)
+         AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id = v.work_id AND e.completed_at IS NULL AND e.id NOT IN (SELECT id FROM interrupted))`,
       [this.now()],
     );
   }
