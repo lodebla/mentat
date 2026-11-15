@@ -2,12 +2,19 @@ import { expect, test } from '@playwright/test';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
 
 let environment: TestEnvironment;
+let previousHosts: string | undefined;
 
 test.beforeAll(async () => {
+  previousHosts = process.env.MENTAT_GIT_INTERNAL_HOSTS;
+  process.env.MENTAT_GIT_INTERNAL_HOSTS = 'forge.example.test';
   environment = await createTestEnvironment({ startWeb: true, startWorker: true });
 });
 
-test.afterAll(async () => { await environment?.close(); });
+test.afterAll(async () => {
+  await environment?.close();
+  if (previousHosts === undefined) delete process.env.MENTAT_GIT_INTERNAL_HOSTS;
+  else process.env.MENTAT_GIT_INTERNAL_HOSTS = previousHosts;
+});
 
 test('shows the provider disclosure before importing an unauthenticated intranet repository', async ({ browser }) => {
   const context = await browser.newContext({ baseURL: environment.baseUrl ?? undefined });
