@@ -53,6 +53,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
     const concept = roadmap?.concepts.find((item) => item.id === turn.node_id);
     const connected = roadmap?.concepts.filter((item) => concept?.prerequisiteIds.includes(item.id) || item.prerequisiteIds.includes(turn.node_id)) ?? [];
     const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, conversation };
+    let internalReads = 0;
     const readNodeForTurn = async (conceptId: string): Promise<unknown> => {
       const recorded = await pool.query(
         `UPDATE tutor_turns t SET read_sources = t.read_sources || jsonb_build_array($2::text)
@@ -61,6 +62,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
         [turnId, conceptId],
       );
       if (!recorded.rowCount) throw new Error('Tutor turn was superseded.');
+      internalReads++;
       await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
       return readNode(conceptId);
     };
@@ -73,7 +75,8 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
     const history: CycleAttempt[] = [];
     let waitedMs = 0;
     let rejections = 0;
-    const invoke = () => runTutorAgent({ session, context, conceptId: turn.node_id, consecutiveExplains, readNode: readNodeForTurn, hasRepository: project.rows[0]?.has_repository ?? false, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, silenceTimeoutMs: readLimits().modelSilenceMs, onInvocationStart: async () => {
+    const limits = readLimits();
+    const invoke = () => runTutorAgent({ session, context, conceptId: turn.node_id, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository: project.rows[0]?.has_repository ?? false, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
         JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
         WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);
@@ -113,7 +116,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
         break;
       } catch (error) {
         if (!(error instanceof TutorProviderError)) throw error;
-        const next = decideNextInvocation('tutor', history);
+        const next = decideNextInvocation('tutor', history, limits.tutorCorrections);
         if (next.action !== 'send') throw error;
         if (next.reason === 'after_rejection') {
           const wait = waitAfterRejection({ mode: 'interactive', consecutiveRejections: ++rejections, waitedMs, ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }) });

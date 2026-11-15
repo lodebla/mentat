@@ -1,6 +1,6 @@
 import { Agent, type AgentTool } from '@earendil-works/pi-agent-core';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
-import { judgeTutorResponse, type TutorTurnState } from '@mentat/engine';
+import { DEFAULT_TUTOR_TURN_LIMITS, judgeTutorResponse, type TutorTurnState } from '@mentat/engine';
 import { createTutorToolRegistry, type AskArgs, type ExplainArgs } from './tutor-tools';
 import { ProviderUsageObserver, type ObservedUsage } from './provider-usage';
 import type { PiModelSession } from './provider-session';
@@ -23,6 +23,8 @@ export async function runTutorAgent(input: {
   readonly conceptId: string;
   readonly consecutiveExplains: number;
   readonly rejectedResponses?: number;
+  readonly correctionLimit?: number;
+  readonly previousInternalReads?: number;
   readonly hasRepository?: boolean;
   readonly readNode: (conceptId: string) => Promise<unknown>;
   readonly silenceTimeoutMs: number;
@@ -32,10 +34,11 @@ export async function runTutorAgent(input: {
   readonly onMessage?: (message: AssistantMessage, usage: ObservedUsage | undefined, reportedUsd: number | undefined, accepted: boolean, status: number | undefined, retryAfterMs: number | undefined, rejectionReason: string | undefined) => Promise<void>;
 }): Promise<TutorAgentAction> {
   const registry = createTutorToolRegistry();
+  const limits = { ...DEFAULT_TUTOR_TURN_LIMITS, rejectedResponses: input.correctionLimit ?? DEFAULT_TUTOR_TURN_LIMITS.rejectedResponses };
   const definitions = registry.tools.filter((tool) => tool.name === 'ask' || tool.name === 'explain' || tool.name === 'read_node');
   let result: TutorAgentAction | undefined;
   let rejected = input.rejectedResponses ?? 0;
-  let internalReads = 0;
+  let internalReads = input.previousInternalReads ?? 0;
   let readCompleted = false;
   let providerStatus: number | undefined;
   let receivedToken = false;
@@ -94,7 +97,7 @@ export async function runTutorAgent(input: {
       const calls = assistantMessage.content.filter((item) => item.type === 'toolCall');
       const state: TutorTurnState = { mode: 'study', rephrase: false, consecutiveOrdinaryExplains: input.consecutiveExplains, internalReads, hasRepository: input.hasRepository ?? false, rejectedResponses: rejected, learnerRequestedNext: false };
       const parsed = calls.map((call) => registry.parse(call.name, call.arguments));
-      const decision = judgeTutorResponse(state, parsed.map((entry) => entry.call));
+      const decision = judgeTutorResponse(state, parsed.map((entry) => entry.call), limits);
       if (decision.decision === 'run_internal_tool') return undefined;
       if (decision.decision !== 'confirm_action') {
         return { block: true, reason: decision.decision === 'reject' ? decision.feedback : 'Azione non disponibile.' };
@@ -106,7 +109,7 @@ export async function runTutorAgent(input: {
     finishTurn: async ({ message }) => {
       const calls = message.content.filter((item) => item.type === 'toolCall');
       const state: TutorTurnState = { mode: 'study', rephrase: false, consecutiveOrdinaryExplains: input.consecutiveExplains, internalReads, hasRepository: input.hasRepository ?? false, rejectedResponses: rejected, learnerRequestedNext: false };
-      const decision = judgeTutorResponse(state, calls.map((call) => registry.parse(call.name, call.arguments).call));
+      const decision = judgeTutorResponse(state, calls.map((call) => registry.parse(call.name, call.arguments).call), limits);
       const rejectionReason = result || readCompleted || message.stopReason === 'error' || message.stopReason === 'aborted' ? undefined : decision.decision === 'reject' ? decision.reason : 'wrong_concept';
       await input.onMessage?.(message, usageObserver.value(), usageObserver.providerReportedUsd(), result !== undefined || readCompleted, providerStatus, retryAfterMs, rejectionReason);
       if (message.stopReason === 'error' || message.stopReason === 'aborted') {
@@ -116,7 +119,7 @@ export async function runTutorAgent(input: {
       if (result) return { action: 'end' };
       if (readCompleted) { readCompleted = false; return { action: 'continue' }; }
       rejected++;
-      if (rejected >= 3) return { action: 'end' };
+      if (rejected >= limits.rejectedResponses) return { action: 'end' };
       agent.steer({ role: 'user', content: [{ type: 'text', text: decision.decision === 'reject' ? decision.feedback : 'Usa il nodo attivo e scegli una sola azione ammessa.' }], timestamp: Date.now() });
       return { action: 'continue' };
     },
@@ -131,7 +134,7 @@ export async function runTutorAgent(input: {
         const call = calls[0];
         if (calls.length === 1 && call && (call.name === 'ask' || call.name === 'explain')) {
           const state: TutorTurnState = { mode: 'study', rephrase: false, consecutiveOrdinaryExplains: input.consecutiveExplains, internalReads, hasRepository: input.hasRepository ?? false, rejectedResponses: rejected, learnerRequestedNext: false };
-          const decision = judgeTutorResponse(state, [{ kind: 'pedagogical', action: call.name }]);
+          const decision = judgeTutorResponse(state, [{ kind: 'pedagogical', action: call.name }], limits);
           const args = call.arguments as { conceptId?: unknown; presentation?: { message?: unknown } };
           if (decision.decision === 'confirm_action' && args.conceptId === input.conceptId && typeof args.presentation?.message === 'string' && args.presentation.message) {
             await input.onProvisional?.(args.presentation.message);
