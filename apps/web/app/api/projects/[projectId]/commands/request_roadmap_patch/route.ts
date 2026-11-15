@@ -21,7 +21,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
   if (!Value.Check(RequestRoadmapPatchSchema, input)) return errorResponse('invalid_request', 'Provide a valid patch request.', 400);
   const payload = { expectedRoadmapVersion: input.expectedRoadmapVersion, ...(input.expectedPatchVersion === undefined ? {} : { expectedPatchVersion: input.expectedPatchVersion }), request: input.request };
   const client = await state.database.pool.connect();
-  let workId = randomUUID();
+  let workId: string = randomUUID();
   let receipt: AcceptedReceipt;
   try {
     await client.query('BEGIN');

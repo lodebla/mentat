@@ -623,6 +623,26 @@ export const RoadmapPatchOperationSchema = Type.Union([
   Type.Object({ type: Type.Literal('remove_performance'), performanceId: Type.String({ minLength: 1 }) }, { additionalProperties: false }),
 ]);
 export const RoadmapPatchOutputSchema = Type.Object({ operations: Type.Array(RoadmapPatchOperationSchema, { minItems: 1 }) }, { additionalProperties: false });
+const PatchReferenceRewriteSchema = Type.Object({
+  owner: Type.Object({ kind: Type.Union([Type.Literal('concept'), Type.Literal('performance')]), id: Type.String() }, { additionalProperties: false }),
+  replacedConceptId: Type.String(), replacementConceptIds: Type.Array(Type.String()),
+}, { additionalProperties: false });
+const PatchEffectSchema = Type.Union([
+  Type.Object({ type: Type.Literal('concept_added'), conceptId: Type.String(), targetIds: Type.Array(Type.String()), targetProgress: Type.Literal('new_targets_without_inherited_evidence') }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('concept_archived'), conceptId: Type.String(), targetIds: Type.Array(Type.String()), evidencePreserved: Type.Literal(true), historicalMilestonesAndAccessesPreserved: Type.Literal(true), removedReferences: Type.Array(PatchReferenceRewriteSchema) }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('concepts_split'), sourceConceptId: Type.String(), newConceptIds: Type.Array(Type.String()), targetIds: Type.Array(Type.String()), targetAssignments: Type.Array(Type.Object({ targetId: Type.String(), conceptId: Type.String() }, { additionalProperties: false })), targetProgress: Type.Literal('derived_from_transferred_targets'), rewrittenReferences: Type.Array(PatchReferenceRewriteSchema) }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('concepts_merged'), sourceConceptIds: Type.Array(Type.String()), mergedConceptId: Type.String(), targetIds: Type.Array(Type.String()), targetProgress: Type.Literal('derived_from_transferred_targets'), rewrittenReferences: Type.Array(PatchReferenceRewriteSchema) }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('prerequisite_changed'), action: Type.Union([Type.Literal('added'), Type.Literal('removed')]), conceptId: Type.String(), prerequisiteId: Type.String() }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('target_revision_created'), targetId: Type.String(), previousRevision: Type.String(), currentRevision: Type.String(), requiresReconfirmation: Type.Literal(true), historicalEvidencePreserved: Type.Literal(true) }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('target_replaced'), oldTargetId: Type.String(), newTargetId: Type.String(), archivedAt: IsoDateTimeSchema, inheritedEvidence: Type.Literal(false) }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('performance_changed'), action: Type.Union([Type.Literal('added'), Type.Literal('updated'), Type.Literal('removed')]), performanceId: Type.String(), previous: Type.Optional(PatchPerformanceSchema), current: Type.Optional(PatchPerformanceSchema) }, { additionalProperties: false }),
+]);
+const PatchPreviewSchema = Type.Object({
+  ...RoadmapProposalSchema.properties,
+  archivedConcepts: Type.Optional(Type.Array(Type.Object({ concept: PatchConceptSchema, targetIds: Type.Array(Type.String()), archivedAt: IsoDateTimeSchema }, { additionalProperties: false }))),
+  archivedTargets: Type.Optional(Type.Array(Type.Object({ target: RoadmapProposalSchema.properties.targets.items, archivedAt: IsoDateTimeSchema }, { additionalProperties: false }))),
+  targetRevisionHistory: Type.Optional(Type.Array(Type.Object({ target: RoadmapProposalSchema.properties.targets.items, supersededAt: IsoDateTimeSchema, supersededByRevision: Type.String() }, { additionalProperties: false }))),
+}, { additionalProperties: false });
 export const RequestRoadmapPatchSchema = Type.Object({
   commandId: UuidV7Schema,
   expectedRoadmapVersion: Type.Integer({ minimum: 1 }),
@@ -638,8 +658,8 @@ export const RoadmapPatchViewSchema = Type.Object({
   request: Type.String(),
   status: Type.Union([Type.Literal('pending'), Type.Literal('proposed'), Type.Literal('failed')]),
   operations: Type.Array(RoadmapPatchOperationSchema),
-  effects: Type.Array(Type.Unknown()),
-  preview: Type.Union([Type.Unknown(), Type.Null()]),
+  effects: Type.Array(PatchEffectSchema),
+  preview: Type.Union([PatchPreviewSchema, Type.Null()]),
   issues: Type.Array(RoadmapIssueSchema),
   failure: Type.Union([Type.String(), Type.Null()]),
   createdAt: IsoDateTimeSchema,

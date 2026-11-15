@@ -1,0 +1,90 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import type { ProjectSnapshot, RequestRoadmapPatch } from '@mentat/contract';
+import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
+
+type Patch = NonNullable<ProjectSnapshot['roadmapPatch']>;
+
+function describeOperation(operation: Patch['operations'][number]): string {
+  switch (operation.type) {
+    case 'add_concept': return `Aggiungi il nodo ${operation.concept.title} con ${operation.targets.length} target.`;
+    case 'remove_concept': return `Archivia il nodo ${operation.conceptId}.`;
+    case 'add_prerequisite': return `Aggiungi ${operation.prerequisiteId} come prerequisito di ${operation.conceptId}.`;
+    case 'remove_prerequisite': return `Rimuovi ${operation.prerequisiteId} dai prerequisiti di ${operation.conceptId}.`;
+    case 'split_concept': return `Dividi ${operation.conceptId} nei nodi ${operation.concepts.map((node) => node.title).join(', ')}.`;
+    case 'merge_concepts': return `Unisci ${operation.conceptIds.join(', ')} nel nodo ${operation.concept.title}.`;
+    case 'update_target': return operation.change.kind === 'same_objective' ? `Rivedi il target ${operation.targetId}: ${operation.change.statement}, livello ${operation.change.requiredLevel}.` : `Sostituisci il target ${operation.targetId} con ${operation.change.target.statement}.`;
+    case 'upsert_performance': return `Modifica la prestazione: ${operation.performance.description}.`;
+    case 'remove_performance': return `Rimuovi la prestazione ${operation.performanceId}.`;
+  }
+}
+
+function describeEffect(effect: Patch['effects'][number]): string {
+  switch (effect.type) {
+    case 'concept_added': return `Nuovi target ${effect.targetIds.join(', ')} senza evidenze ereditate.`;
+    case 'concept_archived': return `Il nodo ${effect.conceptId} e i target ${effect.targetIds.join(', ')} saranno archiviati; evidenze, progresso storico e accessi restano conservati. Riferimenti rimossi: ${effect.removedReferences.map((ref) => `${ref.owner.kind} ${ref.owner.id} → ${ref.replacedConceptId}`).join(', ') || 'nessuno'}.`;
+    case 'concepts_split': return `I target ${effect.targetIds.join(', ')} mantengono gli ID; il progresso deriva dai target trasferiti. Riferimenti trasformati: ${effect.rewrittenReferences.map((ref) => `${ref.owner.id}: ${ref.replacedConceptId} → ${ref.replacementConceptIds.join(', ')}`).join('; ') || 'nessuno'}.`;
+    case 'concepts_merged': return `I target ${effect.targetIds.join(', ')} mantengono gli ID; il progresso deriva dai target trasferiti. Riferimenti trasformati: ${effect.rewrittenReferences.map((ref) => `${ref.owner.id}: ${ref.replacedConceptId} → ${ref.replacementConceptIds.join(', ')}`).join('; ') || 'nessuno'}.`;
+    case 'prerequisite_changed': return `Dipendenza ${effect.action === 'added' ? 'aggiunta' : 'rimossa'}: ${effect.prerequisiteId} → ${effect.conceptId}; le evidenze restano invariate.`;
+    case 'target_revision_created': return `Il target ${effect.targetId} passa dalla revisione ${effect.previousRevision} alla ${effect.currentRevision}; le evidenze storiche restano e il target va riconfermato.`;
+    case 'target_replaced': return `Il target ${effect.oldTargetId} viene archiviato; il nuovo target ${effect.newTargetId} è senza evidenze ereditate.`;
+    case 'performance_changed': return `Prestazione ${effect.action === 'added' ? 'aggiunta' : effect.action === 'removed' ? 'rimossa' : 'modificata'}: ${effect.current?.description ?? effect.previous?.description ?? effect.performanceId}.`;
+  }
+}
+
+export function RoadmapPatchCard({ snapshot, client, onReload }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void }) {
+  const patch = snapshot.roadmapPatch;
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [pending, setPending] = useState<RequestRoadmapPatch | null>(null);
+  const key = `mentat.patch-command.${snapshot.projectId}`;
+  useEffect(() => {
+    const saved = localStorage.getItem(key);
+    if (saved) { try { setPending(JSON.parse(saved) as RequestRoadmapPatch); } catch { localStorage.removeItem(key); } }
+  }, [key]);
+  async function send(command: RequestRoadmapPatch) {
+    setBusy(true);
+    setPending(command);
+    localStorage.setItem(key, JSON.stringify(command));
+    try {
+      await client.requestRoadmapPatch(snapshot.projectId, command);
+      localStorage.removeItem(key);
+      setPending(null);
+      setText('');
+      setMessage('Richiesta inviata; attendo il fatto confermato.');
+      onReload(await client.getProject(snapshot.projectId));
+    } catch (error) {
+      if (error instanceof MentatApiError && (error.code === 'stale' || error.code === 'conflict')) {
+        localStorage.removeItem(key);
+        setPending(null);
+        onReload(await client.getProject(snapshot.projectId));
+      }
+      setMessage(error instanceof Error ? error.message : 'Richiesta non confermata. Puoi riprovare.');
+    } finally { setBusy(false); }
+  }
+  function requestPatch() {
+    if (!snapshot.roadmap || !text.trim()) return;
+    void send({ commandId: newCommandId(), expectedRoadmapVersion: snapshot.roadmap.version, ...(patch ? { expectedPatchVersion: patch.version } : {}), request: text.trim() });
+  }
+  return <section id={`patch-card-${snapshot.projectId}`} aria-label={patch ? 'Proposta di patch' : 'Richiesta di patch'}>
+    {patch && <>
+      <h3>Proposta {patch.version} di patch</h3>
+      <p>Versione di base della roadmap: {patch.baseVersion}. Richiesta: {patch.request}</p>
+      {patch.status === 'pending' && <p>Proposta in preparazione. Puoi disconnetterti senza interrompere il lavoro.</p>}
+      {patch.status === 'failed' && <p role="alert">Proposta non disponibile: {patch.failure}. Puoi chiedere una nuova modifica.</p>}
+      {patch.status === 'proposed' && <>
+        <p>Questa è un'anteprima: nessuna modifica è stata applicata.</p>
+        <h4>Operazioni</h4><ol>{patch.operations.map((operation, index) => <li key={index}>{describeOperation(operation)}</li>)}</ol>
+        <h4>Effetti su target, progresso ed evidenze</h4><ul>{patch.effects.map((effect, index) => <li key={index}>{describeEffect(effect)}</li>)}</ul>
+        {patch.issues.length > 0 && <><h4>Controlli della struttura</h4><ul>{patch.issues.map((issue, index) => <li key={index}><strong>{issue.severity === 'blocking' ? 'Impedimento' : 'Avviso'}:</strong> {issue.message}</li>)}</ul></>}
+      </>}
+    </>}
+    <label htmlFor={`patch-request-${snapshot.projectId}`}>{patch ? 'Chiedi una modifica' : 'Modifica del percorso'}</label>
+    <textarea id={`patch-request-${snapshot.projectId}`} value={text} onChange={(event) => setText(event.target.value)} maxLength={5000} />
+    <button type="button" disabled={busy || !!pending || !text.trim()} onClick={requestPatch}>{patch ? 'Richiedi modifica' : 'Richiedi patch'}</button>
+    {pending && <button type="button" disabled={busy} onClick={() => void send(pending)}>Riprova invio precedente</button>}
+    <p aria-live="polite">{message}</p>
+  </section>;
+}

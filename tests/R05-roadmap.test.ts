@@ -15,6 +15,7 @@ let performanceId = '';
 let projectId = '';
 let invalidResponses = 0;
 let warningResponses = 0;
+let invalidPatchResponses = 0;
 let providerFaults = 0;
 let providerCalls = 0;
 let holdProvider: (() => void) | null = null;
@@ -65,9 +66,11 @@ beforeAll(async () => {
         ],
       };
       const isPatch = requestBody.includes('propose_roadmap_patch');
+      const patchOutput = isPatch && invalidPatchResponses > 0 ? { operations: [{ type: 'add_prerequisite', conceptId: 'joins', prerequisiteId: 'joins' }] } : patch;
+      if (isPatch && invalidPatchResponses > 0) invalidPatchResponses -= 1;
       const respond = () => {
       response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
-      response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: isPatch ? 'propose_roadmap_patch' : 'propose_roadmap', arguments: JSON.stringify(isPatch ? patch : proposal) } }] }, finish_reason: null }] })}\n\n`);
+      response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: isPatch ? 'propose_roadmap_patch' : 'propose_roadmap', arguments: JSON.stringify(isPatch ? patchOutput : proposal) } }] }, finish_reason: null }] })}\n\n`);
       response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"local-test-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
       response.end('data: [DONE]\n\n');
       };
@@ -162,7 +165,99 @@ it('accepts a structural change after approval without changing the active roadm
   const restored = await client.getProject(projectId);
   expect(restored.roadmapPatch).toMatchObject({ version: 2, previousWorkId: current.roadmapPatch!.workId, baseVersion: command.expectedRoadmapVersion });
   expect(restored.roadmap).toEqual(before.roadmap);
+  const replay = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/commands/request_roadmap_patch`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(revision) });
+  expect(await replay.json()).toEqual(await revised.json());
+  const stale = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/commands/request_roadmap_patch`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...revision, commandId: newCommandId(), expectedPatchVersion: 1 }) });
+  expect(stale.status).toBe(409);
+  let settled = await client.getProject(projectId);
+  while (Date.now() < deadline && settled.roadmapPatch?.status === 'pending') { await delay(200); settled = await client.getProject(projectId); }
+  expect(settled.roadmapPatch).toMatchObject({ version: 2, status: 'proposed', previousWorkId: current.roadmapPatch!.workId });
+  const history = await client.getProjectEventHistory(projectId);
+  expect(history.events.filter((event) => event.type === 'roadmap_patch_requested')).toHaveLength(2);
+  expect(history.events.filter((event) => event.type === 'roadmap_patch_proposed')).toHaveLength(2);
+  await environment.restart();
+  const reconnected = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  expect((await reconnected.getProject(projectId)).roadmapPatch).toEqual(settled.roadmapPatch);
 }, 90_000);
+
+it('keeps a newer patch current when an older provider result arrives late', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  const before = await client.getProject(projectId);
+  const held = Promise.withResolvers<void>();
+  holdProvider = () => held.resolve();
+  const send = (request: string, expectedPatchVersion: number) => authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/commands/request_roadmap_patch`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ commandId: newCommandId(), expectedRoadmapVersion: before.roadmap!.version, expectedPatchVersion, request }),
+  });
+  try {
+    expect((await send('Prima proposta', 2)).status).toBe(202);
+    await held.promise;
+    holdProvider = null;
+    expect((await send('Proposta più recente', 3)).status).toBe(202);
+    const deadline = Date.now() + 30_000;
+    let latest = await client.getProject(projectId);
+    while (Date.now() < deadline && latest.roadmapPatch?.status === 'pending') { await delay(200); latest = await client.getProject(projectId); }
+    expect(latest.roadmapPatch).toMatchObject({ version: 4, status: 'proposed', request: 'Proposta più recente' });
+    releaseProvider?.();
+    releaseProvider = null;
+    await delay(1000);
+    expect((await client.getProject(projectId)).roadmapPatch).toEqual(latest.roadmapPatch);
+    expect((await client.getProject(projectId)).roadmap).toEqual(before.roadmap);
+  } finally {
+    holdProvider = null;
+    releaseProvider?.();
+    releaseProvider = null;
+  }
+}, 90_000);
+
+it('shows deterministic blocking issues after finite corrections instead of declaring the patch valid', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  const before = await client.getProject(projectId);
+  invalidPatchResponses = 8;
+  const calls = providerCalls;
+  const response = await client.requestRoadmapPatch(projectId, { commandId: newCommandId(), expectedRoadmapVersion: before.roadmap!.version, expectedPatchVersion: before.roadmapPatch!.version, request: 'Cambia il percorso' });
+  expect(response.status).toBe('accepted');
+  const deadline = Date.now() + 30_000;
+  let snapshot = await client.getProject(projectId);
+  while (Date.now() < deadline && snapshot.roadmapPatch?.status === 'pending') { await delay(200); snapshot = await client.getProject(projectId); }
+  expect(snapshot.roadmapPatch).toMatchObject({ status: 'proposed', issues: expect.arrayContaining([expect.objectContaining({ severity: 'blocking' })]) });
+  expect(snapshot.roadmap).toEqual(before.roadmap);
+  expect(providerCalls - calls).toBe(8);
+}, 90_000);
+
+it('recovers a received patch after worker interruption without invoking the provider again', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  const before = await client.getProject(projectId);
+  const arrived = Promise.withResolvers<void>();
+  holdProvider = arrived.resolve;
+  const calls = providerCalls;
+  await client.requestRoadmapPatch(projectId, { commandId: newCommandId(), expectedRoadmapVersion: before.roadmap!.version, expectedPatchVersion: before.roadmapPatch!.version, request: 'Rivedi la patch' });
+  await arrived.promise;
+  const pool = createDatabase(environment.databaseUrl).pool;
+  const blocker = await pool.connect();
+  try {
+    await blocker.query('BEGIN');
+    await blocker.query('SELECT id FROM projects WHERE id = $1 FOR UPDATE', [projectId]);
+    holdProvider = null;
+    releaseProvider?.();
+    releaseProvider = null;
+    await delay(2000);
+    await environment.killWorkers();
+    await blocker.query('ROLLBACK');
+  } finally {
+    holdProvider = null;
+    releaseProvider?.();
+    releaseProvider = null;
+    blocker.release();
+    await pool.end();
+  }
+  await environment.startWorker();
+  const deadline = Date.now() + 30_000;
+  let snapshot = await client.getProject(projectId);
+  while (Date.now() < deadline && snapshot.roadmapPatch?.status === 'pending') { await delay(100); snapshot = await client.getProject(projectId); }
+  expect(snapshot.roadmapPatch).toMatchObject({ status: 'proposed', request: 'Rivedi la patch' });
+  expect(snapshot.roadmap).toEqual(before.roadmap);
+  expect(providerCalls - calls).toBe(1);
+}, 120_000);
 
 it('uses finite corrections and one new cycle, then refuses a blocking proposal', async () => {
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
