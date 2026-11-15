@@ -261,6 +261,14 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       }
       return;
     }
+    if (event.type === 'conversation_updated') {
+      setProjectSnapshots((current) => {
+        const existing = current.get(event.projectId);
+        if (!existing || existing.asOfSeq > event.seq) return current;
+        return new Map(current).set(event.projectId, { ...existing, conversation: event.data, asOfSeq: event.seq });
+      });
+      return;
+    }
     if (event.type === 'session_switched') {
       setProjects((current) => current.map((project) => project.projectId === event.projectId
         ? { ...project, asOfSeq: Math.max(project.asOfSeq, event.seq) }
@@ -269,6 +277,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         const existing = current.get(event.projectId);
         if (!existing || existing.asOfSeq > event.seq) return current;
         return new Map(current).set(event.projectId, { ...existing, focus: event.data, asOfSeq: event.seq });
+      });
+      void client.getProject(event.projectId).then((snapshot) => {
+        if (active.current) applySnapshot(snapshot);
+      }).catch(() => {
+        if (active.current) setMessage('Ricarica il progetto per ritrovare la conversazione.');
       });
       const activeSession = event.data.sessions.find((session) => session.sessionId === event.data.activeSessionId);
       if (!staleFocusProjects.current.has(event.projectId)) {

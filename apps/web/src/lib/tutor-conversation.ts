@@ -5,6 +5,7 @@ import { appendProjectEvent, getModelConfiguration, listActiveModelConfiguration
 import { costOfInvocation } from '@mentat/engine';
 import { createPiModelSession, runTutorAgent } from '@mentat/llm';
 import { readProviderSecrets } from '../../../worker/src/provider-verifications';
+import { readLimits } from '../../../../packages/instance/src/limits';
 import type { WebRuntime } from './runtime';
 
 export async function processTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> {
@@ -27,18 +28,24 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
     const modelConfiguration = configuration as ModelConfigurationRequest;
     const secrets = await readProviderSecrets(runtime.vault, modelConfiguration, turn.account_id, () => runtime.clock.now());
     const session = createPiModelSession({ configuration: modelConfiguration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
-    const conversation = await readConversation(pool, turn.project_id);
+    const conversation = await readConversation(pool, turn.project_id, turn.session_id);
+    const roadmap = await pool.query<{ proposal: unknown }>('SELECT proposal FROM project_roadmaps WHERE project_id=$1', [turn.project_id]);
+    const context = { conceptId: turn.node_id, roadmap: roadmap.rows[0]?.proposal ?? null, conversation };
     const prior = await pool.query<{ action: string }>("SELECT action FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' ORDER BY seq DESC", [turn.session_id]);
     let consecutiveExplains = 0;
     for (const entry of prior.rows) { if (entry.action !== 'explain') break; consecutiveExplains++; }
-    attemptId = randomUUID();
-    await pool.query("INSERT INTO provider_attempts (id, tutor_turn_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, cost_provenance) VALUES ($1,$2,$2,$2,$3,'tutor',1,'sending',$4,'unknown')", [attemptId, turnId, record.modelConfigId, runtime.clock.now()]);
-    const start = performance.now();
-    const action = await runTutorAgent({ session, context: conversation, conceptId: turn.node_id, consecutiveExplains, onMessage: async (message) => {
-      const usage = message.usage;
-      const tokenUsage = usage ? { input: usage.input, output: usage.output, cacheRead: usage.cacheRead, cacheWrite: usage.cacheWrite } : undefined;
-      const cost = costOfInvocation({ attemptClass: 'received', accessMode: modelConfiguration.accessMode, ...(tokenUsage ? { usage: tokenUsage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) });
-      await pool.query("UPDATE provider_attempts SET status='received', attempt_class='received', completed_at=$2, duration_ms=$3, token_usage=$4::jsonb, cost_usd=$5, cost_provenance=$6 WHERE id=$1", [attemptId, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(tokenUsage ?? null), cost.usd, cost.provenance]);
+    let attemptNumber = 0;
+    let start = 0;
+    const action = await runTutorAgent({ session, context, conceptId: turn.node_id, consecutiveExplains, silenceTimeoutMs: readLimits().modelSilenceMs, onInvocationStart: async () => {
+      attemptId = randomUUID();
+      attemptNumber++;
+      start = performance.now();
+      await pool.query("INSERT INTO provider_attempts (id, tutor_turn_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, cost_provenance) VALUES ($1,$2,$2,$2,$3,'tutor',$4,'sending',$5,'unknown')", [attemptId, turnId, record.modelConfigId, attemptNumber, runtime.clock.now()]);
+    }, onMessage: async (message, observed, reportedUsd, accepted) => {
+      const failed = message.stopReason === 'error' || message.stopReason === 'aborted';
+      const tokenUsage = observed?.input !== undefined && observed.output !== undefined ? { ...observed, input: observed.input, output: observed.output } : undefined;
+      const cost = costOfInvocation({ attemptClass: failed ? 'failed' : 'received', accessMode: modelConfiguration.accessMode, ...(tokenUsage ? { usage: tokenUsage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}), ...(reportedUsd === undefined ? {} : { providerReportedUsd: reportedUsd }) });
+      await pool.query("UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb WHERE id=$1", [attemptId, failed ? 'failed' : 'received', failed ? 'provider_fault' : null, failed ? null : accepted ? 'accepted' : 'refused', runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities)]);
     } });
     const client = await pool.connect();
     try {
@@ -61,6 +68,15 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
   } catch (error) {
     console.error('Tutor turn failed:', error);
     if (attemptId) await pool.query("UPDATE provider_attempts SET status='failed', attempt_class='failed', completed_at=$2 WHERE id=$1 AND status='sending'", [attemptId, runtime.clock.now()]);
-    await pool.query("UPDATE tutor_turns SET status='failed', completed_at=$2 WHERE id=$1 AND status='running'", [turnId, runtime.clock.now()]);
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
+      const failed = await client.query("UPDATE tutor_turns SET status='failed', completed_at=$2 WHERE id=$1 AND status='running' RETURNING id", [turnId, runtime.clock.now()]);
+      if (failed.rowCount) {
+        await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId }, data: await readConversation(client, turn.project_id) });
+      }
+      await client.query('COMMIT');
+    } catch (failure) { await client.query('ROLLBACK'); throw failure; } finally { client.release(); }
   }
 }

@@ -632,6 +632,12 @@ export const SendTutorMessageRequestSchema = Type.Object({
   expectedActivationVersion: Type.Integer({ minimum: 1 }),
   text: Type.String({ minLength: 1, maxLength: 10000, pattern: '\\S' }),
 }, { additionalProperties: false });
+export const StartTutorRequestSchema = Type.Object({
+  commandId: UuidV7Schema,
+  sessionId: UuidSchema,
+  expectedActivationVersion: Type.Integer({ minimum: 1 }),
+}, { additionalProperties: false });
+export type StartTutorRequest = Static<typeof StartTutorRequestSchema>;
 
 export const ConversationEntrySchema = Type.Object({
   entryId: UuidSchema,
@@ -644,8 +650,10 @@ export const ConversationEntrySchema = Type.Object({
 }, { additionalProperties: false });
 export const ConversationSchema = Type.Object({
   sessionId: Type.Union([UuidSchema, Type.Null()]),
+  status: Type.Union([Type.Literal('idle'), Type.Literal('responding'), Type.Literal('failed')]),
   entries: Type.Array(ConversationEntrySchema),
 }, { additionalProperties: false });
+export type SendTutorMessageRequest = Static<typeof SendTutorMessageRequestSchema>;
 
 export const ProjectStateSchema = Type.Union([Type.Literal('creating'), Type.Literal('ready'), Type.Literal('failed')]);
 

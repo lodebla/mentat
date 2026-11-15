@@ -37,6 +37,8 @@ import {
   ProjectEventTypeValues,
   ProjectListSchema,
   ActivateSessionRequestSchema,
+  SendTutorMessageRequestSchema,
+  StartTutorRequestSchema,
   ProjectSnapshotSchema,
   SaveTelemetryPreferencesRequestSchema,
   ProvisionalProjectEventSchema,
@@ -86,6 +88,8 @@ import {
   type ApproveRoadmapRequest,
   type SetSearchExclusionRequest,
   type ActivateSessionRequest,
+  type SendTutorMessageRequest,
+  type StartTutorRequest,
   type LoginRequest,
   type ProjectEvent,
   type ProjectSnapshot,
@@ -495,6 +499,22 @@ export class MentatClient {
       `/api/projects/${encodeURIComponent(projectId)}/commands/activate_session`,
       { method: 'POST', body: JSON.stringify(input) },
       CompletedReceiptSchema,
+    );
+  }
+  async sendTutorMessage(projectId: string, input: SendTutorMessageRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(SendTutorMessageRequestSchema, input)) throw new TypeError('Invalid tutor message command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/send_tutor_message`,
+      { method: 'POST', body: JSON.stringify(input) },
+      AcceptedReceiptSchema,
+    );
+  }
+  async startTutor(projectId: string, input: StartTutorRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(StartTutorRequestSchema, input)) throw new TypeError('Invalid tutor start command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/start_tutor`,
+      { method: 'POST', body: JSON.stringify(input) },
+      AcceptedReceiptSchema,
     );
   }
   async getExercise(projectId: string, exerciseId: string): Promise<ExerciseView> {
