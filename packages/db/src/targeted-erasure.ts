@@ -493,6 +493,11 @@ async function eraseSession(
        AND data->'sessions' @> jsonb_build_array(jsonb_build_object('sessionId', $2::text))`,
     [projectIds, sessionId],
   );
+  await client.query(
+    `UPDATE project_events SET data = data - 'conversation'
+     WHERE project_id = ANY($1::uuid[]) AND data->'conversation'->>'sessionId' = $2`,
+    [projectIds, sessionId],
+  );
   // Project snapshot facts can also contain activities from the erased session.
   await client.query(
     `UPDATE project_events

@@ -98,6 +98,7 @@ export async function GET(
     return result.rowCount !== 0;
   };
   const workStates = new Map<string, ProvisionalWorkState>();
+  const tutorStates = new Map<string, { attemptId: string; text: string; retracted: boolean }>();
 
   const stream = new ReadableStream<Uint8Array>({
     start(streamController) {
@@ -264,6 +265,34 @@ export async function GET(
               })) return;
               state.progressSeconds = elapsedSeconds;
             }
+          }
+        }
+        const turns = await runtimeState.database.pool.query<{ id: string; after_seq: number; attempt_id: string; partial_text: string | null; partial_text_retracted: boolean }>(
+          `SELECT t.id, event.seq AS after_seq, attempt.id AS attempt_id, attempt.partial_text, attempt.partial_text_retracted
+           FROM tutor_turns t
+           JOIN learning_sessions s ON s.id=t.session_id AND s.status='active'
+           JOIN projects p ON p.id=t.project_id AND p.activation_version=t.activation_version
+           JOIN LATERAL (SELECT seq FROM project_events WHERE project_id=t.project_id AND event_type='conversation_updated' AND refs->>'turnId'=t.id::text ORDER BY seq LIMIT 1) event ON true
+           JOIN LATERAL (SELECT id, partial_text, partial_text_retracted FROM provider_attempts WHERE tutor_turn_id=t.id ORDER BY attempt_number DESC LIMIT 1) attempt ON true
+           WHERE t.project_id=$1 AND t.status='running'`, [projectId],
+        );
+        if (!await stillAuthorized()) { close(); return; }
+        for (const turn of turns.rows) {
+          let previous = tutorStates.get(turn.id);
+          if (previous && previous.attemptId !== turn.attempt_id) {
+            if (previous.text && !sendProvisional({ v: 1, projectId, kind: 'tutor_retracted', turnId: turn.id, afterSeq: Number(turn.after_seq), position: 0, text: '' })) return;
+            previous = undefined;
+          }
+          if (turn.partial_text_retracted) {
+            if (previous?.text && !previous.retracted && !sendProvisional({ v: 1, projectId, kind: 'tutor_retracted', turnId: turn.id, afterSeq: Number(turn.after_seq), position: 0, text: '' })) return;
+            tutorStates.set(turn.id, { attemptId: turn.attempt_id, text: '', retracted: true });
+          } else if (turn.partial_text) {
+            const text = turn.partial_text;
+            const delta = previous && !previous.retracted && text.startsWith(previous.text) ? text.slice(previous.text.length) : null;
+            if (delta === null) {
+              if (!sendProvisional({ v: 1, projectId, kind: 'turn_snapshot', turnId: turn.id, afterSeq: Number(turn.after_seq), position: text.length, text })) return;
+            } else if (delta && !sendProvisional({ v: 1, projectId, kind: 'tutor_delta', turnId: turn.id, afterSeq: Number(turn.after_seq), position: previous!.text.length, text: delta })) return;
+            tutorStates.set(turn.id, { attemptId: turn.attempt_id, text, retracted: false });
           }
         }
         firstWorkPoll = false;
