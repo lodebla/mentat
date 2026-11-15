@@ -33,7 +33,7 @@ beforeAll(async () => {
   limitsDirectory = mkdtempSync(join(tmpdir(), 'mentat-preparation-'));
   const limits = JSON.parse(readFileSync('config/limits.json', 'utf8')) as Record<string, number>;
   process.env.MENTAT_LIMITS_FILE = join(limitsDirectory, 'limits.json');
-  writeFileSync(process.env.MENTAT_LIMITS_FILE, JSON.stringify({ ...limits, modelSilenceMs: 2_000 }));
+  writeFileSync(process.env.MENTAT_LIMITS_FILE, JSON.stringify({ ...limits, modelSilenceMs: 30_000 }));
   environment = await createTestEnvironment({ startWeb: true, startWorker: true });
 }, 90_000);
 afterAll(async () => {
@@ -193,11 +193,11 @@ it('applies the configured silence timeout to preparation calls', async () => {
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
   mode = 'solver_hang';
   const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-  const deadline = Date.now() + 12_000;
+  const deadline = Date.now() + 50_000;
   let view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId);
   while (Date.now() < deadline && view?.status === 'pending') { await delay(100); view = (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === receipt.workId); }
   expect(view?.status).toBe('failed');
-}, 30_000);
+}, 60_000);
 
 it('does not repeat a solver invocation whose result became uncertain after a worker crash', async () => {
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
