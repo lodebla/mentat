@@ -42,7 +42,7 @@ services:
       MENTAT_PUBLIC_URL: ${MENTAT_PUBLIC_URL:-}
       MENTAT_MASTER_KEY_FILE: ${MENTAT_MASTER_KEY_FILE:-/var/lib/mentat/keys/master-key.json}
       MENTAT_LEARN_REPOSITORY_URL: ${MENTAT_LEARN_REPOSITORY_URL:-}
-      MENTAT_LIMITS_FILE: ${MENTAT_LIMITS_FILE:-config/limits.json}
+      MENTAT_LIMITS_FILE: ${MENTAT_LIMITS_FILE:-/app/config/limits.json}
     volumes:
       - mentat-keyring:/var/lib/mentat/keys
     ports:
@@ -68,7 +68,7 @@ services:
       MENTAT_LEARN_REPOSITORY_URL: ${MENTAT_LEARN_REPOSITORY_URL:-}
       MENTAT_CHART_DATA_ENABLED: ${MENTAT_CHART_DATA_ENABLED:-true}
       MENTAT_CHART_DATA_HOSTS: ${MENTAT_CHART_DATA_HOSTS:-}
-      MENTAT_LIMITS_FILE: ${MENTAT_LIMITS_FILE:-config/limits.json}
+      MENTAT_LIMITS_FILE: ${MENTAT_LIMITS_FILE:-/app/config/limits.json}
       MENTAT_WORKER_SLOTS: ${MENTAT_WORKER_SLOTS:-}
       MENTAT_WORKER_RESERVED_INTERACTIVE: ${MENTAT_WORKER_RESERVED_INTERACTIVE:-}
     volumes:

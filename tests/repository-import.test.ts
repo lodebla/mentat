@@ -14,11 +14,16 @@ let cookie = '';
 let fixtureDirectory: string;
 let certificate: string;
 let fixture: Server;
+let redirectedFixture: Server;
+let redirectedPort = 0;
+let redirectedAuthorization: string | null | undefined;
 let repositoryUrl: string;
 let repositoryCommit: string;
 let redirectPath: string | null = null;
 let fixtureProtocol = 'version=0';
 let redirectTarget: string | null = null;
+let expectedAuthorization: string | null = null;
+let authorizationSeen: string[] = [];
 let heldImport: { readonly entered: { resolve(): void }; readonly release: { readonly promise: Promise<void>; resolve(): void }; readonly closed?: { resolve(): void } } | null = null;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
@@ -118,10 +123,17 @@ beforeAll(async () => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(Buffer.from(chunk));
       const pathname = request.url ?? '';
-      if (pathname.startsWith('/held.git/') && heldImport) {
+      if ((pathname.startsWith('/held.git/') || pathname.startsWith('/private-held.git/')) && heldImport) {
         response.once('close', () => heldImport?.closed?.resolve());
         heldImport.entered.resolve();
         await heldImport.release.promise;
+      }
+      if (pathname.startsWith('/private.git/') || pathname.startsWith('/private-held.git/')) {
+        authorizationSeen.push(request.headers.authorization ?? '');
+        if (request.headers.authorization !== expectedAuthorization) {
+          response.writeHead(401).end();
+          return;
+        }
       }
       if (redirectPath === pathname && redirectTarget !== null) {
         response.writeHead(302, { location: redirectTarget }).end();
@@ -179,9 +191,17 @@ beforeAll(async () => {
     });
   });
   await new Promise<void>((resolve) => fixture.listen(0, '0.0.0.0', resolve));
+  redirectedFixture = createServer({ key: readFileSync(keyPath), cert: certificate }, (request, response) => {
+    redirectedAuthorization = request.headers.authorization;
+    response.writeHead(401).end();
+  });
+  const redirectedListening = Promise.withResolvers<void>();
+  redirectedFixture.listen(0, '127.0.0.1', redirectedListening.resolve);
+  await redirectedListening.promise;
+  redirectedPort = (redirectedFixture.address() as AddressInfo).port;
   const port = (fixture.address() as AddressInfo).port;
   repositoryUrl = `https://127.0.0.1:${port}/repository.git`;
-  process.env.MENTAT_GIT_INTERNAL_HOSTS = `127.0.0.1:${port},127.0.0.2:${port}`;
+  process.env.MENTAT_GIT_INTERNAL_HOSTS = `127.0.0.1:${port},127.0.0.2:${port},127.0.0.1:${redirectedPort}`;
   process.env.NODE_EXTRA_CA_CERTS = certificatePath;
   environment = await createTestEnvironment({ startWeb: true, startWorker: true });
 }, 90_000);
@@ -189,6 +209,9 @@ beforeAll(async () => {
 afterAll(async () => {
   await environment?.close();
   await new Promise((resolve) => fixture?.close(resolve));
+  const redirectedClosed = Promise.withResolvers<void>();
+  redirectedFixture.close(() => redirectedClosed.resolve());
+  await redirectedClosed.promise;
   delete process.env.MENTAT_GIT_INTERNAL_HOSTS;
   delete process.env.NODE_EXTRA_CA_CERTS;
   if (fixtureDirectory) rmSync(fixtureDirectory, { recursive: true, force: true });
@@ -718,6 +741,240 @@ describe('repository import public API', () => {
       heldImport = null;
       gate.release.resolve();
     }
+  }, 90_000);
+
+  it('imports a private source with its personal credential without exposing it in the snapshot', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-private@example.test',
+        password: 'a-long-test-password', birthYear: 1990,
+      });
+    }
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Private repository',
+      goal: { expectedKnowledge: 'Understand the code.', expectedCapabilities: 'Read a file.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const token = 'private-token-for-this-repository-4815';
+    expectedAuthorization = `Basic ${Buffer.from(`git:${token}`).toString('base64')}`;
+    authorizationSeen = [];
+    try {
+      await client.saveGitCredential({ sourceId: project.projectId, origin: new URL(repositoryUrl).origin, token });
+      const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${project.projectId}/commands/import_repository`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/private.git'), reference: repositoryCommit, private: true }),
+      });
+      expect(response.status).toBe(202);
+      const receipt = await response.json() as { seq: number };
+      const acceptedStream = await awaitProjectEvent(project.projectId, receipt.seq - 1, 'repository_import_accepted');
+      expect(acceptedStream).toContain('"private":true');
+      expect(acceptedStream).toContain('"lastFour":"4815"');
+      expect(acceptedStream).not.toContain(token);
+      const stream = await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_succeeded');
+      const snapshot = await client.getProject(project.projectId);
+      expect(snapshot.repositorySource?.snapshot.commit).toBe(repositoryCommit);
+      expect(snapshot.repositorySource).toMatchObject({
+        private: true, isPrivate: true, credential: { kind: 'git_token', lastFour: '4815', linkedAt: expect.any(String) },
+      });
+      expect(authorizationSeen.length).toBeGreaterThan(0);
+      expect(authorizationSeen.every((value) => value === expectedAuthorization)).toBe(true);
+      expect(JSON.stringify(snapshot) + stream).not.toContain(token);
+      const disconnected = await client.disconnectGitCredential(project.projectId);
+      expect(disconnected.message).toMatch(/Revocalo.*Git/);
+      const disconnectedStream = await awaitProjectEvent(project.projectId, snapshot.asOfSeq, 'repository_credential_disconnected');
+      const retained = await client.getProject(project.projectId);
+      expect(retained.repositorySource).toMatchObject({ private: true, credential: null, snapshot: { commit: repositoryCommit } });
+      expect(JSON.stringify(retained) + disconnectedStream).not.toContain(token);
+      await expect(client.readRepositoryFile(project.projectId, 'README.md')).resolves.toMatchObject({ content: 'Repository fixture\n' });
+      await client.saveGitCredential({ sourceId: project.projectId, origin: new URL(repositoryUrl).origin, token });
+      const connectedStream = await awaitProjectEvent(project.projectId, retained.asOfSeq, 'repository_credential_connected');
+      expect((await client.getProject(project.projectId)).repositorySource).toMatchObject({
+        private: true, credential: { kind: 'git_token', lastFour: '4815' }, snapshot: { commit: repositoryCommit },
+      });
+      expect(connectedStream).not.toContain(token);
+      expect(environment.logs).not.toContain(token);
+    } finally {
+      expectedAuthorization = null;
+    }
+  }, 90_000);
+
+  it('never forwards a private token when a redirect changes port or host', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-private-redirect@example.test',
+        password: 'a-long-test-password', birthYear: 1990,
+      });
+    }
+    const token = 'private-token-for-redirect-8642';
+    expectedAuthorization = `Basic ${Buffer.from(`git:${token}`).toString('base64')}`;
+    redirectPath = '/private.git/info/refs?service=git-upload-pack';
+    try {
+      for (const change of ['port', 'host'] as const) {
+        const project = await client.createProject({
+          commandId: newCommandId(), topic: `Private redirect ${change}`,
+          goal: { expectedKnowledge: 'Understand redirects.', expectedCapabilities: 'Keep credentials private.' },
+        });
+        await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+        await client.saveGitCredential({ sourceId: project.projectId, origin: new URL(repositoryUrl).origin, token });
+        redirectTarget = change === 'port'
+          ? `https://127.0.0.1:${redirectedPort}/repository.git/info/refs?service=git-upload-pack`
+          : repositoryUrl.replace('127.0.0.1', '127.0.0.2') + '/info/refs?service=git-upload-pack';
+        redirectedAuthorization = null;
+        const receipt = await client.importRepository(project.projectId, {
+          commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/private.git'),
+          reference: 'refs/heads/main', private: true,
+        });
+        await awaitProjectEvent(project.projectId, receipt.seq, change === 'port' ? 'repository_import_failed' : 'repository_redirect_required');
+        expect(redirectedAuthorization).toBe(change === 'port' ? undefined : null);
+        if (change === 'host') {
+          const movedUrl = repositoryUrl.replace('127.0.0.1', '127.0.0.2');
+          expect((await client.getProject(project.projectId)).repositoryImport?.redirectUrl).toBe(movedUrl);
+          const followed = await client.importRepository(project.projectId, {
+            commandId: newCommandId(), url: movedUrl, reference: 'refs/heads/main', private: true,
+          });
+          await awaitProjectEvent(project.projectId, followed.seq, 'repository_import_failed');
+          expect((await client.getProject(project.projectId)).repositoryImport).toMatchObject({ errorCode: 'credential_missing', credential: null });
+          expect((await client.getGitCredentials()).some((item) => item.sourceId === project.projectId)).toBe(false);
+        }
+      }
+    } finally {
+      expectedAuthorization = null;
+      redirectPath = null;
+      redirectTarget = null;
+    }
+  }, 90_000);
+
+  it('reports missing and unreadable private credentials as requiring reconnection', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-missing-credential@example.test',
+        password: 'a-long-test-password', birthYear: 1990,
+      });
+    }
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Missing Git credential',
+      goal: { expectedKnowledge: 'Understand the code.', expectedCapabilities: 'Read a file.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const receipt = await client.importRepository(project.projectId, {
+      commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/private.git'),
+      reference: 'refs/heads/main', private: true,
+    });
+    await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_failed');
+    expect((await client.getProject(project.projectId)).repositoryImport).toMatchObject({
+      private: true, credential: null, errorCode: 'credential_missing', message: expect.stringContaining('da ricollegare'),
+    });
+    await client.saveGitCredential({ sourceId: project.projectId, origin: new URL(repositoryUrl).origin, token: 'temporary-private-token-1234' });
+    const masterKey = readFileSync(environment.masterKeyFile);
+    try {
+      writeFileSync(environment.masterKeyFile, 'invalid keyring');
+      const retry = await client.importRepository(project.projectId, {
+        commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/private.git'),
+        reference: 'refs/heads/main', private: true,
+      });
+      await awaitProjectEvent(project.projectId, retry.seq, 'repository_import_failed');
+      expect((await client.getProject(project.projectId)).repositoryImport).toMatchObject({
+        private: true, errorCode: 'credential_missing', message: expect.stringContaining('da ricollegare'),
+      });
+    } finally {
+      writeFileSync(environment.masterKeyFile, masterKey);
+    }
+  }, 90_000);
+
+  it('requires a replacement when the Git server rejects a private token', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-rejected@example.test',
+        password: 'a-long-test-password', birthYear: 1990,
+      });
+    }
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Rejected private token',
+      goal: { expectedKnowledge: 'Understand the code.', expectedCapabilities: 'Read a file.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const token = 'incorrect-private-token-9384';
+    expectedAuthorization = 'Basic rejected';
+    try {
+      await client.saveGitCredential({ sourceId: project.projectId, origin: new URL(repositoryUrl).origin, token });
+      const receipt = await client.importRepository(project.projectId, {
+        commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/private.git'),
+        reference: 'refs/heads/main', private: true,
+      });
+      const stream = await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_failed');
+      const snapshot = await client.getProject(project.projectId);
+      expect(snapshot.repositorySource).toBeNull();
+      expect(snapshot.repositoryImport).toMatchObject({
+        errorCode: 'token_rejected',
+        message: `Token non accettato da ${new URL(repositoryUrl).host}: aggiornalo.`,
+        credential: { kind: 'git_token', lastFour: '9384' },
+      });
+      expect(JSON.stringify(snapshot) + stream).not.toContain(token);
+    } finally {
+      expectedAuthorization = null;
+    }
+  }, 90_000);
+
+  it('disconnects during a private download without publishing a late result', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-disconnect@example.test',
+        password: 'a-long-test-password', birthYear: 1990,
+      });
+    }
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Disconnect private repository',
+      goal: { expectedKnowledge: 'Understand the code.', expectedCapabilities: 'Read a file.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const token = 'private-token-for-disconnect-4815';
+    expectedAuthorization = `Basic ${Buffer.from(`git:${token}`).toString('base64')}`;
+    const gate = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>(), closed: Promise.withResolvers<void>() };
+    heldImport = gate;
+    try {
+      await client.saveGitCredential({ sourceId: project.projectId, origin: new URL(repositoryUrl).origin, token });
+      const receipt = await client.importRepository(project.projectId, {
+        commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/private-held.git'),
+        reference: 'refs/heads/main', private: true,
+      });
+      await gate.entered.promise;
+      await client.disconnectGitCredential(project.projectId);
+      await client.disconnectGitCredential(project.projectId);
+      await gate.closed.promise;
+      gate.release.resolve();
+      await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_cancelled');
+      expect((await client.getProject(project.projectId)).repositorySource).toBeNull();
+      expect((await client.getGitCredentials()).some((credential) => credential.sourceId === project.projectId)).toBe(false);
+    } finally {
+      heldImport = null;
+      expectedAuthorization = null;
+      gate.release.resolve();
+    }
+  }, 90_000);
+
+  it('does not link a Git credential to a source that the learner does not own', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-credential-owner@example.test',
+        password: 'a-long-test-password', birthYear: 1990,
+      });
+    }
+    const response = await authenticatedFetch(`${environment.baseUrl}/api/account/git-credentials`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        sourceId: '11111111-1111-4111-8111-111111111111',
+        origin: new URL(repositoryUrl).origin,
+        token: 'personal-token-not-for-another-source',
+      }),
+    });
+    expect(response.status).toBe(404);
   }, 90_000);
 
   it('blocks a repository resolving to a forbidden address at the worker boundary', async () => {

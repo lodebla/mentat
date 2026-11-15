@@ -70,10 +70,12 @@ it('imports only the committed branch from the learner local repository', async 
   await client.bootstrap({ code: await createBootstrapCode(environment), email: 'local@example.test', username: 'learner', password: 'a-long-test-password', birthYear: 1990 });
   const project = await client.createProject({ commandId: newCommandId(), topic: 'Local Git', goal: { expectedKnowledge: 'Git', expectedCapabilities: 'Read files' } });
   await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 30_000 }).toBe('ready');
+  await expect(client.importRepository(project.projectId, { commandId: newCommandId(), url: 'local:repo', private: true })).rejects.toMatchObject({ status: 400 });
   await client.importRepository(project.projectId, { commandId: newCommandId(), url: 'local:repo' });
   await expect.poll(async () => (await client.getProject(project.projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
   expect((await client.getProject(project.projectId)).repositorySource?.ref).toBe('refs/heads/main');
   expect((await client.getProject(project.projectId)).repositorySource).toMatchObject({ isPrivate: true });
+  expect((await client.getProject(project.projectId)).repositorySource).not.toHaveProperty('credential');
   expect((await client.getProject(project.projectId)).repositorySource?.snapshot.importReport.excluded).toContainEqual({ path: 'node_modules', reason: 'excluded-directory' });
   await expect(client.readRepositoryFile(project.projectId, 'README.md')).resolves.toMatchObject({ content: 'committed\n' });
   await expect(client.readRepositoryFile(project.projectId, 'untracked.txt')).rejects.toMatchObject({ status: 404 });

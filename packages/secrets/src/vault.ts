@@ -273,8 +273,8 @@ export class CredentialVault {
     return result.rows.map(toMetadata);
   }
 
-  async store(input: CredentialWrite): Promise<CredentialMetadata> {
-    return this.withWriteTransaction(async (client) => {
+  async store(input: CredentialWrite, transaction?: PoolClient): Promise<CredentialMetadata> {
+    const operation = async (client: PoolClient): Promise<CredentialMetadata> => {
       const validated = await this.validateKeyring(client);
       const keyring = this.requireReady(validated);
       const accountId = input.ownerKind === 'account' ? input.accountId : null;
@@ -365,7 +365,10 @@ export class CredentialVault {
       const row = saved.rows[0];
       if (!row) throw new Error('Credential write did not return a row.');
       return toMetadata(row);
-    });
+    };
+    if (!transaction) return this.withWriteTransaction(operation);
+    await transaction.query('SELECT pg_advisory_xact_lock($1)', [vaultAdvisoryLock]);
+    return operation(transaction);
   }
 
   /** Decrypt only for a server-side caller that already knows the owning account and exact source origin. */

@@ -11,7 +11,7 @@ export interface InstanceLimits {
   workerInteractiveReserved: number;
 }
 
-export function readLimits(path = process.env.MENTAT_LIMITS_FILE || 'config/limits.json'): InstanceLimits {
+export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE || new URL('../../../config/limits.json', import.meta.url)): InstanceLimits {
   const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
   if (!value || typeof value !== 'object') throw new Error('Invalid resource limits.');
   const limits = value as Record<string, unknown>;
