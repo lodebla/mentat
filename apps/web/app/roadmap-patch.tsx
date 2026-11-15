@@ -6,17 +6,17 @@ import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 
 type Patch = NonNullable<ProjectSnapshot['roadmapPatch']>;
 
-function describeOperation(operation: Patch['operations'][number]): string {
+function describeOperation(operation: Patch['operations'][number], name: (id: string) => string): string {
   switch (operation.type) {
     case 'add_concept': return `Aggiungi il nodo ${operation.concept.title}, ${operation.concept.estimatedMinutes} minuti. Target: ${operation.targets.map((target) => `${target.statement} (livello ${target.requiredLevel})`).join('; ')}.`;
-    case 'remove_concept': return `Archivia il nodo ${operation.conceptId}.`;
-    case 'add_prerequisite': return `Aggiungi ${operation.prerequisiteId} come prerequisito di ${operation.conceptId}.`;
-    case 'remove_prerequisite': return `Rimuovi ${operation.prerequisiteId} dai prerequisiti di ${operation.conceptId}.`;
-    case 'split_concept': return `Dividi ${operation.conceptId} nei nodi ${operation.concepts.map((node) => node.title).join(', ')}. Distribuzione dei target: ${operation.targetAssignments.map((assignment) => `${assignment.targetId} → ${assignment.conceptId}`).join('; ')}.`;
-    case 'merge_concepts': return `Unisci ${operation.conceptIds.join(', ')} nel nodo ${operation.concept.title}.`;
-    case 'update_target': return operation.change.kind === 'same_objective' ? `Rivedi il target ${operation.targetId}: ${operation.change.statement}, livello ${operation.change.requiredLevel}.` : `Sostituisci il target ${operation.targetId} con ${operation.change.target.statement}, livello ${operation.change.target.requiredLevel}.`;
+    case 'remove_concept': return `Archivia il nodo ${name(operation.conceptId)}.`;
+    case 'add_prerequisite': return `Aggiungi ${name(operation.prerequisiteId)} come prerequisito di ${name(operation.conceptId)}.`;
+    case 'remove_prerequisite': return `Rimuovi ${name(operation.prerequisiteId)} dai prerequisiti di ${name(operation.conceptId)}.`;
+    case 'split_concept': return `Dividi ${name(operation.conceptId)} nei nodi ${operation.concepts.map((node) => node.title).join(', ')}. Distribuzione dei target: ${operation.targetAssignments.map((assignment) => `${name(assignment.targetId)} → ${name(assignment.conceptId)}`).join('; ')}.`;
+    case 'merge_concepts': return `Unisci ${operation.conceptIds.map(name).join(', ')} nel nodo ${operation.concept.title}.`;
+    case 'update_target': return operation.change.kind === 'same_objective' ? `Rivedi il target ${name(operation.targetId)}: ${operation.change.statement}, livello ${operation.change.requiredLevel}.` : `Sostituisci il target ${name(operation.targetId)} con ${operation.change.target.statement}, livello ${operation.change.target.requiredLevel}.`;
     case 'upsert_performance': return `Modifica la prestazione: ${operation.performance.description}.`;
-    case 'remove_performance': return `Rimuovi la prestazione ${operation.performanceId}.`;
+    case 'remove_performance': return `Rimuovi la prestazione ${name(operation.performanceId)}.`;
   }
 }
 
@@ -68,6 +68,14 @@ export function RoadmapPatchCard({ snapshot, client, onReload }: { snapshot: Pro
     if (!snapshot.roadmap || !text.trim()) return;
     void send({ commandId: newCommandId(), expectedRoadmapVersion: snapshot.roadmap.version, ...(patch ? { expectedPatchVersion: patch.version } : {}), request: text.trim() });
   }
+  const names = new Map<string, string>();
+  for (const structure of [snapshot.roadmap?.proposal, patch?.preview]) {
+    if (!structure) continue;
+    for (const concept of structure.concepts) names.set(concept.id, concept.title);
+    for (const target of structure.targets) names.set(target.id, target.statement);
+    for (const performance of structure.performances) names.set(performance.id, performance.description);
+  }
+  const name = (id: string) => names.get(id) ?? id;
   return <section id={`patch-card-${snapshot.projectId}`} aria-label={patch ? 'Proposta di patch' : 'Richiesta di patch'}>
     {patch && <>
       <h3>Proposta {patch.version} di patch</h3>
@@ -76,7 +84,7 @@ export function RoadmapPatchCard({ snapshot, client, onReload }: { snapshot: Pro
       {patch.status === 'failed' && <p role="alert">Proposta non disponibile: {patch.failure}. Puoi chiedere una nuova modifica.</p>}
       {patch.status === 'proposed' && <>
         <p>Questa è un'anteprima: nessuna modifica è stata applicata.</p>
-        <h4>Operazioni</h4><ol>{patch.operations.map((operation, index) => <li key={index}>{describeOperation(operation)}</li>)}</ol>
+        <h4>Operazioni</h4><ol>{patch.operations.map((operation, index) => <li key={index}>{describeOperation(operation, name)}</li>)}</ol>
         <h4>Effetti su target, progresso ed evidenze</h4><ul>{patch.effects.map((effect, index) => <li key={index}>{describeEffect(effect)}</li>)}</ul>
         {patch.issues.length > 0 && <><h4>Controlli della struttura</h4><ul>{patch.issues.map((issue, index) => <li key={index}><strong>{issue.severity === 'blocking' ? 'Impedimento' : 'Avviso'}:</strong> {issue.message}</li>)}</ul></>}
       </>}

@@ -67,6 +67,7 @@ test('requests, previews and revises a roadmap patch', async ({ page }) => {
     const card = page.getByRole('region', { name: 'Proposta di patch' });
     await expect(card.getByText('Sottoquery', { exact: false }).first()).toBeVisible();
     await expect(card.getByText('senza evidenze ereditate', { exact: false })).toBeVisible();
+    await expect(card.getByText('Archivia il nodo Vecchio nodo.', { exact: true })).toBeVisible();
     await expect(card.getByText('Avviso:', { exact: false })).toBeVisible();
     await expect(card.getByRole('button', { name: 'Conferma', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: 'Percorso', exact: true }).click();
