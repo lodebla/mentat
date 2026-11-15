@@ -25,6 +25,46 @@ interface SessionFactRow {
 
 const historicalFactTypes = ['target_learned', 'concept_learned', 'access_granted', 'relaxed_unlock'];
 
+function redactEvidenceReferences(value: unknown, deleted: ReadonlySet<string>, field = ''): { value: unknown; changed: boolean } {
+  if (typeof value === 'string') {
+    const isEvidenceReference = field === 'evidenceId' || field === 'firstEvidenceId' || field.endsWith('EvidenceIds');
+    return isEvidenceReference && deleted.has(value)
+      ? { value: 'supporto cancellato su richiesta', changed: true }
+      : { value, changed: false };
+  }
+  if (Array.isArray(value)) {
+    const entries = value.map((entry) => redactEvidenceReferences(entry, deleted, field));
+    return { value: entries.map((entry) => entry.value), changed: entries.some((entry) => entry.changed) };
+  }
+  if (value && typeof value === 'object') {
+    let changed = false;
+    const entries = Object.entries(value).map(([key, entry]) => {
+      const result = redactEvidenceReferences(entry, deleted, key);
+      changed ||= result.changed;
+      return [key, result.value];
+    });
+    return { value: Object.fromEntries(entries), changed };
+  }
+  return { value, changed: false };
+}
+
+async function redactLearningConcessions(client: PoolClient, projectIds: string[], evidenceIds: string[]): Promise<void> {
+  if (evidenceIds.length === 0) return;
+  const facts = await client.query<{ project_id: string; fact_type: string; fact_key: string; fact: Record<string, unknown> }>(
+    'SELECT project_id, fact_type, fact_key, fact FROM learning_concessions WHERE project_id = ANY($1::uuid[])',
+    [projectIds],
+  );
+  const deleted = new Set(evidenceIds);
+  for (const row of facts.rows) {
+    const redacted = redactEvidenceReferences(row.fact, deleted);
+    if (!redacted.changed) continue;
+    await client.query(
+      `UPDATE learning_concessions SET fact = $4::jsonb WHERE project_id = $1 AND fact_type = $2 AND fact_key = $3`,
+      [row.project_id, row.fact_type, row.fact_key, JSON.stringify({ ...(redacted.value as Record<string, unknown>), supportDeleted: true })],
+    );
+  }
+}
+
 async function lockTarget(client: PoolClient, type: ErasureObjectType, id: string): Promise<void> {
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`mentat.erase.${type}.${id}`]);
 }
@@ -392,6 +432,11 @@ async function eraseSession(
   const workIds = idsForReference(affected, 'workId');
   const evaluationRunIds = idsForReference(affected, 'evaluationRunId');
   const affectedCommandIds = [...new Set(affected.flatMap((row) => row.caused_by ? [row.caused_by] : []))];
+  const erasedEvidence = await client.query<{ id: string }>(
+    'SELECT id FROM exercise_evidences WHERE exercise_id = ANY($1::uuid[])',
+    [exerciseIds],
+  );
+  await redactLearningConcessions(client, projectIds, erasedEvidence.rows.map((row) => row.id));
 
   const workRows = await client.query<{ id: string }>(
     `SELECT id FROM work_items
@@ -446,6 +491,21 @@ async function eraseSession(
      WHERE project_id = ANY($1::uuid[]) AND event_type = 'session_switched'
        AND jsonb_typeof(data->'sessions') = 'array'
        AND data->'sessions' @> jsonb_build_array(jsonb_build_object('sessionId', $2::text))`,
+    [projectIds, sessionId],
+  );
+  // Project snapshot facts can also contain activities from the erased session.
+  await client.query(
+    `UPDATE project_events
+     SET data = jsonb_set(
+       jsonb_set(data, '{focus,sessions}',
+         COALESCE((SELECT jsonb_agg(entry.value ORDER BY entry.ordinality)
+                   FROM jsonb_array_elements(data#>'{focus,sessions}') WITH ORDINALITY AS entry(value, ordinality)
+                   WHERE entry.value->>'sessionId' <> $2), '[]'::jsonb)),
+       '{focus,activeSessionId}',
+       CASE WHEN data#>>'{focus,activeSessionId}' = $2 THEN 'null'::jsonb ELSE data#>'{focus,activeSessionId}' END)
+     WHERE project_id = ANY($1::uuid[])
+       AND jsonb_typeof(data#>'{focus,sessions}') = 'array'
+       AND data#>'{focus,sessions}' @> jsonb_build_array(jsonb_build_object('sessionId', $2::text))`,
     [projectIds, sessionId],
   );
 
