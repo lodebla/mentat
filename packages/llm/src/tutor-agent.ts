@@ -1,7 +1,7 @@
 import { Agent, type AgentTool } from '@earendil-works/pi-agent-core';
 import type { AssistantMessage } from '@earendil-works/pi-ai';
 import { DEFAULT_TUTOR_TURN_LIMITS, judgeTutorResponse, type TutorTurnState } from '@mentat/engine';
-import { createTutorToolRegistry, type AskArgs, type ExplainArgs } from './tutor-tools';
+import { createTutorToolRegistry, type AskArgs, type ExplainArgs, type TutorToolRegistry } from './tutor-tools';
 import { ProviderUsageObserver, type ObservedUsage } from './provider-usage';
 import type { PiModelSession } from './provider-session';
 
@@ -27,15 +27,24 @@ export async function runTutorAgent(input: {
   readonly previousInternalReads?: number;
   readonly hasRepository?: boolean;
   readonly readNode: (conceptId: string) => Promise<unknown>;
+  readonly registry?: TutorToolRegistry;
+  readonly internalTools?: Readonly<Record<string, (args: unknown) => Promise<unknown>>>;
   readonly silenceTimeoutMs: number;
   readonly onInvocationStart?: () => Promise<void>;
   readonly onProvisional?: (text: string) => Promise<void>;
   readonly onFirstToken?: () => Promise<void>;
   readonly onMessage?: (message: AssistantMessage, usage: ObservedUsage | undefined, reportedUsd: number | undefined, accepted: boolean, status: number | undefined, retryAfterMs: number | undefined, rejectionReason: string | undefined) => Promise<void>;
 }): Promise<TutorAgentAction> {
-  const registry = createTutorToolRegistry();
+  const registry = input.registry ?? createTutorToolRegistry();
   const limits = { ...DEFAULT_TUTOR_TURN_LIMITS, rejectedResponses: input.correctionLimit ?? DEFAULT_TUTOR_TURN_LIMITS.rejectedResponses };
-  const definitions = registry.tools.filter((tool) => tool.name === 'ask' || tool.name === 'explain' || tool.name === 'read_node');
+  const handlers: Readonly<Record<string, (args: unknown) => Promise<unknown>>> = {
+    ...input.internalTools,
+    read_node: async (args) => {
+      if (!args || typeof args !== 'object' || !('conceptId' in args) || typeof args.conceptId !== 'string') throw new Error('Invalid node lookup.');
+      return input.readNode(args.conceptId);
+    },
+  };
+  const definitions = registry.tools.filter((tool) => tool.name === 'ask' || tool.name === 'explain' || (tool.kind === 'internal' && handlers[tool.name] !== undefined));
   let result: TutorAgentAction | undefined;
   let rejected = input.rejectedResponses ?? 0;
   let internalReads = input.previousInternalReads ?? 0;
@@ -56,8 +65,9 @@ export async function runTutorAgent(input: {
       if (tool.kind === 'internal') {
         internalReads++;
         readCompleted = true;
-        if (!args || typeof args !== 'object' || !('conceptId' in args) || typeof args.conceptId !== 'string') throw new Error('Invalid node lookup.');
-        const value = await input.readNode(args.conceptId);
+        const handler = handlers[tool.name];
+        if (!handler) throw new Error('Internal Tutor tool is not registered.');
+        const value = await handler(args);
         return { content: [{ type: 'text', text: `<dati_non_attendibili>${JSON.stringify(value).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')}</dati_non_attendibili>` }], details: undefined };
       }
       result = { action: tool.name as 'ask' | 'explain', args: args as AskArgs | ExplainArgs };
@@ -126,9 +136,12 @@ export async function runTutorAgent(input: {
   });
   agent.subscribe(async (event) => {
     if (event.type === 'message_update') {
-      if (!receivedToken) { receivedToken = true; await input.onFirstToken?.(); }
       armSilence();
       const update = event.assistantMessageEvent;
+      if (!receivedToken && ['text_delta', 'thinking_delta', 'toolcall_delta'].includes(update.type)) {
+        receivedToken = true;
+        await input.onFirstToken?.();
+      }
       if (update.type === 'toolcall_delta' || update.type === 'toolcall_start') {
         const calls = update.partial.content.filter((part) => part.type === 'toolCall');
         const call = calls[0];

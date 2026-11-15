@@ -44,11 +44,18 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       if (!concept) return 'Nodo non disponibile';
       const targets = roadmap?.targets.filter((target) => target.conceptId === conceptId) ?? [];
       const ids = new Set(targets.map((target) => target.id));
+      const evidence = await pool.query<{ target_id: string; outcome: string; answered_at: Date }>(
+        `SELECT target_id, outcome, answered_at FROM exercise_evidences
+         WHERE project_id=$1 AND account_id=$2 AND target_id=ANY($3::text[])
+         ORDER BY answered_at DESC, id DESC LIMIT 10`, [turn.project_id, turn.account_id, [...ids]],
+      );
       return { concept, targets, performances: roadmap?.performances.filter((performance) => performance.conceptIds.includes(conceptId)),
         progress: learning?.projections.concepts.find((item) => item.conceptId === conceptId) ?? null,
         availability: learning?.projections.availability.find((item) => item.conceptId === conceptId) ?? null,
         mastery: learning?.projections.mastery.filter((item) => ids.has(item.targetId)) ?? [],
-        memory: learning?.projections.memory.filter((item) => ids.has(item.targetId)) ?? [] };
+        memory: learning?.projections.memory.filter((item) => ids.has(item.targetId)) ?? [],
+        recentEvidence: evidence.rows.map((row) => ({ targetId: row.target_id, outcome: row.outcome, answeredAt: row.answered_at.toISOString() })),
+        recentErrors: evidence.rows.filter((row) => row.outcome !== 'pass').map((row) => ({ targetId: row.target_id, outcome: row.outcome })) };
     };
     const concept = roadmap?.concepts.find((item) => item.id === turn.node_id);
     const connected = roadmap?.concepts.filter((item) => concept?.prerequisiteIds.includes(item.id) || item.prerequisiteIds.includes(turn.node_id)) ?? [];
