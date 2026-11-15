@@ -36,9 +36,18 @@ test('map navigation preserves the complete graph on desktop and phone', async (
       const credentialResponse = await fetch('/api/admin/credentials', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'provider_endpoint', provider: 'openai-compatible', value: endpoint }) });
       const credential = await credentialResponse.json() as { credentialId: string };
       const model = await fetch('/api/models/configurations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: 'roadmap_generator', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'browser-model', endpointCredentialId: credential.credentialId, apiKeyCredentialId: null, parameters: {} }) });
-      return [credentialResponse.status, model.status];
+      const account = await fetch('/api/admin/accounts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'learner-r06-map@example.test', password: 'a-learner-r06-password', birthYear: 1990, isTest: true }) });
+      return [credentialResponse.status, model.status, account.status];
     }, `http://127.0.0.1:${address.port}/v1`);
-    expect(setup).toEqual([200, 201]);
+    expect(setup).toEqual([200, 201, 201]);
+    await page.evaluate(async () => {
+      await fetch('/api/auth/logout', { method: 'POST' });
+      const response = await fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: 'learner-r06-map@example.test', password: 'a-learner-r06-password' }) });
+      if (!response.ok) throw new Error(`Login failed: ${response.status}`);
+    });
+    await page.goto('/');
+    await page.getByTestId('telemetry-choice-submit').click();
+    await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
     await page.getByLabel('Argomento').fill('Mappe');
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Conoscere');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');
@@ -62,7 +71,14 @@ test('map navigation preserves the complete graph on desktop and phone', async (
     await expect(map.getByTestId('hidden-edge')).toHaveCount(0);
     await map.getByLabel('Mostra archi nascosti').check();
     await expect(map.getByTestId('hidden-edge')).toHaveCount(1);
-    await map.getByRole('button', { name: /^Gamma\./ }).focus();
+    await map.getByLabel('Mostra archi nascosti').focus();
+    await page.keyboard.press('Tab');
+    await expect(map.getByLabel('Area navigabile della mappa')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(map.getByRole('button', { name: /^Alfa\./ })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(map.getByRole('button', { name: /^Gamma\./ })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page.getByRole('heading', { name: 'Dettaglio del nodo' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Prerequisiti effettivi' })).toBeVisible();
@@ -76,6 +92,11 @@ test('map navigation preserves the complete graph on desktop and phone', async (
     await expect(page.getByRole('region', { name: 'Mappa ridotta' })).toBeHidden();
     await page.getByRole('button', { name: 'Percorso' }).click();
     await expect(page.getByRole('heading', { name: 'Mappa del percorso' })).toBeVisible();
+    await page.getByRole('button', { name: 'Indietro', exact: true }).click();
+    await page.getByRole('button', { name: 'Indietro al progetto' }).click();
+    await page.getByRole('button', { name: 'Apri mappa' }).click();
+    await expect(page.getByRole('heading', { name: 'Legenda' })).toBeVisible();
+    await expect(page.getByRole('dialog').getByRole('button', { name: /Approva/ })).toHaveCount(0);
   } finally {
     const { promise, resolve } = Promise.withResolvers<void>();
     provider.close(() => resolve());
