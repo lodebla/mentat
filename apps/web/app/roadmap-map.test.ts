@@ -8,7 +8,7 @@ describe('accessible roadmap state', () => {
     for (const mastery of ['non disponibile', 'consolidata'] as const) expect(describeMapState({ ...base, mastery })).toContain(`Padronanza corrente: ${mastery}.`);
     for (const memory of ['non disponibile', 'consolidata'] as const) expect(describeMapState({ ...base, memory })).toContain(`Memoria: ${memory}.`);
     for (const progress of ['non iniziato', 'in corso'] as const) expect(describeMapState({ ...base, progress })).toContain(`Progresso storico: ${progress}`);
-    for (const availability of ['disponibile', 'non disponibile', 'consigliabile con riserva'] as const) expect(describeMapState({ ...base, availability })).toContain(`Disponibilità: ${availability}.`);
+    for (const availability of ['disponibile', 'non ancora raccomandato', 'consigliabile con riserva'] as const) expect(describeMapState({ ...base, availability })).toContain(`Disponibilità: ${availability}.`);
     expect(describeMapState({ ...base, recommended: false })).toContain('Non consigliato.');
   });
 });
