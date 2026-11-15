@@ -121,11 +121,11 @@ describe('persistent tutor conversation', () => {
     ]);
     const database = createDatabase(environment.databaseUrl);
     try {
-      const attempts = await database.pool.query<{ model_config_id: string; access_mode: string; token_usage: object; cost_provenance: string }>(
-        `SELECT a.model_config_id, c.access_mode, a.token_usage, a.cost_provenance FROM provider_attempts a
+      const attempts = await database.pool.query<{ model_config_id: string; access_mode: string; token_usage: object; cost_provenance: string; cost_usd: string | null }>(
+        `SELECT a.model_config_id, c.access_mode, a.token_usage, a.cost_provenance, a.cost_usd FROM provider_attempts a
          JOIN model_configurations c ON c.model_config_id = a.model_config_id WHERE a.tutor_turn_id = $1`, [receipt.workId],
       );
-      expect(attempts.rows).toEqual([expect.objectContaining({ model_config_id: expect.any(String), access_mode: 'local', token_usage: { input: 40, output: 9 }, cost_provenance: 'unavailable' })]);
+      expect(attempts.rows).toEqual([expect.objectContaining({ model_config_id: expect.any(String), access_mode: 'local', token_usage: { input: 40, output: 9 }, cost_usd: null, cost_provenance: 'unavailable' })]);
       const evidence = await database.pool.query('SELECT id FROM exercise_evidences WHERE project_id = $1', [creation.projectId]);
       expect(evidence.rows).toEqual([]);
     } finally { await database.pool.end(); }
