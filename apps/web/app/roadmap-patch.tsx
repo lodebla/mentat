@@ -8,13 +8,13 @@ type Patch = NonNullable<ProjectSnapshot['roadmapPatch']>;
 
 function describeOperation(operation: Patch['operations'][number]): string {
   switch (operation.type) {
-    case 'add_concept': return `Aggiungi il nodo ${operation.concept.title} con ${operation.targets.length} target.`;
+    case 'add_concept': return `Aggiungi il nodo ${operation.concept.title}, ${operation.concept.estimatedMinutes} minuti. Target: ${operation.targets.map((target) => `${target.statement} (livello ${target.requiredLevel})`).join('; ')}.`;
     case 'remove_concept': return `Archivia il nodo ${operation.conceptId}.`;
     case 'add_prerequisite': return `Aggiungi ${operation.prerequisiteId} come prerequisito di ${operation.conceptId}.`;
     case 'remove_prerequisite': return `Rimuovi ${operation.prerequisiteId} dai prerequisiti di ${operation.conceptId}.`;
-    case 'split_concept': return `Dividi ${operation.conceptId} nei nodi ${operation.concepts.map((node) => node.title).join(', ')}.`;
+    case 'split_concept': return `Dividi ${operation.conceptId} nei nodi ${operation.concepts.map((node) => node.title).join(', ')}. Distribuzione dei target: ${operation.targetAssignments.map((assignment) => `${assignment.targetId} → ${assignment.conceptId}`).join('; ')}.`;
     case 'merge_concepts': return `Unisci ${operation.conceptIds.join(', ')} nel nodo ${operation.concept.title}.`;
-    case 'update_target': return operation.change.kind === 'same_objective' ? `Rivedi il target ${operation.targetId}: ${operation.change.statement}, livello ${operation.change.requiredLevel}.` : `Sostituisci il target ${operation.targetId} con ${operation.change.target.statement}.`;
+    case 'update_target': return operation.change.kind === 'same_objective' ? `Rivedi il target ${operation.targetId}: ${operation.change.statement}, livello ${operation.change.requiredLevel}.` : `Sostituisci il target ${operation.targetId} con ${operation.change.target.statement}, livello ${operation.change.target.requiredLevel}.`;
     case 'upsert_performance': return `Modifica la prestazione: ${operation.performance.description}.`;
     case 'remove_performance': return `Rimuovi la prestazione ${operation.performanceId}.`;
   }
