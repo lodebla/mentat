@@ -413,6 +413,13 @@ export const projectEventDeliveries = pgTable(
   ],
 );
 
+export const localRepositoryListings = pgTable('local_repository_listings', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  repositories: jsonb('repositories').$type<string[] | null>(),
+}, (table) => [check('local_repository_listings_repositories_check', sql`${table.repositories} IS NULL OR jsonb_typeof(${table.repositories}) = 'array'`)]);
+
 export const repositorySources = pgTable(
   'repository_sources',
   {
@@ -421,6 +428,7 @@ export const repositorySources = pgTable(
     projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
     url: text('url').notNull(),
     private: boolean('private').notNull().default(false),
+    isPrivate: boolean('is_private').notNull().default(false),
     ref: text('ref').notNull(),
     currentSnapshotId: uuid('current_snapshot_id'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),

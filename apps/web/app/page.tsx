@@ -40,5 +40,7 @@ export default async function HomePage() {
     return <TelemetrySettings initial={preferences} required />;
   }
   const projects = await listProjectSummaries(runtimeState.database, account.accountId);
-  return <ProjectDashboard account={account} initialProjects={projects} />;
+  return <ProjectDashboard account={account} initialProjects={projects} localRepositoriesEnabled={
+    runtimeState.auth.deploymentMode === 'self-hosted' && !!process.env.MENTAT_REPOSITORY_ROOT && !!account.username
+  } />;
 }

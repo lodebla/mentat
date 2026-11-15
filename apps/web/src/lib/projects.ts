@@ -19,6 +19,7 @@ interface ProjectSnapshotRow {
   source_id: string | null;
   source_url: string | null;
   source_private: boolean | null;
+  source_is_private: boolean | null;
   import_private: boolean | null;
   git_credential: { kind: 'git_token'; lastFour: string | null; linkedAt: string } | null;
   source_ref: string | null;
@@ -105,7 +106,7 @@ export async function readProjectSnapshot(
               COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq,
               CASE WHEN lifecycle.transition = 'archived' THEN lifecycle.occurred_at ELSE NULL END AS archived_at,
               source.id AS source_id, source.url AS source_url, source.ref AS source_ref,
-              source.private AS source_private, latest.private AS import_private,
+              source.private AS source_private, source.is_private AS source_is_private, latest.private AS import_private,
               (SELECT jsonb_build_object('kind', c.kind, 'lastFour', c.last_four,
                 'linkedAt', to_char(c.linked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
                FROM secret_credentials c WHERE c.account_id = p.account_id AND c.kind = 'git_token'
@@ -164,6 +165,7 @@ export async function readProjectSnapshot(
       ? {
           sourceId: project.source_id,
           url: project.source_url,
+          isPrivate: project.source_is_private ?? false,
           ...(project.source_private ? { private: true, credential: project.git_credential } : {}),
           ref: project.source_ref,
           snapshot: {

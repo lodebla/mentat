@@ -775,7 +775,7 @@ describe('repository import public API', () => {
       const snapshot = await client.getProject(project.projectId);
       expect(snapshot.repositorySource?.snapshot.commit).toBe(repositoryCommit);
       expect(snapshot.repositorySource).toMatchObject({
-        private: true, credential: { kind: 'git_token', lastFour: '4815', linkedAt: expect.any(String) },
+        private: true, isPrivate: true, credential: { kind: 'git_token', lastFour: '4815', linkedAt: expect.any(String) },
       });
       expect(authorizationSeen.length).toBeGreaterThan(0);
       expect(authorizationSeen.every((value) => value === expectedAuthorization)).toBe(true);

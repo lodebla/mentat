@@ -426,6 +426,10 @@ export const ImportRepositoryRequestSchema = Type.Object(
   { additionalProperties: false },
 );
 
+export const LocalRepositoryListSchema = Type.Object({
+  repositories: Type.Array(Type.String({ minLength: 1, maxLength: 2048 })),
+}, { additionalProperties: false });
+
 export const RepositoryReferenceSchema = Type.Object(
   {
     name: Type.String({ minLength: 1, maxLength: 1024 }),
@@ -485,6 +489,7 @@ export const RepositorySourceSchema = Type.Object(
     url: Type.String({ minLength: 1, maxLength: 2048 }),
     private: Type.Optional(Type.Boolean()),
     credential: Type.Optional(Type.Union([RepositoryCredentialSchema, Type.Null()])),
+    isPrivate: Type.Optional(Type.Boolean()),
     ref: Type.String({ minLength: 1, maxLength: 1024 }),
     snapshot: RepositorySnapshotSchema,
   },
