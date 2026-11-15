@@ -16,7 +16,9 @@ export function instanceCapabilities(environment: NodeJS.ProcessEnv = process.en
   const email = !!environment.MENTAT_SMTP_URL?.trim() && !!environment.MENTAT_SMTP_FROM?.trim();
   return {
     email: email ? { available: true, reason: null } : { available: false, reason: 'SMTP non configurato.' },
-    localRepositories: { available: false, reason: 'Importazione da cartella locale non disponibile.' },
+    localRepositories: environment.MENTAT_REPOSITORY_ROOT && environment.MENTAT_DEPLOYMENT_MODE !== 'managed'
+      ? { available: true, reason: null }
+      : { available: false, reason: 'Radice dei repository locali non configurata.' },
     gitRepositories: gitCapability(),
   };
 }
