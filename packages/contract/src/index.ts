@@ -421,6 +421,7 @@ export const ImportRepositoryRequestSchema = Type.Object(
     commandId: UuidV7Schema,
     url: Type.String({ minLength: 1, maxLength: 2048 }),
     reference: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
+    private: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false },
 );
@@ -475,11 +476,19 @@ export const RepositorySnapshotSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+const RepositoryCredentialSchema = Type.Object({
+  kind: Type.Literal('git_token'),
+  lastFour: Type.Union([Type.String({ maxLength: 4 }), Type.Null()]),
+  linkedAt: IsoDateTimeSchema,
+}, { additionalProperties: false });
+
 
 export const RepositorySourceSchema = Type.Object(
   {
     sourceId: UuidSchema,
     url: Type.String({ minLength: 1, maxLength: 2048 }),
+    private: Type.Optional(Type.Boolean()),
+    credential: Type.Optional(Type.Union([RepositoryCredentialSchema, Type.Null()])),
     isPrivate: Type.Optional(Type.Boolean()),
     ref: Type.String({ minLength: 1, maxLength: 1024 }),
     snapshot: RepositorySnapshotSchema,
@@ -499,6 +508,8 @@ export const RepositoryImportStateSchema = Type.Object(
     ]),
     url: Type.String({ minLength: 1, maxLength: 2048 }),
     reference: Type.Union([Type.String({ minLength: 1, maxLength: 1024 }), Type.Null()]),
+    private: Type.Optional(Type.Boolean()),
+    credential: Type.Optional(Type.Union([RepositoryCredentialSchema, Type.Null()])),
     availableReferences: Type.Array(RepositoryReferenceSchema),
     redirectUrl: Type.Optional(Type.String({ minLength: 9, maxLength: 2048 })),
     errorCode: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
@@ -746,6 +757,8 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('repository_redirect_required', ProjectSnapshotSchema),
   confirmedProjectEventSchema('repository_import_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('repository_import_succeeded', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('repository_credential_disconnected', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('repository_credential_connected', ProjectSnapshotSchema),
   confirmedProjectEventSchema('repository_import_cancelled', ProjectSnapshotSchema),
   confirmedProjectEventSchema('performances_confirmed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('performance_proposal_accepted', ProjectSnapshotSchema),
