@@ -65,6 +65,7 @@ export async function POST(
     return errorResponse('invalid_request', 'Provide a commandId, HTTPS repository URL, and optional reference.', 400);
   }
   const local = input.url.startsWith('local:');
+  if (local && input.private) return errorResponse('invalid_request', 'Le cartelle locali non usano token Git.', 400);
   const localPath = local ? input.url.slice('local:'.length) : '';
   if (local && (runtime.auth.deploymentMode !== 'self-hosted' || !process.env.MENTAT_REPOSITORY_ROOT || !session.username
     || !localPath || localPath.startsWith('/') || localPath.split('/').some((part) => !part || part === '.' || part === '..' || part.includes('\\')))) {
@@ -77,6 +78,7 @@ export async function POST(
   const payload = {
     url: normalized.href,
     ...(input.reference === undefined ? {} : { reference: input.reference }),
+    ...(input.private ? { private: true } : {}),
   };
   const poolClient = await runtime.database.pool.connect();
   let receipt: AcceptedReceipt;
@@ -171,6 +173,13 @@ export async function POST(
         [projectId],
       );
       const priorImport = priorImportResult.rows[0];
+      if (priorImport?.status === 'redirect_required' && priorImport.url !== normalized.href) {
+        await poolClient.query(
+          `DELETE FROM secret_credentials WHERE owner_kind = 'account' AND account_id = $1
+           AND kind = 'git_token' AND source_id = $2 AND source_origin <> $3`,
+          [session.accountId, projectId, new URL(normalized.href).origin],
+        );
+      }
       if (input.reference !== undefined && priorImport?.status === 'awaiting_reference') {
         if (priorImport.url !== normalized.href) {
           await poolClient.query('ROLLBACK');
@@ -213,14 +222,13 @@ export async function POST(
       );
       await poolClient.query(
         `INSERT INTO repository_imports
-           (id, account_id, project_id, command_id, work_id, url, reference, status, accepted_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'accepted', $8, $8)`,
-        [repositoryImportId, session.accountId, projectId, input.commandId, workId, normalized.href, input.reference ?? null, now],
+           (id, account_id, project_id, command_id, work_id, url, reference, status, accepted_at, updated_at, private)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'accepted', $8, $8, $9)`,
+        [repositoryImportId, session.accountId, projectId, input.commandId, workId, normalized.href, input.reference ?? null, now, input.private ?? false],
       );
       await poolClient.query('UPDATE projects SET updated_at = $2 WHERE id = $1', [projectId, now]);
-      const currentSnapshot = await readProjectSnapshot(poolClient, session.accountId, projectId);
-      if (!currentSnapshot) throw new Error('Project unavailable');
-      const snapshot: ProjectSnapshot = { ...currentSnapshot, asOfSeq: seq };
+      const snapshot = await readProjectSnapshot(poolClient, session.accountId, projectId);
+      if (!snapshot) throw new Error('Project unavailable');
       await appendProjectEvent(poolClient, {
         projectId,
         eventId,
@@ -228,7 +236,7 @@ export async function POST(
         now,
         causedBy: input.commandId,
         refs: { projectId, repositoryImportId, workId },
-        data: snapshot,
+        data: { ...snapshot, asOfSeq: seq },
       });
       await poolClient.query('COMMIT');
       shouldQueue = true;

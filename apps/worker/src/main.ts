@@ -395,7 +395,7 @@ async function main(): Promise<void> {
   });
   await boss.work<CreateProjectJob>(repositoryImportQueue, { localConcurrency: slots.capacity }, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
-      await slots.run({ jobId: job.id, type: 'import_repository', interactive: false, workId: job.data.workId }, () => processRepositoryImport(database, () => clock.now(), job.data.workId));
+      await slots.run({ jobId: job.id, type: 'import_repository', interactive: false, workId: job.data.workId }, () => processRepositoryImport(database, vault, () => clock.now(), job.data.workId));
     }
   });
   await boss.work<ModelVerificationJob>(modelVerificationQueue, { localConcurrency: slots.capacity }, async ([job]) => {

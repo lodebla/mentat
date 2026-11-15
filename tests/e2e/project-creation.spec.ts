@@ -457,7 +457,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.getByRole('status').filter({ hasText: 'Connessione ChatGPT annullata.' }))
       .toContainText('Connessione ChatGPT annullata.');
 
-    await page.getByLabel('ID della fonte').fill('11111111-1111-4111-8111-111111111111');
+    await page.getByLabel('ID della fonte').fill(receipt.projectId);
     await page.getByLabel('Origine HTTPS autorizzata').fill('https://git.example.test');
     await page.getByLabel('Token Git in sola lettura').fill('e2e-git-secret-4004');
     await page.getByRole('button', { name: 'Collega token Git' }).click();
