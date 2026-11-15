@@ -215,6 +215,8 @@ pnpm test:e2e
 `request_roadmap_patch` richiede una modifica a una roadmap approvata con la versione di base; una revisione indica anche la versione della patch corrente. Il lavoro usa lo stesso recupero e budget del generatore roadmap. Snapshot e fatti riportano le operazioni, gli effetti e la struttura risultante calcolati dall'engine: la richiesta non applica la patch e non modifica la roadmap approvata.
 `set_search_exclusion` salva la preferenza del progetto «Escludi dalla ricerca dagli altri progetti»; snapshot e fatto `project_search_exclusion_changed` riportano `excludeFromOtherProjectsSearch`. Il filtro è responsabilità del consumatore Tutor, non della persistenza Roadmap.
 
+La mappa usa `layoutRoadmapMap` per disporre il grafo approvato e individuare archi transitivi nascosti nel solo disegno; il dettaglio continua a leggere tutti i prerequisiti dallo snapshot. Il componente `Graph` riceve gli stati come dati: finché le proiezioni pedagogiche non sono esposte, la vista usa soltanto lo stato iniziale e la disponibilità derivata dai prerequisiti. Le successive integrazioni devono fornire i fatti confermati, senza ricavarli dagli archi visibili.
+
 
 `prepare_exercise` richiede un target della roadmap approvata e il livello: la ricevuta conferma solo l'accettazione. Snapshot ed eventi distinguono preparazione in corso, ammissione nel pool, `hold` e guasto; un nuovo tentativo richiede un nuovo comando. Generatore e risolutore richiedono configurazioni di modelli distinti; il risolutore riceve soltanto il testo e le opzioni senza soluzione. La traccia conservata comprende input, feedback, controlli e decisione: `validated` indica il processo completato, non una garanzia di verità.
 
