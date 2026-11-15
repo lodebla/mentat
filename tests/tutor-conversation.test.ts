@@ -205,6 +205,40 @@ describe('persistent tutor conversation', () => {
     expect(requests[firstRequest + 1]).toContain('Nodo non disponibile');
   }, 60_000);
 
+  it('allows five reads, rejects the sixth and still accepts a correction', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Read budget', goal: { expectedKnowledge: 'Replicas', expectedCapabilities: 'Reason about lag' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const firstRequest = requests.length;
+    for (let i = 0; i < 6; i++) scripts.push([{ name: 'read_node', args: { conceptId: 'node-a' } }]);
+    scripts.push([ask]);
+    const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Studiamo' });
+    await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
+    expect((await client.getProject(creation.projectId)).conversation?.entries.at(-1)?.action).toBe('ask');
+    expect(requests.slice(firstRequest)).toHaveLength(7);
+    expect(requests[firstRequest + 6]).toContain('5 letture');
+  }, 60_000);
+
+  it('fails after three responses without an action without inventing one', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'No action', goal: { expectedKnowledge: 'Replicas', expectedCapabilities: 'Reason about lag' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const firstRequest = requests.length;
+    scripts.push([], [], []);
+    const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Studiamo' });
+    await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
+    const conversation = (await client.getProject(creation.projectId)).conversation;
+    expect(conversation?.status).toBe('failed');
+    expect(conversation?.entries.map((entry) => entry.text)).toEqual(['Studiamo']);
+    expect(requests.slice(firstRequest)).toHaveLength(3);
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      const attempts = await database.pool.query<{ rejection_reason: string; model_config_id: string }>(
+        'SELECT rejection_reason, model_config_id FROM provider_attempts WHERE tutor_turn_id=$1 ORDER BY attempt_number', [receipt.workId]);
+      expect(attempts.rows).toEqual(Array.from({ length: 3 }, () => expect.objectContaining({ rejection_reason: 'no_action', model_config_id: expect.any(String) })));
+    } finally { await database.pool.end(); }
+  }, 60_000);
+
   it('streams an admissible question and resumes its persisted partial text after reconnecting', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Streaming question', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');

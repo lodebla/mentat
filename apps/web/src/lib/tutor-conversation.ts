@@ -58,6 +58,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
     for (const entry of prior.rows) { if (entry.action !== 'explain') break; consecutiveExplains++; }
     let attemptNumber = 0;
     let start = 0;
+    let firstTokenMs: number | null = null;
     const history: CycleAttempt[] = [];
     let waitedMs = 0;
     let rejections = 0;
@@ -71,8 +72,9 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       attemptId = randomUUID();
       attemptNumber++;
       start = performance.now();
+      firstTokenMs = null;
       await pool.query("INSERT INTO provider_attempts (id, tutor_turn_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, cost_provenance) VALUES ($1,$2,$2,$2,$3,'tutor',$4,'sending',$5,'unknown')", [attemptId, turnId, record.modelConfigId, attemptNumber, runtime.clock.now()]);
-    }, onProvisional: async (text) => {
+    }, onFirstToken: async () => { firstTokenMs = Math.round(performance.now() - start); }, onProvisional: async (text) => {
       const updated = await pool.query(
         `UPDATE provider_attempts a SET partial_text=$2, partial_text_at=$3, partial_text_retracted=false
          FROM tutor_turns t JOIN projects p ON p.id=t.project_id JOIN learning_sessions s ON s.id=t.session_id
@@ -81,7 +83,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
         [attemptId, text, runtime.clock.now()],
       );
       if (updated.rowCount) await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
-    }, onMessage: async (message, observed, reportedUsd, accepted, status, retryAfterMs) => {
+    }, onMessage: async (message, observed, reportedUsd, accepted, status, retryAfterMs, rejectionReason) => {
       const failed = message.stopReason === 'error' || message.stopReason === 'aborted';
       const classification = classifyProviderAttempt(!failed ? { kind: 'output_received' } : status !== undefined
         ? { kind: 'http_error', status, quotaExhausted: /insufficient[_ -]quota|quota[_ -]exhausted|out of credits/i.test(message.errorMessage ?? '') }
@@ -90,7 +92,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       history.push({ class: classification.class, ...(classification.cause ? { cause: classification.cause } : {}), ...(classification.unavailability ? { unavailability: classification.unavailability } : {}), ...(validation ? { validation } : {}) });
       const tokenUsage = observed?.input !== undefined && observed.output !== undefined ? { ...observed, input: observed.input, output: observed.output } : undefined;
       const cost = costOfInvocation({ attemptClass: classification.class, accessMode: modelConfiguration.accessMode, ...(tokenUsage ? { usage: tokenUsage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}), ...(reportedUsd === undefined ? {} : { providerReportedUsd: reportedUsd }) });
-      await pool.query("UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15 WHERE id=$1", [attemptId, classification.class, classification.cause ?? null, validation ?? null, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities), !accepted, classification.unavailability ?? null, status ?? null, retryAfterMs ?? null]);
+      await pool.query("UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15, rejection_reason=$16, first_token_ms=$17 WHERE id=$1", [attemptId, classification.class, classification.cause ?? null, validation ?? null, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities), !accepted, classification.unavailability ?? null, status ?? null, retryAfterMs ?? null, rejectionReason ?? null, firstTokenMs]);
       if (!accepted) await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
     } });
     let action: TutorAgentAction;
