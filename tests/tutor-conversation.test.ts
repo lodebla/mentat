@@ -13,6 +13,8 @@ type ScriptedCall = { name: string; args: object };
 const ask: ScriptedCall = { name: 'ask', args: { conceptId: 'node-a', intent: 'Explore the scenario', presentation: { message: 'Che cosa proveresti per primo?' }, response: { kind: 'choice', options: ['A', 'B'] } } };
 const scripts: ScriptedCall[][] = [];
 const requests: string[] = [];
+let streaming: { sent: () => void; release: Promise<void> } | undefined;
+let failNextInvocation = false;
 const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
@@ -20,6 +22,28 @@ const provider = createServer((request, response) => {
   request.on('end', () => {
     requests.push(body);
     const calls = (scripts.shift() ?? [ask]).map((call, index) => ({ index, id: `call-${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
+    if (failNextInvocation) {
+      failNextInvocation = false;
+      response.writeHead(503, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: 'Provider temporarily unavailable' } }));
+      return;
+    }
+    if (streaming) {
+      const gate = streaming;
+      streaming = undefined;
+      const args = JSON.stringify(ask.args);
+      const split = args.indexOf('proveresti') + 'proveresti'.length;
+      const chunk = (delta: object) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`;
+      response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+      response.write(chunk({ tool_calls: [{ index: 0, id: 'call-0', type: 'function', function: { name: 'ask', arguments: args.slice(0, split) } }] }));
+      gate.sent();
+      void gate.release.then(() => {
+        response.write(chunk({ tool_calls: [{ index: 0, function: { arguments: args.slice(split) } }] }));
+        response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"local-test-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":40,"completion_tokens":9,"total_tokens":49}}\n\n');
+        response.end('data: [DONE]\n\n');
+      });
+      return;
+    }
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
     response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta: { tool_calls: calls }, finish_reason: null }] })}\n\n`);
     response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"local-test-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":40,"completion_tokens":9,"total_tokens":49}}\n\n');
@@ -105,6 +129,13 @@ describe('persistent tutor conversation', () => {
     } finally { await database.pool.end(); }
     const malformed = await fetch(`${baseUrl}/api/projects/${creation.projectId}/commands/send_tutor_message`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ ...command, commandId: newCommandId(), text: '\ud800' }) });
     expect(malformed.status).toBe(400);
+    const account = await fetch(`${baseUrl}/api/admin/accounts`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ email: 'other-tutor@example.test', password: 'another-tutor-test-password', birthYear: 1990, isTest: true }) });
+    expect(account.status).toBe(201);
+    const login = await fetch(`${baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: 'other-tutor@example.test', password: 'another-tutor-test-password' }) });
+    expect(login.status).toBe(200);
+    const otherCookie = login.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    expect((await fetch(`${baseUrl}/api/projects/${creation.projectId}`, { headers: { cookie: otherCookie } })).status).toBe(404);
+    expect((await fetch(`${baseUrl}/api/projects/${creation.projectId}/commands/send_tutor_message`, { method: 'POST', headers: { cookie: otherCookie, 'content-type': 'application/json' }, body: JSON.stringify({ ...command, commandId: newCommandId() }) })).status).toBe(404);
     expect(await environment.runCli(['erase', '--session', activation.refs.sessionId!])).toBe('Session erased.');
     expect(JSON.stringify(await client.getProjectEventHistory(creation.projectId, undefined, 100))).not.toContain(command.text);
   }, 60_000);
@@ -124,6 +155,25 @@ describe('persistent tutor conversation', () => {
     expect(snapshot.conversation?.entries).toEqual([expect.objectContaining({ author: 'tutor', action: 'ask', text: 'Che cosa proveresti per primo?' })]);
   }, 60_000);
 
+  it('lets the learner continue by writing after a short explanation', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Brief explanation', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    scripts.push([{ name: 'explain', args: { conceptId: 'node-a', intent: 'Explain', presentation: { message: 'Una replica può arrivare in ritardo.' } } }], [ask]);
+    const sessionId = activation.refs.sessionId!;
+    const first = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Mi aiuti?' });
+    await waitForEvent(creation.projectId, first.seq, 'conversation_updated');
+    const second = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Perché succede?' });
+    await waitForEvent(creation.projectId, second.seq, 'conversation_updated');
+    const snapshot = await client.getProject(creation.projectId);
+    expect(snapshot.conversation?.entries.map((entry) => [entry.author, entry.text, entry.action ?? null])).toEqual([
+      ['learner', 'Mi aiuti?', null],
+      ['tutor', 'Una replica può arrivare in ritardo.', 'explain'],
+      ['learner', 'Perché succede?', null],
+      ['tutor', 'Che cosa proveresti per primo?', 'ask'],
+    ]);
+  }, 60_000);
+
   it('rejects multiple actions together and treats learner instructions as delimited data', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Untrusted text', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
@@ -138,5 +188,52 @@ describe('persistent tutor conversation', () => {
     expect(snapshot.conversation?.entries.map((entry) => entry.text)).toEqual([text, 'Che cosa proveresti per primo?']);
     expect(requests.slice(firstRequest)).toHaveLength(2);
     expect(requests[firstRequest]).toContain('\\\\u003c/dati_non_attendibili\\\\u003e');
+  }, 60_000);
+
+  it('streams an admissible question and resumes its persisted partial text after reconnecting', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Streaming question', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const sent = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    streaming = { sent: sent.resolve, release: release.promise };
+    try {
+      const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Cominciamo' });
+      await sent.promise;
+      const readSnapshot = async () => {
+        const controller = new AbortController();
+        const response = await fetch(`${baseUrl}/api/projects/${creation.projectId}/events?after=${receipt.seq}&protocol=1`, { headers: { cookie }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) });
+        if (!response.body) throw new Error('Event stream has no body.');
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        try {
+          while (!buffer.includes('\"kind\":\"turn_snapshot\"')) {
+            const next = await reader.read();
+            if (next.done) throw new Error(`Event stream closed: ${buffer}`);
+            buffer += decoder.decode(next.value, { stream: true });
+          }
+          return buffer;
+        } finally { controller.abort(); await reader.cancel().catch(() => undefined); }
+      };
+      expect(await readSnapshot()).toContain('Che cosa proveresti');
+      expect(await readSnapshot()).toContain('Che cosa proveresti');
+      release.resolve();
+      await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
+      expect((await client.getProject(creation.projectId)).conversation?.entries.at(-1)?.text).toBe('Che cosa proveresti per primo?');
+    } finally { release.resolve(); }
+  }, 60_000);
+
+  it('repeats a transient provider fault once without duplicating the learner message', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Transient fault', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    failNextInvocation = true;
+    const firstRequest = requests.length;
+    const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Provo io' });
+    await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
+    const snapshot = await client.getProject(creation.projectId);
+    expect(snapshot.conversation?.entries.map((entry) => entry.text)).toEqual(['Provo io', 'Che cosa proveresti per primo?']);
+    expect(requests.slice(firstRequest)).toHaveLength(2);
   }, 60_000);
 });
