@@ -2,9 +2,10 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 
-test('node reads are visible during the turn and collapsible afterwards', async ({ page }) => {
+test('node reads remain visible and a failed turn can be retried', async ({ page }) => {
   let performanceId = '';
   let tutorCalls = 0;
+  let failuresRemaining = 0;
   const tutorRequests: string[] = [];
   const release = Promise.withResolvers<void>();
   const provider = createServer((request, response) => {
@@ -16,7 +17,9 @@ test('node reads are visible during the turn and collapsible afterwards', async 
       if (isTutor) tutorRequests.push(body);
       const reading = isTutor && tutorCalls++ === 0;
       const name = isTutor ? reading ? 'read_node' : 'ask' : 'propose_roadmap';
-      const args = reading ? { conceptId: 'a' } : isTutor
+      const invalid = isTutor && failuresRemaining > 0;
+      if (invalid) failuresRemaining--;
+      const args = invalid ? { conceptId: 'a' } : reading ? { conceptId: 'a' } : isTutor
         ? { conceptId: 'a', intent: 'Ragionare', presentation: { message: 'Che cosa proveresti per primo?' }, response: { kind: 'choice', options: ['Prima opzione', 'Seconda opzione'] } }
         : { version: '1', concepts: [{ id: 'a', title: 'Alfa', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [1, 2, 3].map((n) => ({ id: `a${n}`, conceptId: 'a', revision: '1', statement: `Alfa ${n}`, requiredLevel: 2 })), performances: [{ id: performanceId, description: 'Risultato', conceptIds: ['a'] }] };
       const send = () => {
@@ -96,6 +99,13 @@ test('node reads are visible during the turn and collapsible afterwards', async 
     await expect(summary).toBeVisible();
     await summary.click();
     await expect(chat.getByText('Nodo a', { exact: true })).toBeVisible();
+    failuresRemaining = 3;
+    await chat.getByLabel('Messaggio al Tutor').fill('Un altro esempio');
+    await chat.getByRole('button', { name: 'Invia' }).click();
+    await expect(chat.getByText('Il Tutor non è riuscito a rispondere.')).toBeVisible();
+    await chat.getByRole('button', { name: 'Riprova', exact: true }).click();
+    await expect(chat.getByText('Che cosa proveresti per primo?')).toHaveCount(2);
+    await expect(chat.getByText('Un altro esempio')).toHaveCount(1);
     await page.reload();
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
     await expect(page.getByText('Ha letto 1 fonte')).toBeVisible();
