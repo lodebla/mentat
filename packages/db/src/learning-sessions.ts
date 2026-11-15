@@ -65,6 +65,8 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
   const learning = await calculateProjectLearning(client, projectId, new Date());
   const availability = learning?.projections.availability.map((item) => ({
     conceptId: item.conceptId, availability: item.availability, isOpen: item.isOpen,
+    targetCount: learning.projections.concepts.find((concept) => concept.conceptId === item.conceptId)?.scope.targets.length ?? 0,
+    learnedTargetCount: learning.projections.targets.filter((target) => target.scope.conceptId === item.conceptId && target.progress === 'learned').length,
     progress: learning.projections.concepts.find((concept) => concept.conceptId === item.conceptId)?.progress ?? 'unseen',
     prerequisites: item.prerequisites.map((prerequisite) => ({
       conceptId: prerequisite.conceptId, targetCount: prerequisite.targetCount,
@@ -170,10 +172,12 @@ export async function activateLearningSession(
         }
       }
 
-      const learning = await calculateProjectLearning(scope.client, input.projectId, input.now, {
+      const currentLearning = await calculateProjectLearning(scope.client, input.projectId, input.now);
+      const alreadyOpen = currentLearning?.concessions.accessGranted.some((grant) => grant.conceptId === input.nodeId);
+      const learning = alreadyOpen ? currentLearning : await calculateProjectLearning(scope.client, input.projectId, input.now, {
         id: input.commandId, conceptId: input.nodeId, kind: input.access ?? 'recommendation',
       });
-      if (learning && !learning.accessRequest?.granted) {
+      if (learning && !alreadyOpen && !learning.accessRequest?.granted) {
         return {
           kind: 'conflict', conflictType: learning.accessRequest?.reason ?? 'access_denied',
           factId: input.projectId, message: 'The node cannot be opened with this access request.',

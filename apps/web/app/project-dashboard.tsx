@@ -20,6 +20,7 @@ interface PendingFocusCommand {
   readonly expectedActivationVersion: number;
   readonly nodeId: string;
   readonly sessionId?: string;
+  readonly access?: 'recommendation' | 'learner_request';
 }
 
 function isPendingCommand(value: unknown): value is PendingCommand {
@@ -400,20 +401,21 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     }
   }
 
-  async function changeFocus(projectId: string, nodeId: string, sessionId?: string) {
+  async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request') {
     const snapshot = projectSnapshots.get(projectId);
     const destinationNodeId = nodeId.trim();
     if (!snapshot || !destinationNodeId) return;
     staleFocusProjects.current.delete(projectId);
 
     const previous = pendingFocusCommands.current.get(projectId);
-    const command = previous && previous.nodeId === destinationNodeId && previous.sessionId === sessionId
+    const command = previous && previous.nodeId === destinationNodeId && previous.sessionId === sessionId && previous.access === access
       ? previous
       : {
           commandId: newCommandId(),
           expectedActivationVersion: snapshot.focus.activationVersion,
           nodeId: destinationNodeId,
           ...(sessionId ? { sessionId } : {}),
+          ...(access ? { access } : {}),
         };
     pendingFocusCommands.current.set(projectId, command);
     setBusy(true);
@@ -679,7 +681,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
-                    <RoadmapMap snapshot={snapshot} />
+                    <RoadmapMap snapshot={snapshot} onChoose={(nodeId, access) => {
+                      const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
+                      void changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
+                    }} />
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
                       <h3>Informazioni sul percorso</h3>

@@ -41,6 +41,8 @@ const NodeAvailabilitySchema = Type.Object({
   availability: Type.Union([Type.Literal('available'), Type.Literal('available_relaxed'), Type.Literal('locked')]),
   isOpen: Type.Boolean(),
   progress: Type.Union([Type.Literal('unseen'), Type.Literal('learning'), Type.Literal('learned')]),
+  targetCount: Type.Integer({ minimum: 0 }),
+  learnedTargetCount: Type.Integer({ minimum: 0 }),
   prerequisites: Type.Array(PrerequisiteReadinessSchema),
 }, { additionalProperties: false });
 const AccessGrantSchema = Type.Object({

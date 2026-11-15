@@ -5,7 +5,7 @@ import type { ProjectSnapshot } from '@mentat/contract';
 import { layoutRoadmapMap } from '@mentat/engine';
 
 type Proposal = NonNullable<NonNullable<ProjectSnapshot['roadmap']>['proposal']>;
-export type NodeState = { progress: 'non iniziato' | 'in corso' | 'appreso'; availability: 'disponibile' | 'non disponibile' | 'consigliabile con riserva' | 'aperto con riserva'; current: 'non disponibile' | 'da ripassare' | 'da riconfermare' | 'consolidato'; recommended: boolean; learnedTargets: number; totalTargets: number };
+export type NodeState = { progress: 'non iniziato' | 'in corso' | 'appreso'; availability: 'disponibile' | 'non ancora raccomandato' | 'consigliabile con riserva' | 'aperto con riserva'; current: 'non disponibile' | 'da ripassare' | 'da riconfermare' | 'consolidato'; recommended: boolean; learnedTargets: number; totalTargets: number };
 
 export function describeMapState(state: NodeState): string {
   return `Progresso storico: ${state.progress}, ${state.learnedTargets} di ${state.totalTargets} obiettivi appresi. Disponibilità: ${state.availability}. Stato attuale: ${state.current}. ${state.recommended ? 'Consigliato.' : 'Non consigliato.'}`;
@@ -39,25 +39,42 @@ export function Graph({ proposal, selected, onSelect, states, compact }: { propo
   </section>;
 }
 
-export function RoadmapMap({ snapshot }: { snapshot: ProjectSnapshot }) {
+export function RoadmapMap({ snapshot, onChoose }: { snapshot: ProjectSnapshot; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request') => void }) {
   const proposal = snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal : undefined;
   const active = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId;
   const initial = proposal?.concepts.find((node) => node.id === active)?.id ?? proposal?.concepts.find((node) => node.prerequisiteIds.length === 0)?.id ?? proposal?.concepts[0]?.id ?? '';
   const [selected, setSelected] = useState(initial);
   const [view, setView] = useState<'project' | 'study' | 'map' | 'detail'>('project');
   const [origin, setOrigin] = useState<'project' | 'study'>('project');
+  const [detailBack, setDetailBack] = useState<'map' | 'project'>('map');
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { if (view !== 'project' && dialog.current && !dialog.current.open) dialog.current.showModal(); }, [view]);
   useEffect(() => { setSelected(initial); }, [initial]);
   if (!proposal) return null;
-  const states = Object.fromEntries(proposal.concepts.map((node) => [node.id, { progress: 'non iniziato', availability: node.prerequisiteIds.length ? 'non disponibile' : 'disponibile', current: 'non disponibile', recommended: false, learnedTargets: 0, totalTargets: proposal.targets.filter((target) => target.conceptId === node.id).length } satisfies NodeState]));
+  const states = Object.fromEntries(proposal.concepts.map((node) => {
+    const projection = snapshot.focus.availability.find((item) => item.conceptId === node.id);
+    return [node.id, {
+      progress: projection?.progress === 'learned' ? 'appreso' : projection?.progress === 'learning' ? 'in corso' : 'non iniziato',
+      availability: projection?.availability === 'available' ? 'disponibile' : projection?.availability === 'available_relaxed'
+        ? projection.isOpen ? 'aperto con riserva' : 'consigliabile con riserva' : 'non ancora raccomandato',
+      current: 'non disponibile', recommended: projection?.availability === 'available_relaxed' && !projection.isOpen,
+      learnedTargets: projection?.learnedTargetCount ?? 0, totalTargets: projection?.targetCount ?? proposal.targets.filter((target) => target.conceptId === node.id).length,
+    } satisfies NodeState];
+  }));
   const node = proposal.concepts.find((item) => item.id === selected);
   const openMap = (from: 'project' | 'study') => { setOrigin(from); setView('map'); };
   return <>
-    {view === 'project' && <div><button type="button" onClick={() => setView('study')}>Apri conversazione</button> <button type="button" onClick={() => openMap('project')}>Apri mappa</button></div>}
-    {view !== 'project' && <dialog ref={dialog} className="roadmap-screen" aria-label="Vista del percorso" onCancel={(event) => { event.preventDefault(); setView(view === 'detail' ? 'map' : view === 'map' ? origin : 'project'); }}>
+    {view === 'project' && <div><button type="button" onClick={() => setView('study')}>Apri conversazione</button> <button type="button" onClick={() => openMap('project')}>Apri mappa</button>
+      <ul aria-label="Nodi del percorso">{proposal.concepts.map((item) => <li key={item.id}><button type="button" onClick={() => { setSelected(item.id); setDetailBack('project'); setView('detail'); }}>{item.title}: {states[item.id]!.availability}</button></li>)}</ul>
+    </div>}
+    {view !== 'project' && <dialog ref={dialog} className="roadmap-screen" aria-label="Vista del percorso" onCancel={(event) => { event.preventDefault(); setView(view === 'detail' ? detailBack : view === 'map' ? origin : 'project'); }}>
       {view === 'study' && <><button type="button" onClick={() => setView('project')}>Indietro al progetto</button><div className="roadmap-study"><section><h2>Conversazione</h2><p>La conversazione di studio non è ancora disponibile.</p><button type="button" onClick={() => openMap('study')}>Percorso</button></section><aside className="roadmap-mini"><Graph proposal={proposal} selected={selected} onSelect={(id) => { setSelected(id); openMap('study'); }} states={states} compact /></aside></div></>}
-      {(view === 'map' || view === 'detail') && <><button type="button" onClick={() => setView(view === 'detail' ? 'map' : origin)}>Indietro</button><h2>{view === 'map' ? 'Mappa del percorso' : 'Dettaglio del nodo'}</h2>{view === 'map' && <><Graph proposal={proposal} selected={selected} onSelect={(id) => { setSelected(id); setView('detail'); }} states={states} /><section><h3>Legenda</h3><p>Il bordo indica la disponibilità; il testo distingue progresso storico e stato attuale. La freccia segnala il nodo consigliato. Le linee tratteggiate sono archi nascosti.</p></section></>}{node && <section><h3>{node.title}</h3><p>{describeMapState(states[node.id]!)}</p><h4>Prerequisiti effettivi</h4>{node.prerequisiteIds.length ? <ul>{node.prerequisiteIds.map((id) => <li key={id}>{proposal.concepts.find((item) => item.id === id)?.title ?? id}</li>)}</ul> : <p>Nessun prerequisito.</p>}<h4>Obiettivi</h4><ul>{proposal.targets.filter((target) => target.conceptId === node.id).map((target) => <li key={target.id}>{target.statement}</li>)}</ul></section>}</>}
+      {(view === 'map' || view === 'detail') && <><button type="button" onClick={() => setView(view === 'detail' ? detailBack : origin)}>Indietro</button><h2>{view === 'map' ? 'Mappa del percorso' : 'Dettaglio del nodo'}</h2>{view === 'map' && <><Graph proposal={proposal} selected={selected} onSelect={(id) => { setSelected(id); setDetailBack('map'); setView('detail'); }} states={states} /><section><h3>Legenda</h3><p>Il bordo indica la disponibilità; il testo distingue progresso storico e stato attuale. La freccia segnala il nodo consigliato. Le linee tratteggiate sono archi nascosti.</p></section></>}{node && <section><h3>{node.title}</h3><p>{describeMapState(states[node.id]!)}</p><h4>Prerequisiti effettivi</h4>{node.prerequisiteIds.length ? <ul>{node.prerequisiteIds.map((id) => {
+        const prerequisite = snapshot.focus.availability.find((item) => item.conceptId === node.id)?.prerequisites.find((item) => item.conceptId === id);
+        return <li key={id}><span>{proposal.concepts.find((item) => item.id === id)?.title ?? id}</span>{prerequisite && <p>{prerequisite.targetCount} target totali; {prerequisite.attemptedTargetCount} distinti affrontati; {prerequisite.learnedTargetCount} appresi; soglia richiesta: {prerequisite.requiredLearnedTargetCount}.{prerequisite.pretestClassification && ` Pretest: ${prerequisite.pretestClassification}.`}</p>}</li>;
+      })}</ul> : <p>Nessun prerequisito.</p>}<h4>Obiettivi</h4><ul>{proposal.targets.filter((target) => target.conceptId === node.id).map((target) => <li key={target.id}>{target.statement}</li>)}</ul>
+      {snapshot.focus.access.filter((grant) => grant.conceptId === node.id && grant.mode === 'relaxed').map((grant) => <p key={grant.requestId}>Accesso con riserva: {grant.reasons.map((reason) => `${reason.prerequisiteId}: ${reason.reason} (${reason.attemptedTargetCount}/${reason.targetCount} affrontati, ${reason.learnedTargetCount}/${reason.requiredLearnedTargetCount} appresi)`).join('; ')}.</p>)}
+      <button type="button" onClick={() => onChoose(node.id, states[node.id]!.availability === 'non ancora raccomandato' ? 'learner_request' : 'recommendation')}>{states[node.id]!.availability === 'non ancora raccomandato' ? 'Prosegui comunque' : 'Studia questo nodo'}</button></section>}</>}
     </dialog>}
   </>;
 }

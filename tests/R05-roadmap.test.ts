@@ -192,6 +192,22 @@ it('requires a voluntary request for an unrecommended node and preserves its rea
     conceptId: 'advanced', mode: 'relaxed', requestId: command.commandId,
     reasons: [expect.objectContaining({ prerequisiteId: 'joins', reason: 'learner_request', targetCount: 3, attemptedTargetCount: 0, learnedTargetCount: 0, requiredLearnedTargetCount: 2 })],
   }));
+  const controller = new AbortController();
+  try {
+    const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${project.projectId}/events?after=${initial.asOfSeq}&protocol=1`, { signal: controller.signal });
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let stream = '';
+    while (!stream.includes('event: session_switched')) {
+      const chunk = await reader.read();
+      if (chunk.done) throw new Error('The project event stream ended before the activation.');
+      stream += decoder.decode(chunk.value, { stream: true });
+    }
+    expect(stream).toContain('"reason":"learner_request"');
+    expect(stream).toContain('"activationVersion":1');
+  } finally {
+    controller.abort();
+  }
   const history = await client.getProjectEventHistory(project.projectId);
   expect(history.events).toContainEqual(expect.objectContaining({ type: 'session_switched', seq: receipt.seq, data: expect.objectContaining({ access: opened.focus.access }) }));
   const outcomes = await Promise.allSettled([
