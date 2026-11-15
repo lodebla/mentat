@@ -68,7 +68,7 @@ test('voluntary access explains the reservation in text and map views', async ({
     await expect(detail.getByText(/3 target totali; 0 distinti affrontati; 0 appresi; soglia richiesta: 2/)).toBeVisible();
     await detail.getByRole('button', { name: 'Prosegui comunque' }).click();
     await expect(detail.getByText(/Disponibilità: aperto con riserva/)).toBeVisible();
-    await expect(detail.getByText(/Accesso con riserva: a: learner_request/)).toBeVisible();
+    await expect(detail.getByText(/Accesso con riserva: Alfa: scelta del learner/)).toBeVisible();
     await expect(detail.getByRole('button', { name: 'Studia questo nodo' })).toBeVisible();
     await detail.getByRole('button', { name: 'Indietro', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Beta: aperto con riserva' })).toBeVisible();
