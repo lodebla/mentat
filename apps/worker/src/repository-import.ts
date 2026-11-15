@@ -25,6 +25,11 @@ const maximumPostBytes = 16 * 1024 * 1024;
 const maximumTreeOutputBytes = 64 * 1024 * 1024;
 const { repositoryMaxFiles: maximumRepositoryFiles, repositoryMaxTextBytes: maximumRepositoryTextBytes, repositoryMaxTransferBytes: maximumTransferredBytes, repositorySilenceMs } = readLimits();
 const maximumBatchOutputBytes = Math.max(maximumTransferredBytes, maximumRepositoryTextBytes) + 64 * 1024 * 1024;
+const transferUnit = maximumTransferredBytes >= 1_000_000_000 ? [1_000_000_000, 'GB'] as const
+  : maximumTransferredBytes >= 1_000_000 ? [1_000_000, 'MB'] as const
+    : maximumTransferredBytes >= 1_000 ? [1_000, 'kB'] as const : [1, 'byte'] as const;
+const transferLimit = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 9, useGrouping: false }).format(maximumTransferredBytes / transferUnit[0]);
+const transferLimitMessage = `Il repository è troppo grande da scaricare (oltre ${transferLimit} ${transferUnit[1]}). Le esclusioni non riducono il trasferimento.`;
 
 interface ImportWorkRow {
   readonly id: string;
@@ -322,7 +327,7 @@ async function startGitBridge(repositoryUrl: string, timer?: RepositoryTimer, si
         silenceTimer.reset();
         transferredBytes += count;
         if (transferredBytes > maximumTransferredBytes) {
-          throw new RepositoryImportFailure('repository_transfer_limit', 'Il repository è troppo grande da scaricare (oltre 1 GB). Le esclusioni non riducono il trasferimento.');
+          throw new RepositoryImportFailure('repository_transfer_limit', transferLimitMessage);
         }
       });
     })().catch((error: unknown) => {
@@ -369,7 +374,7 @@ async function startLocalGitBridge(repositoryDirectory: string, environment: Nod
   const count = (bytes: number) => {
     transferredBytes += bytes;
     if (transferredBytes > maximumTransferredBytes) {
-      throw new RepositoryImportFailure('repository_transfer_limit', 'Il repository è troppo grande da scaricare (oltre 1 GB). Le esclusioni non riducono il trasferimento.');
+      throw new RepositoryImportFailure('repository_transfer_limit', transferLimitMessage);
     }
   };
   const server = createServer((request, response) => {

@@ -147,6 +147,7 @@ it('enforces the configured transfer limit without publishing a partial copy', a
     await client.importRepository(project.projectId, { commandId: newCommandId(), url: 'local:repo' });
     await expect.poll(async () => (await client.getProject(project.projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('failed');
     expect(await client.getProject(project.projectId)).toMatchObject({ repositorySource: null, repositoryImport: { errorCode: 'repository_transfer_limit' } });
+    expect((await client.getProject(project.projectId)).repositoryImport?.message).toBe('Il repository è troppo grande da scaricare (oltre 1 byte). Le esclusioni non riducono il trasferimento.');
   } finally {
     await isolated?.close();
     cookie = oldCookie;
