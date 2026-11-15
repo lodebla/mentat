@@ -66,7 +66,7 @@ test('a test learner reviews and explicitly approves a roadmap, then reconnects'
     await expect(page.getByText('Prestazioni confermate.')).toBeVisible();
     const review = page.getByRole('region', { name: 'Roadmap per SQL' });
     await review.getByRole('button', { name: 'Genera roadmap' }).click();
-    await expect(review.getByText('Join SQL')).toBeVisible();
+    await expect(review.getByRole('strong').filter({ hasText: 'Join SQL' })).toBeVisible();
     await expect(review.getByText('Durata totale: 30 minuti', { exact: false })).toBeVisible();
     await expect(review.getByText('Spiegare join — livello minimo L2')).toBeVisible();
     await expect(review.getByText('Scrivere join — livello minimo L3')).toBeVisible();

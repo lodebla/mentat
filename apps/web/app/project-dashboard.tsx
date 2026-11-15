@@ -6,6 +6,8 @@ import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, provisionalKey, type ProvisionalDisplay } from './provisional-state';
 import { RoadmapReview } from './roadmap-review';
+import { RoadmapMap } from './roadmap-map';
+import { SearchExclusion } from './search-exclusion';
 
 interface PendingCommand {
   readonly commandId: string;
@@ -211,6 +213,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       || event.type === 'roadmap_generation_completed'
       || event.type === 'roadmap_generation_failed'
       || event.type === 'roadmap_approved'
+      || event.type === 'project_search_exclusion_changed'
     ) {
       applySnapshot(event.data);
       const confirmedTurnId = event.refs.turnId;
@@ -261,6 +264,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         setMessage('La generazione della roadmap non è riuscita.');
       } else if (event.type === 'roadmap_approved') {
         setMessage('Roadmap approvata e confermata.');
+      } else if (event.type === 'project_search_exclusion_changed') {
+        setMessage('Preferenza di ricerca salvata.');
       } else {
         setMessage('Repository importato e snapshot disponibile.');
       }
@@ -723,6 +728,15 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <RoadmapMap snapshot={snapshot} />
+                    <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
+                      <h3>Informazioni sul percorso</h3>
+                      <p>Proposta di partenza: non ancora disponibile.</p>
+                      <p>Patch pendenti e revisioni: non ancora disponibili.</p>
+                      <p>Progresso storico e padronanza corrente: non ancora disponibili.</p>
+                      <p>Memoria e piano di review: non ancora disponibili.</p>
+                    </section>
                     <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
                       <h3>Focus didattico</h3>
                       <p>Versione di attivazione: <span data-testid={`activation-version-${snapshot.projectId}`}>{snapshot.focus.activationVersion}</span>.</p>

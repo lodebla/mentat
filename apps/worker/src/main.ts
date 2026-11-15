@@ -144,7 +144,8 @@ async function completeWork(database: DatabaseConnection, work: WorkRow, now: Da
       topic: string;
       goal: { expectedKnowledge: string; expectedCapabilities: string } | null;
       created_at: Date;
-    }>('SELECT id, topic, goal, created_at FROM projects WHERE id = $1 FOR UPDATE', [candidate.project_id]);
+      exclude_from_other_projects_search: boolean;
+    }>('SELECT id, topic, goal, created_at, exclude_from_other_projects_search FROM projects WHERE id = $1 FOR UPDATE', [candidate.project_id]);
     const current = await client.query<WorkRow>(
       'SELECT id, account_id, project_id, command_id, status FROM work_items WHERE id = $1 FOR UPDATE',
       [work.id],
@@ -185,6 +186,7 @@ async function completeWork(database: DatabaseConnection, work: WorkRow, now: Da
       projectId: projectRow.id,
       topic: projectRow.topic,
       goal: projectRow.goal,
+      excludeFromOtherProjectsSearch: projectRow.exclude_from_other_projects_search,
       focus: { projectId: projectRow.id, activationVersion: 0, activeSessionId: null, sessions: [] },
       status: 'ready',
       asOfSeq: seq,
@@ -235,8 +237,9 @@ async function failWork(database: DatabaseConnection, work: WorkRow, now: Date):
       topic: string;
       goal: { expectedKnowledge: string; expectedCapabilities: string } | null;
       created_at: Date;
+      exclude_from_other_projects_search: boolean;
     }>(
-      'SELECT id, topic, goal, created_at FROM projects WHERE id = $1 FOR UPDATE',
+      'SELECT id, topic, goal, created_at, exclude_from_other_projects_search FROM projects WHERE id = $1 FOR UPDATE',
       [candidate.project_id],
     );
     const current = await client.query<WorkRow>(
@@ -279,6 +282,7 @@ async function failWork(database: DatabaseConnection, work: WorkRow, now: Date):
       projectId: projectRow.id,
       topic: projectRow.topic,
       goal: projectRow.goal,
+      excludeFromOtherProjectsSearch: projectRow.exclude_from_other_projects_search,
       focus: { projectId: projectRow.id, activationVersion: 0, activeSessionId: null, sessions: [] },
       status: 'failed',
       asOfSeq: seq,

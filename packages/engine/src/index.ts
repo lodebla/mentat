@@ -89,7 +89,9 @@ export type {
 } from './repository-content';
 export { compareRepositoryCodeRef, validateRepositoryCodeRef } from './repository-references';
 export type { CodeRef, CodeRefComparison, CodeRefValidation } from './repository-references';
-export { calculateRoadmapPatch, validateRoadmap } from './roadmap';
+export { calculateRoadmapPatch, performanceConcepts, validateRoadmap } from './roadmap';
+export { layoutRoadmapMap } from './roadmap-map';
+export type { MapConcept } from './roadmap-map';
 export type {
   ArchivedRoadmapConcept,
   ArchivedRoadmapTarget,
