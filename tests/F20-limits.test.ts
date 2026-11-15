@@ -16,3 +16,16 @@ it('loads reversible operator limits and rejects invalid values', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it('loads installation limits independently of the working directory', () => {
+  const cwd = process.cwd();
+  const override = process.env.MENTAT_LIMITS_FILE;
+  try {
+    delete process.env.MENTAT_LIMITS_FILE;
+    process.chdir(tmpdir());
+    expect(readLimits().workerConcurrency).toBeGreaterThan(0);
+  } finally {
+    process.chdir(cwd);
+    if (override !== undefined) process.env.MENTAT_LIMITS_FILE = override;
+  }
+});
