@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { applyTechnicalRetention, createDatabase } from '../packages/db/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
@@ -81,4 +82,19 @@ it('produces a concrete proposal from the two initial answers via the provider',
   const failedCosts = JSON.parse(await environment.runCli(['measurements', 'costs'])) as { byProvenance: { unknown: { invocations: number; usd: number | null } } };
   expect(failedCosts.byProvenance.unknown.invocations).toBeGreaterThan(0);
   expect(failedCosts.byProvenance.unknown.usd).toBeNull();
+  const database = createDatabase(environment.databaseUrl);
+  try {
+    const runs = await database.pool.query<{ work_id: string }>('SELECT work_id FROM performance_proposal_runs WHERE project_id = $1 ORDER BY started_at, work_id', [project.projectId]);
+    const closed = runs.rows[0]!.work_id;
+    const open = runs.rows[1]!.work_id;
+    await database.pool.query('UPDATE performance_proposal_runs SET completed_at = NULL WHERE work_id = $1', [open]);
+    await database.pool.query(`UPDATE provider_attempts SET completed_at = '2020-01-01', raw_output = '{"technical":"secret"}'::jsonb, error_message = 'secret' WHERE performance_proposal_work_id = ANY($1::uuid[])`, [[closed, open]]);
+    const measurements = await environment.runCli(['measurements', 'costs']);
+    await applyTechnicalRetention(database.pool, new Date('2026-01-01'));
+    const attempts = await database.pool.query<{ performance_proposal_work_id: string; raw_output: unknown; error_message: string | null }>('SELECT performance_proposal_work_id, raw_output, error_message FROM provider_attempts WHERE performance_proposal_work_id = ANY($1::uuid[])', [[closed, open]]);
+    expect(attempts.rows.filter((row) => row.performance_proposal_work_id === closed).every((row) => row.raw_output === null && row.error_message === null)).toBe(true);
+    expect(attempts.rows.filter((row) => row.performance_proposal_work_id === open).every((row) => row.raw_output !== null && row.error_message === 'secret')).toBe(true);
+    expect(await environment.runCli(['measurements', 'costs'])).toBe(measurements);
+    expect((await client.getProject(project.projectId)).performances?.confirmed).toEqual(confirmed);
+  } finally { await database.pool.end(); }
 }, 90_000);

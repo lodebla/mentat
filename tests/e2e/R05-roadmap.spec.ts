@@ -70,8 +70,19 @@ test('a test learner reviews and explicitly approves a roadmap, then reconnects'
     await expect(review.getByText('Durata totale: 30 minuti', { exact: false })).toBeVisible();
     await expect(review.getByText('Spiegare join — livello minimo L2')).toBeVisible();
     await expect(review.getByText('Scrivere join — livello minimo L3')).toBeVisible();
+    await page.route('**/commands/approve_roadmap', (route) => route.abort());
+    await review.getByRole('button', { name: 'Approva roadmap' }).click();
+    await expect(review.getByText('Failed to fetch')).toBeVisible();
+    await page.unroute('**/commands/approve_roadmap');
+    await page.reload();
+    await review.getByLabel('Chiedi una modifica').fill('Aggiungi esempi');
+    const requested = page.waitForRequest((request) => request.method() === 'POST' && /\/commands\/(approve_roadmap|generate_roadmap)$/.test(request.url()));
+    await review.getByRole('button', { name: 'Richiedi modifica' }).click();
+    expect((await requested).url()).toContain('/commands/generate_roadmap');
+    await expect(review.getByRole('button', { name: 'Approva roadmap' })).toBeEnabled();
     await review.getByRole('button', { name: 'Approva roadmap' }).click();
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
+    await expect(editor.getByRole('button', { name: 'Conferma prestazioni' })).toBeDisabled();
     await page.reload();
     await expect(page.getByRole('region', { name: 'Roadmap per SQL' }).getByText('Roadmap approvata', { exact: false })).toBeVisible();
   } finally {
