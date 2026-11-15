@@ -5,10 +5,10 @@ import type { ProjectSnapshot } from '@mentat/contract';
 import { layoutRoadmapMap } from '@mentat/engine';
 
 type Proposal = NonNullable<NonNullable<ProjectSnapshot['roadmap']>['proposal']>;
-export type NodeState = { progress: 'non iniziato' | 'in corso' | 'appreso'; availability: 'disponibile' | 'non ancora raccomandato' | 'consigliabile con riserva' | 'aperto con riserva'; current: 'non disponibile' | 'da ripassare' | 'da riconfermare' | 'consolidato'; recommended: boolean; learnedTargets: number; totalTargets: number };
+export type NodeState = { progress: 'non iniziato' | 'in corso' | 'appreso'; availability: 'disponibile' | 'non ancora raccomandato' | 'consigliabile con riserva' | 'aperto con riserva'; mastery: 'non disponibile' | 'da riconfermare' | 'consolidata'; memory: 'non disponibile' | 'da ripassare' | 'consolidata'; recommended: boolean; learnedTargets: number; totalTargets: number };
 
 export function describeMapState(state: NodeState): string {
-  return `Progresso storico: ${state.progress}, ${state.learnedTargets} di ${state.totalTargets} obiettivi appresi. Disponibilità: ${state.availability}. Stato attuale: ${state.current}. ${state.recommended ? 'Consigliato.' : 'Non consigliato.'}`;
+  return `Progresso storico: ${state.progress}, ${state.learnedTargets} di ${state.totalTargets} obiettivi appresi. Disponibilità: ${state.availability}. Padronanza corrente: ${state.mastery}. Memoria: ${state.memory}. ${state.recommended ? 'Consigliato.' : 'Non consigliato.'}`;
 }
 
 export function Graph({ proposal, selected, onSelect, states, compact }: { proposal: Proposal; selected: string; onSelect: (id: string) => void; states: Record<string, NodeState>; compact?: boolean }) {
@@ -33,7 +33,7 @@ export function Graph({ proposal, selected, onSelect, states, compact }: { propo
           <defs><marker id={compact ? 'arrow-small' : 'arrow-full'} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="currentColor" /></marker></defs>
           {graph.edges.filter((edge) => showHidden || !edge.hidden).map((edge) => { const from = positions.get(edge.from)!; const to = positions.get(edge.to)!; return <line key={`${edge.from}-${edge.to}`} data-testid={edge.hidden ? 'hidden-edge' : 'edge'} x1={from.x} y1={from.y + 80} x2={to.x} y2={to.y - 80} stroke="currentColor" strokeDasharray={edge.hidden ? '5 4' : undefined} markerEnd={`url(#${compact ? 'arrow-small' : 'arrow-full'})`} />; })}
         </svg>
-        {graph.nodes.map((node) => { const concept = proposal.concepts.find((item) => item.id === node.id)!; const state = states[node.id]!; return <button type="button" key={node.id} className="roadmap-node" data-availability={state.availability} aria-pressed={selected === node.id} aria-label={`${concept.title}. ${describeMapState(state)}`} onClick={() => onSelect(node.id)} style={{ left: node.row * 230 + 10, top: node.level * 240 + 20 }}><strong>{concept.title}</strong><span>{state.progress}{state.progress !== 'appreso' && ` · ${state.availability}`}</span><span>{state.learnedTargets}/{state.totalTargets} obiettivi appresi</span><progress max={Math.max(1, state.totalTargets)} value={state.learnedTargets} aria-hidden="true" />{state.recommended && <span>→ Consigliato</span>}<span>● {state.current}</span></button>; })}
+        {graph.nodes.map((node) => { const concept = proposal.concepts.find((item) => item.id === node.id)!; const state = states[node.id]!; return <button type="button" key={node.id} className="roadmap-node" data-availability={state.availability} aria-pressed={selected === node.id} aria-label={`${concept.title}. ${describeMapState(state)}`} onClick={() => onSelect(node.id)} style={{ left: node.row * 230 + 10, top: node.level * 240 + 20 }}><strong>{concept.title}</strong><span>{state.progress}{state.progress !== 'appreso' && ` · ${state.availability}`}</span><span>{state.learnedTargets}/{state.totalTargets} obiettivi appresi</span><progress max={Math.max(1, state.totalTargets)} value={state.learnedTargets} aria-hidden="true" />{state.recommended && <span>→ Consigliato</span>}<span>● Padronanza: {state.mastery}</span><span>● Memoria: {state.memory}</span></button>; })}
       </div>
     </div>
   </section>;
@@ -57,7 +57,7 @@ export function RoadmapMap({ snapshot, onChoose }: { snapshot: ProjectSnapshot; 
       progress: projection?.progress === 'learned' ? 'appreso' : projection?.progress === 'learning' ? 'in corso' : 'non iniziato',
       availability: projection?.availability === 'available' ? 'disponibile' : projection?.availability === 'available_relaxed'
         ? projection.isOpen ? 'aperto con riserva' : 'consigliabile con riserva' : 'non ancora raccomandato',
-      current: 'non disponibile', recommended: projection?.availability === 'available_relaxed' && !projection.isOpen,
+      mastery: 'non disponibile', memory: 'non disponibile', recommended: projection?.availability === 'available_relaxed' && !projection.isOpen,
       learnedTargets: projection?.learnedTargetCount ?? 0, totalTargets: projection?.targetCount ?? proposal.targets.filter((target) => target.conceptId === node.id).length,
     } satisfies NodeState];
   }));
