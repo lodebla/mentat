@@ -3,6 +3,7 @@ import {
   calculateLearningState,
   calculateRoadmapPatch,
   performanceConcepts,
+  layoutRoadmapMap,
   importRepositoryContent,
   validateRepositoryCodeRef,
   validateRoadmap,
@@ -75,6 +76,27 @@ describe('performanceConcepts', () => {
       performances: [performance('p', ['d', 'c'])],
     });
     expect(performanceConcepts(roadmap, roadmap.performances[0]!)).toEqual(['a', 'b', 'c', 'd']);
+  });
+});
+
+describe('map simplification', () => {
+  it('does not change the complete graph or its learning projection', () => {
+    const roadmap = proposal({
+      concepts: [concept('a'), concept('b', { prerequisiteIds: ['a'] }), concept('c', { prerequisiteIds: ['a', 'b'] })],
+      targets: [target('ta', 'a'), target('tb', 'b'), target('tc', 'c')],
+      performances: [performance('p', ['c'])],
+    });
+    const input = {
+      roadmap, state: emptyState,
+      facts: { evidence: [], validityEvents: [], pretestOrientations: [] },
+      parameters: { engineVersion: 'engine-v1', policyVersion: 'policy-v1', progressRuleVersion: 'progress-v1', availabilityRuleVersion: 'availability-v1', recommendedTargetCount: { minimum: 3, maximum: 7 } },
+      now,
+    };
+    const before = calculateLearningState(input);
+    const map = layoutRoadmapMap(roadmap.concepts);
+    expect(map.edges).toContainEqual({ from: 'a', to: 'c', hidden: true });
+    expect(roadmap.concepts[2]?.prerequisiteIds).toEqual(['a', 'b']);
+    expect(calculateLearningState(input)).toEqual(before);
   });
 });
 
