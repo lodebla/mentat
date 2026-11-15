@@ -6,6 +6,7 @@ import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, provisionalKey, type ProvisionalDisplay } from './provisional-state';
 import { RoadmapReview } from './roadmap-review';
+import { RoadmapMap } from './roadmap-map';
 import { SearchExclusion } from './search-exclusion';
 
 interface PendingCommand {
@@ -618,6 +619,7 @@ export default function ProjectDashboard({ account, initialProjects }: ProjectDa
                     </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <RoadmapMap snapshot={snapshot} />
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
                       <h3>Informazioni sul percorso</h3>

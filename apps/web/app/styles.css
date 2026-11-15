@@ -30,3 +30,17 @@ button:disabled { opacity: 0.65; cursor: wait; }
 a { color: #064b83; }
 [role="status"] { min-height: 1.5em; font-weight: 600; }
 li { margin-block: 0.5rem; }
+
+.roadmap-screen { position: fixed; inset: 0; z-index: 10; overflow: auto; background: #fff; padding: 1.5rem; }
+.roadmap-study { display: grid; grid-template-columns: 2fr 1fr; gap: 1.5rem; min-height: 80vh; }
+.roadmap-viewport { width: 100%; height: min(60vh, 40rem); overflow: auto; border: 1px solid #7b8792; background: #f4f6f8; touch-action: none; }
+.roadmap-node { position: absolute; width: 200px; min-height: 70px; display: grid; text-align: left; gap: 0.15rem; background: #fff; color: #17202a; border: 2px solid #173f62; }
+.roadmap-node[aria-pressed="true"] { outline: 3px solid #173f62; outline-offset: 2px; }
+.roadmap-node[data-availability="non disponibile"] { border-style: dashed; }
+.roadmap-node[data-availability="aperto con riserva"] { border-style: double; border-width: 4px; }
+.roadmap-node span { font-size: 0.8rem; }
+.roadmap-screen :focus-visible { outline: 3px solid #a34300; outline-offset: 3px; }
+@media (max-width: 700px) {
+  .roadmap-study { display: block; }
+  .roadmap-mini { display: none; }
+}
