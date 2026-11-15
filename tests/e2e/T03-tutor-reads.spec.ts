@@ -89,6 +89,9 @@ test('node reads are visible during the turn and collapsible afterwards', async 
     expect(tutorRequests[0]).toContain('Risultato');
     release.resolve();
     await expect(chat.getByText('Che cosa proveresti per primo?')).toBeVisible();
+    for (const field of ['progress', 'availability', 'mastery', 'memory', 'recentEvidence', 'recentErrors']) {
+      expect(tutorRequests[1]).toContain(field);
+    }
     const summary = chat.getByText('Ha letto 1 fonte');
     await expect(summary).toBeVisible();
     await summary.click();
