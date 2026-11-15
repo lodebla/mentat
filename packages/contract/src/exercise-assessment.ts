@@ -77,7 +77,7 @@ const exerciseCommon = {
   exerciseId: Uuid,
   projectId: Uuid,
   targetId: Type.String({ minLength: 1 }),
-  targetRevision: Type.Integer({ minimum: 1 }),
+  targetRevision: Type.String({ minLength: 1 }),
   version: Type.Integer({ minimum: 1 }),
 };
 

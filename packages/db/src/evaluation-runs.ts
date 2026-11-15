@@ -298,7 +298,7 @@ export async function commitEvaluation(
     if (discarded) return { result: discarded, commit: discarded.reason === 'account_inactive' };
     const administration = await client.query<{
       target_id: string;
-      target_revision: number;
+      target_revision: string;
       snapshot_id: string | null;
       session_id: string | null;
     }>(

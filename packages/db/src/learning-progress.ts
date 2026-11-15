@@ -40,7 +40,7 @@ export async function calculateProjectLearning(
     }
   }
   const rows = await client.query<{
-    id: string; exercise_id: string; target_id: string; target_revision: number; snapshot_id: string | null;
+    id: string; exercise_id: string; target_id: string; target_revision: string; snapshot_id: string | null;
     outcome: 'pass' | 'partial' | 'fail'; answered_at: Date; created_at: Date; reviewer_version: string | null;
     engine_version: string; policy_version: string; perceived_difficulty: Evidence['perceivedDifficulty'];
     item: { itemId: string; version: number; level: 1 | 2 | 3 }; answer: { kind: string }; sequence: number;

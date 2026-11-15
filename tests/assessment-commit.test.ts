@@ -141,12 +141,12 @@ async function createReadyProject(topic: string): Promise<string> {
 }
 
 /** The administration command belongs to E05; until it exists the fixture is seeded at the boundary. */
-async function seedExercise(projectId: string, item: unknown): Promise<string> {
+async function seedExercise(projectId: string, item: unknown, revision = '1'): Promise<string> {
   const exerciseId = randomUUID();
   await database.pool.query(
     `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, shown_at)
-     SELECT $1, account_id, id, $2::jsonb, 'replication-lag', 1, now() FROM projects WHERE id = $3`,
-    [exerciseId, JSON.stringify(item), projectId],
+     SELECT $1, account_id, id, $2::jsonb, 'replication-lag', $4, now() FROM projects WHERE id = $3`,
+    [exerciseId, JSON.stringify(item), projectId, revision],
   );
   return exerciseId;
 }
@@ -223,6 +223,16 @@ describe('transactional contracts of evaluative work', () => {
       },
     });
   }
+
+  it('preserves arbitrary target revisions through the evaluation', async () => {
+    const projectId = await createReadyProject('String target revision');
+    const exerciseId = await seedExercise(projectId, { ...choiceItem, targetRevision: 'r1' }, 'r1');
+    expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ targetRevision: 'r1' });
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: choiceAnswer });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+    const result = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
+    expect(result).toMatchObject({ targetRevision: 'r1', phase: 'evaluated', evidence: { outcome: 'pass' } });
+  }, 60_000);
 
   it('requires the current role disclosure before accepting an answer that will be sent to a provider', async () => {
     const reviewer = (await client.getProviderDisclosures()).find((entry) => entry.role === 'reviewer');

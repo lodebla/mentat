@@ -185,7 +185,7 @@ interface AdministrationRow {
   session_id: string | null;
   item: unknown;
   target_id: string;
-  target_revision: number;
+  target_revision: string;
   shown_at: Date;
   version: number;
   evaluation_status: 'awaiting_answer' | 'pending' | 'evaluated' | 'error';
