@@ -13,6 +13,7 @@ interface ProjectSnapshotRow {
   topic: string;
   goal: ProjectSnapshot['goal'];
   status: ProjectSnapshot['status'];
+  exclude_from_other_projects_search: boolean;
   created_at: Date;
   updated_at: Date;
   as_of_seq: number;
@@ -99,7 +100,7 @@ export async function readProjectSnapshot(
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     }
     const result = await client.query<ProjectSnapshotRow>(
-      `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at,
+      `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at, p.exclude_from_other_projects_search,
               COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq,
               CASE WHEN lifecycle.transition = 'archived' THEN lifecycle.occurred_at ELSE NULL END AS archived_at,
               source.id AS source_id, source.url AS source_url, source.ref AS source_ref, source.is_private AS source_private,
@@ -196,6 +197,7 @@ export async function readProjectSnapshot(
       topic: project.topic,
       goal: project.goal,
       status: project.status,
+      excludeFromOtherProjectsSearch: project.exclude_from_other_projects_search,
       focus: focus as ProjectSnapshot['focus'],
       asOfSeq: project.as_of_seq,
       createdAt: project.created_at.toISOString(),

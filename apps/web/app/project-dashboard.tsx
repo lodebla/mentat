@@ -6,6 +6,8 @@ import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, provisionalKey, type ProvisionalDisplay } from './provisional-state';
 import { RoadmapReview } from './roadmap-review';
+import { RoadmapMap } from './roadmap-map';
+import { SearchExclusion } from './search-exclusion';
 
 interface PendingCommand {
   readonly commandId: string;
@@ -18,6 +20,7 @@ interface PendingFocusCommand {
   readonly expectedActivationVersion: number;
   readonly nodeId: string;
   readonly sessionId?: string;
+  readonly access?: 'recommendation' | 'learner_request';
 }
 
 function isPendingCommand(value: unknown): value is PendingCommand {
@@ -200,6 +203,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       || event.type === 'roadmap_generation_completed'
       || event.type === 'roadmap_generation_failed'
       || event.type === 'roadmap_approved'
+      || event.type === 'project_search_exclusion_changed'
     ) {
       applySnapshot(event.data);
       const confirmedTurnId = event.refs.turnId;
@@ -250,6 +254,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         setMessage('La generazione della roadmap non è riuscita.');
       } else if (event.type === 'roadmap_approved') {
         setMessage('Roadmap approvata e confermata.');
+      } else if (event.type === 'project_search_exclusion_changed') {
+        setMessage('Preferenza di ricerca salvata.');
       } else {
         setMessage('Repository importato e snapshot disponibile.');
       }
@@ -395,20 +401,21 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     }
   }
 
-  async function changeFocus(projectId: string, nodeId: string, sessionId?: string) {
+  async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request') {
     const snapshot = projectSnapshots.get(projectId);
     const destinationNodeId = nodeId.trim();
     if (!snapshot || !destinationNodeId) return;
     staleFocusProjects.current.delete(projectId);
 
     const previous = pendingFocusCommands.current.get(projectId);
-    const command = previous && previous.nodeId === destinationNodeId && previous.sessionId === sessionId
+    const command = previous && previous.nodeId === destinationNodeId && previous.sessionId === sessionId && previous.access === access
       ? previous
       : {
           commandId: newCommandId(),
           expectedActivationVersion: snapshot.focus.activationVersion,
           nodeId: destinationNodeId,
           ...(sessionId ? { sessionId } : {}),
+          ...(access ? { access } : {}),
         };
     pendingFocusCommands.current.set(projectId, command);
     setBusy(true);
@@ -674,6 +681,18 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <RoadmapMap snapshot={snapshot} onChoose={(nodeId, access) => {
+                      const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
+                      void changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
+                    }} />
+                    <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
+                      <h3>Informazioni sul percorso</h3>
+                      <p>Proposta di partenza: non ancora disponibile.</p>
+                      <p>Patch pendenti e revisioni: non ancora disponibili.</p>
+                      <p>Progresso storico e padronanza corrente: non ancora disponibili.</p>
+                      <p>Memoria e piano di review: non ancora disponibili.</p>
+                    </section>
                     <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
                       <h3>Focus didattico</h3>
                       <p>Versione di attivazione: <span data-testid={`activation-version-${snapshot.projectId}`}>{snapshot.focus.activationVersion}</span>.</p>

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { appendProjectEvent, buildExerciseView, evaluateExerciseWorkType } from './assessment';
 import { mapAttempt, type ProviderAttemptRecord, type ProviderAttemptRow } from './provider-verifications';
+import { calculateProjectLearning, persistProjectLearning } from './learning-progress';
 
 /**
  * Worker side of the evaluation contract. A lease is the possession token of one acquisition of the
@@ -338,6 +339,8 @@ export async function commitEvaluation(
       `UPDATE work_items SET status = 'completed', completed_seq = $2, completed_at = $3, outcome = $4::jsonb WHERE id = $1`,
       [lease.workId, event.seq, now, JSON.stringify({ evidenceId })],
     );
+    const learning = await calculateProjectLearning(client, lease.projectId, now);
+    if (learning) await persistProjectLearning(client, lease.projectId, learning);
     return { result: { status: 'committed', evidenceId, seq: event.seq }, commit: true };
   });
 }
