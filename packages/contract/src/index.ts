@@ -626,6 +626,27 @@ export const ExercisePreparationViewSchema = Type.Object({
   failure: Type.Union([Type.String(), Type.Null()]),
 }, { additionalProperties: false });
 
+export const SendTutorMessageRequestSchema = Type.Object({
+  commandId: UuidV7Schema,
+  sessionId: UuidSchema,
+  expectedActivationVersion: Type.Integer({ minimum: 1 }),
+  text: Type.String({ minLength: 1, maxLength: 10000, pattern: '\\S' }),
+}, { additionalProperties: false });
+
+export const ConversationEntrySchema = Type.Object({
+  entryId: UuidSchema,
+  sessionId: UuidSchema,
+  seq: Type.Integer({ minimum: 1 }),
+  author: Type.Union([Type.Literal('learner'), Type.Literal('tutor')]),
+  text: Type.String(),
+  action: Type.Optional(Type.Union([Type.Literal('ask'), Type.Literal('explain')])),
+  options: Type.Optional(Type.Array(Type.String())),
+}, { additionalProperties: false });
+export const ConversationSchema = Type.Object({
+  sessionId: Type.Union([UuidSchema, Type.Null()]),
+  entries: Type.Array(ConversationEntrySchema),
+}, { additionalProperties: false });
+
 export const ProjectStateSchema = Type.Union([Type.Literal('creating'), Type.Literal('ready'), Type.Literal('failed')]);
 
 export const ProjectSnapshotSchema = Type.Object(
@@ -636,6 +657,7 @@ export const ProjectSnapshotSchema = Type.Object(
     status: ProjectStateSchema,
     asOfSeq: Type.Integer({ minimum: 0 }),
     focus: ProjectSessionFocusSchema,
+    conversation: Type.Optional(ConversationSchema),
     createdAt: IsoDateTimeSchema,
     updatedAt: IsoDateTimeSchema,
     repositorySource: Type.Union([RepositorySourceSchema, Type.Null()]),
@@ -736,6 +758,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('exercise_evaluation_retried', ExerciseViewSchema),
   confirmedProjectEventSchema('review_budget_reserved', ReviewBudgetReservationViewSchema),
   confirmedProjectEventSchema('session_switched', ProjectSessionFocusSchema),
+  confirmedProjectEventSchema('conversation_updated', ConversationSchema),
   confirmedProjectEventSchema(
     'session_support_deleted',
     Type.Object({ status: Type.Literal('redacted') }, { additionalProperties: false }),
