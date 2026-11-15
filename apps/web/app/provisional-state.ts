@@ -4,9 +4,10 @@ export interface ProvisionalDisplay {
   readonly turnId: string | null;
   readonly workId: string | null;
   readonly position: number;
-  readonly state: 'streaming' | 'revising' | 'retracted' | 'interrupted' | 'provider_busy' | 'work_progress' | 'reconnecting';
+  readonly state: 'streaming' | 'reading' | 'revising' | 'retracted' | 'interrupted' | 'provider_busy' | 'work_progress' | 'reconnecting';
   readonly text: string;
   readonly progressText?: string;
+  readonly sources?: readonly string[];
 }
 
 export function provisionalKey(projectId: string, kind: 'turn' | 'work', id: string): string {
@@ -19,10 +20,13 @@ export function clearProjectProvisionals(current: ReadonlyMap<string, Provisiona
 
 export function applyProvisionalEvent(current: ReadonlyMap<string, ProvisionalDisplay>, event: ProvisionalProjectEvent): ReadonlyMap<string, ProvisionalDisplay> {
   const isTurn = 'turnId' in event;
-  const key = isTurn ? provisionalKey(event.projectId, 'turn', event.turnId) : provisionalKey(event.projectId, 'work', event.workId);
+  const key = isTurn ? `${provisionalKey(event.projectId, 'turn', event.turnId)}${event.kind === 'tutor_reads' ? ':reads' : ''}` : provisionalKey(event.projectId, 'work', event.workId);
   const previous = current.get(key);
   const next = new Map(current);
   switch (event.kind) {
+    case 'tutor_reads':
+      next.set(key, { turnId: event.turnId, workId: null, position: 0, state: 'reading', text: '', sources: event.sources });
+      break;
     case 'tutor_delta':
     case 'work_delta': {
       if (previous?.state === 'streaming') {

@@ -99,6 +99,7 @@ export async function GET(
   };
   const workStates = new Map<string, ProvisionalWorkState>();
   const tutorStates = new Map<string, { attemptId: string; text: string; retracted: boolean }>();
+  const tutorReadCounts = new Map<string, number>();
 
   const stream = new ReadableStream<Uint8Array>({
     start(streamController) {
@@ -267,8 +268,8 @@ export async function GET(
             }
           }
         }
-        const turns = await runtimeState.database.pool.query<{ id: string; after_seq: number; attempt_id: string; partial_text: string | null; partial_text_retracted: boolean }>(
-          `SELECT t.id, event.seq AS after_seq, attempt.id AS attempt_id, attempt.partial_text, attempt.partial_text_retracted
+        const turns = await runtimeState.database.pool.query<{ id: string; after_seq: number; attempt_id: string; partial_text: string | null; partial_text_retracted: boolean; read_sources: string[] }>(
+          `SELECT t.id, t.read_sources, event.seq AS after_seq, attempt.id AS attempt_id, attempt.partial_text, attempt.partial_text_retracted
            FROM tutor_turns t
            JOIN learning_sessions s ON s.id=t.session_id AND s.status='active'
            JOIN projects p ON p.id=t.project_id AND p.activation_version=t.activation_version
@@ -278,6 +279,10 @@ export async function GET(
         );
         if (!await stillAuthorized()) { close(); return; }
         for (const turn of turns.rows) {
+          if (turn.read_sources.length > (tutorReadCounts.get(turn.id) ?? 0)) {
+            if (!sendProvisional({ v: 1, projectId, kind: 'tutor_reads', turnId: turn.id, afterSeq: Number(turn.after_seq), sources: turn.read_sources })) return;
+            tutorReadCounts.set(turn.id, turn.read_sources.length);
+          }
           let previous = tutorStates.get(turn.id);
           if (previous && previous.attemptId !== turn.attempt_id) {
             if (previous.text && !sendProvisional({ v: 1, projectId, kind: 'tutor_retracted', turnId: turn.id, afterSeq: Number(turn.after_seq), position: 0, text: '' })) return;

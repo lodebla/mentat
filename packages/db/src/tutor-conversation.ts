@@ -15,8 +15,11 @@ export async function readConversation(client: Queryable, projectId: string, req
     `SELECT t.status FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id = t.id
      WHERE t.session_id = $1 GROUP BY t.id ORDER BY (t.status IN ('accepted', 'running')) DESC, max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId],
   ) : { rows: [] };
+  const reads = sessionId ? await client.query<{ id: string; read_sources: string[] }>(
+    "SELECT id, read_sources FROM tutor_turns WHERE session_id=$1 AND jsonb_array_length(read_sources)>0 ORDER BY started_at, id", [sessionId],
+  ) : { rows: [] };
   const status = latest.rows[0]?.status;
-  return { sessionId, status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle', ...(status === 'failed' ? { message: 'Il Tutor non è riuscito a rispondere' } : {}), entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text, ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}) })) };
+  return { sessionId, status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle', ...(status === 'failed' ? { message: 'Il Tutor non è riuscito a rispondere' } : {}), ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}), entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text, ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}) })) };
 }
 
 export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId: string; expectedActivationVersion: number; text?: string; retry?: boolean; now: Date }): Promise<CommandOutcome> {
