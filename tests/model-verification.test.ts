@@ -12,7 +12,7 @@ let adminCookie = '';
 let providerAddress = '';
 let providerRequests: Record<string, unknown>[] = [];
 let providerAuthorizations: string[] = [];
-let nextProviderResponse: 'success' | 'reported_cost' | 'missing_usage' | 'busy' | 'quota' | 'unauthorized' | 'server_error' | 'invalid_tool' | 'invalid_tool_text' | 'interrupted' | 'delayed_success' = 'success';
+let nextProviderResponse: 'success' | 'reported_cost' | 'missing_usage' | 'busy' | 'quota' | 'unauthorized' | 'server_error' | 'invalid_tool' | 'invalid_tool_text' | 'interrupted' | 'usage_interrupted' | 'delayed_success' = 'success';
 let server: ReturnType<typeof createServer>;
 let controlledResponseStarted: Promise<void> = Promise.resolve();
 let controlledResponseGate: Promise<void> = Promise.resolve();
@@ -90,12 +90,14 @@ async function startControlledProvider(): Promise<void> {
         sendToolResponse(response);
         return;
       }
-      if (responseMode === 'interrupted') {
+      if (responseMode === 'interrupted' || responseMode === 'usage_interrupted') {
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
         writeTextChunk(response, 'Interruption saved in the provider attempt.');
+        if (responseMode === 'usage_interrupted') response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [], usage: { prompt_tokens: 12, completion_tokens: 3, cost_usd: 0.123 } })}\n\n`);
         markControlledResponseStarted();
         await controlledResponseGate;
-        response.destroy();
+        if (responseMode === 'usage_interrupted') response.end('data: {"error":{"message":"stream failed","type":"server_error"}}\n\n');
+        else response.destroy();
         return;
       }
       if (responseMode === 'invalid_tool_text') {
@@ -717,6 +719,21 @@ describe('tracked provider model verification', () => {
     });
   }, 30_000);
 
+  it('retains observed usage and provider cost when a stream fails', async () => {
+    const config = await configureLocalModel('reviewer');
+    holdNextProviderResponse();
+    nextProviderResponse = 'usage_interrupted';
+    const receipt = await apiClient().verifyModel({ role: 'reviewer', modelConfigId: config.modelConfigId, approved: true });
+    await controlledResponseStarted;
+    releaseControlledResponse();
+    const finished = await eventually(() => getSnapshot(receipt.verificationId), (value) => value.status === 'failed' || value.status === 'passed', 'Interrupted verification did not finish.');
+    expect((finished.attempts as Array<Record<string, unknown>>)[0]).toMatchObject({
+      usage: { input: 12, output: 3 },
+      providerReportedUsd: 0.123,
+      cost: { usd: 0.123, provenance: 'provider_reported' },
+    });
+  }, 30_000);
+
   it('reserves one worker slot for interactive project creation while three background verifications run', async () => {
     const roles = ['reviewer', 'solver', 'artifact_generator', 'roadmap_generator'] as const;
     const configurations = await Promise.all(roles.map((role) => configureLocalModel(role)));
@@ -738,6 +755,31 @@ describe('tracked provider model verification', () => {
     } finally {
       holdAllProviderResponses = false;
       releaseControlledResponse();
+    }
+  }, 60_000);
+
+  it('recovers a verification acquired from the queue while waiting for a worker slot', async () => {
+    const roles = ['reviewer', 'solver', 'artifact_generator', 'roadmap_generator'] as const;
+    const configurations = await Promise.all(roles.map((role) => configureLocalModel(role)));
+    const previousRequests = providerRequests.length;
+    holdNextProviderResponse();
+    holdAllProviderResponses = true;
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      await Promise.all(roles.slice(0, 3).map((role, index) => apiClient().verifyModel({ role, modelConfigId: configurations[index]!.modelConfigId, approved: true })));
+      await eventually(async () => providerRequests.length, (count) => count === previousRequests + 3, 'Three background jobs did not start.');
+      const waiting = await apiClient().verifyModel({ role: roles[3], modelConfigId: configurations[3]!.modelConfigId, approved: true });
+      await eventually(async () => (await database.pool.query(`SELECT count(*)::int AS n FROM worker_executions WHERE work_id = (SELECT work_id FROM model_verifications WHERE id = $1) AND slot IS NULL AND completed_at IS NULL`, [waiting.verificationId])).rows[0].n as number, (count) => count === 1, 'Fourth verification did not enter the slot queue.');
+      await environment.killWorkers();
+      holdAllProviderResponses = false;
+      releaseControlledResponse();
+      await environment.startWorker();
+      const result = await eventually(() => getSnapshot(waiting.verificationId), (value) => value.status === 'passed', 'Waiting verification was not recovered.');
+      expect(result.status).toBe('passed');
+    } finally {
+      holdAllProviderResponses = false;
+      releaseControlledResponse();
+      await database.pool.end();
     }
   }, 60_000);
 
