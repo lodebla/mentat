@@ -99,6 +99,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [pending, setPending] = useState<PendingCommand | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
   const streams = useRef(new Map<string, EventSource>());
   const archivedProjects = useRef(new Set<string>());
   const minimumSnapshotSeq = useRef(new Map<string, number>());
@@ -136,6 +137,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       setExpectedCapabilities(restored.goal.expectedCapabilities);
       setMessage('Il comando precedente non è stato confermato. Puoi riprenderlo con lo stesso identificatore.');
     }
+    setHydrated(true);
   }, [pendingStorageKey]);
 
   const applySnapshot = useCallback((snapshot: ProjectSnapshot) => {
@@ -705,11 +707,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           name="topic"
           value={pending?.topic ?? topic}
           onChange={(event) => setTopic(event.target.value)}
-          disabled={busy || pending !== null}
+          disabled={!hydrated || busy || pending !== null}
           required
           maxLength={100}
         />
-        <fieldset disabled={busy || pending !== null}>
+        <fieldset disabled={!hydrated || busy || pending !== null}>
           <legend>Conversazione iniziale</legend>
           <label htmlFor="expected-knowledge">Cosa ti aspetti di sapere?</label>
           <textarea
@@ -730,7 +732,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
             maxLength={5000}
           />
         </fieldset>
-        <button type="submit" data-testid="create-project" disabled={busy}>
+        <button type="submit" data-testid="create-project" disabled={!hydrated || busy}>
           {pending ? 'Riprova creazione' : 'Crea progetto'}
         </button>
       </form>
