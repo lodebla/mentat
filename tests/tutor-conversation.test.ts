@@ -16,6 +16,7 @@ const requests: string[] = [];
 let streaming: { sent: () => void; release: Promise<void> } | undefined;
 let pauseAfterRead: { sent: () => void; release: Promise<void> } | undefined;
 let failNextInvocation = false;
+let failAfterRead = false;
 const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
@@ -23,8 +24,9 @@ const provider = createServer((request, response) => {
   request.on('end', () => {
     requests.push(body);
     const calls = (scripts.shift() ?? [ask]).map((call, index) => ({ index, id: `call-${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
-    if (failNextInvocation) {
+    if (failNextInvocation || (failAfterRead && body.includes('"role":"tool"'))) {
       failNextInvocation = false;
+      failAfterRead = false;
       response.writeHead(503, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ error: { message: 'Provider temporarily unavailable' } }));
       return;
@@ -265,6 +267,13 @@ describe('persistent tutor conversation', () => {
     expect((await client.getProject(creation.projectId)).conversation?.entries.at(-1)?.action).toBe('ask');
     expect(requests.slice(firstRequest)).toHaveLength(7);
     expect(requests[firstRequest + 6]).toContain('5 letture');
+    expect(await environment.runCli(['erase', '--project', creation.projectId])).toBe('Project erased.');
+    const db = createDatabase(environment.databaseUrl);
+    try {
+      expect((await db.pool.query('SELECT id FROM tutor_turns WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
+      expect((await db.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows).toEqual([]);
+    } finally { await db.pool.end(); }
+    await expect(client.getProject(creation.projectId)).rejects.toMatchObject({ status: 404 });
   }, 60_000);
 
   it('fails after three responses without an action without inventing one', async () => {
@@ -341,5 +350,20 @@ describe('persistent tutor conversation', () => {
     const snapshot = await client.getProject(creation.projectId);
     expect(snapshot.conversation?.entries.map((entry) => entry.text)).toEqual(['Provo io', 'Che cosa proveresti per primo?']);
     expect(requests.slice(firstRequest)).toHaveLength(2);
+  }, 60_000);
+  it('keeps confirmed reads in context when a provider invocation is repeated', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Read before fault', goal: { expectedKnowledge: 'Replicas', expectedCapabilities: 'Reason about lag' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const firstRequest = requests.length;
+    failAfterRead = true;
+    scripts.push([{ name: 'read_node', args: { conceptId: 'node-a' } }], [ask], [ask]);
+    const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Cominciamo' });
+    await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
+    expect((await client.getProject(creation.projectId)).conversation?.entries.at(-1)?.action).toBe('ask');
+    expect(requests.slice(firstRequest)).toHaveLength(3);
+    expect(requests[firstRequest + 2]).toContain('Nodo non disponibile');
+    expect(requests[firstRequest + 2]).toContain('confirmedReads');
+    expect((await client.getProject(creation.projectId)).conversation?.reads?.[0]?.sources).toEqual(['node-a']);
   }, 60_000);
 });

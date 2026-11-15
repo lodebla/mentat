@@ -44,16 +44,24 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       if (!concept) return 'Nodo non disponibile';
       const targets = roadmap?.targets.filter((target) => target.conceptId === conceptId) ?? [];
       const ids = new Set(targets.map((target) => target.id));
+      const evidence = await pool.query<{ target_id: string; outcome: string; answered_at: Date }>(
+        `SELECT target_id, outcome, answered_at FROM exercise_evidences
+         WHERE project_id=$1 AND account_id=$2 AND target_id=ANY($3::text[])
+         ORDER BY answered_at DESC, id DESC LIMIT 10`, [turn.project_id, turn.account_id, [...ids]],
+      );
       return { concept, targets, performances: roadmap?.performances.filter((performance) => performance.conceptIds.includes(conceptId)),
         progress: learning?.projections.concepts.find((item) => item.conceptId === conceptId) ?? null,
         availability: learning?.projections.availability.find((item) => item.conceptId === conceptId) ?? null,
         mastery: learning?.projections.mastery.filter((item) => ids.has(item.targetId)) ?? [],
-        memory: learning?.projections.memory.filter((item) => ids.has(item.targetId)) ?? [] };
+        memory: learning?.projections.memory.filter((item) => ids.has(item.targetId)) ?? [],
+        recentEvidence: evidence.rows.map((row) => ({ targetId: row.target_id, outcome: row.outcome, answeredAt: row.answered_at.toISOString() })),
+        recentErrors: evidence.rows.filter((row) => row.outcome !== 'pass').map((row) => ({ targetId: row.target_id, outcome: row.outcome })) };
     };
     const concept = roadmap?.concepts.find((item) => item.id === turn.node_id);
     const connected = roadmap?.concepts.filter((item) => concept?.prerequisiteIds.includes(item.id) || item.prerequisiteIds.includes(turn.node_id)) ?? [];
     const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, conversation };
     let internalReads = 0;
+    const confirmedReads: { conceptId: string; result: unknown }[] = [];
     const readNodeForTurn = async (conceptId: string): Promise<unknown> => {
       const recorded = await pool.query(
         `UPDATE tutor_turns t SET read_sources = t.read_sources || jsonb_build_array($2::text)
@@ -64,11 +72,17 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       if (!recorded.rowCount) throw new Error('Tutor turn was superseded.');
       internalReads++;
       await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
-      return readNode(conceptId);
+      const result = await readNode(conceptId);
+      confirmedReads.push({ conceptId, result });
+      return result;
     };
     const prior = await pool.query<{ action: string }>("SELECT action FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' ORDER BY seq DESC", [turn.session_id]);
     let consecutiveExplains = 0;
-    for (const entry of prior.rows) { if (entry.action !== 'explain') break; consecutiveExplains++; }
+    for (const entry of prior.rows) {
+      if (entry.action === 'next') continue;
+      if (entry.action !== 'explain') break;
+      consecutiveExplains++;
+    }
     let attemptNumber = 0;
     let start = 0;
     let firstTokenMs: number | null = null;
@@ -76,7 +90,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
     let waitedMs = 0;
     let rejections = 0;
     const limits = readLimits();
-    const invoke = () => runTutorAgent({ session, context, conceptId: turn.node_id, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository: project.rows[0]?.has_repository ?? false, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, onInvocationStart: async () => {
+    const invoke = () => runTutorAgent({ session, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository: project.rows[0]?.has_repository ?? false, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
         JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
         WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);
@@ -144,8 +158,8 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, entryId }, data: await readConversation(client, turn.project_id) });
       await client.query('COMMIT');
     } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
-  } catch (error) {
-    console.error('Tutor turn failed:', error);
+  } catch {
+    console.error('Tutor turn failed.');
     if (attemptId) await pool.query("UPDATE provider_attempts SET status='failed', attempt_class='failed', completed_at=$2 WHERE id=$1 AND status='sending'", [attemptId, runtime.clock.now()]);
     const client = await pool.connect();
     try {
