@@ -278,6 +278,7 @@ describe('repository import public API', () => {
     expect(snapshot.repositoryImport).toMatchObject({ status: 'completed' });
     expect(snapshot.repositorySource).toMatchObject({
       url: sameHostRedirectUrl,
+      isPrivate: true,
       ref: 'refs/heads/main',
       snapshot: {
         commit: expect.stringMatching(/^[0-9a-f]{40}$/),

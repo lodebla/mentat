@@ -13,6 +13,7 @@ interface ProjectSnapshotRow {
   topic: string;
   goal: ProjectSnapshot['goal'];
   status: ProjectSnapshot['status'];
+  exclude_from_other_projects_search: boolean;
   created_at: Date;
   updated_at: Date;
   as_of_seq: number;
@@ -45,6 +46,7 @@ interface ProjectSnapshotRow {
   performance_starting_point: string | null;
   performance_proposal_status: NonNullable<ProjectSnapshot['performances']>['proposalStatus'] | null;
   roadmap: ProjectSnapshot['roadmap'] | null;
+  roadmap_patch: ProjectSnapshot['roadmapPatch'] | null;
   exercise_preparations: NonNullable<ProjectSnapshot['exercisePreparations']>;
 }
 
@@ -102,7 +104,7 @@ export async function readProjectSnapshot(
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     }
     const result = await client.query<ProjectSnapshotRow>(
-      `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at,
+      `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at, p.exclude_from_other_projects_search,
               COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq,
               CASE WHEN lifecycle.transition = 'archived' THEN lifecycle.occurred_at ELSE NULL END AS archived_at,
               source.id AS source_id, source.url AS source_url, source.ref AS source_ref,
@@ -126,6 +128,12 @@ export async function readProjectSnapshot(
                 'issues', roadmap.issues, 'performanceVersion', roadmap.performance_version,
                 'failure', roadmap.failure, 'approvedAt', roadmap.approved_at
               ) END AS roadmap,
+              CASE WHEN patch.work_id IS NULL THEN NULL ELSE jsonb_build_object(
+                'workId', patch.work_id, 'version', patch.version, 'baseVersion', patch.base_version,
+                'previousWorkId', patch.previous_work_id, 'request', patch.request, 'status', patch.status,
+                'operations', patch.operations, 'effects', patch.effects, 'preview', patch.preview,
+                'issues', patch.issues, 'failure', patch.failure, 'createdAt', patch.created_at, 'completedAt', patch.completed_at
+              ) END AS roadmap_patch,
               COALESCE((SELECT jsonb_agg(jsonb_build_object(
                 'workId', ep.work_id, 'targetId', ep.target_id, 'targetRevision', ep.target_revision,
                 'level', ep.level, 'status', ep.status, 'itemId', ep.item_id, 'failure', ep.failure
@@ -134,6 +142,7 @@ export async function readProjectSnapshot(
        FROM projects p
        LEFT JOIN project_performance_selections performances ON performances.project_id = p.id
        LEFT JOIN project_roadmaps roadmap ON roadmap.project_id = p.id
+       LEFT JOIN LATERAL (SELECT * FROM roadmap_patch_proposals WHERE project_id = p.id ORDER BY version DESC LIMIT 1) patch ON true
        LEFT JOIN LATERAL (
          SELECT transition, occurred_at
          FROM object_lifecycle_events
@@ -206,6 +215,7 @@ export async function readProjectSnapshot(
       topic: project.topic,
       goal: project.goal,
       status: project.status,
+      excludeFromOtherProjectsSearch: project.exclude_from_other_projects_search,
       focus: focus as ProjectSnapshot['focus'],
       asOfSeq: project.as_of_seq,
       createdAt: project.created_at.toISOString(),
@@ -214,6 +224,7 @@ export async function readProjectSnapshot(
       repositorySource,
       repositoryImport,
       ...(project.roadmap ? { roadmap: project.roadmap } : {}),
+      ...(project.roadmap_patch ? { roadmapPatch: project.roadmap_patch } : {}),
       exercisePreparations: project.exercise_preparations,
       ...(project.performance_version !== null && project.performance_confirmed !== null
         ? { performances: {

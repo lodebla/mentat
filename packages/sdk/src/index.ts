@@ -23,8 +23,10 @@ import {
   ConfirmPerformancesRequestSchema,
   ProposePerformancesRequestSchema,
   GenerateRoadmapRequestSchema,
+  RequestRoadmapPatchSchema,
   PrepareExerciseRequestSchema,
   ApproveRoadmapRequestSchema,
+  SetSearchExclusionRequestSchema,
   ImportRepositoryRequestSchema,
   LocalRepositoryListSchema,
   RepositoryFileSchema,
@@ -81,8 +83,10 @@ import {
   type ConfirmPerformancesRequest,
   type ProposePerformancesRequest,
   type GenerateRoadmapRequest,
+  type RequestRoadmapPatch,
   type PrepareExerciseRequest,
   type ApproveRoadmapRequest,
+  type SetSearchExclusionRequest,
   type ActivateSessionRequest,
   type LoginRequest,
   type ProjectEvent,
@@ -405,6 +409,12 @@ export class MentatClient {
       { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
   }
 
+  async requestRoadmapPatch(projectId: string, input: RequestRoadmapPatch): Promise<AcceptedReceipt> {
+    if (!Value.Check(RequestRoadmapPatchSchema, input)) throw new TypeError('Invalid roadmap patch request.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/request_roadmap_patch`,
+      { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
+  }
+
   async prepareExercise(projectId: string, input: PrepareExerciseRequest): Promise<AcceptedReceipt> {
     if (!Value.Check(PrepareExerciseRequestSchema, input)) throw new TypeError('Invalid exercise preparation command.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/prepare_exercise`,
@@ -414,6 +424,12 @@ export class MentatClient {
   async approveRoadmap(projectId: string, input: ApproveRoadmapRequest): Promise<CompletedReceipt> {
     if (!Value.Check(ApproveRoadmapRequestSchema, input)) throw new TypeError('Invalid roadmap approval command.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/approve_roadmap`,
+      { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+
+  async setSearchExclusion(projectId: string, input: SetSearchExclusionRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(SetSearchExclusionRequestSchema, input)) throw new TypeError('Invalid search exclusion command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/set_search_exclusion`,
       { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
   }
 

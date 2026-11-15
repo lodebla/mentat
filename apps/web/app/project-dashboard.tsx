@@ -7,6 +7,8 @@ import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, provisionalKey, type ProvisionalDisplay } from './provisional-state';
 import { RoadmapReview } from './roadmap-review';
 import { learnerError } from './learner-error';
+import { RoadmapMap } from './roadmap-map';
+import { SearchExclusion } from './search-exclusion';
 
 interface PendingCommand {
   readonly commandId: string;
@@ -212,6 +214,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       || event.type === 'roadmap_generation_completed'
       || event.type === 'roadmap_generation_failed'
       || event.type === 'roadmap_approved'
+      || event.type === 'roadmap_patch_requested'
+      || event.type === 'roadmap_patch_proposed'
+      || event.type === 'roadmap_patch_failed'
+      || event.type === 'project_search_exclusion_changed'
     ) {
       applySnapshot(event.data);
       const confirmedTurnId = event.refs.turnId;
@@ -262,6 +268,14 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         setMessage('La generazione della roadmap non è riuscita.');
       } else if (event.type === 'roadmap_approved') {
         setMessage('Roadmap approvata e confermata.');
+      } else if (event.type === 'roadmap_patch_requested') {
+        setMessage('Proposta di patch in preparazione.');
+      } else if (event.type === 'roadmap_patch_proposed') {
+        setMessage('La proposta di patch è pronta da esaminare.');
+      } else if (event.type === 'roadmap_patch_failed') {
+        setMessage('La proposta di patch non è riuscita.');
+      } else if (event.type === 'project_search_exclusion_changed') {
+        setMessage('Preferenza di ricerca salvata.');
       } else {
         setMessage('Repository importato e snapshot disponibile.');
       }
@@ -724,6 +738,15 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <RoadmapMap snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
+                      <h3>Informazioni sul percorso</h3>
+                      <p>Proposta di partenza: non ancora disponibile.</p>
+                      {!snapshot.roadmapPatch && <p>Patch pendenti: nessuna.</p>}
+                      <p>Progresso storico e padronanza corrente: non ancora disponibili.</p>
+                      <p>Memoria e piano di review: non ancora disponibili.</p>
+                    </section>
                     <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
                       <h3>Focus didattico</h3>
                       <p>Versione di attivazione: <span data-testid={`activation-version-${snapshot.projectId}`}>{snapshot.focus.activationVersion}</span>.</p>
@@ -910,11 +933,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                               <input type="checkbox" checked={isPrivate} onChange={(event) => { const checked = event.currentTarget.checked; setRepositoryPrivate((current) => new Map(current).set(project.projectId, checked)); }} />
                               Repository privato
                             </label>
+                            <p>Il contenuto verrà inviato a: {providerDisclosures === null ? 'informativa non disponibile' : providerDisclosures.length === 0 ? 'nessun provider configurato' : providerDisclosures.map((item) => `${item.provider} ${item.model} (${item.role})`).join(', ')}.</p>
                             {isPrivate && (
                               <div>
                                 <p>Usa un token in sola lettura limitato a questo repository.</p>
                                 <p>Istruzioni: <a href="https://docs.github.com/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens">GitHub</a> · <a href="https://docs.gitlab.com/user/profile/personal_access_tokens/">GitLab</a> · <a href="https://forgejo.org/docs/latest/user/token-scope/">Forgejo/Gitea</a></p>
-                                <p>Il contenuto verrà inviato a: {providerDisclosures === null ? 'informativa non disponibile' : providerDisclosures.length === 0 ? 'nessun provider configurato' : providerDisclosures.map((item) => `${item.provider} ${item.model} (${item.role})`).join(', ')}.</p>
                                 <label htmlFor={`repository-token-${project.projectId}`}>Token Git personale</label>
                                 <input id={`repository-token-${project.projectId}`} type="password" autoComplete="off" value={repositoryTokens.get(project.projectId) ?? ''} onChange={(event) => { const value = event.currentTarget.value; setRepositoryTokens((current) => new Map(current).set(project.projectId, value)); }} required={!repositoryImport?.credential || repositoryImport.errorCode === 'token_rejected' || repositoryImport.errorCode === 'credential_missing'} />
                               </div>
@@ -937,7 +960,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                               maxLength={1024}
                               placeholder="refs/heads/main, refs/tags/v1.0 o SHA del commit"
                             />
-                            <button type="submit" disabled={repositoryBusy !== null || busy || (isPrivate && providerDisclosures === null)}>
+                            <button type="submit" disabled={repositoryBusy !== null || busy || providerDisclosures === null}>
                               {repositoryBusy === project.projectId || repositoryImport?.status === 'importing' ? 'Importazione in corso…' : repositoryImport?.errorCode === 'token_rejected' ? 'Aggiorna token e importa' : repositoryImport?.errorCode === 'credential_missing' ? 'Ricollega e importa' : repositoryImport?.status === 'failed' ? 'Riprova' : 'Importa repository'}
                             </button>
                             </fieldset>

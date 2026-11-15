@@ -47,6 +47,23 @@ export interface RoadmapProposal {
   readonly targetRevisionHistory?: readonly RoadmapTargetRevision[];
 }
 
+/** Distinct required concepts in prerequisite-first order. */
+export function performanceConcepts(roadmap: RoadmapProposal, performance: RoadmapPerformance): string[] {
+  const concepts = new Map(roadmap.concepts.map((concept) => [concept.id, concept]));
+  const visited = new Set<string>();
+  const result: string[] = [];
+  function visit(id: string): void {
+    if (visited.has(id)) return;
+    visited.add(id);
+    const concept = concepts.get(id);
+    if (!concept) return;
+    for (const prerequisiteId of concept.prerequisiteIds) visit(prerequisiteId);
+    result.push(id);
+  }
+  for (const id of performance.conceptIds) visit(id);
+  return result;
+}
+
 export type RoadmapIssueSeverity = 'blocking' | 'warning';
 
 export type RoadmapIssueLocation =
