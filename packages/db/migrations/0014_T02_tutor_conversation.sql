@@ -9,6 +9,7 @@ CREATE TABLE tutor_turns (
   completed_at timestamptz
 );
 CREATE UNIQUE INDEX tutor_turns_one_active_session ON tutor_turns (session_id) WHERE status IN ('accepted', 'running');
+CREATE INDEX tutor_turns_running_project ON tutor_turns (project_id) WHERE status = 'running';
 CREATE TABLE tutor_entries (
   id uuid PRIMARY KEY,
   session_id uuid NOT NULL REFERENCES learning_sessions(id) ON DELETE CASCADE,

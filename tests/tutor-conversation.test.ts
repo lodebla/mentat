@@ -116,8 +116,8 @@ describe('persistent tutor conversation', () => {
     await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
     const snapshot = await (await fetch(`${baseUrl}/api/projects/${creation.projectId}`, { headers: { cookie } })).json() as { conversation?: { entries: { author: string; text: string; action?: string }[] } };
     expect(snapshot.conversation?.entries).toEqual([
-      expect.objectContaining({ author: 'learner', text: command.text }),
-      expect.objectContaining({ author: 'tutor', text: 'Che cosa proveresti per primo?', action: 'ask' }),
+      expect.objectContaining({ author: 'learner', text: command.text, entryId: expect.any(String), seq: expect.any(Number), sessionId: activation.refs.sessionId }),
+      expect.objectContaining({ author: 'tutor', text: 'Che cosa proveresti per primo?', action: 'ask', options: ['A', 'B'], entryId: expect.any(String), seq: expect.any(Number), sessionId: activation.refs.sessionId }),
     ]);
     const database = createDatabase(environment.databaseUrl);
     try {
@@ -126,6 +126,8 @@ describe('persistent tutor conversation', () => {
          JOIN model_configurations c ON c.model_config_id = a.model_config_id WHERE a.tutor_turn_id = $1`, [receipt.workId],
       );
       expect(attempts.rows).toEqual([expect.objectContaining({ model_config_id: expect.any(String), access_mode: 'local', token_usage: { input: 40, output: 9 }, cost_provenance: 'unavailable' })]);
+      const evidence = await database.pool.query('SELECT id FROM exercise_evidences WHERE project_id = $1', [creation.projectId]);
+      expect(evidence.rows).toEqual([]);
     } finally { await database.pool.end(); }
     const malformed = await fetch(`${baseUrl}/api/projects/${creation.projectId}/commands/send_tutor_message`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ ...command, commandId: newCommandId(), text: '\ud800' }) });
     expect(malformed.status).toBe(400);
