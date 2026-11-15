@@ -25,12 +25,43 @@ export const LearningSessionSchema = Type.Object(
   { additionalProperties: false },
 );
 
+const PrerequisiteReadinessSchema = Type.Object({
+  conceptId: Type.String(),
+  targetCount: Type.Integer({ minimum: 0 }),
+  attemptedTargetCount: Type.Integer({ minimum: 0 }),
+  learnedTargetCount: Type.Integer({ minimum: 0 }),
+  requiredLearnedTargetCount: Type.Integer({ minimum: 0 }),
+  pretestClassification: Type.Union([
+    Type.Literal('verified_l2'), Type.Literal('presumed_known'),
+    Type.Literal('needs_check'), Type.Literal('unassessed'), Type.Null(),
+  ]),
+}, { additionalProperties: false });
+const NodeAvailabilitySchema = Type.Object({
+  conceptId: Type.String(),
+  availability: Type.Union([Type.Literal('available'), Type.Literal('available_relaxed'), Type.Literal('locked')]),
+  isOpen: Type.Boolean(),
+  progress: Type.Union([Type.Literal('unseen'), Type.Literal('learning'), Type.Literal('learned')]),
+  prerequisites: Type.Array(PrerequisiteReadinessSchema),
+}, { additionalProperties: false });
+const AccessGrantSchema = Type.Object({
+  conceptId: Type.String(), mode: Type.Union([Type.Literal('standard'), Type.Literal('relaxed')]),
+  requestId: UuidV7, grantedAt: IsoDateTime,
+  reasons: Type.Array(Type.Object({
+    prerequisiteId: Type.String(),
+    reason: Type.Union([Type.Literal('first_pass'), Type.Literal('pretest'), Type.Literal('learner_request')]),
+    targetCount: Type.Integer({ minimum: 0 }), attemptedTargetCount: Type.Integer({ minimum: 0 }),
+    learnedTargetCount: Type.Integer({ minimum: 0 }), requiredLearnedTargetCount: Type.Integer({ minimum: 0 }),
+  }, { additionalProperties: false })),
+}, { additionalProperties: false });
+
 export const ProjectSessionFocusSchema = Type.Object(
   {
     projectId: Uuid,
     activationVersion: Type.Integer({ minimum: 0 }),
     activeSessionId: Type.Union([Uuid, Type.Null()]),
     sessions: Type.Array(LearningSessionSchema),
+    availability: Type.Array(NodeAvailabilitySchema),
+    access: Type.Array(AccessGrantSchema),
   },
   { additionalProperties: false },
 );
@@ -41,6 +72,7 @@ export const ActivateSessionRequestSchema = Type.Object(
     expectedActivationVersion: Type.Integer({ minimum: 0 }),
     nodeId: Type.String({ minLength: 1, maxLength: 128, pattern: '\\S' }),
     sessionId: Type.Optional(Uuid),
+    access: Type.Optional(Type.Union([Type.Literal('recommendation'), Type.Literal('learner_request')])),
   },
   { additionalProperties: false },
 );

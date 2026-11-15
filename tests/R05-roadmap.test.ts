@@ -129,6 +129,22 @@ it('commits an explicit approval once and recovers it from the public snapshot a
   expect((await reconnected.getProject(projectId)).roadmap).toMatchObject({ status: 'approved', version: command.expectedVersion });
 }, 120_000);
 
+it('opens an approved starting node through the shared focus command and exposes the grant', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  const before = await client.getProject(projectId);
+  const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/commands/activate_session`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ commandId: newCommandId(), expectedActivationVersion: before.focus.activationVersion, nodeId: 'joins', access: 'recommendation' }),
+  });
+  expect(response.status).toBe(200);
+  const snapshot = await client.getProject(projectId);
+  expect(snapshot.focus).toMatchObject({
+    activationVersion: before.focus.activationVersion + 1,
+    access: [{ conceptId: 'joins', mode: 'standard' }],
+  });
+}, 90_000);
+
 it('uses finite corrections and one new cycle, then refuses a blocking proposal', async () => {
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
   const project = await client.createProject({ commandId: newCommandId(), topic: 'SQL ripartenza', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });

@@ -8,6 +8,7 @@ import {
   storeCommand,
   type CommandOutcome,
 } from './assessment';
+import { calculateProjectLearning, persistProjectLearning } from './learning-progress';
 
 type Queryable = Pool | PoolClient;
 type JsonObject = Record<string, unknown>;
@@ -61,7 +62,25 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
     });
   }
 
-  return { projectId, activationVersion, activeSessionId, sessions: views };
+  const learning = await calculateProjectLearning(client, projectId, new Date());
+  const availability = learning?.projections.availability.map((item) => ({
+    conceptId: item.conceptId, availability: item.availability, isOpen: item.isOpen,
+    progress: learning.projections.concepts.find((concept) => concept.conceptId === item.conceptId)?.progress ?? 'unseen',
+    prerequisites: item.prerequisites.map((prerequisite) => ({
+      conceptId: prerequisite.conceptId, targetCount: prerequisite.targetCount,
+      attemptedTargetCount: prerequisite.attemptedTargetCount, learnedTargetCount: prerequisite.learnedTargetCount,
+      requiredLearnedTargetCount: prerequisite.requiredLearnedTargetCount, pretestClassification: null,
+    })),
+  })) ?? [];
+  const access = learning?.concessions.accessGranted.map((grant) => ({
+    conceptId: grant.conceptId, mode: grant.mode, requestId: grant.requestId, grantedAt: grant.grantedAt,
+    reasons: learning.concessions.relaxedUnlocks.filter((unlock) => unlock.requestId === grant.requestId).map((unlock) => ({
+      prerequisiteId: unlock.prerequisiteId, reason: unlock.reason, targetCount: unlock.targetCount,
+      attemptedTargetCount: unlock.attemptedTargetCount, learnedTargetCount: unlock.learnedTargetCount,
+      requiredLearnedTargetCount: unlock.requiredLearnedTargetCount,
+    })),
+  })) ?? [];
+  return { projectId, activationVersion, activeSessionId, sessions: views, availability, access };
 }
 
 export async function activateLearningSession(
@@ -73,6 +92,7 @@ export async function activateLearningSession(
     readonly expectedActivationVersion: number;
     readonly nodeId: string;
     readonly sessionId?: string;
+    readonly access?: 'recommendation' | 'learner_request';
     readonly now: Date;
   },
 ): Promise<CommandOutcome> {
@@ -80,6 +100,7 @@ export async function activateLearningSession(
     expectedActivationVersion: input.expectedActivationVersion,
     nodeId: input.nodeId,
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+    ...(input.access ? { access: input.access } : {}),
   };
   return runCommand(
     pool,
@@ -148,6 +169,17 @@ export async function activateLearningSession(
           };
         }
       }
+
+      const learning = await calculateProjectLearning(scope.client, input.projectId, input.now, {
+        id: input.commandId, conceptId: input.nodeId, kind: input.access ?? 'recommendation',
+      });
+      if (learning && !learning.accessRequest?.granted) {
+        return {
+          kind: 'conflict', conflictType: learning.accessRequest?.reason ?? 'access_denied',
+          factId: input.projectId, message: 'The node cannot be opened with this access request.',
+        };
+      }
+      if (learning) await persistProjectLearning(scope.client, input.projectId, learning);
 
       const nextVersion = currentVersion + 1;
       if (previousSessionId) {
