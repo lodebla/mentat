@@ -46,7 +46,7 @@ export async function processRoadmapGeneration(database: DatabaseConnection, vau
   const token = randomUUID();
   const claim = await database.pool.query<Work>(`UPDATE work_items w SET status = 'running', lease_token = $2, started_at = COALESCE(w.started_at, $3), attempt_count = w.attempt_count + 1
     FROM roadmap_generation_runs r, accounts a WHERE w.id = $1 AND w.id = r.work_id AND a.id = w.account_id AND a.deactivated_at IS NULL
-      AND w.status IN ('accepted', 'running') RETURNING w.id, w.account_id, w.project_id, w.command_id, r.context, r.performance_version, r.roadmap_version, r.max_restarts, r.cycle, r.cycle_id, r.model_config_id`, [workId, token, now()]);
+      AND w.status = 'accepted' RETURNING w.id, w.account_id, w.project_id, w.command_id, r.context, r.performance_version, r.roadmap_version, r.max_restarts, r.cycle, r.cycle_id, r.model_config_id`, [workId, token, now()]);
   const work = claim.rows[0];
   if (!work) return;
   await database.pool.query(`UPDATE provider_attempts SET status = 'uncertain', attempt_class = 'uncertain', completed_at = $2, cost_provenance = 'unknown' WHERE roadmap_generation_work_id = $1 AND status = 'sending'`, [workId, now()]);
