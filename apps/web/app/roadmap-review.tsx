@@ -23,6 +23,8 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
 
   async function send(command: Pending) {
     setBusy(true);
+    setMessage('Invio della richiesta in corso.');
+    const warning = window.setTimeout(() => setMessage('La richiesta sta impiegando più tempo del previsto. Le connessioni potrebbero essere occupate: chiudi le altre schede di Mentat o chiedi all’amministratore di abilitare HTTP/2.'), 5_000);
     try {
       localStorage.setItem(key, JSON.stringify(command));
       setPending(command);
@@ -43,7 +45,10 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
         onReload(await client.getProject(snapshot.projectId));
       }
       setMessage(error instanceof MentatApiError ? learnerError(error.code) : error instanceof Error ? error.message : learnerError(null));
-    } finally { setBusy(false); }
+    } finally {
+      window.clearTimeout(warning);
+      setBusy(false);
+    }
   }
 
   async function issue(kind: 'generate' | 'approve') {
