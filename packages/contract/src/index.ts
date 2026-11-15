@@ -605,6 +605,46 @@ export const GenerateRoadmapRequestSchema = Type.Object({
 export const ApproveRoadmapRequestSchema = Type.Object({
   commandId: UuidV7Schema, expectedVersion: Type.Integer({ minimum: 1 }),
 }, { additionalProperties: false });
+const PatchConceptSchema = RoadmapProposalSchema.properties.concepts.items;
+const PatchTargetSchema = Type.Omit(RoadmapProposalSchema.properties.targets.items, ['conceptId']);
+const PatchPerformanceSchema = RoadmapProposalSchema.properties.performances.items;
+export const RoadmapPatchOperationSchema = Type.Union([
+  Type.Object({ type: Type.Literal('add_concept'), concept: PatchConceptSchema, targets: Type.Array(PatchTargetSchema) }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('remove_concept'), conceptId: Type.String({ minLength: 1 }) }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('add_prerequisite'), conceptId: Type.String({ minLength: 1 }), prerequisiteId: Type.String({ minLength: 1 }) }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('remove_prerequisite'), conceptId: Type.String({ minLength: 1 }), prerequisiteId: Type.String({ minLength: 1 }) }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('split_concept'), conceptId: Type.String({ minLength: 1 }), concepts: Type.Array(PatchConceptSchema), targetAssignments: Type.Array(Type.Object({ targetId: Type.String({ minLength: 1 }), conceptId: Type.String({ minLength: 1 }) }, { additionalProperties: false })) }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('merge_concepts'), conceptIds: Type.Array(Type.String({ minLength: 1 })), concept: PatchConceptSchema }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('update_target'), targetId: Type.String({ minLength: 1 }), change: Type.Union([
+    Type.Object({ kind: Type.Literal('same_objective'), statement: Type.String({ minLength: 1 }), requiredLevel: Type.Union([Type.Literal(2), Type.Literal(3)]) }, { additionalProperties: false }),
+    Type.Object({ kind: Type.Literal('new_objective'), target: PatchTargetSchema }, { additionalProperties: false }),
+  ]) }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('upsert_performance'), performance: PatchPerformanceSchema }, { additionalProperties: false }),
+  Type.Object({ type: Type.Literal('remove_performance'), performanceId: Type.String({ minLength: 1 }) }, { additionalProperties: false }),
+]);
+export const RoadmapPatchOutputSchema = Type.Object({ operations: Type.Array(RoadmapPatchOperationSchema, { minItems: 1 }) }, { additionalProperties: false });
+export const RequestRoadmapPatchSchema = Type.Object({
+  commandId: UuidV7Schema,
+  expectedRoadmapVersion: Type.Integer({ minimum: 1 }),
+  expectedPatchVersion: Type.Optional(Type.Integer({ minimum: 1 })),
+  request: Type.String({ minLength: 1, maxLength: 5000, pattern: '\\S' }),
+}, { additionalProperties: false });
+export type RequestRoadmapPatch = Static<typeof RequestRoadmapPatchSchema>;
+export const RoadmapPatchViewSchema = Type.Object({
+  workId: UuidSchema,
+  version: Type.Integer({ minimum: 1 }),
+  baseVersion: Type.Integer({ minimum: 1 }),
+  previousWorkId: Type.Union([UuidSchema, Type.Null()]),
+  request: Type.String(),
+  status: Type.Union([Type.Literal('pending'), Type.Literal('proposed'), Type.Literal('failed')]),
+  operations: Type.Array(RoadmapPatchOperationSchema),
+  effects: Type.Array(Type.Unknown()),
+  preview: Type.Union([Type.Unknown(), Type.Null()]),
+  issues: Type.Array(RoadmapIssueSchema),
+  failure: Type.Union([Type.String(), Type.Null()]),
+  createdAt: IsoDateTimeSchema,
+  completedAt: Type.Union([IsoDateTimeSchema, Type.Null()]),
+}, { additionalProperties: false });
 export const SetSearchExclusionRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   excludeFromOtherProjectsSearch: Type.Boolean(),
@@ -642,6 +682,7 @@ export const ProjectSnapshotSchema = Type.Object(
     repositoryImport: Type.Union([RepositoryImportStateSchema, Type.Null()]),
     performances: Type.Optional(PerformanceSelectionSchema),
     roadmap: Type.Optional(RoadmapViewSchema),
+    roadmapPatch: Type.Optional(RoadmapPatchViewSchema),
     excludeFromOtherProjectsSearch: Type.Optional(Type.Boolean()),
     exercisePreparations: Type.Optional(Type.Array(ExercisePreparationViewSchema)),
     archivedAt: Type.Optional(Type.Union([IsoDateTimeSchema, Type.Null()])),
@@ -725,6 +766,9 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('roadmap_generation_completed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('roadmap_generation_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('roadmap_approved', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('roadmap_patch_requested', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('roadmap_patch_proposed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('roadmap_patch_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('project_search_exclusion_changed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_preparation_accepted', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_preparation_completed', ProjectSnapshotSchema),

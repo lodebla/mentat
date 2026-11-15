@@ -23,6 +23,7 @@ import {
   ConfirmPerformancesRequestSchema,
   ProposePerformancesRequestSchema,
   GenerateRoadmapRequestSchema,
+  RequestRoadmapPatchSchema,
   PrepareExerciseRequestSchema,
   ApproveRoadmapRequestSchema,
   SetSearchExclusionRequestSchema,
@@ -82,6 +83,7 @@ import {
   type ConfirmPerformancesRequest,
   type ProposePerformancesRequest,
   type GenerateRoadmapRequest,
+  type RequestRoadmapPatch,
   type PrepareExerciseRequest,
   type ApproveRoadmapRequest,
   type SetSearchExclusionRequest,
@@ -404,6 +406,12 @@ export class MentatClient {
   async generateRoadmap(projectId: string, input: GenerateRoadmapRequest): Promise<AcceptedReceipt> {
     if (!Value.Check(GenerateRoadmapRequestSchema, input)) throw new TypeError('Invalid roadmap generation command.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/generate_roadmap`,
+      { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
+  }
+
+  async requestRoadmapPatch(projectId: string, input: RequestRoadmapPatch): Promise<AcceptedReceipt> {
+    if (!Value.Check(RequestRoadmapPatchSchema, input)) throw new TypeError('Invalid roadmap patch request.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/request_roadmap_patch`,
       { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
   }
 

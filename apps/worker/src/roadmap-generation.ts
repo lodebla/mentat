@@ -2,28 +2,37 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
-import { RoadmapProposalSchema, ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
-import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, validateRoadmap, waitAfterRejection, type RoadmapValidationResult } from '@mentat/engine';
+import { RoadmapPatchOutputSchema, RoadmapProposalSchema, ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
+import { calculateRoadmapPatch, classifyProviderAttempt, costOfInvocation, decideNextInvocation, validateRoadmap, waitAfterRejection, type RoadmapPatchOperation, type RoadmapPatchResult, type RoadmapProposal, type RoadmapValidationResult } from '@mentat/engine';
 import { appendProjectEvent, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, updateProviderAttempt, updateProviderAttemptValidation, type DatabaseConnection } from '@mentat/db';
 import { createPiModelSession, invokePiAi, PiAiInvocationError } from '@mentat/llm';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
 import { failureMessage, observationForError, readProviderSecrets, storedUsage, usageForCost, type WorkerCredentialVault } from './provider-verifications';
 
 const proposalTool: Tool = { name: 'propose_roadmap', description: 'Submit the complete roadmap and its targets.', parameters: RoadmapProposalSchema };
-interface Work { id: string; account_id: string; project_id: string; command_id: string; context: { performances: { id: string; statement: string }[] }; performance_version: number; roadmap_version: number; max_restarts: number; cycle: number; cycle_id: string; model_config_id: string | null }
+const patchTool: Tool = { name: 'propose_roadmap_patch', description: 'Submit explicit roadmap patch operations.', parameters: RoadmapPatchOutputSchema };
+interface Work { id: string; account_id: string; project_id: string; command_id: string; context: { kind?: 'patch'; roadmap?: RoadmapProposal; createdAt?: string; performances: { id: string; statement: string }[] }; performance_version: number; roadmap_version: number; max_restarts: number; cycle: number; cycle_id: string; model_config_id: string | null }
 interface Attempt { id: string; attempt_class: 'rejected' | 'configuration_error' | 'failed' | 'uncertain' | 'received' | null; cause: 'provider_fault' | 'invalid_output' | 'stopped' | null; validation: 'pending' | 'accepted' | 'refused' | null; unavailability: 'provider_busy' | 'quota_exhausted' | 'reconnect_required' | 'misconfigured' | null; retry_after_ms: number | null; raw_output: unknown; cycle_id: string }
+type Checked = RoadmapValidationResult & { patch?: { operations: readonly RoadmapPatchOperation[]; result: RoadmapPatchResult } };
 
-function proposalArguments(message: unknown): unknown {
+function proposalArguments(message: unknown, toolName: string): unknown {
   if (!message || typeof message !== 'object' || !('content' in message) || !Array.isArray(message.content)) return null;
   const calls: unknown[] = message.content.filter((entry: unknown) => entry !== null && typeof entry === 'object' && 'type' in entry && entry.type === 'toolCall');
   const call = calls[0];
-  if (calls.length !== 1 || !call || typeof call !== 'object' || !('name' in call) || call.name !== proposalTool.name || !('arguments' in call)) return null;
+  if (calls.length !== 1 || !call || typeof call !== 'object' || !('name' in call) || call.name !== toolName || !('arguments' in call)) return null;
   if (typeof call.arguments !== 'string') return call.arguments;
   try { return JSON.parse(call.arguments) as unknown; } catch { return null; }
 }
 
-function check(message: unknown, work: Work): RoadmapValidationResult {
-  const input = proposalArguments(message);
+function check(message: unknown, work: Work): Checked {
+  const input = proposalArguments(message, work.context.kind === 'patch' ? patchTool.name : proposalTool.name);
+  if (work.context.kind === 'patch') {
+    if (!Value.Check(RoadmapPatchOutputSchema, input) || !work.context.roadmap || !work.context.createdAt) {
+      return { status: 'blocked', usable: false, proposal: null, issues: [{ code: 'invalid_patch_output', control: 'patch', severity: 'blocking', message: 'The patch operations are missing or malformed.', affected: [{ kind: 'roadmap' }] }] };
+    }
+    const patch = calculateRoadmapPatch({ roadmap: work.context.roadmap, operations: input.operations, now: new Date(work.context.createdAt) });
+    return { ...patch.validation, patch: { operations: input.operations, result: patch } };
+  }
   const result = validateRoadmap(input);
   if (!Value.Check(RoadmapProposalSchema, input) || !result.proposal) return { ...result, usable: false, status: 'blocked', proposal: null };
   const expected = work.context.performances;
@@ -41,7 +50,7 @@ export async function processRoadmapGeneration(database: DatabaseConnection, vau
   const work = claim.rows[0];
   if (!work) return;
   await database.pool.query(`UPDATE provider_attempts SET status = 'uncertain', attempt_class = 'uncertain', completed_at = $2, cost_provenance = 'unknown' WHERE roadmap_generation_work_id = $1 AND status = 'sending'`, [workId, now()]);
-  let result: RoadmapValidationResult | null = null;
+  let result: Checked | null = null;
   let failure = 'misconfigured';
   const stored = await database.pool.query<Attempt>('SELECT id, attempt_class, cause, validation, unavailability, retry_after_ms, raw_output, cycle_id FROM provider_attempts WHERE roadmap_generation_work_id = $1 ORDER BY attempt_number DESC LIMIT 1', [workId]);
   const saved = stored.rows[0];
@@ -86,7 +95,7 @@ export async function processRoadmapGeneration(database: DatabaseConnection, vau
             if (decision.reason === 'limit_reached') {
               const received = [...history.rows].reverse().find((a) => a.raw_output != null);
               const checked = check(received?.raw_output, work);
-              if (checked.usable && checked.proposal) result = checked;
+              if ((checked.usable && checked.proposal) || checked.patch) result = checked;
             }
             failure = decision.reason;
             break;
@@ -105,7 +114,12 @@ export async function processRoadmapGeneration(database: DatabaseConnection, vau
           const inserted = await database.pool.query(`INSERT INTO provider_attempts (id, roadmap_generation_work_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, cost_provenance)
             SELECT $1, w.id, w.id, $3, $4, 'roadmap_generator', $5, 'sending', $6, 'unknown' FROM work_items w
             JOIN accounts a ON a.id = w.account_id JOIN project_roadmaps r ON r.project_id = w.project_id
-            WHERE w.id = $2 AND w.status = 'running' AND w.lease_token = $7 AND a.deactivated_at IS NULL AND r.current_work_id = w.id
+            WHERE w.id = $2 AND w.status = 'running' AND w.lease_token = $7 AND a.deactivated_at IS NULL AND (
+              r.current_work_id = w.id OR EXISTS (
+                SELECT 1 FROM roadmap_patch_proposals pp
+                WHERE pp.work_id = w.id AND r.status = 'approved' AND r.version = pp.base_version
+                  AND pp.version = (SELECT max(newer.version) FROM roadmap_patch_proposals newer WHERE newer.project_id = pp.project_id)
+              ))
               AND EXISTS (SELECT 1 FROM projects p WHERE p.id = w.project_id AND p.account_id = w.account_id)
               AND COALESCE((SELECT transition FROM object_lifecycle_events WHERE project_id = w.project_id AND object_type = 'project' AND object_id = w.project_id::text ORDER BY transition_order DESC LIMIT 1), '') <> 'archived'`, [attemptId, workId, work.cycle_id, active.modelConfigId, history.rows.length + 1, now(), token]);
           if (inserted.rowCount !== 1) {
@@ -115,7 +129,7 @@ export async function processRoadmapGeneration(database: DatabaseConnection, vau
           }
           const feedback = last?.raw_output != null ? check(last.raw_output, work).issues : [];
           try {
-            const response = await invokePiAi({ ...session, input: JSON.stringify({ context: work.context, previousOutput: last?.raw_output, validationErrors: feedback }), systemPrompt: 'Design backwards from the confirmed performances to the estimated starting point. Do not create exercises. Return the complete roadmap using the tool, preserving the exact confirmed performance IDs and descriptions. Correct all reported deterministic checks.', tools: [proposalTool], silenceTimeoutMs: 60_000, now, onPayload: async (payload, model) => { const adjusted = session.onPayload(payload, model); await recordProviderAttemptRequestCapabilities(database.pool, attemptId, session.capabilities); return adjusted; } });
+            const response = await invokePiAi({ ...session, input: JSON.stringify({ context: work.context, previousOutput: last?.raw_output, validationErrors: feedback }), systemPrompt: work.context.kind === 'patch' ? 'Propose explicit operations against the approved roadmap using the patch tool. Preserve target identities for unchanged objectives. Correct all reported deterministic checks; do not claim that operations were applied.' : 'Design backwards from the confirmed performances to the estimated starting point. Do not create exercises. Return the complete roadmap using the tool, preserving the exact confirmed performance IDs and descriptions. Correct all reported deterministic checks.', tools: [work.context.kind === 'patch' ? patchTool : proposalTool], silenceTimeoutMs: 60_000, now, onPayload: async (payload, model) => { const adjusted = session.onPayload(payload, model); await recordProviderAttemptRequestCapabilities(database.pool, attemptId, session.capabilities); return adjusted; } });
             const usage = usageForCost(response.observedUsage);
             const estimate = costOfInvocation({ attemptClass: 'received', accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) });
             const cost = response.providerReportedUsd === undefined ? estimate : costOfInvocation({ attemptClass: 'received', accessMode: configuration.accessMode, providerReportedUsd: response.providerReportedUsd });
@@ -138,7 +152,7 @@ export async function processRoadmapGeneration(database: DatabaseConnection, vau
     const account = await client.query('SELECT id FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE', [work.account_id]);
     const snapshot = project.rowCount && account.rowCount ? await readProjectSnapshot(client, work.account_id, work.project_id) : null;
     if (!snapshot || current.rows[0]?.status !== 'running' || current.rows[0].lease_token !== token) { await client.query('ROLLBACK'); return; }
-    if (snapshot.roadmap?.version !== work.roadmap_version) {
+    if (snapshot.roadmap?.version !== work.roadmap_version || (work.context.kind === 'patch' && (snapshot.roadmap.status !== 'approved' || snapshot.roadmapPatch?.workId !== workId))) {
       await client.query("UPDATE work_items SET status = 'failed', completed_at = $2, outcome = '{\"status\":\"superseded\"}'::jsonb WHERE id = $1", [workId, now()]);
       await client.query('UPDATE roadmap_generation_runs SET completed_at = $2 WHERE work_id = $1', [workId, now()]);
       await client.query('COMMIT'); return;
@@ -147,10 +161,14 @@ export async function processRoadmapGeneration(database: DatabaseConnection, vau
       result = null;
       failure = 'performances_changed';
     }
-    await client.query(`UPDATE project_roadmaps SET status = $2, proposal = $3::jsonb, issues = $4::jsonb, failure = $5 WHERE project_id = $1 AND current_work_id = $6`, [work.project_id, result ? 'proposed' : 'failed', JSON.stringify(result?.proposal ?? null), JSON.stringify(result?.issues ?? []), result ? null : failure, workId]);
+    if (work.context.kind === 'patch') {
+      await client.query(`UPDATE roadmap_patch_proposals SET status = $2, operations = $3::jsonb, effects = $4::jsonb, preview = $5::jsonb, issues = $6::jsonb, failure = $7, completed_at = $8 WHERE work_id = $1`, [workId, result?.patch ? 'proposed' : 'failed', JSON.stringify(result?.patch?.operations ?? []), JSON.stringify(result?.patch?.result.effects ?? []), JSON.stringify(result?.patch?.result.proposal ?? null), JSON.stringify(result?.issues ?? []), result?.patch ? null : failure, now()]);
+    } else {
+      await client.query(`UPDATE project_roadmaps SET status = $2, proposal = $3::jsonb, issues = $4::jsonb, failure = $5 WHERE project_id = $1 AND current_work_id = $6`, [work.project_id, result ? 'proposed' : 'failed', JSON.stringify(result?.proposal ?? null), JSON.stringify(result?.issues ?? []), result ? null : failure, workId]);
+    }
     const next = await readProjectSnapshot(client, work.account_id, work.project_id);
     if (!next) throw new Error('Project unavailable');
-    const event = await appendProjectEvent(client, { projectId: work.project_id, type: result ? 'roadmap_generation_completed' : 'roadmap_generation_failed', now: now(), causedBy: work.command_id, refs: { projectId: work.project_id, workId }, data: { ...next, asOfSeq: next.asOfSeq + 1 } });
+    const event = await appendProjectEvent(client, { projectId: work.project_id, type: work.context.kind === 'patch' ? (result?.patch ? 'roadmap_patch_proposed' : 'roadmap_patch_failed') : (result ? 'roadmap_generation_completed' : 'roadmap_generation_failed'), now: now(), causedBy: work.command_id, refs: { projectId: work.project_id, workId }, data: { ...next, asOfSeq: next.asOfSeq + 1 } });
     await client.query('UPDATE roadmap_generation_runs SET completed_at = $2 WHERE work_id = $1', [workId, now()]);
     await client.query('UPDATE work_items SET status = $2, completed_seq = $3, completed_at = $4, outcome = $5::jsonb WHERE id = $1', [workId, result ? 'completed' : 'failed', event.seq, now(), JSON.stringify(result ? { status: 'completed' } : { status: 'failed', reason: failure })]);
     await client.query('COMMIT');

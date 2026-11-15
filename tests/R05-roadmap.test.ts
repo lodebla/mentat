@@ -30,7 +30,8 @@ const authenticatedFetch: typeof fetch = async (input, init = {}) => {
 
 beforeAll(async () => {
   server = createServer((request, response) => {
-    request.on('data', (chunk: Buffer) => { providerInput += chunk.toString('utf8'); });
+    let requestBody = '';
+    request.on('data', (chunk: Buffer) => { requestBody += chunk.toString('utf8'); providerInput += chunk.toString('utf8'); });
     request.on('end', () => {
       providerCalls += 1;
       if (providerFaults > 0) {
@@ -53,9 +54,20 @@ beforeAll(async () => {
         ],
         performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: warning ? [] : ['joins'] }],
       };
+      const patch = {
+        operations: [
+          { type: 'add_concept', concept: { id: 'subqueries', title: 'Sottoquery', estimatedMinutes: 30, prerequisiteIds: [] }, targets: [
+            { id: 's1', revision: '1', statement: 'Spiegare una sottoquery', requiredLevel: 2 },
+            { id: 's2', revision: '1', statement: 'Scrivere una sottoquery', requiredLevel: 3 },
+            { id: 's3', revision: '1', statement: 'Scegliere una sottoquery', requiredLevel: 3 },
+          ] },
+          { type: 'add_prerequisite', conceptId: 'joins', prerequisiteId: 'subqueries' },
+        ],
+      };
+      const isPatch = requestBody.includes('propose_roadmap_patch');
       const respond = () => {
       response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
-      response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: 'propose_roadmap', arguments: JSON.stringify(proposal) } }] }, finish_reason: null }] })}\n\n`);
+      response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: isPatch ? 'propose_roadmap_patch' : 'propose_roadmap', arguments: JSON.stringify(isPatch ? patch : proposal) } }] }, finish_reason: null }] })}\n\n`);
       response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"local-test-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
       response.end('data: [DONE]\n\n');
       };
@@ -128,6 +140,29 @@ it('commits an explicit approval once and recovers it from the public snapshot a
   expect(await reconnected.approveRoadmap(projectId, command)).toEqual(first);
   expect((await reconnected.getProject(projectId)).roadmap).toMatchObject({ status: 'approved', version: command.expectedVersion });
 }, 120_000);
+
+it('accepts a structural change after approval without changing the active roadmap', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  const before = await client.getProject(projectId);
+  const command = { commandId: newCommandId(), expectedRoadmapVersion: before.roadmap!.version, request: 'Aggiungi un nodo sulle sottoquery' };
+  const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/commands/request_roadmap_patch`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(command),
+  });
+  expect(response.status).toBe(202);
+  const after = await client.getProject(projectId);
+  expect(after.roadmap).toEqual(before.roadmap);
+  const deadline = Date.now() + 30_000;
+  let current = await client.getProject(projectId);
+  while (Date.now() < deadline && current.roadmapPatch?.status === 'pending') { await delay(200); current = await client.getProject(projectId); }
+  expect(current.roadmapPatch).toMatchObject({ baseVersion: command.expectedRoadmapVersion, status: 'proposed', operations: [{ type: 'add_concept' }, { type: 'add_prerequisite' }], effects: [{ type: 'concept_added' }, { type: 'prerequisite_changed' }], preview: { concepts: expect.arrayContaining([expect.objectContaining({ id: 'subqueries' })]) } });
+  expect(current.roadmap).toEqual(before.roadmap);
+  const revision = { commandId: newCommandId(), expectedRoadmapVersion: command.expectedRoadmapVersion, expectedPatchVersion: current.roadmapPatch!.version, request: 'Aggiungi più esempi' };
+  const revised = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/commands/request_roadmap_patch`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(revision) });
+  expect(revised.status).toBe(202);
+  const restored = await client.getProject(projectId);
+  expect(restored.roadmapPatch).toMatchObject({ version: 2, previousWorkId: current.roadmapPatch!.workId, baseVersion: command.expectedRoadmapVersion });
+  expect(restored.roadmap).toEqual(before.roadmap);
+}, 90_000);
 
 it('uses finite corrections and one new cycle, then refuses a blocking proposal', async () => {
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
