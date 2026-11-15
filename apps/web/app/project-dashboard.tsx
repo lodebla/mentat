@@ -553,7 +553,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       setMessage(result.message);
       applySnapshot(await client.getProject(projectId));
     } catch (error) {
-      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile scollegare la credenziale.');
+      setMessage(learnerError(error instanceof MentatApiError ? error.code : null));
     } finally {
       setRepositoryBusy(null);
     }
@@ -568,7 +568,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       applySnapshot(await client.getProject(projectId));
       setMessage('Credenziale Git collegata.');
     } catch (error) {
-      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile collegare la credenziale.');
+      setMessage(learnerError(error instanceof MentatApiError ? error.code : null));
     } finally {
       setRepositoryBusy(null);
     }
