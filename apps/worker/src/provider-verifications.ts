@@ -525,7 +525,11 @@ export async function processProviderVerification(input: ProviderVerificationWor
           return;
         }
       }
-      const cost = costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode });
+      const observed = error instanceof PiAiInvocationError ? error.observedUsage : undefined;
+      const reported = error instanceof PiAiInvocationError ? error.providerReportedUsd : undefined;
+      const usage = usageForCost(observed);
+      const estimate = costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) });
+      const cost = reported === undefined ? estimate : costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode, providerReportedUsd: reported });
       await updateProviderAttempt(database.pool, {
         providerAttemptId,
         attemptClass: classification.class,
@@ -535,6 +539,9 @@ export async function processProviderVerification(input: ProviderVerificationWor
         retryAfterMs,
         errorMessage: message,
         costUsd: cost.usd,
+        tokenUsage: storedUsage(observed),
+        catalogEstimateUsd: estimate.usd,
+        providerReportedUsd: reported ?? null,
         costProvenance: cost.provenance,
         completedAt,
         durationMs: error instanceof PiAiInvocationError ? Math.round(error.durationMs ?? 0) : 0,

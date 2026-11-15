@@ -336,7 +336,20 @@ describe('credential ownership, encryption and recovery', () => {
       readProviderSecrets(vault, subscriptionConfiguration, ownerAccountId, () => environment.clock.now()),
     )).rejects.toThrow(/must reconnect/i);
 
-    const sourceId = randomUUID();
+    const project = await callApi(baseUrl, ownerCookie, '/api/projects', {
+      method: 'POST',
+      body: {
+        commandId: newCommandId(),
+        topic: 'Preserve this learning project',
+        goal: {
+          expectedKnowledge: 'How a learning project is retained.',
+          expectedCapabilities: 'Recover credentials without losing pedagogical data.',
+        },
+      },
+    });
+    expect(project.response.status, JSON.stringify(project.payload)).toBe(202);
+    const sourceId = objectPayload(project.payload).projectId;
+    if (typeof sourceId !== 'string') throw new Error('The project has no id.');
     const gitSecret = 'git-personal-readonly-token-6655';
     const git = await callApi(baseUrl, ownerCookie, '/api/account/git-credentials', {
       method: 'PUT', body: { sourceId, origin: 'https://git.example.test', token: gitSecret },
@@ -409,18 +422,6 @@ describe('credential ownership, encryption and recovery', () => {
     }))).toBeNull();
     expect(JSON.stringify(disconnected.payload)).not.toContain(gitSecret);
 
-    const project = await callApi(baseUrl, ownerCookie, '/api/projects', {
-      method: 'POST',
-      body: {
-        commandId: newCommandId(),
-        topic: 'Preserve this learning project',
-        goal: {
-          expectedKnowledge: 'How a learning project is retained.',
-          expectedCapabilities: 'Recover credentials without losing pedagogical data.',
-        },
-      },
-    });
-    expect(project.response.status, JSON.stringify(project.payload)).toBe(202);
 
     const cliSecret = 'cli-instance-key-3311';
     await expect(environment.runCli([

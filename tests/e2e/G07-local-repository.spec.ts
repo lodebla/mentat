@@ -41,12 +41,15 @@ test('the learner selects a private local repository and imports its committed b
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Struttura del repository');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Leggere il codice');
     await page.getByRole('button', { name: 'Crea progetto' }).click();
+    await page.getByLabel('Repository privato').check();
+    await page.getByLabel('Token Git personale').fill('unused-token-1234');
     await page.getByRole('button', { name: 'Cartella locale' }).click();
     await expect(page.getByText(/Il contenuto verrà inviato a: openai-compatible \(tutor\)/)).toBeVisible();
     await expect(page.getByText(/modifiche non salvate in un commit/)).toBeVisible();
     await page.getByLabel('Repository locale', { exact: true }).selectOption('repo');
     await page.getByRole('button', { name: 'Importa cartella locale' }).click();
     await expect(page.getByText('refs/heads/main')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('Credenziale Git da ricollegare.')).toHaveCount(0);
   } finally {
     await environment.close();
     delete process.env.MENTAT_REPOSITORY_ROOT;

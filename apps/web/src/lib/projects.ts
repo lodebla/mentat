@@ -20,6 +20,9 @@ interface ProjectSnapshotRow {
   source_id: string | null;
   source_url: string | null;
   source_private: boolean | null;
+  source_is_private: boolean | null;
+  import_private: boolean | null;
+  git_credential: { kind: 'git_token'; lastFour: string | null; linkedAt: string } | null;
   source_ref: string | null;
   snapshot_id: string | null;
   snapshot_commit: string | null;
@@ -104,7 +107,12 @@ export async function readProjectSnapshot(
       `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at, p.exclude_from_other_projects_search,
               COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq,
               CASE WHEN lifecycle.transition = 'archived' THEN lifecycle.occurred_at ELSE NULL END AS archived_at,
-              source.id AS source_id, source.url AS source_url, source.ref AS source_ref, source.is_private AS source_private,
+              source.id AS source_id, source.url AS source_url, source.ref AS source_ref,
+              source.private AS source_private, source.is_private AS source_is_private, latest.private AS import_private,
+              (SELECT jsonb_build_object('kind', c.kind, 'lastFour', c.last_four,
+                'linkedAt', to_char(c.linked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+               FROM secret_credentials c WHERE c.account_id = p.account_id AND c.kind = 'git_token'
+                 AND c.source_id = COALESCE(source.id, p.id) LIMIT 1) AS git_credential,
               snapshot.id AS snapshot_id, snapshot.commit_id AS snapshot_commit, snapshot.ref AS snapshot_ref,
               snapshot.created_at AS snapshot_created_at, snapshot.counts AS snapshot_counts,
               snapshot.import_report AS snapshot_report,
@@ -166,7 +174,8 @@ export async function readProjectSnapshot(
       ? {
           sourceId: project.source_id,
           url: project.source_url,
-          isPrivate: project.source_private ?? false,
+          isPrivate: project.source_is_private ?? false,
+          ...(project.source_private ? { private: true, credential: project.git_credential } : {}),
           ref: project.source_ref,
           snapshot: {
             snapshotId: project.snapshot_id,
@@ -194,6 +203,7 @@ export async function readProjectSnapshot(
           status: importStatus,
           url: project.import_url,
           reference: project.import_reference,
+          ...(project.import_private ? { private: true, credential: project.git_credential } : {}),
           availableReferences: project.import_available_references ?? [],
           ...(project.import_redirect_url ? { redirectUrl: project.import_redirect_url } : {}),
           ...(project.import_error_code ? { errorCode: project.import_error_code } : {}),
