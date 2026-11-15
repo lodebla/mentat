@@ -17,6 +17,7 @@ let invalidResponses = 0;
 let warningResponses = 0;
 let providerFaults = 0;
 let providerCalls = 0;
+let chainedRoadmap = false;
 let holdProvider: (() => void) | null = null;
 let releaseProvider: (() => void) | null = null;
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
@@ -45,13 +46,22 @@ beforeAll(async () => {
       if (warning) warningResponses -= 1;
       const proposal = {
         version: '1',
-        concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: invalid ? ['joins'] : [] }],
+        concepts: [
+          { id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: invalid ? ['joins'] : [] },
+          ...(chainedRoadmap ? [
+            { id: 'advanced', title: 'Join avanzate', estimatedMinutes: 30, prerequisiteIds: ['joins'] },
+            { id: 'expert', title: 'Join esperte', estimatedMinutes: 30, prerequisiteIds: ['advanced'] },
+          ] : []),
+        ],
         targets: [
           { id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 },
           { id: 't2', conceptId: 'joins', revision: '1', statement: 'Scrivere una join', requiredLevel: 3 },
           { id: 't3', conceptId: 'joins', revision: '1', statement: 'Scegliere una join', requiredLevel: 3 },
+          ...(chainedRoadmap ? ['advanced', 'expert'].flatMap((conceptId) => [1, 2, 3].map((n) => ({
+            id: `${conceptId}-${n}`, conceptId, revision: '1', statement: `Obiettivo ${conceptId} ${n}`, requiredLevel: 2,
+          }))) : []),
         ],
-        performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: warning ? [] : ['joins'] }],
+        performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: warning ? [] : [chainedRoadmap ? 'expert' : 'joins'] }],
       };
       const respond = () => {
       response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -144,6 +154,54 @@ it('opens an approved starting node through the shared focus command and exposes
     access: [{ conceptId: 'joins', mode: 'standard' }],
   });
 }, 90_000);
+
+it('requires a voluntary request for an unrecommended node and preserves its reason across a focus race', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  const project = await client.createProject({ commandId: newCommandId(), topic: 'Percorso SQL', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
+  while ((await client.getProject(project.projectId)).status !== 'ready') await delay(100);
+  performanceId = crypto.randomUUID();
+  await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+  chainedRoadmap = true;
+  try {
+    await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    let snapshot = await client.getProject(project.projectId);
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline && snapshot.roadmap?.status !== 'proposed' && snapshot.roadmap?.status !== 'failed') {
+      await delay(100);
+      snapshot = await client.getProject(project.projectId);
+    }
+    expect(snapshot.roadmap?.status).toBe('proposed');
+    await client.approveRoadmap(project.projectId, { commandId: newCommandId(), expectedVersion: snapshot.roadmap!.version });
+  } finally {
+    chainedRoadmap = false;
+  }
+  const initial = await client.getProject(project.projectId);
+  expect(initial.focus.availability).toContainEqual(expect.objectContaining({
+    conceptId: 'advanced', availability: 'locked', isOpen: false,
+    prerequisites: [expect.objectContaining({ conceptId: 'joins', targetCount: 3, attemptedTargetCount: 0, learnedTargetCount: 0, requiredLearnedTargetCount: 2 })],
+  }));
+  await expect(client.activateSession(project.projectId, {
+    commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'advanced', access: 'recommendation',
+  })).rejects.toMatchObject({ status: 409, code: 'conflict' });
+  const command = { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'advanced', access: 'learner_request' as const };
+  const receipt = await client.activateSession(project.projectId, command);
+  const opened = await client.getProject(project.projectId);
+  expect(opened.focus.availability).toContainEqual(expect.objectContaining({ conceptId: 'advanced', availability: 'available_relaxed', isOpen: true }));
+  expect(opened.focus.availability).toContainEqual(expect.objectContaining({ conceptId: 'expert', availability: 'locked', isOpen: false }));
+  expect(opened.focus.access).toContainEqual(expect.objectContaining({
+    conceptId: 'advanced', mode: 'relaxed', requestId: command.commandId,
+    reasons: [expect.objectContaining({ prerequisiteId: 'joins', reason: 'learner_request', targetCount: 3, attemptedTargetCount: 0, learnedTargetCount: 0, requiredLearnedTargetCount: 2 })],
+  }));
+  const history = await client.getProjectEventHistory(project.projectId);
+  expect(history.events).toContainEqual(expect.objectContaining({ type: 'session_switched', seq: receipt.seq, data: expect.objectContaining({ access: opened.focus.access }) }));
+  const outcomes = await Promise.allSettled([
+    client.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'joins' }),
+    client.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'expert', access: 'learner_request' }),
+  ]);
+  expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
+  expect(outcomes.filter((outcome) => outcome.status === 'rejected')).toEqual([expect.objectContaining({ reason: expect.objectContaining({ status: 409, code: 'stale' }) })]);
+  expect((await client.getProject(project.projectId)).focus.activationVersion).toBe(2);
+}, 120_000);
 
 it('uses finite corrections and one new cycle, then refuses a blocking proposal', async () => {
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
