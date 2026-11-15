@@ -662,6 +662,7 @@ export const ConversationEntrySchema = Type.Object({
 export const ConversationSchema = Type.Object({
   sessionId: Type.Union([UuidSchema, Type.Null()]),
   status: Type.Union([Type.Literal('idle'), Type.Literal('responding'), Type.Literal('failed')]),
+  message: Type.Optional(Type.String()),
   entries: Type.Array(ConversationEntrySchema),
 }, { additionalProperties: false });
 export type SendTutorMessageRequest = Static<typeof SendTutorMessageRequestSchema>;

@@ -105,8 +105,8 @@ describe('T03 acceptance: one admitted teaching action per turn', () => {
   it('gives up after the correction budget with a retry offer and no invented or partial action', async () => {
     const { projectId, sessionId } = await startStudy('Rejected turns');
     const firstRequest = requests.length;
-    // Every answer breaks the rules in a different way: no action, two actions at once, invalid arguments, no action again.
-    scripts.push([], [ask, explain('Non deve comparire.')], [{ name: 'ask', args: { conceptId: 'node-a' } }], []);
+    // Three rejected responses exhaust the configured budget.
+    scripts.push([], [ask, explain('Non deve comparire.')], [{ name: 'ask', args: { conceptId: 'node-a' } }]);
     await say(projectId, sessionId, 'Spiegami il ritardo di replica');
 
     const snapshot = await client.getProject(projectId);
@@ -126,7 +126,8 @@ describe('T03 acceptance: one admitted teaching action per turn', () => {
 
     // «Riprova»: the same learner message can be answered afterwards without sending it twice.
     scripts.push([ask]);
-    await say(projectId, sessionId, 'Riprovo: spiegami il ritardo di replica');
+    const retry = await client.retryTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
+    await waitForEvent(projectId, retry.seq, 'conversation_updated');
     const after = (await client.getProject(projectId)).conversation?.entries ?? [];
     expect(after.at(-1)).toEqual(expect.objectContaining({ author: 'tutor', action: 'ask', text: 'Che cosa succede se la replica è in ritardo?' }));
   }, 120_000);

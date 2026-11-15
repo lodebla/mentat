@@ -237,6 +237,15 @@ describe('persistent tutor conversation', () => {
         'SELECT rejection_reason, model_config_id FROM provider_attempts WHERE tutor_turn_id=$1 ORDER BY attempt_number', [receipt.workId]);
       expect(attempts.rows).toEqual(Array.from({ length: 3 }, () => expect.objectContaining({ rejection_reason: 'no_action', model_config_id: expect.any(String) })));
     } finally { await database.pool.end(); }
+    scripts.push([ask]);
+    const retry = await fetch(`${baseUrl}/api/projects/${creation.projectId}/commands/retry_tutor`, {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ commandId: newCommandId(), sessionId: activation.refs.sessionId, expectedActivationVersion: 1 }),
+    });
+    expect(retry.status).toBe(202);
+    const retried = await retry.json() as { seq: number };
+    await waitForEvent(creation.projectId, retried.seq, 'conversation_updated');
+    expect((await client.getProject(creation.projectId)).conversation?.entries.map((entry) => entry.text)).toEqual(['Studiamo', 'Che cosa proveresti per primo?']);
   }, 60_000);
 
   it('streams an admissible question and resumes its persisted partial text after reconnecting', async () => {

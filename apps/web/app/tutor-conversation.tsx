@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { ProjectSnapshot, SendTutorMessageRequest } from '@mentat/contract';
+import type { ProjectSnapshot, SendTutorMessageRequest, StartTutorRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import type { ProvisionalDisplay } from './provisional-state';
 
@@ -12,6 +12,7 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
   const [message, setMessage] = useState('');
   const startingSession = useRef<string | null>(null);
   const retryCommand = useRef<SendTutorMessageRequest | null>(null);
+  const retryTurnCommand = useRef<StartTutorRequest | null>(null);
   const [waitingAfter, setWaitingAfter] = useState<number | null>(null);
   const sessionId = snapshot.focus.activeSessionId;
   const conversation = snapshot.conversation?.sessionId === sessionId ? snapshot.conversation.entries : [];
@@ -56,6 +57,22 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
         : 'Il messaggio non è stato inviato. Riprova.');
     } finally { setPending(false); }
   }
+  async function retryTurn() {
+    if (!sessionId || pending || responding) return;
+    setPending(true);
+    setMessage('');
+    try {
+      const previous = retryTurnCommand.current;
+      const command = previous && previous.sessionId === sessionId && previous.expectedActivationVersion === snapshot.focus.activationVersion
+        ? previous : { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion };
+      retryTurnCommand.current = command;
+      const receipt = await client.retryTutor(snapshot.projectId, command);
+      retryTurnCommand.current = null;
+      setWaitingAfter(receipt.seq);
+    } catch {
+      setMessage('Non è stato possibile riprovare. Riprova.');
+    } finally { setPending(false); }
+  }
   function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); void send(text); }
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key !== 'Enter' || event.nativeEvent.isComposing || (event.shiftKey && !event.ctrlKey && !event.metaKey)) return;
@@ -64,7 +81,7 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
   }
   return <section aria-label="Conversazione di studio">
     <h2>Conversazione</h2>
-      {snapshot.conversation?.status === 'failed' && <p role="alert">Il Tutor non è riuscito a rispondere. Puoi scrivere un nuovo messaggio.</p>}
+      {snapshot.conversation?.status === 'failed' && <div role="alert"><p>Il Tutor non è riuscito a rispondere.</p><button type="button" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
     {!sessionId ? <p>Scegli un nodo dalla mappa per iniziare.</p> : <>
       <div aria-live="polite" aria-relevant="additions text">
         {conversation.map((entry) => <div key={entry.entryId}><p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p></div>)}
