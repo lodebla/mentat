@@ -71,7 +71,7 @@ test('roadmap modifications reach the provider with one and two tabs and explain
     await expect(page.getByText('Prestazioni confermate.')).toBeVisible();
     const review = page.getByRole('region', { name: 'Roadmap per SQL' });
     await review.getByRole('button', { name: 'Genera roadmap' }).click();
-    await expect(review.getByText('Join SQL')).toBeVisible();
+    await expect(review.getByRole('strong').filter({ hasText: /^Join SQL$/ })).toBeVisible();
     await expect(review.getByText('Durata totale: 30 minuti', { exact: false })).toBeVisible();
     await expect(review.getByText('Spiegare join — livello minimo L2')).toBeVisible();
     await expect(review.getByText('Scrivere join — livello minimo L3')).toBeVisible();
@@ -84,7 +84,7 @@ test('roadmap modifications reach the provider with one and two tabs and explain
     const mirror = await page.context().newPage();
     await mirror.goto('/');
     const mirrorReview = mirror.getByRole('region', { name: 'Roadmap per SQL' });
-    await expect(mirrorReview.getByText('Join SQL')).toBeVisible();
+    await expect(mirrorReview.getByRole('strong').filter({ hasText: /^Join SQL$/ })).toBeVisible();
     await mirrorReview.getByLabel('Chiedi una modifica').fill('Aggiungi esercizi');
     await mirrorReview.getByRole('button', { name: 'Richiedi modifica' }).click();
     await expect.poll(() => providerCalls).toBe(3);
