@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { gitCapability } from '../../../packages/instance/src/capabilities';
-import { EgressError, egressRequest, type HostPolicy } from '@mentat/egress';
+import { EgressError, egressRequest, type Dialer, type HostPolicy, type Resolver } from '@mentat/egress';
 import {
   DEFAULT_REPOSITORY_EXCLUSIONS,
   MAX_REPOSITORY_FILE_BYTES,
@@ -83,7 +83,15 @@ class RepositoryImportFailure extends Error {
 interface GitBridge {
   readonly url: string;
   readonly failure: () => BridgeFailure | undefined;
+  /** True once any contacted origin (including redirect hops) is a configured intranet host. */
+  readonly reachedInternalHost: () => boolean;
   close(): Promise<void>;
+}
+
+/** Boundary substitutes for DNS and the TLS connection; production uses the system ones. */
+export interface GitBridgeNetwork {
+  readonly resolver?: Resolver;
+  readonly dialer?: Dialer;
 }
 
 function gitEnvironment(home: string): NodeJS.ProcessEnv {
@@ -264,13 +272,21 @@ async function streamResponseBody(
   response.end();
 }
 
-async function startGitBridge(repositoryUrl: string, token: string | undefined, timer?: RepositoryTimer, signal?: AbortSignal): Promise<GitBridge> {
+export async function startGitBridge(
+  repositoryUrl: string,
+  token: string | undefined,
+  timer?: RepositoryTimer,
+  signal?: AbortSignal,
+  network: GitBridgeNetwork = {},
+): Promise<GitBridge> {
   const allowedInternalHosts = parseInternalGitHosts();
-  const egressPolicy = egressPolicyFor(repositoryUrl, allowedInternalHosts);
+  const internalHosts = new Set(allowedInternalHosts.map(({ host }) => host));
+  const egressPolicy = { ...egressPolicyFor(repositoryUrl, allowedInternalHosts), ...network };
   const abortController = new AbortController();
   if (signal?.aborted) abortController.abort();
   else signal?.addEventListener('abort', () => abortController.abort(), { once: true });
   let remoteBase = repositoryUrl;
+  let reachedInternalHost = false;
   let transferredBytes = 0;
   let bridgeFailure: BridgeFailure | undefined;
   let activeRequests = 0;
@@ -310,6 +326,7 @@ async function startGitBridge(repositoryUrl: string, token: string | undefined, 
           : headers,
       });
       remoteBase = repositoryBaseFromFinalUrl(remote.finalUrl);
+      if (remote.hops.some((hop) => internalHosts.has(new URL(hop.url).host.toLowerCase()))) reachedInternalHost = true;
       if (remote.status === 401 || remote.status === 403) {
         bridgeFailure = token
           ? { code: 'token_rejected', message: `Token non accettato da ${new URL(repositoryUrl).host}: aggiornalo.` }
@@ -360,6 +377,7 @@ async function startGitBridge(repositoryUrl: string, token: string | undefined, 
   return {
     url: `http://127.0.0.1:${address.port}/`,
     failure: () => bridgeFailure,
+    reachedInternalHost: () => reachedInternalHost,
     async close() {
       silenceTimer.clear();
       abortController.abort();
@@ -431,6 +449,7 @@ async function startLocalGitBridge(repositoryDirectory: string, environment: Nod
   return {
     url: `http://127.0.0.1:${address.port}/`,
     failure: () => failure,
+    reachedInternalHost: () => false,
     async close() {
       signal?.removeEventListener('abort', abort);
       abort();
@@ -668,6 +687,8 @@ async function finishImportWork(
     readonly source?: {
       readonly id: string;
       readonly url: string;
+      /** Private because the learner said so, the source is a local folder, or an intranet origin was contacted. */
+      readonly isPrivate: boolean;
       readonly reference: string;
       readonly snapshotId: string;
       readonly commit: string;
@@ -714,7 +735,7 @@ async function finishImportWork(
         `INSERT INTO repository_sources (id, account_id, project_id, url, ref, current_snapshot_id, created_at, private, is_private)
          VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8)`,
         [sourceId, work.account_id, work.project_id, outcome.source.url, outcome.source.reference, outcome.now, importing.private,
-          importing.private || outcome.source.url.startsWith('local:') || parseInternalGitHosts().some((host) => host.host === new URL(outcome.source!.url).host.toLowerCase())],
+          importing.private || outcome.source.isPrivate],
       );
       await client.query(
         `INSERT INTO repository_snapshots
@@ -781,9 +802,17 @@ async function finishImportWork(
   }
 }
 
-async function performImport(importing: ImportRow, token: string | undefined, timer?: RepositoryTimer, signal?: AbortSignal): Promise<
+async function performImport(
+  importing: ImportRow,
+  token: string | undefined,
+  timer?: RepositoryTimer,
+  signal?: AbortSignal,
+): Promise<
   | { readonly status: 'awaiting_reference'; readonly references: readonly RepositoryReference[] }
-  | { readonly status: 'completed'; readonly reference: string; readonly commit: string; readonly report: RepositoryImportReport; readonly entries: readonly IncludedRepositoryEntry[] }
+  | {
+    readonly status: 'completed'; readonly reference: string; readonly commit: string; readonly report: RepositoryImportReport;
+    readonly entries: readonly IncludedRepositoryEntry[]; readonly reachedInternalHost: boolean;
+  }
 > {
   const git = gitCapability();
   if (!git.available) throw new RepositoryImportFailure('configuration_error', git.reason ?? 'Git non disponibile.');
@@ -876,6 +905,7 @@ async function performImport(importing: ImportRow, token: string | undefined, ti
         excludedByReason: content.excludedByReason,
       },
       entries: content.included,
+      reachedInternalHost: bridge.reachedInternalHost(),
     };
   } catch (error) {
     const bridgeFailure = bridge?.failure();
@@ -937,6 +967,7 @@ async function processLockedRepositoryImport(
       source: {
         id: sourceId,
         url: importing.url,
+        isPrivate: importing.url.startsWith('local:') || result.reachedInternalHost,
         reference: result.reference,
         snapshotId,
         commit: result.commit,
