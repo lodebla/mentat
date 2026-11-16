@@ -89,18 +89,20 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
       await storeCommand(scope, saved.receipt, saved.seq, null);
       return { kind: 'accepted', receipt: saved.receipt, queueWorkId: null };
     }
+    let confirmedReads: unknown[] = [];
     if (retry) {
-      const latest = await scope.client.query<{ status: string }>(
-        `SELECT t.status FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id=t.id
+      const latest = await scope.client.query<{ status: string; confirmed_reads: unknown[] }>(
+        `SELECT t.status, t.confirmed_reads FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id=t.id
          WHERE t.session_id=$1 GROUP BY t.id ORDER BY max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId]);
       if (latest.rows[0]?.status !== 'failed') return { kind: 'invalid_request', message: 'No failed tutor turn to retry.' };
+      confirmedReads = latest.rows[0].confirmed_reads;
     } else if (text === undefined) {
       const existing = await scope.client.query<{ id: string }>('SELECT id FROM tutor_turns WHERE session_id = $1 LIMIT 1', [sessionId]);
       if (existing.rows[0]) return { kind: 'conflict', conflictType: 'tutor_already_started', factId: existing.rows[0].id, message: 'The conversation has already started.' };
     }
     const turnId = randomUUID();
     const entryId = text === undefined ? undefined : randomUUID();
-    await scope.client.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at) VALUES ($1,$2,$3,$4,$5,'accepted',$6)", [turnId, sessionId, projectId, accountId, version, now]);
+    await scope.client.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at, confirmed_reads) VALUES ($1,$2,$3,$4,$5,'accepted',$6,$7::jsonb)", [turnId, sessionId, projectId, accountId, version, now, JSON.stringify(confirmedReads)]);
     if (text !== undefined && entryId) {
       const next = await scope.client.query<{ seq: number }>('SELECT (COALESCE(max(seq), 0) + 1)::int AS seq FROM project_events WHERE project_id = $1', [projectId]);
       await scope.client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text) VALUES ($1,$2,$3,$4,$5,'learner',$6)", [entryId, sessionId, projectId, turnId, next.rows[0]!.seq, text]);

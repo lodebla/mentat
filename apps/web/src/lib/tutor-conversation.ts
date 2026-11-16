@@ -12,10 +12,10 @@ import type { WebRuntime } from './runtime';
 
 export async function processTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> {
   const pool = runtime.database.pool;
-  const claim = await pool.query<{ project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string }>(
+  const claim = await pool.query<{ project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; confirmed_reads: { conceptId: string; result: unknown }[] }>(
     `UPDATE tutor_turns t SET status = 'running' FROM learning_sessions s
      WHERE t.id = $1 AND t.status = 'accepted' AND s.id = t.session_id
-     RETURNING t.project_id, t.session_id, t.account_id, t.activation_version, s.node_id`, [turnId],
+     RETURNING t.project_id, t.session_id, t.account_id, t.activation_version, s.node_id, t.confirmed_reads`, [turnId],
   );
   const turn = claim.rows[0];
   if (!turn) return;
@@ -66,8 +66,8 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
     const concept = roadmap?.concepts.find((item) => item.id === turn.node_id);
     const connected = roadmap?.concepts.filter((item) => concept?.prerequisiteIds.includes(item.id) || item.prerequisiteIds.includes(turn.node_id)) ?? [];
     const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, conversation };
-    let internalReads = 0;
-    const confirmedReads: { conceptId: string; result: unknown }[] = [];
+    const confirmedReads = turn.confirmed_reads;
+    let internalReads = confirmedReads.length;
     const readNodeForTurn = async (conceptId: string): Promise<unknown> => {
       const recorded = await pool.query(
         `UPDATE tutor_turns t SET read_sources = t.read_sources || jsonb_build_array($2::text)
@@ -80,6 +80,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
       const result = await readNode(conceptId);
       confirmedReads.push({ conceptId, result });
+      await pool.query("UPDATE tutor_turns SET confirmed_reads=$2::jsonb WHERE id=$1 AND status='running'", [turnId, JSON.stringify(confirmedReads)]);
       return result;
     };
     const prior = await pool.query<{ action: string }>("SELECT action FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' ORDER BY seq DESC", [turn.session_id]);
@@ -116,7 +117,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       }).catch((error: unknown) => { partialSaveError = error; });
       return partialSave;
     };
-    const invoke = () => runTutorAgent({ session, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository: project.rows[0]?.has_repository ?? false, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, onInvocationStart: async () => {
+    const invoke = () => runTutorAgent({ session, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository: project.rows[0]?.has_repository ?? false, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(), onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
         JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
         WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);

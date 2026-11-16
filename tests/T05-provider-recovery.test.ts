@@ -1,0 +1,212 @@
+import { once } from 'node:events';
+import { createServer, type ServerResponse } from 'node:http';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { fixedClock } from '../packages/engine/src/index';
+import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+
+type Call = { name: string; args: object };
+type Reply = { calls?: Call[]; status?: number; message?: string; retryAfter?: string; interrupt?: boolean; gate?: Promise<void> };
+const ask: Call = { name: 'ask', args: { conceptId: 'node-a', intent: 'Ragionare', presentation: { message: 'Quale replica leggeresti?' }, response: { kind: 'free_text' } } };
+const replies: Reply[] = [];
+const requests: string[] = [];
+const responses = new Set<ServerResponse>();
+const provider = createServer((request, response) => {
+  responses.add(response);
+  response.on('close', () => responses.delete(response));
+  let body = '';
+  request.setEncoding('utf8');
+  request.on('data', (chunk: string) => { body += chunk; });
+  request.on('end', () => {
+    requests.push(body);
+    const reply = replies.shift() ?? {};
+    if (reply.status) {
+      response.writeHead(reply.status, { 'content-type': 'application/json', ...(reply.retryAfter ? { 'retry-after': reply.retryAfter } : {}) });
+      response.end(JSON.stringify({ error: { message: reply.message ?? 'Provider temporarily unavailable' } }));
+      return;
+    }
+    const calls = (reply.calls ?? [ask]).map((call, index) => ({ index, id: `call-${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
+    const chunk = (delta: object, finish: string | null = null) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    if (reply.interrupt) {
+      response.write(chunk({ tool_calls: [{ index: 0, id: 'partial', type: 'function', function: { name: 'explain', arguments: '{"conceptId":"node-a","intent":"Spiegare","presentation":{"message":"La replica parziale' } }] }));
+    } else response.write(chunk(calls.length ? { tool_calls: calls } : { content: 'Nessuna azione' }));
+    void (reply.gate ?? Promise.resolve()).then(() => {
+      if (reply.interrupt) { response.destroy(); return; }
+      response.write(chunk({}, calls.length ? 'tool_calls' : 'stop'));
+      response.end('data: [DONE]\n\n');
+    });
+  });
+});
+
+let environment: TestEnvironment;
+let client: MentatClient;
+let cookie = '';
+const now = new Date('2026-06-01T12:00:00.000Z');
+
+async function study(topic: string) {
+  const creation = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Repliche', expectedCapabilities: 'Ragionare sul ritardo' } });
+  await expect.poll(async () => (await client.getProject(creation.projectId)).status, { timeout: 30_000 }).toBe('ready');
+  const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+  return { projectId: creation.projectId, sessionId: activation.refs.sessionId!, expectedActivationVersion: 1 };
+}
+async function settled(projectId: string) {
+  await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 30_000 }).not.toBe('responding');
+  return (await client.getProject(projectId)).conversation!;
+}
+
+describe('T05 provider recovery through the public API', () => {
+  beforeAll(async () => {
+    provider.listen(0, '127.0.0.1');
+    await once(provider, 'listening');
+    const address = provider.address();
+    if (!address || typeof address === 'string') throw new Error('Provider did not bind');
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: fixedClock(now) });
+    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: async (input, init) => {
+      const headers = new Headers(init?.headers);
+      if (cookie) headers.set('cookie', cookie);
+      const response = await fetch(input, { ...init, headers });
+      cookie = response.headers.get('set-cookie')?.split(';', 1)[0] ?? cookie;
+      return response;
+    } });
+    await client.bootstrap({ code: await createBootstrapCode(environment), email: 't05-recovery@example.test', password: 'a-t05-recovery-password', birthYear: 1990 });
+    await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);
+    const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
+    const endpoint = credentials.find((entry) => entry.kind === 'provider_endpoint')!;
+    await client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} });
+    const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'tutor')!;
+    await client.acknowledgeProviderDisclosure({ role: 'tutor', disclosureId: disclosure.disclosureId });
+  }, 120_000);
+  afterAll(async () => {
+    for (const response of responses) response.destroy();
+    await environment?.close();
+    if (provider.listening) { const closed = once(provider, 'close'); provider.close(); await closed; }
+  }, 60_000);
+
+  it('keeps interrupted text as a pedagogical entry and puts the automatic repetition underneath', async () => {
+    const focus = await study('Interrupted stream');
+    const release = Promise.withResolvers<void>();
+    const first = requests.length;
+    replies.push({ interrupt: true, gate: release.promise }, {});
+    try {
+      await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Come funziona?' });
+      // A checkpoint, not an arbitrary delay, controls when the provider breaks its stream.
+      const stream = await fetch(`${environment.baseUrl}/api/projects/${focus.projectId}/events?after=0&protocol=1`, { headers: { cookie }, signal: AbortSignal.timeout(30_000) });
+      const reader = stream.body!.getReader();
+      let text = '';
+      try {
+        while (!text.includes('La replica parziale')) text += new TextDecoder().decode((await reader.read()).value);
+      } finally { await reader.cancel(); }
+      release.resolve();
+      const conversation = await settled(focus.projectId);
+      expect(conversation.status).toBe('idle');
+      expect(conversation.entries.filter((entry) => entry.author === 'tutor')).toEqual([
+        expect.objectContaining({ text: 'La replica parziale', interrupted: true }),
+        expect.objectContaining({ text: 'Quale replica leggeresti?', action: 'ask' }),
+      ]);
+      expect(requests.slice(first)).toHaveLength(2);
+    } finally { release.resolve(); }
+  }, 120_000);
+
+  it('shows a certain rejection as a bounded busy wait without spending the fault repetition', async () => {
+    const focus = await study('Busy provider');
+    const first = requests.length;
+    replies.push({ status: 429, retryAfter: '2' }, { status: 503 }, {});
+    const receipt = await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Attendo' });
+    const stream = await fetch(`${environment.baseUrl}/api/projects/${focus.projectId}/events?after=${receipt.seq}&protocol=1`, { headers: { cookie }, signal: AbortSignal.timeout(30_000) });
+    const reader = stream.body!.getReader();
+    let transcript = '';
+    try {
+      while (!transcript.includes('\"kind\":\"provider_busy\"')) {
+        const part = await reader.read();
+        if (part.done) throw new Error('Stream closed before busy wait');
+        transcript += new TextDecoder().decode(part.value);
+      }
+      expect(transcript).toContain('\"waitSeconds\":2');
+    } finally { await reader.cancel(); }
+    expect((await settled(focus.projectId)).status).toBe('idle');
+    expect(requests.slice(first)).toHaveLength(3);
+  }, 120_000);
+
+  it.each([
+    [401, 'Invalid credentials', undefined, 'Il tuo account non risponde più'],
+    [400, 'Invalid model configuration', undefined, 'La configurazione del Tutor non è valida'],
+    [429, 'insufficient_quota', '3600', 'Quota del tuo abbonamento esaurita: si rinnova alle 2026-06-01T13:00:00.000Z'],
+    [429, 'out of credits', undefined, 'Quota del tuo abbonamento esaurita: si rinnova più tardi'],
+  ])('does not repeat a permanent provider problem (%s, %s)', async (status, message, retryAfter, expected) => {
+    const focus = await study(`Permanent failure ${status} ${message}`);
+    const first = requests.length;
+    replies.push({ status, message, ...(retryAfter ? { retryAfter } : {}) });
+    await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Cominciamo' });
+    const conversation = await settled(focus.projectId);
+    expect(conversation.status).toBe('failed');
+    expect(conversation.message).toContain(expected);
+    expect(requests.slice(first)).toHaveLength(1);
+  }, 120_000);
+
+  it.each(['61', new Date(now.getTime() + 61_000).toUTCString()])('gives up immediately if Retry-After cannot fit in sixty seconds (%s)', async (retryAfter) => {
+    const focus = await study('Rejection beyond the ceiling');
+    const first = requests.length;
+    replies.push({ status: 429, retryAfter });
+    await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Cominciamo' });
+    expect((await settled(focus.projectId)).message).toContain('Il provider è ancora occupato');
+    expect(requests.slice(first)).toHaveLength(1);
+  }, 120_000);
+
+  it('does not start a wait that exceeds the remaining rejection budget', async () => {
+    const focus = await study('Remaining rejection budget');
+    const first = requests.length;
+    replies.push({ status: 529, retryAfter: '2' }, { status: 429, retryAfter: '60' });
+    await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Attendo' });
+    expect((await settled(focus.projectId)).message).toContain('Il provider è ancora occupato');
+    expect(requests.slice(first)).toHaveLength(2);
+  }, 120_000);
+
+  it('keeps correction and provider fault budgets separate', async () => {
+    const focus = await study('Independent budgets');
+    const first = requests.length;
+    replies.push({ status: 503 }, { calls: [] }, { calls: [] }, {});
+    await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Riprova bene' });
+    expect((await settled(focus.projectId)).entries.at(-1)).toMatchObject({ action: 'ask' });
+    expect(requests.slice(first)).toHaveLength(4);
+  }, 120_000);
+
+  it('coalesces different retry command IDs while one attempt is active', async () => {
+    const focus = await study('Concurrent retries');
+    const first = requests.length;
+    replies.push({ status: 503 }, { status: 503 });
+    await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Una sola volta' });
+    expect((await settled(focus.projectId)).status).toBe('failed');
+    const release = Promise.withResolvers<void>();
+    replies.push({ gate: release.promise });
+    try {
+      const payload = { sessionId: focus.sessionId, expectedActivationVersion: 1 };
+      const original = { commandId: newCommandId(), ...payload };
+      const receipt = await client.retryTutor(focus.projectId, original);
+      const other = { commandId: newCommandId(), ...payload };
+      expect(await client.retryTutor(focus.projectId, other)).toEqual(receipt);
+      expect(await client.retryTutor(focus.projectId, other)).toEqual(receipt);
+      expect(await client.retryTutor(focus.projectId, original)).toEqual(receipt);
+      release.resolve();
+      const conversation = await settled(focus.projectId);
+      expect(conversation.entries.filter((entry) => entry.author === 'learner')).toHaveLength(1);
+      expect(conversation.entries.filter((entry) => entry.action)).toHaveLength(1);
+      expect(requests.slice(first)).toHaveLength(3);
+    } finally { release.resolve(); }
+  }, 120_000);
+
+  it('reuses confirmed read results for automatic and explicit retries', async () => {
+    const focus = await study('Confirmed reads survive retry');
+    const first = requests.length;
+    replies.push({ calls: [{ name: 'read_node', args: { conceptId: 'node-a' } }] }, { status: 503 }, { status: 503 });
+    await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Leggi e spiega' });
+    expect((await settled(focus.projectId)).status).toBe('failed');
+    expect(requests[first + 2]).toContain('confirmedReads');
+    expect(requests[first + 2]).toContain('Nodo non disponibile');
+    await client.retryTutor(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1 });
+    expect((await settled(focus.projectId)).entries.at(-1)).toMatchObject({ action: 'ask' });
+    expect(requests[first + 3]).toContain('confirmedReads');
+    expect(requests[first + 3]).toContain('Nodo non disponibile');
+    expect(requests.slice(first)).toHaveLength(4);
+  }, 120_000);
+});

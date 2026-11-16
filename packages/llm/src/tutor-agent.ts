@@ -30,6 +30,7 @@ export async function runTutorAgent(input: {
   readonly registry?: TutorToolRegistry;
   readonly internalTools?: Readonly<Record<string, (args: unknown) => Promise<unknown>>>;
   readonly silenceTimeoutMs: number;
+  readonly now?: () => Date;
   readonly onInvocationStart?: () => Promise<void>;
   readonly onProvisional?: (text: string) => Promise<void>;
   readonly onFirstToken?: () => Promise<void>;
@@ -90,7 +91,7 @@ export async function runTutorAgent(input: {
           const seconds = Number(retryAfter);
           const date = Date.parse(retryAfter);
           if (Number.isFinite(seconds) && seconds >= 0) retryAfterMs = seconds * 1000;
-          else if (!Number.isNaN(date)) retryAfterMs = Math.max(0, date - Date.now());
+          else if (!Number.isNaN(date)) retryAfterMs = Math.max(0, date - (input.now?.().getTime() ?? Date.now()));
         }
         if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) return response;
         const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
