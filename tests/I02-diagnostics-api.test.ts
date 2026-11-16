@@ -34,6 +34,7 @@ const collector = createServer((request, response) => {
   request.on('data', (part: Buffer) => { body += part.toString(); });
   request.on('end', () => {
     collected.push(body);
+    collector.emit('diagnostic-batch');
     if (mode === 'disconnect') request.socket.destroy();
     else if (mode !== 'hang') { response.writeHead(mode === 'fail' ? 503 : 200); response.end('{}'); }
   });
@@ -49,26 +50,31 @@ async function choose(enabled: boolean) {
 }
 async function project() {
   const created = await client.createProject({ commandId: newCommandId(), topic: 'Private name Ada', goal: { expectedKnowledge: 'Private goal', expectedCapabilities: 'Private text' } });
-  await expect.poll(async () => (await client.getProject(created.projectId)).status).toBe('ready');
+  await readFact(created.projectId, created.seq, 'project_created');
   const activation = await client.activateSession(created.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
   return { projectId: created.projectId, sessionId: activation.refs.sessionId! };
+}
+async function readFact(projectId: string, after: number, name: string) {
+  const response = await fetch(`${environment.baseUrl}/api/projects/${projectId}/events?after=${after}&protocol=1`, { headers: { cookie }, signal: AbortSignal.timeout(15_000) });
+  expect(response.status).toBe(200);
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let transcript = '';
+  try {
+    while (!transcript.includes(`event: ${name}`)) {
+      const part = await reader.read();
+      if (part.done) throw new Error(`SSE closed before ${name}.`);
+      transcript += decoder.decode(part.value, { stream: true });
+    }
+  } finally { await reader.cancel(); }
+  return transcript;
 }
 async function sendTurn(target: { projectId: string; sessionId: string }) {
   const previous = (await client.getProject(target.projectId)).conversation?.entries.length ?? 0;
   const started = performance.now();
   const receipt = await client.sendTutorMessage(target.projectId, { commandId: newCommandId(), sessionId: target.sessionId, expectedActivationVersion: 1, text: 'Learner private name Ada and sk-private-secret' });
   expect(receipt.status).toBe('accepted');
-  const response = await fetch(`${environment.baseUrl}/api/projects/${target.projectId}/events?after=${receipt.seq}&protocol=1`, { headers: { cookie }, signal: AbortSignal.timeout(15_000) });
-  expect(response.status).toBe(200);
-  const reader = response.body!.getReader();
-  let transcript = '';
-  try {
-    while (!transcript.includes('event: conversation_updated')) {
-      const part = await reader.read();
-      if (part.done) throw new Error('SSE closed before the confirmed Tutor action.');
-      transcript += new TextDecoder().decode(part.value);
-    }
-  } finally { await reader.cancel(); }
+  const transcript = await readFact(target.projectId, receipt.seq, 'conversation_updated');
   const snapshot = await client.getProject(target.projectId);
   expect(snapshot.conversation?.entries).toHaveLength(previous + 2);
   expect(snapshot.conversation?.entries.at(-1)?.text).toBe(answer);
@@ -110,10 +116,13 @@ describe('I02 public API latency and isolation', () => {
     mode = 'hang';
     const disabled: number[] = []; const enabled: number[] = [];
     for (let i = 0; i < 6; i++) {
+      const received = once(collector, 'diagnostic-batch');
       await choose(i % 2 === 0);
       const first = await sendTurn(i % 2 === 0 ? on : off);
+      if (i % 2 === 0) await received;
       await choose(i % 2 !== 0);
       const second = await sendTurn(i % 2 === 0 ? off : on);
+      if (i % 2 !== 0) await received;
       enabled.push(i % 2 === 0 ? first : second); disabled.push(i % 2 === 0 ? second : first);
     }
     const meanOff = disabled.reduce((sum, value) => sum + value, 0) / disabled.length;
@@ -129,7 +138,8 @@ describe('I02 public API latency and isolation', () => {
     await choose(true); mode = 'ok';
     const target = await project();
     holdProvider = true;
-    const providerReached = new Promise<void>((resolve) => { providerStarted = resolve; });
+    const { promise: providerReached, resolve } = Promise.withResolvers<void>();
+    providerStarted = resolve;
     const pending = sendTurn(target);
     await providerReached;
     const before = collected.length;

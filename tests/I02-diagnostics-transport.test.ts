@@ -30,6 +30,7 @@ async function setup(mode: 'ok' | 'fail' | 'hang' = 'ok') {
 afterEach(async () => {
   for (const exporter of exporters.splice(0)) exporter.close();
   for (const server of servers.splice(0)) {
+    if (!server.listening) continue;
     const closed = once(server, 'close');
     server.closeAllConnections(); server.close(); await closed;
   }
@@ -89,5 +90,18 @@ describe('I02 bounded background OTLP/HTTP boundary', () => {
     await disabled.flush();
     expect(disabled.statistics.buffered).toBe(0);
     expect(() => new DiagnosticsExporter({ destination: 'https://user:secret@example.test', now: () => new Date(), authorize: async () => true })).toThrow();
+  });
+
+  it('keeps unreachable collection best-effort and rejects free-form payloads before buffering', async () => {
+    const { exporter } = await setup();
+    exporter.enqueue(source, [{ metric: 'tokens.input', value: 1, secret: 'sk-private' }]);
+    expect(exporter.statistics.buffered).toBe(0);
+    const server = servers.at(-1)!;
+    const closed = once(server, 'close');
+    server.close();
+    await closed;
+    exporter.enqueue(source, [{ metric: 'worker.jobs', value: 1 }]);
+    await exporter.flush();
+    expect(exporter.statistics).toMatchObject({ buffered: 1, failedBatches: 1 });
   });
 });
