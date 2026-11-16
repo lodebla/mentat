@@ -1,6 +1,7 @@
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import type { PedagogicalAction, TutorToolCall } from '@mentat/engine';
+import { CodeRefSchema } from '@mentat/contract';
 
 /**
  * The Tutor's tools (product spec §12): the tool name is the action. Schemas and registry
@@ -9,14 +10,6 @@ import type { PedagogicalAction, TutorToolCall } from '@mentat/engine';
 
 const Text = Type.String({ minLength: 1 });
 
-export const CodeRefSchema = Type.Object(
-  {
-    path: Text,
-    startLine: Type.Optional(Type.Integer({ minimum: 1 })),
-    endLine: Type.Optional(Type.Integer({ minimum: 1 })),
-  },
-  { additionalProperties: false },
-);
 
 export const StaticArtifactRequestSchema = Type.Object(
   { type: Type.Union([Type.Literal('diagram'), Type.Literal('chart')]), goal: Text },

@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { RoadmapPatchOutputSchema, RoadmapProposalSchema, ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
-import { calculateRoadmapPatch, classifyProviderAttempt, costOfInvocation, decideNextInvocation, validateRoadmap, waitAfterRejection, type RoadmapCodeRefFact, type RoadmapPatchOperation, type RoadmapPatchResult, type RoadmapProposal, type RoadmapValidationResult } from '@mentat/engine';
+import { calculateRoadmapPatch, classifyProviderAttempt, costOfInvocation, decideNextInvocation, validateRoadmap, waitAfterRejection, type RoadmapPatchOperation, type RoadmapPatchResult, type RoadmapProposal, type RoadmapValidationResult } from '@mentat/engine';
 import { appendProjectEvent, createRepositoryReader, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, updateProviderAttempt, updateProviderAttemptValidation, type DatabaseConnection, type RepositoryReader } from '@mentat/db';
 import { createPiModelSession, createTutorToolRegistry, invokePiAi, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs } from '@mentat/llm';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
@@ -26,11 +26,15 @@ function proposalArguments(message: unknown, toolName: string): unknown {
 
 async function check(message: unknown, work: Work, repository: RepositoryReader): Promise<Checked> {
   const input = proposalArguments(message, work.context.kind === 'patch' ? patchTool.name : proposalTool.name);
-  const facts: RoadmapCodeRefFact[] = [];
   const candidate = Value.Check(RoadmapProposalSchema, input) ? input : work.context.roadmap;
-  for (const concept of candidate?.concepts ?? []) {
-    for (const reference of concept.codeRefs ?? []) facts.push({ conceptId: concept.id, validation: await repository.validateReference(reference) });
+  const concepts = [...(candidate?.concepts ?? [])];
+  if (work.context.kind === 'patch' && Value.Check(RoadmapPatchOutputSchema, input)) {
+    for (const operation of input.operations) {
+      if (operation.type === 'add_concept' || operation.type === 'merge_concepts') concepts.push(operation.concept);
+      if (operation.type === 'split_concept') concepts.push(...operation.concepts);
+    }
   }
+  const facts = await repository.referenceFacts(concepts);
   if (work.context.kind === 'patch') {
     if (!Value.Check(RoadmapPatchOutputSchema, input) || !work.context.roadmap || !work.context.createdAt) {
       return { status: 'blocked', usable: false, proposal: null, issues: [{ code: 'invalid_patch_output', control: 'patch', severity: 'blocking', message: 'The patch operations are missing or malformed.', affected: [{ kind: 'roadmap' }] }] };

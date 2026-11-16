@@ -496,12 +496,13 @@ describe('repository import public API', () => {
         content: 'Repository fixture\n',
       });
       let stored = await database.pool.query(
-        'SELECT content FROM repository_contents WHERE account_id = $1',
+        'SELECT content, search_text FROM repository_contents WHERE account_id = $1',
         [account.accountId],
       );
       expect(stored.rows.map((row) => Buffer.from(row.content).toString())).toContain('Repository fixture\n');
+      expect(stored.rows.map((row) => row.search_text)).toContain('Repository fixture\n');
       expect(await environment.runCli(['erase', '--project', commitProject.projectId])).toBe('Project erased.');
-      stored = await database.pool.query('SELECT content FROM repository_contents WHERE account_id = $1', [account.accountId]);
+      stored = await database.pool.query('SELECT content, search_text FROM repository_contents WHERE account_id = $1', [account.accountId]);
       expect(stored.rows).toEqual([]);
       cookie = '';
       await otherClient.login({ identifier: otherAccount.email, password: 'another-long-test-password' });

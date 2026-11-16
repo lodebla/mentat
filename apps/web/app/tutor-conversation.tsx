@@ -88,10 +88,10 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
       </div>
       {snapshot.conversation?.reads?.filter((read) => !provisionals.some((provisional) => provisional.state === 'reading' && provisional.turnId === read.turnId)).map((read) => <details key={read.turnId} className="tutor-reads">
         <summary>Ha letto {read.sources.length} {read.sources.length === 1 ? 'fonte' : 'fonti'} <span aria-hidden="true">▸</span></summary>
-        <ul>{read.sources.map((source, index) => <li key={`${index}:${source}`}>Nodo {source}</li>)}</ul>
+        <ul>{read.sources.map((source, index) => <li key={`${index}:${source}`}>{source.startsWith('repository:') ? source.slice(11) : `Nodo ${source}`}</li>)}</ul>
       </details>)}
       {provisionals.filter((provisional) => provisional.state === 'reading').map((provisional) => <div key={`${provisional.turnId}:reads`} role="status">
-        {provisional.sources?.map((source, index) => <p key={`${index}:${source}`}>Sto leggendo il nodo {source}…</p>)}
+        {provisional.sources?.map((source, index) => <p key={`${index}:${source}`}>Sto leggendo {source.startsWith('repository:') ? source.slice(11) : `il nodo ${source}`}…</p>)}
       </div>)}
       {provisionals.map((provisional) => provisional.state === 'revising'
         ? <p key={provisional.turnId} role="status">Il Tutor sta riformulando…</p>

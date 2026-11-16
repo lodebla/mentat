@@ -1,6 +1,6 @@
 import { matchesGlob } from 'node:path';
 import type { Pool } from 'pg';
-import type { CodeRef, CodeRefValidation, RepositoryExclusionReason } from '@mentat/engine';
+import type { CodeRef, CodeRefValidation, RepositoryExclusionReason, RoadmapCodeRefFact } from '@mentat/engine';
 
 interface Excluded { path: string; reason: RepositoryExclusionReason }
 interface File { path: string; kind: 'file' | 'alias'; alias_target_path: string | null; text: string }
@@ -11,6 +11,7 @@ export interface RepositoryReader {
   readFile(args: { path: string; startLine?: number; endLine?: number }): Promise<unknown>;
   searchCode(args: { query: string; regex?: boolean; path?: string }): Promise<unknown>;
   validateReference(reference: CodeRef): Promise<CodeRefValidation>;
+  referenceFacts(concepts: readonly { id: string; codeRefs?: readonly CodeRef[] }[]): Promise<RoadmapCodeRefFact[]>;
 }
 
 /** Every query is scoped to the owner, the live project and its current imported copy. */
@@ -44,7 +45,7 @@ export function createRepositoryReader(pool: Pool, accountId: string, projectId:
     return { path: file.path, ...(file.alias_target_path ? { targetPath: file.alias_target_path } : {}), startLine, endLine,
       content: lines.slice(startLine - 1, endLine).join('\n'), truncated: endLine < Math.min(args.endLine ?? lines.length, lines.length) };
   };
-  return {
+  const reader: RepositoryReader = {
     available: async () => (await excluded()) !== null,
     listFiles: async (args: { path: string; pattern?: string }) => {
       const entries = await excluded();
@@ -95,5 +96,13 @@ export function createRepositoryReader(pool: Pool, accountId: string, projectId:
       }
       return { status: 'valid', reference, kind: directory ? 'directory' : 'file', ...(file.alias_target_path ? { targetPath: file.alias_target_path } : {}) };
     },
+    referenceFacts: async (concepts) => {
+      const facts: RoadmapCodeRefFact[] = [];
+      for (const concept of concepts) {
+        for (const reference of concept.codeRefs ?? []) facts.push({ conceptId: concept.id, validation: await reader.validateReference(reference) });
+      }
+      return facts;
+    },
   };
+  return reader;
 }

@@ -86,10 +86,17 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
     const hasRepository = project.rows[0]?.has_repository ?? false;
     const registry = hasRepository ? createTutorToolRegistry().with(REPOSITORY_TUTOR_TOOLS) : createTutorToolRegistry();
     const internalTools = hasRepository ? {
-      list_files: (args: unknown) => recordRead((args as ListFilesArgs).path || '/', () => repository.listFiles(args as ListFilesArgs)),
-      read_file: (args: unknown) => recordRead((args as ReadFileArgs).path, () => repository.readFile(args as ReadFileArgs)),
-      search_code: (args: unknown) => recordRead(`Ricerca: ${(args as SearchCodeArgs).query}`, () => repository.searchCode(args as SearchCodeArgs)),
+      list_files: (args: unknown) => recordRead(`repository:Elenco ${(args as ListFilesArgs).path || '/'}`, () => repository.listFiles(args as ListFilesArgs)),
+      read_file: (args: unknown) => recordRead(`repository:${(args as ReadFileArgs).path}`, () => repository.readFile(args as ReadFileArgs)),
+      search_code: (args: unknown) => recordRead(`repository:Ricerca ${(args as SearchCodeArgs).query}`, () => repository.searchCode(args as SearchCodeArgs)),
     } : undefined;
+    const validateAction = async (args: TutorAgentAction['args']) => {
+      for (const reference of args.presentation.codeRefs ?? []) {
+        const checked = await repository.validateReference(reference);
+        if (checked.status !== 'valid') return `Riferimento ${reference.path} non valido: ${checked.status}${checked.status === 'excluded' ? ` [escluso: ${checked.reason}]` : ''}. Correggilo prima di rispondere.`;
+      }
+      return undefined;
+    };
     const prior = await pool.query<{ action: string }>("SELECT action FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' ORDER BY seq DESC", [turn.session_id]);
     let consecutiveExplains = 0;
     for (const entry of prior.rows) {
@@ -104,7 +111,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
     let waitedMs = 0;
     let rejections = 0;
     const limits = readLimits();
-    const invoke = () => runTutorAgent({ session, registry, internalTools, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, onInvocationStart: async () => {
+    const invoke = () => runTutorAgent({ session, registry, internalTools, validateAction, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
         JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
         WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);

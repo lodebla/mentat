@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-11-12
+lastUpdated: 2026-11-16
 knowledge:
   - intent
   - observed
@@ -226,6 +226,10 @@ Per una roadmap approvata `activate_session` accetta `access: recommendation` op
 
 La vista di studio avvia una sessione vuota con `start_tutor` e invia testo con `send_tutor_message`: entrambi richiedono `commandId`, `sessionId` e `expectedActivationVersion`; il secondo conserva il testo UTF-8 originale. Serve una configurazione Tutor e la presa visione dell'informativa corrente. Il turno gira nell'API con pi-agent-core, senza acquisire posti worker; le chiamate e il costo osservato o stimato restano attribuiti al `modelConfigId`. `conversation_updated` e lo snapshot di progetto contengono la conversazione attiva, mentre `tutor_delta` e `turn_snapshot` sono provvisori e non avanzano il cursore. La chiusura della scheda non termina la sessione. Le sole azioni di questo percorso sono `ask` ed `explain`; una scelta non impedisce l'inserimento libero.
 Il Tutor può leggere nodi con `read_node`: il risultato è contestuale al progetto e non cambia il progresso. Il limite è cinque letture per turno, quindici con repository importato; `tutor_reads` annuncia le letture provvisorie e la conversazione conserva un riepilogo espandibile. `tutorCorrections` in `config/limits.json` fissa il numero di risposte respinte prima del guasto (default tre). `retry_tutor` riprende dal contesto salvato senza reinserire il messaggio del learner.
+
+Nei progetti con copia repository corrente il registro aggiunge `list_files({ path, pattern? })`, `read_file({ path, startLine?, endLine? })` e `search_code({ query, regex?, path? })`. Tutti condividono il tetto di 15 letture, non chiudono il turno e passano risultati delimitati al solo provider configurato; le fonti repository in `tutor_reads` hanno prefisso `repository:`. `createRepositoryReader` in `@mentat/db` è l'adattatore comune, filtrato per account, progetto non archiviato e copia corrente: mostra esclusioni e alias, limita le letture a 300 righe e la ricerca pg_trgm a 50 risultati sui soli file canonici.
+
+Il generatore Roadmap usa lo stesso registro e conserva i risultati delle letture nelle tracce `provider_attempts`, senza consumare le correzioni delle proposte. Un primo import in corso, fallito o annullato blocca la roadmap dal codice. `referenceFacts` verifica file, cartelle e righe prima della validazione Roadmap e dell'approvazione; riferimenti errati rientrano nei budget ordinari di correzione e ripartenza prima del ripiego finale con avvisi. La proiezione `repository_contents.search_text` e il suo indice sono eliminati insieme al contenuto dalla cancellazione mirata del progetto; cancellare una sessione elimina letture e tracce del turno senza eliminare la copia condivisa dal progetto.
 
 ### Comandi e ricevute
 
