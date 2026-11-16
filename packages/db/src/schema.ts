@@ -846,6 +846,7 @@ export const memorySnapshots = pgTable('memory_snapshots', {
   targetRevision: text('target_revision').notNull(),
   memory: jsonb('memory').notNull(),
   policy: jsonb('policy').notNull(),
+  learning: jsonb('learning'),
 }, (table) => [uniqueIndex('memory_snapshots_event_identity').on(table.eventId, table.targetId, table.targetRevision)]);
 
 export const projectLearningCache = pgTable('project_learning_cache', {

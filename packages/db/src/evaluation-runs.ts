@@ -373,9 +373,10 @@ export async function commitEvaluation(
         ON CONFLICT (project_id) DO UPDATE SET last_event_seq = EXCLUDED.last_event_seq, learning = EXCLUDED.learning`,
       [lease.projectId, seq, JSON.stringify(learning)]);
     }
-    await client.query(`INSERT INTO memory_snapshots (id, project_id, exercise_id, event_id, event_seq, target_id, target_revision, memory, policy)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb)`,
-    [randomUUID(), lease.projectId, lease.exerciseId, eventId, seq, target.target_id, target.target_revision, JSON.stringify(reconstructed.memory), JSON.stringify(reconstructed.policy)]);
+    await client.query(`INSERT INTO memory_snapshots (id, project_id, exercise_id, event_id, event_seq, target_id, target_revision, memory, policy, learning)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb)`,
+    [randomUUID(), lease.projectId, lease.exerciseId, eventId, seq, target.target_id, target.target_revision,
+      JSON.stringify(reconstructed.memory), JSON.stringify(reconstructed.policy), JSON.stringify(learning)]);
     const view = await buildExerciseView(client, lease.exerciseId);
     if (!view) throw new Error('The exercise view could not be built.');
     await appendProjectEvent(client, { projectId: lease.projectId, sessionId: target.session_id, eventId,

@@ -195,6 +195,27 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
     const evidenceEvents = history.events.filter((event) => JSON.stringify(event).includes(evidenceId));
     expect(evidenceEvents.length).toBeGreaterThanOrEqual(1);
     expect(new Set(evidenceEvents.map(({ type }) => type)).size).toBe(evidenceEvents.length);
+    const controller = new AbortController();
+    const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/events?after=${submitted.seq}`, { signal: controller.signal });
+    expect(response.ok).toBe(true);
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let stream = '';
+    try {
+      while (!stream.includes('event: exercise_evaluation_completed')) {
+        const chunk = await reader.read();
+        if (chunk.done) throw new Error('SSE ended before the evaluation fact.');
+        stream += decoder.decode(chunk.value, { stream: true });
+      }
+      const frame = stream.split('\n\n').find((entry) => entry.includes('event: exercise_evaluation_completed'))!;
+      const event = JSON.parse(frame.split('\n').find((line) => line.startsWith('data: '))!.slice(6)) as { data: unknown };
+      expect(event.data).toMatchObject({ evidence: { evidenceId, recallOutcome: 'success', fsrsRating: 3 },
+        learning: { concessions: { targetLearned: [{ targetId: 't1' }] } },
+        memorySnapshot: { memory: { status: 'scheduled', targetId: 't1' } } });
+    } finally {
+      controller.abort();
+      await reader.cancel().catch(() => undefined);
+    }
   }, 120_000);
 });
 

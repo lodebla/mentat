@@ -133,6 +133,7 @@ export const ExerciseViewSchema = Type.Union([
       solution: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
       memory: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
       memorySnapshot: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+      learning: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
       evidence: Type.Object(
         {
           evidenceId: Uuid,

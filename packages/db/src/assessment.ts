@@ -287,11 +287,12 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
   }>('SELECT * FROM exercise_evidences WHERE exercise_id = $1', [row.id]);
   const stored = evidence.rows[0];
   if (!stored) throw new Error('An evaluated exercise has no evidence.');
-  const snapshot = await client.query<{ memory: JsonObject; policy: JsonObject; event_id: string; event_seq: number }>(
-    `SELECT memory, policy - 'configuration' AS policy, event_id, event_seq FROM memory_snapshots WHERE exercise_id = $1 ORDER BY event_seq DESC LIMIT 1`, [row.id],
+  const snapshot = await client.query<{ memory: JsonObject; policy: JsonObject; learning: JsonObject | null; event_id: string; event_seq: number }>(
+    `SELECT memory, policy - 'configuration' AS policy, learning, event_id, event_seq FROM memory_snapshots WHERE exercise_id = $1 ORDER BY event_seq DESC LIMIT 1`, [row.id],
   );
   const memory = snapshot.rows[0];
   return { ...submitted, phase: 'evaluated', solution: row.item,
+    ...(memory?.learning ? { learning: memory.learning } : {}),
     ...(memory ? { memory: memory.memory, memorySnapshot: { eventId: memory.event_id, seq: memory.event_seq, memory: memory.memory, policy: memory.policy } } : {}),
     evidence: { evidenceId: stored.id, outcome: stored.outcome, criteria: stored.criteria,
       recallOutcome: stored.recall_outcome, fsrsRating: stored.fsrs_rating, recallRuleVersion: stored.recall_rule_version,
