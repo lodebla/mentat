@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -271,6 +272,38 @@ describe('persistent tutor conversation', () => {
       await waitForEvent(creation.projectId, next.seq, 'conversation_updated');
       expect((await client.getProject(creation.projectId)).conversation?.status).toBe('idle');
     } finally { release.resolve(); }
+  }, 60_000);
+
+  it('expires tutor technical content at ninety days only for finished turns while preserving product data', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Tutor retention', goal: { expectedKnowledge: 'Retention', expectedCapabilities: 'Keep product history' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Keep pedagogical text' });
+    await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
+    const database = createDatabase(environment.databaseUrl);
+    const old = new Date(environment.clock.now().getTime() - 90 * 86_400_000);
+    const recent = new Date(old.getTime() + 1);
+    const activeId = randomUUID();
+    try {
+      await database.pool.query("UPDATE provider_attempts SET completed_at=$2, partial_text='technical draft', partial_text_at=$2, request_capabilities='{}' WHERE tutor_turn_id=$1", [receipt.workId, old]);
+      await database.pool.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at) SELECT $2, session_id, project_id, account_id, activation_version, 'running', started_at FROM tutor_turns WHERE id=$1", [receipt.workId, activeId]);
+      for (const [turnId, number, date] of [[receipt.workId, 2, recent], [activeId, 1, old]] as const) {
+        await database.pool.query(
+          `INSERT INTO provider_attempts (id, tutor_turn_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, completed_at, partial_text, partial_text_at, request_capabilities, token_usage, cost_provenance)
+           SELECT $2, $3, $3, $3, model_config_id, role, $4, 'received', $5, $5, 'other technical draft', $5, '{}', token_usage, cost_provenance
+           FROM provider_attempts WHERE tutor_turn_id=$1 AND attempt_number=1`, [receipt.workId, randomUUID(), turnId, number, date],
+        );
+      }
+      const history = await client.getProjectEventHistory(creation.projectId, undefined, 100);
+      expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 1 });
+      const rows = await database.pool.query("SELECT tutor_turn_id, attempt_number, raw_output, partial_text, partial_text_at, request_capabilities, token_usage, cost_provenance FROM provider_attempts WHERE tutor_turn_id=ANY($1::uuid[])", [[receipt.workId, activeId]]);
+      expect(rows.rows.find((row) => row.tutor_turn_id === receipt.workId && row.attempt_number === 1)).toMatchObject({ raw_output: null, partial_text: null, partial_text_at: null, request_capabilities: null, token_usage: { input: 40, output: 9 }, cost_provenance: 'unavailable' });
+      expect(rows.rows.filter((row) => row.partial_text !== null)).toHaveLength(2);
+      await database.pool.query("UPDATE tutor_turns SET status='failed', completed_at=$2 WHERE id=$1", [activeId, environment.clock.now()]);
+      expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 1 });
+      expect(await client.getProjectEventHistory(creation.projectId, undefined, 100)).toEqual(history);
+      expect((await client.getProject(creation.projectId)).conversation?.entries.map((entry) => entry.text)).toEqual(['Keep pedagogical text', 'Che cosa proveresti per primo?']);
+    } finally { await database.pool.end(); }
   }, 60_000);
   it('opens a new node with a tutor question before any learner message', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'First scenario', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
