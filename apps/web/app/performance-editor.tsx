@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { ProjectSnapshot, TargetPerformance } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
+import { learnerError } from './learner-error';
 
 export function PerformanceEditor({ snapshot, client, onReload }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void }) {
   const [draft, setDraft] = useState<TargetPerformance[]>(snapshot.performances?.confirmed ?? []);
@@ -28,7 +29,7 @@ export function PerformanceEditor({ snapshot, client, onReload }: { snapshot: Pr
       if (error instanceof MentatApiError && error.code === 'stale') {
         setMessage('La selezione è cambiata in un’altra scheda. Stato aggiornato.');
         onReload(await client.getProject(snapshot.projectId));
-      } else setMessage(error instanceof Error ? error.message : 'Impossibile confermare la selezione.');
+      } else setMessage(error instanceof MentatApiError ? learnerError(error.code) : error instanceof Error ? error.message : learnerError(null));
     } finally { setBusy(false); }
   }
 
@@ -42,7 +43,7 @@ export function PerformanceEditor({ snapshot, client, onReload }: { snapshot: Pr
       });
       setMessage('Proposta richiesta; attendo il Tutor.');
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Impossibile richiedere la proposta.');
+      setMessage(error instanceof MentatApiError ? learnerError(error.code) : error instanceof Error ? error.message : learnerError(null));
     } finally { setBusy(false); }
   }
 

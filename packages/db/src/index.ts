@@ -34,6 +34,7 @@ export * from './instance-identity';
 export * from './accounts';
 export * from './assessment';
 export * from './learning-sessions';
+export { calculateProjectLearning } from './learning-progress';
 export * from './tutor-conversation';
 export * from './evaluation-runs';
 export * from './provider-status';

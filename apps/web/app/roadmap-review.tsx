@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import type { ProjectSnapshot } from '@mentat/contract';
 import { performanceConcepts } from '@mentat/engine';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
+import { learnerError } from './learner-error';
 
 type Pending = { kind: 'generate'; commandId: string; expectedPerformanceVersion: number; expectedRoadmapVersion?: number; modification?: string } | { kind: 'approve'; commandId: string; expectedVersion: number };
 
@@ -23,6 +24,8 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
 
   async function send(command: Pending) {
     setBusy(true);
+    setMessage('Invio della richiesta in corso.');
+    const warning = window.setTimeout(() => setMessage('La richiesta sta impiegando più tempo del previsto. Le connessioni potrebbero essere occupate: chiudi le altre schede di Mentat o chiedi all’amministratore di abilitare HTTP/2.'), 5_000);
     try {
       localStorage.setItem(key, JSON.stringify(command));
       setPending(command);
@@ -42,8 +45,11 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
         setPending(null);
         onReload(await client.getProject(snapshot.projectId));
       }
-      setMessage(error instanceof Error ? error.message : 'Comando non confermato. Puoi riprovare.');
-    } finally { setBusy(false); }
+      setMessage(error instanceof MentatApiError ? learnerError(error.code) : error instanceof Error ? error.message : learnerError(null));
+    } finally {
+      window.clearTimeout(warning);
+      setBusy(false);
+    }
   }
 
   async function issue(kind: 'generate' | 'approve') {
@@ -64,7 +70,7 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
     <h3>Roadmap</h3>
     {!roadmap && <p>Genera il percorso sulla base dei risultati scelti.</p>}
     {roadmap?.status === 'pending' && <p>Generazione in corso. Puoi disconnetterti: il lavoro continuerà.</p>}
-    {roadmap?.status === 'failed' && <p role="alert">Generazione non riuscita: {roadmap.failure}. Nessuna proposta utilizzabile.</p>}
+    {roadmap?.status === 'failed' && <p role="alert">{learnerError(roadmap.failure)}</p>}
     {roadmap?.proposal && <>
       <p>{roadmap.status === 'approved' ? 'Roadmap approvata' : 'Proposta da esaminare'}. Durata totale: {roadmap.proposal.concepts.reduce((sum, node) => sum + node.estimatedMinutes, 0)} minuti.</p>
       <p>Livello 2: richiamo e spiegazione diretta. Livello 3: applicazione o rielaborazione.</p>

@@ -6,6 +6,7 @@ import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, provisionalKey, type ProvisionalDisplay } from './provisional-state';
 import { RoadmapReview } from './roadmap-review';
+import { learnerError } from './learner-error';
 import { RoadmapMap } from './roadmap-map';
 import { SearchExclusion } from './search-exclusion';
 
@@ -251,7 +252,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       } else if (event.type === 'repository_redirect_required') {
         setMessage('Il repository si è spostato. Scegli se usare il nuovo indirizzo.');
       } else if (event.type === 'repository_import_failed') {
-        setMessage(event.data.repositoryImport?.message ?? 'Importazione del repository non riuscita.');
+        setMessage(learnerError(event.data.repositoryImport?.errorCode, event.data.repositoryImport?.message));
       } else if (event.type === 'repository_import_cancelled') {
         setMessage(event.data.repositoryImport?.message ?? 'Importazione annullata dal learner.');
       } else if (event.type === 'performances_confirmed') {
@@ -294,6 +295,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         setProvisionalTurns((current) => {
           const next = new Map(current);
           next.delete(provisionalKey(event.projectId, 'turn', turnId));
+          next.delete(`${provisionalKey(event.projectId, 'turn', turnId)}:reads`);
           return next;
         });
       }
@@ -581,7 +583,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       setMessage('Importazione accettata. Attendo la conferma del worker.');
       subscribeProject(projectId, receipt.seq - 1);
     } catch (error) {
-      setMessage(error instanceof MentatApiError ? error.message : 'Il comando di importazione non è stato confermato. Riprova.');
+      setMessage(learnerError(error instanceof MentatApiError ? error.code : null));
     } finally {
       setRepositoryBusy(null);
     }
@@ -593,7 +595,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       setMessage(result.message);
       applySnapshot(await client.getProject(projectId));
     } catch (error) {
-      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile scollegare la credenziale.');
+      setMessage(learnerError(error instanceof MentatApiError ? error.code : null));
     } finally {
       setRepositoryBusy(null);
     }
@@ -608,7 +610,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       applySnapshot(await client.getProject(projectId));
       setMessage('Credenziale Git collegata.');
     } catch (error) {
-      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile collegare la credenziale.');
+      setMessage(learnerError(error instanceof MentatApiError ? error.code : null));
     } finally {
       setRepositoryBusy(null);
     }
@@ -620,7 +622,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     try {
       await client.cancelRepositoryImport(projectId, { commandId: newCommandId() });
     } catch (error) {
-      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile annullare l’importazione.');
+      setMessage(learnerError(error instanceof MentatApiError ? error.code : null));
     } finally {
       setRepositoryBusy(null);
     }
@@ -637,7 +639,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         nextBefore: page.nextBefore,
       }));
     } catch (error) {
-      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile caricare la cronologia delle importazioni.');
+      setMessage(learnerError(error instanceof MentatApiError ? error.code : null));
     }
   }
 
@@ -647,7 +649,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       const report = await client.getRepositoryImportReport(projectId, reason || undefined);
       setRepositoryReports((current) => new Map(current).set(projectId, report));
     } catch (error) {
-      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile caricare il resoconto del repository.');
+      setMessage(learnerError(error instanceof MentatApiError ? error.code : null));
     }
   }
 
@@ -917,7 +919,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                           </>
                         )}
                         {repositoryImport?.status === 'cancelled' && <p role="status">{repositoryImport.message === 'Annullata dal learner' ? 'Annullata dal learner.' : repositoryImport.message ?? 'Annullata dal learner.'}</p>}
-                        {repositoryImport?.status === 'failed' && <p role="status">{repositoryImport.message ?? 'Importazione non riuscita.'}</p>}
+                        {repositoryImport?.status === 'failed' && <p role="status">{learnerError(repositoryImport.errorCode, repositoryImport.message)}</p>}
                         {repositoryImport?.status === 'redirect_required' && repositoryImport.redirectUrl && (
                           <>
                             <p>Il repository richiede un nuovo indirizzo: <code>{repositoryImport.redirectUrl}</code></p>

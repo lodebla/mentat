@@ -5,6 +5,8 @@
   "repositoryMaxTextBytes": 50000000,
   "repositoryMaxTransferBytes": 1000000000,
   "roadmapRestarts": 1,
+  "tutorCorrections": 3,
+  "tutorPartialSaveMs": 1000,
   "workerConcurrency": 4,
   "workerInteractiveReserved": 1
 }
