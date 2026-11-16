@@ -328,6 +328,18 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       }
       return;
     }
+    if (event.type === 'exercise_administered' || event.type === 'exercise_answer_submitted' || event.type === 'exercise_difficulty_closed' ||
+        event.type === 'exercise_evaluation_completed' || event.type === 'exercise_evaluation_failed' || event.type === 'exercise_evaluation_retried') {
+      setProjectSnapshots((current) => {
+        const existing = current.get(event.projectId);
+        if (!existing || existing.asOfSeq > event.seq) return current;
+        const exercises = [...(existing.exercises ?? [])];
+        const index = exercises.findIndex((exercise) => exercise.exerciseId === event.data.exerciseId);
+        if (index === -1) exercises.push(event.data);
+        else exercises[index] = event.data;
+        return new Map(current).set(event.projectId, { ...existing, exercises, asOfSeq: event.seq });
+      });
+    }
     if (event.type.startsWith('exercise_')) {
       void client.getProject(event.projectId).then((snapshot) => {
         if (active.current) applySnapshot(snapshot);
@@ -453,11 +465,14 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     }
   }
 
-  async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request') {
+  /** Requests a node change and resolves with the last outcome shown to the learner. */
+  async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request'): Promise<string> {
     const snapshot = projectSnapshots.get(projectId);
     const destinationNodeId = nodeId.trim();
-    if (!snapshot || !destinationNodeId) return;
+    if (!snapshot || !destinationNodeId) return '';
     staleFocusProjects.current.delete(projectId);
+    let outcome = '';
+    const report = (text: string) => { outcome = text; setMessage(text); };
 
     const previous = pendingFocusCommands.current.get(projectId);
     const command = previous && previous.nodeId === destinationNodeId && previous.sessionId === sessionId && previous.access === access
@@ -471,33 +486,34 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         };
     pendingFocusCommands.current.set(projectId, command);
     setBusy(true);
-    setMessage(`Attivazione del nodo ${destinationNodeId}…`);
+    report(`Attivazione del nodo ${destinationNodeId}…`);
     try {
       await client.activateSession(projectId, command);
       pendingFocusCommands.current.delete(projectId);
-      setMessage('Cambio richiesto; la sessione attiva si aggiorna dal flusso del progetto.');
+      report('Cambio richiesto; la sessione attiva si aggiorna dal flusso del progetto.');
     } catch (error) {
       if (error instanceof MentatApiError && error.code === 'stale') {
         pendingFocusCommands.current.delete(projectId);
         staleFocusProjects.current.add(projectId);
-        setMessage('Questa scheda non era aggiornata. La sessione precedente è in sola lettura; riallineamento in corso.');
+        report('Questa scheda non era aggiornata. La sessione precedente è in sola lettura; riallineamento in corso.');
         try {
           applySnapshot(await client.getProject(projectId));
         } catch {
-          setMessage('Questa scheda non era aggiornata. Ricarica per riallineare la sessione attiva.');
+          report('Questa scheda non era aggiornata. Ricarica per riallineare la sessione attiva.');
         }
       } else if (error instanceof MentatApiError && error.code === 'conflict') {
         pendingFocusCommands.current.delete(projectId);
         const conflictType = error.details && 'conflictType' in error.details ? error.details.conflictType : null;
-        setMessage(conflictType === 'exercise_answer_required'
+        report(conflictType === 'exercise_answer_required'
           ? 'Rispondi all’esercizio aperto o scegli «Non lo so» prima di cambiare nodo.'
           : error.message);
       } else {
-        setMessage(error instanceof MentatApiError ? error.message : 'Il cambio non è stato confermato. Riprova lo stesso comando.');
+        report(error instanceof MentatApiError ? error.message : 'Il cambio non è stato confermato. Riprova lo stesso comando.');
       }
     } finally {
       setBusy(false);
     }
+    return outcome;
   }
 
   function submitNodeFocus(event: FormEvent<HTMLFormElement>, projectId: string) {
@@ -778,7 +794,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null)} client={client} onReload={applySnapshot} onChoose={(nodeId, access) => {
                       const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
-                      void changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
+                      return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
                     }} />
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>

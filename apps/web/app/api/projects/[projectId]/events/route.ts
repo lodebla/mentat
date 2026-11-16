@@ -100,6 +100,7 @@ export async function GET(
   const workStates = new Map<string, ProvisionalWorkState>();
   const tutorStates = new Map<string, { attemptId: string; text: string; retracted: boolean }>();
   const tutorReadCounts = new Map<string, number>();
+  const tutorRetractions = new Set<string>();
 
   const stream = new ReadableStream<Uint8Array>({
     start(streamController) {
@@ -138,6 +139,27 @@ export async function GET(
         }
         send(`event: provisional\ndata: ${JSON.stringify(event)}\n\n`);
         return !closed;
+      };
+      const retractTutorText = async (turnId?: string) => {
+        const attempts = await runtimeState.database.pool.query<{ id: string; turn_id: string; after_seq: number }>(
+          `SELECT a.id, t.id AS turn_id, event.seq AS after_seq
+           FROM provider_attempts a JOIN tutor_turns t ON t.id=a.tutor_turn_id
+           JOIN learning_sessions s ON s.id=t.session_id AND s.status='active'
+           JOIN projects p ON p.id=t.project_id AND p.activation_version=t.activation_version
+           JOIN LATERAL (SELECT seq FROM project_events WHERE project_id=t.project_id
+             AND event_type='conversation_updated' AND refs->>'turnId'=t.id::text ORDER BY seq LIMIT 1) event ON true
+           WHERE t.project_id=$1 AND a.partial_text_retracted AND a.validation='refused'
+             AND COALESCE(a.partial_text, '') <> '' AND event.seq <= $2
+             AND (($3::uuid IS NULL AND t.status='running') OR t.id=$3)
+           ORDER BY a.attempt_number`, [projectId, cursor, turnId ?? null],
+        );
+        if (!await stillAuthorized()) { close(); return; }
+        for (const attempt of attempts.rows) {
+          if (tutorRetractions.has(attempt.id)) continue;
+          if (!sendProvisional({ v: 1, projectId, kind: 'tutor_retracted', turnId: attempt.turn_id, afterSeq: Number(attempt.after_seq), position: 0, text: '' })) return;
+          tutorRetractions.add(attempt.id);
+          tutorStates.delete(attempt.turn_id);
+        }
       };
       const sendWorkText = (
         work: ProjectModelVerificationWorkRecord,
@@ -268,6 +290,7 @@ export async function GET(
             }
           }
         }
+        await retractTutorText();
         const turns = await runtimeState.database.pool.query<{ id: string; after_seq: number; attempt_id: string; partial_text: string | null; partial_text_retracted: boolean; read_sources: string[] }>(
           `SELECT t.id, t.read_sources, event.seq AS after_seq, attempt.id AS attempt_id, attempt.partial_text, attempt.partial_text_retracted
            FROM tutor_turns t
@@ -275,7 +298,7 @@ export async function GET(
            JOIN projects p ON p.id=t.project_id AND p.activation_version=t.activation_version
            JOIN LATERAL (SELECT seq FROM project_events WHERE project_id=t.project_id AND event_type='conversation_updated' AND refs->>'turnId'=t.id::text ORDER BY seq LIMIT 1) event ON true
            JOIN LATERAL (SELECT id, partial_text, partial_text_retracted FROM provider_attempts WHERE tutor_turn_id=t.id ORDER BY attempt_number DESC LIMIT 1) attempt ON true
-           WHERE t.project_id=$1 AND t.status='running'`, [projectId],
+           WHERE t.project_id=$1 AND t.status='running' AND event.seq <= $2`, [projectId, cursor],
         );
         if (!await stillAuthorized()) { close(); return; }
         for (const turn of turns.rows) {
@@ -284,12 +307,9 @@ export async function GET(
             tutorReadCounts.set(turn.id, turn.read_sources.length);
           }
           let previous = tutorStates.get(turn.id);
-          if (previous && previous.attemptId !== turn.attempt_id) {
-            if (previous.text && !sendProvisional({ v: 1, projectId, kind: 'tutor_retracted', turnId: turn.id, afterSeq: Number(turn.after_seq), position: 0, text: '' })) return;
-            previous = undefined;
-          }
+          if (previous?.attemptId !== turn.attempt_id) previous = undefined;
           if (turn.partial_text_retracted) {
-            if (previous?.text && !previous.retracted && !sendProvisional({ v: 1, projectId, kind: 'tutor_retracted', turnId: turn.id, afterSeq: Number(turn.after_seq), position: 0, text: '' })) return;
+            if (previous?.text && !previous.retracted && !tutorRetractions.has(turn.attempt_id) && !sendProvisional({ v: 1, projectId, kind: 'tutor_retracted', turnId: turn.id, afterSeq: Number(turn.after_seq), position: 0, text: '' })) return;
             tutorStates.set(turn.id, { attemptId: turn.attempt_id, text: '', retracted: true });
           } else if (turn.partial_text) {
             const text = turn.partial_text;
@@ -380,6 +400,8 @@ export async function GET(
                 sendControl('resync', { v: 1, reason: 'unknown_event_type' });
                 return;
               }
+              // A fast correction may finish between polls; withdraw its saved text before the final fact.
+              if (event.type === 'conversation_updated' && event.data.status !== 'responding' && event.refs.turnId) await retractTutorText(event.refs.turnId);
               send(confirmedProjectEvent(event));
               cursor = row.seq;
               expectedSeq += 1;

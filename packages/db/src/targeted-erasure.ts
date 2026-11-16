@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { appendProjectEvent } from './assessment';
+import { reconstructMemory, type MemoryObservation, type RoadmapStructure } from '@mentat/engine';
+import { calculateProjectLearning, persistProjectLearning, readProjectEvidence } from './learning-progress';
 
 export type ErasureObjectType = 'project' | 'session';
 export type ErasureOutcome = 'erased' | 'already_erased' | 'not_found';
@@ -62,6 +64,40 @@ async function redactLearningConcessions(client: PoolClient, projectIds: string[
       `UPDATE learning_concessions SET fact = $4::jsonb WHERE project_id = $1 AND fact_type = $2 AND fact_key = $3`,
       [row.project_id, row.fact_type, row.fact_key, JSON.stringify({ ...(redacted.value as Record<string, unknown>), supportDeleted: true })],
     );
+  }
+}
+
+function eraseExerciseProjections(value: unknown, exerciseIds: ReadonlySet<string>, evidenceIds: ReadonlySet<string>): unknown {
+  if (Array.isArray(value)) return value
+    .filter((entry) => !(entry && typeof entry === 'object' && 'exerciseId' in entry && exerciseIds.has(String(entry.exerciseId))))
+    .map((entry) => eraseExerciseProjections(entry, exerciseIds, evidenceIds));
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).flatMap(([key, entry]) => {
+    if (['memory', 'memorySnapshot', 'learning'].includes(key) && [...evidenceIds].some((id) => JSON.stringify(entry).includes(id))) return [];
+    return [[key, eraseExerciseProjections(entry, exerciseIds, evidenceIds)]];
+  }));
+}
+
+async function rebuildErasedMemory(client: PoolClient, projectId: string, eventId: string, seq: number, now: Date): Promise<void> {
+  await client.query('DELETE FROM target_memory_states WHERE project_id = $1', [projectId]);
+  await client.query('DELETE FROM project_learning_cache WHERE project_id = $1', [projectId]);
+  const roadmap = await client.query<{ proposal: RoadmapStructure }>("SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'", [projectId]);
+  if (!roadmap.rows[0]) return;
+  const evidence = await readProjectEvidence(client, projectId);
+  const ratings = await client.query<{ id: string; fsrs_rating: MemoryObservation['rating'] }>('SELECT id, fsrs_rating FROM exercise_evidences WHERE project_id = $1', [projectId]);
+  const ratingById = new Map(ratings.rows.map((row) => [row.id, row.fsrs_rating]));
+  for (const target of roadmap.rows[0].proposal.targets) {
+    const result = await reconstructMemory({ targetId: target.id, targetRevision: target.revision,
+      observations: evidence.map((entry) => ({ ...entry, validity: 'active' as const, rating: ratingById.get(entry.id) ?? null })) });
+    await client.query(`INSERT INTO target_memory_states (project_id, target_id, target_revision, last_event_seq, memory, policy)
+      VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)`, [projectId, target.id, target.revision, seq, JSON.stringify(result.memory), JSON.stringify(result.policy)]);
+    await client.query(`INSERT INTO memory_snapshots (id, project_id, event_id, event_seq, target_id, target_revision, memory, policy)
+      VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb)`, [randomUUID(), projectId, eventId, seq, target.id, target.revision, JSON.stringify(result.memory), JSON.stringify(result.policy)]);
+  }
+  const learning = await calculateProjectLearning(client, projectId, now);
+  if (learning) {
+    await persistProjectLearning(client, projectId, learning);
+    await client.query('INSERT INTO project_learning_cache (project_id, last_event_seq, learning) VALUES ($1, $2, $3::jsonb)', [projectId, seq, JSON.stringify(learning)]);
   }
 }
 
@@ -216,6 +252,9 @@ async function eraseProject(
     [projectId],
   );
   await client.query('DELETE FROM exercise_evidences WHERE project_id = $1', [projectId]);
+  await client.query('DELETE FROM target_memory_states WHERE project_id = $1', [projectId]);
+  await client.query('DELETE FROM memory_snapshots WHERE project_id = $1', [projectId]);
+  await client.query('DELETE FROM project_learning_cache WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM work_items WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM object_lifecycle_events WHERE project_id = $1', [projectId]);
   await client.query(
@@ -447,6 +486,22 @@ async function eraseSession(
     [exerciseIds],
   );
   await redactLearningConcessions(client, projectIds, erasedEvidence.rows.map((row) => row.id));
+  const deletedEvidenceIds = erasedEvidence.rows.map((row) => row.id);
+  if (deletedEvidenceIds.length > 0) {
+    const patterns = deletedEvidenceIds.map((id) => `%${id}%`);
+    await client.query(`DELETE FROM memory_snapshots WHERE project_id = ANY($1::uuid[])
+      AND (memory::text LIKE ANY($2::text[]) OR learning::text LIKE ANY($2::text[]))`, [projectIds, patterns]);
+    const snapshots = await client.query<{ event_id: string; data: unknown }>(
+      `SELECT event_id, data FROM project_events WHERE project_id = ANY($1::uuid[])
+       AND (data::text LIKE ANY($2::text[]) OR data::text LIKE ANY($3::text[]))`,
+      [projectIds, patterns, exerciseIds.map((id) => `%${id}%`)],
+    );
+    for (const row of snapshots.rows) {
+      const filtered = eraseExerciseProjections(row.data, new Set(exerciseIds), new Set(deletedEvidenceIds));
+      const redacted = redactEvidenceReferences(filtered, new Set(deletedEvidenceIds));
+      await client.query('UPDATE project_events SET data = $2::jsonb WHERE event_id = $1', [row.event_id, JSON.stringify(redacted.value)]);
+    }
+  }
 
   const workRows = await client.query<{ id: string }>(
     `SELECT id FROM work_items
@@ -562,7 +617,7 @@ async function eraseSession(
   );
 
   for (const projectId of projectIds) {
-    await appendProjectEvent(client, {
+    const event = await appendProjectEvent(client, {
       projectId,
       type: 'session_support_deleted',
       now,
@@ -570,6 +625,7 @@ async function eraseSession(
       data: { status: 'redacted' },
       supportDeleted: true,
     });
+    await rebuildErasedMemory(client, projectId, event.eventId, event.seq, now);
   }
   return existing ? 'already_erased' : 'erased';
 }

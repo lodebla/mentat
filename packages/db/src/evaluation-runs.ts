@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import { applyEloUpdate, deriveRecallRating, reconstructMemory, type EloPrediction, type EloRatingState, type ExerciseItem, type MemoryObservation } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, evaluateExerciseWorkType } from './assessment';
 import { mapAttempt, type ProviderAttemptRecord, type ProviderAttemptRow } from './provider-verifications';
-import { calculateProjectLearning, persistProjectLearning } from './learning-progress';
+import { calculateProjectLearning, persistProjectLearning, readProjectEvidence } from './learning-progress';
 
 /**
  * Worker side of the evaluation contract. A lease is the possession token of one acquisition of the
@@ -298,26 +299,32 @@ export async function commitEvaluation(
     if (discarded) return { result: discarded, commit: discarded.reason === 'account_inactive' };
     const administration = await client.query<{
       target_id: string;
-      target_revision: number;
+      target_revision: string;
       snapshot_id: string | null;
       session_id: string | null;
+      item: ExerciseItem;
+      answer: { kind: string };
+      elo_prediction: EloPrediction | null;
     }>(
-      'SELECT target_id, target_revision, snapshot_id, session_id FROM exercise_administrations WHERE id = $1',
+      'SELECT target_id, target_revision, snapshot_id, session_id, item, answer, elo_prediction FROM exercise_administrations WHERE id = $1',
       [lease.exerciseId],
     );
     const target = administration.rows[0];
     if (!target) throw new Error('The administration disappeared during commit.');
     const evidenceId = randomUUID();
+    const flags = Array.isArray(result.detail.flags) ? result.detail.flags : [];
+    const verdict = target.answer.kind === 'dont_know' ? 'dont_know' : flags.includes('empty') ? 'empty' : flags.includes('off_topic') ? 'off_topic' : result.outcome;
+    const recall = deriveRecallRating({ memoryMeasurement: target.item.memoryMeasurement, verdict });
     await client.query(
       `INSERT INTO exercise_evidences
          (id, exercise_id, evaluation_run_id, account_id, project_id, target_id, target_revision, snapshot_id, outcome,
           criteria, detail, perceived_difficulty, answered_at, reviewer_version, closed_scorer_version, engine_version,
-          policy_version, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13, $14, $15, $16, $17, $18)`,
+          policy_version, created_at, recall_outcome, fsrs_rating, recall_rule_version, scheduler_policy_version)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, 'fsrs-v1')`,
       [evidenceId, lease.exerciseId, lease.runId, lease.accountId, lease.projectId, target.target_id, target.target_revision,
         target.snapshot_id, result.outcome, JSON.stringify(result.criteria), JSON.stringify(result.detail),
         job.perceivedDifficulty, job.answeredAt, result.reviewerVersion, result.closedScorerVersion, result.engineVersion,
-        result.policyVersion, now],
+        result.policyVersion, now, recall.recallOutcome, recall.rating, recall.ruleVersion],
     );
     await client.query(
       `UPDATE exercise_administrations SET evaluation_status = 'evaluated', failure_reason = NULL, version = version + 1
@@ -325,23 +332,56 @@ export async function commitEvaluation(
       [lease.exerciseId],
     );
     await client.query(`UPDATE exercise_evaluation_runs SET status = 'evaluated', closed_at = $2 WHERE id = $1`, [lease.runId, now]);
-    const view = await buildExerciseView(client, lease.exerciseId);
-    if (!view) throw new Error('The exercise view could not be built.');
-    const event = await appendProjectEvent(client, {
-      projectId: lease.projectId,
-      sessionId: target.session_id,
-      type: 'exercise_evaluation_completed',
-      now,
-      refs: { exerciseId: lease.exerciseId, workId: lease.workId, evaluationRunId: lease.runId },
-      data: view,
-    });
+    const eventId = randomUUID();
+    const seq = Number((await client.query<{ seq: number }>('SELECT COALESCE(max(seq), 0) + 1 AS seq FROM project_events WHERE project_id = $1', [lease.projectId])).rows[0]!.seq);
     await client.query(
       `UPDATE work_items SET status = 'completed', completed_seq = $2, completed_at = $3, outcome = $4::jsonb WHERE id = $1`,
-      [lease.workId, event.seq, now, JSON.stringify({ evidenceId })],
+      [lease.workId, seq, now, JSON.stringify({ evidenceId })],
+    );
+    const evidence = await readProjectEvidence(client, lease.projectId);
+    const currentEvidence = evidence.find(({ id }) => id === evidenceId)!;
+    if (target.elo_prediction) {
+      const states = await client.query<{ elo_update: { state: EloRatingState | null } }>(
+        `SELECT elo_update FROM exercise_administrations WHERE project_id = $1 AND target_id = $2 AND target_revision = $3
+         AND item->>'level' = $4 AND elo_update IS NOT NULL ORDER BY answered_at DESC, id DESC LIMIT 1`,
+        [lease.projectId, target.target_id, target.target_revision, String(target.item.level)],
+      );
+      const roadmap = await client.query<{ revision: string }>(
+        `SELECT t->>'revision' AS revision FROM project_roadmaps, jsonb_array_elements(proposal->'targets') t WHERE project_id = $1 AND t->>'id' = $2`, [lease.projectId, target.target_id],
+      );
+      const elo = applyEloUpdate({ prediction: target.elo_prediction, evidence: currentEvidence, validity: 'active',
+        currentTargetRevision: roadmap.rows[0]?.revision ?? target.target_revision, updatedAt: now.toISOString(),
+        ...(states.rows[0]?.elo_update.state ? { ratingState: states.rows[0].elo_update.state } : {}) });
+      await client.query('UPDATE exercise_administrations SET elo_update = $2::jsonb WHERE id = $1', [lease.exerciseId, JSON.stringify(elo)]);
+    }
+    const observations = await client.query<{ id: string; fsrs_rating: MemoryObservation['rating'] }>(
+      'SELECT id, fsrs_rating FROM exercise_evidences WHERE project_id = $1', [lease.projectId],
+    );
+    const ratings = new Map(observations.rows.map((row) => [row.id, row.fsrs_rating]));
+    const reconstructed = await reconstructMemory({ targetId: target.target_id, targetRevision: target.target_revision,
+      observations: evidence.map((entry) => ({ ...entry, validity: 'active' as const, rating: ratings.get(entry.id) ?? null })) });
+    await client.query(
+      `INSERT INTO target_memory_states (project_id, target_id, target_revision, last_event_seq, memory, policy)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb) ON CONFLICT (project_id, target_id, target_revision)
+       DO UPDATE SET last_event_seq = EXCLUDED.last_event_seq, memory = EXCLUDED.memory, policy = EXCLUDED.policy`,
+      [lease.projectId, target.target_id, target.target_revision, seq, JSON.stringify(reconstructed.memory), JSON.stringify(reconstructed.policy)],
     );
     const learning = await calculateProjectLearning(client, lease.projectId, now);
-    if (learning) await persistProjectLearning(client, lease.projectId, learning);
-    return { result: { status: 'committed', evidenceId, seq: event.seq }, commit: true };
+    if (learning) {
+      await persistProjectLearning(client, lease.projectId, learning);
+      await client.query(`INSERT INTO project_learning_cache (project_id, last_event_seq, learning) VALUES ($1, $2, $3::jsonb)
+        ON CONFLICT (project_id) DO UPDATE SET last_event_seq = EXCLUDED.last_event_seq, learning = EXCLUDED.learning`,
+      [lease.projectId, seq, JSON.stringify(learning)]);
+    }
+    await client.query(`INSERT INTO memory_snapshots (id, project_id, exercise_id, event_id, event_seq, target_id, target_revision, memory, policy, learning)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, $10::jsonb)`,
+    [randomUUID(), lease.projectId, lease.exerciseId, eventId, seq, target.target_id, target.target_revision,
+      JSON.stringify(reconstructed.memory), JSON.stringify(reconstructed.policy), JSON.stringify(learning)]);
+    const view = await buildExerciseView(client, lease.exerciseId);
+    if (!view) throw new Error('The exercise view could not be built.');
+    await appendProjectEvent(client, { projectId: lease.projectId, sessionId: target.session_id, eventId,
+      type: 'exercise_evaluation_completed', now, refs: { exerciseId: lease.exerciseId, workId: lease.workId, evaluationRunId: lease.runId }, data: view });
+    return { result: { status: 'committed', evidenceId, seq }, commit: true };
   });
 }
 

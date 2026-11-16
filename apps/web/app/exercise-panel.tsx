@@ -1,0 +1,107 @@
+'use client';
+
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import type { ExerciseAnswer, ExerciseView, LearnerExerciseItem, PerceivedDifficultyChoice } from '@mentat/contract';
+import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
+import type { ExerciseItem } from '@mentat/engine';
+
+function answerText(item: LearnerExerciseItem, response: Record<string, unknown>): string {
+  if (response.type === 'open_short') return String(response.text ?? '');
+  if (response.type === 'multiple_choice') return (response.selectedOptionIds as string[]).map((id) => item.options?.find((option) => option.id === id)?.text ?? id).join(', ');
+  if (response.type === 'true_false') return item.options?.find((option) => option.id === response.selectedOptionId)?.text ?? '';
+  if (response.type === 'completion') return (response.answers as { spaceId: string; value: string }[]).map(({ spaceId, value }) => item.spaces?.find((space) => space.id === spaceId)?.options?.find((option) => option.id === value)?.text ?? value).join('; ');
+  return (response.pairs as { leftId: string; rightId: string }[]).map(({ leftId, rightId }) => `${item.leftItems?.find((option) => option.id === leftId)?.text}: ${item.rightOptions?.find((option) => option.id === rightId)?.text}`).join('; ');
+}
+
+function solutionLines(item: ExerciseItem): string[] {
+  if (item.type === 'open_short') return [item.referenceAnswer];
+  if (item.type === 'multiple_choice' || item.type === 'true_false') return item.options.filter((option) => option.correct).map((option) => option.text);
+  if (item.type === 'matching') return item.leftItems.map((left) => `${left.text}: ${item.rightOptions.find((right) => right.id === left.correctOptionId)?.text}`);
+  return item.spaces.map((space) => `${space.id}: ${space.acceptedAnswers.join(' / ')}`);
+}
+
+export function ExercisePanel({ exercise, client }: { exercise: ExerciseView; client: MentatClient }) {
+  const item = exercise.item;
+  const [selected, setSelected] = useState<string[]>([]);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [prepared, setPrepared] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const answerCommand = useRef<{ commandId: string; exerciseId: string; answer: ExerciseAnswer } | null>(null);
+  const difficultyCommand = useRef<{ commandId: string; exerciseId: string; choice: PerceivedDifficultyChoice } | null>(null);
+  useEffect(() => { heading.current?.focus(); }, [exercise.phase]);
+  useEffect(() => {
+    if (exercise.phase !== 'evaluating') return;
+    const start = Date.now();
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [exercise.phase]);
+  if (!item) return null;
+  const hasAnswer = item.type === 'multiple_choice' || item.type === 'true_false' ? selected.length > 0
+    : item.type === 'open_short' ? text.trim().length > 0 : Object.values(values).some((value) => value.trim().length > 0);
+  const response: Record<string, unknown> = item.type === 'multiple_choice' ? { type: item.type, selectedOptionIds: selected }
+    : item.type === 'true_false' ? { type: item.type, selectedOptionId: selected[0] }
+    : item.type === 'completion' ? { type: item.type, answers: Object.entries(values).filter(([, value]) => value.trim()).map(([spaceId, value]) => ({ spaceId, value })) }
+    : item.type === 'matching' ? { type: item.type, pairs: Object.entries(values).filter(([, value]) => value).map(([leftId, rightId]) => ({ leftId, rightId })) }
+    : { type: item.type, text };
+  async function submit(answer: ExerciseAnswer) {
+    if (busy) return;
+    setBusy(true); setMessage('');
+    const command = answerCommand.current ?? { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer };
+    answerCommand.current = command;
+    try { await client.submitExerciseAnswer(exercise.projectId, command); answerCommand.current = null; }
+    catch (error) {
+      if (error instanceof MentatApiError && error.status < 500) answerCommand.current = null;
+      setMessage(error instanceof MentatApiError && error.status === 409 ? 'Una risposta è già stata confermata. La bozza non può sostituirla: ricarica per riallinearti.' : 'Risposta non inviata. Riprova.');
+    } finally { setBusy(false); }
+  }
+  async function difficulty(choice: PerceivedDifficultyChoice) {
+    if (busy) return;
+    setBusy(true); setMessage('');
+    const command = difficultyCommand.current ?? { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice };
+    difficultyCommand.current = command;
+    try { await client.closeExerciseDifficulty(exercise.projectId, command); difficultyCommand.current = null; }
+    catch { setMessage('Difficoltà non salvata. Riprova la stessa scelta.'); }
+    finally { setBusy(false); }
+  }
+  function keyDown(event: KeyboardEvent<HTMLFormElement>) {
+    if (event.key === 'Escape') { setPrepared(false); return; }
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.shiftKey || !hasAnswer) return;
+    event.preventDefault();
+    if (event.ctrlKey || event.metaKey || prepared) void submit({ kind: 'answer', response });
+    else setPrepared(true);
+  }
+  const resultTitle = exercise.phase === 'evaluated' ? exercise.answer.kind === 'dont_know' ? 'Non risposta: hai scelto «Non lo so»' : { pass: 'Corretta', partial: 'In parte', fail: 'Errata' }[exercise.evidence.outcome] : '';
+  return <section className="exercise-panel" aria-label="Esercizio" data-testid="exercise-panel">
+    <h3 ref={heading} tabIndex={-1}>{exercise.phase === 'difficulty_pending' ? 'Quanto ti è sembrato difficile?' : exercise.phase === 'evaluated' ? resultTitle : item.prompt}</h3>
+    {exercise.phase === 'awaiting_answer' && <>
+      <p>Circa {item.estimatedDurationSeconds} secondi. Durante la prova il Tutor non fornisce aiuti.</p>
+      <form onKeyDown={keyDown} onSubmit={(event) => { event.preventDefault(); if (hasAnswer) void submit({ kind: 'answer', response }); }}>
+        <fieldset disabled={busy}>
+          <legend>La tua risposta</legend>
+          {(item.type === 'multiple_choice' || item.type === 'true_false') && item.options?.map((option) => <label key={option.id}>
+            <input data-testid={`exercise-option-${option.id}`} type={item.type === 'true_false' || !item.multiple ? 'radio' : 'checkbox'} name={`exercise-${exercise.exerciseId}`} checked={selected.includes(option.id)} onChange={(event) => { setPrepared(false); setSelected(item.type === 'true_false' || !item.multiple ? [option.id] : event.target.checked ? [...selected, option.id] : selected.filter((id) => id !== option.id)); }} /> {option.text}
+          </label>)}
+          {item.type === 'matching' && item.leftItems?.map((left) => <label key={left.id}>{left.text}<select data-testid={`exercise-match-${left.id}`} value={values[left.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [left.id]: event.target.value }); }}><option value="">Scegli una corrispondenza</option>{item.rightOptions?.map((right) => <option key={right.id} value={right.id} disabled={Object.entries(values).some(([id, value]) => id !== left.id && value === right.id)}>{right.text}</option>)}</select></label>)}
+          {item.type === 'completion' && item.spaces?.map((space) => <label key={space.id}>Spazio {space.id}{space.options ? <select data-testid={`exercise-space-${space.id}`} value={values[space.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [space.id]: event.target.value }); }}><option value="">Scegli una risposta</option>{space.options.map((option) => <option key={option.id} value={option.id}>{option.text}</option>)}</select> : <input data-testid={`exercise-space-${space.id}`} value={values[space.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [space.id]: event.target.value }); }} />}</label>)}
+          {item.type === 'open_short' && <label>Risposta<textarea data-testid="exercise-open-answer" maxLength={10000} value={text} onChange={(event) => { setPrepared(false); setText(event.target.value); }} /></label>}
+        </fieldset>
+        <p>{prepared ? 'Risposta pronta: premi di nuovo Invio per inviare, oppure Esc per modificarla.' : 'Invio prepara; un secondo Invio conferma. Ctrl/⌘+Invio invia subito.'}</p>
+        <button data-testid="exercise-submit" type="submit" disabled={busy || !hasAnswer}>Invia</button>
+        <button data-testid="exercise-dont-know" type="button" disabled={busy} onClick={() => void submit({ kind: 'dont_know' })}>Non lo so</button>
+      </form>
+    </>}
+    {exercise.phase === 'difficulty_pending' && <div className="exercise-difficulty" role="group" aria-label="Difficoltà percepita">{([['easy', 'Facile'], ['effortful', 'Impegnativo'], ['very_hard', 'Molto difficile'], ['cannot_say', 'Non so dirlo']] as const).map(([choice, label]) => <button data-testid={`exercise-difficulty-${choice}`} type="button" key={choice} disabled={busy} onClick={() => void difficulty(choice)}>{label}</button>)}</div>}
+    {exercise.phase === 'evaluating' && <p role="status" data-testid="exercise-evaluating">Valutazione in corso… {elapsed} s</p>}
+    {exercise.phase === 'evaluated' && <div role="status" data-testid="exercise-result">
+      <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" />{exercise.evidence.outcome === 'pass' ? <path d="m7 12 3 3 7-7" /> : exercise.evidence.outcome === 'partial' ? <path d="M6 12h12" /> : <path d="m8 8 8 8m0-8-8 8" />}</svg>
+      <p>La tua risposta: {exercise.answer.kind === 'dont_know' ? 'Non lo so' : answerText(item, exercise.answer.response)}</p>
+      {exercise.solution && solutionLines(exercise.solution as unknown as ExerciseItem).map((line, index) => <p key={index}>Soluzione: {line}</p>)}
+    </div>}
+    {exercise.phase === 'error' && <div role="alert"><p>Valutazione non disponibile: non è un tuo errore</p><button data-testid="exercise-retry" type="button" disabled={busy} onClick={() => { setBusy(true); void client.retryExerciseEvaluation(exercise.projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId }).catch(() => setMessage('Valutazione non riavviata. Riprova.')).finally(() => setBusy(false)); }}>Riprova valutazione</button></div>}
+    {message && <p role="alert">{message}</p>}
+  </section>;
+}
