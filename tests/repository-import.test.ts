@@ -1140,7 +1140,7 @@ it('reports a configured transfer limit without suggesting exclusions', async ()
     await awaitProjectEvent(project.projectId, receipt.seq, 'repository_import_failed');
     expect(await client.getProject(project.projectId)).toMatchObject({
       repositorySource: null,
-      repositoryImport: { status: 'failed', message: expect.stringContaining('esclusioni non riducono') },
+      repositoryImport: { status: 'failed', message: 'Il repository è troppo grande da scaricare (oltre 1 byte). Le esclusioni non riducono il trasferimento.' },
     });
     expect(JSON.parse(await isolated.runCli(['measurements', 'jobs']))).toMatchObject({
       repositoryImports: { contentLimit: 0, transferLimit: 1, silence: 0 },

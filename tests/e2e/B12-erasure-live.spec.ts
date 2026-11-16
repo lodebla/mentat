@@ -12,6 +12,21 @@ test('an open dashboard removes a session erased by the operator', async ({ page
   await page.getByTestId('bootstrap-submit').click();
   await page.waitForURL('/');
   await page.getByTestId('telemetry-choice-submit').click();
+  await expect(page.getByTestId('create-project')).toBeVisible();
+  const { promise: scriptsReady, resolve: releaseScripts } = Promise.withResolvers<void>();
+  await page.route('**/_next/static/**/*.js*', async (route) => {
+    await scriptsReady;
+    await route.continue();
+  });
+  try {
+    await page.goto('/', { waitUntil: 'commit' });
+    await expect(page.getByTestId('create-project')).toBeDisabled();
+    await expect(page.getByLabel('Argomento')).toBeDisabled();
+  } finally {
+    releaseScripts();
+  }
+  await expect(page.getByTestId('create-project')).toBeEnabled();
+  await page.unrouteAll({ behavior: 'wait' });
   await page.getByLabel('Argomento').fill('Cancellazione in diretta');
   await page.getByLabel('Cosa ti aspetti di sapere?').fill('Come cancellare una sessione.');
   await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Riconoscere la cancellazione.');
