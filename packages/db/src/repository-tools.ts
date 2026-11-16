@@ -5,8 +5,16 @@ import type { CodeRef, CodeRefValidation, RepositoryExclusionReason } from '@men
 interface Excluded { path: string; reason: RepositoryExclusionReason }
 interface File { path: string; kind: 'file' | 'alias'; alias_target_path: string | null; text: string }
 
+export interface RepositoryReader {
+  available(): Promise<boolean>;
+  listFiles(args: { path: string; pattern?: string }): Promise<unknown>;
+  readFile(args: { path: string; startLine?: number; endLine?: number }): Promise<unknown>;
+  searchCode(args: { query: string; regex?: boolean; path?: string }): Promise<unknown>;
+  validateReference(reference: CodeRef): Promise<CodeRefValidation>;
+}
+
 /** Every query is scoped to the owner, the live project and its current imported copy. */
-export function createRepositoryReader(pool: Pool, accountId: string, projectId: string) {
+export function createRepositoryReader(pool: Pool, accountId: string, projectId: string): RepositoryReader {
   const scope = `FROM repository_sources s JOIN projects p ON p.id=s.project_id AND p.account_id=s.account_id
     JOIN repository_snapshots snapshot ON snapshot.id=s.current_snapshot_id AND snapshot.account_id=s.account_id
     WHERE s.account_id=$1 AND s.project_id=$2 AND NOT EXISTS (
