@@ -8,6 +8,7 @@ export interface InstanceLimits {
   repositoryMaxTransferBytes: number;
   roadmapRestarts: number;
   tutorCorrections: number;
+  tutorPartialSaveMs: number;
   workerConcurrency: number;
   workerInteractiveReserved: number;
 }
@@ -18,7 +19,8 @@ export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE |
   const limits = value as Record<string, unknown>;
   limits.repositoryMaxTransferBytes ??= 1_000_000_000;
   limits.tutorCorrections ??= 3;
-  for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'workerConcurrency']) {
+  limits.tutorPartialSaveMs ??= 1000;
+  for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency']) {
     if (!Number.isSafeInteger(limits[key]) || (limits[key] as number) < 1) throw new Error(`Invalid resource limit: ${key}.`);
   }
   if (!Number.isSafeInteger(limits.roadmapRestarts) || (limits.roadmapRestarts as number) < 0 ||
