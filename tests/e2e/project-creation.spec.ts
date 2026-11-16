@@ -147,7 +147,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     openProjectEvents();
     await projectEventsContinued;
     await page.unroute('**/api/projects/*/events*');
-    await expect(page.getByRole('status')).toContainText('Progetto creato: Progetto Playwright.');
+    await expect(page.getByRole('status').filter({ hasText: 'Progetto creato: Progetto Playwright.' })).toContainText('Progetto creato: Progetto Playwright.');
     await expect(page.getByRole('listitem')).toContainText('Pronto');
     await expect(page.getByRole('listitem')).toContainText('Come un log replicato resta coerente.');
     await expect(page.getByRole('listitem')).toContainText('Diagnosticare uno split brain.');
@@ -517,7 +517,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await learnerPage.getByTestId('create-project').click();
     expect((await testProjectResponse).status()).toBe(202);
     const testReceipt = await (await testProjectResponse).json() as { projectId: string };
-    await expect(learnerPage.getByRole('status')).toContainText('Progetto creato: Progetto account di prova.');
+    await expect(learnerPage.getByRole('status').filter({ hasText: 'Progetto creato: Progetto account di prova.' })).toContainText('Progetto creato: Progetto account di prova.');
 
     await learnerRow.getByRole('button', { name: 'Abilita vista tester per learner@example.test' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Vista tester abilitata per il titolare' }))
