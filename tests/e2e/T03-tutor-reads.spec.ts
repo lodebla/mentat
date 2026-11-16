@@ -83,7 +83,10 @@ test('node reads remain visible and a failed turn can be retried', async ({ page
     await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect(dialog.getByText(/Sessione/)).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Indietro', exact: true }).click();
+    const starting = page.waitForResponse((response) => response.url().endsWith('/commands/start_tutor'));
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    const started = await starting;
+    expect(await started.json()).toMatchObject({ status: 'accepted' });
     const chat = page.getByRole('region', { name: 'Conversazione di studio' });
     await expect(chat.getByText('Sto leggendo il nodo a…')).toBeVisible();
     expect(tutorRequests[0]).toContain('Conoscere');
@@ -95,10 +98,14 @@ test('node reads remain visible and a failed turn can be retried', async ({ page
     for (const field of ['progress', 'availability', 'mastery', 'memory', 'recentEvidence', 'recentErrors']) {
       expect(tutorRequests[1]).toContain(field);
     }
-    const summary = chat.getByText('Ha letto 1 fonte');
+    await expect(chat.getByText('Sto leggendo il nodo a…')).toHaveCount(0);
+    const summary = chat.locator('summary', { hasText: /^Ha letto 1 fonte ▸$/ });
     await expect(summary).toBeVisible();
+    await expect(chat.getByText('Nodo a', { exact: true })).toBeHidden();
     await summary.click();
     await expect(chat.getByText('Nodo a', { exact: true })).toBeVisible();
+    await summary.click();
+    await expect(chat.getByText('Nodo a', { exact: true })).toBeHidden();
     failuresRemaining = 3;
     await chat.getByLabel('Messaggio al Tutor').fill('Un altro esempio');
     await chat.getByRole('button', { name: 'Invia' }).click();

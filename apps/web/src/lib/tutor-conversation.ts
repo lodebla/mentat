@@ -20,12 +20,17 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
   const turn = claim.rows[0];
   if (!turn) return;
   let attemptId: string | undefined;
+  const turnStart = performance.now();
+  let turnFirstTokenMs: number | null = null;
+  let modelConfigId: string | null = null;
+  let outcome: 'completed' | 'superseded' | 'failed' = 'failed';
   try {
     const active = (await listActiveModelConfigurations(pool)).find((entry) => entry.role === 'tutor');
     const disclosure = await getCurrentProviderDisclosure(pool, 'tutor');
     if (!disclosure || !await isProviderDisclosureAcknowledged(pool, turn.account_id, 'tutor', disclosure.disclosureId)) throw new Error('Tutor provider disclosure must be acknowledged.');
     if (!active || active.verificationStatus === 'unsuitable') throw new Error('Tutor model is not available.');
     const record = await getModelConfiguration(pool, 'tutor', active.modelConfigId);
+    modelConfigId = active.modelConfigId;
     if (!record) throw new Error('Tutor configuration not found.');
     const configuration = { role: record.role, provider: record.provider, api: record.api, accessMode: record.accessMode, model: record.model, endpointCredentialId: record.endpointCredentialId, apiKeyCredentialId: record.apiKeyCredentialId, parameters: record.parameters };
     if (!Value.Check(ModelConfigurationRequestSchema, configuration)) throw new Error('Invalid tutor model configuration.');
@@ -102,7 +107,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       start = performance.now();
       firstTokenMs = null;
       await pool.query("INSERT INTO provider_attempts (id, tutor_turn_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, cost_provenance) VALUES ($1,$2,$2,$2,$3,'tutor',$4,'sending',$5,'unknown')", [attemptId, turnId, record.modelConfigId, attemptNumber, runtime.clock.now()]);
-    }, onFirstToken: async () => { firstTokenMs = Math.round(performance.now() - start); }, onProvisional: async (text) => {
+    }, onFirstToken: async () => { firstTokenMs = Math.round(performance.now() - start); turnFirstTokenMs ??= Math.round(performance.now() - turnStart); }, onProvisional: async (text) => {
       const updated = await pool.query(
         `UPDATE provider_attempts a SET partial_text=$2, partial_text_at=$3, partial_text_retracted=false
          FROM tutor_turns t JOIN projects p ON p.id=t.project_id JOIN learning_sessions s ON s.id=t.session_id
@@ -148,6 +153,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       if (focus.rows[0]?.activation_version !== turn.activation_version || !stillActive.rowCount) {
         await client.query("UPDATE tutor_turns SET status='failed', completed_at=$2 WHERE id=$1", [turnId, runtime.clock.now()]);
         await client.query('COMMIT');
+        outcome = 'superseded';
         return;
       }
       const seq = await client.query<{ seq: number }>('SELECT (COALESCE(max(seq),0)+1)::int AS seq FROM project_events WHERE project_id=$1', [turn.project_id]);
@@ -157,6 +163,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       await client.query("UPDATE tutor_turns SET status='completed', completed_at=$2 WHERE id=$1", [turnId, runtime.clock.now()]);
       await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, entryId }, data: await readConversation(client, turn.project_id) });
       await client.query('COMMIT');
+      outcome = 'completed';
     } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
   } catch {
     console.error('Tutor turn failed.');
@@ -171,5 +178,8 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       }
       await client.query('COMMIT');
     } catch (failure) { await client.query('ROLLBACK'); throw failure; } finally { client.release(); }
+  } finally {
+    // Technical log: timings and identifiers only, never learner or Tutor text.
+    console.info(JSON.stringify({ event: 'tutor_turn_finished', turnId, outcome, modelConfigId, firstTokenMs: turnFirstTokenMs, turnMs: Math.round(performance.now() - turnStart) }));
   }
 }
