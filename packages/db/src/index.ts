@@ -34,6 +34,7 @@ export * from './instance-identity';
 export * from './accounts';
 export * from './assessment';
 export * from './learning-sessions';
+export * from './tutor-conversation';
 export * from './evaluation-runs';
 export * from './provider-status';
 export * from './provider-disclosures';

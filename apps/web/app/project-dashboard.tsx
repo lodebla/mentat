@@ -216,6 +216,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       || event.type === 'roadmap_generation_completed'
       || event.type === 'roadmap_generation_failed'
       || event.type === 'roadmap_approved'
+      || event.type === 'roadmap_patch_requested'
+      || event.type === 'roadmap_patch_proposed'
+      || event.type === 'roadmap_patch_failed'
       || event.type === 'project_search_exclusion_changed'
     ) {
       applySnapshot(event.data);
@@ -267,6 +270,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         setMessage('La generazione della roadmap non è riuscita.');
       } else if (event.type === 'roadmap_approved') {
         setMessage('Roadmap approvata e confermata.');
+      } else if (event.type === 'roadmap_patch_requested') {
+        setMessage('Proposta di patch in preparazione.');
+      } else if (event.type === 'roadmap_patch_proposed') {
+        setMessage('La proposta di patch è pronta da esaminare.');
+      } else if (event.type === 'roadmap_patch_failed') {
+        setMessage('La proposta di patch non è riuscita.');
       } else if (event.type === 'project_search_exclusion_changed') {
         setMessage('Preferenza di ricerca salvata.');
       } else {
@@ -274,7 +283,24 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       }
       return;
     }
+    if (event.type === 'conversation_updated') {
+      setProjectSnapshots((current) => {
+        const existing = current.get(event.projectId);
+        if (!existing || existing.asOfSeq > event.seq) return current;
+        return new Map(current).set(event.projectId, { ...existing, conversation: event.data, asOfSeq: event.seq });
+      });
+      if (event.data.status !== 'responding' && event.refs.turnId) {
+        const turnId = event.refs.turnId;
+        setProvisionalTurns((current) => {
+          const next = new Map(current);
+          next.delete(provisionalKey(event.projectId, 'turn', turnId));
+          return next;
+        });
+      }
+      return;
+    }
     if (event.type === 'session_switched') {
+      setProvisionalTurns((current) => new Map([...current].filter(([key]) => !key.startsWith(`${event.projectId}:turn:`))));
       setProjects((current) => current.map((project) => project.projectId === event.projectId
         ? { ...project, asOfSeq: Math.max(project.asOfSeq, event.seq) }
         : project));
@@ -282,6 +308,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         const existing = current.get(event.projectId);
         if (!existing || existing.asOfSeq > event.seq) return current;
         return new Map(current).set(event.projectId, { ...existing, focus: event.data, asOfSeq: event.seq });
+      });
+      void client.getProject(event.projectId).then((snapshot) => {
+        if (active.current) applySnapshot(snapshot);
+      }).catch(() => {
+        if (active.current) setMessage('Ricarica il progetto per ritrovare la conversazione.');
       });
       const activeSession = event.data.sessions.find((session) => session.sessionId === event.data.activeSessionId);
       if (!staleFocusProjects.current.has(event.projectId)) {
@@ -732,7 +763,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
-                    <RoadmapMap snapshot={snapshot} onChoose={(nodeId, access) => {
+                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null)} client={client} onReload={applySnapshot} onChoose={(nodeId, access) => {
                       const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
                       void changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
                     }} />
@@ -740,7 +771,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
                       <h3>Informazioni sul percorso</h3>
                       <p>Proposta di partenza: non ancora disponibile.</p>
-                      <p>Patch pendenti e revisioni: non ancora disponibili.</p>
+                      {!snapshot.roadmapPatch && <p>Patch pendenti: nessuna.</p>}
                       <p>Progresso storico e padronanza corrente: non ancora disponibili.</p>
                       <p>Memoria e piano di review: non ancora disponibili.</p>
                     </section>
@@ -994,7 +1025,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                 )}
               </section>
             )}
-                {provisionals.map(([key, provisional]) => (
+                {provisionals.filter(([, provisional]) => provisional.workId !== null).map(([key, provisional]) => (
                   <section key={key}
                     aria-label={provisional.workId ? `Stato del lavoro per ${project.topic}` : `Stato provvisorio del Tutor per ${project.topic}`}
                     data-testid="provisional-response"

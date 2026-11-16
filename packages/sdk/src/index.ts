@@ -23,6 +23,7 @@ import {
   ConfirmPerformancesRequestSchema,
   ProposePerformancesRequestSchema,
   GenerateRoadmapRequestSchema,
+  RequestRoadmapPatchSchema,
   PrepareExerciseRequestSchema,
   ApproveRoadmapRequestSchema,
   SetSearchExclusionRequestSchema,
@@ -37,6 +38,8 @@ import {
   ProjectEventTypeValues,
   ProjectListSchema,
   ActivateSessionRequestSchema,
+  SendTutorMessageRequestSchema,
+  StartTutorRequestSchema,
   ProjectSnapshotSchema,
   SaveTelemetryPreferencesRequestSchema,
   ProvisionalProjectEventSchema,
@@ -82,10 +85,13 @@ import {
   type ConfirmPerformancesRequest,
   type ProposePerformancesRequest,
   type GenerateRoadmapRequest,
+  type RequestRoadmapPatch,
   type PrepareExerciseRequest,
   type ApproveRoadmapRequest,
   type SetSearchExclusionRequest,
   type ActivateSessionRequest,
+  type SendTutorMessageRequest,
+  type StartTutorRequest,
   type LoginRequest,
   type ProjectEvent,
   type ProjectSnapshot,
@@ -407,6 +413,12 @@ export class MentatClient {
       { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
   }
 
+  async requestRoadmapPatch(projectId: string, input: RequestRoadmapPatch): Promise<AcceptedReceipt> {
+    if (!Value.Check(RequestRoadmapPatchSchema, input)) throw new TypeError('Invalid roadmap patch request.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/request_roadmap_patch`,
+      { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
+  }
+
   async prepareExercise(projectId: string, input: PrepareExerciseRequest): Promise<AcceptedReceipt> {
     if (!Value.Check(PrepareExerciseRequestSchema, input)) throw new TypeError('Invalid exercise preparation command.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/prepare_exercise`,
@@ -495,6 +507,22 @@ export class MentatClient {
       `/api/projects/${encodeURIComponent(projectId)}/commands/activate_session`,
       { method: 'POST', body: JSON.stringify(input) },
       CompletedReceiptSchema,
+    );
+  }
+  async sendTutorMessage(projectId: string, input: SendTutorMessageRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(SendTutorMessageRequestSchema, input)) throw new TypeError('Invalid tutor message command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/send_tutor_message`,
+      { method: 'POST', body: JSON.stringify(input) },
+      AcceptedReceiptSchema,
+    );
+  }
+  async startTutor(projectId: string, input: StartTutorRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(StartTutorRequestSchema, input)) throw new TypeError('Invalid tutor start command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/start_tutor`,
+      { method: 'POST', body: JSON.stringify(input) },
+      AcceptedReceiptSchema,
     );
   }
   async getExercise(projectId: string, exerciseId: string): Promise<ExerciseView> {

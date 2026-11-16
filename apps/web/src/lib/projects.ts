@@ -6,7 +6,7 @@ import type {
   RepositoryImportState,
   RepositoryReference,
 } from '@mentat/contract';
-import { readProjectSessionFocus, type DatabaseConnection } from '@mentat/db';
+import { readConversation, readProjectSessionFocus, type DatabaseConnection } from '@mentat/db';
 
 interface ProjectSnapshotRow {
   id: string;
@@ -46,6 +46,7 @@ interface ProjectSnapshotRow {
   performance_starting_point: string | null;
   performance_proposal_status: NonNullable<ProjectSnapshot['performances']>['proposalStatus'] | null;
   roadmap: ProjectSnapshot['roadmap'] | null;
+  roadmap_patch: ProjectSnapshot['roadmapPatch'] | null;
   exercise_preparations: NonNullable<ProjectSnapshot['exercisePreparations']>;
 }
 
@@ -127,6 +128,12 @@ export async function readProjectSnapshot(
                 'issues', roadmap.issues, 'performanceVersion', roadmap.performance_version,
                 'failure', roadmap.failure, 'approvedAt', roadmap.approved_at
               ) END AS roadmap,
+              CASE WHEN patch.work_id IS NULL THEN NULL ELSE jsonb_build_object(
+                'workId', patch.work_id, 'version', patch.version, 'baseVersion', patch.base_version,
+                'previousWorkId', patch.previous_work_id, 'request', patch.request, 'status', patch.status,
+                'operations', patch.operations, 'effects', patch.effects, 'preview', patch.preview,
+                'issues', patch.issues, 'failure', patch.failure, 'createdAt', patch.created_at, 'completedAt', patch.completed_at
+              ) END AS roadmap_patch,
               COALESCE((SELECT jsonb_agg(jsonb_build_object(
                 'workId', ep.work_id, 'targetId', ep.target_id, 'targetRevision', ep.target_revision,
                 'level', ep.level, 'status', ep.status, 'itemId', ep.item_id, 'failure', ep.failure
@@ -135,6 +142,7 @@ export async function readProjectSnapshot(
        FROM projects p
        LEFT JOIN project_performance_selections performances ON performances.project_id = p.id
        LEFT JOIN project_roadmaps roadmap ON roadmap.project_id = p.id
+       LEFT JOIN LATERAL (SELECT * FROM roadmap_patch_proposals WHERE project_id = p.id ORDER BY version DESC LIMIT 1) patch ON true
        LEFT JOIN LATERAL (
          SELECT transition, occurred_at
          FROM object_lifecycle_events
@@ -209,6 +217,7 @@ export async function readProjectSnapshot(
       status: project.status,
       excludeFromOtherProjectsSearch: project.exclude_from_other_projects_search,
       focus: focus as ProjectSnapshot['focus'],
+      conversation: await readConversation(client, projectId) as NonNullable<ProjectSnapshot['conversation']>,
       asOfSeq: project.as_of_seq,
       createdAt: project.created_at.toISOString(),
       updatedAt: project.updated_at.toISOString(),
@@ -216,6 +225,7 @@ export async function readProjectSnapshot(
       repositorySource,
       repositoryImport,
       ...(project.roadmap ? { roadmap: project.roadmap } : {}),
+      ...(project.roadmap_patch ? { roadmapPatch: project.roadmap_patch } : {}),
       exercisePreparations: project.exercise_preparations,
       ...(project.performance_version !== null && project.performance_confirmed !== null
         ? { performances: {
