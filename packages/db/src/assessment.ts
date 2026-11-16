@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import type { ExerciseItem } from '@mentat/engine';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { readObjectLifecycleEvent } from './object-lifecycle';
 
@@ -236,6 +237,17 @@ function difficultyView(row: AdministrationRow): JsonObject {
   return { status: 'pending' };
 }
 
+function learnerItem(item: ExerciseItem): JsonObject {
+  const common = { itemId: item.itemId, version: item.version, type: item.type, level: item.level,
+    prompt: item.prompt, estimatedDurationSeconds: item.estimatedDurationSeconds,
+    ...(item.snapshotId ? { snapshotId: item.snapshotId } : {}), ...(item.artifacts ? { artifacts: item.artifacts } : {}) };
+  const option = ({ id, text, codeRef }: { id: string; text: string; codeRef?: unknown }) => ({ id, text, ...(codeRef ? { codeRef } : {}) });
+  if (item.type === 'multiple_choice' || item.type === 'true_false') return { ...common, options: item.options.map(option) };
+  if (item.type === 'matching') return { ...common, leftItems: item.leftItems.map(option), rightOptions: item.rightOptions.map(option) };
+  if (item.type === 'completion') return { ...common, spaces: item.spaces.map(({ id, options }) => ({ id, ...(options ? { options: options.map(option) } : {}) })) };
+  return common;
+}
+
 /** The per-phase view of one administration; the same object is published in project events. */
 export async function buildExerciseView(client: Queryable, exerciseId: string): Promise<JsonObject | null> {
   const found = await client.query<AdministrationRow>('SELECT * FROM exercise_administrations WHERE id = $1', [exerciseId]);
@@ -247,6 +259,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
     targetId: row.target_id,
     targetRevision: row.target_revision,
     version: row.version,
+    item: learnerItem(row.item as ExerciseItem),
   };
   if (row.evaluation_status === 'awaiting_answer' || !row.answer || !row.answered_at) {
     return { ...common, phase: 'awaiting_answer', shownAt: row.shown_at.toISOString() };

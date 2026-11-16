@@ -224,6 +224,20 @@ describe('transactional contracts of evaluative work', () => {
     });
   }
 
+  it('shows only the learner item and rejects empty or foreign selections without saving', async () => {
+    const projectId = await createReadyProject('Safe learner exercise');
+    const exerciseId = await seedExercise(projectId, choiceItem);
+    const view = await client.getExercise(projectId, exerciseId);
+    expect(view).toMatchObject({ phase: 'awaiting_answer', item: { prompt: choiceItem.prompt, estimatedDurationSeconds: choiceItem.estimatedDurationSeconds } });
+    expect(JSON.stringify(view)).not.toMatch(/"correct"|"criteria"|"outcome"|"elo"|"referenceAnswer"/i);
+    for (const selectedOptionIds of [[], ['missing'], ['o1', 'o1']]) {
+      await expect(client.submitExerciseAnswer(projectId, {
+        commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds } },
+      })).rejects.toThrow();
+      expect((await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
+    }
+  }, 60_000);
+
   it('preserves arbitrary target revisions through the evaluation', async () => {
     const projectId = await createReadyProject('String target revision');
     const exerciseId = await seedExercise(projectId, { ...choiceItem, targetRevision: 'r1' }, 'r1');
