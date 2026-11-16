@@ -15,6 +15,7 @@ export const repositoryImportWorkType = 'import_repository';
 export const performanceProposalQueue = 'performance.propose';
 export const roadmapGenerationQueue = 'roadmap.generate';
 export const exercisePreparationQueue = 'exercise.prepare';
+export const artifactGenerationQueue = 'artifact.generate';
 export const secretRotationQueue = 'secret.rotate';
 export interface DatabaseConnection {
   readonly db: NodePgDatabase<typeof schema>;
@@ -37,6 +38,7 @@ export * from './exercise-administration';
 export * from './learning-sessions';
 export { calculateProjectLearning } from './learning-progress';
 export * from './tutor-conversation';
+export * from './static-artifacts';
 export * from './evaluation-runs';
 export * from './provider-status';
 export * from './provider-disclosures';
@@ -51,6 +53,7 @@ export function queueForWorkType(workType: string): string {
   if (workType === 'propose_performances') return performanceProposalQueue;
   if (workType === 'generate_roadmap') return roadmapGenerationQueue;
   if (workType === 'prepare_exercise') return exercisePreparationQueue;
+  if (workType === 'generate_artifact') return artifactGenerationQueue;
   if (workType === repositoryImportWorkType) return repositoryImportQueue;
   return projectCreationQueue;
 }
