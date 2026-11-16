@@ -5,8 +5,8 @@ import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from 
 import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation, recordTutorInterruption } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
 import type { RoadmapProposal } from '@mentat/engine';
-import { createPiModelSession, runTutorAgent, TutorProviderError, type TutorAgentAction } from '@mentat/llm';
-import { readProviderSecrets } from '../../../worker/src/provider-verifications';
+import { createPiModelSession, PiAiInvocationError, runTutorAgent, TutorProviderError, type TutorAgentAction } from '@mentat/llm';
+import { observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import type { WebRuntime } from './runtime';
 
@@ -134,14 +134,14 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       partialSaveTimer = setInterval(() => void savePartialText(), limits.tutorPartialSaveMs);
     }, onFirstToken: async () => { firstTokenMs = Math.round(performance.now() - start); turnFirstTokenMs ??= Math.round(performance.now() - turnStart); }, onProvisional: async (text) => {
       partialText = text;
-    }, onMessage: async (message, observed, reportedUsd, accepted, status, retryAfterMs, rejectionReason) => {
+    }, onMessage: async (message, observed, reportedUsd, accepted, status, retryAfterMs, rejectionReason, transportErrorCode) => {
       clearInterval(partialSaveTimer);
       await savePartialText();
       if (partialSaveError) throw partialSaveError;
       const failed = message.stopReason === 'error' || message.stopReason === 'aborted';
-      const classification = classifyProviderAttempt(!failed ? { kind: 'output_received' } : status !== undefined
-        ? { kind: 'http_error', status, quotaExhausted: /insufficient[_ -]quota|quota[_ -]exhausted|out of credits/i.test(message.errorMessage ?? '') }
-        : message.stopReason === 'aborted' ? { kind: 'stopped_by_mentat', reason: 'silence' } : { kind: 'interrupted_after_send' });
+      const classification = classifyProviderAttempt(!failed ? { kind: 'output_received' }
+        : message.stopReason === 'aborted' ? { kind: 'stopped_by_mentat', reason: 'silence' }
+          : observationForError(new PiAiInvocationError('provider_error', message.errorMessage ?? '', status, retryAfterMs, transportErrorCode)));
       const validation = failed ? undefined : accepted ? 'accepted' as const : 'refused' as const;
       history.push({ class: classification.class, ...(classification.cause ? { cause: classification.cause } : {}), ...(classification.unavailability ? { unavailability: classification.unavailability } : {}), ...(validation ? { validation } : {}) });
       const tokenUsage = observed?.input !== undefined && observed.output !== undefined ? { ...observed, input: observed.input, output: observed.output } : undefined;
