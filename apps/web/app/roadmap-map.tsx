@@ -43,7 +43,7 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes }
   </section>;
 }
 
-export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request') => void }) {
+export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request') => Promise<string> }) {
   const proposal = snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal : undefined;
   const active = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId;
   const initial = proposal?.concepts.find((node) => node.id === active)?.id ?? proposal?.concepts.find((node) => node.prerequisiteIds.length === 0)?.id ?? proposal?.concepts[0]?.id ?? '';
@@ -51,9 +51,12 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose 
   const [view, setView] = useState<'project' | 'study' | 'map' | 'detail'>('project');
   const [origin, setOrigin] = useState<'project' | 'study'>('project');
   const [detailBack, setDetailBack] = useState<'map' | 'project'>('map');
+  // The modal makes the dashboard status unreachable, so node-change outcomes are shown here.
+  const [choice, setChoice] = useState<{ busy: boolean; message: string }>({ busy: false, message: '' });
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { if (view !== 'project' && dialog.current && !dialog.current.open) dialog.current.showModal(); }, [view]);
   useEffect(() => { setSelected(initial); }, [initial]);
+  useEffect(() => { setChoice({ busy: false, message: '' }); }, [selected, view]);
   if (!proposal) return null;
   const preview = snapshot.roadmapPatch?.status === 'proposed' ? snapshot.roadmapPatch.preview : null;
   const changes: Record<string, string> = {};
@@ -90,7 +93,11 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose 
         return <li key={id}><span>{displayed.concepts.find((item) => item.id === id)?.title ?? id}</span>{prerequisite && <p>{prerequisite.targetCount} target totali; {prerequisite.attemptedTargetCount} distinti affrontati; {prerequisite.learnedTargetCount} appresi; soglia richiesta: {prerequisite.requiredLearnedTargetCount}.{prerequisite.pretestClassification && ` Pretest: ${prerequisite.pretestClassification}.`}</p>}</li>;
       })}</ul> : <p>Nessun prerequisito.</p>}<h4>Obiettivi</h4><ul>{(changes[node.id] === 'nodo archiviato' ? proposal.targets : displayed.targets).filter((target) => target.conceptId === node.id).map((target) => <li key={target.id}>{target.statement}</li>)}</ul>
       {snapshot.focus.access.filter((grant) => grant.conceptId === node.id && grant.mode === 'relaxed').map((grant) => <p key={grant.requestId}>Accesso con riserva: {grant.reasons.map((reason) => `${proposal.concepts.find((item) => item.id === reason.prerequisiteId)?.title ?? reason.prerequisiteId}: ${reason.reason === 'learner_request' ? 'scelta del learner' : reason.reason === 'first_pass' ? 'prima esplorazione' : 'pretest'} (${reason.attemptedTargetCount}/${reason.targetCount} affrontati, ${reason.learnedTargetCount}/${reason.requiredLearnedTargetCount} appresi)`).join('; ')}.</p>)}
-      {activeNode && <button type="button" onClick={() => onChoose(node.id, states[node.id]!.availability === 'non ancora raccomandato' ? 'learner_request' : 'recommendation')}>{states[node.id]!.availability === 'non ancora raccomandato' ? 'Prosegui comunque' : 'Studia questo nodo'}</button>}</section>}</>}
+      {activeNode && <><button type="button" disabled={choice.busy} onClick={() => {
+        if (node.id === active) { setView('study'); return; }
+        setChoice({ busy: true, message: '' });
+        void onChoose(node.id, states[node.id]!.availability === 'non ancora raccomandato' ? 'learner_request' : 'recommendation').then((message) => setChoice({ busy: false, message }));
+      }}>{states[node.id]!.availability === 'non ancora raccomandato' ? 'Prosegui comunque' : 'Studia questo nodo'}</button><p role="status" aria-live="polite">{choice.busy ? 'Cambio del nodo in corso…' : choice.message}</p></>}</section>}</>}
     </dialog>}
   </>;
 }

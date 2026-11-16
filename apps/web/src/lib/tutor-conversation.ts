@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
-import { appendProjectEvent, calculateProjectLearning, createRepositoryReader, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation } from '@mentat/db';
+import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
 import type { RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs, type TutorAgentAction } from '@mentat/llm';
@@ -198,6 +198,14 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb)", [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.presentation.message, action.action, options === null ? null : JSON.stringify(options)]);
       await client.query("UPDATE tutor_turns SET status='completed', completed_at=$2 WHERE id=$1", [turnId, runtime.clock.now()]);
       await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, entryId }, data: await readConversation(client, turn.project_id) });
+      if (action.action === 'exercise') {
+        const now = runtime.clock.now();
+        const input = { accountId: turn.account_id, projectId: turn.project_id, commandId: turnId,
+          targetId: action.args.knowledgeTarget, level: action.args.level, conceptId: turn.node_id, now };
+        const administration = await administerExerciseInTransaction({ client, accountId: turn.account_id, projectId: turn.project_id,
+          commandId: turnId, commandType: 'administer_exercise', payload: { targetId: input.targetId, level: input.level }, now }, input);
+        if (administration.kind !== 'completed') throw new Error('The requested exercise is unavailable.');
+      }
       await client.query('COMMIT');
       outcome = 'completed';
     } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
