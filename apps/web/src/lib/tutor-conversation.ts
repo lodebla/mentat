@@ -155,6 +155,7 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       const stillActive = await client.query("SELECT 1 FROM learning_sessions WHERE id=$1 AND status='active'", [turn.session_id]);
       if (focus.rows[0]?.activation_version !== turn.activation_version || !stillActive.rowCount) {
         await client.query("UPDATE tutor_turns SET status='failed', completed_at=$2 WHERE id=$1", [turnId, runtime.clock.now()]);
+        await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId }, data: await readConversation(client, turn.project_id, turn.session_id) });
         await client.query('COMMIT');
         return;
       }

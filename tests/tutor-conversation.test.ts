@@ -249,6 +249,29 @@ describe('persistent tutor conversation', () => {
   }, 60_000);
 
 
+  it('publishes the failed state when a delayed response is superseded by A to B to A', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Superseded response', goal: { expectedKnowledge: 'Focus', expectedCapabilities: 'Resume sending' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const a = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const sent = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    streaming = { sent: sent.resolve, release: release.promise };
+    try {
+      await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: a.refs.sessionId!, expectedActivationVersion: 1, text: 'Before focus switch' });
+      await sent.promise;
+      await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b' });
+      const resumed = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'node-a', sessionId: a.refs.sessionId! });
+      expect((await client.getProject(creation.projectId)).conversation?.status).toBe('responding');
+      release.resolve();
+      await waitForEvent(creation.projectId, resumed.seq, 'conversation_updated');
+      const snapshot = await client.getProject(creation.projectId);
+      expect(snapshot.conversation?.status).toBe('failed');
+      expect(snapshot.conversation?.entries.map((entry) => entry.text)).toEqual(['Before focus switch']);
+      const next = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: a.refs.sessionId!, expectedActivationVersion: 3, text: 'After focus switch' });
+      await waitForEvent(creation.projectId, next.seq, 'conversation_updated');
+      expect((await client.getProject(creation.projectId)).conversation?.status).toBe('idle');
+    } finally { release.resolve(); }
+  }, 60_000);
   it('opens a new node with a tutor question before any learner message', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'First scenario', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
