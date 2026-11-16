@@ -75,7 +75,7 @@ export async function handleAssessmentCommand<S extends TSchema>(
         409,
       );
     case 'provider_disclosure_required':
-      return errorResponse('provider_disclosure_required', 'Read and acknowledge the current reviewer provider information before submitting an answer.', 428);
+      return errorResponse('provider_disclosure_required', `Read and acknowledge the current ${outcome.role} provider information before continuing.`, 428);
     case 'accepted':
     case 'completed': {
       if (outcome.queueWorkId) {

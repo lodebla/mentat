@@ -18,6 +18,7 @@ let warningResponses = 0;
 let invalidPatchResponses = 0;
 let providerFaults = 0;
 let providerCalls = 0;
+let chainedRoadmap = false;
 let holdProvider: (() => void) | null = null;
 let releaseProvider: (() => void) | null = null;
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
@@ -47,13 +48,22 @@ beforeAll(async () => {
       if (warning) warningResponses -= 1;
       const proposal = {
         version: '1',
-        concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: invalid ? ['joins'] : [] }],
+        concepts: [
+          { id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: invalid ? ['joins'] : [] },
+          ...(chainedRoadmap ? [
+            { id: 'advanced', title: 'Join avanzate', estimatedMinutes: 30, prerequisiteIds: ['joins'] },
+            { id: 'expert', title: 'Join esperte', estimatedMinutes: 30, prerequisiteIds: ['advanced'] },
+          ] : []),
+        ],
         targets: [
           { id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 },
           { id: 't2', conceptId: 'joins', revision: '1', statement: 'Scrivere una join', requiredLevel: 3 },
           { id: 't3', conceptId: 'joins', revision: '1', statement: 'Scegliere una join', requiredLevel: 3 },
+          ...(chainedRoadmap ? ['advanced', 'expert'].flatMap((conceptId) => [1, 2, 3].map((n) => ({
+            id: `${conceptId}-${n}`, conceptId, revision: '1', statement: `Obiettivo ${conceptId} ${n}`, requiredLevel: 2,
+          }))) : []),
         ],
-        performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: warning ? [] : ['joins'] }],
+        performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: warning ? [] : [chainedRoadmap ? 'expert' : 'joins'] }],
       };
       const patch = {
         operations: [
@@ -264,6 +274,142 @@ it('recovers a received patch after worker interruption without invoking the pro
   expect(snapshot.roadmap).toEqual(before.roadmap);
   expect(providerCalls - calls).toBe(1);
 }, 120_000);
+
+it('opens an approved starting node through the shared focus command and exposes the grant', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  const before = await client.getProject(projectId);
+  const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/commands/activate_session`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ commandId: newCommandId(), expectedActivationVersion: before.focus.activationVersion, nodeId: 'joins', access: 'recommendation' }),
+  });
+  expect(response.status).toBe(200);
+  const snapshot = await client.getProject(projectId);
+  expect(snapshot.focus).toMatchObject({
+    activationVersion: before.focus.activationVersion + 1,
+    access: [{ conceptId: 'joins', mode: 'standard' }],
+  });
+}, 90_000);
+
+it('erases evidence references from learning concessions without removing unrelated learning', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  const pool = createDatabase(environment.databaseUrl).pool;
+  try {
+    const firstSessionId = (await client.getProject(projectId)).focus.activeSessionId!;
+    async function answer(sessionId: string, targetId: string) {
+      const exerciseId = crypto.randomUUID();
+      const item = {
+        itemId: `${targetId}-choice`, knowledgeTarget: targetId, targetRevision: 1, memoryMeasurement: 'none',
+        difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: 'Quale risposta è corretta?',
+        options: [{ id: `correct-${targetId}`, text: 'Corretta', correct: true }, { id: `wrong-${targetId}`, text: 'Errata', correct: false }],
+        estimatedDurationSeconds: 20, version: 1, status: 'validated',
+      };
+      await pool.query(
+        `INSERT INTO exercise_administrations (id, account_id, project_id, session_id, item, target_id, target_revision, shown_at)
+         SELECT $1, account_id, id, $2, $3::jsonb, $4, 1, now() FROM projects WHERE id = $5`,
+        [exerciseId, sessionId, JSON.stringify(item), targetId, projectId],
+      );
+      await client.submitExerciseAnswer(projectId, {
+        commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: [`correct-${targetId}`] } },
+      });
+      await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
+      const deadline = Date.now() + 30_000;
+      let exercise = await client.getExercise(projectId, exerciseId);
+      while (Date.now() < deadline && exercise.phase === 'evaluating') {
+        await delay(100);
+        exercise = await client.getExercise(projectId, exerciseId);
+      }
+      if (exercise.phase !== 'evaluated') throw new Error(`Evaluation did not complete: ${exercise.phase}`);
+      return exercise.evidence.evidenceId;
+    }
+    const erasedEvidence = await answer(firstSessionId, 't1');
+    const switched = await client.activateSession(projectId, {
+      commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'joins',
+    });
+    const otherEvidence = await answer(switched.refs.sessionId!, 't2');
+    await client.setSearchExclusion(projectId, { commandId: newCommandId(), excludeFromOtherProjectsSearch: true });
+    const before = JSON.stringify((await pool.query('SELECT fact FROM learning_concessions WHERE project_id = $1', [projectId])).rows);
+    expect(before).toContain(erasedEvidence);
+    expect(before).toContain(otherEvidence);
+    expect(JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100))).toContain('correct-t1');
+    expect(await environment.runCli(['erase', '--session', firstSessionId])).toBe('Session erased.');
+    const facts = JSON.stringify((await pool.query('SELECT fact FROM learning_concessions WHERE project_id = $1', [projectId])).rows);
+    expect(facts).not.toContain(erasedEvidence);
+    expect(facts).toContain(otherEvidence);
+    expect(facts).toContain('supporto cancellato su richiesta');
+    expect(facts).toContain('"supportDeleted":true');
+    const publicViews = JSON.stringify([await client.getProject(projectId), await client.getProjectEventHistory(projectId, undefined, 100)]);
+    expect(publicViews).not.toContain(erasedEvidence);
+    expect(publicViews).not.toContain('correct-t1');
+    expect(publicViews).toContain('correct-t2');
+  } finally {
+    await pool.end();
+  }
+}, 120_000);
+
+it('requires a voluntary request for an unrecommended node and preserves its reason across a focus race', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  const project = await client.createProject({ commandId: newCommandId(), topic: 'Percorso SQL', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
+  while ((await client.getProject(project.projectId)).status !== 'ready') await delay(100);
+  performanceId = crypto.randomUUID();
+  await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+  chainedRoadmap = true;
+  try {
+    await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    let snapshot = await client.getProject(project.projectId);
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline && snapshot.roadmap?.status !== 'proposed' && snapshot.roadmap?.status !== 'failed') {
+      await delay(100);
+      snapshot = await client.getProject(project.projectId);
+    }
+    expect(snapshot.roadmap?.status).toBe('proposed');
+    await client.approveRoadmap(project.projectId, { commandId: newCommandId(), expectedVersion: snapshot.roadmap!.version });
+  } finally {
+    chainedRoadmap = false;
+  }
+  const initial = await client.getProject(project.projectId);
+  expect(initial.focus.availability).toContainEqual(expect.objectContaining({
+    conceptId: 'advanced', availability: 'locked', isOpen: false,
+    prerequisites: [expect.objectContaining({ conceptId: 'joins', targetCount: 3, attemptedTargetCount: 0, learnedTargetCount: 0, requiredLearnedTargetCount: 2 })],
+  }));
+  await expect(client.activateSession(project.projectId, {
+    commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'advanced', access: 'recommendation',
+  })).rejects.toMatchObject({ status: 409, code: 'conflict' });
+  const command = { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'advanced', access: 'learner_request' as const };
+  const receipt = await client.activateSession(project.projectId, command);
+  const opened = await client.getProject(project.projectId);
+  expect(opened.focus.availability).toContainEqual(expect.objectContaining({ conceptId: 'advanced', availability: 'available_relaxed', isOpen: true }));
+  expect(opened.focus.availability).toContainEqual(expect.objectContaining({ conceptId: 'expert', availability: 'locked', isOpen: false }));
+  expect(opened.focus.access).toContainEqual(expect.objectContaining({
+    conceptId: 'advanced', mode: 'relaxed', requestId: command.commandId,
+    reasons: [expect.objectContaining({ prerequisiteId: 'joins', reason: 'learner_request', targetCount: 3, attemptedTargetCount: 0, learnedTargetCount: 0, requiredLearnedTargetCount: 2 })],
+  }));
+  const controller = new AbortController();
+  try {
+    const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${project.projectId}/events?after=${initial.asOfSeq}&protocol=1`, { signal: controller.signal });
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let stream = '';
+    while (!stream.includes('event: session_switched')) {
+      const chunk = await reader.read();
+      if (chunk.done) throw new Error('The project event stream ended before the activation.');
+      stream += decoder.decode(chunk.value, { stream: true });
+    }
+    expect(stream).toContain('"reason":"learner_request"');
+    expect(stream).toContain('"activationVersion":1');
+  } finally {
+    controller.abort();
+  }
+  const history = await client.getProjectEventHistory(project.projectId);
+  expect(history.events).toContainEqual(expect.objectContaining({ type: 'session_switched', seq: receipt.seq, data: expect.objectContaining({ access: opened.focus.access }) }));
+  const outcomes = await Promise.allSettled([
+    client.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'joins' }),
+    client.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'expert', access: 'learner_request' }),
+  ]);
+  expect(outcomes.filter((outcome) => outcome.status === 'fulfilled')).toHaveLength(1);
+  expect(outcomes.filter((outcome) => outcome.status === 'rejected')).toEqual([expect.objectContaining({ reason: expect.objectContaining({ status: 409, code: 'stale' }) })]);
+  expect((await client.getProject(project.projectId)).focus.activationVersion).toBe(2);
+}, 120_000);
 it('rejects direct performance changes after roadmap approval', async () => {
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
   const before = await client.getProject(projectId);
@@ -473,3 +619,16 @@ it('reports a provider failure without presenting a usable roadmap', async () =>
   expect(snapshot.roadmap).toMatchObject({ status: 'failed', proposal: null });
   expect(providerCalls).toBe(8);
 }, 120_000);
+
+it('removes learning concessions when the whole project is erased', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  const pool = createDatabase(environment.databaseUrl).pool;
+  try {
+    expect(Number((await pool.query('SELECT count(*) AS count FROM learning_concessions WHERE project_id = $1', [projectId])).rows[0].count)).toBeGreaterThan(0);
+    expect(await environment.runCli(['erase', '--project', projectId])).toBe('Project erased.');
+    expect(Number((await pool.query('SELECT count(*) AS count FROM learning_concessions WHERE project_id = $1', [projectId])).rows[0].count)).toBe(0);
+    await expect(client.getProject(projectId)).rejects.toMatchObject({ status: 404 });
+  } finally {
+    await pool.end();
+  }
+}, 90_000);

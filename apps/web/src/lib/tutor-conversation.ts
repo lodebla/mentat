@@ -1,0 +1,126 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { Value } from '@sinclair/typebox/value';
+import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
+import { appendProjectEvent, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation } from '@mentat/db';
+import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
+import { createPiModelSession, runTutorAgent, TutorProviderError, type TutorAgentAction } from '@mentat/llm';
+import { readProviderSecrets } from '../../../worker/src/provider-verifications';
+import { readLimits } from '../../../../packages/instance/src/limits';
+import type { WebRuntime } from './runtime';
+
+export async function processTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> {
+  const pool = runtime.database.pool;
+  const claim = await pool.query<{ project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string }>(
+    `UPDATE tutor_turns t SET status = 'running' FROM learning_sessions s
+     WHERE t.id = $1 AND t.status = 'accepted' AND s.id = t.session_id
+     RETURNING t.project_id, t.session_id, t.account_id, t.activation_version, s.node_id`, [turnId],
+  );
+  const turn = claim.rows[0];
+  if (!turn) return;
+  let attemptId: string | undefined;
+  try {
+    const active = (await listActiveModelConfigurations(pool)).find((entry) => entry.role === 'tutor');
+    const disclosure = await getCurrentProviderDisclosure(pool, 'tutor');
+    if (!disclosure || !await isProviderDisclosureAcknowledged(pool, turn.account_id, 'tutor', disclosure.disclosureId)) throw new Error('Tutor provider disclosure must be acknowledged.');
+    if (!active || active.verificationStatus === 'unsuitable') throw new Error('Tutor model is not available.');
+    const record = await getModelConfiguration(pool, 'tutor', active.modelConfigId);
+    if (!record) throw new Error('Tutor configuration not found.');
+    const configuration = { role: record.role, provider: record.provider, api: record.api, accessMode: record.accessMode, model: record.model, endpointCredentialId: record.endpointCredentialId, apiKeyCredentialId: record.apiKeyCredentialId, parameters: record.parameters };
+    if (!Value.Check(ModelConfigurationRequestSchema, configuration)) throw new Error('Invalid tutor model configuration.');
+    const modelConfiguration = configuration as ModelConfigurationRequest;
+    const secrets = await readProviderSecrets(runtime.vault, modelConfiguration, turn.account_id, () => runtime.clock.now());
+    const session = createPiModelSession({ configuration: modelConfiguration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
+    const conversation = await readConversation(pool, turn.project_id, turn.session_id);
+    const roadmap = await pool.query<{ proposal: unknown }>('SELECT proposal FROM project_roadmaps WHERE project_id=$1', [turn.project_id]);
+    const context = { conceptId: turn.node_id, roadmap: roadmap.rows[0]?.proposal ?? null, conversation };
+    const prior = await pool.query<{ action: string }>("SELECT action FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' ORDER BY seq DESC", [turn.session_id]);
+    let consecutiveExplains = 0;
+    for (const entry of prior.rows) { if (entry.action !== 'explain') break; consecutiveExplains++; }
+    let attemptNumber = 0;
+    let start = 0;
+    const history: CycleAttempt[] = [];
+    let waitedMs = 0;
+    let rejections = 0;
+    const invoke = () => runTutorAgent({ session, context, conceptId: turn.node_id, consecutiveExplains, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, silenceTimeoutMs: readLimits().modelSilenceMs, onInvocationStart: async () => {
+      const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
+        JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
+        WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);
+      if (!valid.rowCount) throw new Error('Tutor turn was superseded.');
+      const currentDisclosure = await getCurrentProviderDisclosure(pool, 'tutor');
+      if (!currentDisclosure || currentDisclosure.modelConfigId !== record.modelConfigId || !await isProviderDisclosureAcknowledged(pool, turn.account_id, 'tutor', currentDisclosure.disclosureId)) throw new Error('Tutor provider disclosure changed.');
+      attemptId = randomUUID();
+      attemptNumber++;
+      start = performance.now();
+      await pool.query("INSERT INTO provider_attempts (id, tutor_turn_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, cost_provenance) VALUES ($1,$2,$2,$2,$3,'tutor',$4,'sending',$5,'unknown')", [attemptId, turnId, record.modelConfigId, attemptNumber, runtime.clock.now()]);
+    }, onProvisional: async (text) => {
+      const updated = await pool.query(
+        `UPDATE provider_attempts a SET partial_text=$2, partial_text_at=$3, partial_text_retracted=false
+         FROM tutor_turns t JOIN projects p ON p.id=t.project_id JOIN learning_sessions s ON s.id=t.session_id
+         WHERE a.id=$1 AND a.tutor_turn_id=t.id AND t.status='running' AND s.status='active' AND p.activation_version=t.activation_version
+           AND a.partial_text IS DISTINCT FROM $2`,
+        [attemptId, text, runtime.clock.now()],
+      );
+      if (updated.rowCount) await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
+    }, onMessage: async (message, observed, reportedUsd, accepted, status, retryAfterMs) => {
+      const failed = message.stopReason === 'error' || message.stopReason === 'aborted';
+      const classification = classifyProviderAttempt(!failed ? { kind: 'output_received' } : status !== undefined
+        ? { kind: 'http_error', status, quotaExhausted: /insufficient[_ -]quota|quota[_ -]exhausted|out of credits/i.test(message.errorMessage ?? '') }
+        : message.stopReason === 'aborted' ? { kind: 'stopped_by_mentat', reason: 'silence' } : { kind: 'interrupted_after_send' });
+      const validation = failed ? undefined : accepted ? 'accepted' as const : 'refused' as const;
+      history.push({ class: classification.class, ...(classification.cause ? { cause: classification.cause } : {}), ...(classification.unavailability ? { unavailability: classification.unavailability } : {}), ...(validation ? { validation } : {}) });
+      const tokenUsage = observed?.input !== undefined && observed.output !== undefined ? { ...observed, input: observed.input, output: observed.output } : undefined;
+      const cost = costOfInvocation({ attemptClass: classification.class, accessMode: modelConfiguration.accessMode, ...(tokenUsage ? { usage: tokenUsage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}), ...(reportedUsd === undefined ? {} : { providerReportedUsd: reportedUsd }) });
+      await pool.query("UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15 WHERE id=$1", [attemptId, classification.class, classification.cause ?? null, validation ?? null, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities), !accepted, classification.unavailability ?? null, status ?? null, retryAfterMs ?? null]);
+      if (!accepted) await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
+    } });
+    let action: TutorAgentAction;
+    for (;;) {
+      try {
+        action = await invoke();
+        break;
+      } catch (error) {
+        if (!(error instanceof TutorProviderError)) throw error;
+        const next = decideNextInvocation('tutor', history);
+        if (next.action !== 'send') throw error;
+        if (next.reason === 'after_rejection') {
+          const wait = waitAfterRejection({ mode: 'interactive', consecutiveRejections: ++rejections, waitedMs, ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }) });
+          if (wait.action !== 'wait') throw error;
+          waitedMs += wait.waitMs;
+          await delay(wait.waitMs);
+        }
+      }
+    }
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const focus = await client.query<{ activation_version: number }>('SELECT activation_version FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
+      const stillActive = await client.query("SELECT 1 FROM learning_sessions WHERE id=$1 AND status='active'", [turn.session_id]);
+      if (focus.rows[0]?.activation_version !== turn.activation_version || !stillActive.rowCount) {
+        await client.query("UPDATE tutor_turns SET status='failed', completed_at=$2 WHERE id=$1", [turnId, runtime.clock.now()]);
+        await client.query('COMMIT');
+        return;
+      }
+      const seq = await client.query<{ seq: number }>('SELECT (COALESCE(max(seq),0)+1)::int AS seq FROM project_events WHERE project_id=$1', [turn.project_id]);
+      const entryId = randomUUID();
+      const options = action.action === 'ask' && 'response' in action.args && action.args.response.kind === 'choice' ? action.args.response.options : null;
+      await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb)", [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.presentation.message, action.action, options === null ? null : JSON.stringify(options)]);
+      await client.query("UPDATE tutor_turns SET status='completed', completed_at=$2 WHERE id=$1", [turnId, runtime.clock.now()]);
+      await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, entryId }, data: await readConversation(client, turn.project_id) });
+      await client.query('COMMIT');
+    } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
+  } catch (error) {
+    console.error('Tutor turn failed:', error);
+    if (attemptId) await pool.query("UPDATE provider_attempts SET status='failed', attempt_class='failed', completed_at=$2 WHERE id=$1 AND status='sending'", [attemptId, runtime.clock.now()]);
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
+      const failed = await client.query("UPDATE tutor_turns SET status='failed', completed_at=$2 WHERE id=$1 AND status='running' RETURNING id", [turnId, runtime.clock.now()]);
+      if (failed.rowCount) {
+        await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId }, data: await readConversation(client, turn.project_id) });
+      }
+      await client.query('COMMIT');
+    } catch (failure) { await client.query('ROLLBACK'); throw failure; } finally { client.release(); }
+  }
+}

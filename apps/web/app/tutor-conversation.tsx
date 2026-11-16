@@ -1,0 +1,86 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import type { ProjectSnapshot, SendTutorMessageRequest } from '@mentat/contract';
+import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
+import type { ProvisionalDisplay } from './provisional-state';
+
+export function TutorConversation({ snapshot, provisionals }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[] }) {
+  const client = useMemo(() => new MentatClient(), []);
+  const [text, setText] = useState('');
+  const [pending, setPending] = useState(false);
+  const [message, setMessage] = useState('');
+  const startingSession = useRef<string | null>(null);
+  const retryCommand = useRef<SendTutorMessageRequest | null>(null);
+  const [waitingAfter, setWaitingAfter] = useState<number | null>(null);
+  const sessionId = snapshot.focus.activeSessionId;
+  const conversation = snapshot.conversation?.sessionId === sessionId ? snapshot.conversation.entries : [];
+  const latest = conversation.at(-1);
+  const responding = waitingAfter !== null || (snapshot.conversation?.sessionId === sessionId && snapshot.conversation.status === 'responding');
+  useEffect(() => {
+    if (waitingAfter !== null && (snapshot.conversation?.status === 'failed' || conversation.some((entry) => entry.author === 'tutor' && entry.seq > waitingAfter))) setWaitingAfter(null);
+  }, [conversation, snapshot.conversation?.status, waitingAfter]);
+  useEffect(() => {
+    if (!sessionId || snapshot.conversation?.sessionId !== sessionId || snapshot.conversation.status !== 'idle' || snapshot.conversation.entries.length || startingSession.current === sessionId) return;
+    startingSession.current = sessionId;
+    setPending(true);
+    void client.startTutor(snapshot.projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion })
+      .then((receipt) => { setWaitingAfter(receipt.seq); })
+      .catch((error: unknown) => {
+        if (error instanceof MentatApiError && error.code === 'conflict') return;
+        setMessage(error instanceof MentatApiError && error.code === 'provider_disclosure_required'
+          ? 'Prima di iniziare, leggi e conferma le informazioni sul provider nella pagina Account.'
+          : 'Non è stato possibile avviare il Tutor.');
+      })
+      .finally(() => setPending(false));
+  }, [client, sessionId, snapshot.conversation, snapshot.focus.activationVersion, snapshot.projectId]);
+  useEffect(() => { setWaitingAfter(null); setMessage(''); }, [sessionId]);
+
+  async function send(value: string) {
+    if (!sessionId || !value.trim() || pending || responding) return;
+    setPending(true);
+    setMessage('');
+    try {
+      const previous = retryCommand.current;
+      const command = previous && previous.sessionId === sessionId && previous.expectedActivationVersion === snapshot.focus.activationVersion && previous.text === value
+        ? previous : { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value };
+      retryCommand.current = command;
+      const receipt = await client.sendTutorMessage(snapshot.projectId, command);
+      retryCommand.current = null;
+      setWaitingAfter(receipt.seq);
+      setText((current) => current === value ? '' : current);
+    } catch (error) {
+      if (error instanceof MentatApiError && error.status < 500) retryCommand.current = null;
+      setMessage(error instanceof MentatApiError && error.code === 'provider_disclosure_required'
+        ? 'Prima di iniziare, leggi e conferma le informazioni sul provider nella pagina Account.'
+        : 'Il messaggio non è stato inviato. Riprova.');
+    } finally { setPending(false); }
+  }
+  function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); void send(text); }
+  function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing || (event.shiftKey && !event.ctrlKey && !event.metaKey)) return;
+    event.preventDefault();
+    void send(text);
+  }
+  return <section aria-label="Conversazione di studio">
+    <h2>Conversazione</h2>
+      {snapshot.conversation?.status === 'failed' && <p role="alert">Il Tutor non è riuscito a rispondere. Puoi scrivere un nuovo messaggio.</p>}
+    {!sessionId ? <p>Scegli un nodo dalla mappa per iniziare.</p> : <>
+      <div aria-live="polite" aria-relevant="additions text">
+        {conversation.map((entry) => <div key={entry.entryId}><p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p></div>)}
+      </div>
+      {provisionals.map((provisional) => provisional.state === 'revising'
+        ? <p key={provisional.turnId} role="status">Il Tutor sta riformulando…</p>
+        : provisional.text ? <p key={provisional.turnId} aria-hidden="true"><strong>Tutor:</strong> {provisional.text}</p> : null)}
+      {latest?.author === 'tutor' && latest.action === 'ask' && latest.options && <div aria-label="Opzioni di risposta">{latest.options.map((option) => <button key={option} type="button" disabled={pending || responding} onClick={() => void send(option)}>{option}</button>)}</div>}
+      {responding && <p role="status">Il Tutor sta rispondendo…</p>}
+      <form onSubmit={submit}>
+        <label htmlFor={`tutor-message-${snapshot.projectId}`}>Messaggio al Tutor</label>
+        <textarea id={`tutor-message-${snapshot.projectId}`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
+        <p>Invio per inviare; Maiusc+Invio per andare a capo.</p>
+        <button type="submit" disabled={pending || responding || !text.trim()}>Invia</button>
+      </form>
+      {message && <p role="alert">{message} <a href="/account">Account</a></p>}
+    </>}
+  </section>;
+}

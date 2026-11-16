@@ -73,7 +73,7 @@ export async function POST(request: Request): Promise<Response> {
     topic: input.topic,
     goal: input.goal,
     excludeFromOtherProjectsSearch: false,
-    focus: { projectId, activationVersion: 0, activeSessionId: null, sessions: [] },
+    focus: { projectId, activationVersion: 0, activeSessionId: null, sessions: [], availability: [], access: [] },
     status: 'creating' as const,
     asOfSeq: 1,
     createdAt: acceptedAt,

@@ -21,6 +21,7 @@ interface PendingFocusCommand {
   readonly expectedActivationVersion: number;
   readonly nodeId: string;
   readonly sessionId?: string;
+  readonly access?: 'recommendation' | 'learner_request';
 }
 
 function isPendingCommand(value: unknown): value is PendingCommand {
@@ -281,7 +282,24 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       }
       return;
     }
+    if (event.type === 'conversation_updated') {
+      setProjectSnapshots((current) => {
+        const existing = current.get(event.projectId);
+        if (!existing || existing.asOfSeq > event.seq) return current;
+        return new Map(current).set(event.projectId, { ...existing, conversation: event.data, asOfSeq: event.seq });
+      });
+      if (event.data.status !== 'responding' && event.refs.turnId) {
+        const turnId = event.refs.turnId;
+        setProvisionalTurns((current) => {
+          const next = new Map(current);
+          next.delete(provisionalKey(event.projectId, 'turn', turnId));
+          return next;
+        });
+      }
+      return;
+    }
     if (event.type === 'session_switched') {
+      setProvisionalTurns((current) => new Map([...current].filter(([key]) => !key.startsWith(`${event.projectId}:turn:`))));
       setProjects((current) => current.map((project) => project.projectId === event.projectId
         ? { ...project, asOfSeq: Math.max(project.asOfSeq, event.seq) }
         : project));
@@ -289,6 +307,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         const existing = current.get(event.projectId);
         if (!existing || existing.asOfSeq > event.seq) return current;
         return new Map(current).set(event.projectId, { ...existing, focus: event.data, asOfSeq: event.seq });
+      });
+      void client.getProject(event.projectId).then((snapshot) => {
+        if (active.current) applySnapshot(snapshot);
+      }).catch(() => {
+        if (active.current) setMessage('Ricarica il progetto per ritrovare la conversazione.');
       });
       const activeSession = event.data.sessions.find((session) => session.sessionId === event.data.activeSessionId);
       if (!staleFocusProjects.current.has(event.projectId)) {
@@ -421,20 +444,21 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     }
   }
 
-  async function changeFocus(projectId: string, nodeId: string, sessionId?: string) {
+  async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request') {
     const snapshot = projectSnapshots.get(projectId);
     const destinationNodeId = nodeId.trim();
     if (!snapshot || !destinationNodeId) return;
     staleFocusProjects.current.delete(projectId);
 
     const previous = pendingFocusCommands.current.get(projectId);
-    const command = previous && previous.nodeId === destinationNodeId && previous.sessionId === sessionId
+    const command = previous && previous.nodeId === destinationNodeId && previous.sessionId === sessionId && previous.access === access
       ? previous
       : {
           commandId: newCommandId(),
           expectedActivationVersion: snapshot.focus.activationVersion,
           nodeId: destinationNodeId,
           ...(sessionId ? { sessionId } : {}),
+          ...(access ? { access } : {}),
         };
     pendingFocusCommands.current.set(projectId, command);
     setBusy(true);
@@ -738,7 +762,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
-                    <RoadmapMap snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null)} client={client} onReload={applySnapshot} onChoose={(nodeId, access) => {
+                      const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
+                      void changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
+                    }} />
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
                       <h3>Informazioni sul percorso</h3>
@@ -997,7 +1024,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                 )}
               </section>
             )}
-                {provisionals.map(([key, provisional]) => (
+                {provisionals.filter(([, provisional]) => provisional.workId !== null).map(([key, provisional]) => (
                   <section key={key}
                     aria-label={provisional.workId ? `Stato del lavoro per ${project.topic}` : `Stato provvisorio del Tutor per ${project.topic}`}
                     data-testid="provisional-response"
