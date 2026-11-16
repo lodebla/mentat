@@ -713,7 +713,7 @@ export const exerciseAdministrations = pgTable(
     sessionId: uuid('session_id'),
     item: jsonb('item').$type<Record<string, unknown>>().notNull(),
     targetId: text('target_id').notNull(),
-    targetRevision: integer('target_revision').notNull(),
+    targetRevision: text('target_revision').notNull(),
     snapshotId: text('snapshot_id'),
     shownAt: timestamp('shown_at', { withTimezone: true, mode: 'date' }).notNull(),
     version: integer('version').notNull().default(1),
@@ -726,6 +726,9 @@ export const exerciseAdministrations = pgTable(
     perceivedDifficulty: text('perceived_difficulty'),
     difficultySkipReason: text('difficulty_skip_reason'),
     difficultyReportedAt: timestamp('difficulty_reported_at', { withTimezone: true, mode: 'date' }),
+    selectionDecision: jsonb('selection_decision'),
+    eloPrediction: jsonb('elo_prediction'),
+    eloUpdate: jsonb('elo_update'),
   },
   (table) => [
     check('exercise_administrations_status_check', sql`${table.evaluationStatus} in ('awaiting_answer', 'pending', 'evaluated', 'error')`),
@@ -773,7 +776,7 @@ export const exerciseEvidences = pgTable(
     accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
     projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
     targetId: text('target_id').notNull(),
-    targetRevision: integer('target_revision').notNull(),
+    targetRevision: text('target_revision').notNull(),
     snapshotId: text('snapshot_id'),
     outcome: text('outcome').notNull(),
     criteria: jsonb('criteria').$type<{ id: string; met: boolean }[]>().notNull(),
@@ -784,6 +787,10 @@ export const exerciseEvidences = pgTable(
     closedScorerVersion: text('closed_scorer_version'),
     engineVersion: text('engine_version').notNull(),
     policyVersion: text('policy_version').notNull(),
+    recallOutcome: text('recall_outcome'),
+    fsrsRating: integer('fsrs_rating'),
+    recallRuleVersion: text('recall_rule_version'),
+    schedulerPolicyVersion: text('scheduler_policy_version'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
   },
   (table) => [
@@ -819,3 +826,31 @@ export const reviewBudgetReservations = pgTable(
   },
   (table) => [uniqueIndex('review_budget_reservations_command_unique').on(table.accountId, table.commandId)],
 );
+
+export const targetMemoryStates = pgTable('target_memory_states', {
+  projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  targetId: text('target_id').notNull(),
+  targetRevision: text('target_revision').notNull(),
+  lastEventSeq: integer('last_event_seq').notNull(),
+  memory: jsonb('memory').notNull(),
+  policy: jsonb('policy').notNull(),
+}, (table) => [uniqueIndex('target_memory_states_identity').on(table.projectId, table.targetId, table.targetRevision)]);
+
+export const memorySnapshots = pgTable('memory_snapshots', {
+  id: uuid('id').primaryKey(),
+  projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  exerciseId: uuid('exercise_id').references(() => exerciseAdministrations.id, { onDelete: 'cascade' }),
+  eventId: uuid('event_id').notNull(),
+  eventSeq: integer('event_seq').notNull(),
+  targetId: text('target_id').notNull(),
+  targetRevision: text('target_revision').notNull(),
+  memory: jsonb('memory').notNull(),
+  policy: jsonb('policy').notNull(),
+  learning: jsonb('learning'),
+}, (table) => [uniqueIndex('memory_snapshots_event_identity').on(table.eventId, table.targetId, table.targetRevision)]);
+
+export const projectLearningCache = pgTable('project_learning_cache', {
+  projectId: uuid('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),
+  lastEventSeq: integer('last_event_seq').notNull(),
+  learning: jsonb('learning').notNull(),
+});

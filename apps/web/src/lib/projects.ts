@@ -6,7 +6,7 @@ import type {
   RepositoryImportState,
   RepositoryReference,
 } from '@mentat/contract';
-import { readConversation, readProjectSessionFocus, type DatabaseConnection } from '@mentat/db';
+import { buildExerciseView, readConversation, readProjectSessionFocus, type DatabaseConnection } from '@mentat/db';
 
 interface ProjectSnapshotRow {
   id: string;
@@ -168,6 +168,16 @@ export async function readProjectSnapshot(
     }
 
     const focus = await readProjectSessionFocus(client, projectId);
+    const administrations = await client.query<{ id: string }>(`SELECT a.id FROM exercise_administrations a WHERE a.project_id = $1
+      ORDER BY a.shown_at, (SELECT min(e.seq) FROM project_events e WHERE e.project_id = a.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = a.id::text), a.id`, [projectId]);
+    const exercises = await Promise.all(administrations.rows.map(({ id }) => buildExerciseView(client, id)));
+    const learning = await client.query<{ learning: Record<string, unknown> }>('SELECT learning FROM project_learning_cache WHERE project_id = $1', [projectId]);
+    const memory = await client.query<{ view: Record<string, unknown> }>(
+      `SELECT jsonb_build_object('targetId', m.target_id, 'targetRevision', m.target_revision, 'lastEventSeq', m.last_event_seq,
+        'memory', m.memory, 'policy', m.policy - 'configuration') AS view FROM target_memory_states m JOIN project_roadmaps r ON r.project_id = m.project_id
+        WHERE m.project_id = $1 AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.proposal->'targets') t WHERE t->>'id' = m.target_id AND t->>'revision' = m.target_revision)
+        ORDER BY m.target_id`, [projectId],
+    );
     const repositorySource = project.source_id && project.source_url && project.source_ref
       && project.snapshot_id && project.snapshot_commit && project.snapshot_ref
       && project.snapshot_created_at && project.snapshot_counts && project.snapshot_report
@@ -227,6 +237,9 @@ export async function readProjectSnapshot(
       ...(project.roadmap ? { roadmap: project.roadmap } : {}),
       ...(project.roadmap_patch ? { roadmapPatch: project.roadmap_patch } : {}),
       exercisePreparations: project.exercise_preparations,
+      exercises: exercises.filter((view) => view !== null) as NonNullable<ProjectSnapshot['exercises']>,
+      ...(learning.rows[0] ? { learning: learning.rows[0].learning } : {}),
+      memory: memory.rows.map(({ view }) => view),
       ...(project.performance_version !== null && project.performance_confirmed !== null
         ? { performances: {
             version: project.performance_version, confirmed: project.performance_confirmed,

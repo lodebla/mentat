@@ -1,5 +1,5 @@
 import { calculateLearningState } from '@mentat/engine';
-import type { AccessRequest, Evidence, LearningConcession, LearningResult, LearningState, RoadmapStructure } from '@mentat/engine';
+import type { AccessRequest, Evidence, LearningConcession, LearningResult, LearningState, MemorySnapshot, ReconstructedMemoryState, RoadmapStructure } from '@mentat/engine';
 import type { Pool, PoolClient } from 'pg';
 
 type Queryable = Pool | PoolClient;
@@ -27,7 +27,7 @@ export async function calculateProjectLearning(
   const mutable = {
     targetStarted: [...state.targetStarted], targetAttempted: [...state.targetAttempted], targetLearned: [...state.targetLearned],
     conceptLearned: [...state.conceptLearned], accessGranted: [...state.accessGranted], relaxedUnlocks: [...state.relaxedUnlocks],
-    mastery: [], memory: [],
+    mastery: [], memory: [] as MemorySnapshot[],
   };
   for (const { fact } of facts.rows) {
     switch (fact.type) {
@@ -39,8 +39,22 @@ export async function calculateProjectLearning(
       case 'RelaxedUnlock': mutable.relaxedUnlocks.push(fact); break;
     }
   }
+  const memories = await client.query<{ memory: ReconstructedMemoryState }>(
+    'SELECT memory FROM target_memory_states WHERE project_id = $1', [projectId],
+  );
+  mutable.memory = memories.rows.map(({ memory }) => memory.status === 'scheduled'
+    ? { targetId: memory.targetId, targetRevision: memory.targetRevision, status: 'scheduled',
+        dueAt: memory.dueAt, lastRecallAt: memory.lastMemoryReviewAt, supportEvidenceIds: memory.supportEvidenceIds,
+        schedulerVersion: memory.schedulerPolicyVersion }
+    : { targetId: memory.targetId, targetRevision: memory.targetRevision, status: 'unknown', dueAt: null });
+  const evidence = await readProjectEvidence(client, projectId);
+  return calculateLearningState({ roadmap: roadmap.rows[0].proposal, state: mutable,
+    facts: { evidence, validityEvents: [], pretestOrientations: [], ...(accessRequest ? { accessRequest } : {}) }, parameters, now });
+}
+
+export async function readProjectEvidence(client: Queryable, projectId: string): Promise<Evidence[]> {
   const rows = await client.query<{
-    id: string; exercise_id: string; target_id: string; target_revision: number; snapshot_id: string | null;
+    id: string; exercise_id: string; target_id: string; target_revision: string; snapshot_id: string | null;
     outcome: 'pass' | 'partial' | 'fail'; answered_at: Date; created_at: Date; reviewer_version: string | null;
     engine_version: string; policy_version: string; perceived_difficulty: Evidence['perceivedDifficulty'];
     item: { itemId: string; version: number; level: 1 | 2 | 3 }; answer: { kind: string }; sequence: number;
@@ -50,7 +64,7 @@ export async function calculateProjectLearning(
      LEFT JOIN work_items w ON w.id = (SELECT work_id FROM exercise_evaluation_runs WHERE id = e.evaluation_run_id)
      WHERE e.project_id = $1 ORDER BY e.answered_at, e.id`, [projectId],
   );
-  const evidence: Evidence[] = rows.rows.map((row) => ({
+  return rows.rows.map((row) => ({
     id: row.id, administrationId: row.exercise_id, poolItemId: row.item.itemId,
     poolItemVersion: String(row.item.version), targetId: row.target_id, targetRevision: String(row.target_revision),
     snapshotId: row.snapshot_id, level: row.item.level, administrationType: 'exercise', response: JSON.stringify(row.answer),
@@ -59,8 +73,6 @@ export async function calculateProjectLearning(
     afterClarification: false, perceivedDifficulty: row.perceived_difficulty, reviewerVersion: row.reviewer_version,
     engineVersion: row.engine_version, policyVersion: row.policy_version,
   }));
-  return calculateLearningState({ roadmap: roadmap.rows[0].proposal, state: mutable,
-    facts: { evidence, validityEvents: [], pretestOrientations: [], ...(accessRequest ? { accessRequest } : {}) }, parameters, now });
 }
 
 export async function persistProjectLearning(client: Queryable, projectId: string, result: LearningResult): Promise<void> {
