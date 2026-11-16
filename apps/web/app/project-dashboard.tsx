@@ -214,6 +214,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       || event.type === 'roadmap_generation_completed'
       || event.type === 'roadmap_generation_failed'
       || event.type === 'roadmap_approved'
+      || event.type === 'roadmap_patch_requested'
+      || event.type === 'roadmap_patch_proposed'
+      || event.type === 'roadmap_patch_failed'
       || event.type === 'project_search_exclusion_changed'
     ) {
       applySnapshot(event.data);
@@ -265,6 +268,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         setMessage('La generazione della roadmap non è riuscita.');
       } else if (event.type === 'roadmap_approved') {
         setMessage('Roadmap approvata e confermata.');
+      } else if (event.type === 'roadmap_patch_requested') {
+        setMessage('Proposta di patch in preparazione.');
+      } else if (event.type === 'roadmap_patch_proposed') {
+        setMessage('La proposta di patch è pronta da esaminare.');
+      } else if (event.type === 'roadmap_patch_failed') {
+        setMessage('La proposta di patch non è riuscita.');
       } else if (event.type === 'project_search_exclusion_changed') {
         setMessage('Preferenza di ricerca salvata.');
       } else {
@@ -753,7 +762,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
-                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null)} onChoose={(nodeId, access) => {
+                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null)} client={client} onReload={applySnapshot} onChoose={(nodeId, access) => {
                       const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
                       void changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
                     }} />
@@ -761,7 +770,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
                       <h3>Informazioni sul percorso</h3>
                       <p>Proposta di partenza: non ancora disponibile.</p>
-                      <p>Patch pendenti e revisioni: non ancora disponibili.</p>
+                      {!snapshot.roadmapPatch && <p>Patch pendenti: nessuna.</p>}
                       <p>Progresso storico e padronanza corrente: non ancora disponibili.</p>
                       <p>Memoria e piano di review: non ancora disponibili.</p>
                     </section>
