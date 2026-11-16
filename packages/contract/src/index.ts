@@ -687,6 +687,8 @@ export const PrepareExerciseRequestSchema = Type.Object({
   level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
 }, { additionalProperties: false });
 export type PrepareExerciseRequest = Static<typeof PrepareExerciseRequestSchema>;
+export const AdministerExerciseRequestSchema = PrepareExerciseRequestSchema;
+export type AdministerExerciseRequest = Static<typeof AdministerExerciseRequestSchema>;
 export const ExercisePreparationViewSchema = Type.Object({
   workId: UuidSchema,
   targetId: Type.String({ minLength: 1 }),
@@ -716,7 +718,7 @@ export const ConversationEntrySchema = Type.Object({
   seq: Type.Integer({ minimum: 1 }),
   author: Type.Union([Type.Literal('learner'), Type.Literal('tutor')]),
   text: Type.String(),
-  action: Type.Optional(Type.Union([Type.Literal('ask'), Type.Literal('explain')])),
+  action: Type.Optional(Type.Union([Type.Literal('ask'), Type.Literal('explain'), Type.Literal('exercise')])),
   options: Type.Optional(Type.Array(Type.String())),
 }, { additionalProperties: false });
 export const ConversationSchema = Type.Object({
@@ -748,6 +750,9 @@ export const ProjectSnapshotSchema = Type.Object(
     roadmapPatch: Type.Optional(RoadmapPatchViewSchema),
     excludeFromOtherProjectsSearch: Type.Optional(Type.Boolean()),
     exercisePreparations: Type.Optional(Type.Array(ExercisePreparationViewSchema)),
+    exercises: Type.Optional(Type.Array(ExerciseViewSchema)),
+    learning: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+    memory: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Unknown()))),
     archivedAt: Type.Optional(Type.Union([IsoDateTimeSchema, Type.Null()])),
   },
   { additionalProperties: false },
@@ -838,6 +843,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('exercise_preparation_accepted', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_preparation_completed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_preparation_failed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('exercise_administered', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_answer_submitted', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_difficulty_closed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_completed', ExerciseViewSchema),

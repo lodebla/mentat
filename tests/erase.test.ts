@@ -44,7 +44,10 @@ async function insertSessionFacts(input: {
         `INSERT INTO exercise_administrations
            (id, account_id, project_id, item, target_id, target_revision, shown_at)
          VALUES ($1, $2, $3, $4::jsonb, $5, 1, $6)`,
-        [input.exerciseId, ownerAccountId, input.projectId, JSON.stringify({ itemId: 'erasure-fixture' }), 'erasure-fixture', now],
+        [input.exerciseId, ownerAccountId, input.projectId, JSON.stringify({ itemId: 'erasure-fixture', knowledgeTarget: 'erasure-fixture', targetRevision: '1',
+          type: 'open_short', level: 2, memoryMeasurement: 'none', difficultyBand: 'intermediate', prompt: 'Spiega il comportamento.',
+          referenceAnswer: 'Risposta di riferimento.', evaluation: { criteria: [{ id: 'c1', text: 'Indica la causa.' }, { id: 'c2', text: 'Indica l’effetto.' }] },
+          estimatedDurationSeconds: 30, version: 1, status: 'validated' }), 'erasure-fixture', now],
       );
 
       const sessionEvents = await client.query<{ seq: number }>(
@@ -82,7 +85,7 @@ async function insertSessionFacts(input: {
         exerciseId: input.exerciseId,
         projectId: input.projectId,
         targetId: 'erasure-fixture',
-        targetRevision: 1,
+        targetRevision: '1',
         version: 1,
         answer: { kind: 'answer', response: { type: 'open_short', text: input.responseText } },
         answeredAt: now.toISOString(),
