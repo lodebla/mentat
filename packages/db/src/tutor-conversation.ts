@@ -8,8 +8,8 @@ type Queryable = Pool | PoolClient;
 export async function readConversation(client: Queryable, projectId: string, requestedSessionId?: string): Promise<Record<string, unknown>> {
   const active = requestedSessionId ? null : await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [projectId]);
   const sessionId = requestedSessionId ?? active?.rows[0]?.id ?? null;
-  const entries = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null }>(
-    'SELECT id, session_id, seq, author, text, action, options FROM tutor_entries WHERE session_id = $1 ORDER BY seq', [sessionId],
+  const entries = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null; interrupted: boolean }>(
+    'SELECT id, session_id, seq, author, text, action, options, interrupted FROM tutor_entries WHERE session_id = $1 ORDER BY seq', [sessionId],
   ) : { rows: [] };
   const latest = sessionId ? await client.query<{ status: string; unavailability: string | null; retry_after_ms: number | null; completed_at: Date | null }>(
     `SELECT t.status, attempt.unavailability, attempt.retry_after_ms, attempt.completed_at
@@ -33,7 +33,31 @@ export async function readConversation(client: Queryable, projectId: string, req
         : failure?.unavailability === 'provider_busy'
           ? 'Il provider è ancora occupato. Riprova più tardi'
           : 'Il Tutor non è riuscito a rispondere';
-  return { sessionId, status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle', ...(status === 'failed' ? { message } : {}), ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}), entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text, ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}) })) };
+  return { sessionId, status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle', ...(status === 'failed' ? { message } : {}), ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}), entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text, ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}) })) };
+}
+
+/** A visible interruption is product history, independent of expiring provider logs. */
+export async function recordTutorInterruption(pool: Pool, turnId: string, attemptId: string, now: Date): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const turn = await client.query<{ project_id: string; session_id: string }>(
+      `SELECT t.project_id, t.session_id FROM tutor_turns t JOIN projects p ON p.id=t.project_id
+       JOIN learning_sessions s ON s.id=t.session_id
+       WHERE t.id=$1 AND t.status='running' AND s.status='active' AND p.activation_version=t.activation_version FOR UPDATE OF p`, [turnId]);
+    const row = turn.rows[0];
+    if (row) {
+      const inserted = await client.query(
+        `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, interrupted)
+         SELECT a.id, $3, $4, $1, (SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$4), 'tutor', a.partial_text, true
+         FROM provider_attempts a WHERE a.id=$2 AND a.tutor_turn_id=$1 AND COALESCE(a.partial_text,'')<>''
+         ON CONFLICT (id) DO NOTHING`, [turnId, attemptId, row.session_id, row.project_id]);
+      if (inserted.rowCount) await appendProjectEvent(client, { projectId: row.project_id, sessionId: row.session_id,
+        type: 'conversation_updated', now, refs: { projectId: row.project_id, sessionId: row.session_id, turnId },
+        data: await readConversation(client, row.project_id) });
+    }
+    await client.query('COMMIT');
+  } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
 }
 
 export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId: string; expectedActivationVersion: number; text?: string; retry?: boolean; now: Date }): Promise<CommandOutcome> {
