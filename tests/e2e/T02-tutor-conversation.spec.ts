@@ -71,7 +71,10 @@ test('the study conversation accepts keyboard shortcuts and survives reopening',
     await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect(dialog.getByText(/Sessione/)).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Indietro', exact: true }).click();
+    const starting = page.waitForResponse((response) => response.url().endsWith('/commands/start_tutor'));
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    const started = await starting;
+    expect(await started.json()).toMatchObject({ status: 'accepted' });
     const chat = page.getByRole('region', { name: 'Conversazione di studio' });
     const composer = chat.getByLabel('Messaggio al Tutor');
     await expect(chat.getByText('Che cosa proveresti per primo?')).toHaveCount(1);

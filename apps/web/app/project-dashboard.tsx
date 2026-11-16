@@ -295,6 +295,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         setProvisionalTurns((current) => {
           const next = new Map(current);
           next.delete(provisionalKey(event.projectId, 'turn', turnId));
+          next.delete(`${provisionalKey(event.projectId, 'turn', turnId)}:reads`);
           return next;
         });
       }
