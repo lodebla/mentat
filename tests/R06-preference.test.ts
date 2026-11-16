@@ -41,3 +41,20 @@ it('keeps the preference in the later project-created event', async () => {
   const history = await client.getProjectEventHistory(created.projectId);
   expect(history.events.filter((event) => event.type === 'project_created')).toMatchObject([{ data: { excludeFromOtherProjectsSearch: true } }]);
 }, 120_000);
+
+it('does not let another account change or read the preference of a project', async () => {
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  const created = await client.createProject({ commandId: newCommandId(), topic: 'Privato', goal: { expectedKnowledge: 'Dati', expectedCapabilities: 'Usarli' } });
+  while ((await client.getProject(created.projectId)).status !== 'ready') await delay(100);
+  const ownerCookie = cookie;
+  await client.createAccount({ email: 'r06-other@example.test', password: 'another-long-password', birthYear: 1990 });
+  cookie = '';
+  await client.login({ identifier: 'r06-other@example.test', password: 'another-long-password' });
+  await expect(client.setSearchExclusion(created.projectId, { commandId: newCommandId(), excludeFromOtherProjectsSearch: true })).rejects.toMatchObject({ status: 404 });
+  await expect(client.getProject(created.projectId)).rejects.toMatchObject({ status: 404 });
+  await expect(client.getProjectEventHistory(created.projectId)).rejects.toMatchObject({ status: 404 });
+  cookie = ownerCookie;
+  expect(await client.getProject(created.projectId)).toMatchObject({ excludeFromOtherProjectsSearch: false });
+  const history = await client.getProjectEventHistory(created.projectId);
+  expect(history.events.filter((event) => event.type === 'project_search_exclusion_changed')).toEqual([]);
+}, 120_000);
