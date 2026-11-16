@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
-import { appendProjectEvent, calculateProjectLearning, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation } from '@mentat/db';
+import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
 import type { RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, runTutorAgent, TutorProviderError, type TutorAgentAction } from '@mentat/llm';
@@ -60,6 +60,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
   let turnFirstTokenMs: number | null = null;
   let modelConfigId: string | null = null;
   let outcome: 'completed' | 'superseded' | 'failed' = 'failed';
+  let partialSaveTimer: NodeJS.Timeout | undefined;
   try {
     const active = (await listActiveModelConfigurations(pool)).find((entry) => entry.role === 'tutor');
     const disclosure = await getCurrentProviderDisclosure(pool, 'tutor');
@@ -131,6 +132,26 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     let waitedMs = 0;
     let rejections = 0;
     const limits = readLimits();
+    let partialText = '';
+    let persistedText = '';
+    let partialSave = Promise.resolve();
+    let partialSaveError: unknown;
+    const savePartialText = () => {
+      partialSave = partialSave.then(async () => {
+        const text = partialText;
+        if (!attemptId || !text || text === persistedText) return;
+        const updated = await pool.query(
+          `UPDATE provider_attempts a SET partial_text=$2, partial_text_at=$3
+           FROM tutor_turns t JOIN projects p ON p.id=t.project_id JOIN learning_sessions s ON s.id=t.session_id
+           WHERE a.id=$1 AND a.tutor_turn_id=t.id AND t.status='running' AND s.status='active'
+             AND p.activation_version=t.activation_version AND NOT a.partial_text_retracted`,
+          [attemptId, text, runtime.clock.now()],
+        );
+        persistedText = text;
+        if (updated.rowCount) await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
+      }).catch((error: unknown) => { partialSaveError = error; });
+      return partialSave;
+    };
     const invoke = () => runTutorAgent({ session, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository: project.rows[0]?.has_repository ?? false, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
         JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
@@ -143,16 +164,15 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       start = performance.now();
       firstTokenMs = null;
       await pool.query("INSERT INTO provider_attempts (id, tutor_turn_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, cost_provenance) VALUES ($1,$2,$2,$2,$3,'tutor',$4,'sending',$5,'unknown')", [attemptId, turnId, record.modelConfigId, attemptNumber, runtime.clock.now()]);
+      partialText = '';
+      persistedText = '';
+      partialSaveTimer = setInterval(() => void savePartialText(), limits.tutorPartialSaveMs);
     }, onFirstToken: async () => { firstTokenMs = Math.round(performance.now() - start); turnFirstTokenMs ??= Math.round(performance.now() - turnStart); }, onProvisional: async (text) => {
-      const updated = await pool.query(
-        `UPDATE provider_attempts a SET partial_text=$2, partial_text_at=$3, partial_text_retracted=false
-         FROM tutor_turns t JOIN projects p ON p.id=t.project_id JOIN learning_sessions s ON s.id=t.session_id
-         WHERE a.id=$1 AND a.tutor_turn_id=t.id AND t.status='running' AND s.status='active' AND p.activation_version=t.activation_version
-           AND a.partial_text IS DISTINCT FROM $2`,
-        [attemptId, text, runtime.clock.now()],
-      );
-      if (updated.rowCount) await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
+      partialText = text;
     }, onMessage: async (message, observed, reportedUsd, accepted, status, retryAfterMs, rejectionReason) => {
+      clearInterval(partialSaveTimer);
+      await savePartialText();
+      if (partialSaveError) throw partialSaveError;
       const failed = message.stopReason === 'error' || message.stopReason === 'aborted';
       const classification = classifyProviderAttempt(!failed ? { kind: 'output_received' } : status !== undefined
         ? { kind: 'http_error', status, quotaExhausted: /insufficient[_ -]quota|quota[_ -]exhausted|out of credits/i.test(message.errorMessage ?? '') }
@@ -161,7 +181,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       history.push({ class: classification.class, ...(classification.cause ? { cause: classification.cause } : {}), ...(classification.unavailability ? { unavailability: classification.unavailability } : {}), ...(validation ? { validation } : {}) });
       const tokenUsage = observed?.input !== undefined && observed.output !== undefined ? { ...observed, input: observed.input, output: observed.output } : undefined;
       const cost = costOfInvocation({ attemptClass: classification.class, accessMode: modelConfiguration.accessMode, ...(tokenUsage ? { usage: tokenUsage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}), ...(reportedUsd === undefined ? {} : { providerReportedUsd: reportedUsd }) });
-      const call = accepted && !failed ? message.content.find((part) => part.type === 'toolCall' && (part.name === 'ask' || part.name === 'explain')) : undefined;
+      const call = accepted && !failed ? message.content.find((part) => part.type === 'toolCall' && (part.name === 'ask' || part.name === 'explain' || part.name === 'exercise')) : undefined;
       const output = call?.type === 'toolCall' ? { action: call.name, args: call.arguments } : null;
       await pool.query("UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15, rejection_reason=$16, first_token_ms=$17, raw_output=$18::jsonb WHERE id=$1", [attemptId, classification.class, classification.cause ?? null, validation ?? null, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities), !accepted, classification.unavailability ?? null, status ?? null, retryAfterMs ?? null, rejectionReason ?? null, firstTokenMs, output === null ? null : JSON.stringify(output)]);
       if (!accepted) await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
@@ -198,6 +218,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       await client.query('COMMIT');
     } catch (failure) { await client.query('ROLLBACK'); throw failure; } finally { client.release(); }
   } finally {
+    clearInterval(partialSaveTimer);
     // Technical log: timings and identifiers only, never learner or Tutor text.
     console.info(JSON.stringify({ event: 'tutor_turn_finished', turnId, outcome, modelConfigId, firstTokenMs: turnFirstTokenMs, turnMs: Math.round(performance.now() - turnStart) }));
   }
@@ -222,6 +243,17 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb)", [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.presentation.message, action.action, options === null ? null : JSON.stringify(options)]);
       await client.query("UPDATE tutor_turns SET status='completed', completed_at=$2 WHERE id=$1", [turnId, runtime.clock.now()]);
       await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, entryId }, data: await readConversation(client, turn.project_id) });
+      if (action.action === 'exercise') {
+        const source = await client.query<{ command_id: string }>("SELECT command_id FROM commands WHERE project_id=$1 AND receipt->>'workId'=$2 ORDER BY seq LIMIT 1", [turn.project_id, turnId]);
+        const commandId = source.rows[0]?.command_id;
+        if (!commandId) throw new Error('Tutor turn has no originating command.');
+        const now = runtime.clock.now();
+        const input = { accountId: turn.account_id, projectId: turn.project_id, commandId,
+          targetId: action.args.knowledgeTarget, level: action.args.level, conceptId: turn.node_id, now };
+        const administration = await administerExerciseInTransaction({ client, accountId: turn.account_id, projectId: turn.project_id,
+          commandId, commandType: 'administer_exercise', payload: { targetId: input.targetId, level: input.level }, now }, input, false);
+        if (administration.kind !== 'completed') throw new Error('The requested exercise is unavailable.');
+      }
       await client.query('COMMIT');
       return 'completed';
     } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }

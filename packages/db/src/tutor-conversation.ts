@@ -31,6 +31,11 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
   const { accountId, projectId, commandId, sessionId, expectedActivationVersion, text, retry = false, now } = input;
   const payload = { sessionId, expectedActivationVersion, ...(text === undefined ? {} : { text }) };
   return runCommand(pool, { accountId, projectId, commandId, commandType: retry ? 'retry_tutor' : text === undefined ? 'start_tutor' : 'send_tutor_message', payload, now }, async (scope) => {
+    const exercise = await scope.client.query<{ id: string }>(
+      `SELECT id FROM exercise_administrations WHERE project_id = $1 AND (session_id = $2 OR session_id IS NULL)
+       AND evaluation_status IN ('awaiting_answer', 'pending') ORDER BY shown_at DESC LIMIT 1`, [projectId, sessionId],
+    );
+    if (exercise.rows[0]) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: exercise.rows[0].id, message: 'The tutor cannot provide help during an exercise.' };
     const disclosure = await getCurrentProviderDisclosure(scope.client, 'tutor', true);
     if (!disclosure) return { kind: 'invalid_request', message: 'Configure a tutor model first.' };
     if (!await isProviderDisclosureAcknowledged(scope.client, accountId, 'tutor', disclosure.disclosureId)) return { kind: 'provider_disclosure_required', role: 'tutor', disclosureId: disclosure.disclosureId };

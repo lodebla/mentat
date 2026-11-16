@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEven
 import type { ProjectSnapshot, SendTutorMessageRequest, StartTutorRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import type { ProvisionalDisplay } from './provisional-state';
+import { ExercisePanel } from './exercise-panel';
 
 export function TutorConversation({ snapshot, provisionals }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[] }) {
   const client = useMemo(() => new MentatClient(), []);
@@ -18,11 +19,13 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
   const conversation = snapshot.conversation?.sessionId === sessionId ? snapshot.conversation.entries : [];
   const latest = conversation.at(-1);
   const responding = waitingAfter !== null || (snapshot.conversation?.sessionId === sessionId && snapshot.conversation.status === 'responding');
+  const exercise = snapshot.exercises?.filter((entry) => !entry.sessionId || entry.sessionId === sessionId).at(-1);
+  const exerciseBlocking = exercise !== undefined && exercise.phase !== 'evaluated' && exercise.phase !== 'error';
   useEffect(() => {
     if (waitingAfter !== null && (snapshot.conversation?.status === 'failed' || conversation.some((entry) => entry.author === 'tutor' && entry.seq > waitingAfter))) setWaitingAfter(null);
   }, [conversation, snapshot.conversation?.status, waitingAfter]);
   useEffect(() => {
-    if (!sessionId || snapshot.conversation?.sessionId !== sessionId || snapshot.conversation.status !== 'idle' || snapshot.conversation.entries.length || startingSession.current === sessionId) return;
+    if (exerciseBlocking || !sessionId || snapshot.conversation?.sessionId !== sessionId || snapshot.conversation.status !== 'idle' || snapshot.conversation.entries.length || startingSession.current === sessionId) return;
     startingSession.current = sessionId;
     setPending(true);
     void client.startTutor(snapshot.projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion })
@@ -34,11 +37,11 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
           : 'Non è stato possibile avviare il Tutor.');
       })
       .finally(() => setPending(false));
-  }, [client, sessionId, snapshot.conversation, snapshot.focus.activationVersion, snapshot.projectId]);
+  }, [client, exerciseBlocking, sessionId, snapshot.conversation, snapshot.focus.activationVersion, snapshot.projectId]);
   useEffect(() => { setWaitingAfter(null); setMessage(''); }, [sessionId]);
 
   async function send(value: string) {
-    if (!sessionId || !value.trim() || pending || responding) return;
+    if (exerciseBlocking || !sessionId || !value.trim() || pending || responding) return;
     setPending(true);
     setMessage('');
     try {
@@ -102,14 +105,15 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
       {provisionals.map((provisional) => provisional.state === 'revising'
         ? <p key={provisional.turnId} role="status">Il Tutor sta riformulando…</p>
         : provisional.text ? <p key={provisional.turnId} aria-hidden="true"><strong>Tutor:</strong> {provisional.text}</p> : null)}
-      {latest?.author === 'tutor' && latest.action === 'ask' && latest.options && <div aria-label="Opzioni di risposta">{latest.options.map((option) => <button key={option} type="button" disabled={pending || responding} onClick={() => void send(option)}>{option}</button>)}</div>}
+      {!exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && latest.options && <div aria-label="Opzioni di risposta">{latest.options.map((option) => <button key={option} type="button" disabled={pending || responding} onClick={() => void send(option)}>{option}</button>)}</div>}
       {responding && <p role="status">Il Tutor sta rispondendo…</p>}
-      <form onSubmit={submit}>
+      {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} />}
+      {!exerciseBlocking && <form onSubmit={submit}>
         <label htmlFor={`tutor-message-${snapshot.projectId}`}>Messaggio al Tutor</label>
         <textarea id={`tutor-message-${snapshot.projectId}`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
         <p>Invio per inviare; Maiusc+Invio per andare a capo.</p>
         <button type="submit" disabled={pending || responding || !text.trim()}>Invia</button>
-      </form>
+      </form>}
       {message && <p role="alert">{message} <a href="/account">Account</a></p>}
     </>}
   </section>;

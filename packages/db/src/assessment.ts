@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import type { ExerciseItem } from '@mentat/engine';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { readObjectLifecycleEvent } from './object-lifecycle';
 
@@ -185,7 +186,7 @@ interface AdministrationRow {
   session_id: string | null;
   item: unknown;
   target_id: string;
-  target_revision: number;
+  target_revision: string;
   shown_at: Date;
   version: number;
   evaluation_status: 'awaiting_answer' | 'pending' | 'evaluated' | 'error';
@@ -236,6 +237,18 @@ function difficultyView(row: AdministrationRow): JsonObject {
   return { status: 'pending' };
 }
 
+function learnerItem(item: ExerciseItem): JsonObject {
+  const common = { itemId: item.itemId, version: item.version, type: item.type, level: item.level,
+    prompt: item.prompt, estimatedDurationSeconds: item.estimatedDurationSeconds,
+    ...(item.snapshotId ? { snapshotId: item.snapshotId } : {}), ...(item.artifacts ? { artifacts: item.artifacts } : {}) };
+  const option = ({ id, text, codeRef }: { id: string; text: string; codeRef?: unknown }) => ({ id, text, ...(codeRef ? { codeRef } : {}) });
+  if (item.type === 'multiple_choice' || item.type === 'true_false') return { ...common, options: item.options.map(option),
+    ...(item.type === 'multiple_choice' ? { multiple: item.options.filter((entry) => entry.correct).length > 1 } : {}) };
+  if (item.type === 'matching') return { ...common, leftItems: item.leftItems.map(option), rightOptions: item.rightOptions.map(option) };
+  if (item.type === 'completion') return { ...common, spaces: item.spaces.map(({ id, options }) => ({ id, ...(options ? { options: options.map(option) } : {}) })) };
+  return common;
+}
+
 /** The per-phase view of one administration; the same object is published in project events. */
 export async function buildExerciseView(client: Queryable, exerciseId: string): Promise<JsonObject | null> {
   const found = await client.query<AdministrationRow>('SELECT * FROM exercise_administrations WHERE id = $1', [exerciseId]);
@@ -244,9 +257,11 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
   const common = {
     exerciseId: row.id,
     projectId: row.project_id,
+    sessionId: row.session_id,
     targetId: row.target_id,
     targetRevision: row.target_revision,
     version: row.version,
+    item: learnerItem(row.item as ExerciseItem),
   };
   if (row.evaluation_status === 'awaiting_answer' || !row.answer || !row.answered_at) {
     return { ...common, phase: 'awaiting_answer', shownAt: row.shown_at.toISOString() };
@@ -267,13 +282,24 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
   if (row.evaluation_status === 'error') {
     return { ...submitted, phase: 'error', failure: { reason: row.failure_reason ?? 'interrupted' } };
   }
-  const evidence = await client.query<{ id: string; outcome: string; criteria: unknown }>(
-    'SELECT id, outcome, criteria FROM exercise_evidences WHERE exercise_id = $1',
-    [row.id],
-  );
+  const evidence = await client.query<{
+    id: string; outcome: string; criteria: unknown; recall_outcome: string | null; fsrs_rating: number | null;
+    recall_rule_version: string | null; scheduler_policy_version: string | null; engine_version: string;
+    closed_scorer_version: string | null; reviewer_version: string | null;
+  }>('SELECT * FROM exercise_evidences WHERE exercise_id = $1', [row.id]);
   const stored = evidence.rows[0];
   if (!stored) throw new Error('An evaluated exercise has no evidence.');
-  return { ...submitted, phase: 'evaluated', evidence: { evidenceId: stored.id, outcome: stored.outcome, criteria: stored.criteria } };
+  const snapshot = await client.query<{ memory: JsonObject; policy: JsonObject; learning: JsonObject | null; event_id: string; event_seq: number }>(
+    `SELECT memory, policy - 'configuration' AS policy, learning, event_id, event_seq FROM memory_snapshots WHERE exercise_id = $1 ORDER BY event_seq DESC LIMIT 1`, [row.id],
+  );
+  const memory = snapshot.rows[0];
+  return { ...submitted, phase: 'evaluated', solution: row.item,
+    ...(memory?.learning ? { learning: memory.learning } : {}),
+    ...(memory ? { memory: memory.memory, memorySnapshot: { eventId: memory.event_id, seq: memory.event_seq, memory: memory.memory, policy: memory.policy } } : {}),
+    evidence: { evidenceId: stored.id, outcome: stored.outcome, criteria: stored.criteria,
+      recallOutcome: stored.recall_outcome, fsrsRating: stored.fsrs_rating, recallRuleVersion: stored.recall_rule_version,
+      schedulerPolicyVersion: stored.scheduler_policy_version, engineVersion: stored.engine_version,
+      closedScorerVersion: stored.closed_scorer_version, reviewerVersion: stored.reviewer_version } };
 }
 
 export async function readExerciseView(
