@@ -11,15 +11,29 @@ export async function readConversation(client: Queryable, projectId: string, req
   const entries = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null }>(
     'SELECT id, session_id, seq, author, text, action, options FROM tutor_entries WHERE session_id = $1 ORDER BY seq', [sessionId],
   ) : { rows: [] };
-  const latest = sessionId ? await client.query<{ status: string }>(
-    `SELECT t.status FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id = t.id
-     WHERE t.session_id = $1 GROUP BY t.id ORDER BY (t.status IN ('accepted', 'running')) DESC, max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId],
+  const latest = sessionId ? await client.query<{ status: string; unavailability: string | null; retry_after_ms: number | null; completed_at: Date | null }>(
+    `SELECT t.status, attempt.unavailability, attempt.retry_after_ms, attempt.completed_at
+     FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id = t.id
+     LEFT JOIN LATERAL (SELECT unavailability, retry_after_ms, completed_at FROM provider_attempts
+       WHERE tutor_turn_id=t.id ORDER BY attempt_number DESC LIMIT 1) attempt ON true
+     WHERE t.session_id = $1 GROUP BY t.id, attempt.unavailability, attempt.retry_after_ms, attempt.completed_at
+     ORDER BY (t.status IN ('accepted', 'running')) DESC, max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId],
   ) : { rows: [] };
   const reads = sessionId ? await client.query<{ id: string; read_sources: string[] }>(
     "SELECT id, read_sources FROM tutor_turns WHERE session_id=$1 AND jsonb_array_length(read_sources)>0 ORDER BY started_at, id", [sessionId],
   ) : { rows: [] };
   const status = latest.rows[0]?.status;
-  return { sessionId, status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle', ...(status === 'failed' ? { message: 'Il Tutor non è riuscito a rispondere' } : {}), ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}), entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text, ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}) })) };
+  const failure = latest.rows[0];
+  const message = failure?.unavailability === 'reconnect_required'
+    ? 'Il tuo account non risponde più: ricollegalo o scegli un altro provider'
+    : failure?.unavailability === 'quota_exhausted'
+      ? `Quota del tuo abbonamento esaurita: si rinnova ${failure.completed_at && failure.retry_after_ms ? `alle ${new Date(failure.completed_at.getTime() + failure.retry_after_ms).toISOString()}` : 'più tardi'}`
+      : failure?.unavailability === 'misconfigured'
+        ? 'La configurazione del Tutor non è valida: contatta l’amministratore'
+        : failure?.unavailability === 'provider_busy'
+          ? 'Il provider è ancora occupato. Riprova più tardi'
+          : 'Il Tutor non è riuscito a rispondere';
+  return { sessionId, status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle', ...(status === 'failed' ? { message } : {}), ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}), entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text, ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}) })) };
 }
 
 export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId: string; expectedActivationVersion: number; text?: string; retry?: boolean; now: Date }): Promise<CommandOutcome> {
