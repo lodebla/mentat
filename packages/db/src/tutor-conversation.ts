@@ -53,7 +53,7 @@ export async function recordTutorInterruption(pool: Pool, turnId: string, attemp
          FROM provider_attempts a WHERE a.id=$2 AND a.tutor_turn_id=$1 AND COALESCE(a.partial_text,'')<>''
          ON CONFLICT (id) DO NOTHING`, [turnId, attemptId, row.session_id, row.project_id]);
       if (inserted.rowCount) await appendProjectEvent(client, { projectId: row.project_id, sessionId: row.session_id,
-        type: 'conversation_updated', now, refs: { projectId: row.project_id, sessionId: row.session_id, turnId },
+        type: 'conversation_updated', now, refs: { projectId: row.project_id, sessionId: row.session_id, turnId, entryId: attemptId },
         data: await readConversation(client, row.project_id) });
     }
     await client.query('COMMIT');

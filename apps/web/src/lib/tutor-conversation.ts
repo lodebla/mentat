@@ -162,7 +162,10 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
           const wait = waitAfterRejection({ mode: 'interactive', consecutiveRejections: ++rejections, waitedMs, ...(error.retryAfterMs === undefined ? {} : { retryAfterMs: error.retryAfterMs }) });
           if (wait.action !== 'wait') throw error;
           waitedMs += wait.waitMs;
+          await pool.query("UPDATE tutor_turns SET provider_wait_ms=$2 WHERE id=$1 AND status='running'", [turnId, wait.waitMs]);
+          await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
           await delay(wait.waitMs);
+          await pool.query('UPDATE tutor_turns SET provider_wait_ms=NULL WHERE id=$1', [turnId]);
         }
       }
     }
