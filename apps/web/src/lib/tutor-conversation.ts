@@ -118,7 +118,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       await client.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
       const failed = await client.query("UPDATE tutor_turns SET status='failed', completed_at=$2 WHERE id=$1 AND status='running' RETURNING id", [turnId, runtime.clock.now()]);
       if (failed.rowCount) {
-        await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId }, data: await readConversation(client, turn.project_id) });
+        await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId }, data: await readConversation(client, turn.project_id, turn.session_id) });
       }
       await client.query('COMMIT');
     } catch (failure) { await client.query('ROLLBACK'); throw failure; } finally { client.release(); }

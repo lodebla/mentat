@@ -15,6 +15,7 @@ const scripts: ScriptedCall[][] = [];
 const requests: string[] = [];
 let streaming: { sent: () => void; release: Promise<void> } | undefined;
 let failNextInvocation = false;
+let delayedFailure: { sent: () => void; release: Promise<void> } | undefined;
 const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
@@ -22,6 +23,16 @@ const provider = createServer((request, response) => {
   request.on('end', () => {
     requests.push(body);
     const calls = (scripts.shift() ?? [ask]).map((call, index) => ({ index, id: `call-${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
+    if (delayedFailure) {
+      const gate = delayedFailure;
+      delayedFailure = undefined;
+      gate.sent();
+      void gate.release.then(() => {
+        response.writeHead(401, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ error: { message: 'Authentication required' } }));
+      });
+      return;
+    }
     if (failNextInvocation) {
       failNextInvocation = false;
       response.writeHead(503, { 'content-type': 'application/json' });
@@ -140,6 +151,38 @@ describe('persistent tutor conversation', () => {
     expect((await fetch(`${baseUrl}/api/projects/${creation.projectId}/commands/send_tutor_message`, { method: 'POST', headers: { cookie: otherCookie, 'content-type': 'application/json' }, body: JSON.stringify({ ...command, commandId: newCommandId() }) })).status).toBe(404);
     expect(await environment.runCli(['erase', '--session', activation.refs.sessionId!])).toBe('Session erased.');
     expect(JSON.stringify(await client.getProjectEventHistory(creation.projectId, undefined, 100))).not.toContain(command.text);
+  }, 60_000);
+
+  it('keeps late failures in their originating session and erases legacy cross-session copies', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Late failure isolation', goal: { expectedKnowledge: 'Isolation', expectedCapabilities: 'Switch sessions' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const a = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const sent = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    delayedFailure = { sent: sent.resolve, release: release.promise };
+    try {
+      const first = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: a.refs.sessionId!, expectedActivationVersion: 1, text: 'Session A text' });
+      await sent.promise;
+      const b = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b' });
+      const secret = 'Session B text to erase completely';
+      const second = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: b.refs.sessionId!, expectedActivationVersion: 2, text: secret });
+      await waitForEvent(creation.projectId, second.seq, 'conversation_updated');
+      const beforeFailure = await client.getProject(creation.projectId);
+      release.resolve();
+      await waitForEvent(creation.projectId, beforeFailure.asOfSeq, 'conversation_updated');
+      const history = await client.getProjectEventHistory(creation.projectId, undefined, 100);
+      const late = history.events.filter((event) => event.type === 'conversation_updated' && event.refs.turnId === first.workId).at(-1);
+      expect(late?.data).toMatchObject({ sessionId: a.refs.sessionId, status: 'failed' });
+      expect(JSON.stringify(late)).not.toContain(secret);
+      const database = createDatabase(environment.databaseUrl);
+      try {
+        // Reproduce a flat payload written by older API versions before erasure.
+        await database.pool.query("UPDATE project_events SET data=$2::jsonb WHERE project_id=$1 AND seq=$3", [creation.projectId, JSON.stringify(beforeFailure.conversation), late!.seq]);
+      } finally { await database.pool.end(); }
+      expect(await environment.runCli(['erase', '--session', b.refs.sessionId!])).toBe('Session erased.');
+      expect(JSON.stringify(await client.getProjectEventHistory(creation.projectId, undefined, 100))).not.toContain(secret);
+      expect((await client.getProject(creation.projectId)).conversation?.entries).toEqual([]);
+    } finally { release.resolve(); }
   }, 60_000);
 
   it('opens a new node with a tutor question before any learner message', async () => {
