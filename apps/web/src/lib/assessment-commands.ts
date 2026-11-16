@@ -109,6 +109,13 @@ export function validateAnswerForItem(
     if (text.length > maximumOpenAnswerLength) return 'The open answer is too long.';
     return null;
   }
+  const response = answer.response;
+  if (response.type === 'multiple_choice' && Array.isArray(response.selectedOptionIds) && response.selectedOptionIds.length === 0) {
+    return 'Select at least one option.';
+  }
+  if (response.type === 'matching' && Array.isArray(response.pairs) && response.pairs.length === 0) {
+    return 'Match at least one pair.';
+  }
   const scored = scoreClosedAnswer(item, answer.response);
   return scored.status === 'scored' ? null : scored.errors.join('; ');
 }
