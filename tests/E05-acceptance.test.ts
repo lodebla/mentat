@@ -217,5 +217,29 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
       await reader.cancel().catch(() => undefined);
     }
   }, 120_000);
+
+  it('erases session memory derivatives and preserves the remaining observations, then erases the project', async () => {
+    itemToPrepare = { ...recallItem, itemId: 'e05-erasure-recall' };
+    await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.some((entry) => entry.itemId === 'e05-erasure-recall' && entry.status === 'admitted') ?? false, 'Erasure item was not prepared.');
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+    const sessionId = (await client.getProject(projectId)).focus.activeSessionId!;
+    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    const exerciseId = receipt.refs.exerciseId!;
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId,
+      answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+    const evaluated = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Erasure evaluation did not finish.');
+    if (evaluated.phase !== 'evaluated') throw new Error('Missing evaluated exercise');
+    const evidenceId = evaluated.evidence.evidenceId;
+    expect(await environment.runCli(['erase', '--session', sessionId])).toBe('Session erased.');
+    const snapshot = await client.getProject(projectId);
+    expect(JSON.stringify(snapshot)).not.toContain(evidenceId);
+    expect(JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100))).not.toContain(evidenceId);
+    expect(snapshot.memory?.[0]).toMatchObject({ memory: { status: 'scheduled' } });
+    await expect(client.getExercise(projectId, exerciseId)).rejects.toMatchObject({ status: 404 });
+    expect(await environment.runCli(['erase', '--project', projectId])).toBe('Project erased.');
+    await expect(client.getProject(projectId)).rejects.toMatchObject({ status: 404 });
+  }, 120_000);
 });
 

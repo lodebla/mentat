@@ -839,7 +839,7 @@ export const targetMemoryStates = pgTable('target_memory_states', {
 export const memorySnapshots = pgTable('memory_snapshots', {
   id: uuid('id').primaryKey(),
   projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
-  exerciseId: uuid('exercise_id').notNull().references(() => exerciseAdministrations.id, { onDelete: 'cascade' }),
+  exerciseId: uuid('exercise_id').references(() => exerciseAdministrations.id, { onDelete: 'cascade' }),
   eventId: uuid('event_id').notNull(),
   eventSeq: integer('event_seq').notNull(),
   targetId: text('target_id').notNull(),
