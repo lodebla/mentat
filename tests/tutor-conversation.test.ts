@@ -36,10 +36,11 @@ const provider = createServer((request, response) => {
     if (streaming) {
       const gate = streaming;
       streaming = undefined;
-      const args = JSON.stringify(ask.args);
+      const args = JSON.stringify({ ...ask.args, presentation: { artifacts: [{ type: 'diagram', goal: 'PRIVATE_ARTIFACT_GOAL' }], codeRefs: [{ path: 'PRIVATE_CODE_PATH', startLine: 1 }], message: 'Che cosa proveresti per primo?' } });
       const split = args.indexOf('proveresti') + 'proveresti'.length;
       const chunk = (delta: object) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`;
       response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+      response.write(chunk({ content: 'PRIVATE_NON_PRESENTATION_TEXT' }));
       response.write(chunk({ tool_calls: [{ index: 0, id: 'call-0', type: 'function', function: { name: 'ask', arguments: args.slice(0, split) } }] }));
       gate.sent();
       void gate.release.then(async () => {
@@ -379,6 +380,7 @@ describe('persistent tutor conversation', () => {
       const read = await connect(activation.seq);
       const first = await read('"kind":"turn_snapshot"');
       expect(first.indexOf('event: conversation_updated')).toBeLessThan(first.indexOf('"kind":"turn_snapshot"'));
+      expect(first).not.toMatch(/PRIVATE_|artifacts|codeRefs/);
       expect(first).toContain('Che cosa proveresti');
       advance.resolve();
       await second.promise;
