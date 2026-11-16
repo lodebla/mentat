@@ -11,12 +11,15 @@ export async function readConversation(client: Queryable, projectId: string, req
   const entries = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null }>(
     'SELECT id, session_id, seq, author, text, action, options FROM tutor_entries WHERE session_id = $1 ORDER BY seq', [sessionId],
   ) : { rows: [] };
-  const latest = sessionId ? await client.query<{ status: string }>(
-    `SELECT t.status FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id = t.id
+  const latest = sessionId ? await client.query<{ status: string; unavailability: string | null }>(
+    `SELECT t.status, (SELECT a.unavailability FROM provider_attempts a WHERE a.tutor_turn_id=t.id ORDER BY a.attempt_number DESC LIMIT 1) AS unavailability
+     FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id = t.id
      WHERE t.session_id = $1 GROUP BY t.id ORDER BY max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId],
   ) : { rows: [] };
   const status = latest.rows[0]?.status;
-  return { sessionId, status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle', entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text, ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}) })) };
+  const unavailable = status === 'failed' ? latest.rows[0]?.unavailability : undefined;
+  const unavailability = unavailable === 'provider_busy' || unavailable === 'quota_exhausted' || unavailable === 'reconnect_required' ? unavailable : undefined;
+  return { sessionId, status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle', ...(unavailability ? { unavailability } : {}), entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text, ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}) })) };
 }
 
 export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId: string; expectedActivationVersion: number; text?: string; now: Date }): Promise<CommandOutcome> {

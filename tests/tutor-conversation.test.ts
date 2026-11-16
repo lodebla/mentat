@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../packages/db/src/index';
+import { CredentialVault } from '../packages/secrets/src/vault';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -17,12 +18,20 @@ const requests: string[] = [];
 let streaming: { sent: () => void; release: Promise<void> } | undefined;
 let failNextInvocation = false;
 let delayedFailure: { sent: () => void; release: Promise<void> } | undefined;
+let providerFailure: { status: number; message: string } | undefined;
 const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
   request.on('end', () => {
     requests.push(body);
+    if (providerFailure) {
+      const failure = providerFailure;
+      providerFailure = undefined;
+      response.writeHead(failure.status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: failure.message } }));
+      return;
+    }
     const calls = (scripts.shift() ?? [ask]).map((call, index) => ({ index, id: `call-${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
     if (delayedFailure) {
       const gate = delayedFailure;
@@ -400,5 +409,40 @@ describe('persistent tutor conversation', () => {
     const snapshot = await client.getProject(creation.projectId);
     expect(snapshot.conversation?.entries.map((entry) => entry.text)).toEqual(['Provo io', 'Che cosa proveresti per primo?']);
     expect(requests.slice(firstRequest)).toHaveLength(2);
+  }, 60_000);
+
+  it('reports tutor authentication and quota failures to the owning personal provider status', async () => {
+    const database = createDatabase(environment.databaseUrl);
+    const vault = new CredentialVault(database.pool, environment.masterKeyFile, () => environment.clock.now());
+    try {
+      const accountId = (await client.getSession()).accountId;
+      const other = await client.createAccount({ email: 'tutor-status-other@example.test', password: 'another-long-password', birthYear: 1990 });
+      for (const id of [accountId, other.accountId]) {
+        await vault.store({ ownerKind: 'account', kind: 'provider_oauth', accountId: id, provider: 'openai', oauthCredential: { type: 'oauth', access: 'controlled-access', refresh: 'controlled-refresh', expires: environment.clock.now().getTime() + 3_600_000, clientId: 'controlled-client', scopes: ['chatgpt.tokens.use.direct'] } });
+      }
+      const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string; provider: string }[];
+      const endpoint = credentials.find((entry) => entry.kind === 'provider_endpoint' && entry.provider === 'openai-compatible')!;
+      const localConfiguration = { role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} } as const;
+      const subscriptionConfiguration = { role: 'tutor', provider: 'openai', api: 'openai-responses', accessMode: 'subscription', model: 'gpt-6.1-sol', endpointCredentialId: null, apiKeyCredentialId: null, parameters: {} } as const;
+      const creation = await client.createProject({ commandId: newCommandId(), topic: 'Personal Tutor failures', goal: { expectedKnowledge: 'Provider state', expectedCapabilities: 'Reconnect' } });
+      await waitForEvent(creation.projectId, creation.seq, 'project_created');
+      const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+      for (const [status, message, state] of [[401, 'invalid_api_key', 'reconnect_required'], [429, 'insufficient_quota', 'quota_exhausted']] as const) {
+        await client.configureModel(localConfiguration);
+        const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'tutor')!;
+        await client.acknowledgeProviderDisclosure({ role: 'tutor', disclosureId: disclosure.disclosureId });
+        providerFailure = { status, message };
+        const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: `Provider failure ${status}` });
+        await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
+        // Subscription endpoints cannot be redirected: reuse the observed Tutor outcome as the persisted subscription fixture.
+        const subscription = await client.configureModel(subscriptionConfiguration);
+        await database.pool.query('UPDATE provider_attempts SET model_config_id=$2, completed_at=$3 WHERE tutor_turn_id=$1', [receipt.workId, subscription.modelConfigId, new Date(environment.clock.now().getTime() + status)]);
+        expect(await client.getPersonalProviderStatus()).toMatchObject({ state, retryAt: null });
+        expect((await client.getProject(creation.projectId)).conversation).toMatchObject({ status: 'failed', unavailability: state });
+      }
+      const login = await fetch(`${baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: 'tutor-status-other@example.test', password: 'another-long-password' }) });
+      const otherCookie = login.headers.get('set-cookie')!.split(';', 1)[0]!;
+      expect(await (await fetch(`${baseUrl}/api/account/provider-status`, { headers: { cookie: otherCookie } })).json()).toMatchObject({ state: 'unknown' });
+    } finally { await database.pool.end(); }
   }, 60_000);
 });

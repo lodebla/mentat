@@ -66,6 +66,15 @@ export async function getPersonalProviderStatus(pool: Pool, accountId: string, n
        JOIN model_configurations mc
          ON mc.model_config_id = pa.model_config_id AND mc.access_mode = 'subscription'
        WHERE w.account_id = $1
+       UNION ALL
+       SELECT pa.role, pa.status, pa.attempt_class, pa.unavailability, pa.completed_at, pa.retry_after_ms
+       FROM provider_attempts pa
+       JOIN tutor_turns t ON t.id = pa.tutor_turn_id
+       JOIN model_role_configurations active_role
+         ON active_role.role = pa.role AND active_role.model_config_id = pa.model_config_id
+       JOIN model_configurations mc
+         ON mc.model_config_id = pa.model_config_id AND mc.access_mode = 'subscription'
+       WHERE t.account_id = $1
      )
      SELECT role, status, attempt_class, unavailability, completed_at, retry_after_ms
      FROM account_attempts
