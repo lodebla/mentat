@@ -1,7 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { calculateEloPrediction, selectProductiveExercise, type EloRatingState, type ExerciseItem } from '@mentat/engine';
-import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, storeCommand, type CommandOutcome } from './assessment';
+import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { readProjectEvidence } from './learning-progress';
 
 function shuffled<T>(values: readonly T[]): T[] {
@@ -20,17 +20,25 @@ function shuffleItem(item: ExerciseItem): ExerciseItem {
   return item;
 }
 
-export async function administerExercise(pool: Pool, input: {
+interface AdministrationInput {
   accountId: string; projectId: string; commandId: string; targetId: string; level: 1 | 2 | 3; now: Date;
-}): Promise<CommandOutcome> {
+}
+
+export async function administerExercise(pool: Pool, input: AdministrationInput): Promise<CommandOutcome> {
   const payload = { targetId: input.targetId, level: input.level };
   return runCommand(pool, { ...input, commandType: 'administer_exercise', payload }, async (scope) => {
     const activeTurn = await scope.client.query<{ id: string }>("SELECT id FROM tutor_turns WHERE project_id = $1 AND status IN ('accepted', 'running') LIMIT 1", [input.projectId]);
     if (activeTurn.rows[0]) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: activeTurn.rows[0].id, message: 'Wait for the tutor turn to finish before starting an exercise.' };
-    const roadmap = await scope.client.query<{ proposal: { targets: { id: string; revision: string }[] } }>(
+    return administerExerciseInTransaction(scope, input);
+  });
+}
+
+/** Caller holds the project lock; the Tutor confirms its action and the administration together. */
+export async function administerExerciseInTransaction(scope: CommandScope, input: AdministrationInput & { conceptId?: string }): Promise<CommandOutcome> {
+    const roadmap = await scope.client.query<{ proposal: { targets: { id: string; revision: string; conceptId: string }[] } }>(
       `SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [input.projectId],
     );
-    const target = roadmap.rows[0]?.proposal.targets.find((entry) => entry.id === input.targetId);
+    const target = roadmap.rows[0]?.proposal.targets.find((entry) => entry.id === input.targetId && (!input.conceptId || entry.conceptId === input.conceptId));
     if (!target) return { kind: 'conflict', conflictType: 'target_unavailable', factId: input.projectId, message: 'An approved target is required.' };
     const poolItems = await scope.client.query<{ final_item: ExerciseItem }>(
       `SELECT final_item FROM exercise_preparations WHERE project_id = $1 AND status = 'admitted' AND final_item IS NOT NULL`, [input.projectId],
@@ -40,7 +48,7 @@ export async function administerExercise(pool: Pool, input: {
       `SELECT item, elo_update FROM exercise_administrations WHERE project_id = $1 ORDER BY shown_at DESC, id DESC`, [input.projectId],
     );
     const ratingState = previous.rows.find((row) => row.elo_update?.state?.targetId === target.id && String(row.elo_update.state.targetRevision) === target.revision && row.elo_update.state.level === input.level)?.elo_update?.state ?? undefined;
-    const decision = selectProductiveExercise({ targetId: target.id, targetRevision: target.revision, level: input.level, source: 'code_selected', now: input.now,
+    const decision = selectProductiveExercise({ targetId: target.id, targetRevision: target.revision, level: input.level, source: input.conceptId ? 'tutor_study' : 'code_selected', now: input.now,
       items: poolItems.rows.map(({ final_item }) => ({ item: final_item, poolItemVersion: String(final_item.version) })), evidence, validityEvents: [], learnerMessages: [], learnerRequest: null,
       lastExercise: previous.rows[0] ? { itemId: previous.rows[0].item.itemId, sequence: 0 } : null, helpSinceEvidence: [], memory: null, eloRating: ratingState?.rating ?? null });
     if (decision.status !== 'selected') return { kind: 'conflict', conflictType: 'exercise_unavailable', factId: input.projectId, message: 'No eligible exercise is available.' };
@@ -60,5 +68,4 @@ export async function administerExercise(pool: Pool, input: {
     const receipt = completedReceipt(input, { exerciseId }, event.seq);
     await storeCommand(scope, receipt, event.seq, null);
     return { kind: 'completed', receipt, queueWorkId: null };
-  });
 }

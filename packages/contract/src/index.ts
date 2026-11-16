@@ -718,7 +718,7 @@ export const ConversationEntrySchema = Type.Object({
   seq: Type.Integer({ minimum: 1 }),
   author: Type.Union([Type.Literal('learner'), Type.Literal('tutor')]),
   text: Type.String(),
-  action: Type.Optional(Type.Union([Type.Literal('ask'), Type.Literal('explain')])),
+  action: Type.Optional(Type.Union([Type.Literal('ask'), Type.Literal('explain'), Type.Literal('exercise')])),
   options: Type.Optional(Type.Array(Type.String())),
 }, { additionalProperties: false });
 export const ConversationSchema = Type.Object({

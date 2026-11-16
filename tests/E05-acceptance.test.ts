@@ -18,6 +18,7 @@ let client: MentatClient;
 let cookie = '';
 let projectId = '';
 const providerCalls: string[] = [];
+let endpointCredentialId = '';
 const performanceId = crypto.randomUUID();
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
@@ -62,7 +63,7 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
       request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
       request.on('end', () => {
         const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[] };
-        const name = input.tools[0]!.function.name;
+        const name = input.tools.some((tool) => tool.function.name === 'exercise') ? 'exercise' : input.tools[0]!.function.name;
         providerCalls.push(name);
         let output: unknown;
         if (name === 'propose_roadmap') output = {
@@ -70,6 +71,7 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
           targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }],
           performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }],
         };
+        else if (name === 'exercise') output = { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare senza aiuti', presentation: { message: 'Prova a riconoscere la join.' } };
         else if (name === 'submit_exercise_draft') output = { item: itemToPrepare };
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: itemToPrepare };
@@ -89,7 +91,7 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 'e05@example.test', password: 'a-long-e05-password', birthYear: 1990 });
     await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);
     const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
-    const endpointCredentialId = credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId;
+    endpointCredentialId = credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId;
     for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver']] as const) {
       await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
     }
@@ -240,6 +242,31 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
     await expect(client.getExercise(projectId, exerciseId)).rejects.toMatchObject({ status: 404 });
     expect(await environment.runCli(['erase', '--project', projectId])).toBe('Project erased.');
     await expect(client.getProject(projectId)).rejects.toMatchObject({ status: 404 });
+  }, 120_000);
+
+  it('lets the Tutor administer a prepared item in its confirmed turn', async () => {
+    itemToPrepare = poolItem;
+    await client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local',
+      model: 'tutor', endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
+    const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'tutor')!;
+    await client.acknowledgeProviderDisclosure({ role: 'tutor', disclosureId: disclosure.disclosureId });
+    const project = await client.createProject({ commandId: newCommandId(), topic: 'Tutor SQL', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
+    const id = project.projectId;
+    await eventually(() => client.getProject(id), (snapshot) => snapshot.status === 'ready', 'Tutor project missing.');
+    await client.confirmPerformances(id, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+    await client.generateRoadmap(id, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    const proposed = await eventually(() => client.getProject(id), (snapshot) => snapshot.roadmap?.status === 'proposed', 'Tutor roadmap missing.');
+    await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
+    await client.prepareExercise(id, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    await eventually(() => client.getProject(id), (snapshot) => snapshot.exercisePreparations?.[0]?.status === 'admitted', 'Tutor pool missing.');
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+    const focus = (await client.getProject(id)).focus;
+    await client.startTutor(id, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion });
+    const snapshot = await eventually(() => client.getProject(id), (view) => view.conversation?.status === 'failed' || (view.exercises?.length ?? 0) > 0, 'Tutor exercise did not settle.');
+    expect(snapshot.exercises).toHaveLength(1);
+    expect(snapshot.exercises?.[0]).toMatchObject({ phase: 'awaiting_answer', sessionId: focus.activeSessionId, item: { prompt: poolItem.prompt } });
+    expect(snapshot.conversation?.entries.at(-1)).toMatchObject({ action: 'exercise' });
+    expect(snapshot.conversation?.status).toBe('idle');
   }, 120_000);
 });
 

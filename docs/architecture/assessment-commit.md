@@ -30,6 +30,8 @@ Codice: `packages/db/src/assessment.ts` (comandi), `packages/db/src/evaluation-r
 
 `administer_exercise` usa solo versioni ammesse del pool, rimescola le opzioni e fissa la previsione Elo prima della risposta. L'item ordinario è una lista consentita di campi, senza soluzioni o criteri. POST conserva la ricevuta; snapshot e SSE confermati sono le fonti dello stato. Il fatto di valutazione include anche la proiezione storica di apprendimento, mentre Elo e la configurazione interna dello scheduler non entrano nelle API ordinarie.
 
+Il registro del Tutor espone `exercise` come azione finale con target e livello. Il turno conferma il proprio messaggio e richiama la stessa somministrazione nella transazione già serializzata sul progetto: un arresto non lascia un'azione confermata senza item, e non si inventa un esercizio fuori dal pool.
+
 Il pannello sostituisce il composer e conserva la chat. La chiusura esplicita della difficoltà precede l'esito; il server rifiuta aiuti del Tutor finché la prova è aperta. La cancellazione mirata rimuove istantanee e copie col supporto cancellato, ricalcola la memoria dalle osservazioni superstiti e conserva le concessioni con il supporto annotato.
 
 ## Test
