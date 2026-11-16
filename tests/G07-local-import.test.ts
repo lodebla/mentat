@@ -182,3 +182,33 @@ it('does not transfer unreachable objects when enforcing the transfer limit', as
     else process.env.MENTAT_LIMITS_FILE = previous;
   }
 }, 90_000);
+
+it('applies the configured content limit to a local folder like a remote one', async () => {
+  const previous = process.env.MENTAT_LIMITS_FILE;
+  const oldCookie = cookie;
+  const limits = JSON.parse(readFileSync('config/limits.json', 'utf8')) as Record<string, number>;
+  const path = join(root, 'content-limits.json');
+  // The committed README.md has 10 bytes; 5 is below it.
+  writeFileSync(path, JSON.stringify({ ...limits, repositoryMaxTextBytes: 5 }));
+  process.env.MENTAT_LIMITS_FILE = path;
+  let isolated: TestEnvironment | undefined;
+  try {
+    isolated = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true });
+    cookie = '';
+    const client = new MentatClient({ baseUrl: isolated.baseUrl!, fetch: authenticatedFetch });
+    await client.bootstrap({ code: await createBootstrapCode(isolated), email: 'content@example.test', username: 'learner', password: 'a-long-test-password', birthYear: 1990 });
+    const project = await client.createProject({ commandId: newCommandId(), topic: 'Local content limit', goal: { expectedKnowledge: 'Limits', expectedCapabilities: 'Avoid partial imports' } });
+    await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await client.importRepository(project.projectId, { commandId: newCommandId(), url: 'local:repo' });
+    await expect.poll(async () => (await client.getProject(project.projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('failed');
+    expect(await client.getProject(project.projectId)).toMatchObject({
+      repositorySource: null,
+      repositoryImport: { errorCode: 'repository_content_limit', message: expect.stringContaining('limite di contenuto') },
+    });
+  } finally {
+    await isolated?.close();
+    cookie = oldCookie;
+    if (previous === undefined) delete process.env.MENTAT_LIMITS_FILE;
+    else process.env.MENTAT_LIMITS_FILE = previous;
+  }
+}, 90_000);
