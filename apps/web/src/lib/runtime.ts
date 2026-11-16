@@ -18,6 +18,8 @@ import {
 } from '@mentat/db';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { authConfiguration, type AuthConfiguration } from './config';
+import { DiagnosticsExporter } from '../../../../packages/instance/src/diagnostics';
+import { authorizeTelemetry } from './telemetry';
 
 export interface WebRuntime {
   readonly database: DatabaseConnection;
@@ -25,6 +27,7 @@ export interface WebRuntime {
   readonly clock: Clock;
   readonly auth: AuthConfiguration;
   readonly telemetryDestination: string | null;
+  readonly diagnostics: DiagnosticsExporter;
   readonly projectEventNotifications: EventEmitter;
   readonly eventListener: DatabaseEventListener;
   readonly vault: CredentialVault;
@@ -93,13 +96,38 @@ async function startRuntime(): Promise<WebRuntime> {
     await boss.createQueue(secretRotationQueue);
     eventListener = await database.pool.connect();
     await eventListener.query('LISTEN mentat_project_events');
+    await eventListener.query('LISTEN mentat_diagnostics');
+    await eventListener.query('LISTEN mentat_diagnostics_invalidated');
     eventListener.on('notification', (notification) => {
       if (notification.channel === 'mentat_project_events' && notification.payload) {
         projectEventNotifications.emit('project', notification.payload);
       }
+      if (notification.channel === 'mentat_diagnostics_invalidated') diagnostics.clear();
+      if (notification.channel === 'mentat_diagnostics' && notification.payload) {
+        try {
+          const entry = JSON.parse(notification.payload) as { sourceId: string; measurements: unknown[] };
+          if (typeof entry.sourceId === 'string' && Array.isArray(entry.measurements)) diagnostics.enqueue(entry.sourceId, entry.measurements);
+        } catch { /* Malformed notifications are not exportable. */ }
+      }
     });
     eventListener.on('error', (error: unknown) => {
       console.error('Project event notification connection failed:', error);
+    });
+    const diagnostics = new DiagnosticsExporter({
+      destination: configuredTelemetryDestination(),
+      now: () => runtime.clock.now(),
+      authorize: async (sourceId) => {
+        const source = await database.pool.query<{ account_id: string }>(
+          `SELECT t.account_id FROM tutor_turns t JOIN accounts a ON a.id=t.account_id
+           JOIN learning_sessions s ON s.id=t.session_id JOIN projects p ON p.id=t.project_id
+           WHERE t.id=$1 AND t.status IN ('completed','failed') AND a.deactivated_at IS NULL
+           UNION ALL SELECT e.account_id FROM worker_executions e JOIN accounts a ON a.id=e.account_id
+           WHERE e.id=$1 AND e.completed_at IS NOT NULL AND a.deactivated_at IS NULL`,
+          [sourceId],
+        );
+        const accountId = source.rows[0]?.account_id;
+        return accountId !== undefined && await authorizeTelemetry(runtime, accountId, 'diagnostics', false);
+      },
     });
     const runtime: WebRuntime = {
       database,
@@ -107,10 +135,12 @@ async function startRuntime(): Promise<WebRuntime> {
       clock: configuredClock(),
       auth,
       telemetryDestination: configuredTelemetryDestination(),
+      diagnostics,
       projectEventNotifications,
       eventListener,
       vault,
     };
+    diagnostics.start();
     await dispatchAcceptedWorks(runtime);
     if (vaultStatus.rotationInProgress) await enqueueCredentialRotation(runtime);
     return runtime;
@@ -164,6 +194,7 @@ export async function closeRuntime(): Promise<void> {
   }
   const runtime = await runtimePromise.catch(() => undefined);
   if (runtime) {
+    runtime.diagnostics.close();
     await runtime.boss.stop({ graceful: true, timeout: 10_000 });
     await runtime.eventListener.query('UNLISTEN mentat_project_events').catch(() => undefined);
     runtime.eventListener.release();

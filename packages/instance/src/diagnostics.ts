@@ -73,7 +73,9 @@ export class DiagnosticsExporter {
       const batch = this.records.slice(0, DIAGNOSTICS_LIMITS.batchSize);
       const authorized: DiagnosticRecord[] = [];
       for (const record of batch) {
-        if (record.expiresAt <= this.options.now().getTime() || !await this.options.authorize(record.sourceId)) {
+        const allowed = record.expiresAt > this.options.now().getTime() && await this.options.authorize(record.sourceId);
+        if (controller.signal.aborted) return;
+        if (!allowed) {
           this.records.splice(this.records.indexOf(record), 1);
           continue;
         }
@@ -97,6 +99,7 @@ export class DiagnosticsExporter {
         });
         await response.body?.cancel();
         if (!response.ok) throw new Error('Collector rejected batch.');
+        if (controller.signal.aborted) return;
         for (const record of authorized) this.records.splice(this.records.indexOf(record), 1);
       } finally { clearTimeout(timeout); }
     } catch {
@@ -105,6 +108,10 @@ export class DiagnosticsExporter {
       this.controller = undefined;
       this.running = false;
     }
+  }
+  clear(): void {
+    this.controller?.abort();
+    this.records.length = 0;
   }
 
   close(): void {
