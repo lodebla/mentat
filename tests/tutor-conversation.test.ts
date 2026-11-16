@@ -72,9 +72,9 @@ const provider = createServer((request, response) => {
   });
 });
 
-async function waitForEvent(projectId: string, after: number, name: string): Promise<void> {
+async function waitForEvent(projectId: string, after: number, name: string, eventCookie = cookie): Promise<void> {
   const controller = new AbortController();
-  const response = await fetch(`${baseUrl}/api/projects/${projectId}/events?after=${after}&protocol=1`, { headers: { cookie }, signal: controller.signal });
+  const response = await fetch(`${baseUrl}/api/projects/${projectId}/events?after=${after}&protocol=1`, { headers: { cookie: eventCookie }, signal: controller.signal });
   if (!response.ok || !response.body) throw new Error(`Could not open event stream: ${response.status}`);
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -142,11 +142,12 @@ describe('persistent tutor conversation', () => {
     ]);
     const database = createDatabase(environment.databaseUrl);
     try {
-      const attempts = await database.pool.query<{ model_config_id: string; access_mode: string; token_usage: object; cost_provenance: string; cost_usd: string | null }>(
-        `SELECT a.model_config_id, c.access_mode, a.token_usage, a.cost_provenance, a.cost_usd FROM provider_attempts a
+      const attempts = await database.pool.query<{ model_config_id: string; access_mode: string; token_usage: object; cost_provenance: string; cost_usd: string | null; raw_output: unknown }>(
+        `SELECT a.model_config_id, c.access_mode, a.token_usage, a.cost_provenance, a.cost_usd, a.raw_output FROM provider_attempts a
          JOIN model_configurations c ON c.model_config_id = a.model_config_id WHERE a.tutor_turn_id = $1`, [receipt.workId],
       );
       expect(attempts.rows).toEqual([expect.objectContaining({ model_config_id: expect.any(String), access_mode: 'local', token_usage: { input: 40, output: 9 }, cost_usd: null, cost_provenance: 'unavailable' })]);
+      expect(attempts.rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args });
       const evidence = await database.pool.query('SELECT id FROM exercise_evidences WHERE project_id = $1', [creation.projectId]);
       expect(evidence.rows).toEqual([]);
     } finally { await database.pool.end(); }
@@ -161,6 +162,10 @@ describe('persistent tutor conversation', () => {
     expect((await fetch(`${baseUrl}/api/projects/${creation.projectId}/commands/send_tutor_message`, { method: 'POST', headers: { cookie: otherCookie, 'content-type': 'application/json' }, body: JSON.stringify({ ...command, commandId: newCommandId() }) })).status).toBe(404);
     expect(await environment.runCli(['erase', '--session', activation.refs.sessionId!])).toBe('Session erased.');
     expect(JSON.stringify(await client.getProjectEventHistory(creation.projectId, undefined, 100))).not.toContain(command.text);
+    const erased = createDatabase(environment.databaseUrl);
+    try {
+      expect((await erased.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows).toEqual([]);
+    } finally { await erased.pool.end(); }
   }, 60_000);
 
   it('keeps late failures in their originating session and erases legacy cross-session copies', async () => {
@@ -281,6 +286,46 @@ describe('persistent tutor conversation', () => {
       await waitForEvent(creation.projectId, next.seq, 'conversation_updated');
       expect((await client.getProject(creation.projectId)).conversation?.status).toBe('idle');
     } finally { release.resolve(); }
+  }, 60_000);
+
+  it('erases durable tutor output with its project', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Erase durable Tutor output', goal: { expectedKnowledge: 'Erasure', expectedCapabilities: 'Remove all derived output' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Erase my complete conversation' });
+    await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      expect((await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args });
+      expect(await environment.runCli(['erase', '--project', creation.projectId])).toBe('Project erased.');
+      expect((await database.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows).toEqual([]);
+      expect((await database.pool.query('SELECT id FROM tutor_entries WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
+      expect((await database.pool.query('SELECT event_id FROM project_events WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
+    } finally { await database.pool.end(); }
+  }, 60_000);
+
+  it('cascades durable tutor output when its owning account is deleted', async () => {
+    const account = await client.createAccount({ email: 'erase-tutor-owner@example.test', password: 'another-long-owner-password', birthYear: 1990 });
+    let ownerCookie = '';
+    const owner = new MentatClient({ baseUrl, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', ownerCookie); return fetch(input, { ...init, headers }); } });
+    const login = await fetch(`${baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: 'erase-tutor-owner@example.test', password: 'another-long-owner-password' }) });
+    ownerCookie = login.headers.get('set-cookie')!.split(';', 1)[0]!;
+    const disclosure = (await owner.getProviderDisclosures()).find((entry) => entry.role === 'tutor')!;
+    await owner.acknowledgeProviderDisclosure({ role: 'tutor', disclosureId: disclosure.disclosureId });
+    const creation = await owner.createProject({ commandId: newCommandId(), topic: 'Erase account Tutor output', goal: { expectedKnowledge: 'Erasure', expectedCapabilities: 'Cascade owner deletion' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created', ownerCookie);
+    const activation = await owner.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const receipt = await owner.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Erase with my account' });
+    await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated', ownerCookie);
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      expect((await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args });
+      // Account closure has no public command yet; verify the storage deletion boundary itself.
+      await database.pool.query('DELETE FROM accounts WHERE id=$1', [account.accountId]);
+      expect((await database.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows).toEqual([]);
+      expect((await database.pool.query('SELECT id FROM tutor_entries WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
+      expect((await database.pool.query('SELECT event_id FROM project_events WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
+    } finally { await database.pool.end(); }
   }, 60_000);
 
   it('expires tutor technical content at ninety days only for finished turns while preserving product data', async () => {
