@@ -16,6 +16,20 @@ it('loads reversible operator limits and rejects invalid values', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+it('accepts a configured Tutor correction budget and rejects zero', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mentat-tutor-limits-'));
+  const file = join(dir, 'limits.json');
+  const limits = { modelSilenceMs: 1000, repositorySilenceMs: 2000, repositoryMaxFiles: 10, repositoryMaxTextBytes: 200, roadmapRestarts: 1, workerConcurrency: 4, workerInteractiveReserved: 1 };
+  try {
+    writeFileSync(file, JSON.stringify({ ...limits, tutorCorrections: 2 }));
+    expect(readLimits(file).tutorCorrections).toBe(2);
+    writeFileSync(file, JSON.stringify({ ...limits, tutorCorrections: 0 }));
+    expect(() => readLimits(file)).toThrow();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 
 it('loads installation limits independently of the working directory', () => {
   const cwd = process.cwd();

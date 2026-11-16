@@ -12,9 +12,15 @@ const testFiles = (await readdir(testDirectory, { withFileTypes: true }))
   .sort();
 
 if (testFiles.length === 0) throw new Error('No Playwright spec files were found.');
+const requestedFiles = process.argv.slice(2);
+const selectedFiles = requestedFiles.length === 0 ? testFiles : requestedFiles.map((requested) => {
+  const match = testFiles.find((file) => file === requested || file === join('tests/e2e', requested));
+  if (!match) throw new Error(`Unknown Playwright spec file: ${requested}`);
+  return match;
+});
 const failedFiles: string[] = [];
 
-for (const testFile of testFiles) {
+for (const testFile of selectedFiles) {
   const environment = await createTestEnvironment({ startWeb: true, startWorker: true });
   try {
     const code = await createBootstrapCode(environment);

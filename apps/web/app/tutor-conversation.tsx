@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { ProjectSnapshot, SendTutorMessageRequest } from '@mentat/contract';
+import type { ProjectSnapshot, SendTutorMessageRequest, StartTutorRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import type { ProvisionalDisplay } from './provisional-state';
 
@@ -12,6 +12,7 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
   const [message, setMessage] = useState('');
   const startingSession = useRef<string | null>(null);
   const retryCommand = useRef<SendTutorMessageRequest | null>(null);
+  const retryTurnCommand = useRef<StartTutorRequest | null>(null);
   const [waitingAfter, setWaitingAfter] = useState<number | null>(null);
   const sessionId = snapshot.focus.activeSessionId;
   const conversation = snapshot.conversation?.sessionId === sessionId ? snapshot.conversation.entries : [];
@@ -56,6 +57,22 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
         : 'Il messaggio non è stato inviato. Riprova.');
     } finally { setPending(false); }
   }
+  async function retryTurn() {
+    if (!sessionId || pending || responding) return;
+    setPending(true);
+    setMessage('');
+    try {
+      const previous = retryTurnCommand.current;
+      const command = previous && previous.sessionId === sessionId && previous.expectedActivationVersion === snapshot.focus.activationVersion
+        ? previous : { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion };
+      retryTurnCommand.current = command;
+      const receipt = await client.retryTutor(snapshot.projectId, command);
+      retryTurnCommand.current = null;
+      setWaitingAfter(receipt.seq);
+    } catch {
+      setMessage('Non è stato possibile riprovare. Riprova.');
+    } finally { setPending(false); }
+  }
   function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); void send(text); }
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key !== 'Enter' || event.nativeEvent.isComposing || (event.shiftKey && !event.ctrlKey && !event.metaKey)) return;
@@ -64,11 +81,18 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
   }
   return <section aria-label="Conversazione di studio">
     <h2>Conversazione</h2>
-      {snapshot.conversation?.status === 'failed' && <p role="alert">Il Tutor non è riuscito a rispondere. Puoi scrivere un nuovo messaggio.</p>}
+      {snapshot.conversation?.status === 'failed' && <div role="alert"><p>Il Tutor non è riuscito a rispondere.</p><button type="button" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
     {!sessionId ? <p>Scegli un nodo dalla mappa per iniziare.</p> : <>
       <div aria-live="polite" aria-relevant="additions text">
         {conversation.map((entry) => <div key={entry.entryId}><p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p></div>)}
       </div>
+      {snapshot.conversation?.reads?.filter((read) => !provisionals.some((provisional) => provisional.state === 'reading' && provisional.turnId === read.turnId)).map((read) => <details key={read.turnId} className="tutor-reads">
+        <summary>Ha letto {read.sources.length} {read.sources.length === 1 ? 'fonte' : 'fonti'} <span aria-hidden="true">▸</span></summary>
+        <ul>{read.sources.map((source, index) => <li key={`${index}:${source}`}>Nodo {source}</li>)}</ul>
+      </details>)}
+      {provisionals.filter((provisional) => provisional.state === 'reading').map((provisional) => <div key={`${provisional.turnId}:reads`} role="status">
+        {provisional.sources?.map((source, index) => <p key={`${index}:${source}`}>Sto leggendo il nodo {source}…</p>)}
+      </div>)}
       {provisionals.map((provisional) => provisional.state === 'revising'
         ? <p key={provisional.turnId} role="status">Il Tutor sta riformulando…</p>
         : provisional.text ? <p key={provisional.turnId} aria-hidden="true"><strong>Tutor:</strong> {provisional.text}</p> : null)}
