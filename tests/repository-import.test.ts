@@ -958,6 +958,36 @@ describe('repository import public API', () => {
     }
   }, 90_000);
 
+  it('removes the Git tokens of an erased project and keeps those of other projects', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) {
+      await client.bootstrap({
+        code: await createBootstrapCode(environment), email: 'repository-erased-token@example.test',
+        password: 'a-long-test-password', birthYear: 1990,
+      });
+    }
+    const createProject = async (topic: string) => {
+      const project = await client.createProject({
+        commandId: newCommandId(), topic,
+        goal: { expectedKnowledge: 'Understand the code.', expectedCapabilities: 'Read a file.' },
+      });
+      await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+      return project.projectId;
+    };
+    const erased = await createProject('Erased private repository');
+    const kept = await createProject('Kept private repository');
+    const origin = new URL(repositoryUrl).origin;
+    await client.saveGitCredential({ sourceId: erased, origin, token: 'erased-project-token-1357' });
+    await client.saveGitCredential({ sourceId: kept, origin, token: 'kept-project-token-2468' });
+    expect(await environment.runCli(['erase', '--project', erased])).toBe('Project erased.');
+    const remaining = await client.getGitCredentials();
+    expect(remaining.some((credential) => credential.sourceId === erased)).toBe(false);
+    expect(remaining.find((credential) => credential.sourceId === kept)).toMatchObject({ kind: 'git_token', lastFour: '2468' });
+    await expect(client.disconnectGitCredential(erased)).resolves.toMatchObject({ message: expect.stringMatching(/Revocalo.*Git/) });
+    expect((await client.getGitCredentials()).some((credential) => credential.sourceId === kept)).toBe(true);
+    await client.disconnectGitCredential(kept);
+  }, 90_000);
+
   it('does not link a Git credential to a source that the learner does not own', async () => {
     const client = clientAtCurrentAddress();
     if (!cookie) {
