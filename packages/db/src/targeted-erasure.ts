@@ -224,6 +224,7 @@ async function eraseProject(
   );
   const accountId = removedProject.rows[0]?.account_id;
   if (accountId) {
+    // Deleting the owned content also removes its UTF-8 search projection and trigram index entries.
     await client.query(
       `DELETE FROM repository_contents content
        WHERE content.account_id = $1 AND NOT EXISTS (

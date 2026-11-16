@@ -464,6 +464,7 @@ export const repositoryContents = pgTable(
     digest: text('digest').notNull(),
     byteSize: integer('byte_size').notNull(),
     content: bytea('content').notNull(),
+    searchText: text('search_text').notNull().default(''),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
   },
   (table) => [
