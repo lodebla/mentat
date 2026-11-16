@@ -4,6 +4,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { applyProvisionalEvent, type ProvisionalDisplay } from '../apps/web/app/provisional-state';
+import type { ProvisionalProjectEvent } from '../packages/contract/src/index';
 
 let environment: TestEnvironment;
 let client: MentatClient;
@@ -13,7 +15,7 @@ type ScriptedCall = { name: string; args: object };
 const ask: ScriptedCall = { name: 'ask', args: { conceptId: 'node-a', intent: 'Explore the scenario', presentation: { message: 'Che cosa proveresti per primo?' }, response: { kind: 'choice', options: ['A', 'B'] } } };
 const scripts: ScriptedCall[][] = [];
 const requests: string[] = [];
-let streaming: { sent: () => void; release: Promise<void> } | undefined;
+let streaming: { sent: () => void; release: Promise<void>; next?: { sent: () => void; release: Promise<void> } } | undefined;
 let pauseAfterRead: { sent: () => void; release: Promise<void> } | undefined;
 let failNextInvocation = false;
 let failAfterRead = false;
@@ -34,14 +36,20 @@ const provider = createServer((request, response) => {
     if (streaming) {
       const gate = streaming;
       streaming = undefined;
-      const args = JSON.stringify(ask.args);
+      const args = JSON.stringify({ ...ask.args, presentation: { artifacts: [{ type: 'diagram', goal: 'PRIVATE_ARTIFACT_GOAL' }], codeRefs: [{ path: 'PRIVATE_CODE_PATH', startLine: 1 }], message: 'Che cosa proveresti per primo?' } });
       const split = args.indexOf('proveresti') + 'proveresti'.length;
       const chunk = (delta: object) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`;
       response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+      response.write(chunk({ content: 'PRIVATE_NON_PRESENTATION_TEXT' }));
       response.write(chunk({ tool_calls: [{ index: 0, id: 'call-0', type: 'function', function: { name: 'ask', arguments: args.slice(0, split) } }] }));
       gate.sent();
-      void gate.release.then(() => {
-        response.write(chunk({ tool_calls: [{ index: 0, function: { arguments: args.slice(split) } }] }));
+      void gate.release.then(async () => {
+        if (gate.next) {
+          response.write(chunk({ tool_calls: [{ index: 0, function: { arguments: args.slice(split, split + 4) } }] }));
+          gate.next.sent();
+          await gate.next.release;
+        }
+        response.write(chunk({ tool_calls: [{ index: 0, function: { arguments: args.slice(split + (gate.next ? 4 : 0)) } }] }));
         response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"local-test-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":40,"completion_tokens":9,"total_tokens":49}}\n\n');
         response.end('data: [DONE]\n\n');
       });
@@ -337,6 +345,74 @@ describe('persistent tutor conversation', () => {
       await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
       expect((await client.getProject(creation.projectId)).conversation?.entries.at(-1)?.text).toBe('Che cosa proveresti per primo?');
     } finally { release.resolve(); }
+  }, 60_000);
+
+  it('replays missing facts before an absolute snapshot and deduplicates positional deltas', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Streaming positions', goal: { expectedKnowledge: 'Replicas', expectedCapabilities: 'Reason about lag' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const sent = Promise.withResolvers<void>();
+    const advance = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    streaming = { sent: sent.resolve, release: advance.promise, next: { sent: second.resolve, release: finish.promise } };
+    const controllers: AbortController[] = [];
+    const connect = async (after: number) => {
+      const controller = new AbortController();
+      controllers.push(controller);
+      const response = await fetch(`${baseUrl}/api/projects/${creation.projectId}/events?after=${after}&protocol=1`, { headers: { cookie }, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });
+      if (!response.body) throw new Error('Event stream has no body.');
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let transcript = '';
+      return async (marker: string) => {
+        while (!transcript.includes(marker)) {
+          const chunk = await reader.read();
+          if (chunk.done) throw new Error(`Event stream closed: ${transcript}`);
+          transcript += decoder.decode(chunk.value, { stream: true });
+        }
+        return transcript;
+      };
+    };
+    try {
+      const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Cominciamo' });
+      await sent.promise;
+      const read = await connect(activation.seq);
+      const first = await read('"kind":"turn_snapshot"');
+      expect(first.indexOf('event: conversation_updated')).toBeLessThan(first.indexOf('"kind":"turn_snapshot"'));
+      expect(first).not.toMatch(/PRIVATE_|artifacts|codeRefs/);
+      expect(first).toContain('Che cosa proveresti');
+      advance.resolve();
+      await second.promise;
+      const transcript = await read('"kind":"tutor_delta"');
+      const provisionals = transcript.split('\n\n').filter((frame) => frame.startsWith('event: provisional')).map((frame) => {
+        expect(frame).not.toMatch(/^id:/m);
+        const event = JSON.parse(frame.split('data: ')[1]!) as ProvisionalProjectEvent;
+        expect(event).toMatchObject({ turnId: receipt.workId, afterSeq: receipt.seq });
+        return event;
+      });
+      let state: ReadonlyMap<string, ProvisionalDisplay> = new Map();
+      for (const event of provisionals) {
+        state = new Map(applyProvisionalEvent(state, event));
+        state = new Map(applyProvisionalEvent(state, event));
+      }
+      expect([...state.values()]).toEqual([expect.objectContaining({ text: 'Che cosa proveresti per', position: 23 })]);
+      controllers[0]!.abort();
+      const reconnect = await connect(receipt.seq);
+      const resumed = await reconnect('"kind":"turn_snapshot"');
+      expect(resumed).toContain('"text":"Che cosa proveresti per"');
+      expect(resumed).not.toContain('event: conversation_updated');
+      finish.resolve();
+      const completed = await reconnect('event: conversation_updated');
+      expect(completed.split('event: conversation_updated')).toHaveLength(2);
+      const final = (await client.getProject(creation.projectId)).conversation!;
+      expect(final.status).toBe('idle');
+      expect(final.entries.filter((entry) => entry.author === 'tutor')).toEqual([expect.objectContaining({ text: 'Che cosa proveresti per primo?' })]);
+    } finally {
+      advance.resolve();
+      finish.resolve();
+      for (const controller of controllers) controller.abort();
+    }
   }, 60_000);
 
   it('repeats a transient provider fault once without duplicating the learner message', async () => {
