@@ -96,6 +96,7 @@ it('recovers a durable exercise action once without replaying the provider or ad
   try {
     const receipt = await client.startTutor(projectId, command);
     await requested.promise;
+    expect(await client.retryTutor(projectId, { ...command, commandId: newCommandId() })).toEqual(receipt);
     await lock.query('BEGIN');
     await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
     release.resolve();

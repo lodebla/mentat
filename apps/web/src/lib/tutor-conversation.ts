@@ -244,7 +244,7 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       await client.query("UPDATE tutor_turns SET status='completed', completed_at=$2 WHERE id=$1", [turnId, runtime.clock.now()]);
       await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, entryId }, data: await readConversation(client, turn.project_id) });
       if (action.action === 'exercise') {
-        const source = await client.query<{ command_id: string }>("SELECT command_id FROM commands WHERE project_id=$1 AND receipt->>'workId'=$2 ORDER BY seq LIMIT 1", [turn.project_id, turnId]);
+        const source = await client.query<{ command_id: string }>("SELECT receipt->>'commandId' AS command_id FROM commands WHERE project_id=$1 AND receipt->>'workId'=$2 ORDER BY seq LIMIT 1", [turn.project_id, turnId]);
         const commandId = source.rows[0]?.command_id;
         if (!commandId) throw new Error('Tutor turn has no originating command.');
         const now = runtime.clock.now();
