@@ -24,6 +24,7 @@ import {
   ProposePerformancesRequestSchema,
   GenerateRoadmapRequestSchema,
   PrepareExerciseRequestSchema,
+  AdministerExerciseRequestSchema,
   ApproveRoadmapRequestSchema,
   SetSearchExclusionRequestSchema,
   ImportRepositoryRequestSchema,
@@ -85,6 +86,7 @@ import {
   type ProposePerformancesRequest,
   type GenerateRoadmapRequest,
   type PrepareExerciseRequest,
+  type AdministerExerciseRequest,
   type ApproveRoadmapRequest,
   type SetSearchExclusionRequest,
   type ActivateSessionRequest,
@@ -415,6 +417,12 @@ export class MentatClient {
     if (!Value.Check(PrepareExerciseRequestSchema, input)) throw new TypeError('Invalid exercise preparation command.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/prepare_exercise`,
       { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
+  }
+
+  async administerExercise(projectId: string, input: AdministerExerciseRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(AdministerExerciseRequestSchema, input)) throw new TypeError('Invalid exercise administration command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/administer_exercise`,
+      { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
   }
 
   async approveRoadmap(projectId: string, input: ApproveRoadmapRequest): Promise<CompletedReceipt> {

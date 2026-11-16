@@ -39,6 +39,12 @@ export async function calculateProjectLearning(
       case 'RelaxedUnlock': mutable.relaxedUnlocks.push(fact); break;
     }
   }
+  const evidence = await readProjectEvidence(client, projectId);
+  return calculateLearningState({ roadmap: roadmap.rows[0].proposal, state: mutable,
+    facts: { evidence, validityEvents: [], pretestOrientations: [], ...(accessRequest ? { accessRequest } : {}) }, parameters, now });
+}
+
+export async function readProjectEvidence(client: Queryable, projectId: string): Promise<Evidence[]> {
   const rows = await client.query<{
     id: string; exercise_id: string; target_id: string; target_revision: string; snapshot_id: string | null;
     outcome: 'pass' | 'partial' | 'fail'; answered_at: Date; created_at: Date; reviewer_version: string | null;
@@ -50,7 +56,7 @@ export async function calculateProjectLearning(
      LEFT JOIN work_items w ON w.id = (SELECT work_id FROM exercise_evaluation_runs WHERE id = e.evaluation_run_id)
      WHERE e.project_id = $1 ORDER BY e.answered_at, e.id`, [projectId],
   );
-  const evidence: Evidence[] = rows.rows.map((row) => ({
+  return rows.rows.map((row) => ({
     id: row.id, administrationId: row.exercise_id, poolItemId: row.item.itemId,
     poolItemVersion: String(row.item.version), targetId: row.target_id, targetRevision: String(row.target_revision),
     snapshotId: row.snapshot_id, level: row.item.level, administrationType: 'exercise', response: JSON.stringify(row.answer),
@@ -59,8 +65,6 @@ export async function calculateProjectLearning(
     afterClarification: false, perceivedDifficulty: row.perceived_difficulty, reviewerVersion: row.reviewer_version,
     engineVersion: row.engine_version, policyVersion: row.policy_version,
   }));
-  return calculateLearningState({ roadmap: roadmap.rows[0].proposal, state: mutable,
-    facts: { evidence, validityEvents: [], pretestOrientations: [], ...(accessRequest ? { accessRequest } : {}) }, parameters, now });
 }
 
 export async function persistProjectLearning(client: Queryable, projectId: string, result: LearningResult): Promise<void> {

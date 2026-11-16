@@ -29,13 +29,20 @@ const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   return response;
 };
 
-// A closed L2 item: a multiple-choice question is corrected by code, so no evaluation provider is needed.
+// Recognition and recall are separate: only option-free L2 exercises measure memory.
 const poolItem = {
-  itemId: 'e05-item', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'recall', difficultyBand: 'intermediate',
-  level: 2, type: 'multiple_choice', prompt: 'Quale join conserva le righe senza corrispondenza a sinistra?',
+  itemId: 'e05-item', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
+  level: 1, type: 'multiple_choice', prompt: 'Quale join conserva le righe senza corrispondenza a sinistra?',
   options: [{ id: 'o1', text: 'LEFT JOIN', correct: true }, { id: 'o2', text: 'INNER JOIN', correct: false }, { id: 'o3', text: 'CROSS JOIN', correct: false }],
   estimatedDurationSeconds: 45, version: 1, status: 'draft',
 };
+const recallItem = {
+  itemId: 'e05-recall', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'recall', difficultyBand: 'intermediate',
+  level: 2, type: 'completion', prompt: 'Quale join conserva le righe senza corrispondenza a sinistra?',
+  ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }],
+  estimatedDurationSeconds: 45, version: 1, status: 'draft',
+};
+let itemToPrepare: typeof poolItem | typeof recallItem = poolItem;
 
 async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 40_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
@@ -63,9 +70,9 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
           targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }],
           performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }],
         };
-        else if (name === 'submit_exercise_draft') output = { item: poolItem };
+        else if (name === 'submit_exercise_draft') output = { item: itemToPrepare };
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
-        else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: poolItem };
+        else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: itemToPrepare };
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
         response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
         response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
@@ -98,9 +105,13 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
     const proposed = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.roadmap?.status === 'proposed' || snapshot.roadmap?.status === 'failed', 'Roadmap was not proposed.');
     expect(proposed.roadmap?.status).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
-    await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
     const prepared = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.[0]?.status !== 'pending' && snapshot.exercisePreparations?.[0] !== undefined, 'Item was not prepared.');
     expect(prepared.exercisePreparations?.[0]).toMatchObject({ status: 'admitted' });
+    itemToPrepare = recallItem;
+    await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    const recallPrepared = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.some((entry) => entry.level === 2 && entry.status !== 'pending') ?? false, 'Recall item was not prepared.');
+    expect(recallPrepared.exercisePreparations?.find((entry) => entry.level === 2)).toMatchObject({ status: 'admitted' });
   }, 180_000);
 
   afterAll(async () => {
@@ -109,7 +120,7 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
   }, 60_000);
 
   it('administers the prepared pool item without revealing the solution and refuses an empty answer', async () => {
-    const command = { commandId: newCommandId(), targetId: 't1', level: 2 as const };
+    const command = { commandId: newCommandId(), targetId: 't1', level: 1 as const };
     const receipt = await client.administerExercise(projectId, command);
     // Same commandId, same administration.
     expect(await client.administerExercise(projectId, command)).toEqual(receipt);
@@ -139,13 +150,13 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
     const exerciseId = receipt.refs.exerciseId!;
     const callsBefore = providerCalls.length;
 
-    const answer = { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } as const;
+    const answer = { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } as const;
     const submitCommandId = newCommandId();
     const submitted = await client.submitExerciseAnswer(projectId, { commandId: submitCommandId, exerciseId, answer });
     expect(submitted.status).toBe('accepted');
     // The answer is immutable: a different answer for the same exercise is a conflict.
     await expect(client.submitExerciseAnswer(projectId, {
-      commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o2'] } },
+      commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'INNER JOIN' }] } },
     })).rejects.toThrow();
 
     // Nothing is corrected before the learner says how hard it felt.

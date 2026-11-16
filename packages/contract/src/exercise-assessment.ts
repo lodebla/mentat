@@ -78,6 +78,7 @@ const exerciseCommon = {
   projectId: Uuid,
   targetId: Type.String({ minLength: 1 }),
   targetRevision: Type.String({ minLength: 1 }),
+  item: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
   version: Type.Integer({ minimum: 1 }),
 };
 

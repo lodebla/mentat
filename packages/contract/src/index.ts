@@ -627,6 +627,8 @@ export const PrepareExerciseRequestSchema = Type.Object({
   level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
 }, { additionalProperties: false });
 export type PrepareExerciseRequest = Static<typeof PrepareExerciseRequestSchema>;
+export const AdministerExerciseRequestSchema = PrepareExerciseRequestSchema;
+export type AdministerExerciseRequest = Static<typeof AdministerExerciseRequestSchema>;
 export const ExercisePreparationViewSchema = Type.Object({
   workId: UuidSchema,
   targetId: Type.String({ minLength: 1 }),
@@ -774,6 +776,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('exercise_preparation_accepted', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_preparation_completed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_preparation_failed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('exercise_administered', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_answer_submitted', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_difficulty_closed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_completed', ExerciseViewSchema),
