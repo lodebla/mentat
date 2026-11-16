@@ -10,7 +10,9 @@ export function SearchExclusion({ snapshot, client, onReload }: { snapshot: Proj
   const pending = useRef<SetSearchExclusionRequest | null>(null);
 
   async function save(exclude: boolean) {
-    const command = pending.current ?? { commandId: newCommandId(), excludeFromOtherProjectsSearch: exclude };
+    // Retry an unconfirmed command only for the same intention; a different choice is a new command.
+    const previous = pending.current;
+    const command = previous?.excludeFromOtherProjectsSearch === exclude ? previous : { commandId: newCommandId(), excludeFromOtherProjectsSearch: exclude };
     pending.current = command;
     setBusy(true);
     try {

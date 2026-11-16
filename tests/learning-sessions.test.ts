@@ -318,7 +318,7 @@ describe('learner focus and suspended session continuity', () => {
       activities: [expect.objectContaining({
         exerciseId,
         targetId: 'replication-lag',
-        targetRevision: 1,
+        targetRevision: '1',
         version: 3,
         phase: 'evaluating',
       })],
@@ -343,7 +343,7 @@ describe('learner focus and suspended session continuity', () => {
     expect(completedSession?.activities.find((activity) => activity.exerciseId === exerciseId)).toMatchObject({
       exerciseId,
       targetId: 'replication-lag',
-      targetRevision: 1,
+      targetRevision: '1',
       version: 4,
       phase: 'evaluated',
       evaluationRunId: pendingExercise && 'evaluationRunId' in pendingExercise ? pendingExercise.evaluationRunId : null,

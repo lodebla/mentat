@@ -1,0 +1,111 @@
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { expect, test } from '@playwright/test';
+
+test('the study view splits chat and mini-map, centres the active node and opens a full-page detail on the phone', async ({ page }) => {
+  let performanceId = '';
+  const provider = createServer((_request, response) => {
+    const concepts = [
+      { id: 'a', title: 'Alfa', estimatedMinutes: 30, prerequisiteIds: [] },
+      { id: 'b', title: 'Beta', estimatedMinutes: 30, prerequisiteIds: ['a'] },
+      { id: 'c', title: 'Gamma', estimatedMinutes: 30, prerequisiteIds: ['a', 'b'] },
+    ];
+    const proposal = { version: '1', concepts, targets: concepts.flatMap((concept) => [1, 2, 3].map((n) => ({ id: `${concept.id}${n}`, conceptId: concept.id, revision: '1', statement: `${concept.title} ${n}`, requiredLevel: 2 }))), performances: [{ id: performanceId, description: 'Risultato', conceptIds: ['c'] }] };
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.write(`data: ${JSON.stringify({ id: 'proposal', object: 'chat.completion.chunk', created: 1, model: 'browser-model', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: 'propose_roadmap', arguments: JSON.stringify(proposal) } }] }, finish_reason: null }] })}\n\n`);
+    response.write('data: {"id":"proposal","object":"chat.completion.chunk","created":1,"model":"browser-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
+    response.end('data: [DONE]\n\n');
+  });
+  provider.listen(0, '127.0.0.1');
+  await once(provider, 'listening');
+  try {
+    const address = provider.address();
+    if (!address || typeof address === 'string') throw new Error('Provider unavailable');
+    const code = process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;
+    if (!code) throw new Error('Bootstrap token unavailable');
+    await page.goto('/bootstrap');
+    await page.getByLabel('Codice monouso').fill(code);
+    await page.getByLabel('Email').fill('admin-fixm-layout@example.test');
+    await page.getByLabel('Anno di nascita (raccogliamo solo l’anno)').fill('1990');
+    await page.getByLabel('Password (almeno 12 caratteri)').fill('an-admin-r06-password');
+    await page.getByTestId('bootstrap-submit').click();
+    await page.waitForURL('/');
+    await page.getByTestId('telemetry-choice-submit').click();
+    await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
+    const setup = await page.evaluate(async (endpoint) => {
+      const credentialResponse = await fetch('/api/admin/credentials', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'provider_endpoint', provider: 'openai-compatible', value: endpoint }) });
+      const credential = await credentialResponse.json() as { credentialId: string };
+      const model = await fetch('/api/models/configurations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: 'roadmap_generator', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'browser-model', endpointCredentialId: credential.credentialId, apiKeyCredentialId: null, parameters: {} }) });
+      const account = await fetch('/api/admin/accounts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'learner-fixm-layout@example.test', password: 'a-learner-r06-password', birthYear: 1990, isTest: true }) });
+      return [credentialResponse.status, model.status, account.status];
+    }, `http://127.0.0.1:${address.port}/v1`);
+    expect(setup).toEqual([200, 201, 201]);
+    await page.evaluate(async () => {
+      await fetch('/api/auth/logout', { method: 'POST' });
+      const response = await fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: 'learner-fixm-layout@example.test', password: 'a-learner-r06-password' }) });
+      if (!response.ok) throw new Error(`Login failed: ${response.status}`);
+    });
+    await page.goto('/');
+    await page.getByTestId('telemetry-choice-submit').click();
+    await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
+    await page.getByLabel('Argomento').fill('Mappe');
+    await page.getByLabel('Cosa ti aspetti di sapere?').fill('Conoscere');
+    await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');
+    await page.getByTestId('create-project').click();
+    const editor = page.getByRole('region', { name: 'Prestazioni target per Mappe' });
+    await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
+    const input = editor.getByLabel('Prestazione 1');
+    performanceId = (await input.getAttribute('id'))!.replace('performance-', '');
+    await input.fill('Risultato');
+    await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
+    const review = page.getByRole('region', { name: 'Roadmap per Mappe' });
+    await review.getByRole('button', { name: 'Genera roadmap' }).click();
+    await expect(review.getByRole('strong').filter({ hasText: 'Gamma' })).toBeVisible();
+    await review.getByRole('button', { name: 'Approva roadmap' }).click();
+    await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.getByRole('button', { name: 'Beta: non ancora raccomandato' }).click();
+    const screen = page.getByRole('dialog', { name: 'Vista del percorso' });
+    await screen.getByRole('button', { name: 'Prosegui comunque' }).click();
+    await expect(page.getByTestId(/^active-session-/)).toContainText('Sessione attiva sul nodo b.');
+    await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
+    const mini = screen.getByRole('region', { name: 'Mappa ridotta' });
+    await expect(mini).toBeVisible();
+    const chat = await screen.locator('.roadmap-study > section').boundingBox();
+    const aside = await screen.locator('.roadmap-study > aside').boundingBox();
+    expect(chat && aside && chat.width / aside.width).toBeGreaterThan(1.8);
+    expect(chat && aside && chat.width / aside.width).toBeLessThan(2.2);
+    expect(aside!.x).toBeGreaterThan(chat!.x);
+    const viewport = mini.getByLabel('Area navigabile della mappa');
+    const centred = await viewport.evaluate((element) => element.scrollTop);
+    expect(centred).toBeGreaterThan(0);
+    const box = await viewport.boundingBox();
+    const beta = await mini.getByRole('button', { name: /^Beta\./ }).boundingBox();
+    expect(beta!.y).toBeGreaterThanOrEqual(box!.y);
+    expect(beta!.y + beta!.height).toBeLessThanOrEqual(box!.y + box!.height);
+    await page.mouse.move(box!.x + 5, box!.y + box!.height - 5);
+    await page.mouse.down();
+    await page.mouse.move(box!.x + 5, box!.y + box!.height - 105, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(centred);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(mini).toBeHidden();
+    await screen.getByRole('button', { name: 'Percorso' }).click();
+    const map = screen.getByRole('region', { name: 'Mappa del percorso' });
+    const full = map.getByLabel('Area navigabile della mappa');
+    const fullBox = await full.boundingBox();
+    const betaFull = await map.getByRole('button', { name: /^Beta\./ }).boundingBox();
+    expect(betaFull!.y).toBeGreaterThanOrEqual(fullBox!.y);
+    expect(betaFull!.y + betaFull!.height).toBeLessThanOrEqual(fullBox!.y + fullBox!.height);
+    await map.getByRole('button', { name: /^Gamma\./ }).click();
+    await expect(screen.getByRole('heading', { name: 'Dettaglio del nodo' })).toBeVisible();
+    expect(await screen.boundingBox()).toMatchObject({ x: 0, y: 0, width: 390, height: 844 });
+    await screen.getByRole('button', { name: 'Indietro', exact: true }).click();
+    await expect(screen.getByRole('heading', { name: 'Mappa del percorso' })).toBeVisible();
+  } finally {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    provider.close(() => resolve());
+    await promise;
+  }
+});
