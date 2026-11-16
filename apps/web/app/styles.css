@@ -6,6 +6,7 @@ body {
   background: #f4f6f8;
   font-family: system-ui, sans-serif;
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 main {
