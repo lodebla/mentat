@@ -310,6 +310,18 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       }
       return;
     }
+    if (event.type === 'exercise_administered' || event.type === 'exercise_answer_submitted' || event.type === 'exercise_difficulty_closed' ||
+        event.type === 'exercise_evaluation_completed' || event.type === 'exercise_evaluation_failed' || event.type === 'exercise_evaluation_retried') {
+      setProjectSnapshots((current) => {
+        const existing = current.get(event.projectId);
+        if (!existing || existing.asOfSeq > event.seq) return current;
+        const exercises = [...(existing.exercises ?? [])];
+        const index = exercises.findIndex((exercise) => exercise.exerciseId === event.data.exerciseId);
+        if (index === -1) exercises.push(event.data);
+        else exercises[index] = event.data;
+        return new Map(current).set(event.projectId, { ...existing, exercises, asOfSeq: event.seq });
+      });
+    }
     if (event.type.startsWith('exercise_')) {
       void client.getProject(event.projectId).then((snapshot) => {
         if (active.current) applySnapshot(snapshot);

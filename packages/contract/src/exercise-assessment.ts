@@ -73,12 +73,31 @@ const DifficultySkippedSchema = Type.Object(
 );
 const ClosedDifficultySchema = Type.Union([DifficultyRecordedSchema, DifficultySkippedSchema]);
 
+const LearnerOptionSchema = Type.Object({
+  id: Type.String(), text: Type.String(), codeRef: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+}, { additionalProperties: false });
+export const LearnerExerciseItemSchema = Type.Object({
+  itemId: Type.String(), version: Type.Integer({ minimum: 1 }),
+  type: Type.Union([Type.Literal('multiple_choice'), Type.Literal('true_false'), Type.Literal('matching'), Type.Literal('completion'), Type.Literal('open_short')]),
+  level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
+  prompt: Type.String(), estimatedDurationSeconds: Type.Integer({ minimum: 1 }),
+  snapshotId: Type.Optional(Type.String()),
+  artifacts: Type.Optional(Type.Array(Type.Object({ type: Type.String(), goal: Type.String() }, { additionalProperties: false }))),
+  multiple: Type.Optional(Type.Boolean()),
+  options: Type.Optional(Type.Array(LearnerOptionSchema)),
+  leftItems: Type.Optional(Type.Array(LearnerOptionSchema)),
+  rightOptions: Type.Optional(Type.Array(LearnerOptionSchema)),
+  spaces: Type.Optional(Type.Array(Type.Object({ id: Type.String(), options: Type.Optional(Type.Array(LearnerOptionSchema)) }, { additionalProperties: false }))),
+}, { additionalProperties: false });
+export type LearnerExerciseItem = Static<typeof LearnerExerciseItemSchema>;
+
 const exerciseCommon = {
   exerciseId: Uuid,
   projectId: Uuid,
+  sessionId: Type.Optional(Type.Union([Uuid, Type.Null()])),
   targetId: Type.String({ minLength: 1 }),
   targetRevision: Type.String({ minLength: 1 }),
-  item: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+  item: Type.Optional(LearnerExerciseItemSchema),
   version: Type.Integer({ minimum: 1 }),
 };
 

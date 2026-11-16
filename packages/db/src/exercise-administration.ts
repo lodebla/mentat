@@ -25,6 +25,8 @@ export async function administerExercise(pool: Pool, input: {
 }): Promise<CommandOutcome> {
   const payload = { targetId: input.targetId, level: input.level };
   return runCommand(pool, { ...input, commandType: 'administer_exercise', payload }, async (scope) => {
+    const activeTurn = await scope.client.query<{ id: string }>("SELECT id FROM tutor_turns WHERE project_id = $1 AND status IN ('accepted', 'running') LIMIT 1", [input.projectId]);
+    if (activeTurn.rows[0]) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: activeTurn.rows[0].id, message: 'Wait for the tutor turn to finish before starting an exercise.' };
     const roadmap = await scope.client.query<{ proposal: { targets: { id: string; revision: string }[] } }>(
       `SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [input.projectId],
     );
@@ -43,17 +45,18 @@ export async function administerExercise(pool: Pool, input: {
       lastExercise: previous.rows[0] ? { itemId: previous.rows[0].item.itemId, sequence: 0 } : null, helpSinceEvidence: [], memory: null, eloRating: ratingState?.rating ?? null });
     if (decision.status !== 'selected') return { kind: 'conflict', conflictType: 'exercise_unavailable', factId: input.projectId, message: 'No eligible exercise is available.' };
     const item = shuffleItem(decision.candidate);
+    const session = await scope.client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [input.projectId]);
     const exerciseId = randomUUID();
     const prediction = calculateEloPrediction({ predictionId: randomUUID(), predictedAt: input.now.toISOString(), item,
       difficultyBand: item.difficultyBand === 'hard' ? 'difficult' : item.difficultyBand, ...(ratingState ? { ratingState } : {}) });
     await scope.client.query(
-      `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, snapshot_id, shown_at, selection_decision, elo_prediction)
-       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10::jsonb)`,
-      [exerciseId, input.accountId, input.projectId, JSON.stringify(item), target.id, target.revision, item.snapshotId ?? null, input.now, JSON.stringify(decision), JSON.stringify(prediction)],
+      `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, snapshot_id, shown_at, selection_decision, elo_prediction, session_id)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11)`,
+      [exerciseId, input.accountId, input.projectId, JSON.stringify(item), target.id, target.revision, item.snapshotId ?? null, input.now, JSON.stringify(decision), JSON.stringify(prediction), session.rows[0]?.id ?? null],
     );
     const view = await buildExerciseView(scope.client, exerciseId);
     if (!view) throw new Error('Administration disappeared');
-    const event = await appendProjectEvent(scope.client, { projectId: input.projectId, type: 'exercise_administered', now: input.now, causedBy: input.commandId, refs: { exerciseId }, data: view });
+    const event = await appendProjectEvent(scope.client, { projectId: input.projectId, sessionId: session.rows[0]?.id, type: 'exercise_administered', now: input.now, causedBy: input.commandId, refs: { exerciseId }, data: view });
     const receipt = completedReceipt(input, { exerciseId }, event.seq);
     await storeCommand(scope, receipt, event.seq, null);
     return { kind: 'completed', receipt, queueWorkId: null };

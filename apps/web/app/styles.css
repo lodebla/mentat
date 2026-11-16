@@ -45,3 +45,12 @@ li { margin-block: 0.5rem; }
   .roadmap-study { display: block; }
   .roadmap-mini { display: none; }
 }
+
+.exercise-panel { border-top: 1px solid #7b8792; padding-block: 1.5rem; margin-top: 1.5rem; }
+.exercise-panel h3 { max-width: 70ch; }
+.exercise-panel select { font: inherit; padding: 0.65rem; max-width: 100%; }
+.exercise-panel label { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.exercise-panel label input[type="text"], .exercise-panel textarea { width: 100%; }
+.exercise-panel button:disabled { cursor: not-allowed; }
+.exercise-difficulty { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+@media (max-width: 700px) { .exercise-difficulty { display: grid; } .exercise-difficulty button { width: 100%; } }

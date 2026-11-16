@@ -242,7 +242,8 @@ function learnerItem(item: ExerciseItem): JsonObject {
     prompt: item.prompt, estimatedDurationSeconds: item.estimatedDurationSeconds,
     ...(item.snapshotId ? { snapshotId: item.snapshotId } : {}), ...(item.artifacts ? { artifacts: item.artifacts } : {}) };
   const option = ({ id, text, codeRef }: { id: string; text: string; codeRef?: unknown }) => ({ id, text, ...(codeRef ? { codeRef } : {}) });
-  if (item.type === 'multiple_choice' || item.type === 'true_false') return { ...common, options: item.options.map(option) };
+  if (item.type === 'multiple_choice' || item.type === 'true_false') return { ...common, options: item.options.map(option),
+    ...(item.type === 'multiple_choice' ? { multiple: item.options.filter((entry) => entry.correct).length > 1 } : {}) };
   if (item.type === 'matching') return { ...common, leftItems: item.leftItems.map(option), rightOptions: item.rightOptions.map(option) };
   if (item.type === 'completion') return { ...common, spaces: item.spaces.map(({ id, options }) => ({ id, ...(options ? { options: options.map(option) } : {}) })) };
   return common;
@@ -256,6 +257,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
   const common = {
     exerciseId: row.id,
     projectId: row.project_id,
+    sessionId: row.session_id,
     targetId: row.target_id,
     targetRevision: row.target_revision,
     version: row.version,
