@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-11-12
+lastUpdated: 2026-11-16
 knowledge:
   - intent
   - observed
@@ -200,6 +200,7 @@ pnpm test:e2e
 - `pnpm test` usa Vitest: funzioni pure dell’engine e percorso API/CLI attraverso HTTP reale, Postgres reale e worker pg-boss reale.
 - `pnpm test:e2e` esegue ogni file `tests/e2e/*.spec.ts` in sequenza con un harness isolato (database, app, worker e codice bootstrap dedicati), così ciascun flusso browser è autosufficiente. Installare Chromium prima del primo avvio con `pnpm exec playwright install chromium` (CI usa `--with-deps`).
   Per diagnosticare una o più spec senza eseguire la suite intera: `pnpm test:e2e tests/e2e/B12-erasure-live.spec.ts` (si possono passare più percorsi o nomi di file).
+  Se una spec richiede un harness dedicato o server/provider locali, avviarli in `test.beforeAll` e chiuderli in `test.afterAll`; anche preparazione CLI e fixture Git vanno negli hook. Il budget del singolo test resta dedicato al flusso browser, senza aumentare i timeout.
 - `@mentat/testing` offre lo stesso harness per API, CLI e Playwright. Richiede `MENTAT_TEST_DATABASE_URL`, una URL amministrativa Postgres (ad esempio `postgres://postgres:postgres@127.0.0.1:5432/postgres`). Ogni harness crea un database PostgreSQL univoco (PID del processo e UUID), applica le migrazioni e lo elimina alla chiusura; non usa mai il database amministrativo per i test. Porte assegnate da `0` e directory Next distinte isolano processi paralleli sulla stessa sandbox.
 - Il clock di test si passa a `createTestEnvironment({ clock })`; il valore viene fissato per i processi web, worker e CLI. In produzione viene usato l’orologio di sistema.
 - Un test CLI standalone usa `createTestEnvironment({ startWeb: false, startWorker: false })` e `environment.runCli(...)`. Il test API usa il client SDK e cookie di sessione, non query private al database.
