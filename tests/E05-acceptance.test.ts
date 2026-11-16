@@ -165,6 +165,10 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
 
     const evaluated = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
     expect(evaluated).toMatchObject({ phase: 'evaluated', evidence: { outcome: 'pass' } });
+    expect(evaluated).toMatchObject({
+      evidence: { recallOutcome: 'success', fsrsRating: 3, recallRuleVersion: 'recall-rating-v1', schedulerPolicyVersion: 'fsrs-v1' },
+      memory: { targetId: 't1', targetRevision: '1', status: 'scheduled', schedulerPolicyVersion: 'fsrs-v1' },
+    });
     // A closed item is corrected by code: no provider was involved after the administration.
     expect(providerCalls.slice(callsBefore)).toEqual([]);
 
@@ -187,7 +191,7 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
     // The pedagogical fact is in the project history exactly once.
     if (evaluated.phase !== 'evaluated') throw new Error('Exercise is not evaluated.');
     const evidenceId = evaluated.evidence.evidenceId;
-    const history = await client.getProjectEventHistory(projectId, undefined, 200);
+    const history = await client.getProjectEventHistory(projectId, undefined, 100);
     const evidenceEvents = history.events.filter((event) => JSON.stringify(event).includes(evidenceId));
     expect(evidenceEvents.length).toBeGreaterThanOrEqual(1);
     expect(new Set(evidenceEvents.map(({ type }) => type)).size).toBe(evidenceEvents.length);

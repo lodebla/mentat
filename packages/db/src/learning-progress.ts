@@ -1,5 +1,5 @@
 import { calculateLearningState } from '@mentat/engine';
-import type { AccessRequest, Evidence, LearningConcession, LearningResult, LearningState, RoadmapStructure } from '@mentat/engine';
+import type { AccessRequest, Evidence, LearningConcession, LearningResult, LearningState, MemorySnapshot, ReconstructedMemoryState, RoadmapStructure } from '@mentat/engine';
 import type { Pool, PoolClient } from 'pg';
 
 type Queryable = Pool | PoolClient;
@@ -27,7 +27,7 @@ export async function calculateProjectLearning(
   const mutable = {
     targetStarted: [...state.targetStarted], targetAttempted: [...state.targetAttempted], targetLearned: [...state.targetLearned],
     conceptLearned: [...state.conceptLearned], accessGranted: [...state.accessGranted], relaxedUnlocks: [...state.relaxedUnlocks],
-    mastery: [], memory: [],
+    mastery: [], memory: [] as MemorySnapshot[],
   };
   for (const { fact } of facts.rows) {
     switch (fact.type) {
@@ -39,6 +39,14 @@ export async function calculateProjectLearning(
       case 'RelaxedUnlock': mutable.relaxedUnlocks.push(fact); break;
     }
   }
+  const memories = await client.query<{ memory: ReconstructedMemoryState }>(
+    'SELECT memory FROM target_memory_states WHERE project_id = $1', [projectId],
+  );
+  mutable.memory = memories.rows.map(({ memory }) => memory.status === 'scheduled'
+    ? { targetId: memory.targetId, targetRevision: memory.targetRevision, status: 'scheduled',
+        dueAt: memory.dueAt, lastRecallAt: memory.lastMemoryReviewAt, supportEvidenceIds: memory.supportEvidenceIds,
+        schedulerVersion: memory.schedulerPolicyVersion }
+    : { targetId: memory.targetId, targetRevision: memory.targetRevision, status: 'unknown', dueAt: null });
   const evidence = await readProjectEvidence(client, projectId);
   return calculateLearningState({ roadmap: roadmap.rows[0].proposal, state: mutable,
     facts: { evidence, validityEvents: [], pretestOrientations: [], ...(accessRequest ? { accessRequest } : {}) }, parameters, now });
