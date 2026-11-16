@@ -24,6 +24,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
   let turnFirstTokenMs: number | null = null;
   let modelConfigId: string | null = null;
   let outcome: 'completed' | 'superseded' | 'failed' = 'failed';
+  let partialSaveTimer: NodeJS.Timeout | undefined;
   try {
     const active = (await listActiveModelConfigurations(pool)).find((entry) => entry.role === 'tutor');
     const disclosure = await getCurrentProviderDisclosure(pool, 'tutor');
@@ -111,6 +112,26 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
     let waitedMs = 0;
     let rejections = 0;
     const limits = readLimits();
+    let partialText = '';
+    let persistedText = '';
+    let partialSave = Promise.resolve();
+    let partialSaveError: unknown;
+    const savePartialText = () => {
+      partialSave = partialSave.then(async () => {
+        const text = partialText;
+        if (!attemptId || !text || text === persistedText) return;
+        const updated = await pool.query(
+          `UPDATE provider_attempts a SET partial_text=$2, partial_text_at=$3
+           FROM tutor_turns t JOIN projects p ON p.id=t.project_id JOIN learning_sessions s ON s.id=t.session_id
+           WHERE a.id=$1 AND a.tutor_turn_id=t.id AND t.status='running' AND s.status='active'
+             AND p.activation_version=t.activation_version AND NOT a.partial_text_retracted`,
+          [attemptId, text, runtime.clock.now()],
+        );
+        persistedText = text;
+        if (updated.rowCount) await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
+      }).catch((error: unknown) => { partialSaveError = error; });
+      return partialSave;
+    };
     const invoke = () => runTutorAgent({ session, registry, internalTools, validateAction, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
         JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
@@ -123,16 +144,15 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       start = performance.now();
       firstTokenMs = null;
       await pool.query("INSERT INTO provider_attempts (id, tutor_turn_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, cost_provenance) VALUES ($1,$2,$2,$2,$3,'tutor',$4,'sending',$5,'unknown')", [attemptId, turnId, record.modelConfigId, attemptNumber, runtime.clock.now()]);
+      partialText = '';
+      persistedText = '';
+      partialSaveTimer = setInterval(() => void savePartialText(), limits.tutorPartialSaveMs);
     }, onFirstToken: async () => { firstTokenMs = Math.round(performance.now() - start); turnFirstTokenMs ??= Math.round(performance.now() - turnStart); }, onProvisional: async (text) => {
-      const updated = await pool.query(
-        `UPDATE provider_attempts a SET partial_text=$2, partial_text_at=$3, partial_text_retracted=false
-         FROM tutor_turns t JOIN projects p ON p.id=t.project_id JOIN learning_sessions s ON s.id=t.session_id
-         WHERE a.id=$1 AND a.tutor_turn_id=t.id AND t.status='running' AND s.status='active' AND p.activation_version=t.activation_version
-           AND a.partial_text IS DISTINCT FROM $2`,
-        [attemptId, text, runtime.clock.now()],
-      );
-      if (updated.rowCount) await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
+      partialText = text;
     }, onMessage: async (message, observed, reportedUsd, accepted, status, retryAfterMs, rejectionReason) => {
+      clearInterval(partialSaveTimer);
+      await savePartialText();
+      if (partialSaveError) throw partialSaveError;
       const failed = message.stopReason === 'error' || message.stopReason === 'aborted';
       const classification = classifyProviderAttempt(!failed ? { kind: 'output_received' } : status !== undefined
         ? { kind: 'http_error', status, quotaExhausted: /insufficient[_ -]quota|quota[_ -]exhausted|out of credits/i.test(message.errorMessage ?? '') }
@@ -195,6 +215,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       await client.query('COMMIT');
     } catch (failure) { await client.query('ROLLBACK'); throw failure; } finally { client.release(); }
   } finally {
+    clearInterval(partialSaveTimer);
     // Technical log: timings and identifiers only, never learner or Tutor text.
     console.info(JSON.stringify({ event: 'tutor_turn_finished', turnId, outcome, modelConfigId, firstTokenMs: turnFirstTokenMs, turnMs: Math.round(performance.now() - turnStart) }));
   }
