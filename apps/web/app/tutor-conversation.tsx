@@ -86,8 +86,8 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
       <div aria-live="polite" aria-relevant="additions text">
         {conversation.map((entry) => <div key={entry.entryId}><p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p></div>)}
       </div>
-      {snapshot.conversation?.reads?.filter((read) => !provisionals.some((provisional) => provisional.state === 'reading' && provisional.turnId === read.turnId)).map((read) => <details key={read.turnId}>
-        <summary>Ha letto {read.sources.length} {read.sources.length === 1 ? 'fonte' : 'fonti'}</summary>
+      {snapshot.conversation?.reads?.filter((read) => !provisionals.some((provisional) => provisional.state === 'reading' && provisional.turnId === read.turnId)).map((read) => <details key={read.turnId} className="tutor-reads">
+        <summary>Ha letto {read.sources.length} {read.sources.length === 1 ? 'fonte' : 'fonti'} <span aria-hidden="true">▸</span></summary>
         <ul>{read.sources.map((source, index) => <li key={`${index}:${source}`}>Nodo {source}</li>)}</ul>
       </details>)}
       {provisionals.filter((provisional) => provisional.state === 'reading').map((provisional) => <div key={`${provisional.turnId}:reads`} role="status">
