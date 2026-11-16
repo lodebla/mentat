@@ -73,11 +73,31 @@ const DifficultySkippedSchema = Type.Object(
 );
 const ClosedDifficultySchema = Type.Union([DifficultyRecordedSchema, DifficultySkippedSchema]);
 
+const LearnerOptionSchema = Type.Object({
+  id: Type.String(), text: Type.String(), codeRef: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+}, { additionalProperties: false });
+export const LearnerExerciseItemSchema = Type.Object({
+  itemId: Type.String(), version: Type.Integer({ minimum: 1 }),
+  type: Type.Union([Type.Literal('multiple_choice'), Type.Literal('true_false'), Type.Literal('matching'), Type.Literal('completion'), Type.Literal('open_short')]),
+  level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
+  prompt: Type.String(), estimatedDurationSeconds: Type.Integer({ minimum: 1 }),
+  snapshotId: Type.Optional(Type.String()),
+  artifacts: Type.Optional(Type.Array(Type.Object({ type: Type.String(), goal: Type.String() }, { additionalProperties: false }))),
+  multiple: Type.Optional(Type.Boolean()),
+  options: Type.Optional(Type.Array(LearnerOptionSchema)),
+  leftItems: Type.Optional(Type.Array(LearnerOptionSchema)),
+  rightOptions: Type.Optional(Type.Array(LearnerOptionSchema)),
+  spaces: Type.Optional(Type.Array(Type.Object({ id: Type.String(), options: Type.Optional(Type.Array(LearnerOptionSchema)) }, { additionalProperties: false }))),
+}, { additionalProperties: false });
+export type LearnerExerciseItem = Static<typeof LearnerExerciseItemSchema>;
+
 const exerciseCommon = {
   exerciseId: Uuid,
   projectId: Uuid,
+  sessionId: Type.Optional(Type.Union([Uuid, Type.Null()])),
   targetId: Type.String({ minLength: 1 }),
-  targetRevision: Type.Integer({ minimum: 1 }),
+  targetRevision: Type.String({ minLength: 1 }),
+  item: Type.Optional(LearnerExerciseItemSchema),
   version: Type.Integer({ minimum: 1 }),
 };
 
@@ -129,11 +149,22 @@ export const ExerciseViewSchema = Type.Union([
       ...submitted,
       phase: Type.Literal('evaluated'),
       difficulty: ClosedDifficultySchema,
+      solution: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+      memory: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+      memorySnapshot: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+      learning: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
       evidence: Type.Object(
         {
           evidenceId: Uuid,
           outcome: Type.Union([Type.Literal('pass'), Type.Literal('partial'), Type.Literal('fail')]),
           criteria: Type.Array(Type.Object({ id: Type.String({ minLength: 1 }), met: Type.Boolean() }, { additionalProperties: false })),
+          recallOutcome: Type.Optional(Type.Union([Type.Literal('success'), Type.Literal('failure'), Type.Literal('not_measured'), Type.Null()])),
+          fsrsRating: Type.Optional(Type.Union([Type.Literal(1), Type.Literal(3), Type.Null()])),
+          recallRuleVersion: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+          schedulerPolicyVersion: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+          engineVersion: Type.Optional(Type.String()),
+          closedScorerVersion: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+          reviewerVersion: Type.Optional(Type.Union([Type.String(), Type.Null()])),
         },
         { additionalProperties: false },
       ),

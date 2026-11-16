@@ -1,6 +1,6 @@
 ---
 title: Contratti transazionali dei lavori valutativi
-lastUpdated: 2026-11-20
+lastUpdated: 2026-11-16
 knowledge:
   - decision
   - observed
@@ -15,7 +15,7 @@ Codice: `packages/db/src/assessment.ts` (comandi), `packages/db/src/evaluation-r
 - **Risposta immutabile.** `submit_exercise_answer` salva risposta e fatto di invio una sola volta (trigger SQL sulle colonne). Una ripetizione con altro `commandId` salva solo la propria ricevuta e restituisce lo stesso `workId`/`evaluationRunId`; una risposta diversa è `409 conflict` (`exercise_answer_already_submitted`, `factId` = fatto di invio).
 - **Barriera dei metadati.** Il lavoro nasce `blocked`. `close_exercise_difficulty` chiude la difficoltà e porta il lavoro a `accepted` nella stessa transazione; non esiste altra via. «Non lo so» chiude la difficoltà come `skipped/dont_know` e abilita subito il lavoro. Stessa scelta ripetuta = ricevuta, scelta diversa = `409`.
 - **Possesso.** Ogni acquisizione (`acquireEvaluationLease`) rinnova `work_items.lease_token`. `commitEvaluation` blocca progetto → lavoro → somministrazione → ciclo e ricontrolla account attivo, lavoro `running`, token, ciclo attivo e `version` della somministrazione: altrimenti scarta il risultato.
-- **Un solo commit.** Evidenza (unica per somministrazione, immutabile), ciclo, lavoro, somministrazione e fatto `exercise_evaluation_completed` nascono insieme. Elo/FSRS/permessi sono di E05 e si agganciano qui.
+- **Un solo commit.** Evidenza (unica per somministrazione, immutabile), richiamo/rating/versioni, aggiornamento Elo osservativo, replay FSRS V01, concessioni e cache, ciclo, lavoro, somministrazione e fatto `exercise_evaluation_completed` nascono insieme. `memory_snapshots` conserva evento/sequenza, revisione, stato e policy completa; nessun lavoro successivo aggiorna la memoria.
 - **Recupero.** L'output grezzo è salvato in `provider_attempts` prima della validazione: una riconsegna con tentativo `received` riprende la validazione senza nuova chiamata (`decideNextInvocation`); un tentativo `sending` al riavvio diventa `uncertain` e consuma il limite del ruolo. I contatori vengono sempre dai tentativi persistiti del ciclo. Un fallimento tecnico chiude il ciclo in `error` senza evidenza né `fail`; `retry_exercise_evaluation` apre un nuovo `evaluationRunId` sullo stesso lavoro e risposta (nessun limite, un solo ciclo attivo) e dopo `evaluated` restituisce l'evidenza esistente.
 - **Chiamate esterne fuori dalle transazioni.** Il provider è chiamato solo dal worker, fra due transazioni brevi.
 - **Coda.** `queueForWorkType` sceglie la coda; il claim condizionale e l'inserimento del messaggio pg-boss con ID casuale condividono una transazione, così API e dispatcher non accodano due volte e un crash non lascia un claim orfano. All'avvio si recuperano anche i claim orfani creati dalle versioni precedenti.
@@ -28,6 +28,12 @@ Codice: `packages/db/src/assessment.ts` (comandi), `packages/db/src/evaluation-r
 
 `GET /api/projects/{id}/exercises/{exerciseId}` e i fatti `exercise_*` portano la stessa vista per fase (`awaiting_answer`, `difficulty_pending`, `evaluating`, `evaluated`, `error`): soluzione, criteri ed esito compaiono solo in `evaluated`.
 
+`administer_exercise` usa solo versioni ammesse del pool, rimescola le opzioni e fissa la previsione Elo prima della risposta. L'item ordinario è una lista consentita di campi, senza soluzioni o criteri. POST conserva la ricevuta; snapshot e SSE confermati sono le fonti dello stato. Il fatto di valutazione include anche la proiezione storica di apprendimento, mentre Elo e la configurazione interna dello scheduler non entrano nelle API ordinarie.
+
+Il registro del Tutor espone `exercise` come azione finale con target e livello. Il turno conferma il proprio messaggio e richiama la stessa somministrazione nella transazione già serializzata sul progetto: un arresto non lascia un'azione confermata senza item, e non si inventa un esercizio fuori dal pool.
+
+Il pannello sostituisce il composer e conserva la chat. La chiusura esplicita della difficoltà precede l'esito; il server rifiuta aiuti del Tutor finché la prova è aperta. La cancellazione mirata rimuove istantanee e copie col supporto cancellato, ricalcola la memoria dalle osservazioni superstiti e conserva le concessioni con il supporto annotato.
+
 ## Test
 
-`tests/assessment-commit.test.ts`: API pubblica, Postgres e worker reali, provider HTTP controllato. La somministrazione è una fixture SQL finché E05 non ha il comando di presentazione; crash e secondo worker usano `environment.killWorkers()`/`startWorker()`.
+`tests/assessment-commit.test.ts` copre i contratti transazionali e il recupero; `tests/E05-acceptance.test.ts` usa il pool e verifica POST/SSE/snapshot e cancellazione. `tests/e2e/E05-closed-exercise.spec.ts` percorre il pannello con Postgres, worker e provider HTTP controllato. Crash e secondo worker usano `environment.killWorkers()`/`startWorker()`.
