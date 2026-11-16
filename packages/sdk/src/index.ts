@@ -525,6 +525,14 @@ export class MentatClient {
       AcceptedReceiptSchema,
     );
   }
+  async retryTutor(projectId: string, input: StartTutorRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(StartTutorRequestSchema, input)) throw new TypeError('Invalid tutor retry command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/retry_tutor`,
+      { method: 'POST', body: JSON.stringify(input) },
+      AcceptedReceiptSchema,
+    );
+  }
   async getExercise(projectId: string, exerciseId: string): Promise<ExerciseView> {
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/exercises/${encodeURIComponent(exerciseId)}`,
