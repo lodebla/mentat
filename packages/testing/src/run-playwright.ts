@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createBootstrapCode, createTestEnvironment } from './index.js';
+import { createBootstrapCode, createTestEnvironment, createTestWebBuild } from './index.js';
 
 const repositoryRoot = process.cwd();
 const testDirectory = join(repositoryRoot, 'tests/e2e');
@@ -18,8 +18,12 @@ const selectedFiles = requestedFiles.length === 0 ? testFiles : requestedFiles.m
   if (!match) throw new Error(`Unknown Playwright spec file: ${requested}`);
   return match;
 });
+const build = await createTestWebBuild();
+process.env.MENTAT_TEST_WEB_BUILD_DIR = build.distDirectory;
+
 const failedFiles: string[] = [];
 
+try {
 for (const testFile of selectedFiles) {
   const environment = await createTestEnvironment({ startWeb: true, startWorker: true });
   try {
@@ -48,6 +52,10 @@ for (const testFile of selectedFiles) {
   } finally {
     await environment.close();
   }
+}
+} finally {
+  delete process.env.MENTAT_TEST_WEB_BUILD_DIR;
+  await build.close();
 }
 
 if (failedFiles.length > 0) throw new Error(`Playwright failed in: ${failedFiles.join(', ')}`);
