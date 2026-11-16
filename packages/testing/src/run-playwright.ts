@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { createBootstrapCode, createTestEnvironment, createTestWebBuild } from './index.js';
 
 const repositoryRoot = process.cwd();
@@ -24,35 +24,36 @@ process.env.MENTAT_TEST_WEB_BUILD_DIR = build.distDirectory;
 const failedFiles: string[] = [];
 
 try {
-for (const testFile of selectedFiles) {
-  const environment = await createTestEnvironment({ startWeb: true, startWorker: true });
-  try {
-    const code = await createBootstrapCode(environment);
-    const baseUrl = environment.baseUrl;
-    if (!baseUrl) throw new Error('The Playwright web server did not start.');
-    const childEnvironment = {
-      ...process.env,
-      MENTAT_BASE_URL: baseUrl,
-      MENTAT_E2E_BOOTSTRAP_TOKEN: code,
-      DATABASE_URL: environment.databaseUrl,
-      MENTAT_MASTER_KEY_FILE: environment.masterKeyFile,
-      MENTAT_TEST_MODE: '1',
-    };
-    const playwright = spawn('pnpm', ['exec', 'playwright', 'test', testFile], {
-      cwd: repositoryRoot,
-      env: childEnvironment,
-      stdio: 'inherit',
-    });
-    const [exitCode, signal] = await once(playwright, 'exit');
-    if (exitCode !== 0) {
-      console.error(`[${testFile}]\n${environment.logs.replace(/\?[^\s]*/g, '?[redacted]')}`);
-      failedFiles.push(testFile);
-      console.error(`Playwright exited with ${signal ?? exitCode}.`);
+  for (const [fileIndex, testFile] of selectedFiles.entries()) {
+    const environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+    try {
+      const code = await createBootstrapCode(environment);
+      const baseUrl = environment.baseUrl;
+      if (!baseUrl) throw new Error('The Playwright web server did not start.');
+      const childEnvironment = {
+        ...process.env,
+        MENTAT_BASE_URL: baseUrl,
+        MENTAT_E2E_BOOTSTRAP_TOKEN: code,
+        DATABASE_URL: environment.databaseUrl,
+        MENTAT_MASTER_KEY_FILE: environment.masterKeyFile,
+        MENTAT_TEST_MODE: '1',
+      };
+      const outputDirectory = join('test-results', `${fileIndex}-${basename(testFile, '.spec.ts')}`);
+      const playwright = spawn('pnpm', ['exec', 'playwright', 'test', testFile, '--output', outputDirectory], {
+        cwd: repositoryRoot,
+        env: childEnvironment,
+        stdio: 'inherit',
+      });
+      const [exitCode, signal] = await once(playwright, 'exit');
+      if (exitCode !== 0) {
+        console.error(`[${testFile}]\n${environment.logs.replace(/\?[^\s]*/g, '?[redacted]')}`);
+        failedFiles.push(testFile);
+        console.error(`Playwright exited with ${signal ?? exitCode}.`);
+      }
+    } finally {
+      await environment.close();
     }
-  } finally {
-    await environment.close();
   }
-}
 } finally {
   delete process.env.MENTAT_TEST_WEB_BUILD_DIR;
   await build.close();

@@ -104,7 +104,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const minimumSnapshotSeq = useRef(new Map<string, number>());
   const [repositoryUrls, setRepositoryUrls] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [localProject, setLocalProject] = useState<string | null>(null);
-  const [localRepositories, setLocalRepositories] = useState<readonly string[]>([]);
+  const [localRepositories, setLocalRepositories] = useState<readonly string[] | null>(null);
   const [localSelection, setLocalSelection] = useState('');
   const [localProviders, setLocalProviders] = useState<readonly ProviderDisclosure[] | null>(null);
   const [localError, setLocalError] = useState(false);
@@ -546,11 +546,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     setLocalSelection('');
     setLocalProviders(null);
     setLocalError(false);
-    setLocalRepositories([]);
+    setLocalRepositories(null);
     try {
-      const [listing, providers] = await Promise.all([client.listLocalRepositories(), client.getProviderDisclosures()]);
-      setLocalRepositories(listing.repositories);
-      setLocalProviders(providers);
+      await Promise.all([
+        client.listLocalRepositories().then((listing) => setLocalRepositories(listing.repositories)),
+        client.getProviderDisclosures().then((providers) => setLocalProviders(providers)),
+      ]);
     } catch {
       setLocalError(true);
       setMessage('Impossibile caricare cartelle e informativa provider. Riprova.');
@@ -1009,11 +1010,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                                       ? localProviders.map((provider) => `${provider.provider} (${provider.role})`).join(', ')
                                       : 'nessun provider configurato'}. La cartella locale è privata e non viene inviata nel livello Contenuti.</p>
                                     <label htmlFor={`local-repository-${project.projectId}`}>Repository locale</label>
-                                    <select id={`local-repository-${project.projectId}`} value={localSelection} onChange={(event) => setLocalSelection(event.currentTarget.value)} required>
+                                    <select id={`local-repository-${project.projectId}`} disabled={localRepositories === null} value={localSelection} onChange={(event) => setLocalSelection(event.target.value)} required>
                                       <option value="">Scegli una cartella</option>
-                                      {localRepositories.map((path) => <option key={path} value={path}>{path}</option>)}
+                                      {localRepositories?.map((path) => <option key={path} value={path}>{path}</option>)}
                                     </select>
-                                    {localRepositories.length === 0 && <p>Nessun repository disponibile nella tua cartella.</p>}
+                                    {localRepositories === null && <p role="status">Caricamento delle cartelle locali…</p>}
+                                    {localRepositories?.length === 0 && <p>Nessun repository disponibile nella tua cartella.</p>}
                                     <button type="submit" disabled={!localSelection || repositoryBusy !== null}>Importa cartella locale</button>
                                   </form>
                                 )}

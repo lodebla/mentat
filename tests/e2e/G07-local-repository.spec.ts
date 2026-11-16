@@ -56,8 +56,12 @@ test.describe('committed local repository', () => {
     await page.getByRole('button', { name: 'Crea progetto' }).click();
     await page.getByLabel('Repository privato').check();
     await page.getByLabel('Token Git personale').fill('unused-token-1234');
+    await environment.stopWorkersGracefully();
     await page.getByRole('button', { name: 'Cartella locale' }).click();
     await expect(page.getByText(/Il contenuto verrà inviato a: openai-compatible \(tutor\)/)).toBeVisible();
+    await expect(page.getByLabel('Repository locale', { exact: true })).toBeDisabled();
+    await expect(page.getByText('Caricamento delle cartelle locali…')).toBeVisible();
+    await environment.startWorker();
     await expect(page.getByText(/modifiche non salvate in un commit/)).toBeVisible();
     await page.getByLabel('Repository locale', { exact: true }).selectOption('repo');
     await page.getByRole('button', { name: 'Importa cartella locale' }).click();
