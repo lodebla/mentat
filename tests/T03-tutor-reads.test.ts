@@ -179,9 +179,7 @@ describe('T03: read budget, technical timings, isolation', () => {
     expect(after.conversation?.entries.map((entry) => [entry.author, entry.text])).toEqual([['learner', 'Prova']]);
     expect(JSON.stringify(after)).not.toContain('Non deve comparire.');
     // Apart from the conversation and the snapshot cursor, the project is unchanged.
-    const { conversation: _before, asOfSeq: _beforeSeq, ...beforeRest } = before;
-    const { conversation: _after, asOfSeq: _afterSeq, ...afterRest } = after;
-    expect(afterRest).toEqual(beforeRest);
+    expect(after).toEqual({ ...before, conversation: after.conversation, asOfSeq: after.asOfSeq });
     const history = await client.getProjectEventHistory(projectId, undefined, 100);
     const added = history.events.filter((event) => !beforeHistory.events.some((previous) => previous.seq === event.seq));
     expect(added.length).toBeGreaterThan(0);
