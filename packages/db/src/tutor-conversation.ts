@@ -14,18 +14,23 @@ export async function readConversation(client: Queryable, projectId: string, req
   const latest = sessionId ? await client.query<{ status: string; unavailability: string | null }>(
     `SELECT t.status, (SELECT a.unavailability FROM provider_attempts a WHERE a.tutor_turn_id=t.id ORDER BY a.attempt_number DESC LIMIT 1) AS unavailability
      FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id = t.id
-     WHERE t.session_id = $1 GROUP BY t.id ORDER BY max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId],
+     WHERE t.session_id = $1 GROUP BY t.id ORDER BY (t.status IN ('accepted', 'running')) DESC,
+       (SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text) DESC NULLS LAST,
+       max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId],
+  ) : { rows: [] };
+  const reads = sessionId ? await client.query<{ id: string; read_sources: string[] }>(
+    "SELECT id, read_sources FROM tutor_turns WHERE session_id=$1 AND jsonb_array_length(read_sources)>0 ORDER BY started_at, id", [sessionId],
   ) : { rows: [] };
   const status = latest.rows[0]?.status;
   const unavailable = status === 'failed' ? latest.rows[0]?.unavailability : undefined;
   const unavailability = unavailable === 'provider_busy' || unavailable === 'quota_exhausted' || unavailable === 'reconnect_required' ? unavailable : undefined;
-  return { sessionId, status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle', ...(unavailability ? { unavailability } : {}), entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text, ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}) })) };
+  return { sessionId, status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle', ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message: 'Il Tutor non è riuscito a rispondere' } : {}), ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}), entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text, ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}) })) };
 }
 
-export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId: string; expectedActivationVersion: number; text?: string; now: Date }): Promise<CommandOutcome> {
-  const { accountId, projectId, commandId, sessionId, expectedActivationVersion, text, now } = input;
+export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId: string; expectedActivationVersion: number; text?: string; retry?: boolean; now: Date }): Promise<CommandOutcome> {
+  const { accountId, projectId, commandId, sessionId, expectedActivationVersion, text, retry = false, now } = input;
   const payload = { sessionId, expectedActivationVersion, ...(text === undefined ? {} : { text }) };
-  return runCommand(pool, { accountId, projectId, commandId, commandType: text === undefined ? 'start_tutor' : 'send_tutor_message', payload, now }, async (scope) => {
+  return runCommand(pool, { accountId, projectId, commandId, commandType: retry ? 'retry_tutor' : text === undefined ? 'start_tutor' : 'send_tutor_message', payload, now }, async (scope) => {
     const disclosure = await getCurrentProviderDisclosure(scope.client, 'tutor', true);
     if (!disclosure) return { kind: 'invalid_request', message: 'Configure a tutor model first.' };
     if (!await isProviderDisclosureAcknowledged(scope.client, accountId, 'tutor', disclosure.disclosureId)) return { kind: 'provider_disclosure_required', role: 'tutor', disclosureId: disclosure.disclosureId };
@@ -37,8 +42,23 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     const session = await scope.client.query("SELECT id FROM learning_sessions WHERE id = $1 AND project_id = $2 AND account_id = $3 AND status = 'active'", [sessionId, projectId, accountId]);
     if (!session.rowCount) return { kind: 'not_found' };
     const active = await scope.client.query<{ id: string }>("SELECT id FROM tutor_turns WHERE session_id = $1 AND status IN ('accepted', 'running')", [sessionId]);
-    if (active.rows[0]) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: active.rows[0].id, message: 'The tutor is responding.' };
-    if (text === undefined) {
+    if (active.rows[0]) {
+      if (!retry) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: active.rows[0].id, message: 'The tutor is responding.' };
+      const existing = await scope.client.query<{ receipt: Record<string, unknown>; seq: number }>(
+        "SELECT receipt, seq FROM commands WHERE project_id=$1 AND receipt->>'workId'=$2 ORDER BY seq DESC LIMIT 1", [projectId, active.rows[0].id]);
+      const saved = existing.rows[0];
+      if (!saved) throw new Error('Active tutor turn has no receipt.');
+      await storeCommand(scope, saved.receipt, saved.seq, null);
+      return { kind: 'accepted', receipt: saved.receipt, queueWorkId: null };
+    }
+    if (retry) {
+      const latest = await scope.client.query<{ status: string }>(
+        `SELECT t.status FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id=t.id
+         WHERE t.session_id=$1 GROUP BY t.id ORDER BY
+           (SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text) DESC NULLS LAST,
+           max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId]);
+      if (latest.rows[0]?.status !== 'failed') return { kind: 'invalid_request', message: 'No failed tutor turn to retry.' };
+    } else if (text === undefined) {
       const existing = await scope.client.query<{ id: string }>('SELECT id FROM tutor_turns WHERE session_id = $1 LIMIT 1', [sessionId]);
       if (existing.rows[0]) return { kind: 'conflict', conflictType: 'tutor_already_started', factId: existing.rows[0].id, message: 'The conversation has already started.' };
     }

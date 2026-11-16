@@ -723,6 +723,8 @@ export const ConversationSchema = Type.Object({
   sessionId: Type.Union([UuidSchema, Type.Null()]),
   status: Type.Union([Type.Literal('idle'), Type.Literal('responding'), Type.Literal('failed')]),
   unavailability: Type.Optional(Type.Union([Type.Literal('provider_busy'), Type.Literal('quota_exhausted'), Type.Literal('reconnect_required')])),
+  message: Type.Optional(Type.String()),
+  reads: Type.Optional(Type.Array(Type.Object({ turnId: UuidSchema, sources: Type.Array(Type.String()) }, { additionalProperties: false }))),
   entries: Type.Array(ConversationEntrySchema),
 }, { additionalProperties: false });
 export type SendTutorMessageRequest = Static<typeof SendTutorMessageRequestSchema>;
@@ -912,8 +914,18 @@ const ProvisionalWorkProgressEventSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+const ProvisionalTutorReadsEventSchema = Type.Object({
+  v: Type.Literal(1),
+  projectId: UuidSchema,
+  kind: Type.Literal('tutor_reads'),
+  turnId: UuidSchema,
+  afterSeq: Type.Integer({ minimum: 0 }),
+  sources: Type.Array(Type.String()),
+}, { additionalProperties: false });
+
 
 export const ProvisionalProjectEventSchema = Type.Union([
+  ProvisionalTutorReadsEventSchema,
   ProvisionalTurnEventSchema,
   ProvisionalWorkTextEventSchema,
   ProvisionalProviderBusyEventSchema,

@@ -126,7 +126,7 @@ export const TUTOR_FAULT_REPETITION_LIMIT = 1;
  * Decides the next step of a cycle from its persisted invocations. Queue redeliveries call
  * this again with the same history, so counters survive restarts.
  */
-export function decideNextInvocation(role: ProviderRole, attempts: readonly CycleAttempt[]): NextInvocation {
+export function decideNextInvocation(role: ProviderRole, attempts: readonly CycleAttempt[], tutorCorrectionLimit = TUTOR_CORRECTION_LIMIT): NextInvocation {
   const last = attempts.at(-1);
   if (!last) return { action: 'send', reason: 'first' };
   if (last.class === 'configuration_error') {
@@ -149,7 +149,7 @@ export function decideNextInvocation(role: ProviderRole, attempts: readonly Cycl
       if (attempt.class === 'failed' && attempt.cause !== 'invalid_output') faults += 1;
       else if (attempt.class === 'failed' || (attempt.class === 'received' && attempt.validation === 'refused')) corrections += 1;
     }
-    if (corrections >= TUTOR_CORRECTION_LIMIT || faults > TUTOR_FAULT_REPETITION_LIMIT) return { action: 'stop', reason: 'limit_reached' };
+    if (corrections >= tutorCorrectionLimit || faults > TUTOR_FAULT_REPETITION_LIMIT) return { action: 'stop', reason: 'limit_reached' };
     if (last.class === 'rejected') return { action: 'send', reason: 'after_rejection' };
     if (last.class === 'failed' && last.cause !== 'invalid_output') return { action: 'send', reason: 'repetition' };
     return { action: 'send', reason: 'correction' };

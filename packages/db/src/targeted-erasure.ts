@@ -202,6 +202,7 @@ async function eraseProject(
     });
   }
 
+  await client.query("UPDATE tutor_turns SET read_sources='[]'::jsonb WHERE project_id=$1", [projectId]);
   await client.query(
     `UPDATE commands
      SET command_type = 'erased', payload = '{}'::jsonb, work_id = NULL, receipt = '{}'::jsonb
@@ -471,6 +472,7 @@ async function eraseSession(
     'DELETE FROM exercise_administrations WHERE project_id = ANY($1::uuid[]) AND id = ANY($2::uuid[])',
     [projectIds, exerciseIds],
   );
+  await client.query("UPDATE tutor_turns SET read_sources='[]'::jsonb WHERE session_id=$1", [sessionId]);
   const removedSessions = await client.query<{ project_id: string }>(
     'DELETE FROM learning_sessions WHERE id = $1 RETURNING project_id',
     [sessionId],
