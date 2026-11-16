@@ -253,3 +253,4 @@ export { measureNeedCoverage, measurePlanAdherence, measureReturn, REVIEW_ADHERE
 export type { AdherenceReading, CoverageReading, HistoricalPlanDay, Rate, ReturnReading, ReviewNeed } from './review-adherence';
 export { diagnosticMeasurement, DiagnosticMeasurementSchema } from './diagnostics';
 export type { DiagnosticMeasurement } from './diagnostics';
+export { TECHNICAL_RETENTION_MS } from './technical-retention';
