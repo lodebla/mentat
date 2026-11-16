@@ -74,6 +74,8 @@ export interface TestEnvironment {
   restart(): Promise<void>;
   /** Kills every worker process without a graceful stop (a crash). */
   killWorkers(): Promise<void>;
+  /** Kills the API process without draining persisted Tutor turns. */
+  killWeb(): Promise<void>;
   /** Sends SIGTERM to worker processes and waits for their graceful shutdown. */
   stopWorkersGracefully(): Promise<void>;
   /** Sends SIGTERM to the web process and waits until it has entered draining mode. */
@@ -205,6 +207,18 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
         children.length = 0;
         currentBaseUrl = null;
         await startServices();
+      },
+      async killWeb() {
+        for (const managed of [...children].filter(({ name }) => name === 'web')) {
+          const child = managed.child;
+          if (child.exitCode === null && child.signalCode === null) {
+            const exit = once(child, 'exit');
+            child.kill('SIGKILL');
+            await exit;
+          }
+          children.splice(children.indexOf(managed), 1);
+        }
+        currentBaseUrl = null;
       },
       async killWorkers() {
         for (const managed of [...children].filter(({ name }) => name === 'worker')) {

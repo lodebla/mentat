@@ -185,6 +185,70 @@ describe('persistent tutor conversation', () => {
     } finally { release.resolve(); }
   }, 60_000);
 
+  it('recovers an interrupted API turn without resending an uncertain invocation', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Interrupted API', goal: { expectedKnowledge: 'Recovery', expectedCapabilities: 'Resume safely' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const sent = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    streaming = { sent: sent.resolve, release: release.promise };
+    const command = { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Before interruption' };
+    try {
+      const receipt = await client.sendTutorMessage(creation.projectId, command);
+      await sent.promise;
+      const before = requests.length;
+      await environment.killWeb();
+      await environment.restart();
+      baseUrl = environment.baseUrl!;
+      client = new MentatClient({ baseUrl, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
+      expect(await client.sendTutorMessage(creation.projectId, command)).toEqual(receipt);
+      expect((await client.getProject(creation.projectId)).conversation?.status).toBe('failed');
+      expect(requests.length).toBe(before);
+      release.resolve();
+      const retry = await client.sendTutorMessage(creation.projectId, { ...command, commandId: newCommandId(), text: 'Explicit new attempt' });
+      await waitForEvent(creation.projectId, retry.seq, 'conversation_updated');
+      expect((await client.getProject(creation.projectId)).conversation?.entries.map((entry) => entry.text)).toEqual(['Before interruption', 'Explicit new attempt', 'Che cosa proveresti per primo?']);
+    } finally { release.resolve(); }
+  }, 60_000);
+
+  it('commits a complete durable response after API restart without another provider call', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Durable response', goal: { expectedKnowledge: 'Recovery', expectedCapabilities: 'Commit once' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const sent = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    streaming = { sent: sent.resolve, release: release.promise };
+    const database = createDatabase(environment.databaseUrl);
+    const lock = await database.pool.connect();
+    try {
+      const command = { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Durable learner text' };
+      const receipt = await client.sendTutorMessage(creation.projectId, command);
+      await sent.promise;
+      await lock.query('BEGIN');
+      await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [creation.projectId]);
+      release.resolve();
+      await expect.poll(async () => {
+        const result = await database.pool.query("SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND validation='accepted'", [receipt.workId]);
+        return result.rows[0]?.raw_output;
+      }).toEqual({ action: 'ask', args: ask.args });
+      const before = requests.length;
+      await environment.killWeb();
+      await lock.query('COMMIT');
+      await environment.restart();
+      baseUrl = environment.baseUrl!;
+      client = new MentatClient({ baseUrl, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
+      expect(await client.sendTutorMessage(creation.projectId, command)).toEqual(receipt);
+      expect((await client.getProject(creation.projectId)).conversation?.entries.map((entry) => entry.text)).toEqual(['Durable learner text', 'Che cosa proveresti per primo?']);
+      expect(requests.length).toBe(before);
+    } finally {
+      release.resolve();
+      await lock.query('ROLLBACK');
+      lock.release();
+      await database.pool.end();
+    }
+  }, 60_000);
+
+
   it('opens a new node with a tutor question before any learner message', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'First scenario', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
