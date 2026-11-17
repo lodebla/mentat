@@ -309,6 +309,12 @@ export const NotFoundErrorSchema = Type.Object(
   { additionalProperties: false },
 );
 
+export const AttachmentRefusedErrorSchema = Type.Object({
+  error: Type.Literal('attachment_refused'),
+  message: Type.String(),
+  file: Type.String(),
+  reason: Type.Union([Type.Literal('invalid_name'), Type.Literal('not_utf8'), Type.Literal('null_byte'), Type.Literal('file_too_large'), Type.Literal('too_many_files'), Type.Literal('project_limit')]),
+}, { additionalProperties: false });
 export const CommandErrorSchema = Type.Union([
   StaleCommandErrorSchema,
   ConflictCommandErrorSchema,
@@ -316,6 +322,7 @@ export const CommandErrorSchema = Type.Union([
   CommandIdReusedErrorSchema,
   NotFoundErrorSchema,
   ErrorResponseSchema,
+  AttachmentRefusedErrorSchema,
 ]);
 
 export const ProjectGoalSchema = Type.Object(
@@ -716,12 +723,44 @@ export const ExercisePreparationRequestedSchema = Type.Object({
   status: Type.Literal('pending'),
 }, { additionalProperties: false });
 
+/** A text file sent with a message. Validity and limits are decided by the server, which names file and reason on refusal. */
+export const AttachmentUploadSchema = Type.Object({
+  name: Type.String({ minLength: 1, maxLength: 255 }),
+  contentBase64: Type.String({ pattern: '^[A-Za-z0-9+/]*={0,2}$' }),
+}, { additionalProperties: false });
 export const SendTutorMessageRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   sessionId: UuidSchema,
   expectedActivationVersion: Type.Integer({ minimum: 1 }),
   text: Type.String({ minLength: 1, maxLength: 10000, pattern: '\\S' }),
+  attachments: Type.Optional(Type.Array(AttachmentUploadSchema)),
 }, { additionalProperties: false });
+/**
+ * Identity of anything that comes from an attachment. The original file has `derivation: 'original'`;
+ * quoted passages and other pedagogical derivatives keep the same `attachmentId` and `digest` with their own
+ * derivation, so archive, deletion and erase can act on the source without rewriting history.
+ */
+export const AttachmentSourceRefSchema = Type.Object({
+  sourceKind: Type.Literal('attachment'),
+  attachmentId: UuidSchema,
+  digest: Type.String({ pattern: '^[a-f0-9]{64}$' }),
+  derivation: Type.Union([Type.Literal('original'), Type.Literal('quoted_passage'), Type.Literal('derivative')]),
+}, { additionalProperties: false });
+export const AttachmentViewSchema = Type.Object({
+  attachmentId: UuidSchema,
+  name: Type.String({ minLength: 1 }),
+  logicalPath: Type.String({ minLength: 1 }),
+  status: Type.Union([Type.Literal('active'), Type.Literal('archived'), Type.Literal('deleted')]),
+  byteSize: Type.Integer({ minimum: 0 }),
+  sentAt: IsoDateTimeSchema,
+  messageEntryId: UuidSchema,
+  source: AttachmentSourceRefSchema,
+  /** Present while the original exists: `GET` returns the exact bytes, as exportable data. */
+  contentUrl: Type.Optional(Type.String({ minLength: 1 })),
+}, { additionalProperties: false });
+export type AttachmentUpload = Static<typeof AttachmentUploadSchema>;
+export type AttachmentSourceRef = Static<typeof AttachmentSourceRefSchema>;
+export type AttachmentView = Static<typeof AttachmentViewSchema>;
 export const StartTutorRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   sessionId: UuidSchema,
@@ -774,6 +813,7 @@ export const ConversationEntrySchema = Type.Object({
   delivery: Type.Optional(Type.Union([Type.Literal('queued'), Type.Literal('delivered')])),
   replyToEntryId: Type.Optional(UuidSchema),
   options: Type.Optional(Type.Array(Type.String())),
+  attachmentIds: Type.Optional(Type.Array(UuidSchema)),
   artifacts: Type.Optional(Type.Array(StaticArtifactSchema)),
   citations: Type.Optional(Type.Array(CodeCitationSchema)),
 }, { additionalProperties: false });
@@ -812,6 +852,10 @@ export const ProjectSnapshotSchema = Type.Object(
     learning: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
     memory: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Unknown()))),
     archivedAt: Type.Optional(Type.Union([IsoDateTimeSchema, Type.Null()])),
+    /** The «Allegati» view: every accepted attachment of the project, in sending order. */
+    attachments: Type.Optional(Type.Array(AttachmentViewSchema)),
+    /** Permanent fact: the project has had at least one accepted attachment, even after archive or deletion. */
+    hadAttachments: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false },
 );

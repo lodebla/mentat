@@ -11,5 +11,6 @@
   "workerInteractiveReserved": 1,
   "diagram": { "maxCharacters": 5000, "maxNodes": 40, "maxEdges": 60, "maxLabelCharacters": 80, "maxMessages": 30 },
   "chart": { "maxWrittenRows": 500, "maxRows": 20000, "maxSequencePoints": 1000, "maxInlineBytes": 1000000, "maxDensitySteps": 200, "minQuantileStep": 0.01, "maxBins": 100 },
-  "chartMaxCalculatedRows": 50000
+  "chartMaxCalculatedRows": 50000,
+  "attachments": { "maxFileBytes": 1000000, "maxFilesPerMessage": 10, "maxActiveProjectBytes": 20000000 }
 }
