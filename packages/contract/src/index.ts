@@ -719,6 +719,16 @@ export const StartTutorRequestSchema = Type.Object({
   expectedActivationVersion: Type.Integer({ minimum: 1 }),
 }, { additionalProperties: false });
 export type StartTutorRequest = Static<typeof StartTutorRequestSchema>;
+export const StopTutorRequestSchema = Type.Object({
+  ...StartTutorRequestSchema.properties,
+  turnId: UuidSchema,
+}, { additionalProperties: false });
+export const StopTutorReceiptSchema = Type.Object({
+  ...CompletedReceiptSchema.properties,
+  result: Type.Union([Type.Literal('risposta interrotta: fermata da te'), Type.Literal('turno già concluso')]),
+}, { additionalProperties: false });
+export type StopTutorRequest = Static<typeof StopTutorRequestSchema>;
+export type StopTutorReceipt = Static<typeof StopTutorReceiptSchema>;
 
 export const StaticArtifactSchema = Type.Object({
   artifactId: UuidSchema,
@@ -739,12 +749,16 @@ export const ConversationEntrySchema = Type.Object({
   text: Type.String(),
   action: Type.Optional(Type.Union([Type.Literal('ask'), Type.Literal('explain'), Type.Literal('exercise')])),
   interrupted: Type.Optional(Type.Literal(true)),
+  interruptionReason: Type.Optional(Type.Literal('fermata da te')),
+  delivery: Type.Optional(Type.Union([Type.Literal('queued'), Type.Literal('delivered')])),
+  replyToEntryId: Type.Optional(UuidSchema),
   options: Type.Optional(Type.Array(Type.String())),
   artifacts: Type.Optional(Type.Array(StaticArtifactSchema)),
 }, { additionalProperties: false });
 export const ConversationSchema = Type.Object({
   sessionId: Type.Union([UuidSchema, Type.Null()]),
   status: Type.Union([Type.Literal('idle'), Type.Literal('responding'), Type.Literal('failed')]),
+  turnId: Type.Optional(UuidSchema),
   unavailability: Type.Optional(Type.Union([Type.Literal('provider_busy'), Type.Literal('quota_exhausted'), Type.Literal('reconnect_required')])),
   message: Type.Optional(Type.String()),
   reads: Type.Optional(Type.Array(Type.Object({ turnId: UuidSchema, sources: Type.Array(Type.String()) }, { additionalProperties: false }))),
