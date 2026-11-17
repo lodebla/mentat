@@ -45,7 +45,7 @@ const authenticatedFetch: typeof fetch = async (input, init = {}) => {
 const draftFor = (itemId: string, targetId: string, targetRevision: string) => ({
   itemId, knowledgeTarget: targetId, targetRevision, memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice',
   prompt: 'Nella riga citata, quanto vale il risultato per ms = 1?', codeRefs: [{ path: citedPath, startLine: 2, endLine: 2 }],
-  options: [{ id: 'o1', text: '77033', correct: true }, { id: 'o2', text: '2', correct: false }, { id: 'o3', text: '77031', correct: false }],
+  options: [{ id: 'o1', text: '7733', correct: true }, { id: 'o2', text: '2', correct: false }, { id: 'o3', text: '7731', correct: false }],
   estimatedDurationSeconds: 60, version: 1, status: 'draft',
 });
 
@@ -69,7 +69,7 @@ const provider = createServer((request, response) => {
       (solver ? solverRequests : generatorRequests).push(body);
       // Both read the copy before answering.
       if (!hasToolResult && offered.includes('read_file')) call = { name: 'read_file', args: { path: 'src/replica.ts' } };
-      else if (solver) call = { name: 'submit_solver_feedback', args: { answer: '77033', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false } };
+      else if (solver) call = { name: 'submit_solver_feedback', args: { answer: '7733', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false } };
       else {
         const itemId = /"itemId"\s*:\s*\\?"([^"\\]+)/.exec(user)?.[1] ?? crypto.randomUUID();
         call = { name: 'submit_exercise_draft', args: { item: draftFor(itemId, 't1', '1') } };
