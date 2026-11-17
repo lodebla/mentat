@@ -3,7 +3,6 @@ import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
-const answer = 'Conserva le righe di sinistra anche senza corrispondenza, usando NULL a destra.';
 const item = {
   itemId: 'e12-browser-open', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
   level: 3, type: 'open_short', prompt: 'Progetta una query che conservi clienti senza ordini: quale join useresti e perché?',
