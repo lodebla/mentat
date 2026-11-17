@@ -49,9 +49,12 @@ export function PerformanceEditor({ snapshot, client, onReload }: { snapshot: Pr
 
   return <section aria-label={`Prestazioni target per ${snapshot.topic}`}>
     <h3>Prestazioni target</h3>
+    {snapshot.status !== 'ready' && <p role="status">{snapshot.status === 'creating'
+      ? 'Progetto in preparazione: potrai scegliere le prestazioni quando sarà pronto.'
+      : 'Creazione del progetto non riuscita: le prestazioni non sono disponibili.'}</p>}
     <p><strong>Mentat:</strong> Quale esperienza hai già con {snapshot.topic}? La risposta è facoltativa e non è una prova di apprendimento.</p>
     <label htmlFor={`diagnostic-${snapshot.projectId}`}>Esperienza iniziale (facoltativa)</label>
-    <textarea id={`diagnostic-${snapshot.projectId}`} maxLength={5000} value={diagnosticAnswer} onChange={(event) => setDiagnosticAnswer(event.target.value)} />
+    <textarea id={`diagnostic-${snapshot.projectId}`} disabled={snapshot.status !== 'ready'} maxLength={5000} value={diagnosticAnswer} onChange={(event) => setDiagnosticAnswer(event.target.value)} />
     <button type="button" disabled={busy || snapshot.status !== 'ready' || snapshot.performances?.proposalStatus === 'pending'} onClick={() => void propose()}>Chiedi prestazioni al Tutor</button>
     {snapshot.performances?.proposalStatus === 'pending' && <p>Proposta in corso.</p>}
     {snapshot.performances?.proposalStatus === 'failed' && <p role="alert">La proposta non è disponibile per un errore tecnico. Le prestazioni confermate non sono state modificate.</p>}
@@ -59,13 +62,13 @@ export function PerformanceEditor({ snapshot, client, onReload }: { snapshot: Pr
       <p><strong>Mentat:</strong> Ecco alcune prestazioni che potresti voler raggiungere:</p>
       <ul>{snapshot.performances.proposed.map((performance) => <li key={performance.id}>
         {performance.statement}{' '}
-        <button type="button" disabled={draft.some((item) => item.id === performance.id)} onClick={() => setDraft((current) => [...current, performance])}>Aggiungi questa prestazione</button>
+        <button type="button" disabled={snapshot.status !== 'ready' || draft.some((item) => item.id === performance.id)} onClick={() => setDraft((current) => [...current, performance])}>Aggiungi questa prestazione</button>
       </li>)}</ul>
       {snapshot.performances.estimatedStartingPoint && <p>Punto di partenza stimato: {snapshot.performances.estimatedStartingPoint}</p>}
     </div>}
     {snapshot.roadmap?.status === 'approved' && <p>Le prestazioni di una roadmap approvata possono essere modificate solo tramite una patch confermata.</p>}
     <form onSubmit={(event) => void confirm(event)}>
-      <fieldset disabled={snapshot.roadmap?.status === 'approved'}>
+      <fieldset disabled={snapshot.status !== 'ready' || snapshot.roadmap?.status === 'approved'}>
       {draft.map((performance, index) => <div key={performance.id}>
         <label htmlFor={`performance-${performance.id}`}>Prestazione {index + 1}</label>
         <input id={`performance-${performance.id}`} value={performance.statement} required maxLength={5000}
