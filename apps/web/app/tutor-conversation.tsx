@@ -84,16 +84,10 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
   }
   return <section aria-label="Conversazione di studio">
     <h2>Conversazione</h2>
-      {snapshot.conversation?.status === 'failed' && <div role="alert"><p>{snapshot.conversation.unavailability === 'reconnect_required'
-        ? <>Ricollega il tuo account provider nella pagina <a href="/account">Account</a>.</>
-        : snapshot.conversation.unavailability === 'quota_exhausted'
-          ? 'La quota del provider è esaurita. Riprova quando sarà nuovamente disponibile.'
-          : snapshot.conversation.unavailability === 'provider_busy'
-            ? 'Il provider è occupato. Puoi riprovare con un nuovo messaggio.'
-            : 'Il Tutor non è riuscito a rispondere. Puoi scrivere un nuovo messaggio.'}</p><button type="button" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
+      {snapshot.conversation?.status === 'failed' && <div role="alert"><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account">Account</a></>}</p><button type="button" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
     {!sessionId ? <p>Scegli un nodo dalla mappa per iniziare.</p> : <>
       <div aria-live="polite" aria-relevant="additions text">
-        {conversation.map((entry) => <div key={entry.entryId}><p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p></div>)}
+        {conversation.map((entry) => <div key={entry.entryId} style={entry.interrupted ? { opacity: 0.65 } : undefined}><p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>{entry.interrupted && <p>risposta interrotta</p>}</div>)}
       </div>
       {snapshot.conversation?.reads?.filter((read) => !provisionals.some((provisional) => provisional.state === 'reading' && provisional.turnId === read.turnId)).map((read) => <details key={read.turnId} className="tutor-reads">
         <summary>Ha letto {read.sources.length} {read.sources.length === 1 ? 'fonte' : 'fonti'} <span aria-hidden="true">▸</span></summary>
@@ -102,7 +96,9 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
       {provisionals.filter((provisional) => provisional.state === 'reading').map((provisional) => <div key={`${provisional.turnId}:reads`} role="status">
         {provisional.sources?.map((source, index) => <p key={`${index}:${source}`}>Sto leggendo {source.startsWith('repository:') ? source.slice(11) : `il nodo ${source}`}…</p>)}
       </div>)}
-      {provisionals.map((provisional) => provisional.state === 'revising'
+      {provisionals.map((provisional) => provisional.state === 'provider_busy'
+        ? <p key={`${provisional.turnId}:busy`} role="status">{provisional.text}</p>
+        : provisional.state === 'revising'
         ? <p key={provisional.turnId} role="status">Il Tutor sta riformulando…</p>
         : provisional.text ? <p key={provisional.turnId} aria-hidden="true"><strong>Tutor:</strong> {provisional.text}</p> : null)}
       {!exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && latest.options && <div aria-label="Opzioni di risposta">{latest.options.map((option) => <button key={option} type="button" disabled={pending || responding} onClick={() => void send(option)}>{option}</button>)}</div>}
