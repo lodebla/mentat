@@ -1,5 +1,5 @@
 import { Value } from '@sinclair/typebox/value';
-import { listProjectModelVerificationWorks, type ProjectModelVerificationWorkRecord } from '@mentat/db';
+import { listEvaluationProviderWaits, listProjectModelVerificationWorks, type ProjectModelVerificationWorkRecord } from '@mentat/db';
 import { ProvisionalProjectEventSchema, type ProvisionalProjectEvent } from '@mentat/contract';
 import { authenticatedSession, currentSessionTokenHash } from '../../../../../src/lib/auth';
 import { controlEvent, confirmedProjectEvent, isProjectSnapshotEventType, projectEventFromRow, type ProjectEventRow } from '../../../../../src/lib/project-events';
@@ -102,6 +102,7 @@ export async function GET(
   const tutorReadCounts = new Map<string, number>();
   const tutorBusyWaits = new Map<string, number>();
   const tutorRetractions = new Set<string>();
+  const evaluationWaits = new Set<string>();
 
   const stream = new ReadableStream<Uint8Array>({
     start(streamController) {
@@ -196,6 +197,15 @@ export async function GET(
             afterSeq: Number(importing.accepted_seq),
             elapsedSeconds: Math.max(0, Math.floor((now - importing.started_at.getTime()) / 1_000)),
           })) return;
+        }
+        for (const wait of await listEvaluationProviderWaits(runtimeState.database.pool, projectId, new Date(now))) {
+          const key = `${wait.workId}:${wait.retryAt.toISOString()}`;
+          if (evaluationWaits.has(key)) continue;
+          if (!sendProvisional({
+            v: 1, projectId, kind: 'provider_busy', workId: wait.workId, afterSeq: wait.afterSeq,
+            waitSeconds: Math.max(0, Math.ceil((wait.retryAt.getTime() - now) / 1_000)),
+          })) return;
+          evaluationWaits.add(key);
         }
         for (const work of works) {
           let state = workStates.get(work.workId);

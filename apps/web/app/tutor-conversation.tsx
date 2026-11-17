@@ -97,14 +97,15 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
       {provisionals.filter((provisional) => provisional.state === 'reading').map((provisional) => <div key={`${provisional.turnId}:reads`} role="status">
         {provisional.sources?.map((source, index) => <p key={`${index}:${source}`}>Sto leggendo {source.startsWith('repository:') ? source.slice(11) : `il nodo ${source}`}…</p>)}
       </div>)}
-      {provisionals.map((provisional) => provisional.state === 'provider_busy'
+      {provisionals.filter((provisional) => provisional.turnId !== null).map((provisional) => provisional.state === 'provider_busy'
         ? <p key={`${provisional.turnId}:busy`} role="status">{provisional.text}</p>
         : provisional.state === 'revising'
         ? <p key={provisional.turnId} role="status">Il Tutor sta riformulando…</p>
         : provisional.text ? <p key={provisional.turnId} aria-hidden="true"><strong>Tutor:</strong> {provisional.text}</p> : null)}
       {!exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && latest.options && <div aria-label="Opzioni di risposta">{latest.options.map((option) => <button key={option} type="button" disabled={pending || responding} onClick={() => void send(option)}>{option}</button>)}</div>}
       {responding && <p role="status">Il Tutor sta rispondendo…</p>}
-      {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} />}
+      {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client}
+        providerBusy={'workId' in exercise ? provisionals.find((provisional) => provisional.state === 'provider_busy' && provisional.workId === exercise.workId)?.text : undefined} />}
       {!exerciseBlocking && <form onSubmit={submit}>
         <label htmlFor={`tutor-message-${snapshot.projectId}`}>Messaggio al Tutor</label>
         <textarea id={`tutor-message-${snapshot.projectId}`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />

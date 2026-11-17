@@ -141,13 +141,6 @@ describe('E10 acceptance: a failed evaluation leaves no grade and the same answe
     return exerciseId;
   }
 
-  async function answerOpen(text: string, itemId: string) {
-    const exerciseId = await submitOpen(text, itemId);
-    const evaluated = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Open answer was not evaluated.');
-    if (evaluated.phase !== 'evaluated') throw new Error('Missing evaluated exercise');
-    return evaluated;
-  }
-
   it('a failed evaluation changes nothing the learner owns and offers a retry that is not their fault', async () => {
     const before = await client.getProject(projectId);
     reviewerSteps = ['server_error', 'server_error'];
@@ -157,7 +150,12 @@ describe('E10 acceptance: a failed evaluation leaves no grade and the same answe
     // No grade, and nothing derived from one: memory, mastery, progress and attempts are exactly as before.
     expect(failed).not.toHaveProperty('evidence');
     const after = await client.getProject(projectId);
-    for (const key of ['memory', 'learning', 'progress', 'mastery'] as const) expect(JSON.stringify((after as Record<string, unknown>)[key])).toBe(JSON.stringify((before as Record<string, unknown>)[key]));
+    // The snapshot carries memory under `memory` and progress/mastery under `learning` (absent until a first
+    // evidence) and `focus.availability`.
+    expect(before.memory).toBeDefined();
+    expect(JSON.stringify(after.memory)).toBe(JSON.stringify(before.memory));
+    expect(JSON.stringify(after.learning ?? null)).toBe(JSON.stringify(before.learning ?? null));
+    expect(JSON.stringify(after.focus.availability)).toBe(JSON.stringify(before.focus.availability));
     // The learner is told it is not their fault and how to retry.
     const visible = JSON.stringify(failed);
     expect(visible).toContain('non è un tuo errore');

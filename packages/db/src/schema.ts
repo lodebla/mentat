@@ -757,6 +757,7 @@ export const exerciseEvaluationRuns = pgTable(
     status: text('status').notNull(),
     consecutiveRejections: integer('consecutive_rejections').notNull().default(0),
     waitedMs: integer('waited_ms').notNull().default(0),
+    retryAt: timestamp('retry_at', { withTimezone: true, mode: 'date' }),
     failureReason: text('failure_reason'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
     closedAt: timestamp('closed_at', { withTimezone: true, mode: 'date' }),
