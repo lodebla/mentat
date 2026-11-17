@@ -217,6 +217,18 @@ describe('selectProductiveExercise', () => {
     });
   });
 
+  it('counts «Non lo so» in the recent window as a fail', () => {
+    const result = selectProductiveExercise(input({
+      items: [item('old-hard', 'hard'), item('hard', 'hard')],
+      evidence: [
+        evidence({ id: 'answered', poolItemId: 'old-hard', verdict: 'fail', answeredAt: '2025-01-01T00:00:00.000Z', sequence: 1 }),
+        evidence({ id: 'dont-know', poolItemId: 'old-hard', verdict: 'dont_know', answeredAt: '2025-02-01T00:00:00.000Z', sequence: 2 }),
+      ],
+    }));
+
+    expect(result).toMatchObject({ status: 'blocked', reason: 'persistent_error', recentEvidenceIds: ['answered', 'dont-know'] });
+  });
+
   it.each([
     ['more_challenge', 'hard', 'learner_more_challenge'],
     ['consolidate', 'easy', 'learner_consolidate'],

@@ -177,8 +177,10 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
       ] },
     });
     expect(evaluated.evidence).not.toHaveProperty('misconceptions');
-    // The code corrected it: no model was called between the answer and the outcome.
-    expect(providerCalls.slice(callsBeforeAnswer)).toEqual([]);
+    // The code corrected it: no model was called between the answer and the outcome. Since E06 the pool is refilled
+    // in background after administrations and evaluations, so only those preparation roles may run meanwhile.
+    const backgroundPreparation: Record<string, true> = { submit_exercise_draft: true, submit_solver_feedback: true, submit_exercise_decision: true };
+    expect(providerCalls.slice(callsBeforeAnswer).filter((name) => !backgroundPreparation[name])).toEqual([]);
     // After the outcome the learner sees the solution of each space next to what they wrote.
     const visible = JSON.stringify(evaluated);
     expect(visible).toContain('LEFT JOIN');

@@ -178,8 +178,10 @@ describe('E08 acceptance: multiple answers with a penalty for wrong selections',
     expect(await attempt('partial', ['o1'], 1)).toMatchObject({ evidence: { outcome: 'partial' } });
     // Everything selected with only one distractor: still 1 of 2, not zero.
     expect(await attempt('all-three', ['o1', 'o2', 'o3'], 1, ['o3'])).toMatchObject({ evidence: { outcome: 'partial' } });
-    // Closed formats are corrected by code: no model was called for any evaluation.
-    expect(providerCalls.slice(callsBefore)).toEqual([]);
+    // Closed formats are corrected by code: no model was called for any evaluation. Since E06 the pool is refilled in
+    // background after administrations and evaluations, so only those preparation roles may run meanwhile.
+    const backgroundPreparation: Record<string, true> = { submit_exercise_draft: true, submit_solver_feedback: true, submit_exercise_decision: true };
+    expect(providerCalls.slice(callsBefore).filter((name) => !backgroundPreparation[name])).toEqual([]);
   }, 180_000);
 
   it('rejects an empty selection and unknown option ids without storing an answer', async () => {

@@ -46,6 +46,31 @@ export const RetryExerciseEvaluationRequestSchema = Type.Object(
   { additionalProperties: false },
 );
 
+/** «La domanda non è chiara»: the learner's question is required; the draft is kept as it is. */
+export const AskExerciseClarificationRequestSchema = Type.Object(
+  {
+    commandId: UuidV7,
+    exerciseId: Uuid,
+    question: Type.String({ minLength: 1, maxLength: 2_000, pattern: '\\S' }),
+    draft: Type.String({ maxLength: 20_000 }),
+  },
+  { additionalProperties: false },
+);
+
+/** One clarification round: the question, the Tutor's single explanation and their instants. */
+export const ExerciseClarificationViewSchema = Type.Object(
+  {
+    clarificationId: Uuid,
+    round: Type.Integer({ minimum: 1 }),
+    question: Type.String({ minLength: 1 }),
+    status: Type.Union([Type.Literal('pending'), Type.Literal('explained'), Type.Literal('failed')]),
+    explanation: Type.Optional(Type.String()),
+    askedAt: IsoDateTime,
+    explainedAt: Type.Optional(IsoDateTime),
+  },
+  { additionalProperties: false },
+);
+
 export const ReserveReviewBudgetRequestSchema = Type.Object(
   {
     commandId: UuidV7,
@@ -101,6 +126,8 @@ const exerciseCommon = {
   item: Type.Optional(LearnerExerciseItemSchema),
   difficultyNotice: Type.Optional(Type.Literal('band_unavailable')),
   version: Type.Integer({ minimum: 1 }),
+  /** Clarification rounds of this administration, oldest first; absent when there were none. */
+  clarifications: Type.Optional(Type.Array(ExerciseClarificationViewSchema)),
 };
 
 const submitted = {
@@ -129,7 +156,15 @@ export const ExerciseFailureReasonSchema = Type.Union([
 /** Per-phase view of one administration. Solution, criteria and outcome exist only in `evaluated`. */
 export const ExerciseViewSchema = Type.Union([
   Type.Object(
-    { ...exerciseCommon, phase: Type.Literal('awaiting_answer'), shownAt: IsoDateTime },
+    {
+      ...exerciseCommon,
+      phase: Type.Literal('awaiting_answer'),
+      shownAt: IsoDateTime,
+      /** Present while a clarification round waits for its explanation: answer commands are paused. */
+      subphase: Type.Optional(Type.Literal('clarification')),
+      /** The draft saved when the learner last asked for a clarification, returned intact. */
+      draft: Type.Optional(Type.String()),
+    },
     { additionalProperties: false },
   ),
   Type.Object(
@@ -168,6 +203,10 @@ export const ExerciseViewSchema = Type.Union([
           engineVersion: Type.Optional(Type.String()),
           closedScorerVersion: Type.Optional(Type.Union([Type.String(), Type.Null()])),
           reviewerVersion: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+          afterClarification: Type.Optional(Type.Boolean()),
+          /** The outcome in words, never colour alone; «Non lo so» is never called «Errata». */
+          label: Type.Optional(Type.String()),
+          note: Type.Optional(Type.String()),
         },
         { additionalProperties: false },
       ),
@@ -207,4 +246,6 @@ export type CloseExerciseDifficultyRequest = Static<typeof CloseExerciseDifficul
 export type RetryExerciseEvaluationRequest = Static<typeof RetryExerciseEvaluationRequestSchema>;
 export type ReserveReviewBudgetRequest = Static<typeof ReserveReviewBudgetRequestSchema>;
 export type ExerciseView = Static<typeof ExerciseViewSchema>;
+export type AskExerciseClarificationRequest = Static<typeof AskExerciseClarificationRequestSchema>;
+export type ExerciseClarificationView = Static<typeof ExerciseClarificationViewSchema>;
 export type ReviewBudgetReservationView = Static<typeof ReviewBudgetReservationViewSchema>;
