@@ -1,5 +1,5 @@
 import { parse, render } from 'pele';
-import { validateFixedChart } from '../../../packages/artifacts/src/chart-runtime.ts';
+import { validateFixedChart, validateInteractiveChart } from '../../../packages/artifacts/src/chart-runtime.ts';
 
 function diagram(source, limits) {
   const started = performance.now();
@@ -46,7 +46,9 @@ function diagram(source, limits) {
 process.once('message', async (input) => {
   try {
     if (typeof input?.source !== 'string') throw new Error('Invalid artifact source.');
-    const result = input.type === 'chart' ? await validateFixedChart(JSON.parse(input.source), input.chartLimits, input.maxCalculatedRows) : diagram(input.source, input.limits);
+    const result = input.type === 'chart' ? await validateFixedChart(JSON.parse(input.source), input.chartLimits, input.maxCalculatedRows)
+      : input.type === 'interactive_chart' ? await validateInteractiveChart(JSON.parse(input.source), input.chartLimits, input.maxCalculatedRows)
+        : diagram(input.source, input.limits);
     process.send?.(result, () => process.exit(0));
   } catch (error) {
     process.send?.({ error: error instanceof Error ? error.message : 'Rendering failed.' }, () => process.exit(1));

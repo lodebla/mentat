@@ -143,10 +143,20 @@ describe('T08 acceptance: interactive charts recompute locally and are proven on
       data: { values: [{ x: 1 }, { x: 2 }, { x: 3 }, { x: 4 }] },
       transform: [{ calculate: effective ? 'datum.x * carico' : 'datum.x * 2', as: 'ritardo' }],
       mark: 'line',
-      encoding: { x: { field: 'x', type: 'quantitative' }, y: { field: 'ritardo', type: 'quantitative' } },
+      // The y domain is fixed: an axis that rescales itself would draw the same marks for every slider value.
+      encoding: { x: { field: 'x', type: 'quantitative' }, y: { field: 'ritardo', type: 'quantitative', scale: { domain: [0, 20] } } },
     }),
     semanticSummary: 'Il ritardo cresce con il carico.',
   });
+  const fixedChart = {
+    type: 'chart',
+    source: JSON.stringify({
+      data: { values: [{ x: 1, ritardo: 2 }, { x: 2, ritardo: 4 }, { x: 3, ritardo: 6 }, { x: 4, ritardo: 8 }] },
+      mark: 'line',
+      encoding: { x: { field: 'x', type: 'quantitative' }, y: { field: 'ritardo', type: 'quantitative' } },
+    }),
+    semanticSummary: 'Il ritardo cresce con il carico.',
+  };
 
   it('publishes a chart with one slider only after the sample proves the slider changes the data marks', async () => {
     const { projectId, sessionId } = await startStudy('Interactive chart');
@@ -169,7 +179,8 @@ describe('T08 acceptance: interactive charts recompute locally and are proven on
     const { projectId, sessionId } = await startStudy('Interactive chart fallback');
     const generatorBefore = generatorRequests.length;
     // A checkbox is not an admitted control; a slider that moves nothing is rejected too.
-    diagrams.push(chartWith({ input: 'checkbox' }), chartWith({ input: 'range', min: 1, max: 5, step: 1 }, false), chartWith({ input: 'checkbox' }));
+    // The fourth answer is the fixed chart of the same goal requested after the three interactive attempts.
+    diagrams.push(chartWith({ input: 'checkbox' }), chartWith({ input: 'range', min: 1, max: 5, step: 1 }, false), chartWith({ input: 'checkbox' }), fixedChart);
     scripts.push([askChart('Proviamo un grafico interattivo.')]);
     await say(projectId, sessionId, 'Grafico interattivo, per favore');
     await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 120_000 }).toContain('Il grafico interattivo non è riuscito: ecco una versione fissa');
