@@ -73,7 +73,7 @@ async function sendTurn(target: { projectId: string; sessionId: string }) {
   const previous = (await client.getProject(target.projectId)).conversation?.entries.length ?? 0;
   const started = performance.now();
   const receipt = await client.sendTutorMessage(target.projectId, { commandId: newCommandId(), sessionId: target.sessionId, expectedActivationVersion: 1, text: 'Learner private name Ada and sk-private-secret' });
-  expect(receipt.status).toBe('accepted');
+  expect(receipt.status).toBe('completed');
   const transcript = await readFact(target.projectId, receipt.seq, 'conversation_updated');
   const snapshot = await client.getProject(target.projectId);
   expect(snapshot.conversation?.entries).toHaveLength(previous + 2);
