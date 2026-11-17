@@ -81,22 +81,23 @@ test('navigates a steps block from the keyboard, keeps the reached step after re
 
     const block = chat.getByRole('figure', { name: 'Spiegazione a passi' });
     await expect(block.getByText('Passo 1 di 3')).toBeVisible();
-    await expect(block.getByText('Il primario riceve la scrittura.')).toBeVisible();
+    await expect(block.getByText('Il primario riceve la scrittura.', { exact: true })).toBeVisible();
     await expect(block.getByRole('button', { name: 'Indietro' })).toBeDisabled();
     // Keyboard only: Tab to Avanti and press Enter, then arrows on the block.
-    await block.getByRole('group').focus();
+    const navigator = block.getByRole('group', { name: /^Passo \d di 3$/ });
+    await navigator.focus();
     await page.keyboard.press('ArrowRight');
-    await expect(block.getByText('Il primario la registra nel log.')).toBeVisible();
+    await expect(block.getByText('Il primario la registra nel log.', { exact: true })).toBeVisible();
     const recorded = page.waitForResponse((response) => response.url().endsWith('/commands/record_artifact_interaction') && response.request().postData()?.includes('"step":3') === true);
     await page.keyboard.press('Tab');
     await page.keyboard.press('Tab');
     await expect(block.getByRole('button', { name: 'Avanti' })).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(block.getByText('Passo 3 di 3')).toBeVisible();
-    await expect(block.getByText('La replica applica il log con ritardo.')).toBeVisible();
+    await expect(block.getByText('La replica applica il log con ritardo.', { exact: true })).toBeVisible();
     await expect(block.getByRole('button', { name: 'Avanti' })).toBeDisabled();
     expect((await recorded).status()).toBe(200);
-    await block.getByRole('group').focus();
+    await navigator.focus();
     await page.keyboard.press('ArrowLeft');
     await expect(block.getByText('Passo 2 di 3')).toBeVisible();
     const lastRecord = page.waitForResponse((response) => response.url().endsWith('/commands/record_artifact_interaction') && response.request().postData()?.includes('"step":3') === true);
@@ -111,7 +112,7 @@ test('navigates a steps block from the keyboard, keeps the reached step after re
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
     const reloaded = page.getByRole('region', { name: 'Conversazione di studio' }).getByRole('figure', { name: 'Spiegazione a passi' });
     await expect(reloaded.getByText('Passo 3 di 3')).toBeVisible();
-    await expect(reloaded.getByText('La replica applica il log con ritardo.')).toBeVisible();
+    await expect(reloaded.getByText('La replica applica il log con ritardo.', { exact: true })).toBeVisible();
 
     await page.setViewportSize({ width: 360, height: 800 });
     const narrowChat = page.getByRole('region', { name: 'Conversazione di studio' });
