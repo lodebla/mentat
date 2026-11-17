@@ -9,6 +9,7 @@ import { RoadmapReview } from './roadmap-review';
 import { learnerError } from './learner-error';
 import { RoadmapMap } from './roadmap-map';
 import { SearchExclusion } from './search-exclusion';
+import { providerRecipients } from './attachments-view';
 
 interface PendingCommand {
   readonly commandId: string;
@@ -1042,9 +1043,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                                     event.preventDefault();
                                     if (localSelection) void startRepositoryImport(project.projectId, `local:${localSelection}`);
                                   }}>
-                                    <p>Il contenuto verrà inviato a: {localProviders.length
-                                      ? localProviders.map((provider) => `${provider.provider} (${provider.role})`).join(', ')
-                                      : 'nessun provider configurato'}. La cartella locale è privata e non viene inviata nel livello Contenuti.</p>
+                                    <p>Il contenuto verrà inviato a: {providerRecipients(localProviders)}. La cartella locale è privata e non viene inviata nel livello Contenuti.</p>
                                     <label htmlFor={`local-repository-${project.projectId}`}>Repository locale</label>
                                     <select id={`local-repository-${project.projectId}`} disabled={localRepositories === null} value={localSelection} onChange={(event) => setLocalSelection(event.target.value)} required>
                                       <option value="">Scegli una cartella</option>
