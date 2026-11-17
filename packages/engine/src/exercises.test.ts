@@ -233,6 +233,36 @@ describe('validateExerciseItem', () => {
       level: 1,
     }).valid).toBe(false);
   });
+
+  it('requires three one-to-one matching elements and a right-hand distractor', () => {
+    const item = {
+      itemId: 'matching-constraints', knowledgeTarget: 'matching', targetRevision: '1',
+      level: 1, type: 'matching', prompt: 'Associa gli elementi.', memoryMeasurement: 'none',
+      difficultyBand: 'intermediate', estimatedDurationSeconds: 30, version: 1, status: 'validated',
+      leftItems: [
+        { id: 'l1', text: 'Uno', correctOptionId: 'r1' },
+        { id: 'l2', text: 'Due', correctOptionId: 'r2' },
+        { id: 'l3', text: 'Tre', correctOptionId: 'r3' },
+      ],
+      rightOptions: [{ id: 'r1', text: 'Uno' }, { id: 'r2', text: 'Due' }, { id: 'r3', text: 'Tre' }, { id: 'r4', text: 'Distrattore' }],
+    };
+    expect(validateExerciseItem(item).valid).toBe(true);
+    expect(validateExerciseItem({ ...item, leftItems: item.leftItems.slice(0, 2) }).valid).toBe(false);
+    expect(validateExerciseItem({ ...item, rightOptions: item.rightOptions.slice(0, 3) }).valid).toBe(false);
+    expect(validateExerciseItem({ ...item, leftItems: item.leftItems.map((left) => ({ ...left, correctOptionId: 'r1' })) }).valid).toBe(false);
+  });
+
+  it('requires an accepted option and two distractors for every ordered completion space', () => {
+    const space = {
+      id: 's1', acceptedAnswers: ['café'],
+      options: [{ id: 'a', text: 'cafe' }, { id: 'b', text: 'tea' }, { id: 'c', text: 'water' }],
+    };
+    const item = { ...completionItem, level: 1, spaces: [space] };
+    expect(validateExerciseItem(item).valid).toBe(true);
+    expect(validateExerciseItem({ ...item, spaces: [{ ...space, options: space.options.slice(0, 2) }] }).valid).toBe(false);
+    expect(validateExerciseItem({ ...item, spaces: [{ ...space, acceptedAnswers: ['milk'] }] }).valid).toBe(false);
+    expect(validateExerciseItem({ ...item, spaces: [space, { id: 's2', acceptedAnswers: ['cafe'] }] }).valid).toBe(false);
+  });
 });
 
 describe('scoreClosedAnswer', () => {

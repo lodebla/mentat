@@ -158,6 +158,7 @@ export const ExerciseViewSchema = Type.Union([
           evidenceId: Uuid,
           outcome: Type.Union([Type.Literal('pass'), Type.Literal('partial'), Type.Literal('fail')]),
           criteria: Type.Array(Type.Object({ id: Type.String({ minLength: 1 }), met: Type.Boolean() }, { additionalProperties: false })),
+          detail: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
           recallOutcome: Type.Optional(Type.Union([Type.Literal('success'), Type.Literal('failure'), Type.Literal('not_measured'), Type.Null()])),
           fsrsRating: Type.Optional(Type.Union([Type.Literal(1), Type.Literal(3), Type.Null()])),
           recallRuleVersion: Type.Optional(Type.Union([Type.String(), Type.Null()])),
