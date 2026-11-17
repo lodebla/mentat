@@ -149,7 +149,8 @@ describe('I02 public API latency and isolation', () => {
     await pending;
     mode = 'disconnect';
     await sendTurn(target);
-    await expect.poll(() => collected.length).toBeGreaterThan(before);
+    // The exporter flushes on a 1 s interval once no turn is active; vitest's default poll deadline is also 1 s.
+    await expect.poll(() => collected.length, { timeout: 10_000 }).toBeGreaterThan(before);
     const payload = collected.join('\n');
     for (const forbidden of ['Ada', 'i02-load@example.test', 'sk-private-secret', 'Private goal', answer, target.projectId, target.sessionId]) expect(payload).not.toContain(forbidden);
   }, 60_000);
@@ -159,7 +160,7 @@ describe('I02 public API latency and isolation', () => {
     const marker = `\"asDouble\":${tokens}`;
     const target = await project();
     await sendTurn(target);
-    await expect.poll(() => collected.some((body) => body.includes(marker))).toBe(true);
+    await expect.poll(() => collected.some((body) => body.includes(marker)), { timeout: 10_000 }).toBe(true);
     await environment.runCli(['erase', `--${kind}`, kind === 'session' ? target.sessionId : target.projectId]);
     const before = collected.length;
     await delay(3_000);

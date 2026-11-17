@@ -20,6 +20,8 @@ let cookie = '';
 // One entry per provider invocation; an empty array means "the model answered without calling any tool".
 const scripts: ScriptedCall[][] = [];
 const requests: string[] = [];
+// Since E06 the exercise pool is refilled in background, so the latest provider request is not necessarily the Tutor's.
+const lastTutorRequest = () => requests.filter((body) => ((JSON.parse(body) as { tools?: { function: { name: string } }[] }).tools ?? []).some((tool) => tool.function.name === 'ask')).at(-1);
 // ASSUMPTION to adapt (and log) if the contract differs: the stop command is `client.stopTutor(projectId,
 // { commandId, sessionId, turnId, expectedActivationVersion })` and the message receipt carries `refs.turnId`.
 let held: PromiseWithResolvers<void> | undefined;
@@ -271,8 +273,8 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
       expect(entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('delivered');
       expect(entries.filter((entry) => entry.text === 'Da conservare in coda')).toHaveLength(1);
       expect(requests.slice(firstRequest)).toHaveLength(2);
-      expect(requests.at(-1)).toContain('Da conservare in coda');
-      if (resume === 'message') expect(requests.at(-1)!.indexOf('Da conservare in coda')).toBeLessThan(requests.at(-1)!.indexOf('Nuovo messaggio esplicito'));
+      expect(lastTutorRequest()).toContain('Da conservare in coda');
+      if (resume === 'message') expect(lastTutorRequest()!.indexOf('Da conservare in coda')).toBeLessThan(lastTutorRequest()!.indexOf('Nuovo messaggio esplicito'));
     } finally { invocation.release(); }
   });
 
@@ -290,7 +292,7 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
       expect(entries.filter((entry) => entry.interruptionReason === 'fermata da te')).toHaveLength(1);
       expect(entries.filter((entry) => entry.delivery === 'queued')).toEqual([]);
       expect(requests.slice(firstRequest)).toHaveLength(2);
-      expect(requests.at(-1)).toContain('Leggi questo dopo lo stop');
+      expect(lastTutorRequest()).toContain('Leggi questo dopo lo stop');
       invocation.release();
     } finally { invocation.release(); }
   });
@@ -347,7 +349,7 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
       expect((await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('queued');
       await say(projectId, sessionId, 'Riprendiamo dopo l’esito');
       expect((await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('delivered');
-      expect(requests.at(-1)).toContain('Da leggere dopo la prova');
+      expect(lastTutorRequest()).toContain('Da leggere dopo la prova');
     } finally { invocation.release(); }
   });
 

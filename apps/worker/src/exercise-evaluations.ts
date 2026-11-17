@@ -66,7 +66,6 @@ import {
 } from './provider-verifications';
 
 const EVALUATION_POLICY_VERSION = 'assessment-commit-v1';
-const REVIEWER_SILENCE_TIMEOUT_MS = readLimits().modelSilenceMs;
 
 export interface ExerciseEvaluationWorkerInput extends Pick<ProviderVerificationWorkInput, 'oauth' | 'fetch'> {
   readonly database: DatabaseConnection;
@@ -303,7 +302,7 @@ async function runReviewerCycle(
         fetch: input.fetch,
         systemPrompt: REVIEWER_SYSTEM_PROMPT,
         tools: [REVIEWER_VERDICT_TOOL],
-        silenceTimeoutMs: REVIEWER_SILENCE_TIMEOUT_MS,
+        silenceTimeoutMs: readLimits().modelSilenceMs,
         now: input.now,
         onPayload: async (payload, model) => {
           const requestPayload = session.onPayload(payload, model);
@@ -395,7 +394,7 @@ async function runReviewerCycle(
           return 'provider_busy';
         }
         waitedMs += wait.waitMs;
-        await recordEvaluationRejections(database.pool, lease.runId, consecutiveRejections, waitedMs);
+        await recordEvaluationRejections(database.pool, lease.runId, consecutiveRejections, waitedMs, new Date(input.now().getTime() + wait.waitMs));
         await delay(wait.waitMs);
       } else if (consecutiveRejections !== 0) {
         consecutiveRejections = 0;

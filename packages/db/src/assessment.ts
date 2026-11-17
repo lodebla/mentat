@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { ExerciseItem } from '@mentat/engine';
+import { EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL } from '@mentat/contract';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { readObjectLifecycleEvent } from './object-lifecycle';
 
@@ -312,7 +313,11 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
     return { ...submitted, phase: row.difficulty_status === 'pending' ? 'difficulty_pending' : 'evaluating' };
   }
   if (row.evaluation_status === 'error') {
-    return { ...submitted, phase: 'error', failure: { reason: row.failure_reason ?? 'interrupted' } };
+    return {
+      ...submitted,
+      phase: 'error',
+      failure: { reason: row.failure_reason ?? 'interrupted', message: EXERCISE_FAILURE_MESSAGE, retryLabel: EXERCISE_RETRY_LABEL },
+    };
   }
   const evidence = await client.query<{
     id: string; outcome: string; criteria: unknown; detail: unknown; recall_outcome: string | null; fsrs_rating: number | null;
