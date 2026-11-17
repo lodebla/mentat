@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
-import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation } from '@mentat/db';
+import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
-import type { RoadmapProposal } from '@mentat/engine';
-import { createPiModelSession, runTutorAgent, TutorProviderError, type TutorAgentAction } from '@mentat/llm';
+import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
+import { createPiModelSession, createTutorToolRegistry, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs, type TutorAgentAction } from '@mentat/llm';
 import { readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import type { WebRuntime } from './runtime';
@@ -13,6 +13,12 @@ import type { WebRuntime } from './runtime';
 type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string };
 
 export async function processTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> {
+  runtime.diagnostics.enterTurn();
+  try { await ownTutorTurn(runtime, turnId); }
+  finally { runtime.diagnostics.leaveTurn(); }
+}
+
+async function ownTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> {
   const owner = await runtime.tutorOwners.connect();
   let locked = false;
   try {
@@ -60,6 +66,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
   let turnFirstTokenMs: number | null = null;
   let modelConfigId: string | null = null;
   let outcome: 'completed' | 'superseded' | 'failed' = 'failed';
+  const technical = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0, knownCost: false, errors: 0, discards: 0 };
   let partialSaveTimer: NodeJS.Timeout | undefined;
   try {
     const active = (await listActiveModelConfigurations(pool)).find((entry) => entry.role === 'tutor');
@@ -104,19 +111,35 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, conversation };
     let internalReads = 0;
     const confirmedReads: { conceptId: string; result: unknown }[] = [];
-    const readNodeForTurn = async (conceptId: string): Promise<unknown> => {
+    const recordRead = async (source: string, read: () => Promise<unknown>): Promise<unknown> => {
       const recorded = await pool.query(
         `UPDATE tutor_turns t SET read_sources = t.read_sources || jsonb_build_array($2::text)
          FROM projects p, learning_sessions s WHERE t.id=$1 AND t.status='running'
            AND p.id=t.project_id AND p.activation_version=t.activation_version AND s.id=t.session_id AND s.status='active'`,
-        [turnId, conceptId],
+        [turnId, source],
       );
       if (!recorded.rowCount) throw new Error('Tutor turn was superseded.');
       internalReads++;
       await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
-      const result = await readNode(conceptId);
-      confirmedReads.push({ conceptId, result });
+      const result = await read();
+      confirmedReads.push({ conceptId: source, result });
       return result;
+    };
+    const readNodeForTurn = (conceptId: string) => recordRead(conceptId, () => readNode(conceptId));
+    const repository = createRepositoryReader(pool, turn.account_id, turn.project_id);
+    const hasRepository = project.rows[0]?.has_repository ?? false;
+    const registry = hasRepository ? createTutorToolRegistry().with(REPOSITORY_TUTOR_TOOLS) : createTutorToolRegistry();
+    const internalTools = hasRepository ? {
+      list_files: (args: unknown) => recordRead(`repository:Elenco ${(args as ListFilesArgs).path || '/'}`, () => repository.listFiles(args as ListFilesArgs)),
+      read_file: (args: unknown) => recordRead(`repository:${(args as ReadFileArgs).path}`, () => repository.readFile(args as ReadFileArgs)),
+      search_code: (args: unknown) => recordRead(`repository:Ricerca ${(args as SearchCodeArgs).query}`, () => repository.searchCode(args as SearchCodeArgs)),
+    } : undefined;
+    const validateAction = async (args: TutorAgentAction['args']) => {
+      for (const reference of args.presentation.codeRefs ?? []) {
+        const checked = await repository.validateReference(reference);
+        if (checked.status !== 'valid') return `Riferimento ${reference.path} non valido: ${checked.status}${checked.status === 'excluded' ? ` [escluso: ${checked.reason}]` : ''}. Correggilo prima di rispondere.`;
+      }
+      return undefined;
     };
     const prior = await pool.query<{ action: string }>("SELECT action FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' ORDER BY seq DESC", [turn.session_id]);
     let consecutiveExplains = 0;
@@ -152,7 +175,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       }).catch((error: unknown) => { partialSaveError = error; });
       return partialSave;
     };
-    const invoke = () => runTutorAgent({ session, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository: project.rows[0]?.has_repository ?? false, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, onInvocationStart: async () => {
+    const invoke = () => runTutorAgent({ session, registry, internalTools, validateAction, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
         JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
         WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);
@@ -184,6 +207,13 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       const call = accepted && !failed ? message.content.find((part) => part.type === 'toolCall' && (part.name === 'ask' || part.name === 'explain' || part.name === 'exercise')) : undefined;
       const output = call?.type === 'toolCall' ? { action: call.name, args: call.arguments } : null;
       await pool.query("UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15, rejection_reason=$16, first_token_ms=$17, raw_output=$18::jsonb WHERE id=$1", [attemptId, classification.class, classification.cause ?? null, validation ?? null, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities), !accepted, classification.unavailability ?? null, status ?? null, retryAfterMs ?? null, rejectionReason ?? null, firstTokenMs, output === null ? null : JSON.stringify(output)]);
+      technical.input += observed?.input ?? 0;
+      technical.output += observed?.output ?? 0;
+      technical.cacheRead += observed?.cacheRead ?? 0;
+      technical.cacheWrite += observed?.cacheWrite ?? 0;
+      if (cost.usd !== null) { technical.usd += cost.usd; technical.knownCost = true; }
+      if (failed) technical.errors++;
+      else if (!accepted) technical.discards++;
       if (!accepted) await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
     } });
     let action: TutorAgentAction;
@@ -221,6 +251,15 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     clearInterval(partialSaveTimer);
     // Technical log: timings and identifiers only, never learner or Tutor text.
     console.info(JSON.stringify({ event: 'tutor_turn_finished', turnId, outcome, modelConfigId, firstTokenMs: turnFirstTokenMs, turnMs: Math.round(performance.now() - turnStart) }));
+    const measurements: DiagnosticMeasurement[] = [
+      { metric: 'tutor.duration', value: Math.round(performance.now() - turnStart) },
+      { metric: 'tokens.input', value: technical.input }, { metric: 'tokens.output', value: technical.output },
+      { metric: 'tokens.cache_read', value: technical.cacheRead }, { metric: 'tokens.cache_write', value: technical.cacheWrite },
+      { metric: 'provider.errors', value: technical.errors }, { metric: 'provider.discards', value: technical.discards },
+    ];
+    if (turnFirstTokenMs !== null) measurements.push({ metric: 'tutor.first_token', value: turnFirstTokenMs });
+    if (technical.knownCost) measurements.push({ metric: 'cost.usd', value: technical.usd });
+    runtime.diagnostics.enqueue(turnId, measurements);
   }
 }
 

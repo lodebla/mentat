@@ -251,3 +251,6 @@ export { compareEloPredictions, DEFAULT_MIN_CALIBRATION_SAMPLE, ELO_CALIBRATION_
 export type { CalibrationBand, CalibrationCase, CalibrationGroup, CalibrationReport } from './elo-calibration';
 export { measureNeedCoverage, measurePlanAdherence, measureReturn, REVIEW_ADHERENCE_VERSION } from './review-adherence';
 export type { AdherenceReading, CoverageReading, HistoricalPlanDay, Rate, ReturnReading, ReviewNeed } from './review-adherence';
+export { diagnosticMeasurement, DiagnosticMeasurementSchema } from './diagnostics';
+export type { DiagnosticMeasurement } from './diagnostics';
+export { TECHNICAL_RETENTION_MS } from './technical-retention';

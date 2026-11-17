@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Pool } from 'pg';
 import { fixedClock, type Clock } from '@mentat/engine';
@@ -39,6 +39,39 @@ function unregisterEnvironment(cleanup: () => Promise<void>): void {
   if (activeEnvironments.size === 0) {
     process.off('SIGTERM', onSigterm);
     process.off('SIGINT', onSigint);
+  }
+}
+
+/** Owns one production build for a test run; database/keyring lifetimes stay independent. */
+export async function createTestWebBuild(): Promise<{ readonly distDirectory: string; close(): Promise<void> }> {
+  const directory = mkdtempSync(join(repositoryRoot, 'apps/web/.next-test-build-'));
+  const distDirectory = basename(directory);
+  const build = startManaged('production web build', 'pnpm', ['--filter', '@mentat/web', 'build'], {
+    ...process.env,
+    NODE_ENV: 'production',
+    NEXT_DIST_DIR: distDirectory,
+  });
+  let cleaning: Promise<void> | undefined;
+  const close = (): Promise<void> => {
+    cleaning ??= (async () => {
+      try {
+        await stopProcesses([build]);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+        unregisterEnvironment(close);
+      }
+    })();
+    return cleaning;
+  };
+  registerEnvironment(close);
+  try {
+    const [code, signal] = await once(build.child, 'exit');
+    if (code !== 0) throw new Error(`Production web build failed (${signal ?? code}).\n${build.output}`);
+    console.log(build.output);
+    return { distDirectory, close };
+  } catch (error) {
+    await close();
+    throw error;
   }
 }
 
@@ -118,7 +151,8 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
     delete childEnvironment.MENTAT_SMTP_URL;
     delete childEnvironment.MENTAT_SMTP_FROM;
   }
-  childEnvironment.NEXT_DIST_DIR = `.next-test-${databaseName}`;
+  const sharedBuildDirectory = process.env.MENTAT_TEST_WEB_BUILD_DIR;
+  childEnvironment.NEXT_DIST_DIR = sharedBuildDirectory ?? `.next-test-${databaseName}`;
 
   let currentBaseUrl: string | null = null;
   const buildDirectory = resolve(repositoryRoot, 'apps/web', `.next-test-${databaseName}`);
@@ -134,7 +168,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
           await adminPool.end();
         } finally {
           rmSync(keyringDirectory, { recursive: true, force: true });
-          rmSync(buildDirectory, { recursive: true, force: true });
+          if (!sharedBuildDirectory) rmSync(buildDirectory, { recursive: true, force: true });
           unregisterEnvironment(cleanupOnSignal);
         }
       }
@@ -164,7 +198,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
       const port = await allocatePort();
       const webEnvironment: NodeJS.ProcessEnv = {
         ...childEnvironment,
-        NODE_ENV: 'development',
+        NODE_ENV: sharedBuildDirectory ? 'production' : 'development',
         HOST: '127.0.0.1',
         PORT: String(port),
         ...(options.smtp ? { MENTAT_PUBLIC_URL: options.smtp.publicUrl ?? `http://127.0.0.1:${port}` } : {}),

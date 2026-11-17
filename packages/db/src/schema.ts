@@ -464,12 +464,14 @@ export const repositoryContents = pgTable(
     digest: text('digest').notNull(),
     byteSize: integer('byte_size').notNull(),
     content: bytea('content').notNull(),
+    searchText: text('search_text').notNull().default(''),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.accountId, table.digest] }),
     check('repository_contents_digest_check', sql`${table.digest} ~ '^[a-f0-9]{64}$'`),
     check('repository_contents_byte_size_check', sql`${table.byteSize} >= 0`),
+    index('repository_contents_search_trgm_idx').using('gin', sql`${table.searchText} gin_trgm_ops`),
   ],
 );
 

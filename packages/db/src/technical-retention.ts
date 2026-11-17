@@ -1,10 +1,10 @@
 import type { Pool } from 'pg';
+import { TECHNICAL_RETENTION_MS } from '@mentat/engine';
 
-const retentionMilliseconds = 90 * 24 * 60 * 60 * 1000;
 
 /** Remove expiring technical content, never product facts or invocation measurements. */
 export async function applyTechnicalRetention(pool: Pool, now: Date): Promise<{ expiredAttempts: number }> {
-  const cutoff = new Date(now.getTime() - retentionMilliseconds);
+  const cutoff = new Date(now.getTime() - TECHNICAL_RETENTION_MS);
   const result = await pool.query(
     `UPDATE provider_attempts a
      SET raw_output = NULL, partial_text = NULL, partial_text_at = NULL,
