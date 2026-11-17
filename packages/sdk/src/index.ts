@@ -41,6 +41,10 @@ import {
   ActivateSessionRequestSchema,
   SendTutorMessageRequestSchema,
   StartTutorRequestSchema,
+  StopTutorRequestSchema,
+  StopTutorReceiptSchema,
+  type StopTutorRequest,
+  type StopTutorReceipt,
   ProjectSnapshotSchema,
   SaveTelemetryPreferencesRequestSchema,
   ProvisionalProjectEventSchema,
@@ -519,12 +523,20 @@ export class MentatClient {
       CompletedReceiptSchema,
     );
   }
-  async sendTutorMessage(projectId: string, input: SendTutorMessageRequest): Promise<AcceptedReceipt> {
+  async sendTutorMessage(projectId: string, input: SendTutorMessageRequest): Promise<CompletedReceipt> {
     if (!Value.Check(SendTutorMessageRequestSchema, input)) throw new TypeError('Invalid tutor message command.');
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/commands/send_tutor_message`,
       { method: 'POST', body: JSON.stringify(input) },
-      AcceptedReceiptSchema,
+      CompletedReceiptSchema,
+    );
+  }
+  async stopTutor(projectId: string, input: StopTutorRequest): Promise<StopTutorReceipt> {
+    if (!Value.Check(StopTutorRequestSchema, input)) throw new TypeError('Invalid tutor stop command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/stop_turn`,
+      { method: 'POST', body: JSON.stringify(input) },
+      StopTutorReceiptSchema,
     );
   }
   async startTutor(projectId: string, input: StartTutorRequest): Promise<AcceptedReceipt> {
