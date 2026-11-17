@@ -735,6 +735,7 @@ export const ConversationEntrySchema = Type.Object({
   author: Type.Union([Type.Literal('learner'), Type.Literal('tutor')]),
   text: Type.String(),
   action: Type.Optional(Type.Union([Type.Literal('ask'), Type.Literal('explain'), Type.Literal('exercise')])),
+  interrupted: Type.Optional(Type.Literal(true)),
   options: Type.Optional(Type.Array(Type.String())),
 }, { additionalProperties: false });
 export const ConversationSchema = Type.Object({
@@ -946,9 +947,19 @@ const ProvisionalTutorReadsEventSchema = Type.Object({
   sources: Type.Array(Type.String()),
 }, { additionalProperties: false });
 
+const ProvisionalTutorBusyEventSchema = Type.Object({
+  v: Type.Literal(1),
+  projectId: UuidSchema,
+  kind: Type.Literal('provider_busy'),
+  turnId: UuidSchema,
+  afterSeq: Type.Integer({ minimum: 0 }),
+  waitSeconds: Type.Integer({ minimum: 0 }),
+}, { additionalProperties: false });
+
 
 export const ProvisionalProjectEventSchema = Type.Union([
   ProvisionalTutorReadsEventSchema,
+  ProvisionalTutorBusyEventSchema,
   ProvisionalTurnEventSchema,
   ProvisionalWorkTextEventSchema,
   ProvisionalProviderBusyEventSchema,
