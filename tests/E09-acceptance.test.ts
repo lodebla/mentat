@@ -33,10 +33,10 @@ const authenticatedFetch: typeof fetch = async (input, init = {}) => {
 
 // An open L2 question with two criteria: only the Reviewer can say whether they are met.
 const openItem = {
-  itemId: 'e09-open', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
+  itemId: 'e09-open', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'recall', difficultyBand: 'intermediate',
   level: 2, type: 'open_short', prompt: 'Perché una LEFT JOIN può restituire valori NULL nelle colonne di destra?',
   referenceAnswer: 'Perché conserva le righe di sinistra anche senza corrispondenza e riempie con NULL le colonne di destra.',
-  evaluation: { criteria: [{ id: 'c1', text: 'Dice che le righe di sinistra sono conservate' }, { id: 'c2', text: 'Collega i NULL alla mancata corrispondenza' }] },
+  evaluation: { criteria: [{ id: 'c1', text: 'Dice che le righe di sinistra sono conservate', measurement: 'recall' }, { id: 'c2', text: 'Collega i NULL alla mancata corrispondenza', measurement: 'recall' }] },
   estimatedDurationSeconds: 90, version: 1, status: 'draft',
 };
 let itemToPrepare = openItem;
@@ -132,6 +132,39 @@ describe('E09 acceptance: an open answer is judged by an independent reviewer an
     if (evaluated.phase !== 'evaluated') throw new Error('Missing evaluated exercise');
     return evaluated;
   }
+
+  it.each(['empty', 'off_topic'] as const)('%s is not a real attempt and cannot create memory or a milestone', async (flag) => {
+    verdict = { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [flag] };
+    const before = await client.getProject(projectId);
+    const evaluated = await answerOpen(flag === 'empty' ? '...' : 'Parliamo di calcio.', `e09-${flag}-recall`);
+    expect(evaluated.evidence).toMatchObject({ outcome: 'fail', recallOutcome: 'not_measured', fsrsRating: null });
+    expect(evaluated.memory).toMatchObject({ status: 'unknown', card: null, supportEvidenceIds: [] });
+    expect(evaluated.learning).toMatchObject({ projections: { targets: [{ targetId: 't1', firstAttemptAt: null }] } });
+    const after = await client.getProject(projectId);
+    expect(after.learning?.projections.targets[0]?.firstAttemptAt).toBeNull();
+    const history = await client.getProjectEventHistory(projectId, undefined, 100);
+    const completed = history.events.filter((event) => event.type === 'exercise_evaluation_completed' && event.data.exerciseId === evaluated.exerciseId);
+    expect(completed).toHaveLength(1);
+    expect(completed[0]?.data).toEqual(evaluated);
+    const controller = new AbortController();
+    const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/events?after=${before.asOfSeq}`, { signal: controller.signal });
+    const reader = response.body!.getReader();
+    const decoder = new TextDecoder();
+    let stream = '';
+    try {
+      while (!stream.includes('event: exercise_evaluation_completed')) {
+        const chunk = await reader.read();
+        if (chunk.done) throw new Error('SSE ended before the verdict.');
+        stream += decoder.decode(chunk.value, { stream: true });
+      }
+      const frame = stream.split('\n\n').find((entry) => entry.includes('event: exercise_evaluation_completed'))!;
+      const event: { data: unknown } = JSON.parse(frame.split('\n').find((line) => line.startsWith('data: '))!.slice(6));
+      expect(event.data).toEqual(evaluated);
+    } finally {
+      controller.abort();
+      await reader.cancel().catch(() => undefined);
+    }
+  }, 120_000);
 
   it('sends the reviewer only the exercise and the answer, once, and lets the code turn its criteria into the outcome', async () => {
     const answer = 'Le righe di sinistra restano anche senza corrispondenza.';
