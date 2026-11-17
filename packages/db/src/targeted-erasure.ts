@@ -257,6 +257,15 @@ async function eraseProject(
   await client.query('DELETE FROM project_learning_cache WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM work_items WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM object_lifecycle_events WHERE project_id = $1', [projectId]);
+  await client.query(
+    `DELETE FROM secret_credentials credential
+     USING projects project
+     WHERE project.id = $1 AND credential.owner_kind = 'account' AND credential.kind = 'git_token'
+       AND credential.account_id = project.account_id
+       AND (credential.source_id = project.id
+         OR credential.source_id IN (SELECT id FROM repository_sources WHERE project_id = project.id))`,
+    [projectId],
+  );
   const removedProject = await client.query<{ account_id: string }>(
     'DELETE FROM projects WHERE id = $1 RETURNING account_id',
     [projectId],
