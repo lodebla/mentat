@@ -101,30 +101,30 @@ test('open format: Shift+Enter breaks the line, Enter prepares, writing or click
   await expect(prepared).toHaveCount(0);
   await expect(field).toHaveValue('');
   // Shift+Enter breaks the line and prepares nothing.
-  await page.keyboard.type('Prima riga');
+  await page.keyboard.type('Conserva le righe di sinistra');
   await page.keyboard.press('Shift+Enter');
-  await page.keyboard.type('seconda riga');
-  await expect(field).toHaveValue('Prima riga\nseconda riga');
+  await page.keyboard.type('senza corrispondenza, usando NULL a destra');
+  await expect(field).toHaveValue('Conserva le righe di sinistra\nsenza corrispondenza, usando NULL a destra');
   await expect(prepared).toHaveCount(0);
   // The first Enter prepares without saving; the content is intact.
   await page.keyboard.press('Enter');
   await expect(prepared).toBeVisible();
-  await expect(field).toHaveValue('Prima riga\nseconda riga');
+  await expect(field).toHaveValue('Conserva le righe di sinistra\nsenza corrispondenza, usando NULL a destra');
   expect((await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
   // New writing returns to editing, then Esc and a click do the same.
   await page.keyboard.type('!');
   await expect(prepared).toHaveCount(0);
-  await expect(field).toHaveValue('Prima riga\nseconda riga!');
+  await expect(field).toHaveValue('Conserva le righe di sinistra\nsenza corrispondenza, usando NULL a destra!');
   await page.keyboard.press('Enter');
   await expect(prepared).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(prepared).toHaveCount(0);
-  await expect(field).toHaveValue('Prima riga\nseconda riga!');
+  await expect(field).toHaveValue('Conserva le righe di sinistra\nsenza corrispondenza, usando NULL a destra!');
   await page.keyboard.press('Enter');
   await expect(prepared).toBeVisible();
   await field.click();
   await expect(prepared).toHaveCount(0);
-  await expect(field).toHaveValue('Prima riga\nseconda riga!');
+  await expect(field).toHaveValue('Conserva le righe di sinistra\nsenza corrispondenza, usando NULL a destra!');
   // Ctrl+Enter sends at once.
   await page.keyboard.press('Control+Enter');
   await expect(panel.getByRole('group', { name: 'Quanto ti è sembrato difficile?' })).toBeFocused();
