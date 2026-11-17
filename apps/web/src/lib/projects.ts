@@ -6,7 +6,7 @@ import type {
   RepositoryImportState,
   RepositoryReference,
 } from '@mentat/contract';
-import { buildExerciseView, readConversation, readProjectSessionFocus, type DatabaseConnection } from '@mentat/db';
+import { buildExerciseView, readConversation, readProjectAttachments, readProjectSessionFocus, type DatabaseConnection } from '@mentat/db';
 
 interface ProjectSnapshotRow {
   id: string;
@@ -228,6 +228,7 @@ export async function readProjectSnapshot(
       excludeFromOtherProjectsSearch: project.exclude_from_other_projects_search,
       focus: focus as ProjectSnapshot['focus'],
       conversation: await readConversation(client, projectId) as NonNullable<ProjectSnapshot['conversation']>,
+      ...await readProjectAttachments(client, projectId),
       asOfSeq: project.as_of_seq,
       createdAt: project.created_at.toISOString(),
       updatedAt: project.updated_at.toISOString(),
