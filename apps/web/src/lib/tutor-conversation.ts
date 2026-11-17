@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
-import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation } from '@mentat/db';
+import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
 import type { RoadmapProposal } from '@mentat/engine';
-import { createPiModelSession, runTutorAgent, TutorProviderError, type TutorAgentAction } from '@mentat/llm';
+import { createPiModelSession, createTutorToolRegistry, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs, type TutorAgentAction } from '@mentat/llm';
 import { readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import type { WebRuntime } from './runtime';
@@ -68,19 +68,35 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
     const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, conversation };
     let internalReads = 0;
     const confirmedReads: { conceptId: string; result: unknown }[] = [];
-    const readNodeForTurn = async (conceptId: string): Promise<unknown> => {
+    const recordRead = async (source: string, read: () => Promise<unknown>): Promise<unknown> => {
       const recorded = await pool.query(
         `UPDATE tutor_turns t SET read_sources = t.read_sources || jsonb_build_array($2::text)
          FROM projects p, learning_sessions s WHERE t.id=$1 AND t.status='running'
            AND p.id=t.project_id AND p.activation_version=t.activation_version AND s.id=t.session_id AND s.status='active'`,
-        [turnId, conceptId],
+        [turnId, source],
       );
       if (!recorded.rowCount) throw new Error('Tutor turn was superseded.');
       internalReads++;
       await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
-      const result = await readNode(conceptId);
-      confirmedReads.push({ conceptId, result });
+      const result = await read();
+      confirmedReads.push({ conceptId: source, result });
       return result;
+    };
+    const readNodeForTurn = (conceptId: string) => recordRead(conceptId, () => readNode(conceptId));
+    const repository = createRepositoryReader(pool, turn.account_id, turn.project_id);
+    const hasRepository = project.rows[0]?.has_repository ?? false;
+    const registry = hasRepository ? createTutorToolRegistry().with(REPOSITORY_TUTOR_TOOLS) : createTutorToolRegistry();
+    const internalTools = hasRepository ? {
+      list_files: (args: unknown) => recordRead(`repository:Elenco ${(args as ListFilesArgs).path || '/'}`, () => repository.listFiles(args as ListFilesArgs)),
+      read_file: (args: unknown) => recordRead(`repository:${(args as ReadFileArgs).path}`, () => repository.readFile(args as ReadFileArgs)),
+      search_code: (args: unknown) => recordRead(`repository:Ricerca ${(args as SearchCodeArgs).query}`, () => repository.searchCode(args as SearchCodeArgs)),
+    } : undefined;
+    const validateAction = async (args: TutorAgentAction['args']) => {
+      for (const reference of args.presentation.codeRefs ?? []) {
+        const checked = await repository.validateReference(reference);
+        if (checked.status !== 'valid') return `Riferimento ${reference.path} non valido: ${checked.status}${checked.status === 'excluded' ? ` [escluso: ${checked.reason}]` : ''}. Correggilo prima di rispondere.`;
+      }
+      return undefined;
     };
     const prior = await pool.query<{ action: string }>("SELECT action FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' ORDER BY seq DESC", [turn.session_id]);
     let consecutiveExplains = 0;
@@ -116,7 +132,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       }).catch((error: unknown) => { partialSaveError = error; });
       return partialSave;
     };
-    const invoke = () => runTutorAgent({ session, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository: project.rows[0]?.has_repository ?? false, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, onInvocationStart: async () => {
+    const invoke = () => runTutorAgent({ session, registry, internalTools, validateAction, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
         JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
         WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);

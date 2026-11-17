@@ -569,6 +569,12 @@ export const ProposePerformancesRequestSchema = Type.Object({
   }, { additionalProperties: false }), { maxItems: 5 }),
 }, { additionalProperties: false });
 
+export const CodeRefSchema = Type.Object({
+  path: Type.String({ minLength: 1 }),
+  startLine: Type.Optional(Type.Integer({ minimum: 1 })),
+  endLine: Type.Optional(Type.Integer({ minimum: 1 })),
+}, { additionalProperties: false });
+
 export const RoadmapProposalSchema = Type.Object({
   version: Type.String({ minLength: 1 }),
   concepts: Type.Array(Type.Object({
@@ -576,6 +582,7 @@ export const RoadmapProposalSchema = Type.Object({
     title: Type.String({ minLength: 1 }),
     estimatedMinutes: Type.Number(),
     prerequisiteIds: Type.Array(Type.String({ minLength: 1 })),
+    codeRefs: Type.Optional(Type.Array(CodeRefSchema)),
   }, { additionalProperties: false })),
   targets: Type.Array(Type.Object({
     id: Type.String({ minLength: 1 }),

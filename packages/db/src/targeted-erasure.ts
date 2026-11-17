@@ -272,6 +272,7 @@ async function eraseProject(
   );
   const accountId = removedProject.rows[0]?.account_id;
   if (accountId) {
+    // Deleting the owned content also removes its UTF-8 search projection and trigram index entries.
     await client.query(
       `DELETE FROM repository_contents content
        WHERE content.account_id = $1 AND NOT EXISTS (
@@ -537,6 +538,7 @@ async function eraseSession(
     [projectIds, exerciseIds],
   );
   await client.query("UPDATE tutor_turns SET read_sources='[]'::jsonb WHERE session_id=$1", [sessionId]);
+  // The session cascade also deletes provider-attempt raw outputs, including repository read results.
   const removedSessions = await client.query<{ project_id: string }>(
     'DELETE FROM learning_sessions WHERE id = $1 RETURNING project_id',
     [sessionId],
