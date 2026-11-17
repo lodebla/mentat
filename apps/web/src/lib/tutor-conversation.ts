@@ -8,7 +8,7 @@ import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs, type TutorAgentAction } from '@mentat/llm';
 import { configurationUnavailability, observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
-import type { WebRuntime } from './runtime';
+import { enqueueWork, type WebRuntime } from './runtime';
 import { requestStaticArtifacts } from '@mentat/db';
 
 type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; confirmed_reads: { conceptId: string; result: unknown }[] };
@@ -175,6 +175,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
         const checked = await repository.validateReference(reference);
         if (checked.status !== 'valid') return `Riferimento ${reference.path} non valido: ${checked.status}${checked.status === 'excluded' ? ` [escluso: ${checked.reason}]` : ''}. Correggilo prima di rispondere.`;
       }
+      if ('knowledgeTarget' in args && 'level' in args) {
+        const availability = await pool.query<{ status: string; has_item: boolean }>(`SELECT p.status, EXISTS (SELECT 1 FROM exercise_preparations ready WHERE ready.project_id=p.project_id AND ready.target_id=p.target_id AND ready.target_revision=p.target_revision AND ready.level=p.level AND ready.status='admitted') AS has_item FROM exercise_preparations p JOIN work_items w ON w.id=p.work_id WHERE p.project_id=$1 AND p.target_id=$2 AND p.level=$3 ORDER BY w.accepted_seq DESC LIMIT 1`, [turn.project_id, args.knowledgeTarget, args.level]);
+        const latest = availability.rows[0];
+        if (latest && !latest.has_item && (latest.status === 'hold' || latest.status === 'failed')) return 'Verifica non disponibile per questo target e livello. Scegli ask o explain; solo il learner può richiedere esplicitamente un nuovo esercizio.';
+      }
       return undefined;
     };
     const prior = await pool.query<{ action: string }>("SELECT action FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted ORDER BY seq DESC", [turn.session_id]);
@@ -308,6 +313,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
 async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: TutorTurn, action: TutorAgentAction): Promise<'completed' | 'superseded'> {
   const pool = runtime.database.pool;
     const client = await pool.connect();
+    let preparationWorkId: string | null = null;
     try {
       await client.query('BEGIN');
       const focus = await client.query<{ activation_version: number }>('SELECT activation_version FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
@@ -339,9 +345,11 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
           targetId: action.args.knowledgeTarget, level: action.args.level, conceptId: turn.node_id, now };
         const administration = await administerExerciseInTransaction({ client, accountId: turn.account_id, projectId: turn.project_id,
           commandId, commandType: 'administer_exercise', payload: { targetId: input.targetId, level: input.level }, now }, input, false);
-        if (administration.kind !== 'completed') throw new Error('The requested exercise is unavailable.');
+        if (administration.kind !== 'completed' && administration.kind !== 'accepted') throw new Error('The requested exercise is unavailable.');
+        preparationWorkId = administration.queueWorkId;
       }
       await client.query('COMMIT');
-      return 'completed';
     } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
+    if (preparationWorkId) await enqueueWork(runtime, preparationWorkId).catch((error: unknown) => console.error('Deferred exercise dispatch failed; the worker dispatcher will recover it:', error));
+    return 'completed';
 }

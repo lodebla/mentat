@@ -15,6 +15,7 @@ export const repositoryImportWorkType = 'import_repository';
 export const performanceProposalQueue = 'performance.propose';
 export const roadmapGenerationQueue = 'roadmap.generate';
 export const exercisePreparationQueue = 'exercise.prepare';
+export const exerciseBackgroundPreparationQueue = 'exercise.prepare.background';
 export const artifactGenerationQueue = 'artifact.generate';
 export const secretRotationQueue = 'secret.rotate';
 export interface DatabaseConnection {
@@ -35,6 +36,7 @@ export * from './instance-identity';
 export * from './accounts';
 export * from './assessment';
 export * from './exercise-administration';
+export * from './exercise-preparations';
 export * from './learning-sessions';
 export { calculateProjectLearning } from './learning-progress';
 export * from './tutor-conversation';

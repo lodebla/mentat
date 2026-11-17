@@ -62,8 +62,11 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
       let body = '';
       request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
       request.on('end', () => {
-        const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[] };
+        const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
         const name = input.tools.some((tool) => tool.function.name === 'exercise') ? 'exercise' : input.tools[0]!.function.name;
+        const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
+        const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
+          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; draft?: object } : {};
         providerCalls.push(name);
         let output: unknown;
         if (name === 'propose_roadmap') output = {
@@ -72,9 +75,9 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
           performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }],
         };
         else if (name === 'exercise') output = { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare senza aiuti', presentation: { message: 'Prova a riconoscere la join.' } };
-        else if (name === 'submit_exercise_draft') output = { item: itemToPrepare };
+        else if (name === 'submit_exercise_draft') output = { item: { ...itemToPrepare, itemId: itemToPrepare.itemId === 'e05-erasure-recall' ? itemToPrepare.itemId : preparation.itemId } };
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
-        else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: itemToPrepare };
+        else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
         response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
         response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
@@ -107,13 +110,14 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
     const proposed = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.roadmap?.status === 'proposed' || snapshot.roadmap?.status === 'failed', 'Roadmap was not proposed.');
     expect(proposed.roadmap?.status).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
-    await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    const prepared = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.[0]?.status !== 'pending' && snapshot.exercisePreparations?.[0] !== undefined, 'Item was not prepared.');
-    expect(prepared.exercisePreparations?.[0]).toMatchObject({ status: 'admitted' });
+    await eventually(() => client.getProject(projectId), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Initial background pool did not settle.');
+    const recognition = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const prepared = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.find((entry) => entry.workId === recognition.workId)?.status !== 'pending', 'Item was not prepared.');
+    expect(prepared.exercisePreparations?.find((entry) => entry.workId === recognition.workId)).toMatchObject({ status: 'admitted' });
     itemToPrepare = recallItem;
-    await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-    const recallPrepared = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.some((entry) => entry.level === 2 && entry.status !== 'pending') ?? false, 'Recall item was not prepared.');
-    expect(recallPrepared.exercisePreparations?.find((entry) => entry.level === 2)).toMatchObject({ status: 'admitted' });
+    const recall = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    const recallPrepared = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.find((entry) => entry.workId === recall.workId)?.status !== 'pending', 'Recall item was not prepared.');
+    expect(recallPrepared.exercisePreparations?.find((entry) => entry.workId === recall.workId)).toMatchObject({ status: 'admitted' });
   }, 180_000);
 
   afterAll(async () => {
@@ -257,8 +261,9 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
     await client.generateRoadmap(id, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     const proposed = await eventually(() => client.getProject(id), (snapshot) => snapshot.roadmap?.status === 'proposed', 'Tutor roadmap missing.');
     await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
-    await client.prepareExercise(id, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    await eventually(() => client.getProject(id), (snapshot) => snapshot.exercisePreparations?.[0]?.status === 'admitted', 'Tutor pool missing.');
+    await eventually(() => client.getProject(id), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Tutor background pool did not settle.');
+    const preparation = await client.prepareExercise(id, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    await eventually(() => client.getProject(id), (snapshot) => snapshot.exercisePreparations?.find((entry) => entry.workId === preparation.workId)?.status === 'admitted', 'Tutor pool missing.');
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const focus = (await client.getProject(id)).focus;
     await client.startTutor(id, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion });

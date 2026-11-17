@@ -66,19 +66,26 @@ export class WorkerSlots {
       );
       inserted = true;
       const general = this.total - this.reserved;
-      const candidates = work.interactive
-        ? [...Array.from({ length: this.reserved }, (_, index) => general + index + 1), ...Array.from({ length: general }, (_, index) => index + 1)]
-        : Array.from({ length: general }, (_, index) => index + 1);
+      let interactive = work.interactive;
       while (selected === undefined) {
+        if (!interactive && work.type === 'prepare_exercise') {
+          const promoted = await client.query<{ priority: string }>('SELECT priority FROM exercise_preparations WHERE work_id=$1', [work.workId]);
+          interactive = promoted.rows[0]?.priority === 'interactive';
+          if (interactive) await client.query('UPDATE worker_executions SET priority=1 WHERE id=$1', [executionId]);
+        }
+        const candidates = interactive
+          ? [...Array.from({ length: this.reserved }, (_, index) => general + index + 1), ...Array.from({ length: general }, (_, index) => index + 1)]
+          : Array.from({ length: general }, (_, index) => index + 1);
         for (const slot of candidates) {
           const result = await client.query<{ acquired: boolean }>('SELECT pg_try_advisory_lock($1, $2) AS acquired', [1296389185, slot]);
           if (result.rows[0]?.acquired) { selected = slot; break; }
         }
-        if (selected !== undefined && !work.interactive) {
+        if (selected !== undefined && !interactive) {
           const waiting = await client.query<{ waiting: boolean }>(
             `SELECT EXISTS (SELECT 1 FROM work_items w JOIN accounts a ON a.id = w.account_id
              WHERE w.status = 'accepted' AND a.deactivated_at IS NULL
-               AND w.work_type IN ('create_project', 'evaluate_exercise', 'propose_performances', 'generate_roadmap', 'prepare_exercise')) AS waiting`,
+               AND (w.work_type IN ('create_project', 'evaluate_exercise', 'propose_performances', 'generate_roadmap')
+                 OR (w.work_type='prepare_exercise' AND EXISTS (SELECT 1 FROM exercise_preparations p WHERE p.work_id=w.id AND p.priority='interactive')))) AS waiting`,
           );
           if (waiting.rows[0]?.waiting) {
             await client.query('SELECT pg_advisory_unlock($1, $2)', [1296389185, selected]);
