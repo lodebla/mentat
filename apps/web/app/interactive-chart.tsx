@@ -82,7 +82,7 @@ export function InteractiveChartDisplay({ artifact, projectId }: { artifact: Sta
     <div role="group" aria-label="Controlli del grafico" style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
       {controls.map((control) => control.kind === 'slider'
         ? <label key={control.name} style={{ display: 'grid', gap: '0.25rem' }}>
-          <span>{control.name}: <output>{String(values[control.name])}</output></span>
+          <span>{control.name}: {String(values[control.name])}</span>
           <input type="range" min={control.min} max={control.max} step={control.step} value={Number(values[control.name])} onChange={(event) => change(control.name, Number(event.target.value))} />
         </label>
         : <label key={control.name} style={{ display: 'grid', gap: '0.25rem' }}>

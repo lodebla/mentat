@@ -64,7 +64,7 @@ describe('interactive chart deterministic sample', () => {
 
   it('rejects checkboxes, selections and a missing control', async () => {
     await expect(validateInteractiveChart(line({ input: 'checkbox' }))).rejects.toThrow('control_not_allowed');
-    const { params: _params, ...fixed } = line(slider);
+    const fixed = Object.fromEntries(Object.entries(line(slider)).filter(([key]) => key !== 'params'));
     await expect(validateInteractiveChart(fixed)).rejects.toThrow('controls_count');
   });
 
