@@ -100,6 +100,7 @@ export async function GET(
   const workStates = new Map<string, ProvisionalWorkState>();
   const tutorStates = new Map<string, { attemptId: string; text: string; retracted: boolean }>();
   const tutorReadCounts = new Map<string, number>();
+  const tutorBusyWaits = new Map<string, number>();
   const tutorRetractions = new Set<string>();
 
   const stream = new ReadableStream<Uint8Array>({
@@ -291,17 +292,24 @@ export async function GET(
           }
         }
         await retractTutorText();
-        const turns = await runtimeState.database.pool.query<{ id: string; after_seq: number; attempt_id: string; partial_text: string | null; partial_text_retracted: boolean; read_sources: string[] }>(
-          `SELECT t.id, t.read_sources, event.seq AS after_seq, attempt.id AS attempt_id, attempt.partial_text, attempt.partial_text_retracted
+        const turns = await runtimeState.database.pool.query<{ id: string; after_seq: number; attempt_id: string; partial_text: string | null; partial_text_retracted: boolean; read_sources: string[]; provider_wait_ms: number | null; attempt_status: string }>(
+          `SELECT t.id, t.read_sources, t.provider_wait_ms, event.seq AS after_seq, attempt.id AS attempt_id, attempt.status AS attempt_status, attempt.partial_text, attempt.partial_text_retracted
            FROM tutor_turns t
            JOIN learning_sessions s ON s.id=t.session_id AND s.status='active'
            JOIN projects p ON p.id=t.project_id AND p.activation_version=t.activation_version
            JOIN LATERAL (SELECT seq FROM project_events WHERE project_id=t.project_id AND event_type='conversation_updated' AND refs->>'turnId'=t.id::text ORDER BY seq LIMIT 1) event ON true
-           JOIN LATERAL (SELECT id, partial_text, partial_text_retracted FROM provider_attempts WHERE tutor_turn_id=t.id ORDER BY attempt_number DESC LIMIT 1) attempt ON true
+           JOIN LATERAL (SELECT id, status, partial_text, partial_text_retracted FROM provider_attempts WHERE tutor_turn_id=t.id ORDER BY attempt_number DESC LIMIT 1) attempt ON true
            WHERE t.project_id=$1 AND t.status='running' AND event.seq <= $2`, [projectId, cursor],
         );
         if (!await stillAuthorized()) { close(); return; }
         for (const turn of turns.rows) {
+          if (turn.provider_wait_ms !== null) {
+            if (tutorBusyWaits.get(turn.id) !== turn.provider_wait_ms) {
+              if (!sendProvisional({ v: 1, projectId, kind: 'provider_busy', turnId: turn.id, afterSeq: Number(turn.after_seq), waitSeconds: Math.ceil(turn.provider_wait_ms / 1000) })) return;
+              tutorBusyWaits.set(turn.id, turn.provider_wait_ms);
+            }
+          } else tutorBusyWaits.delete(turn.id);
+          if (turn.attempt_status !== 'sending' && turn.attempt_status !== 'received') continue;
           if (turn.read_sources.length > (tutorReadCounts.get(turn.id) ?? 0)) {
             if (!sendProvisional({ v: 1, projectId, kind: 'tutor_reads', turnId: turn.id, afterSeq: Number(turn.after_seq), sources: turn.read_sources })) return;
             tutorReadCounts.set(turn.id, turn.read_sources.length);

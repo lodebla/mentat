@@ -4,6 +4,7 @@ import { DEFAULT_TUTOR_TURN_LIMITS, judgeTutorResponse, type TutorTurnState } fr
 import { createTutorToolRegistry, type AskArgs, type ExplainArgs, type ExerciseArgs, type TutorToolRegistry } from './tutor-tools';
 import { ProviderUsageObserver, type ObservedUsage } from './provider-usage';
 import type { PiModelSession } from './provider-session';
+import { errorCode } from './provider-runtime';
 
 export type TutorAgentAction =
   | { readonly action: 'ask'; readonly args: AskArgs }
@@ -31,10 +32,11 @@ export async function runTutorAgent(input: {
   readonly internalTools?: Readonly<Record<string, (args: unknown) => Promise<unknown>>>;
   readonly validateAction?: (args: AskArgs | ExplainArgs) => Promise<string | undefined>;
   readonly silenceTimeoutMs: number;
+  readonly now?: () => Date;
   readonly onInvocationStart?: () => Promise<void>;
   readonly onProvisional?: (text: string) => Promise<void>;
   readonly onFirstToken?: () => Promise<void>;
-  readonly onMessage?: (message: AssistantMessage, usage: ObservedUsage | undefined, reportedUsd: number | undefined, accepted: boolean, status: number | undefined, retryAfterMs: number | undefined, rejectionReason: string | undefined) => Promise<void>;
+  readonly onMessage?: (message: AssistantMessage, usage: ObservedUsage | undefined, reportedUsd: number | undefined, accepted: boolean, status: number | undefined, retryAfterMs: number | undefined, rejectionReason: string | undefined, transportErrorCode?: string) => Promise<void>;
 }): Promise<TutorAgentAction> {
   const registry = input.registry ?? createTutorToolRegistry();
   const limits = { ...DEFAULT_TUTOR_TURN_LIMITS, rejectedResponses: input.correctionLimit ?? DEFAULT_TUTOR_TURN_LIMITS.rejectedResponses };
@@ -53,6 +55,7 @@ export async function runTutorAgent(input: {
   let providerStatus: number | undefined;
   let receivedToken = false;
   let retryAfterMs: number | undefined;
+  let transportErrorCode: string | undefined;
   let failure: TutorProviderError | undefined;
   let actionRefusal: string | undefined;
   let usageObserver = new ProviderUsageObserver();
@@ -83,17 +86,24 @@ export async function runTutorAgent(input: {
       actionRefusal = undefined;
       providerStatus = undefined;
       retryAfterMs = undefined;
+      transportErrorCode = undefined;
       receivedToken = false;
       usageObserver = new ProviderUsageObserver();
       const fetchWithUsage: typeof fetch = async (...args) => {
-        const response = await fetch(...args);
+        let response: Response;
+        try {
+          response = await fetch(...args);
+        } catch (error) {
+          transportErrorCode = errorCode(error);
+          throw error;
+        }
         providerStatus = response.status;
         const retryAfter = response.headers.get('retry-after');
         if (retryAfter) {
           const seconds = Number(retryAfter);
           const date = Date.parse(retryAfter);
           if (Number.isFinite(seconds) && seconds >= 0) retryAfterMs = seconds * 1000;
-          else if (!Number.isNaN(date)) retryAfterMs = Math.max(0, date - Date.now());
+          else if (!Number.isNaN(date)) retryAfterMs = Math.max(0, date - (input.now?.().getTime() ?? Date.now()));
         }
         if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) return response;
         const body = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
@@ -126,7 +136,7 @@ export async function runTutorAgent(input: {
       const state: TutorTurnState = { mode: 'study', rephrase: false, consecutiveOrdinaryExplains: input.consecutiveExplains, internalReads, hasRepository: input.hasRepository ?? false, rejectedResponses: rejected, learnerRequestedNext: false };
       const decision = judgeTutorResponse(state, calls.map((call) => registry.parse(call.name, call.arguments).call), limits);
       const rejectionReason = result || readCompleted || message.stopReason === 'error' || message.stopReason === 'aborted' ? undefined : decision.decision === 'reject' ? decision.reason : actionRefusal ? 'invalid_code_reference' : 'wrong_concept';
-      await input.onMessage?.(message, usageObserver.value(), usageObserver.providerReportedUsd(), result !== undefined || readCompleted, providerStatus, retryAfterMs, rejectionReason);
+      await input.onMessage?.(message, usageObserver.value(), usageObserver.providerReportedUsd(), result !== undefined || readCompleted, providerStatus, retryAfterMs, rejectionReason, transportErrorCode);
       if (message.stopReason === 'error' || message.stopReason === 'aborted') {
         failure = new TutorProviderError(message.errorMessage ?? 'Provider invocation failed.', providerStatus, retryAfterMs);
         return { action: 'end' };

@@ -296,12 +296,13 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         if (!existing || existing.asOfSeq > event.seq) return current;
         return new Map(current).set(event.projectId, { ...existing, ...(event.data.sessionId === existing.focus.activeSessionId ? { conversation: event.data } : {}), asOfSeq: event.seq });
       });
-      if (event.data.status !== 'responding' && event.refs.turnId) {
+      if (event.refs.turnId && (event.data.status !== 'responding' || event.data.entries.some((entry) => entry.entryId === event.refs.entryId && entry.interrupted))) {
         const turnId = event.refs.turnId;
         setProvisionalTurns((current) => {
           const next = new Map(current);
           next.delete(provisionalKey(event.projectId, 'turn', turnId));
           next.delete(`${provisionalKey(event.projectId, 'turn', turnId)}:reads`);
+          next.delete(`${provisionalKey(event.projectId, 'turn', turnId)}:busy`);
           return next;
         });
       }
