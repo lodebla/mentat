@@ -505,10 +505,11 @@ async function eraseSession(
   }
 
   const workRows = await client.query<{ id: string }>(
+    // Artifact jobs use their own command IDs; session erasure must include them explicitly.
     `SELECT id FROM work_items
      WHERE project_id = ANY($1::uuid[])
-       AND (id = ANY($2::uuid[]) OR command_id = ANY($3::uuid[]) OR exercise_id = ANY($4::uuid[]))`,
-    [projectIds, workIds, affectedCommandIds, exerciseIds],
+       AND (id = ANY($2::uuid[]) OR command_id = ANY($3::uuid[]) OR exercise_id = ANY($4::uuid[]) OR id IN (SELECT work_id FROM static_artifacts WHERE session_id=$5))`,
+    [projectIds, workIds, affectedCommandIds, exerciseIds, sessionId],
   );
   const allWorkIds = [...new Set([...workIds, ...workRows.rows.map((row) => row.id)])];
   await client.query('DELETE FROM worker_executions WHERE work_id = ANY($1::uuid[]) OR cycle_id = ANY($2::uuid[])', [allWorkIds, evaluationRunIds]);
