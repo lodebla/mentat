@@ -150,10 +150,10 @@ describe('persistent tutor conversation', () => {
     const command = { commandId: newCommandId(), sessionId: activation.refs.sessionId, expectedActivationVersion: 1, text: 'Prima riga\nSeconda riga — perché?' };
     const post = () => fetch(`${baseUrl}/api/projects/${creation.projectId}/commands/send_tutor_message`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(command) });
     const first = await post();
-    expect(first.status).toBe(202);
+    expect(first.status).toBe(200);
     const receipt = await first.json();
     const duplicate = await post();
-    expect(duplicate.status).toBe(202);
+    expect(duplicate.status).toBe(200);
     expect(await duplicate.json()).toEqual(receipt);
     const reused = await fetch(`${baseUrl}/api/projects/${creation.projectId}/commands/send_tutor_message`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ ...command, text: 'Un altro testo' }) });
     expect(reused.status).toBe(409);
@@ -167,7 +167,7 @@ describe('persistent tutor conversation', () => {
     try {
       const attempts = await database.pool.query<{ model_config_id: string; access_mode: string; token_usage: object; cost_provenance: string; cost_usd: string | null; raw_output: unknown }>(
         `SELECT a.model_config_id, c.access_mode, a.token_usage, a.cost_provenance, a.cost_usd, a.raw_output FROM provider_attempts a
-         JOIN model_configurations c ON c.model_config_id = a.model_config_id WHERE a.tutor_turn_id = $1`, [receipt.workId],
+         JOIN model_configurations c ON c.model_config_id = a.model_config_id WHERE a.tutor_turn_id = $1`, [receipt.refs.turnId],
       );
       expect(attempts.rows).toEqual([expect.objectContaining({ model_config_id: expect.any(String), access_mode: 'local', token_usage: { input: 40, output: 9 }, cost_usd: null, cost_provenance: 'unavailable' })]);
       expect(attempts.rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args });
@@ -187,7 +187,7 @@ describe('persistent tutor conversation', () => {
     expect(JSON.stringify(await client.getProjectEventHistory(creation.projectId, undefined, 100))).not.toContain(command.text);
     const erased = createDatabase(environment.databaseUrl);
     try {
-      expect((await erased.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows).toEqual([]);
+      expect((await erased.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId])).rows).toEqual([]);
     } finally { await erased.pool.end(); }
   }, 60_000);
 
@@ -209,7 +209,7 @@ describe('persistent tutor conversation', () => {
       release.resolve();
       await waitForEvent(creation.projectId, beforeFailure.asOfSeq, 'conversation_updated');
       const history = await client.getProjectEventHistory(creation.projectId, undefined, 100);
-      const late = history.events.filter((event) => event.type === 'conversation_updated' && event.refs.turnId === first.workId).at(-1);
+      const late = history.events.filter((event) => event.type === 'conversation_updated' && event.refs.turnId === first.refs.turnId).at(-1);
       expect(late?.data).toMatchObject({ sessionId: a.refs.sessionId, status: 'failed' });
       expect(JSON.stringify(late)).not.toContain(secret);
       const database = createDatabase(environment.databaseUrl);
@@ -266,7 +266,7 @@ describe('persistent tutor conversation', () => {
       await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [creation.projectId]);
       release.resolve();
       await expect.poll(async () => {
-        const result = await database.pool.query("SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND validation='accepted'", [receipt.workId]);
+        const result = await database.pool.query("SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND validation='accepted'", [receipt.refs.turnId]);
         return result.rows[0]?.raw_output;
       }).toEqual({ action: 'ask', args: { ...ask.args, presentation: { artifacts: [{ type: 'diagram', goal: 'PRIVATE_ARTIFACT_GOAL' }], message: 'Che cosa proveresti per primo?' } } });
       const before = requests.length;
@@ -321,10 +321,10 @@ describe('persistent tutor conversation', () => {
     await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
     const database = createDatabase(environment.databaseUrl);
     try {
-      expect((await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND raw_output IS NOT NULL', [receipt.workId])).rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args });
-      expect((await client.getProject(creation.projectId)).conversation?.reads).toEqual([{ turnId: receipt.workId, sources: ['node-a'] }]);
+      expect((await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND raw_output IS NOT NULL', [receipt.refs.turnId])).rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args });
+      expect((await client.getProject(creation.projectId)).conversation?.reads).toEqual([{ turnId: receipt.refs.turnId, sources: ['node-a'] }]);
       expect(await environment.runCli(['erase', '--project', creation.projectId])).toBe('Project erased.');
-      expect((await database.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows).toEqual([]);
+      expect((await database.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId])).rows).toEqual([]);
       expect((await database.pool.query('SELECT id FROM tutor_entries WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
       expect((await database.pool.query('SELECT event_id FROM project_events WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
       expect((await database.pool.query('SELECT id FROM tutor_turns WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
@@ -347,11 +347,11 @@ describe('persistent tutor conversation', () => {
     await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated', ownerCookie);
     const database = createDatabase(environment.databaseUrl);
     try {
-      expect((await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND raw_output IS NOT NULL', [receipt.workId])).rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args });
-      expect((await owner.getProject(creation.projectId)).conversation?.reads).toEqual([{ turnId: receipt.workId, sources: ['node-a'] }]);
+      expect((await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND raw_output IS NOT NULL', [receipt.refs.turnId])).rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args });
+      expect((await owner.getProject(creation.projectId)).conversation?.reads).toEqual([{ turnId: receipt.refs.turnId, sources: ['node-a'] }]);
       // Account closure has no public command yet; verify the storage deletion boundary itself.
       await database.pool.query('DELETE FROM accounts WHERE id=$1', [account.accountId]);
-      expect((await database.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows).toEqual([]);
+      expect((await database.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId])).rows).toEqual([]);
       expect((await database.pool.query('SELECT id FROM tutor_entries WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
       expect((await database.pool.query('SELECT event_id FROM project_events WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
       expect((await database.pool.query('SELECT id FROM tutor_turns WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
@@ -369,20 +369,20 @@ describe('persistent tutor conversation', () => {
     const recent = new Date(old.getTime() + 1);
     const activeId = randomUUID();
     try {
-      await database.pool.query("UPDATE provider_attempts SET completed_at=$2, partial_text='technical draft', partial_text_at=$2, request_capabilities='{}' WHERE tutor_turn_id=$1", [receipt.workId, old]);
-      await database.pool.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at) SELECT $2, session_id, project_id, account_id, activation_version, 'running', started_at FROM tutor_turns WHERE id=$1", [receipt.workId, activeId]);
-      for (const [turnId, number, date] of [[receipt.workId, 2, recent], [activeId, 1, old]] as const) {
+      await database.pool.query("UPDATE provider_attempts SET completed_at=$2, partial_text='technical draft', partial_text_at=$2, request_capabilities='{}' WHERE tutor_turn_id=$1", [receipt.refs.turnId, old]);
+      await database.pool.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at) SELECT $2, session_id, project_id, account_id, activation_version, 'running', started_at FROM tutor_turns WHERE id=$1", [receipt.refs.turnId, activeId]);
+      for (const [turnId, number, date] of [[receipt.refs.turnId, 2, recent], [activeId, 1, old]] as const) {
         await database.pool.query(
           `INSERT INTO provider_attempts (id, tutor_turn_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, completed_at, partial_text, partial_text_at, request_capabilities, token_usage, cost_provenance)
            SELECT $2, $3, $3, $3, model_config_id, role, $4, 'received', $5, $5, 'other technical draft', $5, '{}', token_usage, cost_provenance
-           FROM provider_attempts WHERE tutor_turn_id=$1 AND attempt_number=1`, [receipt.workId, randomUUID(), turnId, number, date],
+           FROM provider_attempts WHERE tutor_turn_id=$1 AND attempt_number=1`, [receipt.refs.turnId, randomUUID(), turnId, number, date],
         );
       }
       const history = await client.getProjectEventHistory(creation.projectId, undefined, 100);
       expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 1 });
       expect(await client.getProjectEventHistory(creation.projectId, undefined, 100)).toEqual(history);
-      const rows = await database.pool.query("SELECT tutor_turn_id, attempt_number, raw_output, partial_text, partial_text_at, request_capabilities, token_usage, cost_provenance FROM provider_attempts WHERE tutor_turn_id=ANY($1::uuid[])", [[receipt.workId, activeId]]);
-      expect(rows.rows.find((row) => row.tutor_turn_id === receipt.workId && row.attempt_number === 1)).toMatchObject({ raw_output: null, partial_text: null, partial_text_at: null, request_capabilities: null, token_usage: { input: 40, output: 9 }, cost_provenance: 'unavailable' });
+      const rows = await database.pool.query("SELECT tutor_turn_id, attempt_number, raw_output, partial_text, partial_text_at, request_capabilities, token_usage, cost_provenance FROM provider_attempts WHERE tutor_turn_id=ANY($1::uuid[])", [[receipt.refs.turnId, activeId]]);
+      expect(rows.rows.find((row) => row.tutor_turn_id === receipt.refs.turnId && row.attempt_number === 1)).toMatchObject({ raw_output: null, partial_text: null, partial_text_at: null, request_capabilities: null, token_usage: { input: 40, output: 9 }, cost_provenance: 'unavailable' });
       expect(rows.rows.filter((row) => row.partial_text !== null)).toHaveLength(2);
       await database.pool.query("UPDATE tutor_turns SET status='failed', completed_at=$2 WHERE id=$1", [activeId, environment.clock.now()]);
       const afterClosing = await client.getProjectEventHistory(creation.projectId, undefined, 100);
@@ -505,7 +505,7 @@ describe('persistent tutor conversation', () => {
     const db = createDatabase(environment.databaseUrl);
     try {
       expect((await db.pool.query('SELECT id FROM tutor_turns WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
-      expect((await db.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows).toEqual([]);
+      expect((await db.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId])).rows).toEqual([]);
     } finally { await db.pool.end(); }
     await expect(client.getProject(creation.projectId)).rejects.toMatchObject({ status: 404 });
   }, 60_000);
@@ -525,7 +525,7 @@ describe('persistent tutor conversation', () => {
     const database = createDatabase(environment.databaseUrl);
     try {
       const attempts = await database.pool.query<{ rejection_reason: string; model_config_id: string }>(
-        'SELECT rejection_reason, model_config_id FROM provider_attempts WHERE tutor_turn_id=$1 ORDER BY attempt_number', [receipt.workId]);
+        'SELECT rejection_reason, model_config_id FROM provider_attempts WHERE tutor_turn_id=$1 ORDER BY attempt_number', [receipt.refs.turnId]);
       expect(attempts.rows).toEqual(Array.from({ length: 3 }, () => expect.objectContaining({ rejection_reason: 'no_action', model_config_id: expect.any(String) })));
     } finally { await database.pool.end(); }
     scripts.push([ask]);
@@ -614,7 +614,7 @@ describe('persistent tutor conversation', () => {
       const provisionals = transcript.split('\n\n').filter((frame) => frame.startsWith('event: provisional')).map((frame) => {
         expect(frame).not.toMatch(/^id:/m);
         const event = JSON.parse(frame.split('data: ')[1]!) as ProvisionalProjectEvent;
-        expect(event).toMatchObject({ turnId: receipt.workId, afterSeq: receipt.seq });
+        expect(event).toMatchObject({ turnId: receipt.refs.turnId, afterSeq: receipt.seq });
         return event;
       });
       let state: ReadonlyMap<string, ProvisionalDisplay> = new Map();
@@ -683,7 +683,7 @@ describe('persistent tutor conversation', () => {
     try {
       const receipt = await client.sendTutorMessage(creation.projectId, command);
       await sent.promise;
-      const read = await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND attempt_number=1', [receipt.workId]);
+      const read = await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND attempt_number=1', [receipt.refs.turnId]);
       expect(read.rows).toEqual([{ raw_output: null }]);
       const before = requests.length;
       await environment.killWeb();
@@ -692,7 +692,7 @@ describe('persistent tutor conversation', () => {
       client = new MentatClient({ baseUrl, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
       expect(await client.sendTutorMessage(creation.projectId, command)).toEqual(receipt);
       const recovered = await client.getProject(creation.projectId);
-      expect(recovered.conversation).toMatchObject({ status: 'failed', reads: [{ turnId: receipt.workId, sources: ['node-a'] }] });
+      expect(recovered.conversation).toMatchObject({ status: 'failed', reads: [{ turnId: receipt.refs.turnId, sources: ['node-a'] }] });
       expect(requests.length).toBe(before);
       release.resolve();
       scripts.push([{ name: 'read_node', args: { conceptId: 'node-a' } }], [ask]);
@@ -702,7 +702,7 @@ describe('persistent tutor conversation', () => {
       expect((await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND raw_output IS NOT NULL', [retry.workId])).rows).toEqual([{ raw_output: { action: 'ask', args: ask.args } }]);
       await environment.runCli(['erase', '--session', command.sessionId]);
       expect(JSON.stringify(await client.getProjectEventHistory(creation.projectId, undefined, 100))).not.toContain('node-a');
-      expect((await database.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=ANY($1::uuid[])', [[receipt.workId, retry.workId]])).rows).toEqual([]);
+      expect((await database.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=ANY($1::uuid[])', [[receipt.refs.turnId, retry.workId]])).rows).toEqual([]);
       expect((await database.pool.query('SELECT id FROM tutor_turns WHERE session_id=$1', [command.sessionId])).rows).toEqual([]);
     } finally {
       release.resolve();
@@ -739,7 +739,7 @@ describe('persistent tutor conversation', () => {
         await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
         // Subscription endpoints cannot be redirected: reuse the observed Tutor outcome as the persisted subscription fixture.
         const subscription = await client.configureModel(subscriptionConfiguration);
-        await database.pool.query("UPDATE provider_attempts SET model_config_id=$2, completed_at=$3::timestamptz + attempt_number * interval '1 millisecond' WHERE tutor_turn_id=$1", [receipt.workId, subscription.modelConfigId, new Date(environment.clock.now().getTime() + status)]);
+        await database.pool.query("UPDATE provider_attempts SET model_config_id=$2, completed_at=$3::timestamptz + attempt_number * interval '1 millisecond' WHERE tutor_turn_id=$1", [receipt.refs.turnId, subscription.modelConfigId, new Date(environment.clock.now().getTime() + status)]);
         expect(await client.getPersonalProviderStatus()).toMatchObject({ state, retryAt: null });
         expect((await client.getProject(creation.projectId)).conversation).toMatchObject({ status: 'failed', unavailability: state });
         expect((await client.getProject(creation.projectId)).conversation?.entries.map((entry) => entry.text)).toEqual(['Provider failure after reading']);
