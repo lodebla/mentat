@@ -105,6 +105,7 @@ export function ExercisePanel({ exercise, client }: { exercise: ExerciseView; cl
   const elements = exercise.phase === 'evaluated' && solution ? elementResults(solution, exercise.answer) : [];
   return <section className="exercise-panel" aria-label="Esercizio" data-testid="exercise-panel">
     <h3 ref={heading} tabIndex={-1}>{exercise.phase === 'difficulty_pending' ? 'Quanto ti è sembrato difficile?' : exercise.phase === 'evaluated' ? resultTitle : item.prompt}</h3>
+    {exercise.difficultyNotice === 'band_unavailable' && <p>Fascia richiesta non disponibile: viene usata quella idonea più vicina.</p>}
     {exercise.phase === 'awaiting_answer' && <>
       <p>Circa {item.estimatedDurationSeconds} secondi. Durante la prova il Tutor non fornisce aiuti.</p>
       {item.instruction && <p>{item.instruction}</p>}
