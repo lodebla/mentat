@@ -64,6 +64,12 @@ async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolea
   throw new Error(`${message} Last value: ${JSON.stringify(last)}`);
 }
 
+// What the Tutor was told besides its fixed system prompt.
+function userPart(body: string): string {
+  const { messages } = JSON.parse(body) as { messages: { role: string; content: unknown }[] };
+  return messages.filter((message) => message.role !== 'system').map((message) => JSON.stringify(message.content)).join('\n');
+}
+
 function userText(input: { messages: { role: string; content: string | { text?: string }[] }[] }): string {
   const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
   return typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
@@ -180,7 +186,7 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     expect(failed).not.toHaveProperty('evidence');
     // Exactly one Tutor turn for the failure, taking the held message: it knows «non valutato» and never the answer.
     await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(2);
-    const failureTurn = tutorRequests.at(-1)!;
+    const failureTurn = userPart(tutorRequests.at(-1)!);
     expect(failureTurn).toMatch(/tipo\W+valutazione_non_riuscita/);
     expect(failureTurn).toContain('Messaggio trattenuto durante la prova');
     expect(failureTurn).not.toContain(openAnswer);
@@ -198,7 +204,7 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     expect(reviewerInputs.slice(reviewerBefore)).toHaveLength(1);
     expect(reviewerInputs.at(-1)).toContain(openAnswer);
     await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(3);
-    const comment = tutorRequests.at(-1)!;
+    const comment = userPart(tutorRequests.at(-1)!);
     expect(comment).toMatch(/tipo\W+esito_esercizio/);
     expect(comment).toContain('partial');
     expect(comment).toContain('Le righe di sinistra restano');
@@ -229,7 +235,7 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     connect();
     await eventually(() => client.getExercise(id, exercise.exerciseId), (view) => view.phase === 'evaluated', 'Redelivered evaluation missing.', 60_000);
     await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(2);
-    expect(tutorRequests.at(-1)).toMatch(/tipo\W+esito_esercizio/);
+    expect(userPart(tutorRequests.at(-1)!)).toMatch(/tipo\W+esito_esercizio/);
 
     const database = createDatabase(environment.databaseUrl);
     try {
@@ -282,7 +288,7 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'effortful' });
     await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(2);
     expect(tutorRequests.at(-1)).toContain('Scrivo mentre prepari');
-    expect(tutorRequests.at(-1)).toMatch(/tipo\W+esito_esercizio/);
+    expect(userPart(tutorRequests.at(-1)!)).toMatch(/tipo\W+esito_esercizio/);
     expect((await client.getProject(id)).conversation?.entries.find((entry) => entry.text === 'Scrivo mentre prepari')).toMatchObject({ delivery: 'delivered' });
   }, 240_000);
 
