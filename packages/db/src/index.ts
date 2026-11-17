@@ -41,6 +41,7 @@ export * from './assessment-runs';
 export * from './learning-sessions';
 export { calculateProjectLearning } from './learning-progress';
 export * from './tutor-conversation';
+export * from './attachments';
 export * from './static-artifacts';
 export * from './evaluation-runs';
 export * from './provider-status';

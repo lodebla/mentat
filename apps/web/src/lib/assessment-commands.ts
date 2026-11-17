@@ -69,6 +69,8 @@ export async function handleAssessmentCommand<S extends TSchema>(
       return errorResponse('invalid_answer', outcome.message, 400);
     case 'invalid_request':
       return errorResponse('invalid_request', outcome.message, 400);
+    case 'attachment_refused':
+      return jsonResponse({ error: 'attachment_refused', message: outcome.message, file: outcome.file, reason: outcome.reason }, 422);
     case 'conflict':
       return jsonResponse(
         { error: 'conflict', message: outcome.message, conflictType: outcome.conflictType, factId: outcome.factId },

@@ -87,6 +87,8 @@ export type {
   RepositoryExclusionReason,
   RepositoryTreeEntry,
 } from './repository-content';
+export { ATTACHMENTS_FOLDER, decideAttachments, DEFAULT_ATTACHMENT_LIMITS } from './attachments';
+export type { AcceptedAttachment, AttachmentDecision, AttachmentLimits, AttachmentRefusal, AttachmentRefusalReason } from './attachments';
 export { compareRepositoryCodeRef, validateRepositoryCodeRef } from './repository-references';
 export type { CodeRef, CodeRefComparison, CodeRefValidation } from './repository-references';
 export { calculateRoadmapPatch, performanceConcepts, validateRoadmap } from './roadmap';

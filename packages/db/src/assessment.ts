@@ -24,6 +24,7 @@ export type CommandOutcome =
   | { readonly kind: 'conflict'; readonly conflictType: string; readonly factId: string; readonly message: string }
   | { readonly kind: 'invalid_answer'; readonly message: string }
   | { readonly kind: 'invalid_request'; readonly message: string }
+  | { readonly kind: 'attachment_refused'; readonly file: string; readonly reason: string; readonly message: string }
   | { readonly kind: 'provider_disclosure_required'; readonly role: string; readonly disclosureId: string }
   | { readonly kind: 'command_id_reused' }
   | { readonly kind: 'not_found' }

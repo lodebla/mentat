@@ -12,7 +12,7 @@ const Text = Type.String({ minLength: 1 });
 
 
 export const StaticArtifactRequestSchema = Type.Object(
-  { type: Type.Union([Type.Literal('diagram'), Type.Literal('chart')]), goal: Text },
+  { type: Type.Union([Type.Literal('diagram'), Type.Literal('chart')]), goal: Text, codeRefs: Type.Optional(Type.Array(CodeRefSchema)) },
   { additionalProperties: false },
 );
 

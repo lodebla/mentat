@@ -1,17 +1,28 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { ProjectSnapshot, SendTutorMessageRequest, StartTutorRequest, StopTutorRequest } from '@mentat/contract';
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import type { ProjectSnapshot, ProviderDisclosure, SendTutorMessageRequest, StartTutorRequest, StopTutorRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import type { ProvisionalDisplay } from './provisional-state';
 import { ExercisePanel } from './exercise-panel';
 import { StaticArtifactDisplay } from './static-artifact';
+import { CodeCitations } from './code-citations';
+import { AttachmentsView, providerRecipients } from './attachments-view';
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  return btoa(binary);
+}
 
 export function TutorConversation({ snapshot, provisionals }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[] }) {
   const client = useMemo(() => new MentatClient(), []);
   const [text, setText] = useState('');
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
+  const [files, setFiles] = useState<readonly File[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [disclosures, setDisclosures] = useState<readonly ProviderDisclosure[] | null>(null);
   const startingSession = useRef<string | null>(null);
   const failedMessages = useRef<SendTutorMessageRequest[]>([]);
   const retryTurnCommand = useRef<StartTutorRequest | null>(null);
@@ -42,25 +53,49 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
       .finally(() => setPending(false));
   }, [client, exerciseBlocking, sessionId, snapshot.conversation, snapshot.focus.activationVersion, snapshot.projectId]);
   useEffect(() => { setWaitingAfter(null); setMessage(''); }, [sessionId]);
+  const firstAttachment = !snapshot.hadAttachments;
+  useEffect(() => {
+    if (!firstAttachment) return;
+    let mounted = true;
+    void client.getProviderDisclosures().then((items) => { if (mounted) setDisclosures(items); }).catch(() => undefined);
+    return () => { mounted = false; };
+  }, [client, firstAttachment]);
 
   async function send(value: string) {
     if (exerciseBlocking || !sessionId || !value.trim()) return;
     setPending(true);
     setMessage('');
-    const previous = failedMessages.current.find((command) => command.sessionId === sessionId && command.expectedActivationVersion === snapshot.focus.activationVersion && command.text === value);
-    const command = previous ?? { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value };
+    const selected = files;
+    const names = selected.map((file) => file.name).join('\n');
+    const previous = failedMessages.current.find((command) => command.sessionId === sessionId && command.expectedActivationVersion === snapshot.focus.activationVersion && command.text === value
+      && (command.attachments ?? []).map((file) => file.name).join('\n') === names);
+    let command: SendTutorMessageRequest;
+    try {
+      const attachments = previous ? [] : await Promise.all(selected.map(async (file) => ({ name: file.name, contentBase64: toBase64(new Uint8Array(await file.arrayBuffer())) })));
+      command = previous ?? { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value, ...(attachments.length ? { attachments } : {}) };
+    } catch {
+      setMessage('Non è stato possibile leggere i file allegati.');
+      setPending(false);
+      return;
+    }
     setText((current) => current === value ? '' : current);
     try {
       await client.sendTutorMessage(snapshot.projectId, command);
       failedMessages.current = failedMessages.current.filter((entry) => entry.commandId !== command.commandId);
+      if (selected.length) {
+        setFiles([]);
+        if (fileInput.current) fileInput.current.value = '';
+      }
     } catch (error) {
       if (!(error instanceof MentatApiError) || error.status >= 500) {
         if (!failedMessages.current.some((entry) => entry.commandId === command.commandId)) failedMessages.current.push(command);
       }
       setText((current) => current || value);
-      setMessage(error instanceof MentatApiError && error.code === 'provider_disclosure_required'
-        ? 'Prima di iniziare, leggi e conferma le informazioni sul provider nella pagina Account.'
-        : 'Il messaggio non è stato inviato. Riprova.');
+      setMessage(error instanceof MentatApiError && error.code === 'attachment_refused'
+        ? error.message
+        : error instanceof MentatApiError && error.code === 'provider_disclosure_required'
+          ? 'Prima di iniziare, leggi e conferma le informazioni sul provider nella pagina Account.'
+          : 'Il messaggio non è stato inviato. Riprova.');
     } finally { setPending(false); }
   }
   async function retryTurn() {
@@ -110,7 +145,7 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
       {snapshot.conversation?.status === 'failed' && <div role="alert"><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account">Account</a></>}</p><button type="button" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
     {!sessionId ? <p>Scegli un nodo dalla mappa per iniziare.</p> : <>
       <div aria-live="polite" aria-relevant="additions text">
-        {conversation.map((entry) => <div key={entry.entryId} style={entry.interrupted ? { opacity: 0.65 } : undefined}><p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>{entry.interrupted && <p>risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}{entry.delivery === 'queued' && <p>{exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda'}</p>}{entry.artifacts?.map((artifact) => <StaticArtifactDisplay key={artifact.artifactId} artifact={artifact} />)}</div>)}
+        {conversation.map((entry) => <div key={entry.entryId} style={entry.interrupted ? { opacity: 0.65 } : undefined}><p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>{entry.interrupted && <p>risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}{entry.delivery === 'queued' && <p>{exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda'}</p>}{entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} />}{entry.artifacts?.map((artifact) => <Fragment key={artifact.artifactId}><StaticArtifactDisplay artifact={artifact} />{artifact.citations && <CodeCitations citations={artifact.citations} projectId={snapshot.projectId} />}</Fragment>)}</div>)}
       </div>
       {snapshot.conversation?.reads?.filter((read) => !provisionals.some((provisional) => provisional.state === 'reading' && provisional.turnId === read.turnId)).map((read) => <details key={read.turnId} className="tutor-reads">
         <summary>Ha letto {read.sources.length} {read.sources.length === 1 ? 'fonte' : 'fonti'} <span aria-hidden="true">▸</span></summary>
@@ -132,9 +167,14 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
         <textarea id={`tutor-message-${snapshot.projectId}`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
         <p>Invio per inviare; Maiusc+Invio per andare a capo; Ctrl/⌘+Invio per inviare sempre. Alt+. per fermare il Tutor.</p>
         <button type="submit" disabled={!text.trim()}>Invia</button>
+        <label htmlFor={`tutor-attachments-${snapshot.projectId}`}>Allega file di testo</label>
+        <input ref={fileInput} id={`tutor-attachments-${snapshot.projectId}`} type="file" multiple onChange={(event) => setFiles([...(event.target.files ?? [])])} />
+        {files.length > 0 && <ul aria-label="File da inviare">{files.map((file, index) => <li key={`${index}:${file.name}`}>{file.name}</li>)}</ul>}
+        {firstAttachment && <p>Il contenuto verrà inviato a: {disclosures === null ? 'informativa non disponibile' : providerRecipients(disclosures)}. Solo file di testo UTF-8: fino a 1 MB per file, 10 file per messaggio, 20 MB di allegati attivi nel progetto.</p>}
         {responding && <button type="button" aria-keyshortcuts="Alt+." disabled={stopping} onClick={() => void stopTurn()}>Ferma</button>}
       </form>}
       {message && <p role="alert">{message} <a href="/account">Account</a></p>}
+      <AttachmentsView snapshot={snapshot} />
     </>}
   </section>;
 }
