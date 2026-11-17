@@ -19,8 +19,31 @@ function solutionLines(item: ExerciseItem): string[] {
     return item.options.map((option) => `${option.text} — ${option.correct ? 'corretta' : 'errata'}`);
   }
   if (item.type === 'multiple_choice' || item.type === 'true_false') return item.options.filter((option) => option.correct).map((option) => option.text);
-  if (item.type === 'matching') return item.leftItems.map((left) => `${left.text}: ${item.rightOptions.find((right) => right.id === left.correctOptionId)?.text}`);
-  return item.spaces.map((space) => `${space.id}: ${space.acceptedAnswers.join(' / ')}`);
+  return [];
+}
+
+function elementResults(item: ExerciseItem, answer: ExerciseAnswer) {
+  const response = answer.kind === 'answer' ? answer.response : {};
+  const omitted = answer.kind === 'dont_know' ? 'Non lo so' : 'Non risposta';
+  if (item.type === 'matching') {
+    const pairs = (response.pairs ?? []) as { leftId: string; rightId: string }[];
+    return item.leftItems.map((left) => {
+      const selectedId = pairs.find(({ leftId }) => leftId === left.id)?.rightId;
+      return { id: left.id, label: left.text,
+        answer: item.rightOptions.find(({ id }) => id === selectedId)?.text ?? omitted,
+        solution: item.rightOptions.find(({ id }) => id === left.correctOptionId)!.text };
+    });
+  }
+  if (item.type === 'completion') {
+    const answers = (response.answers ?? []) as { spaceId: string; value: string }[];
+    return item.spaces.map((space) => {
+      const value = answers.find(({ spaceId }) => spaceId === space.id)?.value;
+      return { id: space.id, label: `Spazio ${space.id}`,
+        answer: value?.trim() ? space.options?.find(({ id }) => id === value)?.text ?? value : omitted,
+        solution: space.acceptedAnswers.join(' / ') };
+    });
+  }
+  return [];
 }
 
 export function ExercisePanel({ exercise, client }: { exercise: ExerciseView; client: MentatClient }) {
@@ -78,6 +101,8 @@ export function ExercisePanel({ exercise, client }: { exercise: ExerciseView; cl
     else setPrepared(true);
   }
   const resultTitle = exercise.phase === 'evaluated' ? exercise.answer.kind === 'dont_know' ? 'Non risposta: hai scelto «Non lo so»' : { pass: 'Corretta', partial: 'In parte', fail: 'Errata' }[exercise.evidence.outcome] : '';
+  const solution = exercise.phase === 'evaluated' && exercise.solution ? exercise.solution as unknown as ExerciseItem : null;
+  const elements = exercise.phase === 'evaluated' && solution ? elementResults(solution, exercise.answer) : [];
   return <section className="exercise-panel" aria-label="Esercizio" data-testid="exercise-panel">
     <h3 ref={heading} tabIndex={-1}>{exercise.phase === 'difficulty_pending' ? 'Quanto ti è sembrato difficile?' : exercise.phase === 'evaluated' ? resultTitle : item.prompt}</h3>
     {exercise.phase === 'awaiting_answer' && <>
@@ -89,8 +114,8 @@ export function ExercisePanel({ exercise, client }: { exercise: ExerciseView; cl
           {(item.type === 'multiple_choice' || item.type === 'true_false') && item.options?.map((option) => <label key={option.id}>
             <input data-testid={`exercise-option-${option.id}`} type={item.type === 'true_false' || !item.multiple ? 'radio' : 'checkbox'} name={`exercise-${exercise.exerciseId}`} checked={selected.includes(option.id)} onChange={(event) => { setPrepared(false); setSelected(item.type === 'true_false' || !item.multiple ? [option.id] : event.target.checked ? [...selected, option.id] : selected.filter((id) => id !== option.id)); }} /> {option.text}
           </label>)}
-          {item.type === 'matching' && item.leftItems?.map((left) => <label key={left.id}>{left.text}<select data-testid={`exercise-match-${left.id}`} value={values[left.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [left.id]: event.target.value }); }}><option value="">Scegli una corrispondenza</option>{item.rightOptions?.map((right) => <option key={right.id} value={right.id} disabled={Object.entries(values).some(([id, value]) => id !== left.id && value === right.id)}>{right.text}</option>)}</select></label>)}
-          {item.type === 'completion' && item.spaces?.map((space) => <label key={space.id}>Spazio {space.id}{space.options ? <select data-testid={`exercise-space-${space.id}`} value={values[space.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [space.id]: event.target.value }); }}><option value="">Scegli una risposta</option>{space.options.map((option) => <option key={option.id} value={option.id}>{option.text}</option>)}</select> : <input data-testid={`exercise-space-${space.id}`} value={values[space.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [space.id]: event.target.value }); }} />}</label>)}
+          {item.type === 'matching' && item.leftItems?.map((left) => <label key={left.id}>{left.text}<select aria-label={left.text} data-testid={`exercise-match-${left.id}`} value={values[left.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [left.id]: event.target.value }); }}><option value="">Scegli una corrispondenza</option>{item.rightOptions?.map((right) => <option key={right.id} value={right.id} disabled={Object.entries(values).some(([id, value]) => id !== left.id && value === right.id)}>{right.text}</option>)}</select></label>)}
+          {item.type === 'completion' && item.spaces?.map((space) => <label key={space.id}>Spazio {space.id}{space.options ? <select aria-label={`Spazio ${space.id}`} data-testid={`exercise-space-${space.id}`} value={values[space.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [space.id]: event.target.value }); }}><option value="">Scegli una risposta</option>{space.options.map((option) => <option key={option.id} value={option.id}>{option.text}</option>)}</select> : <input data-testid={`exercise-space-${space.id}`} value={values[space.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [space.id]: event.target.value }); }} />}</label>)}
           {item.type === 'open_short' && <label>Risposta<textarea data-testid="exercise-open-answer" maxLength={10000} value={text} onChange={(event) => { setPrepared(false); setText(event.target.value); }} /></label>}
         </fieldset>
         <p>{prepared ? 'Risposta pronta: premi di nuovo Invio per inviare, oppure Esc per modificarla.' : 'Invio prepara; un secondo Invio conferma. Ctrl/⌘+Invio invia subito.'}</p>
@@ -102,8 +127,15 @@ export function ExercisePanel({ exercise, client }: { exercise: ExerciseView; cl
     {exercise.phase === 'evaluating' && <p role="status" data-testid="exercise-evaluating">Valutazione in corso… {elapsed} s</p>}
     {exercise.phase === 'evaluated' && <div role="status" data-testid="exercise-result">
       <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" />{exercise.evidence.outcome === 'pass' ? <path d="m7 12 3 3 7-7" /> : exercise.evidence.outcome === 'partial' ? <path d="M6 12h12" /> : <path d="m8 8 8 8m0-8-8 8" />}</svg>
-      <p>La tua risposta: {exercise.answer.kind === 'dont_know' ? 'Non lo so' : answerText(item, exercise.answer.response)}</p>
-      {exercise.solution && solutionLines(exercise.solution as unknown as ExerciseItem).map((line, index) => <p key={index}>Soluzione: {line}</p>)}
+      {elements.length > 0 ? <table className="exercise-element-results" aria-label="Risposte e soluzioni per elemento">
+        <thead><tr><th scope="col">Elemento</th><th scope="col">La tua risposta</th><th scope="col">Soluzione</th></tr></thead>
+        <tbody>{elements.map((element) => <tr key={element.id} data-testid={`exercise-result-${element.id}`}>
+          <th scope="row">{element.label}</th><td>{element.answer}</td><td>{element.solution}</td>
+        </tr>)}</tbody>
+      </table> : <>
+        <p>La tua risposta: {exercise.answer.kind === 'dont_know' ? 'Non lo so' : answerText(item, exercise.answer.response)}</p>
+        {solution && solutionLines(solution).map((line, index) => <p key={index}>Soluzione: {line}</p>)}
+      </>}
     </div>}
     {exercise.phase === 'error' && <div role="alert"><p>Valutazione non disponibile: non è un tuo errore</p><button data-testid="exercise-retry" type="button" disabled={busy} onClick={() => { setBusy(true); void client.retryExerciseEvaluation(exercise.projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId }).catch(() => setMessage('Valutazione non riavviata. Riprova.')).finally(() => setBusy(false)); }}>Riprova valutazione</button></div>}
     {message && <p role="alert">{message}</p>}
