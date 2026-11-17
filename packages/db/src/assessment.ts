@@ -243,7 +243,8 @@ function learnerItem(item: ExerciseItem): JsonObject {
     ...(item.snapshotId ? { snapshotId: item.snapshotId } : {}), ...(item.artifacts ? { artifacts: item.artifacts } : {}) };
   const option = ({ id, text, codeRef }: { id: string; text: string; codeRef?: unknown }) => ({ id, text, ...(codeRef ? { codeRef } : {}) });
   if (item.type === 'multiple_choice' || item.type === 'true_false') return { ...common, options: item.options.map(option),
-    ...(item.type === 'multiple_choice' ? { multiple: item.options.filter((entry) => entry.correct).length > 1 } : {}) };
+    ...(item.type === 'multiple_choice' ? item.options.filter((entry) => entry.correct).length > 1
+      ? { multiple: true, instruction: 'Seleziona tutte le risposte corrette' } : { multiple: false } : {}) };
   if (item.type === 'matching') return { ...common, leftItems: item.leftItems.map(option), rightOptions: item.rightOptions.map(option) };
   if (item.type === 'completion') return { ...common, spaces: item.spaces.map(({ id, options }) => ({ id, ...(options ? { options: options.map(option) } : {}) })) };
   return common;
@@ -283,7 +284,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
     return { ...submitted, phase: 'error', failure: { reason: row.failure_reason ?? 'interrupted' } };
   }
   const evidence = await client.query<{
-    id: string; outcome: string; criteria: unknown; recall_outcome: string | null; fsrs_rating: number | null;
+    id: string; outcome: string; criteria: unknown; detail: unknown; recall_outcome: string | null; fsrs_rating: number | null;
     recall_rule_version: string | null; scheduler_policy_version: string | null; engine_version: string;
     closed_scorer_version: string | null; reviewer_version: string | null;
   }>('SELECT * FROM exercise_evidences WHERE exercise_id = $1', [row.id]);
@@ -296,7 +297,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
   return { ...submitted, phase: 'evaluated', solution: row.item,
     ...(memory?.learning ? { learning: memory.learning } : {}),
     ...(memory ? { memory: memory.memory, memorySnapshot: { eventId: memory.event_id, seq: memory.event_seq, memory: memory.memory, policy: memory.policy } } : {}),
-    evidence: { evidenceId: stored.id, outcome: stored.outcome, criteria: stored.criteria,
+    evidence: { evidenceId: stored.id, outcome: stored.outcome, criteria: stored.criteria, detail: stored.detail,
       recallOutcome: stored.recall_outcome, fsrsRating: stored.fsrs_rating, recallRuleVersion: stored.recall_rule_version,
       schedulerPolicyVersion: stored.scheduler_policy_version, engineVersion: stored.engine_version,
       closedScorerVersion: stored.closed_scorer_version, reviewerVersion: stored.reviewer_version } };
