@@ -7,7 +7,7 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -30,7 +30,12 @@ const authenticatedFetch: typeof fetch = async (input, init = {}) => {
 };
 
 // The generator returns a valid item for whatever target and level it is asked for.
-const itemFor = (targetId: string, level: number, sequence: number) => level === 1
+const itemFor = (targetId: string, level: number, sequence: number) => level === 3
+  ? { itemId: `e06-${targetId}-l3-${sequence}`, knowledgeTarget: targetId, targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
+      level: 3, type: 'open_short', prompt: `Applica una LEFT JOIN al caso ${sequence}.`, referenceAnswer: 'Conserva le righe della tabella sinistra.',
+      evaluation: { criteria: [{ id: 'c1', text: 'Conserva le righe di sinistra' }, { id: 'c2', text: 'Gestisce le righe senza corrispondenza' }] },
+      estimatedDurationSeconds: 90, version: 1, status: 'draft' }
+  : level === 1
   ? { itemId: `e06-${targetId}-l1-${sequence}`, knowledgeTarget: targetId, targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
       level: 1, type: 'multiple_choice', prompt: `Quale join conserva le righe di sinistra? (${sequence})`,
       options: [{ id: 'o1', text: 'LEFT JOIN', correct: true }, { id: 'o2', text: 'INNER JOIN', correct: false }, { id: 'o3', text: 'CROSS JOIN', correct: false }],
@@ -40,7 +45,10 @@ const itemFor = (targetId: string, level: number, sequence: number) => level ===
       ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }],
       estimatedDurationSeconds: 45, version: 1, status: 'draft' };
 let generated = 0;
-let lastItem: object = {};
+let failPreparation = false;
+let holdDrafts = false;
+const heldDrafts: { targetId: string; reply: () => void }[] = [];
+let holdDecision = false;
 
 async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 40_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
@@ -54,13 +62,22 @@ async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolea
 }
 
 describe('E06 acceptance: available nodes prepare their pool without being asked', () => {
+  afterEach(() => {
+    failPreparation = false;
+    holdDrafts = false;
+    holdDecision = false;
+    for (const pending of heldDrafts.splice(0)) pending.reply();
+  });
   beforeAll(async () => {
     server = createServer((request, response) => {
       let body = '';
       request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
       request.on('end', () => {
-        const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[] };
-        const name = input.tools.some((tool) => tool.function.name === 'exercise') ? 'exercise' : input.tools[0]!.function.name;
+        const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { type: string; text?: string }[] }[] };
+        const name = input.model === 'tutor' ? 'explain' : input.tools[0]!.function.name;
+        const content = input.messages.findLast((message) => message.role === 'user')!.content;
+        const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
+          ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; difficultyBand?: string; draft?: object } : {};
         providerCalls.push(name);
         let output: unknown;
         if (name === 'propose_roadmap') output = {
@@ -70,23 +87,28 @@ describe('E06 acceptance: available nodes prepare their pool without being asked
           ],
           targets: [
             { id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 },
-            { id: 't2', conceptId: 'subqueries', revision: '1', statement: 'Spiegare una sottoquery', requiredLevel: 2 },
+            { id: 't2', conceptId: 'subqueries', revision: '1', statement: 'Spiegare una sottoquery', requiredLevel: 3 },
           ],
           performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subqueries'] }],
         };
         else if (name === 'submit_exercise_draft') {
+          if (failPreparation) { response.writeHead(500); response.end('provider unavailable'); return; }
           // The request names the target and level being prepared; answer with a matching fresh item.
-          const targetId = body.includes('"t2"') || body.includes('Spiegare una sottoquery') ? 't2' : 't1';
-          const level = /"level"\s*:\s*1|livello 1|level 1/i.test(body) ? 1 : 2;
-          lastItem = itemFor(targetId, level, ++generated);
-          output = { item: lastItem };
+          const targetId = preparation.targetId ?? 't1';
+          const level = preparation.level ?? 2;
+          output = { item: { ...itemFor(targetId, level, ++generated), ...(preparation.difficultyBand ? { difficultyBand: preparation.difficultyBand } : {}) } };
         }
+        else if (name === 'explain') output = { conceptId: 'joins', intent: 'Continuare la conversazione durante la preparazione', presentation: { message: 'Possiamo continuare con le join mentre la verifica viene preparata.' } };
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
-        else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: lastItem };
-        response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
-        response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
-        response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
-        response.end('data: [DONE]\n\n');
+        else output = { decision: holdDecision ? 'hold' : 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: holdDecision, item: preparation.draft };
+        const reply = () => {
+          response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+          response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
+          response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
+          response.end('data: [DONE]\n\n');
+        };
+        if (holdDrafts && name === 'submit_exercise_draft') heldDrafts.push({ targetId: preparation.targetId!, reply });
+        else reply();
       });
     });
     server.listen(0, '127.0.0.1');
@@ -134,7 +156,7 @@ describe('E06 acceptance: available nodes prepare their pool without being asked
     // The node behind an unmet prerequisite is not prepared yet.
     expect(entries.filter((entry) => entry.targetId === 't2')).toEqual([]);
     // No preparation appears twice.
-    const keys = entries.map((entry) => entry.preparationId ?? `${entry.targetId}:${entry.level}:${entry.itemId}`);
+    const keys = entries.map((entry) => entry.workId);
     expect(new Set(keys).size).toBe(keys.length);
   }, 180_000);
 
@@ -150,4 +172,161 @@ describe('E06 acceptance: available nodes prepare their pool without being asked
     expect(later.exercisePreparations?.length ?? 0).toBe(count);
     expect(providerCalls.length).toBe(calls);
   }, 180_000);
+
+  it('prepares three L1 and three L2 exercises once per available target', async () => {
+    const snapshot = await client.getProject(projectId);
+    const initial = snapshot.exercisePreparations!.filter((entry) => entry.targetId === 't1');
+    expect(initial.filter((entry) => entry.level === 1 && entry.status === 'admitted')).toHaveLength(3);
+    expect(initial.filter((entry) => entry.level === 2 && entry.status === 'admitted')).toHaveLength(3);
+    expect(initial.map((entry) => entry.level)).toEqual([1, 1, 1, 2, 2, 2]);
+  });
+
+  it('prepares and administers a locked node test-out at requiredLevel without creating a learning session', async () => {
+    const command = { commandId: newCommandId(), targetId: 't2', level: 1 as const, testOut: true };
+    const receipt = await client.administerExercise(projectId, command);
+    expect(receipt.status).toBe('accepted');
+    expect(await client.administerExercise(projectId, command)).toEqual(receipt);
+    const prepared = await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercises ?? []).some((entry) => entry.targetId === 't2'), 'Test-out was not administered.');
+    expect(prepared.focus.sessions).toEqual([]);
+    expect(prepared.focus.activeSessionId).toBeNull();
+    expect(prepared.exercisePreparations!.filter((entry) => entry.targetId === 't2')).toHaveLength(1);
+    expect(prepared.exercisePreparations!.find((entry) => entry.targetId === 't2')).toMatchObject({ status: 'admitted', level: 3 });
+    expect(prepared.exercises!.find((entry) => entry.targetId === 't2')).toMatchObject({ phase: 'awaiting_answer', item: { level: 3 } });
+    const history = await client.getProjectEventHistory(projectId);
+    expect(history.events.some((entry) => entry.type === 'exercise_preparation_requested')).toBe(true);
+    expect(history.events.some((entry) => entry.type === 'exercise_administered')).toBe(true);
+  }, 60_000);
+
+  it('does not loop after failed missing-level preparation; only an explicit preparation creates new work', async () => {
+    failPreparation = true;
+    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 3 });
+    expect(receipt.status).toBe('accepted');
+    const failed = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations!.some((entry) => entry.workId === ('workId' in receipt ? receipt.workId : '') && entry.status === 'failed'), 'Failure was not exposed.');
+    const count = failed.exercisePreparations!.length;
+    await expect(client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 3 })).rejects.toMatchObject({ status: 409, details: { conflictType: 'exercise_unavailable' } });
+    expect((await client.getProject(projectId)).exercisePreparations).toHaveLength(count);
+    failPreparation = false;
+    const explicit = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 3 });
+    const recovered = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations!.some((entry) => entry.workId === explicit.workId && entry.status === 'admitted'), 'Explicit preparation did not finish.');
+    expect(recovered.exercisePreparations).toHaveLength(count + 1);
+    expect(recovered.exercises).toHaveLength(failed.exercises?.length ?? 0);
+    expect(recovered.focus.sessions).toEqual([]);
+  }, 60_000);
+
+  it('declares a nearest-band fallback, deduplicates active refill, and never retries its last hold', async () => {
+    const first = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const exerciseId = first.refs.exerciseId!;
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+    await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Closed evaluation did not finish.');
+    holdDrafts = true;
+    holdDecision = true;
+    const count = (await client.getProject(projectId)).exercisePreparations!.length;
+    try {
+      const fallback = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+      expect(await client.getExercise(projectId, fallback.refs.exerciseId!)).toMatchObject({ phase: 'awaiting_answer', difficultyNotice: 'band_unavailable' });
+      await eventually(async () => heldDrafts.length, (value) => value === 1, 'Band refill was not queued.');
+      await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+      expect((await client.getProject(projectId)).exercisePreparations).toHaveLength(count + 1);
+    } finally {
+      holdDrafts = false;
+      for (const pending of heldDrafts.splice(0)) pending.reply();
+    }
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations!.at(-1)?.status === 'hold', 'Refill hold was not exposed.');
+    holdDecision = false;
+    const calls = providerCalls.length;
+    const again = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    expect(await client.getExercise(projectId, again.refs.exerciseId!)).toMatchObject({ difficultyNotice: 'band_unavailable' });
+    expect((await client.getProject(projectId)).exercisePreparations).toHaveLength(count + 1);
+    expect(providerCalls.length).toBe(calls);
+  }, 60_000);
+
+  it('keeps three background jobs below the four-slot cap, admits an interactive job, and lets chat continue', async () => {
+    await client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'tutor', endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
+    const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'tutor')!;
+    await client.acknowledgeProviderDisclosure({ role: 'tutor', disclosureId: disclosure.disclosureId });
+    const created = await client.createProject({ commandId: newCommandId(), topic: 'SQL concorrente', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
+    const id = created.projectId;
+    await eventually(() => client.getProject(id), (snapshot) => snapshot.status === 'ready', 'Project was not ready.');
+    await client.confirmPerformances(id, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+    await client.generateRoadmap(id, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    const proposed = await eventually(() => client.getProject(id), (snapshot) => snapshot.roadmap?.status === 'proposed', 'Roadmap was not proposed.');
+    holdDrafts = true;
+    try {
+      await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
+      await eventually(async () => heldDrafts.length, (count) => count === 3, 'Three background jobs did not start.');
+      await delay(500);
+      expect(heldDrafts).toHaveLength(3);
+      expect(heldDrafts.every((entry) => entry.targetId === 't1')).toBe(true);
+      const commands = await Promise.all([1, 2].map(() => client.administerExercise(id, { commandId: newCommandId(), targetId: 't2', level: 1 })));
+      expect(commands.every((receipt) => receipt.status === 'accepted')).toBe(true);
+      expect(commands[0]!.refs.workId).toBe(commands[1]!.refs.workId);
+      await eventually(async () => heldDrafts.length, (count) => count === 4, 'Interactive preparation did not use the reserved slot.');
+      expect(heldDrafts.filter((entry) => entry.targetId === 't2')).toHaveLength(1);
+      const pending = await client.getProject(id);
+      expect(pending.exercisePreparations!.filter((entry) => entry.targetId === 't2')).toHaveLength(1);
+      expect(pending.exercises ?? []).toEqual([]);
+      const controller = new AbortController();
+      const stream = await authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/events?after=${commands[0]!.seq - 1}&protocol=1`, { signal: controller.signal });
+      const reader = stream.body!.getReader();
+      const deadline = setTimeout(() => controller.abort(), 10_000);
+      let events = '';
+      try {
+        while (!events.includes('event: exercise_preparation_requested')) {
+          const next = await reader.read();
+          if (next.done) break;
+          events += new TextDecoder().decode(next.value);
+        }
+        expect(events).toContain('event: exercise_preparation_requested');
+        expect(events).toContain('"status":"pending"');
+      } finally { clearTimeout(deadline); controller.abort(); await reader.cancel().catch(() => undefined); }
+      await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+      const focused = await client.getProject(id);
+      await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId: focused.focus.activeSessionId!, expectedActivationVersion: focused.focus.activationVersion, text: 'Continuiamo mentre aspetto.' });
+      const chatting = await eventually(() => client.getProject(id), (snapshot) => snapshot.conversation?.entries.some((entry) => entry.author === 'tutor') ?? false, 'Chat was blocked by preparation.');
+      expect(chatting.exercises ?? []).toEqual([]);
+      expect(chatting.conversation!.entries.some((entry) => entry.text === 'Continuiamo mentre aspetto.')).toBe(true);
+      const interactive = heldDrafts.findIndex((entry) => entry.targetId === 't2');
+      heldDrafts.splice(interactive, 1)[0]!.reply();
+      const administered = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises ?? []).some((entry) => entry.targetId === 't2'), 'Interactive item was not administered.');
+      const exerciseId = administered.exercises!.find((entry) => entry.targetId === 't2')!.exerciseId;
+      await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+      await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+      expect(await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not pass waiting background work.')).toMatchObject({ evidence: { outcome: 'pass' } });
+      expect(heldDrafts).toHaveLength(3);
+    } finally {
+      holdDrafts = false;
+      for (const pending of heldDrafts.splice(0)) pending.reply();
+    }
+    await eventually(() => client.getProject(id), (snapshot) => snapshot.exercisePreparations!.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.');
+  }, 60_000);
+
+  it('prepares relaxed unlocks, including two L3 items for a requiredLevel 3 target', async () => {
+    const before = await client.getProject(projectId);
+    const known = new Set(before.exercisePreparations!.map((entry) => entry.workId));
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: before.focus.activationVersion, nodeId: 'subqueries', access: 'learner_request' });
+    const settled = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations!.filter((entry) => !known.has(entry.workId) && entry.targetId === 't2' && entry.status === 'admitted').length === 8, 'Relaxed node pool did not finish.');
+    expect(settled.focus.availability.find((entry) => entry.conceptId === 'subqueries')).toMatchObject({ availability: 'available_relaxed' });
+    const newItems = settled.exercisePreparations!.filter((entry) => !known.has(entry.workId));
+    expect(newItems.filter((entry) => entry.level === 1)).toHaveLength(3);
+    expect(newItems.filter((entry) => entry.level === 2)).toHaveLength(3);
+    expect(newItems.filter((entry) => entry.level === 3)).toHaveLength(2);
+  }, 60_000);
+
+  it('erases a session’s deferred administration and cancels its in-flight preparation', async () => {
+    const focused = await client.getProject(projectId);
+    const sessionId = focused.focus.activeSessionId!;
+    holdDrafts = true;
+    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 3 });
+    expect(receipt.status).toBe('accepted');
+    await eventually(async () => heldDrafts.length, (count) => count === 1, 'Session preparation did not start.');
+    expect(await environment.runCli(['erase', '--session', sessionId])).toBe('Session erased.');
+    holdDrafts = false;
+    for (const pending of heldDrafts.splice(0)) pending.reply();
+    const erased = await client.getProject(projectId);
+    expect(erased.focus.sessions.some((entry) => entry.sessionId === sessionId)).toBe(false);
+    expect(erased.exercisePreparations!.some((entry) => entry.workId === receipt.refs.workId)).toBe(false);
+    expect(erased.exercises!.some((entry) => entry.sessionId === sessionId)).toBe(false);
+    expect(erased.exercisePreparations!.some((entry) => entry.targetId === 't1' && entry.level === 1 && entry.status === 'admitted')).toBe(true);
+  }, 60_000);
 });

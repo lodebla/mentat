@@ -4,13 +4,6 @@ lastUpdated: 2026-11-17
 knowledge:
   - intent
   - observed
-verified_against_commit: 19f46ae
-sources:
-  - ".scratch/mentat-esercizi/issues/03-selettore-puro-della-difficolta-produttiva.md | 03be7a613bf513e7bfa989776b4a27b3ab16f00e | lines 11-23"
-  - "packages/engine/src/selection.ts | 416afaabe853155c55ace13aae434d448585983e | lines 7-52, 217-381"
-  - "packages/engine/src/selection.test.ts | 755cecd6fbd0fb71a524aa0114bd1c90804ddfd7 | lines 1-464"
-  - "packages/engine/src/exercises.ts | c19c4f1cda6995c4f607a874d44dff044a98e904 | lines 62-80, 734-741"
-  - "packages/engine/src/evidence.ts | 87a02ff64780b8a85fd81678c4953c33e2000a7d | lines 13-35"
 ---
 
 # Selezione degli esercizi
@@ -30,3 +23,13 @@ Sono candidati solo gli item con stato `validated` del target, revisione e livel
 Il formato usa `multiple_choice` con almeno due opzioni corrette e almeno un distrattore. La vista learner conserva solo ID e testo delle opzioni rimescolate, `multiple: true` e la consegna `Seleziona tutte le risposte corrette`; non pubblica il numero atteso né i flag di correttezza prima dell'esito.
 
 Il correttore puro assegna un criterio per opzione corretta e soddisfa `max(0, corrette selezionate − errate selezionate)` criteri, senza eccezioni per la selezione totale. Due corrette e un'errata selezionate tutte danno `partial`, due corrette e due errate danno `fail`. La predizione mantiene `g = 0`. Il percorso atomico E05 conserva criteri, dettaglio delle selezioni errate e versione del correttore; dopo l'esito snapshot e SSE espongono `evidence.detail` e la soluzione completa, mostrata nel browser per ogni opzione.
+
+## Preparazione durevole del pool (E06)
+
+Il dispatcher riconcilia i nodi `available` e `available_relaxed` della roadmap approvata con l’engine. Per target e revisione pianifica una sola dotazione, nell’ordine della roadmap: tre L1, tre L2 e due L3 quando `requiredLevel = 3`. Le chiavi di dotazione sono persistenti; leggere lo snapshot, riconsegnare eventi o riavviare il worker non ripete i lavori.
+
+La coda `exercise.prepare.background` usa i posti ordinari; `exercise.prepare` e le valutazioni sono interattive. `WorkerSlots` conserva il limite globale 4/1 e promuove un lavoro già accettato se serve al learner, senza duplicarlo. Tutte le preparazioni attraversano la pipeline E04, con un solo risolutore e una sola decisione finale.
+
+`administer_exercise` può restituire `accepted` quando manca un item: la richiesta resta associata al lavoro e la somministrazione è confermata solo dopo l’ammissione. `testOut: true` usa il `requiredLevel` della roadmap senza creare o attivare una learning session. Una fascia vuota mantiene il ripiego dichiarato dall’engine e accoda il riempimento per la fascia richiesta; un livello vuoto è interattivo. L’ultimo `hold` o guasto blocca nuovi tentativi automatici: «Prepara un nuovo esercizio» invia soltanto il comando esplicito E04.
+
+Lo snapshot conserva preparazioni e somministrazioni; `exercise_preparation_requested` espone l’accettazione della richiesta, mai un esito. La chat non acquisisce posti worker e resta utilizzabile durante la preparazione. La cancellazione della sessione elimina anche i lavori con una somministrazione differita per quella sessione.
