@@ -18,6 +18,7 @@ import {
 } from '@mentat/db';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { authConfiguration, type AuthConfiguration } from './config';
+import { processTutorTurn } from './tutor-conversation';
 import { DiagnosticsExporter } from '../../../../packages/instance/src/diagnostics';
 import { authorizeTelemetry } from './telemetry';
 
@@ -31,6 +32,7 @@ export interface WebRuntime {
   readonly projectEventNotifications: EventEmitter;
   readonly eventListener: DatabaseEventListener;
   readonly vault: CredentialVault;
+  readonly tutorOwners: DatabaseConnection['pool'];
 }
 
 type RuntimeGlobal = typeof globalThis & { mentatWebRuntime?: Promise<WebRuntime>; mentatWebDraining?: boolean };
@@ -139,9 +141,15 @@ async function startRuntime(): Promise<WebRuntime> {
       projectEventNotifications,
       eventListener,
       vault,
+      tutorOwners: createDatabase(connectionString).pool,
     };
     diagnostics.start();
     await dispatchAcceptedWorks(runtime);
+    const turns = await database.pool.query<{ id: string; status: string }>("SELECT id, status FROM tutor_turns WHERE status IN ('accepted', 'running') ORDER BY started_at");
+    for (const turn of turns.rows) {
+      if (turn.status === 'running') await processTutorTurn(runtime, turn.id);
+      else void processTutorTurn(runtime, turn.id).catch((error: unknown) => console.error('Tutor recovery failed:', error));
+    }
     if (vaultStatus.rotationInProgress) await enqueueCredentialRotation(runtime);
     return runtime;
   } catch (error) {
@@ -196,6 +204,7 @@ export async function closeRuntime(): Promise<void> {
   if (runtime) {
     runtime.diagnostics.close();
     await runtime.boss.stop({ graceful: true, timeout: 10_000 });
+    await runtime.tutorOwners.end();
     await runtime.eventListener.query('UNLISTEN mentat_project_events').catch(() => undefined);
     runtime.eventListener.release();
     await runtime.database.pool.end();

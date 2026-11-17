@@ -294,7 +294,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       setProjectSnapshots((current) => {
         const existing = current.get(event.projectId);
         if (!existing || existing.asOfSeq > event.seq) return current;
-        return new Map(current).set(event.projectId, { ...existing, conversation: event.data, asOfSeq: event.seq });
+        return new Map(current).set(event.projectId, { ...existing, ...(event.data.sessionId === existing.focus.activeSessionId ? { conversation: event.data } : {}), asOfSeq: event.seq });
       });
       if (event.data.status !== 'responding' && event.refs.turnId) {
         const turnId = event.refs.turnId;
