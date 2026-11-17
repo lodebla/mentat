@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { DEFAULT_CHART_LIMITS, type ChartLimits } from '../../artifacts/src/chart-rules';
 
 export interface InstanceLimits {
   modelSilenceMs: number;
@@ -11,6 +12,9 @@ export interface InstanceLimits {
   tutorPartialSaveMs: number;
   workerConcurrency: number;
   workerInteractiveReserved: number;
+  diagram: { maxCharacters: number; maxNodes: number; maxEdges: number; maxLabelCharacters: number; maxMessages: number };
+  chart: ChartLimits;
+  chartMaxCalculatedRows: number;
 }
 
 export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE || new URL('../../../config/limits.json', import.meta.url)): InstanceLimits {
@@ -20,6 +24,11 @@ export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE |
   limits.repositoryMaxTransferBytes ??= 1_000_000_000;
   limits.tutorCorrections ??= 3;
   limits.tutorPartialSaveMs ??= 1000;
+  limits.diagram ??= { maxCharacters: 5000, maxNodes: 40, maxEdges: 60, maxLabelCharacters: 80, maxMessages: 30 };
+  if (!limits.diagram || typeof limits.diagram !== 'object' || Object.values(limits.diagram).some((value) => !Number.isSafeInteger(value) || (value as number) < 1)) throw new Error('Invalid diagram limits.');
+  limits.chart = { ...DEFAULT_CHART_LIMITS, ...(limits.chart && typeof limits.chart === 'object' ? limits.chart : {}) };
+  limits.chartMaxCalculatedRows ??= 50_000;
+  if (Object.values(limits.chart as object).some((value) => !Number.isFinite(value) || value <= 0) || !Number.isSafeInteger(limits.chartMaxCalculatedRows) || (limits.chartMaxCalculatedRows as number) < 1) throw new Error('Invalid chart limits.');
   for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency']) {
     if (!Number.isSafeInteger(limits[key]) || (limits[key] as number) < 1) throw new Error(`Invalid resource limit: ${key}.`);
   }
