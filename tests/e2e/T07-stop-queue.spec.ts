@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test';
 test('stops from the keyboard, preserves read text and queues shortcuts even while a send is pending', async ({ page, context }) => {
   let performanceId = '';
   let tutorCalls = 0;
-  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>(), Promise.withResolvers<void>()];
   const provider = createServer((request, response) => {
     let body = '';
     request.setEncoding('utf8');
@@ -15,7 +15,7 @@ test('stops from the keyboard, preserves read text and queues shortcuts even whi
       const index = tutor ? tutorCalls++ : -1;
       const name = tutor ? 'ask' : 'propose_roadmap';
       const args = JSON.stringify(tutor
-        ? { conceptId: 'a', intent: 'Ragionare', presentation: { message: index === 0 ? 'Questo testo resta anche dopo lo stop.' : 'Come risponderesti alla domanda?' }, response: { kind: 'free_text' } }
+        ? { conceptId: 'a', intent: 'Ragionare', presentation: { message: index === 0 ? 'Questo testo resta anche dopo lo stop.' : index === 1 ? 'Come risponderesti alla domanda?' : 'La domanda successiva aspetta una risposta.' }, response: { kind: 'free_text' } }
         : { version: '1', concepts: [{ id: 'a', title: 'Alfa', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [1, 2, 3].map((n) => ({ id: `a${n}`, conceptId: 'a', revision: '1', statement: `Alfa ${n}`, requiredLevel: 2 })), performances: [{ id: performanceId, description: 'Risultato', conceptIds: ['a'] }] });
       const gate = tutor ? gates[index] : undefined;
       const split = gate ? args.indexOf(index === 0 ? 'anche' : 'domanda') : args.length;
@@ -114,10 +114,14 @@ test('stops from the keyboard, preserves read text and queues shortcuts even whi
     const reopened = mirror.getByRole('region', { name: 'Conversazione di studio' });
     await expect(reopened.getByText('Secondo messaggio — esatto')).toBeVisible();
     await expect(reopened.getByText('in coda', { exact: true })).toBeVisible();
+    await expect(reopened.getByText('Come risponderesti alla', { exact: false })).toBeVisible();
     gates[1]!.resolve();
-    await expect(reopened.getByText('Come risponderesti alla domanda?', { exact: true })).toHaveCount(2);
+    await expect(reopened.getByText('Come risponderesti alla domanda?', { exact: true })).toHaveCount(1);
+    await expect(reopened.getByText('Come risponderesti alla', { exact: false })).toHaveCount(1);
     await expect(reopened.getByText('in coda', { exact: true })).toHaveCount(0);
     expect(tutorCalls).toBe(3);
+    gates[2]!.resolve();
+    await expect(reopened.getByText('La domanda successiva aspetta una risposta.', { exact: true })).toHaveCount(1);
     await mirror.close();
   } finally {
     for (const gate of gates) gate.resolve();
