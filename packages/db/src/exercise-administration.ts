@@ -33,8 +33,8 @@ export async function administerExercise(pool: Pool, input: AdministrationInput)
   });
 }
 
-/** Caller holds the project lock; the Tutor confirms its action and the administration together. */
-export async function administerExerciseInTransaction(scope: CommandScope, input: AdministrationInput & { conceptId?: string }): Promise<CommandOutcome> {
+/** Caller holds the project lock. The Tutor passes storeReceipt=false to preserve its accepted receipt. */
+export async function administerExerciseInTransaction(scope: CommandScope, input: AdministrationInput & { conceptId?: string }, storeReceipt = true): Promise<CommandOutcome> {
     const roadmap = await scope.client.query<{ proposal: { targets: { id: string; revision: string; conceptId: string }[] } }>(
       `SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [input.projectId],
     );
@@ -66,6 +66,6 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     if (!view) throw new Error('Administration disappeared');
     const event = await appendProjectEvent(scope.client, { projectId: input.projectId, sessionId: session.rows[0]?.id, type: 'exercise_administered', now: input.now, causedBy: input.commandId, refs: { exerciseId }, data: view });
     const receipt = completedReceipt(input, { exerciseId }, event.seq);
-    await storeCommand(scope, receipt, event.seq, null);
+    if (storeReceipt) await storeCommand(scope, receipt, event.seq, null);
     return { kind: 'completed', receipt, queueWorkId: null };
 }
