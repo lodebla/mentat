@@ -2,14 +2,15 @@ import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome } from './assessment';
+import type { CodeCitation } from '@mentat/contract';
 
 type Queryable = Pool | PoolClient;
 
 export async function readConversation(client: Queryable, projectId: string, requestedSessionId?: string): Promise<Record<string, unknown>> {
   const active = requestedSessionId ? null : await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [projectId]);
   const sessionId = requestedSessionId ?? active?.rows[0]?.id ?? null;
-  const entries = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null; interrupted: boolean }>(
-    'SELECT id, session_id, seq, author, text, action, options, interrupted FROM tutor_entries WHERE session_id = $1 ORDER BY seq', [sessionId],
+  const entries = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null; interrupted: boolean; citations: CodeCitation[] }>(
+    'SELECT id, session_id, seq, author, text, action, options, interrupted, citations FROM tutor_entries WHERE session_id = $1 ORDER BY seq', [sessionId],
   ) : { rows: [] };
   const latest = sessionId ? await client.query<{ status: string; unavailability: string | null; retry_after_ms: number | null; completed_at: Date | null }>(
     `SELECT t.status, COALESCE(t.failure_unavailability, attempt.unavailability) AS unavailability, attempt.retry_after_ms, attempt.completed_at
@@ -40,7 +41,9 @@ export async function readConversation(client: Queryable, projectId: string, req
         : failure?.unavailability
           ? 'La configurazione del Tutor non è valida: contatta l’amministratore'
           : 'Il Tutor non è riuscito a rispondere';
-  return { sessionId, status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle', ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message } : {}), ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}), entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text, ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}), ...(artifacts.rows.some((artifact) => artifact.entry_id === entry.id) ? { artifacts: artifacts.rows.filter((artifact) => artifact.entry_id === entry.id).map((artifact) => ({
+  return { sessionId, status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle', ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message } : {}), ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}), entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text, ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}),
+    ...(entry.citations.length ? { citations: entry.citations } : {}),
+    ...(artifacts.rows.some((artifact) => artifact.entry_id === entry.id) ? { artifacts: artifacts.rows.filter((artifact) => artifact.entry_id === entry.id).map((artifact) => ({
     artifactId: artifact.id, type: artifact.type, status: artifact.status,
     ...(artifact.status === 'ready' ? { source: artifact.source, svg: artifact.svg, semanticSummary: artifact.semantic_summary } : {}),
     note: artifact.status === 'ready' ? 'Controllato che funzioni, non che sia corretto' : artifact.status === 'fallback' ? 'Non è stato possibile preparare l’artefatto dopo i tentativi disponibili. Prosegui con il testo.' : 'Sto preparando il diagramma…',

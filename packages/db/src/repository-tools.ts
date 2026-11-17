@@ -1,6 +1,7 @@
 import { matchesGlob } from 'node:path';
 import type { Pool } from 'pg';
 import type { CodeRef, CodeRefValidation, RepositoryExclusionReason, RoadmapCodeRefFact } from '@mentat/engine';
+import type { CodeCitation } from '@mentat/contract';
 
 interface Excluded { path: string; reason: RepositoryExclusionReason }
 interface File { path: string; kind: 'file' | 'alias'; alias_target_path: string | null; text: string }
@@ -12,6 +13,7 @@ export interface RepositoryReader {
   searchCode(args: { query: string; regex?: boolean; path?: string }): Promise<unknown>;
   validateReference(reference: CodeRef): Promise<CodeRefValidation>;
   referenceFacts(concepts: readonly { id: string; codeRefs?: readonly CodeRef[] }[]): Promise<RoadmapCodeRefFact[]>;
+  resolveReferences(value: unknown): Promise<{ citations: CodeCitation[]; error?: string }>;
 }
 
 /** Every query is scoped to the owner, the live project and its current imported copy. */
@@ -95,6 +97,38 @@ export function createRepositoryReader(pool: Pool, accountId: string, projectId:
         if ((reference.startLine ?? 1) > file.line_count || (reference.endLine ?? 1) > file.line_count) return { status: 'invalid-range', reference, reason: 'out-of-bounds', lineCount: file.line_count };
       }
       return { status: 'valid', reference, kind: directory ? 'directory' : 'file', ...(file.alias_target_path ? { targetPath: file.alias_target_path } : {}) };
+    },
+    resolveReferences: async (value) => {
+      const references: CodeRef[] = [];
+      const collect = (node: unknown): void => {
+        if (!node || typeof node !== 'object') return;
+        for (const [key, child] of Object.entries(node)) {
+          if (key === 'codeRefs' && Array.isArray(child)) references.push(...child as CodeRef[]);
+          else if (key === 'codeRef' && child) references.push(child as CodeRef);
+          else collect(child);
+        }
+      };
+      collect(value);
+      const citations: CodeCitation[] = [];
+      for (const reference of references) {
+        const checked = await reader.validateReference(reference);
+        if (checked.status !== 'valid') return { citations: [], error: `Riferimento ${reference.path} non valido: ${checked.status}${checked.status === 'excluded' ? ` [escluso: ${checked.reason}]` : ''}. Correggilo prima di rispondere.` };
+        const snapshot = await pool.query<{ id: string }>(`SELECT snapshot.id ${scope}`, [accountId, projectId]);
+        const snapshotId = snapshot.rows[0]?.id;
+        if (!snapshotId) return { citations: [], error: 'Copia del repository non disponibile. Correggi i riferimenti prima di rispondere.' };
+        const citation: CodeCitation = { path: reference.path, snapshotId, kind: checked.kind, ...(checked.targetPath ? { targetPath: checked.targetPath } : {}) };
+        if (checked.kind === 'file') {
+          const result = await pool.query<File>(`SELECT f.path, f.kind, f.alias_target_path, c.search_text AS text ${files} AND f.path=$3`, [accountId, projectId, reference.path]);
+          const file = result.rows[0];
+          if (!file) return { citations: [], error: `File ${reference.path} non disponibile. Correggi il riferimento.` };
+          const lines = file.text.replace(/^\uFEFF/, '').split('\n').map((line) => line.replace(/\r$/, ''));
+          const startLine = reference.startLine ?? 1;
+          const endLine = reference.endLine ?? lines.length;
+          Object.assign(citation, { startLine, endLine, content: lines.slice(startLine - 1, endLine).join('\n') });
+        }
+        citations.push(citation);
+      }
+      return { citations };
     },
     referenceFacts: async (concepts) => {
       const facts: RoadmapCodeRefFact[] = [];

@@ -144,13 +144,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       read_file: (args: unknown) => recordRead(`repository:${(args as ReadFileArgs).path}`, () => repository.readFile(args as ReadFileArgs)),
       search_code: (args: unknown) => recordRead(`repository:Ricerca ${(args as SearchCodeArgs).query}`, () => repository.searchCode(args as SearchCodeArgs)),
     } : undefined;
-    const validateAction = async (args: TutorAgentAction['args']) => {
-      for (const reference of args.presentation.codeRefs ?? []) {
-        const checked = await repository.validateReference(reference);
-        if (checked.status !== 'valid') return `Riferimento ${reference.path} non valido: ${checked.status}${checked.status === 'excluded' ? ` [escluso: ${checked.reason}]` : ''}. Correggilo prima di rispondere.`;
-      }
-      return undefined;
-    };
+    const validateAction = async (args: TutorAgentAction['args']) => (await repository.resolveReferences(args)).error;
     const prior = await pool.query<{ action: string }>("SELECT action FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted ORDER BY seq DESC", [turn.session_id]);
     let consecutiveExplains = 0;
     for (const entry of prior.rows) {
@@ -293,7 +287,9 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       const seq = await client.query<{ seq: number }>('SELECT (COALESCE(max(seq),0)+1)::int AS seq FROM project_events WHERE project_id=$1', [turn.project_id]);
       const entryId = randomUUID();
       const options = action.action === 'ask' && 'response' in action.args && action.args.response.kind === 'choice' ? action.args.response.options : null;
-      await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb)", [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.presentation.message, action.action, options === null ? null : JSON.stringify(options)]);
+      const resolved = await createRepositoryReader(pool, turn.account_id, turn.project_id).resolveReferences(action.args);
+      if (resolved.error) throw new Error(resolved.error);
+      await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb)", [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.presentation.message, action.action, options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations)]);
       await requestStaticArtifacts(client, { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: seq.rows[0]!.seq, now: runtime.clock.now(), requests: action.args.presentation.artifacts ?? [] });
       await client.query("UPDATE tutor_turns SET status='completed', completed_at=$2 WHERE id=$1", [turnId, runtime.clock.now()]);
       await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, entryId }, data: await readConversation(client, turn.project_id) });
