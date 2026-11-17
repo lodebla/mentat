@@ -44,7 +44,7 @@ function ExplainAgain({ offer, snapshot, client, onReload }: { offer: Offer; sna
     }), 'La richiesta non è stata inviata. Riprova.')}>{offer.label}</button>
     {!sessionId && <p>Per parlare con il Tutor apri prima un nodo del percorso.</p>}
     {reply && sessionId && <p><strong>Tutor:</strong> {reply.text}</p>}
-    <p role="status" aria-live="polite">{message}</p>
+    {message && <p role="status">{message}</p>}
   </section>;
 }
 
@@ -113,6 +113,6 @@ export function TestOutPanel({ snapshot, conceptId, client, onReload }: { snapsh
       {!open && !testOut.preparing && testOut.explainAgain && <ExplainAgain offer={testOut.explainAgain} snapshot={snapshot} client={client} onReload={onReload} />}
       {!open && !testOut.preparing && <button type="button" disabled={busy} onClick={() => request(true)}>Prossima prova</button>}
     </>}
-    <p role="status" aria-live="polite">{message}</p>
+    {message && <p role="status">{message}</p>}
   </section>;
 }
