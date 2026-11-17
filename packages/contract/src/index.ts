@@ -777,6 +777,20 @@ export const StopTutorReceiptSchema = Type.Object({
 }, { additionalProperties: false });
 export type StopTutorRequest = Static<typeof StopTutorRequestSchema>;
 export type StopTutorReceipt = Static<typeof StopTutorReceiptSchema>;
+export const RecordArtifactInteractionRequestSchema = Type.Object({
+  commandId: UuidV7Schema,
+  artifactId: UuidSchema,
+  /** The step reached, counted from 1. */
+  step: Type.Integer({ minimum: 1, maximum: 8 }),
+}, { additionalProperties: false });
+export const RecordArtifactInteractionReceiptSchema = Type.Object({
+  ...CompletedReceiptSchema.properties,
+  step: Type.Integer({ minimum: 1 }),
+  /** Version of the `ArtifactEvent` that now holds the block state. */
+  version: Type.Integer({ minimum: 1 }),
+}, { additionalProperties: false });
+export type RecordArtifactInteractionRequest = Static<typeof RecordArtifactInteractionRequestSchema>;
+export type RecordArtifactInteractionReceipt = Static<typeof RecordArtifactInteractionReceiptSchema>;
 
 export const CodeCitationSchema = Type.Object({
   path: Type.String({ minLength: 1 }),
@@ -799,6 +813,33 @@ export const StaticArtifactSchema = Type.Object({
   citations: Type.Optional(Type.Array(CodeCitationSchema)),
 }, { additionalProperties: false });
 export type StaticArtifact = Static<typeof StaticArtifactSchema>;
+/** A Mentat component whose contents the Tutor wrote; the description is composed by code. */
+export const TutorBlockSchema = Type.Union([
+  Type.Object({
+    artifactId: UuidSchema,
+    type: Type.Literal('steps'),
+    status: Type.Literal('ready'),
+    semanticSummary: Type.String(),
+    steps: Type.Array(Type.Object({
+      text: Type.String(),
+      citations: Type.Optional(Type.Array(CodeCitationSchema)),
+      artifacts: Type.Optional(Type.Array(StaticArtifactSchema)),
+    }, { additionalProperties: false }), { minItems: 2, maxItems: 8 }),
+    step: Type.Optional(Type.Integer({ minimum: 1 })),
+    version: Type.Optional(Type.Integer({ minimum: 1 })),
+  }, { additionalProperties: false }),
+  Type.Object({
+    artifactId: UuidSchema,
+    type: Type.Literal('compare'),
+    status: Type.Literal('ready'),
+    semanticSummary: Type.String(),
+    alternatives: Type.Array(Type.String(), { minItems: 2, maxItems: 4 }),
+    criteria: Type.Array(Type.String(), { minItems: 2, maxItems: 6 }),
+    /** cells[criterion][alternative] */
+    cells: Type.Array(Type.Array(Type.String())),
+  }, { additionalProperties: false }),
+]);
+export type TutorBlock = Static<typeof TutorBlockSchema>;
 
 
 export const ConversationEntrySchema = Type.Object({
@@ -807,14 +848,14 @@ export const ConversationEntrySchema = Type.Object({
   seq: Type.Integer({ minimum: 1 }),
   author: Type.Union([Type.Literal('learner'), Type.Literal('tutor')]),
   text: Type.String(),
-  action: Type.Optional(Type.Union([Type.Literal('ask'), Type.Literal('explain'), Type.Literal('exercise')])),
+  action: Type.Optional(Type.Union([Type.Literal('ask'), Type.Literal('explain'), Type.Literal('artifact'), Type.Literal('exercise')])),
   interrupted: Type.Optional(Type.Literal(true)),
   interruptionReason: Type.Optional(Type.Literal('fermata da te')),
   delivery: Type.Optional(Type.Union([Type.Literal('queued'), Type.Literal('delivered')])),
   replyToEntryId: Type.Optional(UuidSchema),
   options: Type.Optional(Type.Array(Type.String())),
   attachmentIds: Type.Optional(Type.Array(UuidSchema)),
-  artifacts: Type.Optional(Type.Array(StaticArtifactSchema)),
+  artifacts: Type.Optional(Type.Array(Type.Union([TutorBlockSchema, StaticArtifactSchema]))),
   citations: Type.Optional(Type.Array(CodeCitationSchema)),
 }, { additionalProperties: false });
 export const ConversationSchema = Type.Object({
