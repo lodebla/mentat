@@ -64,7 +64,7 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
           await scope.client.query('UPDATE exercise_preparations SET administration_request=COALESCE(administration_request,$2::jsonb) WHERE work_id=$1', [preparationWorkId, JSON.stringify({ accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, targetId: target.id, level, sessionId })]);
           const receipt = { status: 'accepted', commandId: input.commandId, projectId: input.projectId, workId: preparationWorkId, refs: { workId: preparationWorkId }, seq: event.seq, acceptedAt: input.now.toISOString() };
           if (storeReceipt) await storeCommand(scope, receipt, event.seq, preparationWorkId);
-          return { kind: 'accepted', receipt, queueWorkId: null };
+          return { kind: 'accepted', receipt, queueWorkId: preparationWorkId };
         }
       }
     }

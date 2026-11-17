@@ -8,7 +8,7 @@ import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs, type TutorAgentAction } from '@mentat/llm';
 import { configurationUnavailability, observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
-import type { WebRuntime } from './runtime';
+import { enqueueWork, type WebRuntime } from './runtime';
 
 type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; confirmed_reads: { conceptId: string; result: unknown }[] };
 
@@ -284,6 +284,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
 async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: TutorTurn, action: TutorAgentAction): Promise<'completed' | 'superseded'> {
   const pool = runtime.database.pool;
     const client = await pool.connect();
+    let preparationWorkId: string | null = null;
     try {
       await client.query('BEGIN');
       const focus = await client.query<{ activation_version: number }>('SELECT activation_version FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
@@ -310,8 +311,10 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         const administration = await administerExerciseInTransaction({ client, accountId: turn.account_id, projectId: turn.project_id,
           commandId, commandType: 'administer_exercise', payload: { targetId: input.targetId, level: input.level }, now }, input, false);
         if (administration.kind !== 'completed' && administration.kind !== 'accepted') throw new Error('The requested exercise is unavailable.');
+        preparationWorkId = administration.queueWorkId;
       }
       await client.query('COMMIT');
-      return 'completed';
     } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
+    if (preparationWorkId) await enqueueWork(runtime, preparationWorkId).catch((error: unknown) => console.error('Deferred exercise dispatch failed; the worker dispatcher will recover it:', error));
+    return 'completed';
 }

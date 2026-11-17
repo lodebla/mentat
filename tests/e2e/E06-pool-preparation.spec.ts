@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { expect, test } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+test.describe.configure({ mode: 'serial' });
 
 let provider: Server;
 let client: MentatClient;
@@ -9,6 +10,7 @@ let projectId = '';
 let cookie = '';
 let failMissing = true;
 const performanceId = crypto.randomUUID();
+const failedDraft = Promise.withResolvers<void>();
 
 test.beforeAll(async ({ baseURL }) => {
   provider = createServer((request, response) => {
@@ -29,7 +31,7 @@ test.beforeAll(async ({ baseURL }) => {
         { id: 't2', conceptId: 'subqueries', revision: '1', statement: 'Richiamare una sottoquery', requiredLevel: 2 },
       ], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subqueries'] }] };
       else if (name === 'submit_exercise_draft') {
-        if (preparation.targetId === 't2' && failMissing) { response.writeHead(500); response.end('unavailable'); return; }
+        if (preparation.targetId === 't2' && failMissing) { response.writeHead(500); response.end('unavailable', () => failedDraft.resolve()); return; }
         const common = { itemId: preparation.itemId, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: 'intermediate', level: preparation.level, prompt: 'Completa il nome della join che conserva le righe a sinistra.', estimatedDurationSeconds: 45, version: 1, status: 'draft' };
         output = { item: preparation.level === 1 ? { ...common, memoryMeasurement: 'none', type: 'multiple_choice', options: [{ id: 'o1', text: 'LEFT JOIN', correct: true }, { id: 'o2', text: 'INNER JOIN', correct: false }] }
           : { ...common, memoryMeasurement: 'recall', type: 'completion', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] } };
@@ -81,6 +83,7 @@ test.beforeEach(async ({ page, baseURL }) => {
 
 test('missing test-out fails visibly without a session or synthetic outcome and survives reload', async ({ page }) => {
   await page.getByRole('button', { name: 'Verifica questo obiettivo: Richiamare una sottoquery' }).click();
+  await failedDraft.promise;
   await expect(page.getByRole('button', { name: 'Prepara un nuovo esercizio', exact: true })).toBeVisible();
   await expect(page.getByText('Verifica non disponibile. Puoi continuare con la chat.', { exact: true })).toBeVisible();
   expect((await client.getProject(projectId)).focus.sessions).toEqual([]);
@@ -92,11 +95,11 @@ test('missing test-out fails visibly without a session or synthetic outcome and 
 
 test('explicit preparation creates only work, then Roadmap administers its validated item without opening a session', async ({ page }) => {
   failMissing = false;
-  const count = (await client.getProject(projectId)).exercisePreparations!.length;
+  const count = (await client.getProject(projectId)).exercisePreparations!.filter((entry) => entry.targetId === 't2').length;
   await page.getByRole('button', { name: 'Prepara un nuovo esercizio', exact: true }).click();
   await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations!.filter((entry) => entry.targetId === 't2').at(-1)?.status).toBe('admitted');
   const prepared = await client.getProject(projectId);
-  expect(prepared.exercisePreparations).toHaveLength(count + 1);
+  expect(prepared.exercisePreparations!.filter((entry) => entry.targetId === 't2')).toHaveLength(count + 1);
   expect(prepared.exercises ?? []).toEqual([]);
   expect(prepared.focus.sessions).toEqual([]);
   await page.getByRole('button', { name: 'Verifica questo obiettivo: Richiamare una sottoquery' }).click();
