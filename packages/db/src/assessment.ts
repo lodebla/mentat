@@ -199,6 +199,7 @@ interface AdministrationRow {
   perceived_difficulty: string | null;
   difficulty_skip_reason: string | null;
   difficulty_reported_at: Date | null;
+  selection_decision?: { notes?: string[] } | null;
 }
 
 async function lockAdministration(
@@ -264,6 +265,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
     targetRevision: row.target_revision,
     version: row.version,
     item: learnerItem(row.item as ExerciseItem),
+    ...(row.selection_decision?.notes?.includes('difficulty_band_unavailable') ? { difficultyNotice: 'band_unavailable' } : {}),
   };
   if (row.evaluation_status === 'awaiting_answer' || !row.answer || !row.answered_at) {
     return { ...common, phase: 'awaiting_answer', shownAt: row.shown_at.toISOString() };

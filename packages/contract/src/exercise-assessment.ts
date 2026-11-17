@@ -99,6 +99,7 @@ const exerciseCommon = {
   targetId: Type.String({ minLength: 1 }),
   targetRevision: Type.String({ minLength: 1 }),
   item: Type.Optional(LearnerExerciseItemSchema),
+  difficultyNotice: Type.Optional(Type.Literal('band_unavailable')),
   version: Type.Integer({ minimum: 1 }),
 };
 

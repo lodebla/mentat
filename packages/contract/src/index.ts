@@ -695,7 +695,10 @@ export const PrepareExerciseRequestSchema = Type.Object({
   level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
 }, { additionalProperties: false });
 export type PrepareExerciseRequest = Static<typeof PrepareExerciseRequestSchema>;
-export const AdministerExerciseRequestSchema = PrepareExerciseRequestSchema;
+export const AdministerExerciseRequestSchema = Type.Object({
+  ...PrepareExerciseRequestSchema.properties,
+  testOut: Type.Optional(Type.Boolean()),
+}, { additionalProperties: false });
 export type AdministerExerciseRequest = Static<typeof AdministerExerciseRequestSchema>;
 export const ExercisePreparationViewSchema = Type.Object({
   workId: UuidSchema,
@@ -705,6 +708,12 @@ export const ExercisePreparationViewSchema = Type.Object({
   status: Type.Union([Type.Literal('pending'), Type.Literal('admitted'), Type.Literal('hold'), Type.Literal('failed')]),
   itemId: Type.Union([Type.String(), Type.Null()]),
   failure: Type.Union([Type.String(), Type.Null()]),
+}, { additionalProperties: false });
+export const ExercisePreparationRequestedSchema = Type.Object({
+  workId: UuidSchema,
+  targetId: Type.String(),
+  level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
+  status: Type.Literal('pending'),
 }, { additionalProperties: false });
 
 export const SendTutorMessageRequestSchema = Type.Object({
@@ -730,6 +739,16 @@ export const StopTutorReceiptSchema = Type.Object({
 export type StopTutorRequest = Static<typeof StopTutorRequestSchema>;
 export type StopTutorReceipt = Static<typeof StopTutorReceiptSchema>;
 
+export const CodeCitationSchema = Type.Object({
+  path: Type.String({ minLength: 1 }),
+  snapshotId: UuidSchema,
+  kind: Type.Union([Type.Literal('file'), Type.Literal('directory')]),
+  startLine: Type.Optional(Type.Integer({ minimum: 1 })),
+  endLine: Type.Optional(Type.Integer({ minimum: 1 })),
+  content: Type.Optional(Type.String()),
+  targetPath: Type.Optional(Type.String()),
+}, { additionalProperties: false });
+export type CodeCitation = Static<typeof CodeCitationSchema>;
 export const StaticArtifactSchema = Type.Object({
   artifactId: UuidSchema,
   type: Type.Union([Type.Literal('diagram'), Type.Literal('chart')]),
@@ -738,8 +757,10 @@ export const StaticArtifactSchema = Type.Object({
   svg: Type.Optional(Type.String()),
   semanticSummary: Type.Optional(Type.String()),
   note: Type.String(),
+  citations: Type.Optional(Type.Array(CodeCitationSchema)),
 }, { additionalProperties: false });
 export type StaticArtifact = Static<typeof StaticArtifactSchema>;
+
 
 export const ConversationEntrySchema = Type.Object({
   entryId: UuidSchema,
@@ -754,6 +775,7 @@ export const ConversationEntrySchema = Type.Object({
   replyToEntryId: Type.Optional(UuidSchema),
   options: Type.Optional(Type.Array(Type.String())),
   artifacts: Type.Optional(Type.Array(StaticArtifactSchema)),
+  citations: Type.Optional(Type.Array(CodeCitationSchema)),
 }, { additionalProperties: false });
 export const ConversationSchema = Type.Object({
   sessionId: Type.Union([UuidSchema, Type.Null()]),
@@ -877,6 +899,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('roadmap_patch_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('project_search_exclusion_changed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_preparation_accepted', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('exercise_preparation_requested', ExercisePreparationRequestedSchema),
   confirmedProjectEventSchema('exercise_preparation_completed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_preparation_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_administered', ExerciseViewSchema),
