@@ -58,7 +58,7 @@ export async function calculateProjectLearning(
  */
 export async function readPretestOrientations(client: Queryable, projectId: string, now: Date): Promise<PretestOrientation[]> {
   const run = await client.query<{ id: string }>(
-    `SELECT id FROM assessment_runs WHERE project_id = $1 AND kind = 'pretest' ORDER BY started_at DESC, id DESC LIMIT 1`, [projectId],
+    `SELECT id FROM assessment_runs WHERE project_id = $1 AND kind = 'pretest' ORDER BY ordinal DESC LIMIT 1`, [projectId],
   );
   const roadmap = await client.query<{ proposal: RoadmapStructure }>(
     `SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [projectId],

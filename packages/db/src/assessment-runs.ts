@@ -36,7 +36,7 @@ async function approvedRoadmap(client: Queryable, projectId: string): Promise<{ 
 
 async function latestRun(client: Queryable, projectId: string, kind: RunKind): Promise<RunRow | null> {
   const run = await client.query<RunRow>(
-    'SELECT * FROM assessment_runs WHERE project_id = $1 AND kind = $2 ORDER BY started_at DESC, id DESC LIMIT 1', [projectId, kind],
+    'SELECT * FROM assessment_runs WHERE project_id = $1 AND kind = $2 ORDER BY ordinal DESC LIMIT 1', [projectId, kind],
   );
   return run.rows[0] ?? null;
 }
@@ -46,7 +46,8 @@ async function runAdministrations(client: Queryable, runId: string): Promise<Run
     `SELECT a.id, a.target_id, a.target_revision, (a.item->>'level')::int AS level, a.evaluation_status, a.answer IS NOT NULL AS answered,
             e.outcome
      FROM exercise_administrations a LEFT JOIN exercise_evidences e ON e.exercise_id = a.id
-     WHERE a.assessment_run_id = $1 ORDER BY a.shown_at, a.id`, [runId],
+     WHERE a.assessment_run_id = $1
+     ORDER BY (SELECT min(p.seq) FROM project_events p WHERE p.project_id = a.project_id AND p.event_type = 'exercise_administered' AND p.refs->>'exerciseId' = a.id::text), a.id`, [runId],
   );
   return rows.rows;
 }
@@ -110,10 +111,11 @@ function targetClassifications(roadmap: ApprovedRoadmap, orientations: readonly 
 async function explainAgainOffer(client: Queryable, projectId: string, target: { id: string; revision: string }, level: 1 | 2 | 3) {
   const outcomes = await client.query<{ outcome: string | null; status: string }>(
     `SELECT e.outcome, a.evaluation_status AS status FROM exercise_administrations a LEFT JOIN exercise_evidences e ON e.exercise_id = a.id
-     WHERE a.project_id = $1 AND a.target_id = $2 AND a.target_revision = $3 AND (a.item->>'level')::int = $4 AND a.evaluation_status IN ('evaluated', 'error')
-     ORDER BY a.answered_at DESC, a.id DESC`, [projectId, target.id, target.revision, level],
+     WHERE a.project_id = $1 AND a.target_id = $2 AND a.target_revision = $3 AND (a.item->>'level')::int = $4 AND a.evaluation_status = 'evaluated'
+     ORDER BY (SELECT max(p.seq) FROM project_events p WHERE p.project_id = a.project_id AND p.event_type = 'exercise_evaluation_completed' AND p.refs->>'exerciseId' = a.id::text) DESC`,
+    [projectId, target.id, target.revision, level],
   );
-  const evaluated = outcomes.rows.filter(({ status }) => status === 'evaluated').slice(0, 2);
+  const evaluated = outcomes.rows.slice(0, 2);
   return evaluated.length === 2 && evaluated.every(({ outcome }) => outcome !== 'pass')
     ? { label: explainAgainLabel, targetId: target.id, targetRevision: target.revision, level } : null;
 }
@@ -328,7 +330,7 @@ export async function assessmentRunIsRunning(client: Queryable, runId: string): 
 export async function recordAssessmentNodeChoice(client: Queryable, projectId: string, conceptId: string, now: Date): Promise<void> {
   await client.query(
     `UPDATE assessment_runs SET selected_concept_id = $2, selected_at = $3
-     WHERE id = (SELECT id FROM assessment_runs WHERE project_id = $1 AND kind = 'pretest' ORDER BY started_at DESC, id DESC LIMIT 1)
+     WHERE id = (SELECT id FROM assessment_runs WHERE project_id = $1 AND kind = 'pretest' ORDER BY ordinal DESC LIMIT 1)
        AND status = 'concluded' AND selected_concept_id IS NULL`, [projectId, conceptId, now],
   );
 }

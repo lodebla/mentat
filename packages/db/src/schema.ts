@@ -868,6 +868,7 @@ export const projectPretestOffers = pgTable('project_pretest_offers', {
 
 export const assessmentRuns = pgTable('assessment_runs', {
   id: uuid('id').primaryKey(),
+  ordinal: bigserial('ordinal', { mode: 'number' }).notNull(),
   projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   kind: text('kind').notNull(),
   conceptId: text('concept_id'),
@@ -882,5 +883,5 @@ export const assessmentRuns = pgTable('assessment_runs', {
   check('assessment_runs_kind_check', sql`${table.kind} in ('pretest', 'test_out')`),
   check('assessment_runs_status_check', sql`${table.status} in ('running', 'concluded')`),
   uniqueIndex('assessment_runs_one_running').on(table.projectId).where(sql`${table.status} = 'running'`),
-  index('assessment_runs_project').on(table.projectId, table.kind, table.startedAt),
+  index('assessment_runs_project').on(table.projectId, table.kind, table.ordinal),
 ]);

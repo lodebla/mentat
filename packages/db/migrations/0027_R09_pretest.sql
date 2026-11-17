@@ -8,6 +8,8 @@ CREATE TABLE project_pretest_offers (
 
 CREATE TABLE assessment_runs (
   id uuid PRIMARY KEY,
+  -- Start order: the injected clock may give several runs the same timestamp.
+  ordinal bigserial NOT NULL,
   project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   kind text NOT NULL CHECK (kind IN ('pretest', 'test_out')),
   concept_id text,
@@ -22,7 +24,7 @@ CREATE TABLE assessment_runs (
   CHECK ((kind = 'test_out') = (concept_id IS NOT NULL))
 );
 CREATE UNIQUE INDEX assessment_runs_one_running ON assessment_runs (project_id) WHERE status = 'running';
-CREATE INDEX assessment_runs_project ON assessment_runs (project_id, kind, started_at);
+CREATE INDEX assessment_runs_project ON assessment_runs (project_id, kind, ordinal);
 
 ALTER TABLE exercise_administrations ADD COLUMN assessment_run_id uuid REFERENCES assessment_runs(id) ON DELETE SET NULL;
 CREATE INDEX exercise_administrations_assessment_run ON exercise_administrations (assessment_run_id) WHERE assessment_run_id IS NOT NULL;
