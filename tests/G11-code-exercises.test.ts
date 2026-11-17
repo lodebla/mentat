@@ -218,6 +218,8 @@ describe('G11 exercises on the code', () => {
     const after = await client.getExercise(projectId, exerciseId);
     expect(after.item).toEqual(before.item);
     expect(after).toMatchObject({ evidence: { outcome: 'pass' } });
+    // The Tutor turn of that message closes before a new exercise can start.
+    await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation?.entries ?? []), { timeout: 30_000 }).toContain('Ricevuto.');
     // Items prepared earlier and administered now still carry their original text, excerpt and version.
     const next = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
     const later = await client.getExercise(projectId, next.refs.exerciseId!);

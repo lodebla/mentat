@@ -153,6 +153,14 @@ describe('validateExerciseItem', () => {
     const results = whereItHappensItem.options.slice(0, 3).map((option) => ({ status: 'valid' as const, reference: option.codeRef, kind: 'directory' as const }));
     expect(validateExerciseItem(partial, { repositoryReferences: results }).valid).toBe(false);
   });
+
+  it('corrects an admitted «Dove succede?» item by code, from the references fixed at admission', () => {
+    expect(scoreClosedAnswer(whereItHappensItem, { type: 'multiple_choice', selectedOptionIds: ['o1'] })).toMatchObject({ status: 'scored', outcome: 'pass' });
+    expect(scoreClosedAnswer(whereItHappensItem, { type: 'multiple_choice', selectedOptionIds: ['o2'] })).toMatchObject({ status: 'scored', outcome: 'fail' });
+    // Admission fixed the references to a copy: an item without its snapshot cannot be corrected.
+    const { snapshotId: _snapshot, ...unanchored } = whereItHappensItem;
+    expect(scoreClosedAnswer(unanchored, { type: 'multiple_choice', selectedOptionIds: ['o1'] })).toMatchObject({ status: 'invalid_item' });
+  });
   it('rejects incoherent types, invalid durations, and open items without a 2–4 criterion rubric', () => {
     expect(validateExerciseItem({ ...multipleChoiceItem, level: 2 }).valid).toBe(false);
     expect(validateExerciseItem({ ...multipleChoiceItem, estimatedDurationSeconds: 0 }).valid).toBe(false);

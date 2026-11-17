@@ -151,6 +151,8 @@ type CompletionExerciseItem = Static<typeof CompletionExerciseItemSchema>;
 
 export interface ExerciseItemValidationOptions {
   readonly repositoryReferences?: readonly CodeRefValidation[];
+  /** The item is in the pool: its references were verified at admission against `snapshotId`. */
+  readonly admittedReferences?: boolean;
 }
 
 export type ExerciseItemValidation =
@@ -371,6 +373,8 @@ function validateRepositoryReferences(
     return;
   }
   if (!item.snapshotId) errors.push('items with code references require snapshotId');
+  // Admission verified the references against the copy `snapshotId`; correcting the item never re-reads the repository.
+  if (options.admittedReferences) return;
   if (results.length !== references.length) {
     errors.push('every code reference requires one Repository validation result');
     return;
@@ -569,7 +573,7 @@ export function scoreClosedAnswer(
   answerValue: unknown,
   options: ExerciseItemValidationOptions = {},
 ): ClosedCorrectionResult {
-  const itemValidation = validateExerciseItem(itemValue, options);
+  const itemValidation = validateExerciseItem(itemValue, { admittedReferences: true, ...options });
   if (!itemValidation.valid) return { status: 'invalid_item', errors: itemValidation.errors };
   if (!Value.Check(ClosedAnswerSchema, answerValue)) {
     return invalidAnswer(schemaValidationErrors(ClosedAnswerSchema, answerValue));
