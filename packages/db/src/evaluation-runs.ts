@@ -492,11 +492,31 @@ export async function recordEvaluationRejections(
   runId: string,
   consecutiveRejections: number,
   waitedMs: number,
+  retryAt: Date | null = null,
 ): Promise<void> {
   await pool.query(
-    'UPDATE exercise_evaluation_runs SET consecutive_rejections = $2, waited_ms = $3 WHERE id = $1',
-    [runId, consecutiveRejections, waitedMs],
+    'UPDATE exercise_evaluation_runs SET consecutive_rejections = $2, waited_ms = $3, retry_at = $4 WHERE id = $1',
+    [runId, consecutiveRejections, waitedMs, retryAt],
   );
+}
+
+export interface EvaluationProviderWait {
+  readonly workId: string;
+  readonly afterSeq: number;
+  readonly retryAt: Date;
+}
+
+/** Active evaluation cycles of a project currently waiting out a certain provider rejection. */
+export async function listEvaluationProviderWaits(pool: Pool, projectId: string, now: Date): Promise<readonly EvaluationProviderWait[]> {
+  const result = await pool.query<{ work_id: string; after_seq: string; retry_at: Date }>(
+    `SELECT r.work_id, w.accepted_seq AS after_seq, r.retry_at
+     FROM exercise_evaluation_runs r
+     JOIN exercise_administrations e ON e.id = r.exercise_id
+     JOIN work_items w ON w.id = r.work_id
+     WHERE e.project_id = $1 AND r.status = 'active' AND r.retry_at > $2`,
+    [projectId, now],
+  );
+  return result.rows.map((row) => ({ workId: row.work_id, afterSeq: Number(row.after_seq), retryAt: row.retry_at }));
 }
 
 export async function markEvaluationAttemptsUncertain(pool: Pool, runId: string, now: Date): Promise<void> {
