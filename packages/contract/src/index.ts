@@ -11,6 +11,7 @@ export const InstanceCapabilitiesSchema = Type.Object({
   email: CapabilitySchema,
   localRepositories: CapabilitySchema,
   gitRepositories: CapabilitySchema,
+  staticArtifacts: CapabilitySchema,
 }, { additionalProperties: false });
 export type InstanceCapabilities = Static<typeof InstanceCapabilitiesSchema>;
 
@@ -729,6 +730,17 @@ export const StopTutorReceiptSchema = Type.Object({
 export type StopTutorRequest = Static<typeof StopTutorRequestSchema>;
 export type StopTutorReceipt = Static<typeof StopTutorReceiptSchema>;
 
+export const StaticArtifactSchema = Type.Object({
+  artifactId: UuidSchema,
+  type: Type.Union([Type.Literal('diagram'), Type.Literal('chart')]),
+  status: Type.Union([Type.Literal('pending'), Type.Literal('ready'), Type.Literal('fallback')]),
+  source: Type.Optional(Type.String()),
+  svg: Type.Optional(Type.String()),
+  semanticSummary: Type.Optional(Type.String()),
+  note: Type.String(),
+}, { additionalProperties: false });
+export type StaticArtifact = Static<typeof StaticArtifactSchema>;
+
 export const ConversationEntrySchema = Type.Object({
   entryId: UuidSchema,
   sessionId: UuidSchema,
@@ -741,6 +753,7 @@ export const ConversationEntrySchema = Type.Object({
   delivery: Type.Optional(Type.Union([Type.Literal('queued'), Type.Literal('delivered')])),
   replyToEntryId: Type.Optional(UuidSchema),
   options: Type.Optional(Type.Array(Type.String())),
+  artifacts: Type.Optional(Type.Array(StaticArtifactSchema)),
 }, { additionalProperties: false });
 export const ConversationSchema = Type.Object({
   sessionId: Type.Union([UuidSchema, Type.Null()]),

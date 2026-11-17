@@ -1,34 +1,59 @@
 import { fork } from 'node:child_process';
 import { checkDiagramSource } from '../../../packages/artifacts/src/diagram-source';
+import { readLimits } from '../../../packages/instance/src/limits';
+import { checkChartRules } from '../../../packages/artifacts/src/chart-rules';
+
+export interface ArtifactValidation {
+  svg: string;
+  states: number;
+  parseMs: number;
+  renderMs: number;
+  nodes?: number;
+  edges?: number;
+  rows?: number;
+}
+export class ArtifactControlUnavailableError extends Error {}
 
 /** A fresh, resource-limited process per check also ensures a crash cannot poison the next check. */
-export function renderDiagramInChild(source: string): Promise<string> {
-  const checked = checkDiagramSource(source);
-  if (!checked.ok) return Promise.reject(new Error(checked.issues.map((issue) => issue.message).join(' ')));
-  const { promise, resolve, reject } = Promise.withResolvers<string>();
+export function validateStaticArtifactInChild(source: string, type: 'diagram' | 'chart'): Promise<ArtifactValidation> {
+  const configuration = readLimits();
+  const limits = configuration.diagram;
+  if (type === 'diagram') {
+    const checked = checkDiagramSource(source, limits);
+    if (!checked.ok) return Promise.reject(new Error(checked.issues.map((issue) => issue.code).join(', ')));
+  } else {
+    let spec: unknown;
+    try { spec = JSON.parse(source); } catch { return Promise.reject(new Error('invalid_chart_json')); }
+    const checked = checkChartRules({ kind: 'chart', spec }, configuration.chart);
+    if (!checked.ok) return Promise.reject(new Error(checked.issues.map((issue) => issue.code).join(', ')));
+  }
+  const { promise, resolve, reject } = Promise.withResolvers<ArtifactValidation>();
   const child = fork(new URL('./artifact-child.mjs', import.meta.url), [], {
-    execArgv: ['--max-old-space-size=256', '--disallow-code-generation-from-strings'],
+    execArgv: ['--max-old-space-size=256', '--disallow-code-generation-from-strings', '--import', 'tsx'],
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   });
   let settled = false;
-  const finish = (error: Error | null, svg?: string) => {
+  let ready = false;
+  const finish = (error: Error | null, result?: ArtifactValidation) => {
     if (settled) return;
     settled = true;
     clearTimeout(timer);
     child.kill('SIGKILL');
     if (error) reject(error);
-    else resolve(svg!);
+    else resolve(result!);
   };
   const timer = setTimeout(() => finish(new Error('Artifact rendering exceeded 15 seconds.')), 15_000);
-  child.once('error', (error) => finish(error));
-  child.once('exit', () => finish(new Error('Artifact rendering process exited.')));
-  child.once('message', (message: unknown) => {
-    if (message && typeof message === 'object' && 'svg' in message && typeof message.svg === 'string') {
-      finish(null, message.svg);
+  child.once('error', (error) => finish(new ArtifactControlUnavailableError(error.message)));
+  child.once('exit', () => finish(ready ? new Error('artifact_process_exited') : new ArtifactControlUnavailableError('artifact_control_unavailable')));
+  child.on('message', (message: unknown) => {
+    if (message && typeof message === 'object' && 'ready' in message && message.ready === true) {
+      ready = true;
+      child.send({ source, type, limits, chartLimits: configuration.chart, maxCalculatedRows: configuration.chartMaxCalculatedRows }, (error) => { if (error) finish(error); });
+    } else if (message && typeof message === 'object' && 'svg' in message && typeof message.svg === 'string' && 'states' in message && typeof message.states === 'number' && 'parseMs' in message && typeof message.parseMs === 'number' && 'renderMs' in message && typeof message.renderMs === 'number') {
+      finish(null, message as ArtifactValidation);
     } else {
       finish(new Error(message && typeof message === 'object' && 'error' in message && typeof message.error === 'string' ? message.error : 'Artifact rendering failed.'));
     }
   });
-  child.send(source, (error) => { if (error) finish(error); });
   return promise;
 }

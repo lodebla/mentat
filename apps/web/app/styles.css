@@ -61,3 +61,8 @@ li { margin-block: 0.5rem; }
 .exercise-element-results th, .exercise-element-results td { text-align: start; vertical-align: top; padding: 0.5rem; white-space: pre-wrap; }
 .exercise-difficulty { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 @media (max-width: 700px) { .exercise-difficulty { display: grid; } .exercise-difficulty button { width: 100%; } }
+
+.static-artifact .pele { --pele-bg: #fff; --pele-fg: #17202a; --pele-muted: #4a5560; --pele-line: #17202a; --pele-surface: #f4f6f8; --pele-border: #7b8792; --pele-accent: #173f62; --pele-font: system-ui, sans-serif; }
+.static-artifact .highlight :is(rect, path, polygon, circle, ellipse) { fill: #dcebf7; stroke: #173f62; }
+.static-artifact .muted { opacity: 0.65; }
+.static-artifact .warning :is(rect, path, polygon, circle, ellipse) { fill: #fff0dc; stroke: #a34300; }
