@@ -137,6 +137,12 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
 
   async function tutorStudy(topic: string): Promise<{ id: string; sessionId: string; activationVersion: number }> {
     generatorMode = 'valid';
+    tutorGate?.resolve();
+    generatorGate?.resolve();
+    tutorGate = undefined;
+    generatorGate = undefined;
+    tutorScript.length = 0;
+    reviewerFailures = 0;
     const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
     const id = project.projectId;
     await eventually(() => client.getProject(id), (snapshot) => snapshot.status === 'ready', 'Project missing.');
@@ -175,10 +181,10 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     // Exactly one Tutor turn for the failure, taking the held message: it knows «non valutato» and never the answer.
     await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(2);
     const failureTurn = tutorRequests.at(-1)!;
-    expect(failureTurn).toContain('valutazione_non_riuscita');
+    expect(failureTurn).toMatch(/tipo\W+valutazione_non_riuscita/);
     expect(failureTurn).toContain('Messaggio trattenuto durante la prova');
     expect(failureTurn).not.toContain(openAnswer);
-    expect(failureTurn).not.toMatch(/esito_esercizio|Errata|In parte|Corretta/);
+    expect(failureTurn).not.toMatch(/tipo\W+esito_esercizio|rispostaDelLearner|rispostaDiRiferimento/);
     await eventually(() => conversationText(id), (text) => text.includes('nessun voto, puoi riprovare'), 'Failure message missing.');
     await delay(2_000);
     expect(tutorRequests.length - before).toBe(2);
@@ -193,7 +199,7 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     expect(reviewerInputs.at(-1)).toContain(openAnswer);
     await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(3);
     const comment = tutorRequests.at(-1)!;
-    expect(comment).toContain('esito_esercizio');
+    expect(comment).toMatch(/tipo\W+esito_esercizio/);
     expect(comment).toContain('partial');
     expect(comment).toContain('Le righe di sinistra restano');
     expect(comment).toContain('Perché conserva le righe di sinistra anche senza');
@@ -223,7 +229,7 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     connect();
     await eventually(() => client.getExercise(id, exercise.exerciseId), (view) => view.phase === 'evaluated', 'Redelivered evaluation missing.', 60_000);
     await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(2);
-    expect(tutorRequests.at(-1)).toContain('esito_esercizio');
+    expect(tutorRequests.at(-1)).toMatch(/tipo\W+esito_esercizio/);
 
     const database = createDatabase(environment.databaseUrl);
     try {
@@ -276,7 +282,7 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'effortful' });
     await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(2);
     expect(tutorRequests.at(-1)).toContain('Scrivo mentre prepari');
-    expect(tutorRequests.at(-1)).toContain('esito_esercizio');
+    expect(tutorRequests.at(-1)).toMatch(/tipo\W+esito_esercizio/);
     expect((await client.getProject(id)).conversation?.entries.find((entry) => entry.text === 'Scrivo mentre prepari')).toMatchObject({ delivery: 'delivered' });
   }, 240_000);
 
