@@ -221,6 +221,7 @@ export function checkChartRules(input: ChartRulesInput, limits: ChartLimits = DE
   const issues: ChartIssue[] = [];
   const controls: ChartControl[] = [];
   let rows = 0;
+  let writtenRows = 0;
 
   if (new TextEncoder().encode(JSON.stringify(spec)).byteLength > limits.maxInlineBytes) {
     issues.push({ code: 'data_too_large', path: '', message: `La specifica supera ${limits.maxInlineBytes} byte con i dati incorporati.` });
@@ -247,9 +248,7 @@ export function checkChartRules(input: ChartRulesInput, limits: ChartLimits = DE
         return;
       }
       rows += data.values.length;
-      if (input.dataEmbeddedFromSource !== true && data.values.length > limits.maxWrittenRows) {
-        issues.push({ code: 'data_too_large', path: `${path}.values`, message: `Al massimo ${limits.maxWrittenRows} righe scritte a mano.` });
-      }
+      writtenRows += data.values.length;
       return;
     }
     const sequence = data.sequence;
@@ -314,6 +313,7 @@ export function checkChartRules(input: ChartRulesInput, limits: ChartLimits = DE
     if (!isRecord(value)) return;
     for (const [name, child] of Object.entries(value)) {
       const at = path === '' ? name : `${path}.${name}`;
+      if ((name === 'aggregate' && typeof child === 'string' || name === 'op') && (child === 'ci0' || child === 'ci1')) issues.push({ code: 'transform_not_allowed', path: at, message: 'Gli intervalli bootstrap casuali non sono ammessi.' });
       if (name === 'tooltip' && child !== null && child !== false) {
         const textTooltip = (tooltip: unknown): boolean => {
           if (typeof tooltip === 'string') return true;
@@ -373,6 +373,7 @@ export function checkChartRules(input: ChartRulesInput, limits: ChartLimits = DE
   };
   walk(spec, '', '');
 
+  if (input.dataEmbeddedFromSource !== true && writtenRows > limits.maxWrittenRows) issues.push({ code: 'data_too_large', path: 'data', message: `Al massimo ${limits.maxWrittenRows} righe scritte a mano in tutto.` });
   if (rows > limits.maxRows) issues.push({ code: 'data_too_large', path: 'data', message: `Al massimo ${limits.maxRows} righe in tutto.` });
   const names = controls.map((control) => control.name);
   if (new Set(names).size !== names.length) issues.push({ code: 'control_not_allowed', path: 'params', message: 'I nomi dei parametri devono essere distinti.' });

@@ -2,10 +2,14 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 
-test('keeps chat active while checking and mounts the artifact in its original message under real CSP', async ({ page }) => {
+test('keeps chat active while checking and mounts the artifact in its original message under real CSP', async ({ page }, testInfo) => {
   let performanceId = '';
   let tutorCalls = 0;
   const release = Promise.withResolvers<void>();
+  const generationStarted = Promise.withResolvers<void>();
+  const chartStarted = Promise.withResolvers<void>();
+  const browserErrors: string[] = [];
+  page.on('pageerror', (error) => { browserErrors.push(error.message); });
   const provider = createServer((request, response) => {
     let body = '';
     request.setEncoding('utf8');
@@ -13,12 +17,16 @@ test('keeps chat active while checking and mounts the artifact in its original m
     request.on('end', () => {
       const payload = JSON.parse(body) as { tools: { function: { name: string } }[] };
       const generator = payload.tools.some((tool) => tool.function.name === 'submit_artifact');
+      if (generator) generationStarted.resolve();
+      if (generator && body.includes('Confrontare A e B')) chartStarted.resolve();
       const tutor = payload.tools.some((tool) => tool.function.name === 'explain');
       const name = generator ? 'submit_artifact' : tutor ? 'explain' : 'propose_roadmap';
       const args = generator
-        ? { type: 'diagram', source: 'flowchart TD\n A[Primario] --> B[Replica]', semanticSummary: 'Il primario invia le scritture alla replica.' }
+        ? body.includes('Confrontare A e B')
+          ? { type: 'chart', source: JSON.stringify({ data: { values: [{ x: 'A', y: 2 }, { x: 'B', y: 4 }] }, mark: 'bar', encoding: { x: { field: 'x', type: 'nominal' }, y: { field: 'y', type: 'quantitative' } } }), semanticSummary: 'B ha il doppio del valore di A.' }
+          : { type: 'diagram', source: 'flowchart TD\n A[Primario] --> B[Replica]:::highlight', semanticSummary: 'Il primario invia le scritture alla replica.' }
         : tutor
-          ? { conceptId: 'a', intent: 'Spiegare', presentation: { message: tutorCalls++ === 0 ? 'Il percorso delle scritture.' : 'Possiamo continuare a parlare.', ...(tutorCalls === 1 ? { artifacts: [{ type: 'diagram', goal: 'Mostrare la replica' }] } : {}) } }
+          ? { conceptId: 'a', intent: 'Spiegare', presentation: { message: tutorCalls++ === 0 ? 'Il percorso delle scritture.' : 'Possiamo continuare a parlare.', ...(tutorCalls === 1 ? { artifacts: [{ type: 'diagram', goal: 'Mostrare la replica' }] } : tutorCalls === 3 ? { artifacts: [{ type: 'chart', goal: 'Confrontare A e B' }] } : {}) } }
           : { version: '1', concepts: [{ id: 'a', title: 'Alfa', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [1, 2, 3].map((n) => ({ id: `a${n}`, conceptId: 'a', revision: '1', statement: `Alfa ${n}`, requiredLevel: 2 })), performances: [{ id: performanceId, description: 'Risultato', conceptIds: ['a'] }] };
       const chunk = (delta: object, finish: string | null = null) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'browser-model', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
       response.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -71,11 +79,15 @@ test('keeps chat active while checking and mounts the artifact in its original m
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
     const dialog = page.getByRole('dialog', { name: 'Vista del percorso' });
+    const activation = page.waitForResponse((response) => response.url().endsWith('/commands/activate_session'));
     await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
+    expect((await activation).status()).toBe(200);
     await expect(dialog.getByText(/Sessione/)).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Indietro', exact: true }).click();
     const response = await page.reload();
     expect(response?.headers()['content-security-policy']).not.toContain("'unsafe-eval'");
+    expect(response?.headers()['content-security-policy']).toContain("script-src 'self' 'nonce-");
+    expect(response?.headers()['content-security-policy']).not.toMatch(/script-src[^;]*unsafe-inline/);
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
     const chat = page.getByRole('region', { name: 'Conversazione di studio' });
     await expect(chat.getByText('Sto preparando il diagramma…', { exact: true })).toBeVisible();
@@ -83,10 +95,13 @@ test('keeps chat active while checking and mounts the artifact in its original m
     await expect(chat.getByRole('button', { name: 'Invia', exact: true })).toBeEnabled();
     await chat.getByRole('button', { name: 'Invia', exact: true }).click();
     await expect(chat.getByText('Possiamo continuare a parlare.', { exact: true })).toBeVisible();
+    await generationStarted.promise;
     release.resolve();
     const image = chat.getByRole('img', { name: 'Il primario invia le scritture alla replica.' });
     await expect(image.locator('svg')).toBeVisible();
     await expect(image.locator('a, image, script, foreignObject')).toHaveCount(0);
+    await expect(image.locator('.highlight rect')).toHaveCSS('fill', 'rgb(220, 235, 247)');
+    await page.screenshot({ path: testInfo.outputPath('T06-desktop.png'), fullPage: true });
     await expect(chat.getByText('Controllato che funzioni, non che sia corretto', { exact: true })).toBeVisible();
     expect(await image.locator('..').locator('..').textContent()).toContain('Il percorso delle scritture.');
     await page.setViewportSize({ width: 360, height: 800 });
@@ -94,6 +109,14 @@ test('keeps chat active while checking and mounts the artifact in its original m
     const box = await image.boundingBox();
     expect(box!.width).toBeLessThanOrEqual(360);
     expect(await image.locator('svg').evaluate((element) => element.getBoundingClientRect().width)).toBeLessThanOrEqual(720);
+    await chat.getByLabel('Messaggio al Tutor').fill('Mostra il confronto');
+    await chat.getByRole('button', { name: 'Invia', exact: true }).click();
+    await chartStarted.promise;
+    const chart = chat.getByRole('img', { name: 'B ha il doppio del valore di A.' });
+    await expect(chart.locator('svg')).toBeVisible();
+    await expect(chart.locator('a, image, script, foreignObject')).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath('T06-mobile.png'), fullPage: true });
+    expect(browserErrors).toEqual([]);
   } finally {
     release.resolve();
     provider.closeAllConnections();

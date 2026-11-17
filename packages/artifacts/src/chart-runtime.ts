@@ -24,6 +24,20 @@ export function checkCompiledChart(value: unknown): void {
   }
 }
 
+
+function hasRequestedTooltip(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasRequestedTooltip);
+  if (!isRecord(value)) return false;
+  return Object.entries(value).some(([key, child]) => key === 'tooltip' ? child !== null && child !== false : key !== 'data' && hasRequestedTooltip(child));
+}
+
+function removeAutomaticTooltips(value: unknown): void {
+  if (Array.isArray(value)) { for (const child of value) removeAutomaticTooltips(child); return; }
+  if (!isRecord(value)) return;
+  delete value.tooltip;
+  for (const [key, child] of Object.entries(value)) if (key !== 'values') removeAutomaticTooltips(child);
+}
+
 export async function validateFixedChart(spec: unknown, limits: ChartLimits = DEFAULT_CHART_LIMITS, maxCalculatedRows = 50_000): Promise<{ svg: string; states: number; rows: number; parseMs: number; renderMs: number }> {
   const started = performance.now();
   const checked = checkChartRules({ kind: 'chart', spec }, limits);
@@ -33,6 +47,8 @@ export async function validateFixedChart(spec: unknown, limits: ChartLimits = DE
   // No generator-owned style or configuration; output dimensions are Mentat's.
   const compiled = compile({ ...(spec as TopLevelSpec), width: 280, height: 180, config: { view: { stroke: null }, font: 'sans-serif' } } as TopLevelSpec, { logger: logger as never }).spec;
   checkCompiledChart(compiled);
+  // Compound boxplots add object tooltips even with encoding.tooltip=null.
+  if (!hasRequestedTooltip(spec)) removeAutomaticTooltips(compiled);
   if (warnings.length) throw new Error('vega_warning: ' + JSON.stringify(warnings));
   const runtime = parse(compiled as Spec, undefined, { ast: true });
   const parsedAt = performance.now();
@@ -47,13 +63,24 @@ export async function validateFixedChart(spec: unknown, limits: ChartLimits = DE
       if (Array.isArray(value)) { for (const child of value) finite(child); }
       else if (isRecord(value)) { for (const child of Object.values(value)) finite(child); }
     };
-    for (const data of compiled.data ?? []) {
-      if (!data.name) continue;
-      const values = view.data(data.name) as unknown[];
-      if (values.length > maxCalculatedRows) throw new Error('too_many_calculated_rows');
-      rows += values.length;
-      finite(values);
-    }
+    const datasetNames = new Set<string>();
+    const declaredDatasets = (node: unknown): void => {
+      if (Array.isArray(node)) { for (const child of node) declaredDatasets(child); return; }
+      if (!isRecord(node)) return;
+      if (Array.isArray(node.data)) for (const data of node.data) if (isRecord(data) && typeof data.name === 'string') datasetNames.add(data.name);
+      for (const [key, child] of Object.entries(node)) if (key !== 'values') declaredDatasets(child);
+    };
+    declaredDatasets(compiled);
+    // getState's documented predicate visits datasets in every nested mark context.
+    view.getState({ recurse: true, data: (name, dataset: unknown) => {
+      if (typeof name === 'string' && datasetNames.has(name) && isRecord(dataset) && isRecord(dataset.values) && Array.isArray(dataset.values.value)) {
+        const values = dataset.values.value;
+        if (values.length > maxCalculatedRows) throw new Error('too_many_calculated_rows');
+        rows += values.length;
+        finite(values);
+      }
+      return false;
+    } });
     let visible = 0;
     const geometry = ['x', 'y', 'x2', 'y2', 'width', 'height', 'size', 'angle', 'radius', 'innerRadius', 'outerRadius', 'startAngle', 'endAngle', 'opacity'];
     const walk = (value: unknown): void => {
@@ -63,6 +90,7 @@ export async function validateFixedChart(spec: unknown, limits: ChartLimits = DE
           if (!isRecord(item) || item.defined === false) continue;
           for (const key of geometry) if (typeof item[key] === 'number' && !Number.isFinite(item[key])) throw new Error('non_finite_geometry');
           if (item.opacity !== 0 && item.fillOpacity !== 0 && item.strokeOpacity !== 0 && (value.marktype !== 'rect' || (Number(item.width) > 0 && Number(item.height) > 0))) visible++;
+          if (item.tooltip !== undefined && item.tooltip !== null && typeof item.tooltip !== 'string') throw new Error('non_text_tooltip');
         }
       }
       if (Array.isArray(value.items)) for (const item of value.items) walk(item);

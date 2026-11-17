@@ -45,13 +45,15 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
       let generationMs = 0;
       let bytes = 0;
       let validationMs = 0;
+      let tokens: Record<string, number> | null = null;
       let validation: ArtifactValidation | undefined;
       try {
         const response = await invokePiAi({ ...session, input: JSON.stringify({ type: work.type, goal: work.goal, previousFailure: reason }), systemPrompt: 'Call submit_artifact exactly once with {type,source,semanticSummary}. Diagram source is Mermaid for Pele: flowchart, sequence, state, class or ER, max 5000 characters, 40 nodes, 60 edges, 80-character labels, 30 messages. No config, links, click, HTML, images, icons, formulas or styles. Chart source is JSON Vega-Lite with inline values only, fixed chart, no URLs, config, usermeta, events or custom functions. Explain its meaning in semanticSummary.', tools: [{ name: 'submit_artifact', description: 'Submit the requested diagram or fixed chart.', parameters: outputSchema }], silenceTimeoutMs: 60_000, now });
         generationMs = Math.round(response.durationMs);
+        tokens = storedUsage(response.observedUsage);
         const usage = usageForCost(response.observedUsage);
         const cost = costOfInvocation({ attemptClass: 'received', accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) });
-        await recordProviderAttemptReceived(database.pool, { providerAttemptId: attemptId, rawOutput: response.message, tokenUsage: storedUsage(response.observedUsage), costUsd: cost.usd, catalogEstimateUsd: cost.usd, providerReportedUsd: response.providerReportedUsd ?? null, costProvenance: cost.provenance, completedAt: now(), durationMs: generationMs, firstTokenMs: response.firstTokenMs === undefined ? null : Math.round(response.firstTokenMs), providerStatus: response.response?.status ?? null });
+        await recordProviderAttemptReceived(database.pool, { providerAttemptId: attemptId, rawOutput: response.message, tokenUsage: tokens, costUsd: cost.usd, catalogEstimateUsd: cost.usd, providerReportedUsd: response.providerReportedUsd ?? null, costProvenance: cost.provenance, completedAt: now(), durationMs: generationMs, firstTokenMs: response.firstTokenMs === undefined ? null : Math.round(response.firstTokenMs), providerStatus: response.response?.status ?? null });
         const calls = response.message.content.filter((item) => item.type === 'toolCall');
         const output: unknown = calls.length === 1 && calls[0]?.name === 'submit_artifact' ? calls[0].arguments : null;
         if (!Value.Check(outputSchema, output) || output.type !== work.type) throw new Error('invalid_output');
@@ -67,7 +69,9 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
         if (error instanceof ArtifactControlUnavailableError) disabledReason = reason;
         await database.pool.query(`UPDATE provider_attempts SET status=CASE WHEN status='sending' THEN 'failed' ELSE status END, validation=CASE WHEN status='received' THEN 'refused' ELSE validation END, rejection_reason=$2, completed_at=COALESCE(completed_at,$3) WHERE id=$1`, [attemptId, reason, now()]);
       }
-      await database.pool.query(`UPDATE static_artifacts SET reason=$2, measurements=measurements || $3::jsonb WHERE id=$1`, [work.id, reason, JSON.stringify([{ type: work.type, bytes, states: validation?.states ?? 0, nodes: validation?.nodes, edges: validation?.edges, rows: validation?.rows, parseMs: validation?.parseMs ?? 0, renderMs: validation?.renderMs ?? 0, attempt, generationMs, validationMs, totalMs: Math.round(performance.now() - started), outcome: accepted ? 'accepted' : 'refused', rule: reason, fallback: !accepted && (attempt === 3 || disabledReason !== null) }])]);
+      const measurement = { type: work.type, bytes, states: validation?.states ?? 0, nodes: validation?.nodes, edges: validation?.edges, rows: validation?.rows, parseMs: validation?.parseMs ?? 0, renderMs: validation?.renderMs ?? 0, attempt, tokens, generationMs, validationMs, totalMs: Math.round(performance.now() - started), outcome: accepted ? 'accepted' : 'refused', rule: /^[a-z][a-z0-9_, ]*$/.test(reason) ? reason : 'generator_or_validation_error', fallback: !accepted && (attempt === 3 || disabledReason !== null) };
+      await database.pool.query(`UPDATE static_artifacts SET reason=$2, measurements=measurements || $3::jsonb WHERE id=$1`, [work.id, reason, JSON.stringify([measurement])]);
+      console.info(JSON.stringify({ event: 'artifact_checked', artifactId: work.id, ...measurement }));
       if (accepted || disabledReason) break;
     }
   } catch (error) { reason = error instanceof Error ? error.message : reason; }

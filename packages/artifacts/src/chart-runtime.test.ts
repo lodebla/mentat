@@ -59,4 +59,11 @@ describe('fixed chart deterministic execution', () => {
   it('enforces the calculated dataset row limit', async () => {
     await expect(validateFixedChart(base, undefined, 2)).rejects.toThrow('too_many_calculated_rows');
   });
+  it('refuses facet output that needs the forbidden data-access function', async () => {
+    const spec = { data: base.data, facet: { field: 'group', type: 'nominal' }, spec: { mark: 'line', transform: [{ density: 'y', steps: 50, as: ['x', 'y'] }], encoding: base.encoding } };
+    await expect(validateFixedChart(spec, undefined, 20)).rejects.toThrow('function_not_allowed');
+  });
+  it('rejects a calculated non-text tooltip', async () => {
+    await expect(validateFixedChart({ ...base, transform: [{ calculate: '{secret: 1}', as: 'object' }], encoding: { ...base.encoding, tooltip: { field: 'object', type: 'nominal' } } })).rejects.toThrow('non_text_tooltip');
+  });
 });

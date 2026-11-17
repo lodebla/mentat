@@ -25,7 +25,7 @@ export function StaticArtifactDisplay({ artifact }: { artifact: StaticArtifact }
   }, [artifact, chartSvg]);
   if (artifact.status === 'pending') return <p role="status">{artifact.note}</p>;
   if (artifact.status === 'fallback') return <p>{artifact.note}</p>;
-  return <figure style={{ marginInline: 0, maxWidth: '100%' }} aria-label={artifact.semanticSummary}>
+  return <figure className="static-artifact" style={{ marginInline: 0, maxWidth: '100%' }} aria-label={artifact.semanticSummary}>
     {drawing ? <div role="img" aria-label={artifact.semanticSummary} style={{ maxWidth: '100%', overflowX: 'auto' }} dangerouslySetInnerHTML={{ __html: drawing }} /> : <p>Il diagramma non può essere mostrato in questo browser.</p>}
     <figcaption><p>{artifact.semanticSummary}</p><small>{artifact.note}</small></figcaption>
   </figure>;

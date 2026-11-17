@@ -137,6 +137,13 @@ describe('checkChartRules: data, marks and style', () => {
   it('does not let generator labelExpr invoke a compiler-only function', () => {
     expect(codes(fixed({ ...base, encoding: { ...base.encoding, x: { ...base.encoding.x, axis: { labelExpr: 'isArray(datum.label)' } } } }))).toContain('function_not_allowed');
   });
+  it('counts all generator-written datasets toward the 500-row total', () => {
+    const data = { values: Array.from({ length: 300 }, (_, x) => ({ x, y: x })) };
+    expect(codes(fixed({ layer: [{ ...base, data }, { ...base, data }] }))).toContain('data_too_large');
+  });
+  it('rejects random bootstrap aggregate operations even in encoding shorthand', () => {
+    expect(codes(fixed({ ...base, encoding: { ...base.encoding, y: { ...base.encoding.y, aggregate: 'ci0' } } }))).toContain('transform_not_allowed');
+  });
 });
 
 describe('checkChartRules: transforms and expressions', () => {

@@ -75,10 +75,11 @@ export function checkDiagramSource(source: string, limits: DiagramSourceLimits =
   lines.forEach((raw, index) => {
     const line = raw.trim();
     const at = index + 1;
+    const statements = line.replace(QUOTED_OR_BRACKETED_LABEL, '');
     const add = (code: DiagramSourceIssueCode, message: string) => issues.push({ code, line: at, message });
     if (/%%\s*\{/.test(line)) add('directive', 'Le direttive di configurazione non sono ammesse.');
-    if (/^(click|callback)\b/.test(line) || /^link\s+\S+\s*:/.test(line) || /^links\s+\S+\s*:/.test(line)) add('click', 'Le righe `click` e i link non sono ammessi.');
-    if (/^(style|classDef|linkStyle)\b/.test(line)) add('style', 'Le righe `style`, `classDef` e `linkStyle` non sono ammesse: usa le classi highlight, muted e warning.');
+    if (/(?:^|;)\s*(click|callback)\b/.test(statements) || /(?:^|;)\s*links?\s+\S+\s*:/.test(statements)) add('click', 'Le righe `click` e i link non sono ammessi.');
+    if (/(?:^|;)\s*(style|classDef|linkStyle)\b/.test(statements)) add('style', 'Le righe `style`, `classDef` e `linkStyle` non sono ammesse: usa le classi highlight, muted e warning.');
     if (/<\/?[a-zA-Z][^>]*>/.test(line)) add('html', 'I tag HTML nelle etichette non sono ammessi.');
     if (/@\{[^}]*\b(img|icon)\s*:/.test(line) || /<img\b/i.test(line) || /\b(fa[bsrl]?|mdi|logos):[\w-]+/.test(line) || /\bfa-[\w-]+/.test(line)) {
       add('image_or_icon', 'Forme immagine e icone non sono ammesse.');

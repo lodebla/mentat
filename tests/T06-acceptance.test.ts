@@ -13,10 +13,6 @@ const ask: ScriptedCall = {
   name: 'ask',
   args: { conceptId: 'node-a', intent: 'Check understanding', presentation: { message: 'Che cosa succede se la replica è in ritardo?' }, response: { kind: 'free_text' } },
 };
-const explain = (message: string): ScriptedCall => ({
-  name: 'explain',
-  args: { conceptId: 'node-a', intent: 'Explain', presentation: { message } },
-});
 
 let environment: TestEnvironment;
 let client: MentatClient;
@@ -138,6 +134,8 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
     expect(visible).toContain(validDiagram.semanticSummary);
     expect(visible).toContain('primario[Primario] --> replica[Replica]');
     expect(generatorRequests).toHaveLength(1);
+    const measurements = environment.logs.split('\n').filter((line) => line.startsWith('{') && line.includes('"event":"artifact_checked"')).map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(measurements).toContainEqual(expect.objectContaining({ type: 'diagram', bytes: Buffer.byteLength(validDiagram.source), states: 2, nodes: 2, edges: 1, parseMs: expect.any(Number), renderMs: expect.any(Number), validationMs: expect.any(Number), generationMs: expect.any(Number), totalMs: expect.any(Number), attempt: 1, tokens: expect.any(Object), outcome: 'accepted', rule: 'accepted', fallback: false }));
   }, 120_000);
 
   it('never shows a diagram with a link: after three attempts the learner gets the text alone', async () => {
@@ -158,6 +156,8 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
     const snapshot = JSON.stringify(await client.getProject(projectId));
     const history = JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100));
     expect(snapshot).toContain('Ecco il percorso delle scritture.');
+    const measurements = environment.logs.split('\n').filter((line) => line.startsWith('{') && line.includes('"event":"artifact_checked"')).map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(measurements).toContainEqual(expect.objectContaining({ type: 'diagram', attempt: 3, outcome: 'refused', fallback: true, rule: expect.stringContaining('click') }));
     for (const published of [snapshot, history]) {
       expect(published).not.toContain('https://example.test/tracking');
       expect(published).not.toContain('click a');
@@ -223,5 +223,64 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
     } finally {
       if (stoppedPid) { try { process.kill(stoppedPid, 'SIGKILL'); } catch { /* Already forcibly terminated by its parent. */ } }
     }
+  }, 120_000);
+  it.each([
+    ['nodes', `flowchart TD\n${Array.from({ length: 41 }, (_, index) => ` N${index}[Nodo ${index}]`).join('\n')}`],
+    ['edges', `flowchart TD\n${Array.from({ length: 61 }, () => ' A-->B').join('\n')}`],
+    ['messages', `sequenceDiagram\n${Array.from({ length: 31 }, () => ' A->>B: messaggio').join('\n')}`],
+    ['labels', `flowchart TD\n A[${'x'.repeat(81)}]-->B`],
+    ['width', `sequenceDiagram\n${Array.from({ length: 20 }, (_, index) => ` participant N${index} as ${'Etichetta'.repeat(8)}`).join('\n')}\n N0->>N19: messaggio`],
+  ])('refuses diagrams exceeding the configured %s limit', async (_limit, source) => {
+    const { projectId, sessionId } = await startStudy('Diagram resource limit');
+    const first = generatorRequests.length;
+    const refused = { type: 'diagram', source, semanticSummary: 'Questo artefatto eccede i limiti.' };
+    diagrams.push(refused, refused, refused);
+    scripts.push([explainWithDiagram('Rimane la spiegazione testuale.')]);
+    await say(projectId, sessionId, 'Mostra');
+    await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 60_000 }).toContain('\"status\":\"fallback\"');
+    expect(generatorRequests.length - first).toBe(3);
+    expect(JSON.stringify(await client.getProject(projectId))).not.toContain(refused.semanticSummary);
+  }, 120_000);
+
+  it('erases checked artifact copies and their pending jobs with their session', async () => {
+    const { projectId, sessionId } = await startStudy('Erase artifact');
+    const semanticSummary = 'Descrizione privata da cancellare T06.';
+    diagrams.push({ ...validDiagram, semanticSummary });
+    scripts.push([explainWithDiagram('Messaggio privato con diagramma.')]);
+    await say(projectId, sessionId, 'Mostra');
+    await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 60_000 }).toContain(semanticSummary);
+    expect(await environment.runCli(['erase', '--session', sessionId])).toBe('Session erased.');
+    const snapshot = JSON.stringify(await client.getProject(projectId));
+    const history = JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100));
+    expect(snapshot).not.toContain(semanticSummary);
+    expect(history).not.toContain(semanticSummary);
+    expect(history).not.toContain('Messaggio privato con diagramma.');
+  }, 120_000);
+  it('checks every admitted chart mark and transformation in the real worker, including compiler functions', async () => {
+    const { projectId, sessionId } = await startStudy('Chart capabilities');
+    const data = { values: [2, 3, 3, 3, 4, 30, 2, 3, 4].map((y, index) => ({ x: index + 1, y, d: `2026-${String(index + 1).padStart(2, '0')}-01`, group: index < 6 ? 'A' : 'B' })) };
+    const encoding = { x: { field: 'x', type: 'quantitative' }, y: { field: 'y', type: 'quantitative' } };
+    const transforms = [
+      { calculate: 'pow(datum.x,2)', as: 'z' }, { filter: 'datum.x>1' }, { aggregate: [{ op: 'mean', field: 'y', as: 'y' }], groupby: ['x'] },
+      { bin: { maxbins: 10 }, field: 'x', as: 'binX' }, { timeUnit: 'yearmonth', field: 'd', as: 'month' }, { fold: ['x', 'y'] },
+      { joinaggregate: [{ op: 'sum', field: 'y', as: 'total' }] }, { window: [{ op: 'rank', as: 'rank' }], sort: [{ field: 'x' }] },
+      { stack: 'y', groupby: ['x'], as: ['low', 'high'] }, { density: 'y', steps: 20, as: ['x', 'y'] }, { regression: 'y', on: 'x' },
+      { loess: 'y', on: 'x', bandwidth: 1 }, { quantile: 'y', step: 0.1, as: ['x', 'y'] }, { impute: 'y', key: 'x', value: 0 }, { extent: 'y', param: 'rangeY' },
+    ];
+    const marks = ['arc', 'area', 'bar', 'boxplot', 'circle', 'errorband', 'errorbar', 'line', 'point', 'rect', 'rule', 'square', 'text', 'tick', 'trail'];
+    const specifications = [
+      ...transforms.map((transform) => ({ data, mark: 'point', encoding, transform: [transform] })),
+      ...marks.map((mark) => mark === 'arc' ? { data, mark, encoding: { theta: { field: 'y', type: 'quantitative' } } } : mark === 'text' ? { data, mark, encoding: { ...encoding, text: { field: 'group' } } } : ['boxplot', 'errorband', 'errorbar'].includes(mark) ? { data, mark: mark === 'boxplot' ? mark : { type: mark, extent: 'stdev' }, encoding: { x: { field: 'group', type: 'nominal' }, y: encoding.y } } : { data, mark, encoding }),
+      { data, mark: 'point', encoding: { x: { field: 'd', type: 'temporal', timeUnit: 'yearmonth' }, y: encoding.y } },
+    ];
+    const first = generatorRequests.length;
+    const summaries = specifications.map((_spec, index) => `Capacità controllata ${index}.`);
+    diagrams.push(...specifications.map((spec, index) => ({ type: 'chart', source: JSON.stringify(spec), semanticSummary: summaries[index] })));
+    scripts.push([{ name: 'explain', args: { conceptId: 'node-a', intent: 'Compare capabilities', presentation: { message: 'Le capacità ammesse.', artifacts: specifications.map((_spec, index) => ({ type: 'chart', goal: `Esempio ${index}` })) } } }]);
+    await say(projectId, sessionId, 'Mostra tutte le capacità');
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.flatMap((entry) => entry.artifacts ?? []).filter((artifact) => artifact.status === 'ready').length, { timeout: 60_000 }).toBe(specifications.length);
+    const published = JSON.stringify((await client.getProject(projectId)).conversation);
+    for (const summary of summaries) expect(published).toContain(summary);
+    expect(generatorRequests.length - first).toBe(specifications.length);
   }, 120_000);
 });
