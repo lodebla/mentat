@@ -42,6 +42,8 @@ let itemToPrepare = openItem;
 // What the Reviewer answers next, and what it was sent.
 let verdict: ReviewerVerdict = { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
 const reviewerInputs: string[] = [];
+// What the isolated Tutor round of each clarification was sent.
+const clarificationInputs: string[] = [];
 type ReviewerStep = 'invalid_quote' | 'server_error' | 'unauthorized' | 'wrong_tool' | 'two_tools';
 let reviewerSteps: ReviewerStep[] = [];
 
@@ -66,6 +68,7 @@ describe('E11 acceptance: «Non lo so» and clarifications are explicit and keep
         let name = input.tools.some((tool) => tool.function.name === 'exercise') ? 'exercise' : input.tools[0]!.function.name;
         providerCalls.push(name);
         if (name === 'submit_verdict') reviewerInputs.push(body);
+        if (name === 'explain') clarificationInputs.push(body);
         const step = name === 'submit_verdict' ? reviewerSteps.shift() : undefined;
         if (step === 'server_error' || step === 'unauthorized') {
           response.writeHead(step === 'server_error' ? 500 : 401, { 'content-type': 'application/json' });
@@ -83,6 +86,7 @@ describe('E11 acceptance: «Non lo so» and clarifications are explicit and keep
           : verdict;
         else if (name === 'submit_exercise_draft') output = { item: itemToPrepare };
         else if (name === 'submit_solver_feedback') output = { answer: openItem.referenceAnswer, assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
+        else if (name === 'explain') output = { conceptId: 'joins', intent: 'Chiarire il testo', presentation: { message: `Chiarimento numero ${clarificationInputs.length}: le colonne di destra sono quelle della tabella ordini.` } };
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: itemToPrepare };
         if (step === 'wrong_tool') name = 'not_submit_verdict';
         const calls = [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }];
@@ -104,7 +108,7 @@ describe('E11 acceptance: «Non lo so» and clarifications are explicit and keep
     await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);
     const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
     endpointCredentialId = credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId;
-    for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer']] as const) {
+    for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer'], ['tutor', 'tutor']] as const) {
       await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
     }
     for (const disclosure of await client.getProviderDisclosures()) {
@@ -160,14 +164,20 @@ describe('E11 acceptance: «Non lo so» and clarifications are explicit and keep
 
   it('«Non lo so» fails in code without the reviewer, skips the difficulty question and is never called wrong', async () => {
     const exerciseId = await administerFresh('e11-dont-know');
+    // An empty answer is refused, never read as «Non lo so»: the administration keeps waiting.
+    await expect(client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: '  ' } } })).rejects.toThrow();
+    expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ phase: 'awaiting_answer' });
     const sentBefore = reviewerInputs.length;
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'dont_know' } });
     // No difficulty phase: the evaluation completes without closeExerciseDifficulty.
     const evaluated = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', '«Non lo so» was not evaluated.');
     if (evaluated.phase !== 'evaluated') throw new Error('Missing evaluated exercise');
+    expect(evaluated.difficulty).toMatchObject({ status: 'skipped', reason: 'dont_know' });
     expect(reviewerInputs.slice(sentBefore)).toEqual([]);
     // A recall item measures a failed recall rated Again.
-    expect(evaluated.evidence).toMatchObject({ outcome: 'fail', recallOutcome: 'failure', fsrsRating: 1 });
+    expect(evaluated.evidence).toMatchObject({ outcome: 'fail', recallOutcome: 'failure', fsrsRating: 1, afterClarification: false });
+    // «Non lo so» is not a real attempt of first exploration.
+    expect(evaluated.learning).toMatchObject({ projections: { targets: [{ targetId: 't1', firstAttemptAt: null }] } });
     const visible = JSON.stringify(evaluated);
     expect(visible).toContain('Non lo so');
     expect(visible).not.toContain('Errata');
@@ -176,13 +186,34 @@ describe('E11 acceptance: «Non lo so» and clarifications are explicit and keep
   it('a clarification keeps the same administration waiting with the draft intact, and the later answer counts as practice', async () => {
     const exerciseId = await administerFresh('e11-clarify');
     const draft = 'Le righe di sinistra...';
-    for (const question of ['Cosa intendi per colonne di destra?', 'E se la tabella di destra è vuota?']) {
+    const questions = ['Cosa intendi per colonne di destra?', 'E se la tabella di destra è vuota?'];
+    for (const [index, question] of questions.entries()) {
+      await expect(client.askExerciseClarification(projectId, { commandId: newCommandId(), exerciseId, question: '   ', draft })).rejects.toThrow();
       await client.askExerciseClarification(projectId, { commandId: newCommandId(), exerciseId, question, draft });
-      const view = await eventually(() => client.getExercise(projectId, exerciseId), (current) => JSON.stringify(current).includes(question), 'Clarification was not recorded.');
+      const view = await eventually(
+        () => client.getExercise(projectId, exerciseId),
+        (current) => current.clarifications?.[index]?.status === 'explained',
+        'Clarification was not explained.',
+      );
       // Still the same administration, still waiting for the answer, the draft untouched.
       expect(view.phase).toBe('awaiting_answer');
-      expect(JSON.stringify(view)).toContain(draft);
+      if (view.phase !== 'awaiting_answer') throw new Error('Missing awaiting exercise');
+      expect(view).toMatchObject({ exerciseId, draft });
+      expect(view.subphase).toBeUndefined();
+      expect(view.clarifications).toHaveLength(index + 1);
+      expect(view.clarifications?.[index]).toMatchObject({ round: index + 1, question, explanation: expect.stringContaining(`Chiarimento numero ${index + 1}`) });
+      expect(view.clarifications?.[index]?.explainedAt).toBeDefined();
     }
+    // The Tutor saw the item and the question, never the reference answer nor the criteria.
+    expect(clarificationInputs).toHaveLength(2);
+    for (const input of clarificationInputs) {
+      expect(input).toContain('colonne di destra');
+      expect(input).not.toContain(openItem.referenceAnswer);
+      expect(input).not.toContain('Collega i NULL');
+    }
+    // The item stays in the pool: no retirement, no replacement preparation.
+    const project = await client.getProject(projectId);
+    expect(project.exercisePreparations?.find((entry) => entry.itemId === 'e11-clarify')).toMatchObject({ status: 'admitted' });
     verdict = { criteria: [{ id: 'c1', met: true, quote: 'righe di sinistra restano' }, { id: 'c2', met: true, quote: 'NULL senza corrispondenza' }], misconceptions: [], flags: [] };
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: 'Le righe di sinistra restano, NULL senza corrispondenza.' } } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
@@ -190,5 +221,8 @@ describe('E11 acceptance: «Non lo so» and clarifications are explicit and keep
     if (evaluated.phase !== 'evaluated') throw new Error('Missing evaluated exercise');
     expect(evaluated.evidence).toMatchObject({ outcome: 'pass', afterClarification: true });
     expect(JSON.stringify(evaluated)).toContain('vale come pratica, non come prova');
-  }, 120_000);
+    // A real answer counts for first exploration, but the evidence measures neither memory nor current mastery.
+    expect(evaluated.learning).toMatchObject({ projections: { targets: [{ targetId: 't1', firstAttemptAt: expect.any(String) }] } });
+    expect(JSON.stringify(evaluated.memory)).not.toContain(evaluated.evidence.evidenceId);
+  }, 180_000);
 });

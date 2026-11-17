@@ -126,6 +126,7 @@ import {
   type ResyncEvent,
 } from '@mentat/contract';
 import {
+  AskExerciseClarificationRequestSchema,
   CloseExerciseDifficultyRequestSchema,
   CommandReceiptSchema,
   CompletedReceiptSchema,
@@ -133,6 +134,7 @@ import {
   ReserveReviewBudgetRequestSchema,
   RetryExerciseEvaluationRequestSchema,
   SubmitExerciseAnswerRequestSchema,
+  type AskExerciseClarificationRequest,
   type CloseExerciseDifficultyRequest,
   type CommandReceipt,
   type CompletedReceipt,
@@ -562,6 +564,12 @@ export class MentatClient {
   async retryExerciseEvaluation(projectId: string, input: RetryExerciseEvaluationRequest): Promise<CommandReceipt> {
     if (!Value.Check(RetryExerciseEvaluationRequestSchema, input)) throw new TypeError('Invalid retry-exercise-evaluation command.');
     return this.projectCommand(projectId, 'retry_exercise_evaluation', input);
+  }
+
+  /** «La domanda non è chiara»: opens a clarification round on the same administration. */
+  async askExerciseClarification(projectId: string, input: AskExerciseClarificationRequest): Promise<CommandReceipt> {
+    if (!Value.Check(AskExerciseClarificationRequestSchema, input)) throw new TypeError('Invalid ask-exercise-clarification command.');
+    return this.projectCommand(projectId, 'ask_exercise_clarification', input);
   }
 
   async reserveReviewBudget(projectId: string, input: ReserveReviewBudgetRequest): Promise<CommandReceipt> {
