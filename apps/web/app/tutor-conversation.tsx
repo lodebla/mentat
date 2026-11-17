@@ -6,6 +6,7 @@ import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import type { ProvisionalDisplay } from './provisional-state';
 import { ExercisePanel } from './exercise-panel';
 import { StaticArtifactDisplay } from './static-artifact';
+import { CodeCitations } from './code-citations';
 
 export function TutorConversation({ snapshot, provisionals }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[] }) {
   const client = useMemo(() => new MentatClient(), []);
@@ -88,7 +89,7 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
       {snapshot.conversation?.status === 'failed' && <div role="alert"><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account">Account</a></>}</p><button type="button" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
     {!sessionId ? <p>Scegli un nodo dalla mappa per iniziare.</p> : <>
       <div aria-live="polite" aria-relevant="additions text">
-        {conversation.map((entry) => <div key={entry.entryId} style={entry.interrupted ? { opacity: 0.65 } : undefined}><p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>{entry.interrupted && <p>risposta interrotta</p>}{entry.artifacts?.map((artifact) => <StaticArtifactDisplay key={artifact.artifactId} artifact={artifact} />)}</div>)}
+        {conversation.map((entry) => <div key={entry.entryId} style={entry.interrupted ? { opacity: 0.65 } : undefined}><p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>{entry.interrupted && <p>risposta interrotta</p>}{entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} />}{entry.artifacts?.map((artifact) => <div key={artifact.artifactId}><StaticArtifactDisplay artifact={artifact} />{artifact.citations && <CodeCitations citations={artifact.citations} projectId={snapshot.projectId} />}</div>)}</div>)}
       </div>
       {snapshot.conversation?.reads?.filter((read) => !provisionals.some((provisional) => provisional.state === 'reading' && provisional.turnId === read.turnId)).map((read) => <details key={read.turnId} className="tutor-reads">
         <summary>Ha letto {read.sources.length} {read.sources.length === 1 ? 'fonte' : 'fonti'} <span aria-hidden="true">▸</span></summary>
