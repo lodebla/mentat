@@ -45,7 +45,7 @@ const reviewerInputs: string[] = [];
 // What the isolated Tutor round of each clarification was sent.
 const clarificationInputs: string[] = [];
 type ReviewerStep = 'invalid_quote' | 'server_error' | 'unauthorized' | 'wrong_tool' | 'two_tools';
-let reviewerSteps: ReviewerStep[] = [];
+const reviewerSteps: ReviewerStep[] = [];
 
 async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 40_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
@@ -132,27 +132,6 @@ describe('E11 acceptance: «Non lo so» and clarifications are explicit and keep
     await environment?.close();
     if (server) { const closed = once(server, 'close'); server.close(); await closed; }
   }, 60_000);
-
-  async function submitOpen(text: string, itemId: string) {
-    if (itemId !== openItem.itemId) {
-      // The pool does not hand out the same item twice in a row: prepare a fresh one for each further attempt.
-      itemToPrepare = { ...openItem, itemId };
-      await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-      await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.some((entry) => entry.itemId === itemId && entry.status === 'admitted') ?? false, 'Further open item was not prepared.');
-    }
-    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
-    const exerciseId = receipt.refs.exerciseId!;
-    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text } } });
-    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
-    return exerciseId;
-  }
-
-  async function answerOpen(text: string, itemId: string) {
-    const exerciseId = await submitOpen(text, itemId);
-    const evaluated = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Open answer was not evaluated.');
-    if (evaluated.phase !== 'evaluated') throw new Error('Missing evaluated exercise');
-    return evaluated;
-  }
 
   async function administerFresh(itemId: string) {
     itemToPrepare = { ...openItem, itemId };
