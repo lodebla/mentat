@@ -153,6 +153,10 @@ export const ExerciseFailureReasonSchema = Type.Union([
   Type.Literal('invalid_item'),
 ]);
 
+/** Learner-facing wording of every technical failure: never a grade, always retryable on the same answer. */
+export const EXERCISE_FAILURE_MESSAGE = 'Valutazione non disponibile: non è un tuo errore';
+export const EXERCISE_RETRY_LABEL = 'Riprova valutazione';
+
 /** Per-phase view of one administration. Solution, criteria and outcome exist only in `evaluated`. */
 export const ExerciseViewSchema = Type.Union([
   Type.Object(
@@ -219,7 +223,11 @@ export const ExerciseViewSchema = Type.Union([
       ...submitted,
       phase: Type.Literal('error'),
       difficulty: ClosedDifficultySchema,
-      failure: Type.Object({ reason: ExerciseFailureReasonSchema }, { additionalProperties: false }),
+      failure: Type.Object({
+        reason: ExerciseFailureReasonSchema,
+        message: Type.Literal(EXERCISE_FAILURE_MESSAGE),
+        retryLabel: Type.Literal(EXERCISE_RETRY_LABEL),
+      }, { additionalProperties: false }),
     },
     { additionalProperties: false },
   ),

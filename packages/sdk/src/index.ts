@@ -43,6 +43,10 @@ import {
   StartTutorRequestSchema,
   StopTutorRequestSchema,
   StopTutorReceiptSchema,
+  RecordArtifactInteractionRequestSchema,
+  RecordArtifactInteractionReceiptSchema,
+  type RecordArtifactInteractionRequest,
+  type RecordArtifactInteractionReceipt,
   type StopTutorRequest,
   type StopTutorReceipt,
   ProjectSnapshotSchema,
@@ -547,6 +551,15 @@ export class MentatClient {
       `/api/projects/${encodeURIComponent(projectId)}/commands/stop_turn`,
       { method: 'POST', body: JSON.stringify(input) },
       StopTutorReceiptSchema,
+    );
+  }
+  /** Records the step reached in a block; the block shows it again after a reload. Never evidence. */
+  async recordArtifactInteraction(projectId: string, input: RecordArtifactInteractionRequest): Promise<RecordArtifactInteractionReceipt> {
+    if (!Value.Check(RecordArtifactInteractionRequestSchema, input)) throw new TypeError('Invalid artifact interaction command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/record_artifact_interaction`,
+      { method: 'POST', body: JSON.stringify(input) },
+      RecordArtifactInteractionReceiptSchema,
     );
   }
   async startTutor(projectId: string, input: StartTutorRequest): Promise<AcceptedReceipt> {

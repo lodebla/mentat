@@ -57,7 +57,7 @@ function restoredDraft(exercise: ExerciseView): { selected: string[]; values: Re
   } catch { return { selected: [], values: {}, text: '' }; }
 }
 
-export function ExercisePanel({ exercise, client }: { exercise: ExerciseView; client: MentatClient }) {
+export function ExercisePanel({ exercise, client, providerBusy }: { exercise: ExerciseView; client: MentatClient; providerBusy?: string | undefined }) {
   const item = exercise.item;
   const [initial] = useState(() => restoredDraft(exercise));
   const [selected, setSelected] = useState<string[]>(initial.selected);
@@ -128,7 +128,7 @@ export function ExercisePanel({ exercise, client }: { exercise: ExerciseView; cl
   const solution = exercise.phase === 'evaluated' && exercise.solution ? exercise.solution as unknown as ExerciseItem : null;
   const elements = exercise.phase === 'evaluated' && solution ? elementResults(solution, exercise.answer) : [];
   const clarifying = exercise.phase === 'awaiting_answer' && exercise.subphase === 'clarification';
-  return <section className="exercise-panel" aria-label="Esercizio" data-testid="exercise-panel">
+  return <section className="exercise-panel" aria-label="Esercizio" data-testid="exercise-panel" data-exercise-id={exercise.exerciseId}>
     <h3 ref={heading} tabIndex={-1}>{exercise.phase === 'difficulty_pending' ? 'Quanto ti è sembrato difficile?' : exercise.phase === 'evaluated' ? resultTitle : item.prompt}</h3>
     {exercise.difficultyNotice === 'band_unavailable' && <p>Fascia richiesta non disponibile: viene usata quella idonea più vicina.</p>}
     {exercise.phase === 'awaiting_answer' && <>
@@ -165,6 +165,7 @@ export function ExercisePanel({ exercise, client }: { exercise: ExerciseView; cl
     </>}
     {exercise.phase === 'difficulty_pending' && <div className="exercise-difficulty" role="group" aria-label="Difficoltà percepita">{([['easy', 'Facile'], ['effortful', 'Impegnativo'], ['very_hard', 'Molto difficile'], ['cannot_say', 'Non so dirlo']] as const).map(([choice, label]) => <button data-testid={`exercise-difficulty-${choice}`} type="button" key={choice} disabled={busy} onClick={() => void difficulty(choice)}>{label}</button>)}</div>}
     {exercise.phase === 'evaluating' && <p role="status" data-testid="exercise-evaluating">Valutazione in corso… {elapsed} s</p>}
+    {exercise.phase === 'evaluating' && providerBusy && <p role="status" data-testid="exercise-provider-busy">{providerBusy}</p>}
     {exercise.phase === 'evaluated' && <div role="status" data-testid="exercise-result">
       {exercise.evidence.note && <p data-testid="exercise-result-note">{exercise.evidence.note}</p>}
       <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" />{exercise.evidence.outcome === 'pass' ? <path d="m7 12 3 3 7-7" /> : exercise.evidence.outcome === 'partial' ? <path d="M6 12h12" /> : <path d="m8 8 8 8m0-8-8 8" />}</svg>
@@ -178,7 +179,7 @@ export function ExercisePanel({ exercise, client }: { exercise: ExerciseView; cl
         {solution && solutionLines(solution).map((line, index) => <p key={index}>Soluzione: {line}</p>)}
       </>}
     </div>}
-    {exercise.phase === 'error' && <div role="alert"><p>Valutazione non disponibile: non è un tuo errore</p><button data-testid="exercise-retry" type="button" disabled={busy} onClick={() => { setBusy(true); void client.retryExerciseEvaluation(exercise.projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId }).catch(() => setMessage('Valutazione non riavviata. Riprova.')).finally(() => setBusy(false)); }}>Riprova valutazione</button></div>}
+    {exercise.phase === 'error' && <div role="alert"><p>{exercise.failure.message}</p><button data-testid="exercise-retry" type="button" disabled={busy} onClick={() => { setBusy(true); void client.retryExerciseEvaluation(exercise.projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId }).catch(() => setMessage('Valutazione non riavviata. Riprova.')).finally(() => setBusy(false)); }}>{exercise.failure.retryLabel}</button></div>}
     {message && <p role="alert">{message}</p>}
   </section>;
 }

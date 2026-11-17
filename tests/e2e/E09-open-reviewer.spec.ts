@@ -16,6 +16,8 @@ let endpoint = '';
 const performanceId = crypto.randomUUID();
 let reviewerCalls = 0;
 const tutorRequests: string[] = [];
+// The reviewer answers only once the browser has shown the evaluation in progress.
+const reviewerGate = Promise.withResolvers<void>();
 
 test.beforeAll(async () => {
   provider = createServer((request, response) => {
@@ -33,10 +35,14 @@ test.beforeAll(async () => {
         : name === 'submit_exercise_draft' ? { item }
         : name === 'submit_solver_feedback' ? { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
         : { decision: 'keep', rationale: 'Scenario applicativo determinabile.', unresolvedSubstantialIssue: false, item };
-      response.writeHead(200, { 'content-type': 'text/event-stream' });
-      response.write(`data: ${JSON.stringify({ id: 'e09', object: 'chat.completion.chunk', created: 1, model: 'e09', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: null }] })}\n\n`);
-      response.write('data: {"id":"e09","object":"chat.completion.chunk","created":1,"model":"e09","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
-      response.end('data: [DONE]\n\n');
+      const reply = () => {
+        response.writeHead(200, { 'content-type': 'text/event-stream' });
+        response.write(`data: ${JSON.stringify({ id: 'e09', object: 'chat.completion.chunk', created: 1, model: 'e09', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: null }] })}\n\n`);
+        response.write('data: {"id":"e09","object":"chat.completion.chunk","created":1,"model":"e09","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
+        response.end('data: [DONE]\n\n');
+      };
+      if (name === 'submit_verdict') void reviewerGate.promise.then(reply);
+      else reply();
     });
   });
   provider.listen(0, '127.0.0.1');
@@ -98,6 +104,8 @@ test('an L3 open answer gets a reviewer outcome, with original text and didactic
   await expect(panel.getByRole('heading', { name: 'Quanto ti è sembrato difficile?' })).toBeFocused();
   await expect(panel.getByText('Corretta', { exact: true })).toHaveCount(0);
   await panel.getByRole('button', { name: 'Non so dirlo', exact: true }).click();
+  await expect(panel.getByTestId('exercise-evaluating')).toContainText(/Valutazione in corso… \d+ s/);
+  reviewerGate.resolve();
   await expect(panel.getByRole('heading', { name: 'Corretta', exact: true })).toBeFocused();
   await expect(panel.getByText(`La tua risposta: ${answer}`, { exact: true })).toBeVisible();
   await expect(panel.getByText(/Soluzione:/)).toHaveCount(0);
