@@ -84,6 +84,7 @@ export const LearnerExerciseItemSchema = Type.Object({
   snapshotId: Type.Optional(Type.String()),
   artifacts: Type.Optional(Type.Array(Type.Object({ type: Type.String(), goal: Type.String() }, { additionalProperties: false }))),
   multiple: Type.Optional(Type.Boolean()),
+  instruction: Type.Optional(Type.Literal('Seleziona tutte le risposte corrette')),
   options: Type.Optional(Type.Array(LearnerOptionSchema)),
   leftItems: Type.Optional(Type.Array(LearnerOptionSchema)),
   rightOptions: Type.Optional(Type.Array(LearnerOptionSchema)),

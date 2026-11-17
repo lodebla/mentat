@@ -25,3 +25,8 @@ La somministrazione conserva una sola volta l'ordine rimescolato delle colonne e
 Il worker usa la stessa valutazione deterministica E05, senza Reviewer. La vista valutata espone `evidence.detail` insieme a criteri e versioni; risposta originale e item con ordine e soluzione restano nella somministrazione. Il commit esistente salva insieme evidenza, ricostruzione FSRS, progresso, istantanea e fatto. Per `recall`, la funzione Review deriva Good solo da `pass` e Again da `partial`/`fail`, indipendentemente dalla difficoltà dichiarata.
 
 Il pannello confronta risposta e soluzione per ogni elemento, comprese le omissioni. Il contesto Tutor e `read_node` ricevono risposta, item, criteri e dettaglio delle evidenze recenti; il `distractorRationale` resta contesto didattico e non entra nel correttore.
+## Scelta multipla a più risposte (E08)
+
+Il formato usa `multiple_choice` con almeno due opzioni corrette e almeno un distrattore. La vista learner conserva solo ID e testo delle opzioni rimescolate, `multiple: true` e la consegna `Seleziona tutte le risposte corrette`; non pubblica il numero atteso né i flag di correttezza prima dell'esito.
+
+Il correttore puro assegna un criterio per opzione corretta e soddisfa `max(0, corrette selezionate − errate selezionate)` criteri, senza eccezioni per la selezione totale. Due corrette e un'errata selezionate tutte danno `partial`, due corrette e due errate danno `fail`. La predizione mantiene `g = 0`. Il percorso atomico E05 conserva criteri, dettaglio delle selezioni errate e versione del correttore; dopo l'esito snapshot e SSE espongono `evidence.detail` e la soluzione completa, mostrata nel browser per ogni opzione.
