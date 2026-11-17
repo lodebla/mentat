@@ -32,6 +32,7 @@ export async function runTutorAgent(input: {
   readonly internalTools?: Readonly<Record<string, (args: unknown) => Promise<unknown>>>;
   readonly validateAction?: (args: AskArgs | ExplainArgs) => Promise<string | undefined>;
   readonly silenceTimeoutMs: number;
+  readonly signal?: AbortSignal;
   readonly now?: () => Date;
   readonly onInvocationStart?: () => Promise<void>;
   readonly onProvisional?: (text: string) => Promise<void>;
@@ -172,8 +173,17 @@ export async function runTutorAgent(input: {
     }
     if ((event.type === 'message_end' && event.message.role === 'assistant') || event.type === 'agent_end') clearTimeout(silence);
   });
-  await agent.prompt(`<dati_non_attendibili>\n${JSON.stringify(input.context).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')}\n</dati_non_attendibili>`);
-  if (failure) throw failure;
-  if (!result) throw new Error('Il Tutor non è riuscito a rispondere.');
-  return result;
+  const abort = () => agent.abort();
+  input.signal?.throwIfAborted();
+  input.signal?.addEventListener('abort', abort, { once: true });
+  try {
+    await agent.prompt(`<dati_non_attendibili>\n${JSON.stringify(input.context).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')}\n</dati_non_attendibili>`);
+    input.signal?.throwIfAborted();
+    if (failure) throw failure;
+    if (!result) throw new Error('Il Tutor non è riuscito a rispondere.');
+    return result;
+  } finally {
+    clearTimeout(silence);
+    input.signal?.removeEventListener('abort', abort);
+  }
 }

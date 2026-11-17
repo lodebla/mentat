@@ -316,7 +316,7 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
       await lock.query('BEGIN');
       await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
       release.resolve();
-      await expect.poll(async () => (await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows[0]?.raw_output).toEqual({ action: action.name, args: action.args });
+      await expect.poll(async () => (await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.refs.turnId])).rows[0]?.raw_output).toEqual({ action: action.name, args: action.args });
       await environment.killWeb();
       await lock.query('COMMIT');
       await environment.restart();

@@ -9,11 +9,11 @@ type Queryable = Pool | PoolClient;
 export async function readConversation(client: Queryable, projectId: string, requestedSessionId?: string): Promise<Record<string, unknown>> {
   const active = requestedSessionId ? null : await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [projectId]);
   const sessionId = requestedSessionId ?? active?.rows[0]?.id ?? null;
-  const entries = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null; interrupted: boolean; citations: CodeCitation[] }>(
-    'SELECT id, session_id, seq, author, text, action, options, interrupted, citations FROM tutor_entries WHERE session_id = $1 ORDER BY seq', [sessionId],
+  const entries = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[] }>(
+    'SELECT id, session_id, seq, author, text, action, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations FROM tutor_entries WHERE session_id = $1 ORDER BY seq', [sessionId],
   ) : { rows: [] };
-  const latest = sessionId ? await client.query<{ status: string; unavailability: string | null; retry_after_ms: number | null; completed_at: Date | null }>(
-    `SELECT t.status, COALESCE(t.failure_unavailability, attempt.unavailability) AS unavailability, attempt.retry_after_ms, attempt.completed_at
+  const latest = sessionId ? await client.query<{ id: string; status: string; stopped_by_learner: boolean; unavailability: string | null; retry_after_ms: number | null; completed_at: Date | null }>(
+    `SELECT t.id, t.status, t.stopped_by_learner, COALESCE(t.failure_unavailability, attempt.unavailability) AS unavailability, attempt.retry_after_ms, attempt.completed_at
      FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id = t.id
      LEFT JOIN LATERAL (SELECT unavailability, retry_after_ms, completed_at FROM provider_attempts
        WHERE tutor_turn_id=t.id ORDER BY attempt_number DESC LIMIT 1) attempt ON true
@@ -28,7 +28,7 @@ export async function readConversation(client: Queryable, projectId: string, req
   const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[] }>(
     'SELECT id, entry_id, type, status, source, svg, semantic_summary, citations FROM static_artifacts WHERE session_id=$1 ORDER BY id', [sessionId],
   ) : { rows: [] };
-  const status = latest.rows[0]?.status;
+  const status = latest.rows[0]?.stopped_by_learner ? 'stopped' : latest.rows[0]?.status;
   const failure = latest.rows[0];
   const unavailable = status === 'failed' ? failure?.unavailability : undefined;
   const unavailability = unavailable === 'provider_busy' || unavailable === 'quota_exhausted' || unavailable === 'reconnect_required' ? unavailable : undefined;
@@ -41,14 +41,21 @@ export async function readConversation(client: Queryable, projectId: string, req
         : failure?.unavailability
           ? 'La configurazione del Tutor non è valida: contatta l’amministratore'
           : 'Il Tutor non è riuscito a rispondere';
-  return { sessionId, status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle', ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message } : {}), ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}), entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text, ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}),
-    ...(entry.citations.length ? { citations: entry.citations } : {}),
-    ...(artifacts.rows.some((artifact) => artifact.entry_id === entry.id) ? { artifacts: artifacts.rows.filter((artifact) => artifact.entry_id === entry.id).map((artifact) => ({
-    artifactId: artifact.id, type: artifact.type, status: artifact.status,
-    ...(artifact.citations.length ? { citations: artifact.citations } : {}),
-    ...(artifact.status === 'ready' ? { source: artifact.source, svg: artifact.svg, semanticSummary: artifact.semantic_summary } : {}),
-    note: artifact.status === 'ready' ? 'Controllato che funzioni, non che sia corretto' : artifact.status === 'fallback' ? 'Non è stato possibile preparare l’artefatto dopo i tentativi disponibili. Prosegui con il testo.' : 'Sto preparando il diagramma…',
-  })) } : {}) })) };
+  return { sessionId, ...(latest.rows[0] ? { turnId: latest.rows[0].id } : {}),
+    status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle',
+    ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message } : {}),
+    ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}),
+    entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text,
+      ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.stopped_by_learner ? { interruptionReason: 'fermata da te' } : {}),
+      ...(entry.author === 'learner' ? { delivery: entry.delivery_status } : {}), ...(entry.reply_to_entry_id ? { replyToEntryId: entry.reply_to_entry_id } : {}),
+      ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}),
+      ...(entry.citations.length ? { citations: entry.citations } : {}),
+      ...(artifacts.rows.some((artifact) => artifact.entry_id === entry.id) ? { artifacts: artifacts.rows.filter((artifact) => artifact.entry_id === entry.id).map((artifact) => ({
+        artifactId: artifact.id, type: artifact.type, status: artifact.status,
+        ...(artifact.citations.length ? { citations: artifact.citations } : {}),
+        ...(artifact.status === 'ready' ? { source: artifact.source, svg: artifact.svg, semanticSummary: artifact.semantic_summary } : {}),
+        note: artifact.status === 'ready' ? 'Controllato che funzioni, non che sia corretto' : artifact.status === 'fallback' ? 'Non è stato possibile preparare l’artefatto dopo i tentativi disponibili. Prosegui con il testo.' : 'Sto preparando il diagramma…',
+      })) } : {}) })) };
 }
 
 /** A visible interruption is product history, independent of expiring provider logs. */
@@ -56,10 +63,11 @@ export async function recordTutorInterruption(pool: Pool, turnId: string, attemp
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await client.query('SELECT 1 FROM projects WHERE id=(SELECT project_id FROM tutor_turns WHERE id=$1) FOR UPDATE', [turnId]);
     const turn = await client.query<{ project_id: string; session_id: string }>(
       `SELECT t.project_id, t.session_id FROM tutor_turns t JOIN projects p ON p.id=t.project_id
        JOIN learning_sessions s ON s.id=t.session_id
-       WHERE t.id=$1 AND t.status='running' AND s.status='active' AND p.activation_version=t.activation_version FOR UPDATE OF p`, [turnId]);
+       WHERE t.id=$1 AND t.status='running' AND s.status='active' AND p.activation_version=t.activation_version`, [turnId]);
     const row = turn.rows[0];
     if (row) {
       const inserted = await client.query(
@@ -96,13 +104,21 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (!session.rowCount) return { kind: 'not_found' };
     const active = await scope.client.query<{ id: string }>("SELECT id FROM tutor_turns WHERE session_id = $1 AND status IN ('accepted', 'running')", [sessionId]);
     if (active.rows[0]) {
-      if (!retry) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: active.rows[0].id, message: 'The tutor is responding.' };
-      const existing = await scope.client.query<{ receipt: Record<string, unknown>; seq: number }>(
-        "SELECT receipt, seq FROM commands WHERE project_id=$1 AND receipt->>'workId'=$2 ORDER BY seq DESC LIMIT 1", [projectId, active.rows[0].id]);
-      const saved = existing.rows[0];
-      if (!saved) throw new Error('Active tutor turn has no receipt.');
-      await storeCommand(scope, saved.receipt, saved.seq, null);
-      return { kind: 'accepted', receipt: saved.receipt, queueWorkId: null };
+      if (!retry && text === undefined) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: active.rows[0].id, message: 'The tutor is responding.' };
+      if (text !== undefined) {
+        const entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId: active.rows[0].id, text, delivery: 'queued' });
+        const refs = { projectId, sessionId, turnId: active.rows[0].id, entryId };
+        const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
+        const receipt = { status: 'completed', commandId, projectId, refs, seq: event.seq, completedAt: now.toISOString() };
+        await storeCommand(scope, receipt, event.seq, null);
+        return { kind: 'completed', receipt, queueWorkId: null };
+      }
+      const latest = await scope.client.query<{ seq: number }>('SELECT max(seq)::int AS seq FROM project_events WHERE project_id=$1', [projectId]);
+      const existing = await scope.client.query<{ receipt: Record<string, unknown> }>(
+        "SELECT receipt FROM commands WHERE project_id=$1 AND receipt->>'workId'=$2 ORDER BY seq LIMIT 1", [projectId, active.rows[0].id]);
+      const receipt = existing.rows[0]?.receipt ?? { status: 'accepted', commandId, projectId, refs: { projectId, sessionId, turnId: active.rows[0].id }, workId: active.rows[0].id, seq: latest.rows[0]!.seq, acceptedAt: now.toISOString() };
+      await storeCommand(scope, receipt, latest.rows[0]!.seq, null);
+      return { kind: 'accepted', receipt, queueWorkId: null };
     }
     let confirmedReads: unknown[] = [];
     if (retry) {
@@ -118,16 +134,82 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
       if (existing.rows[0]) return { kind: 'conflict', conflictType: 'tutor_already_started', factId: existing.rows[0].id, message: 'The conversation has already started.' };
     }
     const turnId = randomUUID();
-    const entryId = text === undefined ? undefined : randomUUID();
+    let entryId: string | undefined;
     await scope.client.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at, confirmed_reads) VALUES ($1,$2,$3,$4,$5,'accepted',$6,$7::jsonb)", [turnId, sessionId, projectId, accountId, version, now, JSON.stringify(confirmedReads)]);
-    if (text !== undefined && entryId) {
-      const next = await scope.client.query<{ seq: number }>('SELECT (COALESCE(max(seq), 0) + 1)::int AS seq FROM project_events WHERE project_id = $1', [projectId]);
-      await scope.client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text) VALUES ($1,$2,$3,$4,$5,'learner',$6)", [entryId, sessionId, projectId, turnId, next.rows[0]!.seq, text]);
-    }
+    await scope.client.query("UPDATE tutor_entries SET turn_id=$2, delivery_status='delivered' WHERE session_id=$1 AND delivery_status='queued'", [sessionId, turnId]);
+    if (text !== undefined) entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: 'delivered' });
     const refs = { projectId, sessionId, turnId, ...(entryId ? { entryId } : {}) };
     const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
-    const receipt = { status: 'accepted', commandId, projectId, refs, workId: turnId, seq: event.seq, acceptedAt: now.toISOString() };
+    const receipt = text === undefined
+      ? { status: 'accepted', commandId, projectId, refs, workId: turnId, seq: event.seq, acceptedAt: now.toISOString() }
+      : { status: 'completed', commandId, projectId, refs, seq: event.seq, completedAt: now.toISOString() };
     await storeCommand(scope, receipt, event.seq, null);
-    return { kind: 'accepted', receipt, queueWorkId: null };
+    return { kind: text === undefined ? 'accepted' : 'completed', receipt, queueWorkId: null };
+  });
+}
+
+async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered' }): Promise<string> {
+  const entryId = randomUUID();
+  await client.query(
+    `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, delivery_status, reply_to_entry_id)
+     VALUES ($1,$2,$3,$4,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$3),'learner',$5,$6,
+       (SELECT a.id FROM tutor_entries a WHERE a.session_id=$2 AND a.action='ask'
+        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id=a.session_id AND r.author='learner' AND r.seq>a.seq) ORDER BY a.seq DESC LIMIT 1))`,
+    [entryId, input.sessionId, input.projectId, input.turnId, input.text, input.delivery]);
+  return entryId;
+}
+
+/** Caller holds the project lock; delivery and the following turn are one durable transition. */
+export async function deliverQueuedTutorMessages(client: PoolClient, sessionId: string, now: Date): Promise<string | null> {
+  const session = await client.query<{ project_id: string; account_id: string; activation_version: number }>(
+    `SELECT s.project_id,s.account_id,p.activation_version FROM learning_sessions s JOIN projects p ON p.id=s.project_id
+     WHERE s.id=$1 AND s.status='active'
+       AND NOT EXISTS (SELECT 1 FROM tutor_turns WHERE session_id=$1 AND status IN ('accepted','running'))
+       AND NOT EXISTS (SELECT 1 FROM exercise_administrations WHERE project_id=s.project_id
+         AND (session_id=$1 OR session_id IS NULL) AND evaluation_status IN ('awaiting_answer','pending'))
+       AND EXISTS (SELECT 1 FROM tutor_entries WHERE session_id=$1 AND delivery_status='queued')`, [sessionId]);
+  const row = session.rows[0];
+  if (!row) return null;
+  const turnId = randomUUID();
+  await client.query("INSERT INTO tutor_turns (id,session_id,project_id,account_id,activation_version,status,started_at) VALUES ($1,$2,$3,$4,$5,'accepted',$6)", [turnId, sessionId, row.project_id, row.account_id, row.activation_version, now]);
+  await client.query("UPDATE tutor_entries SET turn_id=$2,delivery_status='delivered' WHERE session_id=$1 AND delivery_status='queued'", [sessionId, turnId]);
+  return turnId;
+}
+
+export async function stopTutor(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId: string; turnId: string; expectedActivationVersion: number; now: Date }): Promise<CommandOutcome> {
+  const { accountId, projectId, commandId, sessionId, turnId, expectedActivationVersion, now } = input;
+  return runCommand(pool, { accountId, projectId, commandId, commandType: 'stop_turn', payload: { sessionId, turnId, expectedActivationVersion }, now }, async (scope) => {
+    const project = await scope.client.query<{ activation_version: number }>('SELECT activation_version FROM projects WHERE id=$1', [projectId]);
+    const version = project.rows[0]!.activation_version;
+    if (version !== expectedActivationVersion) return { kind: 'stale', currentVersion: version };
+    const turn = await scope.client.query<{ status: string }>(
+      `SELECT t.status FROM tutor_turns t JOIN learning_sessions s ON s.id=t.session_id
+       WHERE t.id=$1 AND t.session_id=$2 AND t.project_id=$3 AND s.status='active'`, [turnId, sessionId, projectId]);
+    const row = turn.rows[0];
+    if (!row) return { kind: 'not_found' };
+    const refs: Record<string, string> = { projectId, sessionId, turnId };
+    let seq: number;
+    const open = row.status === 'accepted' || row.status === 'running';
+    if (open) {
+      await scope.client.query("UPDATE tutor_turns SET status='failed',stopped_by_learner=true,completed_at=$2,provider_wait_ms=NULL WHERE id=$1", [turnId, now]);
+      const entryId = randomUUID();
+      refs.entryId = entryId;
+      await scope.client.query(
+        `INSERT INTO tutor_entries (id,session_id,project_id,turn_id,seq,author,text,interrupted,stopped_by_learner)
+         VALUES ($1,$2,$3,$4,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$3),'tutor',
+           COALESCE((SELECT partial_text FROM provider_attempts WHERE tutor_turn_id=$4 AND NOT partial_text_retracted ORDER BY attempt_number DESC LIMIT 1),''),true,true)`,
+        [entryId, sessionId, projectId, turnId]);
+      await scope.client.query("UPDATE provider_attempts SET status='failed',attempt_class='failed',cause='stopped',completed_at=$2 WHERE tutor_turn_id=$1 AND status='sending'", [turnId, now]);
+      const nextTurnId = await deliverQueuedTutorMessages(scope.client, sessionId, now);
+      if (nextTurnId) refs.nextTurnId = nextTurnId;
+      const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId, sessionId) });
+      seq = event.seq;
+    } else {
+      const latest = await scope.client.query<{ seq: number }>('SELECT max(seq)::int AS seq FROM project_events WHERE project_id=$1', [projectId]);
+      seq = latest.rows[0]!.seq;
+    }
+    const receipt = { status: 'completed', commandId, projectId, refs, seq, completedAt: now.toISOString(), result: open ? 'risposta interrotta: fermata da te' : 'turno già concluso' };
+    await storeCommand(scope, receipt, seq, null);
+    return { kind: 'completed', receipt, queueWorkId: null };
   });
 }
