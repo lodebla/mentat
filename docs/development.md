@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-11-16
+lastUpdated: 2026-11-17
 knowledge:
   - intent
   - observed
@@ -258,6 +258,10 @@ Nei progetti con copia repository corrente il registro aggiunge `list_files({ pa
 `send_tutor_message` accetta `attachments: [{ name, contentBase64 }]`: messaggio e file sono accettati nella stessa transazione (anche se il messaggio va in coda) o rifiutati insieme con 422 `attachment_refused` (`file`, `reason`). `decideAttachments` in `@mentat/engine` applica testo UTF-8 senza byte nulli e i limiti `attachments` di `config/limits.json` (1 MB per file, 10 per messaggio, 20 MB attivi per progetto). I byte stanno in `repository_contents` (indice pg_trgm condiviso), i metadati in `project_attachments` con percorso `allegati/…` e stato `active|archived|deleted`; lo snapshot espone `attachments` e il fatto permanente `hadAttachments` solo dopo il primo allegato, e `contentUrl` restituisce l'originale esatto. Chi crea derivati di un allegato usa `AttachmentSourceRef` con lo stesso `attachmentId` e la propria `derivation`.
 
 Il generatore Roadmap usa lo stesso registro e conserva i risultati delle letture nelle tracce `provider_attempts`, senza consumare le correzioni delle proposte. Un primo import in corso, fallito o annullato blocca la roadmap dal codice. `referenceFacts` verifica file, cartelle e righe prima della validazione Roadmap e dell'approvazione; riferimenti errati rientrano nei budget ordinari di correzione e ripartenza prima del ripiego finale con avvisi. La proiezione `repository_contents.search_text` e il suo indice sono eliminati insieme al contenuto dalla cancellazione mirata del progetto; cancellare una sessione elimina letture e tracce del turno senza eliminare la copia condivisa dal progetto.
+
+`RepositoryReader.resolveReferences` verifica ricorsivamente `codeRefs` e `codeRef` nelle strutture validate, restituendo soltanto citazioni prese dalla copia (percorso, snapshot, intervallo e contenuto) oppure un errore correggibile. Presentazioni e richieste di artefatti passano dallo stesso controllo; `submit_artifact` ammette riferimenti facoltativi, verificati prima del commit del risultato. I blocchi tour non sono ancora eseguibili: il risolutore è già indipendente dalla posizione del riferimento.
+
+Le citazioni sono dati pubblici della conversazione in `tutor_entries.citations` e `static_artifacts.citations`, non estratti dei log tecnici: compaiono solo nei fatti confermati e vengono cancellate con la sessione o il progetto, comprese le copie negli eventi. Il display elimina il solo BOM iniziale e il CR a fine riga, conserva gli spazi e la numerazione originale. Il collegamento apre `/projects/{projectId}/repository?path=...`, lettura autenticata della copia corrente; il frammento nella conversazione resta quello conservato. Prove mirate: `pnpm exec vitest run tests/G12-acceptance.test.ts` e `pnpm test:e2e tests/e2e/G12-citations.spec.ts`.
 
 ### Comandi e ricevute
 
