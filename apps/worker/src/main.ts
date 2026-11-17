@@ -37,6 +37,8 @@ import { processPerformanceProposal } from './performance-proposals';
 import { processRoadmapGeneration } from './roadmap-generation';
 import { processExercisePreparation, scheduleUnlockedExercisePools } from './exercise-preparation';
 import { WorkerSlots } from './worker-slots';
+import { processStaticArtifact } from './static-artifacts';
+import { artifactGenerationQueue } from '@mentat/db';
 
 interface CreateProjectJob {
   readonly workId: string;
@@ -68,11 +70,11 @@ async function dispatchPending(database: DatabaseConnection, boss: PgBoss, clock
     `SELECT w.id, w.work_type, ep.priority FROM work_items w LEFT JOIN exercise_preparations ep ON ep.work_id=w.id
      JOIN accounts a ON a.id = w.account_id
      WHERE w.status = 'accepted' AND w.queued_at IS NULL AND a.deactivated_at IS NULL
-       AND w.work_type IN ('create_project', 'import_repository', 'propose_performances', 'generate_roadmap', 'prepare_exercise')
+       AND w.work_type IN ('create_project', 'import_repository', 'propose_performances', 'generate_roadmap', 'prepare_exercise', 'generate_artifact')
      ORDER BY CASE WHEN ep.priority='background' THEN 1 ELSE 0 END, w.accepted_seq, w.accepted_at`,
   );
   for (const { id, work_type, priority } of pending.rows) {
-    if (work_type === 'propose_performances' || work_type === 'import_repository' || work_type === 'generate_roadmap' || work_type === 'prepare_exercise') {
+    if (work_type === 'propose_performances' || work_type === 'import_repository' || work_type === 'generate_roadmap' || work_type === 'prepare_exercise' || work_type === 'generate_artifact') {
       await claimWorkForQueue(database.pool, id, clock.now(), (client) =>
         boss.send(work_type === 'prepare_exercise' && priority === 'background' ? exerciseBackgroundPreparationQueue : queueForWorkType(work_type), { workId: id }, {
           id: randomUUID(), retryLimit: 0, priority: work_type === 'import_repository' || priority === 'background' ? -1 : 1,
@@ -369,6 +371,8 @@ async function main(): Promise<void> {
   await boss.createQueue(roadmapGenerationQueue);
   await boss.createQueue(exercisePreparationQueue);
   await boss.createQueue(exerciseBackgroundPreparationQueue);
+  await boss.createQueue(artifactGenerationQueue);
+  await database.pool.query(`UPDATE work_items w SET status='accepted', queued_at=NULL, lease_token=NULL WHERE work_type='generate_artifact' AND status IN ('accepted','running') AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id=w.id AND e.completed_at IS NULL)`);
   await boss.createQueue(secretRotationQueue);
   await boss.createQueue(exerciseEvaluationQueue);
   await database.pool.query(`UPDATE work_items w SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE w.work_type IN ('propose_performances', 'generate_roadmap') AND w.status = 'running' AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id = w.id AND e.completed_at IS NULL)`);
@@ -434,6 +438,11 @@ async function main(): Promise<void> {
     if (job?.data && typeof job.data.workId === 'string') {
       const priority = await database.pool.query<{ priority: string }>('SELECT priority FROM exercise_preparations WHERE work_id=$1', [job.data.workId]);
       await slots.run({ jobId: job.id, type: 'prepare_exercise', interactive: priority.rows[0]?.priority === 'interactive', workId: job.data.workId }, () => processExercisePreparation(database, vault, () => clock.now(), job.data.workId));
+    }
+  });
+  await boss.work<CreateProjectJob>(artifactGenerationQueue, { localConcurrency: slots.capacity }, async ([job]) => {
+    if (job?.data && typeof job.data.workId === 'string') {
+      await slots.run({ jobId: job.id, type: 'generate_artifact', interactive: true, workId: job.data.workId }, () => processStaticArtifact(database, vault, () => clock.now(), job.data.workId));
     }
   });
   await boss.work(secretRotationQueue, { localConcurrency: 1 }, async ([job]) => {

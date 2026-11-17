@@ -9,6 +9,7 @@ import { createPiModelSession, createTutorToolRegistry, PiAiInvocationError, REP
 import { configurationUnavailability, observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { enqueueWork, type WebRuntime } from './runtime';
+import { requestStaticArtifacts } from '@mentat/db';
 
 type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; confirmed_reads: { conceptId: string; result: unknown }[] };
 
@@ -98,9 +99,13 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       if (!concept) return 'Nodo non disponibile';
       const targets = roadmap?.targets.filter((target) => target.conceptId === conceptId) ?? [];
       const ids = new Set(targets.map((target) => target.id));
-      const evidence = await pool.query<{ target_id: string; outcome: string; answered_at: Date; criteria: unknown; detail: unknown; answer: unknown; item: unknown }>(
-        `SELECT e.target_id, e.outcome, e.answered_at, e.criteria, e.detail, a.answer, a.item
-         FROM exercise_evidences e JOIN exercise_administrations a ON a.id = e.exercise_id
+      const evidence = await pool.query<{
+        id: string; target_id: string; outcome: string; answered_at: Date; item: unknown; answer: unknown;
+        criteria: unknown; detail: unknown; reviewer_version: string | null; engine_version: string; closed_scorer_version: string | null;
+      }>(
+        `SELECT e.id, e.target_id, e.outcome, e.answered_at, e.criteria, e.detail,
+                e.reviewer_version, e.engine_version, e.closed_scorer_version, a.item, a.answer
+         FROM exercise_evidences e JOIN exercise_administrations a ON a.id=e.exercise_id
          WHERE e.project_id=$1 AND e.account_id=$2 AND e.target_id=ANY($3::text[])
          ORDER BY e.answered_at DESC, e.id DESC LIMIT 10`, [turn.project_id, turn.account_id, [...ids]],
       );
@@ -109,8 +114,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
         availability: learning?.projections.availability.find((item) => item.conceptId === conceptId) ?? null,
         mastery: learning?.projections.mastery.filter((item) => ids.has(item.targetId)) ?? [],
         memory: learning?.projections.memory.filter((item) => ids.has(item.targetId)) ?? [],
-        recentEvidence: evidence.rows.map((row) => ({ targetId: row.target_id, outcome: row.outcome, answeredAt: row.answered_at.toISOString(),
-          answer: row.answer, item: row.item, criteria: row.criteria, detail: row.detail })),
+        recentEvidence: evidence.rows.map((row) => ({
+          evidenceId: row.id, targetId: row.target_id, outcome: row.outcome, answeredAt: row.answered_at.toISOString(),
+          item: row.item, answer: row.answer, criteria: row.criteria, detail: row.detail,
+          reviewerVersion: row.reviewer_version, engineVersion: row.engine_version, closedScorerVersion: row.closed_scorer_version,
+        })),
         recentErrors: evidence.rows.filter((row) => row.outcome !== 'pass').map((row) => ({ targetId: row.target_id, outcome: row.outcome })) };
     };
     const concept = roadmap?.concepts.find((item) => item.id === turn.node_id);
@@ -299,6 +307,7 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       const entryId = randomUUID();
       const options = action.action === 'ask' && 'response' in action.args && action.args.response.kind === 'choice' ? action.args.response.options : null;
       await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb)", [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.presentation.message, action.action, options === null ? null : JSON.stringify(options)]);
+      await requestStaticArtifacts(client, { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: seq.rows[0]!.seq, now: runtime.clock.now(), requests: action.args.presentation.artifacts ?? [] });
       await client.query("UPDATE tutor_turns SET status='completed', completed_at=$2 WHERE id=$1", [turnId, runtime.clock.now()]);
       await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, entryId }, data: await readConversation(client, turn.project_id) });
       if (action.action === 'exercise') {
