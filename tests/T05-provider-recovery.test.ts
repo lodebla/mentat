@@ -1,7 +1,9 @@
 import { once } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createServer, type ServerResponse } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { fixedClock } from '../packages/engine/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -42,7 +44,22 @@ const provider = createServer((request, response) => {
 let environment: TestEnvironment;
 let client: MentatClient;
 let cookie = '';
-const now = new Date('2026-06-01T12:00:00.000Z');
+let now = new Date('2026-06-01T12:00:00.000Z');
+let limitsDirectory = '';
+let limitsFile = '';
+let endpointUrl = '';
+let endpointId = '';
+const limits = JSON.parse(readFileSync(new URL('../config/limits.json', import.meta.url), 'utf8')) as Record<string, unknown>;
+
+function authenticatedClient() {
+  return new MentatClient({ baseUrl: environment.baseUrl!, fetch: async (input, init) => {
+    const headers = new Headers(init?.headers);
+    if (cookie) headers.set('cookie', cookie);
+    const response = await fetch(input, { ...init, headers });
+    cookie = response.headers.get('set-cookie')?.split(';', 1)[0] ?? cookie;
+    return response;
+  } });
+}
 
 async function study(topic: string) {
   const creation = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Repliche', expectedCapabilities: 'Ragionare sul ritardo' } });
@@ -61,18 +78,24 @@ describe('T05 provider recovery through the public API', () => {
     await once(provider, 'listening');
     const address = provider.address();
     if (!address || typeof address === 'string') throw new Error('Provider did not bind');
-    environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: fixedClock(now) });
-    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: async (input, init) => {
-      const headers = new Headers(init?.headers);
-      if (cookie) headers.set('cookie', cookie);
-      const response = await fetch(input, { ...init, headers });
-      cookie = response.headers.get('set-cookie')?.split(';', 1)[0] ?? cookie;
-      return response;
-    } });
+    endpointUrl = `http://127.0.0.1:${address.port}/v1`;
+    limitsDirectory = mkdtempSync(join(tmpdir(), 'mentat-t05-limits-'));
+    limitsFile = join(limitsDirectory, 'limits.json');
+    writeFileSync(limitsFile, JSON.stringify(limits));
+    const previousLimits = process.env.MENTAT_LIMITS_FILE;
+    process.env.MENTAT_LIMITS_FILE = limitsFile;
+    try {
+      environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => now } });
+    } finally {
+      if (previousLimits === undefined) delete process.env.MENTAT_LIMITS_FILE;
+      else process.env.MENTAT_LIMITS_FILE = previousLimits;
+    }
+    client = authenticatedClient();
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 't05-recovery@example.test', password: 'a-t05-recovery-password', birthYear: 1990 });
     await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);
     const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
     const endpoint = credentials.find((entry) => entry.kind === 'provider_endpoint')!;
+    endpointId = endpoint.credentialId;
     await client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} });
     const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'tutor')!;
     await client.acknowledgeProviderDisclosure({ role: 'tutor', disclosureId: disclosure.disclosureId });
@@ -81,6 +104,7 @@ describe('T05 provider recovery through the public API', () => {
     for (const response of responses) response.destroy();
     await environment?.close();
     if (provider.listening) { const closed = once(provider, 'close'); provider.close(); await closed; }
+    if (limitsDirectory) rmSync(limitsDirectory, { recursive: true, force: true });
   }, 60_000);
 
   it('keeps interrupted text as a pedagogical entry and puts the automatic repetition underneath', async () => {
@@ -208,5 +232,117 @@ describe('T05 provider recovery through the public API', () => {
     expect(requests[first + 3]).toContain('confirmedReads');
     expect(requests[first + 3]).toContain('Nodo non disponibile');
     expect(requests.slice(first)).toHaveLength(4);
+  }, 120_000);
+
+  it('repeats once after the configured silence ceiling and preserves the checkpoint', async () => {
+    const focus = await study('Silence ceiling');
+    const first = requests.length;
+    const release = Promise.withResolvers<void>();
+    // Production uses 60 seconds; the same configured timer is shortened at the system boundary.
+    expect(limits.modelSilenceMs).toBe(60_000);
+    writeFileSync(limitsFile, JSON.stringify({ ...limits, modelSilenceMs: 2000, tutorPartialSaveMs: 100 }));
+    replies.push({ interrupt: true, gate: release.promise }, {});
+    try {
+      await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Non arriva altro' });
+      const conversation = await settled(focus.projectId);
+      expect(conversation.status).toBe('idle');
+      expect(conversation.entries.filter((entry) => entry.author === 'tutor')).toEqual([
+        expect.objectContaining({ text: 'La replica parziale', interrupted: true }),
+        expect.objectContaining({ action: 'ask' }),
+      ]);
+      expect(requests.slice(first)).toHaveLength(2);
+    } finally {
+      release.resolve();
+      writeFileSync(limitsFile, JSON.stringify(limits));
+    }
+  }, 120_000);
+
+  it('treats a connection never established as a certain rejection, not a spent fault repetition', async () => {
+    const focus = await study('Connection refused');
+    const address = provider.address();
+    if (!address || typeof address === 'string') throw new Error('Provider did not bind');
+    const closed = once(provider, 'close');
+    provider.close();
+    provider.closeAllConnections();
+    await closed;
+    const first = requests.length;
+    try {
+      const receipt = await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Collegati' });
+      const stream = await fetch(`${environment.baseUrl}/api/projects/${focus.projectId}/events?after=${receipt.seq}&protocol=1`, { headers: { cookie }, signal: AbortSignal.timeout(30_000) });
+      const reader = stream.body!.getReader();
+      let transcript = '';
+      try {
+        while (!transcript.includes('\"kind\":\"provider_busy\"')) {
+          const part = await reader.read();
+          if (part.done) throw new Error('Stream closed before connection wait');
+          transcript += new TextDecoder().decode(part.value);
+        }
+      } finally { await reader.cancel(); }
+      replies.push({ status: 503 }, {});
+      provider.listen(address.port, '127.0.0.1');
+      await once(provider, 'listening');
+      expect((await settled(focus.projectId)).entries.at(-1)).toMatchObject({ action: 'ask' });
+      expect(requests.slice(first)).toHaveLength(2);
+    } finally {
+      if (!provider.listening) {
+        provider.listen(address.port, '127.0.0.1');
+        await once(provider, 'listening');
+      }
+    }
+  }, 120_000);
+
+  it('reports a broken endpoint configuration without sending or automatically repeating', async () => {
+    const focus = await study('Missing endpoint configuration');
+    const first = requests.length;
+    await environment.runCli(['credentials', 'disconnect-instance', '--id', endpointId]);
+    try {
+      const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'tutor')!;
+      await client.acknowledgeProviderDisclosure({ role: 'tutor', disclosureId: disclosure.disclosureId });
+      await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Cominciamo' });
+      const conversation = await settled(focus.projectId);
+      expect(conversation.status).toBe('failed');
+      expect(conversation.message).not.toContain('Il Tutor non è riuscito a rispondere');
+      expect(conversation.message).toMatch(/configurazione|ricollega/);
+      expect(requests.slice(first)).toHaveLength(0);
+    } finally {
+      await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `${endpointUrl}\n`);
+      const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
+      endpointId = credentials.find((entry) => entry.kind === 'provider_endpoint')!.credentialId;
+      await client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: endpointId, apiKeyCredentialId: null, parameters: {} });
+      const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'tutor')!;
+      await client.acknowledgeProviderDisclosure({ role: 'tutor', disclosureId: disclosure.disclosureId });
+    }
+  }, 120_000);
+
+  it('retains pedagogical interruptions after technical retention and erases their session copies on request', async () => {
+    const focus = await study('Durable interruption');
+    const release = Promise.withResolvers<void>();
+    replies.push({ interrupt: true, gate: release.promise }, {});
+    try {
+      const receipt = await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Conserva il parziale' });
+      const stream = await fetch(`${environment.baseUrl}/api/projects/${focus.projectId}/events?after=${receipt.seq}&protocol=1`, { headers: { cookie }, signal: AbortSignal.timeout(30_000) });
+      const reader = stream.body!.getReader();
+      let text = '';
+      try {
+        while (!text.includes('La replica parziale')) text += new TextDecoder().decode((await reader.read()).value);
+      } finally { await reader.cancel(); }
+      release.resolve();
+      const before = await settled(focus.projectId);
+      expect(before.entries.some((entry) => entry.interrupted)).toBe(true);
+      now = new Date(now.getTime() + 91 * 86_400_000);
+      await environment.restart();
+      cookie = '';
+      client = authenticatedClient();
+      await client.login({ identifier: 't05-recovery@example.test', password: 'a-t05-recovery-password' });
+      // Worker startup already applies expiry; the operator command is safe to repeat.
+      await environment.runCli(['retention', 'apply']);
+      expect((await client.getProject(focus.projectId)).conversation).toEqual(before);
+      const history = await client.getProjectEventHistory(focus.projectId, undefined, 100);
+      expect(JSON.stringify(history)).toContain('La replica parziale');
+      expect(history.events.some((event) => event.type === 'conversation_updated' && event.seq > receipt.seq)).toBe(true);
+      await environment.runCli(['erase', '--session', focus.sessionId]);
+      expect(JSON.stringify(await client.getProject(focus.projectId))).not.toContain('La replica parziale');
+      expect(JSON.stringify(await client.getProjectEventHistory(focus.projectId, undefined, 100))).not.toContain('La replica parziale');
+    } finally { release.resolve(); }
   }, 120_000);
 });

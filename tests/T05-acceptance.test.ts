@@ -12,10 +12,6 @@ const ask: ScriptedCall = {
   name: 'ask',
   args: { conceptId: 'node-a', intent: 'Check understanding', presentation: { message: 'Che cosa succede se la replica è in ritardo?' }, response: { kind: 'free_text' } },
 };
-const explain = (message: string): ScriptedCall => ({
-  name: 'explain',
-  args: { conceptId: 'node-a', intent: 'Explain', presentation: { message } },
-});
 
 let environment: TestEnvironment;
 let client: MentatClient;

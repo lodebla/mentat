@@ -6,7 +6,7 @@ import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLe
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
 import type { RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, PiAiInvocationError, runTutorAgent, TutorProviderError, type TutorAgentAction } from '@mentat/llm';
-import { observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
+import { configurationUnavailability, observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import type { WebRuntime } from './runtime';
 
@@ -25,6 +25,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
   let modelConfigId: string | null = null;
   let outcome: 'completed' | 'superseded' | 'failed' = 'failed';
   let partialSaveTimer: NodeJS.Timeout | undefined;
+  let configurationPending = true;
   try {
     const active = (await listActiveModelConfigurations(pool)).find((entry) => entry.role === 'tutor');
     const disclosure = await getCurrentProviderDisclosure(pool, 'tutor');
@@ -38,6 +39,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
     const modelConfiguration = configuration as ModelConfigurationRequest;
     const secrets = await readProviderSecrets(runtime.vault, modelConfiguration, turn.account_id, () => runtime.clock.now());
     const session = createPiModelSession({ configuration: modelConfiguration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
+    configurationPending = false;
     const conversation = await readConversation(pool, turn.project_id, turn.session_id);
     const project = await pool.query<{ goal: unknown; proposal: RoadmapProposal | null; has_repository: boolean }>(
       `SELECT p.goal, r.proposal, EXISTS (SELECT 1 FROM repository_sources s WHERE s.project_id=p.id AND s.current_snapshot_id IS NOT NULL) AS has_repository
@@ -198,14 +200,14 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       await client.query('COMMIT');
       outcome = 'completed';
     } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
-  } catch {
+  } catch (error) {
     console.error('Tutor turn failed.');
     if (attemptId) await pool.query("UPDATE provider_attempts SET status='failed', attempt_class='failed', completed_at=$2 WHERE id=$1 AND status='sending'", [attemptId, runtime.clock.now()]);
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
       await client.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
-      const failed = await client.query("UPDATE tutor_turns SET status='failed', completed_at=$2 WHERE id=$1 AND status='running' RETURNING id", [turnId, runtime.clock.now()]);
+      const failed = await client.query("UPDATE tutor_turns SET status='failed', completed_at=$2, failure_unavailability=$3 WHERE id=$1 AND status='running' RETURNING id", [turnId, runtime.clock.now(), configurationPending ? configurationUnavailability(error) : null]);
       if (failed.rowCount) {
         await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId }, data: await readConversation(client, turn.project_id) });
       }
