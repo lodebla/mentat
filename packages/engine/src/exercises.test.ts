@@ -158,7 +158,8 @@ describe('validateExerciseItem', () => {
     expect(scoreClosedAnswer(whereItHappensItem, { type: 'multiple_choice', selectedOptionIds: ['o1'] })).toMatchObject({ status: 'scored', outcome: 'pass' });
     expect(scoreClosedAnswer(whereItHappensItem, { type: 'multiple_choice', selectedOptionIds: ['o2'] })).toMatchObject({ status: 'scored', outcome: 'fail' });
     // Admission fixed the references to a copy: an item without its snapshot cannot be corrected.
-    const { snapshotId: _snapshot, ...unanchored } = whereItHappensItem;
+    const unanchored: Record<string, unknown> = { ...whereItHappensItem };
+    delete unanchored.snapshotId;
     expect(scoreClosedAnswer(unanchored, { type: 'multiple_choice', selectedOptionIds: ['o1'] })).toMatchObject({ status: 'invalid_item' });
   });
   it('rejects incoherent types, invalid durations, and open items without a 2–4 criterion rubric', () => {

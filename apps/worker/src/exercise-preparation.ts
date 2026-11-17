@@ -51,8 +51,9 @@ const READS_PROMPT = ' The project copy is available through the read-only tools
  * Model-supplied snapshot and excerpts are always replaced: the text of the lines never comes from the model.
  */
 async function locateInCopy(item: ExerciseItem, repository: RepositoryReader): Promise<{ item: ExerciseItem; references: CodeRefValidation[] }> {
-  const { snapshotId: _snapshot, codeExcerpts: _excerpts, ...rest } = item;
-  const bare = rest as ExerciseItem;
+  const bare: ExerciseItem = { ...item };
+  delete bare.snapshotId;
+  delete bare.codeExcerpts;
   const cited = exerciseCodeRefs(bare);
   const references = await Promise.all(cited.map((reference) => repository.validateReference(reference)));
   if (cited.length === 0 || references.some(({ status }) => status !== 'valid')) return { item: bare, references };
