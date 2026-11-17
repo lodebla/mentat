@@ -319,12 +319,14 @@ export async function commitEvaluation(
     const flags = Array.isArray(result.detail.flags) ? result.detail.flags : [];
     const verdict = target.answer.kind === 'dont_know' ? 'dont_know' : flags.includes('empty') ? 'empty' : flags.includes('off_topic') ? 'off_topic' : result.outcome;
     const recall = deriveRecallRating({ memoryMeasurement: target.item.memoryMeasurement, verdict });
+    // An answer given after any clarification round is practice, not proof: the flag is fixed at birth.
     await client.query(
       `INSERT INTO exercise_evidences
          (id, exercise_id, evaluation_run_id, account_id, project_id, target_id, target_revision, snapshot_id, outcome,
           criteria, detail, perceived_difficulty, answered_at, reviewer_version, closed_scorer_version, engine_version,
-          policy_version, created_at, recall_outcome, fsrs_rating, recall_rule_version, scheduler_policy_version)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, 'fsrs-v1')`,
+          policy_version, created_at, recall_outcome, fsrs_rating, recall_rule_version, scheduler_policy_version, after_clarification)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, 'fsrs-v1',
+         EXISTS (SELECT 1 FROM exercise_clarifications WHERE exercise_id = $2))`,
       [evidenceId, lease.exerciseId, lease.runId, lease.accountId, lease.projectId, target.target_id, target.target_revision,
         target.snapshot_id, result.outcome, JSON.stringify(result.criteria), JSON.stringify(result.detail),
         job.perceivedDifficulty, job.answeredAt, result.reviewerVersion, result.closedScorerVersion, result.engineVersion,

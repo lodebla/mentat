@@ -36,6 +36,7 @@ export * from './instance-identity';
 export * from './accounts';
 export * from './assessment';
 export * from './exercise-administration';
+export * from './exercise-clarifications';
 export * from './exercise-preparations';
 export * from './assessment-runs';
 export * from './learning-sessions';

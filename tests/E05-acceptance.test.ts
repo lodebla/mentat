@@ -175,8 +175,10 @@ describe('E05 acceptance: a prepared item is administered, answered once and app
       evidence: { recallOutcome: 'success', fsrsRating: 3, recallRuleVersion: 'recall-rating-v1', schedulerPolicyVersion: 'fsrs-v1' },
       memory: { targetId: 't1', targetRevision: '1', status: 'scheduled', schedulerPolicyVersion: 'fsrs-v1' },
     });
-    // A closed item is corrected by code: no provider was involved after the administration.
-    expect(providerCalls.slice(callsBefore)).toEqual([]);
+    // A closed item is corrected by code: no provider was involved after the administration. Since E06 the pool is
+    // refilled in background after administrations and evaluations, so only those preparation roles may run meanwhile.
+    const backgroundPreparation: Record<string, true> = { submit_exercise_draft: true, submit_solver_feedback: true, submit_exercise_decision: true };
+    expect(providerCalls.slice(callsBefore).filter((name) => !backgroundPreparation[name])).toEqual([]);
 
     // Repeating every command changes nothing: still one evidence for this exercise.
     await client.submitExerciseAnswer(projectId, { commandId: submitCommandId, exerciseId, answer });

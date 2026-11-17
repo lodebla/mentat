@@ -11,6 +11,8 @@ import {
   performanceProposalQueue,
   roadmapGenerationQueue,
   queueForWorkType,
+  finishExerciseClarification,
+  listOpenExerciseClarifications,
   repositoryImportQueue,
   secretRotationQueue,
   type DatabaseConnection,
@@ -19,6 +21,7 @@ import {
 import { CredentialVault } from '@mentat/secrets/vault';
 import { authConfiguration, type AuthConfiguration } from './config';
 import { processTutorTurn } from './tutor-conversation';
+import { processExerciseClarification } from './exercise-clarification';
 import { DiagnosticsExporter } from '../../../../packages/instance/src/diagnostics';
 import { authorizeTelemetry } from './telemetry';
 
@@ -149,6 +152,11 @@ async function startRuntime(): Promise<WebRuntime> {
     for (const turn of turns.rows) {
       if (turn.status === 'running') await processTutorTurn(runtime, turn.id);
       else void processTutorTurn(runtime, turn.id).catch((error: unknown) => console.error('Tutor recovery failed:', error));
+    }
+    // A round already sent to the provider has an uncertain outcome: it closes as failed and the learner may ask again.
+    for (const round of await listOpenExerciseClarifications(database.pool)) {
+      if (round.status === 'running') await finishExerciseClarification(database.pool, round.id, { failure: 'interrupted' }, runtime.clock.now());
+      else void processExerciseClarification(runtime, round.id).catch((error: unknown) => console.error('Clarification recovery failed:', error));
     }
     if (vaultStatus.rotationInProgress) await enqueueCredentialRotation(runtime);
     return runtime;

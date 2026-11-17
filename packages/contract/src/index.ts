@@ -1036,6 +1036,8 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('test_out_started', TestOutViewSchema),
   confirmedProjectEventSchema('test_out_question_requested', TestOutViewSchema),
   confirmedProjectEventSchema('test_out_concluded', TestOutViewSchema),
+  confirmedProjectEventSchema('exercise_clarification_requested', ExerciseViewSchema),
+  confirmedProjectEventSchema('exercise_clarification_answered', ExerciseViewSchema),
   confirmedProjectEventSchema('review_budget_reserved', ReviewBudgetReservationViewSchema),
   confirmedProjectEventSchema('session_switched', ProjectSessionFocusSchema),
   confirmedProjectEventSchema('conversation_updated', ConversationSchema),
