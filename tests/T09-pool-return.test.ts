@@ -254,6 +254,16 @@ describe('T09: pool exercise chosen by the Tutor, silence during it, return from
     const history = await client.getProjectEventHistory(id, undefined, 100);
     expect(history.events.filter((event) => event.type === 'exercise_administered')).toHaveLength(1);
     expect(history.events.filter((event) => event.type === 'exercise_evaluation_completed')).toHaveLength(1);
+
+    // Erasing the session removes the exercise, its return turn and the comment, and starts no further turn.
+    expect(await environment.runCli(['erase', '--session', sessionId])).toBe('Session erased.');
+    const erasureDatabase = createDatabase(environment.databaseUrl);
+    try {
+      const left = await erasureDatabase.pool.query('SELECT (SELECT count(*) FROM tutor_turns WHERE exercise_id=$1) AS turns, (SELECT count(*) FROM exercise_administrations WHERE id=$1) AS exercises', [exercise.exerciseId]);
+      expect(left.rows[0]).toMatchObject({ turns: '0', exercises: '0' });
+    } finally { await erasureDatabase.pool.end(); }
+    await delay(1_500);
+    expect(tutorRequests.length - before).toBe(2);
   }, 240_000);
 
   it('keeps a message behind a prepared exercise until the outcome, then delivers it with the comment', async () => {
