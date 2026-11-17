@@ -86,6 +86,12 @@ function summaryFromSnapshot(snapshot: ProjectSnapshot): ProjectSummary {
   };
 }
 
+function providerDisclosureText(disclosures: readonly ProviderDisclosure[] | null): string {
+  if (disclosures === null) return 'informativa non disponibile';
+  if (disclosures.length === 0) return 'nessun provider configurato';
+  return disclosures.map((item) => `${item.provider} ${item.model} (${item.role})`).join(', ');
+}
+
 export default function ProjectDashboard({ account, initialProjects, localRepositoriesEnabled }: ProjectDashboardProps) {
   const client = useMemo(() => new MentatClient(), []);
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
@@ -578,6 +584,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   async function startRepositoryImport(projectId: string, url: string, reference?: string) {
     const repositoryUrl = url.trim();
     if (!repositoryUrl || repositoryBusy !== null) return;
+    // Remote content may only leave after the learner has seen the provider disclosure; local folders load their own.
+    if (!repositoryUrl.startsWith('local:') && providerDisclosures === null) {
+      setMessage('Informativa provider non disponibile: ricarica la pagina prima di importare.');
+      return;
+    }
     const selectedReference = reference?.trim();
     setRepositoryBusy(projectId);
     setMessage('Invio del comando di importazione…');
@@ -954,12 +965,13 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         {repositoryImport?.status === 'awaiting_reference' && (
                           <>
                             <p>Scegli il riferimento completo da importare.</p>
+                            <p>Il contenuto verrà inviato a: {providerDisclosureText(providerDisclosures)}.</p>
                             <ul aria-label="Riferimenti Git disponibili">
                               {repositoryImport.availableReferences.map((reference) => (
                                 <li key={`${reference.name}:${reference.commit}`}>
                                   <button
                                     type="button"
-                                    disabled={repositoryBusy !== null}
+                                    disabled={repositoryBusy !== null || providerDisclosures === null}
                                     onClick={() => void startRepositoryImport(project.projectId, repositoryImport.url, reference.name)}
                                   >
                                     {reference.name} — {reference.commit}
@@ -979,7 +991,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                               <input type="checkbox" checked={isPrivate} onChange={(event) => { const checked = event.currentTarget.checked; setRepositoryPrivate((current) => new Map(current).set(project.projectId, checked)); }} />
                               Repository privato
                             </label>
-                            <p>Il contenuto verrà inviato a: {providerDisclosures === null ? 'informativa non disponibile' : providerDisclosures.length === 0 ? 'nessun provider configurato' : providerDisclosures.map((item) => `${item.provider} ${item.model} (${item.role})`).join(', ')}.</p>
+                            <p>Il contenuto verrà inviato a: {providerDisclosureText(providerDisclosures)}.</p>
                             {isPrivate && (
                               <div>
                                 <p>Usa un token in sola lettura limitato a questo repository.</p>

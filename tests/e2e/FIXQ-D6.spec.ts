@@ -39,6 +39,7 @@ test('an exhausted roadmap generation explains the failure and recovery', async 
     await page.getByTestId('create-project').click();
     const { projectId } = await (await created).json() as { projectId: string };
     const editor = page.getByRole('region', { name: 'Prestazioni target per SQL' });
+    await expect(editor.getByRole('button', { name: 'Chiedi prestazioni al Tutor' })).toBeEnabled();
     await editor.getByRole('button', { name: 'Aggiungi prestazione', exact: true }).click();
     await editor.getByLabel('Prestazione 1').fill('Scrivere query');
     await editor.getByRole('button', { name: 'Conferma prestazioni' }).click();
