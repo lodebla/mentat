@@ -11,9 +11,12 @@ export async function readConversation(client: Queryable, projectId: string, req
   const entries = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null }>(
     'SELECT id, session_id, seq, author, text, action, options FROM tutor_entries WHERE session_id = $1 ORDER BY seq', [sessionId],
   ) : { rows: [] };
-  const latest = sessionId ? await client.query<{ status: string }>(
-    `SELECT t.status FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id = t.id
-     WHERE t.session_id = $1 GROUP BY t.id ORDER BY (t.status IN ('accepted', 'running')) DESC, max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId],
+  const latest = sessionId ? await client.query<{ status: string; unavailability: string | null }>(
+    `SELECT t.status, (SELECT a.unavailability FROM provider_attempts a WHERE a.tutor_turn_id=t.id ORDER BY a.attempt_number DESC LIMIT 1) AS unavailability
+     FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id = t.id
+     WHERE t.session_id = $1 GROUP BY t.id ORDER BY (t.status IN ('accepted', 'running')) DESC,
+       (SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text) DESC NULLS LAST,
+       max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId],
   ) : { rows: [] };
   const reads = sessionId ? await client.query<{ id: string; read_sources: string[] }>(
     "SELECT id, read_sources FROM tutor_turns WHERE session_id=$1 AND jsonb_array_length(read_sources)>0 ORDER BY started_at, id", [sessionId],
@@ -22,7 +25,9 @@ export async function readConversation(client: Queryable, projectId: string, req
     'SELECT id, entry_id, type, goal, status, source, svg, semantic_summary FROM static_artifacts WHERE session_id=$1 ORDER BY id', [sessionId],
   ) : { rows: [] };
   const status = latest.rows[0]?.status;
-  return { sessionId, status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle', ...(status === 'failed' ? { message: 'Il Tutor non è riuscito a rispondere' } : {}), ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}), entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text, ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}), ...(artifacts.rows.some((artifact) => artifact.entry_id === entry.id) ? { artifacts: artifacts.rows.filter((artifact) => artifact.entry_id === entry.id).map((artifact) => ({
+  const unavailable = status === 'failed' ? latest.rows[0]?.unavailability : undefined;
+  const unavailability = unavailable === 'provider_busy' || unavailable === 'quota_exhausted' || unavailable === 'reconnect_required' ? unavailable : undefined;
+  return { sessionId, status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle', ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message: 'Il Tutor non è riuscito a rispondere' } : {}), ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}), entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text, ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}), ...(artifacts.rows.some((artifact) => artifact.entry_id === entry.id) ? { artifacts: artifacts.rows.filter((artifact) => artifact.entry_id === entry.id).map((artifact) => ({
     artifactId: artifact.id, type: artifact.type, goal: artifact.goal, status: artifact.status,
     ...(artifact.status === 'ready' ? { source: artifact.source, svg: artifact.svg, semanticSummary: artifact.semantic_summary } : {}),
     note: artifact.status === 'ready' ? 'Controllato che funzioni, non che sia corretto' : artifact.status === 'fallback' ? 'Non è stato possibile preparare l’artefatto dopo i tentativi disponibili. Prosegui con il testo.' : 'Sto preparando il diagramma…',
@@ -61,7 +66,9 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (retry) {
       const latest = await scope.client.query<{ status: string }>(
         `SELECT t.status FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id=t.id
-         WHERE t.session_id=$1 GROUP BY t.id ORDER BY max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId]);
+         WHERE t.session_id=$1 GROUP BY t.id ORDER BY
+           (SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text) DESC NULLS LAST,
+           max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId]);
       if (latest.rows[0]?.status !== 'failed') return { kind: 'invalid_request', message: 'No failed tutor turn to retry.' };
     } else if (text === undefined) {
       const existing = await scope.client.query<{ id: string }>('SELECT id FROM tutor_turns WHERE session_id = $1 LIMIT 1', [sessionId]);

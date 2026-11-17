@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { readdir, readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { createDatabase } from '../packages/db/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type ScriptedCall = { name: string; args: object };
@@ -22,6 +23,7 @@ let cookie = '';
 const scripts: ScriptedCall[][] = [];
 const requests: string[] = [];
 const generatorRequests: string[] = [];
+let pausedTutor: { requested(): void; release: Promise<void> } | undefined;
 // ASSUMPTIONS to adapt (and log) if the real contract differs: the generator role name, and the generator output
 // shape { type, source, semanticSummary }. The behaviour asserted below must not change.
 const ARTIFACT_ROLE = 'artifact_generator';
@@ -37,7 +39,7 @@ const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
-  request.on('end', () => {
+  request.on('end', async () => {
     requests.push(body);
     // A request offering a tool whose name mentions "diagram" is the artifact generator, not the Tutor.
     const offered = (JSON.parse(body) as { tools?: { function: { name: string } }[] }).tools ?? [];
@@ -46,6 +48,12 @@ const provider = createServer((request, response) => {
     const script = generatorTool && offered.every((tool) => tool.function.name !== 'explain')
       ? [{ name: generatorTool.function.name, args: diagrams.shift() ?? validDiagram }]
       : scripts.shift() ?? [ask];
+    const gate = pausedTutor;
+    if (gate && !generatorTool) {
+      pausedTutor = undefined;
+      gate.requested();
+      await gate.release;
+    }
     const calls = script.map((call, index) => ({ index, id: `call-${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
     const delta = calls.length > 0 ? { tool_calls: calls } : { content: 'Rispondo senza usare strumenti.' };
     const finish = calls.length > 0 ? 'tool_calls' : 'stop';
@@ -88,6 +96,11 @@ async function say(projectId: string, sessionId: string, text: string): Promise<
   await waitForEvent(projectId, receipt.seq, 'conversation_updated');
 }
 
+function connect() {
+  baseUrl = environment.baseUrl ?? '';
+  client = new MentatClient({ baseUrl, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
+}
+
 describe('T06 acceptance: generated diagrams are shown only after the checks', () => {
   beforeAll(async () => {
     provider.listen(0, '127.0.0.1');
@@ -100,7 +113,7 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
     const bootstrap = await fetch(`${baseUrl}/api/auth/bootstrap`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, email: 't06@example.test', password: 'a-t06-acceptance-password', birthYear: 1990 }) });
     expect(bootstrap.status).toBe(201);
     cookie = bootstrap.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
-    client = new MentatClient({ baseUrl, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
+    connect();
     await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);
     const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
     const endpoint = credentials.find((credential) => credential.kind === 'provider_endpoint');
@@ -282,5 +295,52 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
     const published = JSON.stringify((await client.getProject(projectId)).conversation);
     for (const summary of summaries) expect(published).toContain(summary);
     expect(generatorRequests.length - first).toBe(specifications.length);
+  }, 120_000);
+  it('recovers artifact requests from durable Tutor output exactly once across restarts', async () => {
+    const { projectId, sessionId } = await startStudy('Recover artifact request');
+    const command = { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Mostra dopo il riavvio' };
+    const action = explainWithDiagram('Spiegazione recuperata con diagramma.');
+    const requested = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const firstGenerator = generatorRequests.length;
+    const firstTutor = requests.length - generatorRequests.length;
+    pausedTutor = { requested: () => requested.resolve(), release: release.promise };
+    scripts.push([action]);
+    diagrams.push(validDiagram);
+    const database = createDatabase(environment.databaseUrl);
+    const lock = await database.pool.connect();
+    try {
+      const receipt = await client.sendTutorMessage(projectId, command);
+      await requested.promise;
+      await lock.query('BEGIN');
+      await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [projectId]);
+      release.resolve();
+      await expect.poll(async () => (await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows[0]?.raw_output).toEqual({ action: action.name, args: action.args });
+      await environment.killWeb();
+      await lock.query('COMMIT');
+      await environment.restart();
+      connect();
+      expect(await client.sendTutorMessage(projectId, command)).toEqual(receipt);
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.status).toBe('idle');
+      const artifacts = (await client.getProject(projectId)).conversation?.entries.flatMap((entry) => entry.artifacts ?? []) ?? [];
+      expect(artifacts).toHaveLength(1);
+      await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 60_000 }).toContain(validDiagram.semanticSummary);
+      expect(generatorRequests.length - firstGenerator).toBe(1);
+      expect(requests.length - generatorRequests.length - firstTutor).toBe(1);
+      await environment.restart();
+      connect();
+      expect(await client.sendTutorMessage(projectId, command)).toEqual(receipt);
+      const recovered = (await client.getProject(projectId)).conversation;
+      expect(recovered?.entries.filter((entry) => entry.author === 'tutor').map((entry) => entry.text)).toEqual(['Spiegazione recuperata con diagramma.']);
+      expect(recovered?.entries.flatMap((entry) => entry.artifacts ?? []).map((artifact) => artifact.artifactId)).toEqual([artifacts[0]!.artifactId]);
+      expect(generatorRequests.length - firstGenerator).toBe(1);
+      expect(requests.length - generatorRequests.length - firstTutor).toBe(1);
+    } finally {
+      release.resolve();
+      pausedTutor = undefined;
+      await lock.query('ROLLBACK');
+      lock.release();
+      await database.pool.end();
+    }
   }, 120_000);
 });

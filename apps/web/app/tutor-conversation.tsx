@@ -85,7 +85,13 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
   }
   return <section aria-label="Conversazione di studio">
     <h2>Conversazione</h2>
-      {snapshot.conversation?.status === 'failed' && <div role="alert"><p>Il Tutor non è riuscito a rispondere.</p><button type="button" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
+      {snapshot.conversation?.status === 'failed' && <div role="alert"><p>{snapshot.conversation.unavailability === 'reconnect_required'
+        ? <>Ricollega il tuo account provider nella pagina <a href="/account">Account</a>.</>
+        : snapshot.conversation.unavailability === 'quota_exhausted'
+          ? 'La quota del provider è esaurita. Riprova quando sarà nuovamente disponibile.'
+          : snapshot.conversation.unavailability === 'provider_busy'
+            ? 'Il provider è occupato. Puoi riprovare con un nuovo messaggio.'
+            : 'Il Tutor non è riuscito a rispondere. Puoi scrivere un nuovo messaggio.'}</p><button type="button" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
     {!sessionId ? <p>Scegli un nodo dalla mappa per iniziare.</p> : <>
       <div aria-live="polite" aria-relevant="additions text">
         {conversation.map((entry) => <div key={entry.entryId}><p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>{entry.artifacts?.map((artifact) => <StaticArtifactDisplay key={artifact.artifactId} artifact={artifact} />)}</div>)}
