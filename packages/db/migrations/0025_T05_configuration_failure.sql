@@ -1,0 +1,1 @@
+ALTER TABLE tutor_turns ADD COLUMN failure_unavailability text CHECK (failure_unavailability IN ('reconnect_required', 'misconfigured', 'key_missing', 'key_unreadable', 'key_wrong', 'key_check_missing', 'secret_corrupt'));

@@ -238,7 +238,7 @@ async function eraseProject(
     });
   }
 
-  await client.query("UPDATE tutor_turns SET read_sources='[]'::jsonb WHERE project_id=$1", [projectId]);
+  await client.query("UPDATE tutor_turns SET read_sources='[]'::jsonb, confirmed_reads='[]'::jsonb WHERE project_id=$1", [projectId]);
   await client.query(
     `UPDATE commands
      SET command_type = 'erased', payload = '{}'::jsonb, work_id = NULL, receipt = '{}'::jsonb
@@ -538,6 +538,8 @@ async function eraseSession(
     [projectIds, exerciseIds],
   );
   await client.query("UPDATE tutor_turns SET read_sources='[]'::jsonb WHERE session_id=$1", [sessionId]);
+  // Confirmed node reads can copy evidence from the erased session into another turn.
+  await client.query("UPDATE tutor_turns SET confirmed_reads='[]'::jsonb WHERE project_id=ANY($1::uuid[])", [projectIds]);
   // The session cascade also deletes provider-attempt raw outputs, including repository read results.
   const removedSessions = await client.query<{ project_id: string }>(
     'DELETE FROM learning_sessions WHERE id = $1 RETURNING project_id',
