@@ -259,8 +259,8 @@ describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => 
       version: 1, status: 'validated',
     };
     await database.pool.query(
-      `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, shown_at)
-       VALUES ($1, $2, $3, $4::jsonb, 'oauth', 1, now())`,
+      `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, shown_at, target_statement)
+       VALUES ($1, $2, $3, $4::jsonb, 'oauth', 1, now(), 'Explain OAuth')`,
       [exerciseId, firstAdminId, project.projectId, JSON.stringify(item)],
     );
     const submitted = await client.submitExerciseAnswer(project.projectId, {

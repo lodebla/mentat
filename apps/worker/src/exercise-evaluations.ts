@@ -145,6 +145,7 @@ function deterministicResult(job: EvaluationJob): EvaluationResult | EvaluationF
 interface OpenExerciseItem {
   readonly type: 'open_short';
   readonly prompt: string;
+  readonly artifacts?: readonly { readonly type: string; readonly goal: string }[];
   readonly referenceAnswer: string;
   readonly evaluation: { readonly criteria: readonly { readonly id: string; readonly text: string }[] };
 }
@@ -176,6 +177,7 @@ async function runReviewerCycle(
   const { lease } = job;
   const answer = job.answer as Extract<Answer, { kind: 'answer' }>;
   const learnerAnswer = typeof answer.response.text === 'string' ? answer.response.text : '';
+  if (!job.targetStatement) return 'invalid_item';
 
   const current = (await listActiveModelConfigurations(database.pool)).find(({ role }) => role === 'reviewer');
   const pinnedId = await pinEvaluationReviewer(
@@ -203,7 +205,8 @@ async function runReviewerCycle(
 
 
   const userMessage = reviewerUserMessage({
-    prompt: item.prompt,
+    target: job.targetStatement,
+    prompt: [item.prompt, ...(item.artifacts ?? []).map(({ type, goal }) => `${type}: ${goal}`)].join('\n\n'),
     referenceAnswer: item.referenceAnswer,
     criteria: item.evaluation.criteria.map(({ id, text }) => ({ id, text })),
     learnerAnswer,

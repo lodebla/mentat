@@ -716,6 +716,7 @@ export const exerciseAdministrations = pgTable(
     item: jsonb('item').$type<Record<string, unknown>>().notNull(),
     targetId: text('target_id').notNull(),
     targetRevision: text('target_revision').notNull(),
+    targetStatement: text('target_statement'),
     snapshotId: text('snapshot_id'),
     shownAt: timestamp('shown_at', { withTimezone: true, mode: 'date' }).notNull(),
     version: integer('version').notNull().default(1),
