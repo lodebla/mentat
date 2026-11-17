@@ -100,6 +100,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [testerView, setTesterView] = useState<TesterViewState | null>(null);
   const [projectSnapshots, setProjectSnapshots] = useState<ReadonlyMap<string, ProjectSnapshot>>(() => new Map());
   const [provisionalTurns, setProvisionalTurns] = useState<ReadonlyMap<string, ProvisionalDisplay>>(() => new Map());
+  const [resumeRequest, setResumeRequest] = useState<{ projectId: string; exerciseId: string; nonce: number } | null>(null);
   const [topic, setTopic] = useState('');
   const [expectedKnowledge, setExpectedKnowledge] = useState('');
   const [expectedCapabilities, setExpectedCapabilities] = useState('');
@@ -801,7 +802,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
                       return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
                     }} />
-                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null)} client={client} onReload={applySnapshot} onChoose={(nodeId, access) => {
+                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null} onChoose={(nodeId, access) => {
                       const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
                       return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
                     }} />
@@ -848,7 +849,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                               {learningSession.activities.length > 0 && (
                                 <ul aria-label={`Attività conservate sul nodo ${learningSession.nodeId}`}>
                                   {learningSession.activities.map((activity) => (
-                                    <li key={activity.exerciseId}>Esercizio {activity.exerciseId}: {activity.phase}.</li>
+                                    <li key={activity.exerciseId}>Esercizio {activity.exerciseId}: {activity.phase}.{activity.phase === 'error' && (
+                                      <> <button type="button" data-testid={`session-resume-evaluation-${activity.exerciseId}`} onClick={() => setResumeRequest({ projectId: snapshot.projectId, exerciseId: activity.exerciseId, nonce: Date.now() })}>
+                                        Riprendi la valutazione
+                                      </button></>
+                                    )}</li>
                                   ))}
                                 </ul>
                               )}
