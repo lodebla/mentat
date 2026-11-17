@@ -9,7 +9,8 @@ import { createPiModelSession, createTutorToolRegistry, PiAiInvocationError, REP
 import { configurationUnavailability, observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { enqueueWork, type WebRuntime } from './runtime';
-import { requestStaticArtifacts } from '@mentat/db';
+import { publishTutorBlock, requestStaticArtifacts } from '@mentat/db';
+import { summarizeArtifactSpec } from '@mentat/llm';
 
 type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; confirmed_reads: { conceptId: string; result: unknown }[] };
 
@@ -171,6 +172,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       search_code: (args: unknown) => recordRead(`repository:Ricerca ${(args as SearchCodeArgs).query}`, () => repository.searchCode(args as SearchCodeArgs)),
     } : undefined;
     const validateAction = async (args: TutorAgentAction['args']) => {
+      // predict and interactive_chart belong to later tickets: refused like any other invalid action, within the same budget.
+      if ('artifact' in args && args.artifact.type !== 'steps' && args.artifact.type !== 'compare') return `Il blocco ${args.artifact.type} non è disponibile: usa steps o compare, oppure ask o explain.`;
       const referenceError = (await repository.resolveReferences(args)).error;
       if (referenceError) return referenceError;
       if ('knowledgeTarget' in args && 'level' in args) {
@@ -243,7 +246,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       history.push({ class: classification.class, ...(classification.cause ? { cause: classification.cause } : {}), ...(classification.unavailability ? { unavailability: classification.unavailability } : {}), ...(validation ? { validation } : {}) });
       const tokenUsage = observed?.input !== undefined && observed.output !== undefined ? { ...observed, input: observed.input, output: observed.output } : undefined;
       const cost = costOfInvocation({ attemptClass: classification.class, accessMode: modelConfiguration.accessMode, ...(tokenUsage ? { usage: tokenUsage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}), ...(reportedUsd === undefined ? {} : { providerReportedUsd: reportedUsd }) });
-      const call = accepted && !failed ? message.content.find((part) => part.type === 'toolCall' && (part.name === 'ask' || part.name === 'explain' || part.name === 'exercise')) : undefined;
+      const call = accepted && !failed ? message.content.find((part) => part.type === 'toolCall' && (part.name === 'ask' || part.name === 'explain' || part.name === 'artifact' || part.name === 'exercise')) : undefined;
       const output = call?.type === 'toolCall' ? { action: call.name, args: call.arguments } : null;
       await pool.query("UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15, rejection_reason=$16, first_token_ms=$17, raw_output=$18::jsonb WHERE id=$1 AND status='sending'", [attemptId, classification.class, classification.cause ?? null, validation ?? null, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities), !accepted && !failed, classification.unavailability ?? null, status ?? null, retryAfterMs ?? null, rejectionReason ?? null, firstTokenMs, output === null ? null : JSON.stringify(output)]);
       technical.input += observed?.input ?? 0;
@@ -327,10 +330,14 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       const seq = await client.query<{ seq: number }>('SELECT (COALESCE(max(seq),0)+1)::int AS seq FROM project_events WHERE project_id=$1', [turn.project_id]);
       const entryId = randomUUID();
       const options = action.action === 'ask' && 'response' in action.args && action.args.response.kind === 'choice' ? action.args.response.options : null;
-      const resolved = await createRepositoryReader(client, turn.account_id, turn.project_id).resolveReferences(action.args);
+      // Step references are shown inside their step; the message cites only its own references.
+      const resolved = await createRepositoryReader(client, turn.account_id, turn.project_id).resolveReferences(action.action === 'artifact' ? action.args.presentation : action.args);
       if (resolved.error) throw new Error(resolved.error);
       await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb)", [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.presentation.message, action.action, options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations)]);
       await requestStaticArtifacts(client, { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: seq.rows[0]!.seq, now: runtime.clock.now(), requests: action.args.presentation.artifacts ?? [] });
+      if (action.action === 'artifact' && (action.args.artifact.type === 'steps' || action.args.artifact.type === 'compare')) {
+        await publishTutorBlock(client, { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: seq.rows[0]!.seq, now: runtime.clock.now(), block: action.args.artifact, semanticSummary: summarizeArtifactSpec(action.args.artifact) });
+      }
       await client.query("UPDATE tutor_turns SET status='completed', completed_at=$2 WHERE id=$1", [turnId, runtime.clock.now()]);
       if (action.action !== 'exercise') await deliverQueuedTutorMessages(client, turn.session_id, runtime.clock.now());
       await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, entryId }, data: await readConversation(client, turn.project_id) });
