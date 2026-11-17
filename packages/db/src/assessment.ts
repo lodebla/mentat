@@ -199,6 +199,7 @@ interface AdministrationRow {
   difficulty_skip_reason: string | null;
   difficulty_reported_at: Date | null;
   answer_draft: string | null;
+  selection_decision?: { notes?: string[] } | null;
 }
 
 export const afterClarificationNote = 'Dopo un chiarimento: vale come pratica, non come prova';
@@ -289,6 +290,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
     version: row.version,
     item: learnerItem(row.item as ExerciseItem),
     ...(clarifications.length > 0 ? { clarifications } : {}),
+    ...(row.selection_decision?.notes?.includes('difficulty_band_unavailable') ? { difficultyNotice: 'band_unavailable' } : {}),
   };
   if (row.evaluation_status === 'awaiting_answer' || !row.answer || !row.answered_at) {
     return { ...common, phase: 'awaiting_answer', shownAt: row.shown_at.toISOString(),

@@ -481,7 +481,8 @@ async function eraseSession(
     ...idsForReference(affected, 'exerciseId'),
     ...sessionExercises.rows.map((row) => row.id),
   ])];
-  const workIds = idsForReference(affected, 'workId');
+  const requestedPreparations = await client.query<{ work_id: string }>('SELECT work_id FROM exercise_preparations WHERE administration_request->>\'sessionId\'=$1', [sessionId]);
+  const workIds = [...new Set([...idsForReference(affected, 'workId'), ...requestedPreparations.rows.map((row) => row.work_id)])];
   const evaluationRunIds = idsForReference(affected, 'evaluationRunId');
   const affectedCommandIds = [...new Set(affected.flatMap((row) => row.caused_by ? [row.caused_by] : []))];
   const erasedEvidence = await client.query<{ id: string }>(

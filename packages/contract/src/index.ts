@@ -695,7 +695,10 @@ export const PrepareExerciseRequestSchema = Type.Object({
   level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
 }, { additionalProperties: false });
 export type PrepareExerciseRequest = Static<typeof PrepareExerciseRequestSchema>;
-export const AdministerExerciseRequestSchema = PrepareExerciseRequestSchema;
+export const AdministerExerciseRequestSchema = Type.Object({
+  ...PrepareExerciseRequestSchema.properties,
+  testOut: Type.Optional(Type.Boolean()),
+}, { additionalProperties: false });
 export type AdministerExerciseRequest = Static<typeof AdministerExerciseRequestSchema>;
 export const ExercisePreparationViewSchema = Type.Object({
   workId: UuidSchema,
@@ -705,6 +708,12 @@ export const ExercisePreparationViewSchema = Type.Object({
   status: Type.Union([Type.Literal('pending'), Type.Literal('admitted'), Type.Literal('hold'), Type.Literal('failed')]),
   itemId: Type.Union([Type.String(), Type.Null()]),
   failure: Type.Union([Type.String(), Type.Null()]),
+}, { additionalProperties: false });
+export const ExercisePreparationRequestedSchema = Type.Object({
+  workId: UuidSchema,
+  targetId: Type.String(),
+  level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
+  status: Type.Literal('pending'),
 }, { additionalProperties: false });
 
 export const SendTutorMessageRequestSchema = Type.Object({
@@ -877,6 +886,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('roadmap_patch_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('project_search_exclusion_changed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_preparation_accepted', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('exercise_preparation_requested', ExercisePreparationRequestedSchema),
   confirmedProjectEventSchema('exercise_preparation_completed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_preparation_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_administered', ExerciseViewSchema),

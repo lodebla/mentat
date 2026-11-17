@@ -433,10 +433,10 @@ export class MentatClient {
       { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
   }
 
-  async administerExercise(projectId: string, input: AdministerExerciseRequest): Promise<CompletedReceipt> {
+  async administerExercise(projectId: string, input: AdministerExerciseRequest): Promise<CompletedReceipt | AcceptedReceipt> {
     if (!Value.Check(AdministerExerciseRequestSchema, input)) throw new TypeError('Invalid exercise administration command.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/administer_exercise`,
-      { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+      { method: 'POST', body: JSON.stringify(input) }, CommandReceiptSchema);
   }
 
   async approveRoadmap(projectId: string, input: ApproveRoadmapRequest): Promise<CompletedReceipt> {
