@@ -4,13 +4,19 @@ import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
 import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
-import type { RoadmapProposal } from '@mentat/engine';
+import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs, type TutorAgentAction } from '@mentat/llm';
 import { readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import type { WebRuntime } from './runtime';
 
 export async function processTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> {
+  runtime.diagnostics.enterTurn();
+  try { await runTutorTurn(runtime, turnId); }
+  finally { runtime.diagnostics.leaveTurn(); }
+}
+
+async function runTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> {
   const pool = runtime.database.pool;
   const claim = await pool.query<{ project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string }>(
     `UPDATE tutor_turns t SET status = 'running' FROM learning_sessions s
@@ -24,6 +30,7 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
   let turnFirstTokenMs: number | null = null;
   let modelConfigId: string | null = null;
   let outcome: 'completed' | 'superseded' | 'failed' = 'failed';
+  const technical = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0, knownCost: false, errors: 0, discards: 0 };
   let partialSaveTimer: NodeJS.Timeout | undefined;
   try {
     const active = (await listActiveModelConfigurations(pool)).find((entry) => entry.role === 'tutor');
@@ -162,6 +169,13 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
       const tokenUsage = observed?.input !== undefined && observed.output !== undefined ? { ...observed, input: observed.input, output: observed.output } : undefined;
       const cost = costOfInvocation({ attemptClass: classification.class, accessMode: modelConfiguration.accessMode, ...(tokenUsage ? { usage: tokenUsage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}), ...(reportedUsd === undefined ? {} : { providerReportedUsd: reportedUsd }) });
       await pool.query("UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15, rejection_reason=$16, first_token_ms=$17 WHERE id=$1", [attemptId, classification.class, classification.cause ?? null, validation ?? null, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities), !accepted, classification.unavailability ?? null, status ?? null, retryAfterMs ?? null, rejectionReason ?? null, firstTokenMs]);
+      technical.input += observed?.input ?? 0;
+      technical.output += observed?.output ?? 0;
+      technical.cacheRead += observed?.cacheRead ?? 0;
+      technical.cacheWrite += observed?.cacheWrite ?? 0;
+      if (cost.usd !== null) { technical.usd += cost.usd; technical.knownCost = true; }
+      if (failed) technical.errors++;
+      else if (!accepted) technical.discards++;
       if (!accepted) await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
     } });
     let action: TutorAgentAction;
@@ -226,5 +240,14 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
     clearInterval(partialSaveTimer);
     // Technical log: timings and identifiers only, never learner or Tutor text.
     console.info(JSON.stringify({ event: 'tutor_turn_finished', turnId, outcome, modelConfigId, firstTokenMs: turnFirstTokenMs, turnMs: Math.round(performance.now() - turnStart) }));
+    const measurements: DiagnosticMeasurement[] = [
+      { metric: 'tutor.duration', value: Math.round(performance.now() - turnStart) },
+      { metric: 'tokens.input', value: technical.input }, { metric: 'tokens.output', value: technical.output },
+      { metric: 'tokens.cache_read', value: technical.cacheRead }, { metric: 'tokens.cache_write', value: technical.cacheWrite },
+      { metric: 'provider.errors', value: technical.errors }, { metric: 'provider.discards', value: technical.discards },
+    ];
+    if (turnFirstTokenMs !== null) measurements.push({ metric: 'tutor.first_token', value: turnFirstTokenMs });
+    if (technical.knownCost) measurements.push({ metric: 'cost.usd', value: technical.usd });
+    runtime.diagnostics.enqueue(turnId, measurements);
   }
 }

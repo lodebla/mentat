@@ -643,6 +643,8 @@ export async function eraseTargetedObject(
     const outcome = input.objectType === 'project'
       ? await eraseProject(client, input.objectId, input.now)
       : await eraseSession(client, input.objectId, input.now);
+    // Invalidate transient diagnostic copies in every API process, in this deletion's commit.
+    await client.query("SELECT pg_notify('mentat_diagnostics_invalidated', '')");
     await client.query('COMMIT');
     return outcome;
   } catch (error) {
