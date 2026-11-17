@@ -92,7 +92,7 @@ test('open format: Shift+Enter breaks the line, Enter prepares, writing or click
   await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 3 });
   const panel = page.getByTestId('exercise-panel');
   const prepared = panel.getByText('Pronta: premi Invio per inviare · Esc per modificare');
-  const field = panel.getByLabel('Risposta', { exact: true });
+  const field = panel.getByTestId('exercise-open-answer');
   const exerciseId = (await client.getProject(projectId)).exercises![0]!.exerciseId;
   await expect(panel.getByRole('heading', { name: item.prompt })).toBeFocused();
   // Enter without an answer does nothing.

@@ -120,7 +120,8 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
     finally { setBusy(false); }
   }
   function keyDown(event: KeyboardEvent<HTMLFormElement>) {
-    if (event.key === 'Escape') { setPrepared(false); return; }
+    // Esc only leaves the prepared state while one exists: otherwise it keeps closing the enclosing study screen.
+    if (event.key === 'Escape') { if (prepared) { event.preventDefault(); setPrepared(false); } return; }
     if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.shiftKey) return;
     const command = event.ctrlKey || event.metaKey;
     // A plain Enter on a button keeps its native meaning (click); only Ctrl/⌘+Enter is a shortcut from anywhere in the form.
