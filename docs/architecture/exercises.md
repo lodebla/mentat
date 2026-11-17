@@ -31,6 +31,15 @@ Il formato usa `multiple_choice` con almeno due opzioni corrette e almeno un dis
 
 Il correttore puro assegna un criterio per opzione corretta e soddisfa `max(0, corrette selezionate − errate selezionate)` criteri, senza eccezioni per la selezione totale. Due corrette e un'errata selezionate tutte danno `partial`, due corrette e due errate danno `fail`. La predizione mantiene `g = 0`. Il percorso atomico E05 conserva criteri, dettaglio delle selezioni errate e versione del correttore; dopo l'esito snapshot e SSE espongono `evidence.detail` e la soluzione completa, mostrata nel browser per ogni opzione.
 
+## Preparazione durevole del pool (E06)
+
+Il dispatcher riconcilia i nodi `available` e `available_relaxed` della roadmap approvata con l’engine. Per target e revisione pianifica una sola dotazione, nell’ordine della roadmap: tre L1, tre L2 e due L3 quando `requiredLevel = 3`. Le chiavi di dotazione sono persistenti; leggere lo snapshot, riconsegnare eventi o riavviare il worker non ripete i lavori.
+
+La coda `exercise.prepare.background` usa i posti ordinari; `exercise.prepare` e le valutazioni sono interattive. `WorkerSlots` conserva il limite globale 4/1 e promuove un lavoro già accettato se serve al learner, senza duplicarlo. Tutte le preparazioni attraversano la pipeline E04, con un solo risolutore e una sola decisione finale.
+
+`administer_exercise` può restituire `accepted` quando manca un item: la richiesta resta associata al lavoro e la somministrazione è confermata solo dopo l’ammissione. `testOut: true` usa il `requiredLevel` della roadmap senza creare o attivare una learning session. Una fascia vuota mantiene il ripiego dichiarato dall’engine e accoda il riempimento per la fascia richiesta; un livello vuoto è interattivo. L’ultimo `hold` o guasto blocca nuovi tentativi automatici: «Prepara un nuovo esercizio» invia soltanto il comando esplicito E04.
+
+Lo snapshot conserva preparazioni e somministrazioni; `exercise_preparation_requested` espone l’accettazione della richiesta, mai un esito. La chat non acquisisce posti worker e resta utilizzabile durante la preparazione. La cancellazione della sessione elimina anche i lavori con una somministrazione differita per quella sessione.
 ## Reviewer indipendente (E09)
 
 `open_short` copre risposte L2 e scenari L3: esempio, analogia e applicazione sono alternative nella domanda, non tipi o requisiti cumulativi. Alla somministrazione si fissa anche `target_statement`; il Reviewer riceve solo quell'enunciato, domanda e materiali testuali, risposta di riferimento, criteri e risposta originale come stringa JSON delimitata. Non riceve dialogo, difficoltà, storia o feedback del risolutore.

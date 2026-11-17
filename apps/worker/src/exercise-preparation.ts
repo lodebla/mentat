@@ -4,7 +4,7 @@ import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
 import { ExerciseItemSchema, validateExerciseItem, classifyProviderAttempt, costOfInvocation, type ExerciseItem } from '@mentat/engine';
-import { appendProjectEvent, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, updateProviderAttempt, type DatabaseConnection, type ModelConfigurationRecord } from '@mentat/db';
+import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, updateProviderAttempt, type DatabaseConnection, type ModelConfigurationRecord } from '@mentat/db';
 import { createPiModelSession, invokePiAi, PiAiInvocationError } from '@mentat/llm';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
@@ -16,7 +16,7 @@ const draftSchema = Type.Object({ item: ExerciseItemSchema }, { additionalProper
 const draftTool: Tool = { name: 'submit_exercise_draft', description: 'Submit one complete exercise draft.', parameters: draftSchema };
 const solverTool: Tool = { name: 'submit_solver_feedback', description: 'Submit your independent answer and any ambiguities.', parameters: feedbackSchema };
 const decisionTool: Tool = { name: 'submit_exercise_decision', description: 'Submit the final reasoned decision and item.', parameters: decisionSchema };
-interface Work { id: string; account_id: string; project_id: string; command_id: string; target_id: string; target_revision: string; target_statement: string; level: number; roadmap_version: number; generator_config_id: string | null; solver_config_id: string | null }
+interface Work { id: string; account_id: string; project_id: string; command_id: string; target_id: string; target_revision: string; target_statement: string; level: number; roadmap_version: number; difficulty_band: string | null; unlock_ordinal: number | null; generator_config_id: string | null; solver_config_id: string | null }
 interface Attempt { id: string; attempt_number: number; status: string; raw_output: unknown }
 
 function argumentsOf(message: unknown, name: string): unknown {
@@ -41,9 +41,45 @@ function solverInput(item: ExerciseItem): unknown {
   return common;
 }
 
+/** Reconcile durable availability, including unlocks caused while the worker was offline. */
+export async function scheduleUnlockedExercisePools(database: DatabaseConnection, now: () => Date): Promise<void> {
+  const projects = await database.pool.query<{ id: string; account_id: string }>(`SELECT p.id,p.account_id FROM projects p JOIN project_roadmaps r ON r.project_id=p.id JOIN accounts a ON a.id=p.account_id WHERE r.status='approved' AND p.status='ready' AND a.deactivated_at IS NULL AND COALESCE((SELECT transition FROM object_lifecycle_events l WHERE l.project_id=p.id AND l.object_type='project' AND l.object_id=p.id::text ORDER BY transition_order DESC LIMIT 1),'restored')<>'archived'`);
+  for (const project of projects.rows) {
+    const client = await database.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const eligible = await client.query('SELECT id FROM accounts WHERE id=$1 AND deactivated_at IS NULL FOR SHARE', [project.account_id]);
+      if (!eligible.rowCount) { await client.query('COMMIT'); continue; }
+      await client.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [project.id]);
+      const snapshot = await readProjectSnapshot(client, project.account_id, project.id);
+      const learning = await calculateProjectLearning(client, project.id, now());
+      if (snapshot?.roadmap?.status === 'approved' && !snapshot.archivedAt && learning) {
+        const scheduled = await client.query<{ target_id: string; target_revision: string; level: number; unlock_ordinal: number }>('SELECT target_id,target_revision,level,unlock_ordinal FROM exercise_preparations WHERE project_id=$1 AND unlock_ordinal IS NOT NULL', [project.id]);
+        const existing = new Set(scheduled.rows.map((entry) => JSON.stringify([entry.target_id, entry.target_revision, entry.level, entry.unlock_ordinal])));
+        for (const target of snapshot.roadmap.proposal!.targets) {
+          const availability = learning.projections.availability.find((entry) => entry.conceptId === target.conceptId)?.availability;
+          if (availability !== 'available' && availability !== 'available_relaxed') continue;
+          for (const level of [1, 2, 3] as const) {
+            const count = level === 3 ? target.requiredLevel === 3 ? 2 : 0 : 3;
+            for (let ordinal = 0; ordinal < count; ordinal++) {
+              if (existing.has(JSON.stringify([target.id, target.revision, level, ordinal]))) continue;
+              const workId = await requestExercisePreparation(client, { accountId: project.account_id, projectId: project.id, commandId: randomUUID(), now: now(), target, level, roadmapVersion: snapshot.roadmap.version, priority: 'background', unlockOrdinal: ordinal });
+              if (!workId) continue;
+              const next = await readProjectSnapshot(client, project.account_id, project.id);
+              if (!next) throw new Error('Project unavailable');
+              await appendProjectEvent(client, { projectId: project.id, type: 'exercise_preparation_accepted', now: now(), refs: { projectId: project.id, workId }, data: { ...next, asOfSeq: next.asOfSeq + 1 } });
+            }
+          }
+        }
+      }
+      await client.query('COMMIT');
+    } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
+  }
+}
+
 export async function processExercisePreparation(database: DatabaseConnection, vault: WorkerCredentialVault, now: () => Date, workId: string): Promise<void> {
   const token = randomUUID();
-  const claimed = await database.pool.query<Work>(`UPDATE work_items w SET status = 'running', lease_token = $2, started_at = COALESCE(started_at, $3), attempt_count = attempt_count + 1 FROM exercise_preparations p, accounts a WHERE w.id = $1 AND p.work_id = w.id AND a.id = w.account_id AND a.deactivated_at IS NULL AND w.status = 'accepted' AND p.status = 'pending' RETURNING w.id, w.account_id, w.project_id, w.command_id, p.target_id, p.target_revision, p.target_statement, p.level, p.roadmap_version, p.generator_config_id, p.solver_config_id`, [workId, token, now()]);
+  const claimed = await database.pool.query<Work>(`UPDATE work_items w SET status = 'running', lease_token = $2, started_at = COALESCE(started_at, $3), attempt_count = attempt_count + 1 FROM exercise_preparations p, accounts a WHERE w.id = $1 AND p.work_id = w.id AND a.id = w.account_id AND a.deactivated_at IS NULL AND w.status = 'accepted' AND p.status = 'pending' RETURNING w.id, w.account_id, w.project_id, w.command_id, p.target_id, p.target_revision, p.target_statement, p.level, p.roadmap_version, p.difficulty_band, p.unlock_ordinal, p.generator_config_id, p.solver_config_id`, [workId, token, now()]);
   const work = claimed.rows[0];
   if (!work) return;
   await database.pool.query(`UPDATE provider_attempts SET status = 'uncertain', attempt_class = 'uncertain', completed_at = $2, cost_provenance = 'unknown' WHERE exercise_preparation_work_id = $1 AND status = 'sending'`, [workId, now()]);
@@ -89,10 +125,10 @@ export async function processExercisePreparation(database: DatabaseConnection, v
         throw error;
       }
     };
-    const draftOutput = await invoke(1, generator, draftTool, { targetId: work.target_id, targetRevision: work.target_revision, statement: work.target_statement, level: work.level, itemId: workId }, 'Create a self-contained exercise. Include all material needed to answer, but do not reveal the solution or private criteria in learner-facing text or materials. Use the supplied itemId, preserve target, revision and level, set status to draft, and provide a positive estimated duration.');
+    const draftOutput = await invoke(1, generator, draftTool, { targetId: work.target_id, targetRevision: work.target_revision, statement: work.target_statement, level: work.level, itemId: workId, ...(work.difficulty_band ? { difficultyBand: work.difficulty_band } : {}) }, 'Create a self-contained exercise. Include all material needed to answer, but do not reveal the solution or private criteria in learner-facing text or materials. Use the supplied itemId, preserve target, revision, level and requested difficultyBand, set status to draft, and provide a positive estimated duration.');
     const draft = draftOutput && typeof draftOutput === 'object' && 'item' in draftOutput ? draftOutput.item : null;
     const initial = validateExerciseItem(draft);
-    const draftValid = initial.valid && initial.item.knowledgeTarget === work.target_id && String(initial.item.targetRevision) === work.target_revision && initial.item.level === work.level && initial.item.status === 'draft';
+    const draftValid = initial.valid && initial.item.knowledgeTarget === work.target_id && String(initial.item.targetRevision) === work.target_revision && initial.item.level === work.level && initial.item.status === 'draft' && (!work.difficulty_band || initial.item.difficultyBand === work.difficulty_band);
     await database.pool.query('UPDATE exercise_preparations SET draft = $2::jsonb, initial_checks = $3::jsonb WHERE work_id = $1', [workId, JSON.stringify(draft), JSON.stringify({ ...initial, matchesRequest: draftValid })]);
     await database.pool.query('UPDATE provider_attempts SET validation = $3 WHERE exercise_preparation_work_id = $1 AND attempt_number = $2 AND status = $4', [workId, 1, draftValid ? 'accepted' : 'refused', 'received']);
     if (!initial.valid || !draftValid) throw new Error('invalid_draft');
@@ -112,7 +148,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     if (!decisionValid) throw new Error('invalid_decision');
     const finalItem = { ...decision.item, status: 'validated' as const };
     const checks = validateExerciseItem(finalItem);
-    const matchesDraft = finalItem.knowledgeTarget === initialItem.knowledgeTarget && String(finalItem.targetRevision) === String(initialItem.targetRevision) && finalItem.level === initialItem.level && finalItem.itemId === initialItem.itemId && !(initialItem.memoryMeasurement === 'recall' && finalItem.memoryMeasurement !== 'recall');
+    const matchesDraft = finalItem.knowledgeTarget === initialItem.knowledgeTarget && String(finalItem.targetRevision) === String(initialItem.targetRevision) && finalItem.level === initialItem.level && finalItem.itemId === initialItem.itemId && (!work.difficulty_band || finalItem.difficultyBand === work.difficulty_band) && !(initialItem.memoryMeasurement === 'recall' && finalItem.memoryMeasurement !== 'recall');
     await database.pool.query('UPDATE exercise_preparations SET final_item = $2::jsonb, final_checks = $3::jsonb WHERE work_id = $1', [workId, JSON.stringify(decision.item), JSON.stringify({ ...checks, matchesDraft })]);
     if (decision.decision === 'hold' || decision.unresolvedSubstantialIssue) status = 'hold';
     else {
@@ -134,9 +170,18 @@ export async function processExercisePreparation(database: DatabaseConnection, v
       if (duplicate.rowCount) { status = 'failed'; failure = 'duplicate_item_id'; admitted = null; }
     }
     await client.query('UPDATE exercise_preparations SET status = $2, item_id = $3, failure = $4, final_item = COALESCE($5::jsonb, final_item), completed_at = $6 WHERE work_id = $1', [workId, status, admitted?.itemId ?? null, failure, admitted ? JSON.stringify(admitted) : null, now()]);
+    if (admitted) {
+      const continuation = await client.query<{ administration_request: { accountId: string; projectId: string; commandId: string; targetId: string; level: 1 | 2 | 3; sessionId: string | null } | null }>('SELECT administration_request FROM exercise_preparations WHERE work_id=$1', [workId]);
+      const request = continuation.rows[0]?.administration_request;
+      if (request) {
+        const input = { ...request, now: now(), preparationCompleted: true };
+        const result = await administerExerciseInTransaction({ client, ...input, commandType: 'administer_exercise', payload: { targetId: input.targetId, level: input.level } }, input, false);
+        if (result.kind !== 'completed') throw new Error('Prepared exercise could not be administered');
+      }
+    }
     const next = await readProjectSnapshot(client, work.account_id, work.project_id);
     if (!next) throw new Error('Project unavailable');
-    const event = await appendProjectEvent(client, { projectId: work.project_id, type: status === 'failed' ? 'exercise_preparation_failed' : 'exercise_preparation_completed', now: now(), causedBy: work.command_id, refs: { projectId: work.project_id, workId }, data: { ...next, asOfSeq: next.asOfSeq + 1 } });
+    const event = await appendProjectEvent(client, { projectId: work.project_id, type: status === 'failed' ? 'exercise_preparation_failed' : 'exercise_preparation_completed', now: now(), causedBy: work.unlock_ordinal === null ? work.command_id : undefined, refs: { projectId: work.project_id, workId }, data: { ...next, asOfSeq: next.asOfSeq + 1 } });
     await client.query('UPDATE work_items SET status = $2, completed_seq = $3, completed_at = $4, outcome = $5::jsonb WHERE id = $1', [workId, status === 'failed' ? 'failed' : 'completed', event.seq, now(), JSON.stringify({ status, ...(failure ? { reason: failure } : {}) })]);
     await client.query('COMMIT');
   } catch (error) { await client.query('ROLLBACK').catch(() => undefined); throw error; } finally { client.release(); }
