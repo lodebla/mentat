@@ -38,6 +38,9 @@ const provider = createServer((request, response) => {
   request.on('data', (chunk: string) => { body += chunk; });
   request.on('end', async () => {
     requests.push(body);
+    const payload = JSON.parse(body) as { tools?: { function: { name: string } }[] };
+    const offered = payload.tools ?? [];
+    const generator = offered.some((tool) => tool.function.name === 'explain') ? undefined : offered.find((tool) => /artifact|diagram/i.test(tool.function.name));
     // When armed, the provider keeps the invocation open until the test releases it.
     if (held) { const gate = held; held = undefined; arrived.resolve(); arrived = Promise.withResolvers<void>(); await gate.promise; }
     const fault = faults.shift() ?? 'ok';
@@ -46,7 +49,9 @@ const provider = createServer((request, response) => {
       response.end(JSON.stringify({ error: { message: fault === 401 ? 'Invalid credentials' : 'Provider temporarily unavailable' } }));
       return;
     }
-    const script = scripts.shift() ?? [ask];
+    const script = generator
+      ? [{ name: generator.function.name, args: { type: 'diagram', source: 'flowchart LR\n  primario[Primario] --> replica[Replica]', semanticSummary: 'Il primario invia le scritture alla replica.' } }]
+      : scripts.shift() ?? [ask];
     const calls = script.map((call, index) => ({ index, id: `call-${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
     const delta = calls.length > 0 ? { tool_calls: calls } : { content: 'Rispondo senza usare strumenti.' };
     const finish = calls.length > 0 ? 'tool_calls' : 'stop';
@@ -363,6 +368,35 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
         expect(history).not.toContain('Segreto in coda da cancellare');
         expect(history).not.toContain('Risposta collegata da cancellare');
       }
+    } finally { invocation.release(); }
+  });
+
+  it('drains the queue after explain with a generated diagram, without waiting for the artifact job', async () => {
+    const { projectId, sessionId } = await startStudy('Diagram and queued follow-up');
+    const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
+    const endpointCredentialId = credentials.find((entry) => entry.kind === 'provider_endpoint')!.credentialId;
+    await client.configureModel({ role: 'artifact_generator', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
+    const invocation = holdNextInvocation();
+    const firstRequest = requests.length;
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Mostra il flusso delle scritture' });
+    await invocation.arrived;
+    try {
+      const queued = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Spiega anche il ritardo' });
+      scripts.push([{ name: 'explain', args: { conceptId: 'node-a', intent: 'Mostrare il flusso', presentation: {
+        message: 'La replica riceve le scritture dal primario.', artifacts: [{ type: 'diagram', goal: 'Flusso dal primario alla replica' }],
+      } } }], [ask]);
+      invocation.release();
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.action).map((entry) => entry.action), { timeout: 10_000 }).toEqual(['explain', 'ask']);
+      const conversation = (await client.getProject(projectId)).conversation!;
+      expect(conversation.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('delivered');
+      const tutorRequests = requests.slice(firstRequest).filter((body) => {
+        const payload = JSON.parse(body) as { tools: { function: { name: string } }[] };
+        return payload.tools.some((tool) => tool.function.name === 'ask');
+      });
+      expect(tutorRequests).toHaveLength(2);
+      expect(tutorRequests[1]).toContain('Spiega anche il ritardo');
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.find((entry) => entry.action === 'explain')?.artifacts?.[0]?.status, { timeout: 10_000 }).toBe('ready');
+      expect((await client.getProject(projectId)).conversation?.entries.find((entry) => entry.action === 'explain')?.artifacts?.[0]?.semanticSummary).toBe('Il primario invia le scritture alla replica.');
     } finally { invocation.release(); }
   });
 });
