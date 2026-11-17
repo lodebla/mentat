@@ -38,10 +38,13 @@ async function ownTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> 
       return;
     }
     // A sent invocation with no durable output has an uncertain outcome: only an explicit new command may resend.
+    const sending = await owner.query<{ id: string }>("SELECT id FROM provider_attempts WHERE tutor_turn_id=$1 AND status='sending' ORDER BY attempt_number", [turnId]);
+    for (const attempt of sending.rows) await recordTutorInterruption(runtime.database.pool, turnId, attempt.id, runtime.clock.now());
+    const classification = classifyProviderAttempt({ kind: 'sending_without_response' });
     await owner.query('BEGIN');
     try {
       await owner.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
-      await owner.query("UPDATE provider_attempts SET status='failed', attempt_class='failed', completed_at=$2, partial_text_retracted=true WHERE tutor_turn_id=$1 AND status='sending'", [turnId, runtime.clock.now()]);
+      await owner.query("UPDATE provider_attempts SET status=$3, attempt_class=$3, completed_at=$2 WHERE tutor_turn_id=$1 AND status='sending'", [turnId, runtime.clock.now(), classification.class]);
       await owner.query("UPDATE tutor_turns SET status='failed', completed_at=$2 WHERE id=$1", [turnId, runtime.clock.now()]);
       await appendProjectEvent(owner, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId }, data: await readConversation(owner, turn.project_id, turn.session_id) });
       await owner.query('COMMIT');
