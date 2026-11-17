@@ -84,7 +84,6 @@ async function answerWrong(scope: Locator) {
   await panel.getByLabel('Spazio s1').fill('INNER JOIN');
   await panel.getByTestId('exercise-submit').click();
   await panel.getByTestId('exercise-difficulty-easy').click();
-  await expect(panel.getByTestId('exercise-result-s1')).toBeVisible();
 }
 
 test('the single initial offer can be skipped: the available nodes are listed without a recommendation, and the choice persists', async ({ page }) => {
@@ -122,6 +121,8 @@ test('in the pretest «Spiegami di nuovo questo» appears before a third trial, 
   await expect(pretest.getByTestId('exercise-panel')).toBeVisible();
   await expect(pretest.getByRole('button', { name: 'Spiegami di nuovo questo' })).toHaveCount(0);
   await answerWrong(pretest);
+  await expect(pretest.getByTestId('pretest-counter')).toHaveText('Risposte: 1 di 15');
+  await expect(pretest.getByTestId('exercise-panel').getByTestId('exercise-result-s1')).toBeVisible();
   await pretest.getByRole('button', { name: 'Interrompi' }).click();
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
   await expect(pretest.getByRole('button', { name: 'Spiegami di nuovo questo' })).toBeVisible();

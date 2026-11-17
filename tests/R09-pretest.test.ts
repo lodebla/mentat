@@ -146,7 +146,7 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
       return Boolean(id) && !previous.includes(id!);
     }, `No new ${kind} question.`, 60_000).catch(async (error: unknown) => {
       const last = await client.getProject(projectId);
-      const { orientations: _orientations, ...pretest } = last.pretest ?? { orientations: [] };
+      const pretest = { ...last.pretest, orientations: undefined };
       throw new Error(`${String(error).slice(0, 200)} ${JSON.stringify({ pretest, testOut: last.testOut, preparations: last.exercisePreparations, exercises: last.exercises?.map((exercise) => [exercise.targetId, exercise.phase]) })}`);
     });
     return client.getExercise(projectId, snapshot[kind]!.currentExerciseId!);
