@@ -145,6 +145,7 @@ function deterministicResult(job: EvaluationJob): EvaluationResult | EvaluationF
 interface OpenExerciseItem {
   readonly type: 'open_short';
   readonly prompt: string;
+  readonly artifacts?: readonly { readonly type: string; readonly goal: string }[];
   readonly referenceAnswer: string;
   readonly evaluation: { readonly criteria: readonly { readonly id: string; readonly text: string }[] };
 }
@@ -205,7 +206,7 @@ async function runReviewerCycle(
 
   const userMessage = reviewerUserMessage({
     target: job.targetStatement,
-    prompt: item.prompt,
+    prompt: [item.prompt, ...(item.artifacts ?? []).map(({ type, goal }) => `${type}: ${goal}`)].join('\n\n'),
     referenceAnswer: item.referenceAnswer,
     criteria: item.evaluation.criteria.map(({ id, text }) => ({ id, text })),
     learnerAnswer,

@@ -14,7 +14,7 @@ function answerText(item: LearnerExerciseItem, response: Record<string, unknown>
 }
 
 function solutionLines(item: ExerciseItem): string[] {
-  if (item.type === 'open_short') return [item.referenceAnswer];
+  if (item.type === 'open_short') return [];
   if (item.type === 'multiple_choice' && item.options.filter((option) => option.correct).length > 1) {
     return item.options.map((option) => `${option.text} — ${option.correct ? 'corretta' : 'errata'}`);
   }

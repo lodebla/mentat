@@ -358,6 +358,7 @@ describe('skipped Elo updates', () => {
     'skips $reason without changing the rating state',
     ({ reason, verdict, validity, currentTargetRevision, afterClarification, appliedEvidenceIds }) => {
       const prediction = predict(openItem, 'intermediate');
+      const originalPrediction = structuredClone(prediction);
       const evidence = { ...evidenceFor(prediction, 'excluded', verdict), afterClarification };
       const state = {
         targetId: 'target',
@@ -383,6 +384,10 @@ describe('skipped Elo updates', () => {
       expect(update.learnerRatingAfter).toBe(1075.5);
       expect(update.learnerDelta).toBe(0);
       expect(update.state).toBe(state);
+      expect(update.eloPolicyVersion).toBe('elo-v1');
+      expect(update.scoreMappingVersion).toBe('full-pass-v1');
+      expect(update.prediction).toEqual(originalPrediction);
+      expect(prediction).toEqual(originalPrediction);
     },
   );
 

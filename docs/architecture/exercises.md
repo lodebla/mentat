@@ -4,13 +4,6 @@ lastUpdated: 2026-11-17
 knowledge:
   - intent
   - observed
-verified_against_commit: 19f46ae
-sources:
-  - ".scratch/mentat-esercizi/issues/03-selettore-puro-della-difficolta-produttiva.md | 03be7a613bf513e7bfa989776b4a27b3ab16f00e | lines 11-23"
-  - "packages/engine/src/selection.ts | 416afaabe853155c55ace13aae434d448585983e | lines 7-52, 217-381"
-  - "packages/engine/src/selection.test.ts | 755cecd6fbd0fb71a524aa0114bd1c90804ddfd7 | lines 1-464"
-  - "packages/engine/src/exercises.ts | c19c4f1cda6995c4f607a874d44dff044a98e904 | lines 62-80, 734-741"
-  - "packages/engine/src/evidence.ts | 87a02ff64780b8a85fd81678c4953c33e2000a7d | lines 13-35"
 ---
 
 # Selezione degli esercizi
@@ -30,3 +23,13 @@ Sono candidati solo gli item con stato `validated` del target, revisione e livel
 Il formato usa `multiple_choice` con almeno due opzioni corrette e almeno un distrattore. La vista learner conserva solo ID e testo delle opzioni rimescolate, `multiple: true` e la consegna `Seleziona tutte le risposte corrette`; non pubblica il numero atteso né i flag di correttezza prima dell'esito.
 
 Il correttore puro assegna un criterio per opzione corretta e soddisfa `max(0, corrette selezionate − errate selezionate)` criteri, senza eccezioni per la selezione totale. Due corrette e un'errata selezionate tutte danno `partial`, due corrette e due errate danno `fail`. La predizione mantiene `g = 0`. Il percorso atomico E05 conserva criteri, dettaglio delle selezioni errate e versione del correttore; dopo l'esito snapshot e SSE espongono `evidence.detail` e la soluzione completa, mostrata nel browser per ogni opzione.
+
+## Reviewer indipendente (E09)
+
+`open_short` copre risposte L2 e scenari L3: esempio, analogia e applicazione sono alternative nella domanda, non tipi o requisiti cumulativi. Alla somministrazione si fissa anche `target_statement`; il Reviewer riceve solo quell'enunciato, domanda e materiali testuali, risposta di riferimento, criteri e risposta originale come stringa JSON delimitata. Non riceve dialogo, difficoltà, storia o feedback del risolutore.
+
+Il worker usa un'unica configurazione fissata al ciclo e `submit_verdict` obbligatorio/strict, senza eseguire strumenti né proseguire una conversazione. Output invalido o guasto consumano al massimo due invocazioni nuove con input identico; gli errori di configurazione sono terminali e non selezionano altri modelli. I retry del provider sono disattivati. Prompt `reviewer-prompt-v2` e modello configurato sono registrati insieme alle versioni dell'engine e della policy.
+
+L'engine valida schema, criteri e tutte le citazioni prima di calcolare l'esito; `detail.criterionVerdicts` conserva anche le citazioni positive. Il commit atomico E05 registra questi dati con misconception e flag. Il replay mantiene i verdetti `empty`/`off_topic`: `fail` didattico, nessun tentativo reale, `not_measured`, nessun rating FSRS ed Elo `skipped` senza riscrivere la previsione originale. `instruction_attempt` da solo non modifica l'esito.
+
+Il pannello mostra esito e risposta originale, senza soluzione o rubrica grezza per le aperte. Il Tutor riceve esercizio, risposta e verdetto immutabile nelle evidenze recenti, da commentare didatticamente senza rivalutarle. La verifica tecnica del ruolo resta separata dall'approvazione semantica con modello reale: i test deterministici non attestano la qualità di quel giudizio.

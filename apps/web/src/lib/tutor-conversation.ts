@@ -93,17 +93,26 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       if (!concept) return 'Nodo non disponibile';
       const targets = roadmap?.targets.filter((target) => target.conceptId === conceptId) ?? [];
       const ids = new Set(targets.map((target) => target.id));
-      const evidence = await pool.query<{ target_id: string; outcome: string; answered_at: Date }>(
-        `SELECT target_id, outcome, answered_at FROM exercise_evidences
-         WHERE project_id=$1 AND account_id=$2 AND target_id=ANY($3::text[])
-         ORDER BY answered_at DESC, id DESC LIMIT 10`, [turn.project_id, turn.account_id, [...ids]],
+      const evidence = await pool.query<{
+        id: string; target_id: string; outcome: string; answered_at: Date; item: unknown; answer: unknown;
+        criteria: unknown; detail: unknown; reviewer_version: string | null; engine_version: string; closed_scorer_version: string | null;
+      }>(
+        `SELECT e.id, e.target_id, e.outcome, e.answered_at, e.criteria, e.detail,
+                e.reviewer_version, e.engine_version, e.closed_scorer_version, a.item, a.answer
+         FROM exercise_evidences e JOIN exercise_administrations a ON a.id=e.exercise_id
+         WHERE e.project_id=$1 AND e.account_id=$2 AND e.target_id=ANY($3::text[])
+         ORDER BY e.answered_at DESC, e.id DESC LIMIT 10`, [turn.project_id, turn.account_id, [...ids]],
       );
       return { concept, targets, performances: roadmap?.performances.filter((performance) => performance.conceptIds.includes(conceptId)),
         progress: learning?.projections.concepts.find((item) => item.conceptId === conceptId) ?? null,
         availability: learning?.projections.availability.find((item) => item.conceptId === conceptId) ?? null,
         mastery: learning?.projections.mastery.filter((item) => ids.has(item.targetId)) ?? [],
         memory: learning?.projections.memory.filter((item) => ids.has(item.targetId)) ?? [],
-        recentEvidence: evidence.rows.map((row) => ({ targetId: row.target_id, outcome: row.outcome, answeredAt: row.answered_at.toISOString() })),
+        recentEvidence: evidence.rows.map((row) => ({
+          evidenceId: row.id, targetId: row.target_id, outcome: row.outcome, answeredAt: row.answered_at.toISOString(),
+          item: row.item, answer: row.answer, criteria: row.criteria, detail: row.detail,
+          reviewerVersion: row.reviewer_version, engineVersion: row.engine_version, closedScorerVersion: row.closed_scorer_version,
+        })),
         recentErrors: evidence.rows.filter((row) => row.outcome !== 'pass').map((row) => ({ targetId: row.target_id, outcome: row.outcome })) };
     };
     const concept = roadmap?.concepts.find((item) => item.id === turn.node_id);
