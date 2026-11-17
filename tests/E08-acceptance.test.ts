@@ -102,12 +102,13 @@ describe('E08 acceptance: multiple answers with a penalty for wrong selections',
     const proposed = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.roadmap?.status === 'proposed' || snapshot.roadmap?.status === 'failed', 'Roadmap was not proposed.');
     expect(proposed.roadmap?.status).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
+    await eventually(() => client.getProject(projectId), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Initial background preparations did not settle.');
     for (const targetId of targetIds) {
       itemToPrepare = { ...poolItem, itemId: `e08-${targetId}`, knowledgeTarget: targetId,
         options: targetId === 'all-three' ? poolItem.options.slice(0, 3) : poolItem.options };
-      await client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 1 });
-      const prepared = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.some((entry) => entry.targetId === targetId && entry.status !== 'pending') ?? false, 'Item was not prepared.');
-      expect(prepared.exercisePreparations?.find((entry) => entry.targetId === targetId)).toMatchObject({ status: 'admitted' });
+      const preparation = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 1 });
+      const prepared = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.find((entry) => entry.workId === preparation.workId)?.status !== 'pending', 'Item was not prepared.');
+      expect(prepared.exercisePreparations?.find((entry) => entry.workId === preparation.workId)).toMatchObject({ status: 'admitted' });
     }
   }, 180_000);
 
