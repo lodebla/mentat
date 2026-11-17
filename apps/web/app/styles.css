@@ -57,5 +57,7 @@ li { margin-block: 0.5rem; }
 .exercise-panel label { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .exercise-panel label input[type="text"], .exercise-panel textarea { width: 100%; }
 .exercise-panel button:disabled { cursor: not-allowed; }
+.exercise-element-results { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.exercise-element-results th, .exercise-element-results td { text-align: start; vertical-align: top; padding: 0.5rem; white-space: pre-wrap; }
 .exercise-difficulty { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 @media (max-width: 700px) { .exercise-difficulty { display: grid; } .exercise-difficulty button { width: 100%; } }

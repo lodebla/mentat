@@ -185,8 +185,9 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
     expect(visible).toContain('INNER JOIN');
     expect(visible).toContain('  left join ');
     const snapshot = await client.getProject(projectId);
-    expect(snapshot.memory?.find((entry) => entry.memory.targetId === 't1')).toMatchObject({ memory: { status: 'scheduled' } });
-    expect(evaluated.memory).toEqual(snapshot.memory?.find((entry) => entry.memory.targetId === 't1')?.memory);
+    const memory = snapshot.memory?.find((entry) => typeof entry.memory === 'object' && entry.memory !== null && 'targetId' in entry.memory && entry.memory.targetId === 't1')?.memory;
+    expect(memory).toMatchObject({ status: 'scheduled' });
+    expect(evaluated.memory).toEqual(memory);
     const completed = (await client.getProjectEventHistory(projectId)).events.filter((event) => event.type === 'exercise_evaluation_completed');
     expect(completed).toHaveLength(1);
     expect(completed[0]?.data).toEqual(evaluated);

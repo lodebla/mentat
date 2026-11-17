@@ -1,16 +1,9 @@
 ---
 title: Selezione degli esercizi
-lastUpdated: 2026-11-12
+lastUpdated: 2026-11-17
 knowledge:
   - intent
   - observed
-verified_against_commit: 19f46ae
-sources:
-  - ".scratch/mentat-esercizi/issues/03-selettore-puro-della-difficolta-produttiva.md | 03be7a613bf513e7bfa989776b4a27b3ab16f00e | lines 11-23"
-  - "packages/engine/src/selection.ts | 416afaabe853155c55ace13aae434d448585983e | lines 7-52, 217-381"
-  - "packages/engine/src/selection.test.ts | 755cecd6fbd0fb71a524aa0114bd1c90804ddfd7 | lines 1-464"
-  - "packages/engine/src/exercises.ts | c19c4f1cda6995c4f607a874d44dff044a98e904 | lines 62-80, 734-741"
-  - "packages/engine/src/evidence.ts | 87a02ff64780b8a85fd81678c4953c33e2000a7d | lines 13-35"
 ---
 
 # Selezione degli esercizi
@@ -24,3 +17,11 @@ La finestra usa le ultime tre evidenze attive per target, revisione e livello, s
 Durante `tutor_study`, due esiti non `pass` consecutivi bloccano un altro esercizio finché non interviene un `explain` o `artifact` sul target dopo l'ultima evidenza, oppure una richiesta verificata. Dopo l'aiuto si riparte in B. Un richiamo scaduto in L2 preferisce item `recall`; se non ce ne sono, seleziona un item ordinario e annota `recall_not_measured`. L1 e L3 restano al livello scelto dal Tutor.
 
 Sono candidati solo gli item con stato `validated` del target, revisione e livello richiesti, diversi dall'ultimo somministrato. Si sceglie il meno recente e poi per ID. Se la fascia richiesta è vuota, si usa la fascia disponibile più vicina (a pari distanza quella inferiore) e si richiede preparazione in background; senza candidati idonei la preparazione è interattiva. Elo è riportato come dato osservativo e non cambia la fascia.
+
+## Associazioni e completamenti (E07)
+
+La somministrazione conserva una sola volta l'ordine rimescolato delle colonne e delle opzioni; gli spazi mantengono invece l'ordine dell'item. Il correttore puro E01 valida gli ID e l'unicità prima del salvataggio della risposta, considera le omissioni come criteri non soddisfatti e non tollera refusi.
+
+Il worker usa la stessa valutazione deterministica E05, senza Reviewer. La vista valutata espone `evidence.detail` insieme a criteri e versioni; risposta originale e item con ordine e soluzione restano nella somministrazione. Il commit esistente salva insieme evidenza, ricostruzione FSRS, progresso, istantanea e fatto. Per `recall`, la funzione Review deriva Good solo da `pass` e Again da `partial`/`fail`, indipendentemente dalla difficoltà dichiarata.
+
+Il pannello confronta risposta e soluzione per ogni elemento, comprese le omissioni. Il contesto Tutor e `read_node` ricevono risposta, item, criteri e dettaglio delle evidenze recenti; il `distractorRationale` resta contesto didattico e non entra nel correttore.
