@@ -157,7 +157,7 @@ describe('T03: read budget, technical timings, isolation', () => {
     scripts.push([ask]);
     const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: secret });
     await waitForEvent(projectId, receipt.seq, 'conversation_updated');
-    const finished = async () => environment.logs.split('\n').map((line) => line.trim()).filter((line) => line.startsWith('{') && line.includes(receipt.workId!))
+    const finished = async () => environment.logs.split('\n').map((line) => line.trim()).filter((line) => line.startsWith('{') && line.includes(receipt.refs.turnId!))
       .map((line) => JSON.parse(line) as Record<string, unknown>);
     await expect.poll(finished, { timeout: 10_000 }).toEqual([expect.objectContaining({ event: 'tutor_turn_finished', outcome: 'completed', modelConfigId: expect.any(String), firstTokenMs: expect.any(Number), turnMs: expect.any(Number) })]);
     const [entry] = await finished();
@@ -186,7 +186,7 @@ describe('T03: read budget, technical timings, isolation', () => {
     expect(added.every((event) => event.type === 'conversation_updated')).toBe(true);
     const database = createDatabase(environment.databaseUrl);
     try {
-      const attempts = await database.pool.query<{ rejection_reason: string | null; model_config_id: string }>('SELECT rejection_reason, model_config_id FROM provider_attempts WHERE tutor_turn_id=$1 ORDER BY attempt_number', [receipt.workId]);
+      const attempts = await database.pool.query<{ rejection_reason: string | null; model_config_id: string }>('SELECT rejection_reason, model_config_id FROM provider_attempts WHERE tutor_turn_id=$1 ORDER BY attempt_number', [receipt.refs.turnId]);
       expect(attempts.rows.map((row) => row.rejection_reason)).toEqual(['no_action', 'multiple_calls', 'invalid_arguments']);
       expect((await database.pool.query('SELECT 1 FROM exercise_administrations WHERE project_id=$1', [projectId])).rowCount).toBe(0);
       expect((await database.pool.query('SELECT 1 FROM exercise_evidences WHERE project_id=$1', [projectId])).rowCount).toBe(0);

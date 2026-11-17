@@ -52,10 +52,11 @@ export async function recordTutorInterruption(pool: Pool, turnId: string, attemp
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    await client.query('SELECT 1 FROM projects WHERE id=(SELECT project_id FROM tutor_turns WHERE id=$1) FOR UPDATE', [turnId]);
     const turn = await client.query<{ project_id: string; session_id: string }>(
       `SELECT t.project_id, t.session_id FROM tutor_turns t JOIN projects p ON p.id=t.project_id
        JOIN learning_sessions s ON s.id=t.session_id
-       WHERE t.id=$1 AND t.status='running' AND s.status='active' AND p.activation_version=t.activation_version FOR UPDATE OF p`, [turnId]);
+       WHERE t.id=$1 AND t.status='running' AND s.status='active' AND p.activation_version=t.activation_version`, [turnId]);
     const row = turn.rows[0];
     if (row) {
       const inserted = await client.query(
@@ -102,7 +103,9 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
         return { kind: 'completed', receipt, queueWorkId: null };
       }
       const latest = await scope.client.query<{ seq: number }>('SELECT max(seq)::int AS seq FROM project_events WHERE project_id=$1', [projectId]);
-      const receipt = { status: 'accepted', commandId, projectId, refs: { projectId, sessionId, turnId: active.rows[0].id }, workId: active.rows[0].id, seq: latest.rows[0]!.seq, acceptedAt: now.toISOString() };
+      const existing = await scope.client.query<{ receipt: Record<string, unknown> }>(
+        "SELECT receipt FROM commands WHERE project_id=$1 AND receipt->>'workId'=$2 ORDER BY seq LIMIT 1", [projectId, active.rows[0].id]);
+      const receipt = existing.rows[0]?.receipt ?? { status: 'accepted', commandId, projectId, refs: { projectId, sessionId, turnId: active.rows[0].id }, workId: active.rows[0].id, seq: latest.rows[0]!.seq, acceptedAt: now.toISOString() };
       await storeCommand(scope, receipt, latest.rows[0]!.seq, null);
       return { kind: 'accepted', receipt, queueWorkId: null };
     }
@@ -140,7 +143,7 @@ async function insertLearnerMessage(client: PoolClient, input: { projectId: stri
     `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, delivery_status, reply_to_entry_id)
      VALUES ($1,$2,$3,$4,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$3),'learner',$5,$6,
        (SELECT a.id FROM tutor_entries a WHERE a.session_id=$2 AND a.action='ask'
-        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.reply_to_entry_id=a.id) ORDER BY a.seq DESC LIMIT 1))`,
+        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id=a.session_id AND r.author='learner' AND r.seq>a.seq) ORDER BY a.seq DESC LIMIT 1))`,
     [entryId, input.sessionId, input.projectId, input.turnId, input.text, input.delivery]);
   return entryId;
 }

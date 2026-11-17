@@ -178,4 +178,191 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
     expect(requests[firstRequest + 1]).toContain('Aggiungo un dettaglio');
     expect(JSON.stringify(entries)).not.toContain('"queued"');
   }, 120_000);
+
+  it('reports an already committed action without a new fact and enforces session/version boundaries', async () => {
+    const { projectId, sessionId } = await startStudy('Commit before stop');
+    const sent = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Prima azione' });
+    await waitForEvent(projectId, sent.seq, 'conversation_updated');
+    const before = await client.getProject(projectId);
+    const command = { commandId: newCommandId(), sessionId, turnId: sent.refs.turnId!, expectedActivationVersion: 1 };
+    const stopped = await client.stopTutor(projectId, command);
+    expect(stopped.result).toBe('turno già concluso');
+    expect(await client.stopTutor(projectId, command)).toEqual(stopped);
+    expect(await client.getProject(projectId)).toEqual(before);
+    await expect(client.stopTutor(projectId, { ...command, expectedActivationVersion: 2 })).rejects.toMatchObject({ code: 'command_id_reused' });
+    await expect(client.stopTutor(projectId, { ...command, commandId: newCommandId(), expectedActivationVersion: 2 })).rejects.toMatchObject({ code: 'stale' });
+    const other = await startStudy('Other session');
+    await expect(client.stopTutor(other.projectId, { ...command, commandId: newCommandId(), sessionId: other.sessionId })).rejects.toMatchObject({ status: 404 });
+    expect((await client.getProject(projectId)).conversation?.entries).toEqual(before.conversation?.entries);
+  });
+
+  it('delivers concurrent duplicate-safe queued messages as one ordered batch and links asks only forwards', async () => {
+    const { projectId, sessionId } = await startStudy('Concurrent batch');
+    await say(projectId, sessionId, 'Apri una domanda');
+    const firstAsk = (await client.getProject(projectId)).conversation!.entries.at(-1)!;
+    const invocation = holdNextInvocation();
+    const firstRequest = requests.length;
+    const answered = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Aiutami: non so rispondere' });
+    await invocation.arrived;
+    try {
+      const commands = ['Un dettaglio — uno\nseconda riga', 'Un dettaglio — due'].map((text) => ({ commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text }));
+      const [a, b, duplicate] = await Promise.all([
+        client.sendTutorMessage(projectId, commands[0]!),
+        client.sendTutorMessage(projectId, commands[1]!),
+        client.sendTutorMessage(projectId, commands[0]!),
+      ]);
+      expect(duplicate).toEqual(a);
+      const receipts = [a, b].sort((left, right) => left.seq - right.seq);
+      const before = (await client.getProject(projectId)).conversation!.entries;
+      expect(before.find((entry) => entry.entryId === answered.refs.entryId)?.replyToEntryId).toBe(firstAsk.entryId);
+      expect(before.filter((entry) => entry.delivery === 'queued').map((entry) => entry.entryId)).toEqual(receipts.map((receipt) => receipt.refs.entryId));
+      expect(requests.slice(firstRequest)).toHaveLength(1);
+      scripts.push([ask], [{ name: 'explain', args: { conceptId: 'node-a', intent: 'Rispondere', presentation: { message: 'Spiegazione del batch ordinato.' } } }]);
+      invocation.release();
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 10_000 }).toBe('idle');
+      const snapshot = await client.getProject(projectId);
+      const entries = snapshot.conversation!.entries;
+      expect(entries.filter((entry) => entry.delivery === 'queued')).toEqual([]);
+      expect(requests.slice(firstRequest)).toHaveLength(2);
+      const nextRequest = requests[firstRequest + 1]!;
+      const queuedTexts = receipts.map((receipt) => entries.find((entry) => entry.entryId === receipt.refs.entryId)!.text);
+      expect(nextRequest.indexOf(queuedTexts[0]!.split('\n')[0]!)).toBeLessThan(nextRequest.indexOf(queuedTexts[1]!.split('\n')[0]!));
+      const secondAsk = entries.filter((entry) => entry.action === 'ask').at(-1)!;
+      expect(entries.filter((entry) => receipts.some((receipt) => receipt.refs.entryId === entry.entryId)).every((entry) => entry.seq < secondAsk.seq && entry.replyToEntryId === undefined)).toBe(true);
+      await say(projectId, sessionId, 'Ancora aiuto, per favore');
+      expect((await client.getProject(projectId)).conversation!.entries.find((entry) => entry.text === 'Ancora aiuto, per favore')?.replyToEntryId).toBe(secondAsk.entryId);
+      const history = await client.getProjectEventHistory(projectId, undefined, 100);
+      expect(history.events.filter((event) => event.causedBy === commands[0]!.commandId)).toHaveLength(1);
+      expect(await environment.runCli(['erase', '--session', sessionId])).toBe('Session erased.');
+      const erasedHistory = JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100));
+      for (const command of commands) expect(erasedHistory).not.toContain(command.text.split('\n')[0]);
+      expect(erasedHistory).not.toContain(firstAsk.entryId);
+      expect((await client.getProject(projectId)).conversation?.entries).toEqual([]);
+    } finally { invocation.release(); }
+  });
+
+  it.each(['retry', 'message'] as const)('keeps the failed turn queue durable until an explicit %s', async (resume) => {
+    const { projectId, sessionId } = await startStudy(`Failure queue ${resume}`);
+    const invocation = holdNextInvocation();
+    const firstRequest = requests.length;
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Turno che fallisce' });
+    await invocation.arrived;
+    try {
+      const queued = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Da conservare in coda' });
+      faults.push(401);
+      invocation.release();
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 10_000 }).toBe('failed');
+      expect((await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('queued');
+      await environment.killWeb();
+      await environment.restart();
+      baseUrl = environment.baseUrl!;
+      client = new MentatClient({ baseUrl, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
+      expect((await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('queued');
+      expect(requests.slice(firstRequest)).toHaveLength(1);
+      const command = { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 };
+      const resumed = resume === 'retry' ? await client.retryTutor(projectId, command) : await client.sendTutorMessage(projectId, { ...command, text: 'Nuovo messaggio esplicito' });
+      await waitForEvent(projectId, resumed.seq, 'conversation_updated');
+      const entries = (await client.getProject(projectId)).conversation!.entries;
+      expect(entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('delivered');
+      expect(entries.filter((entry) => entry.text === 'Da conservare in coda')).toHaveLength(1);
+      expect(requests.slice(firstRequest)).toHaveLength(2);
+      expect(requests.at(-1)).toContain('Da conservare in coda');
+      if (resume === 'message') expect(requests.at(-1)!.indexOf('Da conservare in coda')).toBeLessThan(requests.at(-1)!.indexOf('Nuovo messaggio esplicito'));
+    } finally { invocation.release(); }
+  });
+
+  it('starts the queued batch immediately after stop, without committing the cancelled action', async () => {
+    const { projectId, sessionId } = await startStudy('Stop drains queue');
+    const invocation = holdNextInvocation();
+    const firstRequest = requests.length;
+    const sent = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Interrompi questa risposta' });
+    await invocation.arrived;
+    try {
+      await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Leggi questo dopo lo stop' });
+      await client.stopTutor(projectId, { commandId: newCommandId(), sessionId, turnId: sent.refs.turnId!, expectedActivationVersion: 1 });
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.action).length, { timeout: 10_000 }).toBe(1);
+      const entries = (await client.getProject(projectId)).conversation!.entries;
+      expect(entries.filter((entry) => entry.interruptionReason === 'fermata da te')).toHaveLength(1);
+      expect(entries.filter((entry) => entry.delivery === 'queued')).toEqual([]);
+      expect(requests.slice(firstRequest)).toHaveLength(2);
+      expect(requests.at(-1)).toContain('Leggi questo dopo lo stop');
+      invocation.release();
+    } finally { invocation.release(); }
+  });
+
+  it('keeps queued messages behind an exercise and delivers them on the first turn after its outcome', async () => {
+    const { projectId, sessionId } = await startStudy('Exercise holds queue');
+    const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
+    const endpointCredentialId = credentials.find((entry) => entry.kind === 'provider_endpoint')!.credentialId;
+    for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver']] as const) {
+      await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
+    }
+    const performanceId = crypto.randomUUID();
+    await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Comprendere le repliche' }] });
+    scripts.push([{ name: 'propose_roadmap', args: {
+      version: '1', concepts: [{ id: 'node-a', title: 'Repliche', estimatedMinutes: 30, prerequisiteIds: [] }],
+      targets: [1, 2, 3].map((number) => ({ id: `t${number}`, conceptId: 'node-a', revision: '1', statement: `Riconoscere il ritardo ${number}`, requiredLevel: 2 })),
+      performances: [{ id: performanceId, description: 'Comprendere le repliche', conceptIds: ['node-a'] }],
+    } }]);
+    await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status !== 'pending', { timeout: 10_000 }).toBe(true);
+    const roadmap = (await client.getProject(projectId)).roadmap;
+    expect(roadmap?.status, JSON.stringify(roadmap)).toBe('proposed');
+    await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
+    const item = {
+      itemId: 't07-item', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
+      level: 1, type: 'multiple_choice', prompt: 'Quale replica può leggere un dato vecchio?',
+      options: [{ id: 'o1', text: 'Replica in ritardo', correct: true }, { id: 'o2', text: 'Replica allineata', correct: false }, { id: 'o3', text: 'Nessuna', correct: false }],
+      estimatedDurationSeconds: 45, version: 1, status: 'draft',
+    };
+    scripts.push(
+      [{ name: 'submit_exercise_draft', args: { item } }],
+      [{ name: 'submit_solver_feedback', args: { answer: 'Replica in ritardo', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false } }],
+      [{ name: 'submit_exercise_decision', args: { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item } }],
+    );
+    await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.[0]?.status, { timeout: 10_000 }).toBe('admitted');
+    const invocation = holdNextInvocation();
+    const sent = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Fammi provare' });
+    await invocation.arrived;
+    try {
+      const queued = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Da leggere dopo la prova' });
+      scripts.push([{ name: 'exercise', args: { conceptId: 'node-a', intent: 'Verificare', presentation: { message: 'Prova questo esercizio.' }, knowledgeTarget: 't1', level: 1 } }]);
+      invocation.release();
+      await expect.poll(async () => (await client.getProject(projectId)).exercises?.[0]?.phase, { timeout: 10_000 }).toBe('awaiting_answer');
+      const before = await client.getProject(projectId);
+      const exerciseId = before.exercises![0]!.exerciseId;
+      expect(before.conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('queued');
+      expect((await client.stopTutor(projectId, { commandId: newCommandId(), sessionId, turnId: sent.refs.turnId!, expectedActivationVersion: 1 })).result).toBe('turno già concluso');
+      expect(await client.getProject(projectId)).toEqual(before);
+      await expect(client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Aiuto durante la prova' })).rejects.toMatchObject({ code: 'conflict' });
+      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+      await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+      await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 10_000 }).toBe('evaluated');
+      expect((await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('queued');
+      await say(projectId, sessionId, 'Riprendiamo dopo l’esito');
+      expect((await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('delivered');
+      expect(requests.at(-1)).toContain('Da leggere dopo la prova');
+    } finally { invocation.release(); }
+  });
+
+  it.each(['session', 'project'] as const)('erases queued text and ask links with its %s', async (target) => {
+    const { projectId, sessionId } = await startStudy(`Erase queued ${target}`);
+    await say(projectId, sessionId, 'Domanda da cancellare');
+    const invocation = holdNextInvocation();
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Risposta collegata da cancellare' });
+    await invocation.arrived;
+    try {
+      const queued = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Segreto in coda da cancellare' });
+      expect((await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('queued');
+      expect(await environment.runCli(['erase', `--${target}`, target === 'session' ? sessionId : projectId])).toBe(target === 'session' ? 'Session erased.' : 'Project erased.');
+      if (target === 'project') await expect(client.getProject(projectId)).rejects.toMatchObject({ status: 404 });
+      else {
+        expect((await client.getProject(projectId)).conversation?.entries).toEqual([]);
+        const history = JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100));
+        expect(history).not.toContain('Segreto in coda da cancellare');
+        expect(history).not.toContain('Risposta collegata da cancellare');
+      }
+    } finally { invocation.release(); }
+  });
 });
