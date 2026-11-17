@@ -58,26 +58,6 @@ const provider = createServer((request, response) => {
   });
 });
 
-async function waitForEvent(projectId: string, after: number, name: string): Promise<string> {
-  const controller = new AbortController();
-  const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/events?after=${after}&protocol=1`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]) });
-  if (!response.ok || !response.body) throw new Error(`Could not open event stream: ${response.status}`);
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let transcript = '';
-  try {
-    while (!transcript.includes(`event: ${name}`)) {
-      const next = await reader.read();
-      if (next.done) throw new Error(`Event stream closed before ${name}: ${transcript}`);
-      transcript += decoder.decode(next.value, { stream: true });
-    }
-    return transcript;
-  } finally {
-    controller.abort();
-    await reader.cancel().catch(() => undefined);
-  }
-}
-
 describe('G13 acceptance: text attachments are accepted with their message or not at all', () => {
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), 'mentat-g13-'));
@@ -152,7 +132,8 @@ describe('G13 acceptance: text attachments are accepted with their message or no
   }, 150_000);
 
   it('refuses the whole message when one file is not valid UTF-8 text, naming the file and storing nothing', async () => {
-    const { projectId, sessionId } = await studyWithRepository('Attachments refused');
+    // The topic must not itself match the /attachment/i assertion on the event history below.
+    const { projectId, sessionId } = await studyWithRepository('Allegati rifiutati');
     const before = await client.getProject(projectId);
     const refused = client.sendTutorMessage(projectId, {
       commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Messaggio da rifiutare',
