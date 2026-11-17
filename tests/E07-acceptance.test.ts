@@ -158,9 +158,6 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
     await expect(client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: completion([{ spaceId: 's1', value: 'LEFT JOIN' }, { spaceId: 's1', value: 'INNER JOIN' }]) })).rejects.toThrow();
     expect((await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
 
-    // Since E06 the pool is filled in background after approval and after each administration: let that work
-    // settle first, so the calls counted below can only come from correcting the answer.
-    await eventually(() => client.getProject(projectId), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background preparations did not settle.');
     // Only the first space is filled in (with a different case and extra spaces): the answer is accepted.
     const callsBeforeAnswer = providerCalls.length;
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: completion([{ spaceId: 's1', value: '  left join ' }]) });
@@ -180,8 +177,10 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
       ] },
     });
     expect(evaluated.evidence).not.toHaveProperty('misconceptions');
-    // The code corrected it: no model was called between the answer and the outcome.
-    expect(providerCalls.slice(callsBeforeAnswer)).toEqual([]);
+    // The code corrected it: no model was called between the answer and the outcome. Since E06 the pool is refilled
+    // in background after administrations and evaluations, so only those preparation roles may run meanwhile.
+    const backgroundPreparation: Record<string, true> = { submit_exercise_draft: true, submit_solver_feedback: true, submit_exercise_decision: true };
+    expect(providerCalls.slice(callsBeforeAnswer).filter((name) => !backgroundPreparation[name])).toEqual([]);
     // After the outcome the learner sees the solution of each space next to what they wrote.
     const visible = JSON.stringify(evaluated);
     expect(visible).toContain('LEFT JOIN');
