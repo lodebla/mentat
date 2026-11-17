@@ -104,7 +104,8 @@ test('stops from the keyboard, preserves read text and queues shortcuts even whi
     await composer.press('Control+Enter');
     await expect(chat.getByText('Secondo messaggio — esatto')).toBeVisible();
     await expect(chat.getByText('in coda', { exact: true })).toBeVisible();
-    expect(tutorCalls).toBe(2);
+    // The turn for the first message reaches the provider asynchronously after the command receipt; the queued one never does.
+    await expect.poll(() => tutorCalls).toBe(2);
     received.resolve();
     await page.unrouteAll({ behavior: 'wait' });
     const mirror = await context.newPage();
@@ -119,7 +120,7 @@ test('stops from the keyboard, preserves read text and queues shortcuts even whi
     await expect(reopened.getByText('Come risponderesti alla domanda?', { exact: true })).toHaveCount(1);
     await expect(reopened.getByText('Come risponderesti alla', { exact: false })).toHaveCount(1);
     await expect(reopened.getByText('in coda', { exact: true })).toHaveCount(0);
-    expect(tutorCalls).toBe(3);
+    await expect.poll(() => tutorCalls).toBe(3);
     gates[2]!.resolve();
     await expect(reopened.getByText('La domanda successiva aspetta una risposta.', { exact: true })).toHaveCount(1);
     await mirror.close();
