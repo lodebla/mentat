@@ -158,6 +158,9 @@ describe('E07 acceptance: a partially answered completion is corrected by code a
     await expect(client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: completion([{ spaceId: 's1', value: 'LEFT JOIN' }, { spaceId: 's1', value: 'INNER JOIN' }]) })).rejects.toThrow();
     expect((await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
 
+    // Since E06 the pool is filled in background after approval and after each administration: let that work
+    // settle first, so the calls counted below can only come from correcting the answer.
+    await eventually(() => client.getProject(projectId), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background preparations did not settle.');
     // Only the first space is filled in (with a different case and extra spaces): the answer is accepted.
     const callsBeforeAnswer = providerCalls.length;
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: completion([{ spaceId: 's1', value: '  left join ' }]) });
