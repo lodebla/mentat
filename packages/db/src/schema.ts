@@ -732,6 +732,7 @@ export const exerciseAdministrations = pgTable(
     selectionDecision: jsonb('selection_decision'),
     eloPrediction: jsonb('elo_prediction'),
     eloUpdate: jsonb('elo_update'),
+    answerDraft: text('answer_draft'),
   },
   (table) => [
     check('exercise_administrations_status_check', sql`${table.evaluationStatus} in ('awaiting_answer', 'pending', 'evaluated', 'error')`),
@@ -795,10 +796,34 @@ export const exerciseEvidences = pgTable(
     fsrsRating: integer('fsrs_rating'),
     recallRuleVersion: text('recall_rule_version'),
     schedulerPolicyVersion: text('scheduler_policy_version'),
+    afterClarification: boolean('after_clarification').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
   },
   (table) => [
     check('exercise_evidences_outcome_check', sql`${table.outcome} in ('pass', 'partial', 'fail')`),
+  ],
+);
+
+export const exerciseClarifications = pgTable(
+  'exercise_clarifications',
+  {
+    id: uuid('id').primaryKey(),
+    exerciseId: uuid('exercise_id').notNull().references(() => exerciseAdministrations.id, { onDelete: 'cascade' }),
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+    round: integer('round').notNull(),
+    question: text('question').notNull(),
+    status: text('status').notNull(),
+    explanation: text('explanation'),
+    failureReason: text('failure_reason'),
+    askedAt: timestamp('asked_at', { withTimezone: true, mode: 'date' }).notNull(),
+    explainedAt: timestamp('explained_at', { withTimezone: true, mode: 'date' }),
+  },
+  (table) => [
+    check('exercise_clarifications_status_check', sql`${table.status} in ('pending', 'running', 'explained', 'failed')`),
+    uniqueIndex('exercise_clarifications_exercise_id_round_key').on(table.exerciseId, table.round),
+    uniqueIndex('exercise_clarifications_one_open_idx').on(table.exerciseId).where(sql`${table.status} in ('pending', 'running')`),
+    index('exercise_clarifications_project_idx').on(table.projectId),
   ],
 );
 

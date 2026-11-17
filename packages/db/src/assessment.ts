@@ -200,7 +200,31 @@ interface AdministrationRow {
   perceived_difficulty: string | null;
   difficulty_skip_reason: string | null;
   difficulty_reported_at: Date | null;
+  answer_draft: string | null;
   selection_decision?: { notes?: string[] } | null;
+}
+
+export const afterClarificationNote = 'Dopo un chiarimento: vale come pratica, non come prova';
+export const dontKnowLabel = 'Non risposta: hai scelto «Non lo so»';
+
+interface ClarificationRow {
+  id: string; round: number; question: string; status: 'pending' | 'running' | 'explained' | 'failed';
+  explanation: string | null; asked_at: Date; explained_at: Date | null;
+}
+
+/** The clarification rounds of one administration, oldest first; `running` is still `pending` to the learner. */
+async function clarificationViews(client: Queryable, exerciseId: string): Promise<JsonObject[]> {
+  const rounds = await client.query<ClarificationRow>(
+    'SELECT id, round, question, status, explanation, asked_at, explained_at FROM exercise_clarifications WHERE exercise_id = $1 ORDER BY round',
+    [exerciseId],
+  );
+  return rounds.rows.map((row) => ({
+    clarificationId: row.id, round: row.round, question: row.question,
+    status: row.status === 'running' ? 'pending' : row.status,
+    ...(row.explanation === null ? {} : { explanation: row.explanation }),
+    askedAt: row.asked_at.toISOString(),
+    ...(row.explained_at ? { explainedAt: row.explained_at.toISOString() } : {}),
+  }));
 }
 
 async function lockAdministration(
@@ -240,7 +264,7 @@ function difficultyView(row: AdministrationRow): JsonObject {
   return { status: 'pending' };
 }
 
-function learnerItem(item: ExerciseItem): JsonObject {
+export function learnerItem(item: ExerciseItem): JsonObject {
   const common = { itemId: item.itemId, version: item.version, type: item.type, level: item.level,
     prompt: item.prompt, estimatedDurationSeconds: item.estimatedDurationSeconds,
     ...(item.snapshotId ? { snapshotId: item.snapshotId } : {}), ...(item.artifacts ? { artifacts: item.artifacts } : {}) };
@@ -258,6 +282,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
   const found = await client.query<AdministrationRow>('SELECT * FROM exercise_administrations WHERE id = $1', [exerciseId]);
   const row = found.rows[0];
   if (!row) return null;
+  const clarifications = await clarificationViews(client, row.id);
   const common = {
     exerciseId: row.id,
     projectId: row.project_id,
@@ -266,10 +291,13 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
     targetRevision: row.target_revision,
     version: row.version,
     item: learnerItem(row.item as ExerciseItem),
+    ...(clarifications.length > 0 ? { clarifications } : {}),
     ...(row.selection_decision?.notes?.includes('difficulty_band_unavailable') ? { difficultyNotice: 'band_unavailable' } : {}),
   };
   if (row.evaluation_status === 'awaiting_answer' || !row.answer || !row.answered_at) {
-    return { ...common, phase: 'awaiting_answer', shownAt: row.shown_at.toISOString() };
+    return { ...common, phase: 'awaiting_answer', shownAt: row.shown_at.toISOString(),
+      ...(clarifications.some(({ status }) => status === 'pending') ? { subphase: 'clarification' } : {}),
+      ...(row.answer_draft === null ? {} : { draft: row.answer_draft }) };
   }
   const run = await latestRun(client, row.id);
   if (!run) throw new Error('An answered exercise has no evaluation run.');
@@ -294,7 +322,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
   const evidence = await client.query<{
     id: string; outcome: string; criteria: unknown; detail: unknown; recall_outcome: string | null; fsrs_rating: number | null;
     recall_rule_version: string | null; scheduler_policy_version: string | null; engine_version: string;
-    closed_scorer_version: string | null; reviewer_version: string | null;
+    closed_scorer_version: string | null; reviewer_version: string | null; after_clarification: boolean;
   }>('SELECT * FROM exercise_evidences WHERE exercise_id = $1', [row.id]);
   const stored = evidence.rows[0];
   if (!stored) throw new Error('An evaluated exercise has no evidence.');
@@ -308,7 +336,10 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
     evidence: { evidenceId: stored.id, outcome: stored.outcome, criteria: stored.criteria, detail: stored.detail,
       recallOutcome: stored.recall_outcome, fsrsRating: stored.fsrs_rating, recallRuleVersion: stored.recall_rule_version,
       schedulerPolicyVersion: stored.scheduler_policy_version, engineVersion: stored.engine_version,
-      closedScorerVersion: stored.closed_scorer_version, reviewerVersion: stored.reviewer_version } };
+      closedScorerVersion: stored.closed_scorer_version, reviewerVersion: stored.reviewer_version,
+      afterClarification: stored.after_clarification,
+      label: row.answer.kind === 'dont_know' ? dontKnowLabel : ({ pass: 'Corretta', partial: 'In parte', fail: 'Errata' } as Record<string, string>)[stored.outcome],
+      ...(stored.after_clarification ? { note: afterClarificationNote } : {}) } };
 }
 
 export async function readExerciseView(
@@ -393,6 +424,13 @@ export async function submitExerciseAnswer(
         return { kind: 'accepted', receipt, queueWorkId: await pendingQueue(client, run.workId) };
       }
 
+      const openRound = await client.query<{ id: string }>(
+        `SELECT id FROM exercise_clarifications WHERE exercise_id = $1 AND status IN ('pending', 'running')`, [exercise.id],
+      );
+      if (openRound.rows[0]) {
+        return { kind: 'conflict', conflictType: 'clarification_in_progress', factId: openRound.rows[0].id,
+          message: 'A clarification of this exercise is still being answered.' };
+      }
       const invalid = input.validateAnswer(exercise.item);
       if (invalid) return { kind: 'invalid_answer', message: invalid };
 
