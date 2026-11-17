@@ -11,6 +11,7 @@ export const InstanceCapabilitiesSchema = Type.Object({
   email: CapabilitySchema,
   localRepositories: CapabilitySchema,
   gitRepositories: CapabilitySchema,
+  staticArtifacts: CapabilitySchema,
 }, { additionalProperties: false });
 export type InstanceCapabilities = Static<typeof InstanceCapabilitiesSchema>;
 

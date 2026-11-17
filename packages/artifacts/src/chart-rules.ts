@@ -95,7 +95,7 @@ const ALLOWED_TRANSFORMS = [
 const KNOWN_FORBIDDEN_TRANSFORMS = ['sample', 'flatten', 'pivot', 'lookup'] as const;
 
 const ALLOWED_MARKS: Record<string, true> = {
-  arc: true, area: true, bar: true, boxplot: true, circle: true, errorband: true, errorbar: true, geoshape: true, line: true,
+  arc: true, area: true, bar: true, boxplot: true, circle: true, errorband: true, errorbar: true, line: true,
   point: true, rect: true, rule: true, square: true, text: true, tick: true, trail: true,
 };
 
@@ -117,7 +117,7 @@ export const GENERATOR_FUNCTIONS: Readonly<Record<string, true>> = names(`
 `);
 
 /** Functions accepted in the compiled Vega specification: the generator's plus those the compiler emits. */
-export const COMPILED_FUNCTIONS: Readonly<Record<string, true>> = { ...GENERATOR_FUNCTIONS, timeUnitSpecifier: true };
+export const COMPILED_FUNCTIONS: Readonly<Record<string, true>> = { ...GENERATOR_FUNCTIONS, timeUnitSpecifier: true, isArray: true, bandwidth: true };
 
 type ExpressionNode = { readonly type: string; readonly [key: string]: unknown };
 
@@ -222,7 +222,7 @@ export function checkChartRules(input: ChartRulesInput, limits: ChartLimits = DE
   const controls: ChartControl[] = [];
   let rows = 0;
 
-  if (JSON.stringify(spec).length > limits.maxInlineBytes) {
+  if (new TextEncoder().encode(JSON.stringify(spec)).byteLength > limits.maxInlineBytes) {
     issues.push({ code: 'data_too_large', path: '', message: `La specifica supera ${limits.maxInlineBytes} byte con i dati incorporati.` });
   }
 
@@ -288,11 +288,17 @@ export function checkChartRules(input: ChartRulesInput, limits: ChartLimits = DE
     if (kind === 'quantile' && Array.isArray(transform.probs) && transform.probs.length > Math.round(1 / limits.minQuantileStep)) {
       issues.push({ code: 'transform_too_heavy', path, message: 'quantile ha troppe probabilità.' });
     }
+    // Confidence-interval operators bootstrap with randomness.
+    for (const key of ['aggregate', 'joinaggregate', 'window']) {
+      if (!Array.isArray(transform[key])) continue;
+      const allowed = new Set('count valid missing distinct sum product mean average variance variancep stdev stdevp stderr median q1 q3 min max argmin argmax values row_number rank dense_rank percent_rank cume_dist ntile lag lead first_value last_value nth_value prev_value next_value'.split(' '));
+      for (const operation of transform[key]) if (!isRecord(operation) || typeof operation.op !== 'string' || !allowed.has(operation.op)) issues.push({ code: 'transform_not_allowed', path, message: 'Operazione aggregata o window non ammessa.' });
+    }
   };
 
   const walk = (value: unknown, path: string, key: string): void => {
     if (typeof value === 'string') {
-      if (key === 'calculate' || key === 'expr' || key === 'filter' || key === 'test') expression(value, path);
+      if (key === 'calculate' || key === 'expr' || key === 'filter' || key === 'test' || key.endsWith('Expr')) expression(value, path);
       if (/^\s*(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(value) || /^\s*(?:data|javascript|file|blob):/i.test(value)) {
         issues.push({ code: 'external_address', path, message: 'La specifica non può contenere indirizzi: i dati esterni passano solo da `dataSource`.' });
       }
@@ -308,6 +314,21 @@ export function checkChartRules(input: ChartRulesInput, limits: ChartLimits = DE
     if (!isRecord(value)) return;
     for (const [name, child] of Object.entries(value)) {
       const at = path === '' ? name : `${path}.${name}`;
+      if (name === 'tooltip' && child !== null && child !== false) {
+        const textTooltip = (tooltip: unknown): boolean => {
+          if (typeof tooltip === 'string') return true;
+          if (!isRecord(tooltip) || typeof tooltip.field !== 'string') return false;
+          const field = tooltip.field;
+          const hasObject = (node: unknown): boolean => {
+            if (Array.isArray(node)) return node.some(hasObject);
+            if (!isRecord(node)) return false;
+            if (isRecord(node.data) && Array.isArray(node.data.values) && node.data.values.some((row) => isRecord(row) && row[field] !== null && typeof row[field] === 'object')) return true;
+            return Object.entries(node).some(([key, value]) => key !== 'data' && hasObject(value));
+          };
+          return !hasObject(spec);
+        };
+        if (!(Array.isArray(child) ? child.every(textTooltip) : textTooltip(child))) issues.push({ code: 'forbidden_property', path: at, message: 'Tooltip ammessi soltanto come testo, mai oggetti o contenuti automatici.' });
+      }
       if (name === 'config' || name === 'usermeta' || name === 'href' || name === 'url' || name === 'datasets') {
         issues.push({ code: name === 'url' || name === 'href' ? 'external_address' : 'forbidden_property', path: at, message: `La proprietà «${name}» non è ammessa.` });
         continue;
@@ -334,6 +355,7 @@ export function checkChartRules(input: ChartRulesInput, limits: ChartLimits = DE
         if (typeof type !== 'string' || ALLOWED_MARKS[type] !== true) {
           issues.push({ code: 'mark_not_allowed', path: at, message: `Il mark «${String(type)}» non è ammesso.` });
         }
+        if ((type === 'errorband' || type === 'errorbar') && (!isRecord(child) || !['stderr', 'stdev', 'iqr'].includes(String(child.extent)))) issues.push({ code: 'mark_not_allowed', path: at, message: 'Le bande di errore richiedono extent deterministico: stderr, stdev o iqr.' });
       }
       if (name === 'bin' && isRecord(child)) {
         if (typeof child.maxbins === 'number' && child.maxbins > limits.maxBins) {

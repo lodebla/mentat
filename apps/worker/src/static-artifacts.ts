@@ -6,10 +6,13 @@ import { appendProjectEvent, listActiveModelConfigurations, readConversation, re
 import { createPiModelSession, invokePiAi } from '@mentat/llm';
 import { costOfInvocation } from '@mentat/engine';
 import { readProviderSecrets, storedUsage, usageForCost, type WorkerCredentialVault } from './provider-verifications';
-import { renderDiagramInChild } from './artifact-process';
+import { ArtifactControlUnavailableError, validateStaticArtifactInChild, type ArtifactValidation } from './artifact-process';
+import { artifactControlCapability } from '../../../packages/instance/src/capabilities';
 
 const outputSchema = Type.Object({ type: Type.Union([Type.Literal('diagram'), Type.Literal('chart')]), source: Type.String({ minLength: 1 }), semanticSummary: Type.String({ minLength: 1, maxLength: 5000 }) }, { additionalProperties: false });
 interface Work { id: string; entry_id: string; session_id: string; project_id: string; account_id: string; type: 'diagram' | 'chart'; goal: string; attempts: number }
+let disabledReason: string | null = null;
+let capabilityChecked = false;
 
 export async function processStaticArtifact(database: DatabaseConnection, vault: WorkerCredentialVault, now: () => Date, workId: string): Promise<void> {
   const token = randomUUID();
@@ -21,6 +24,12 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
   let accepted: { type: 'diagram' | 'chart'; source: string; semanticSummary: string; svg: string } | null = null;
   let reason = 'artifact_generator_unavailable';
   try {
+    if (!capabilityChecked) {
+      const capability = artifactControlCapability();
+      disabledReason = capability.available ? null : capability.reason;
+      capabilityChecked = true;
+    }
+    if (disabledReason) throw new Error(disabledReason);
     const active = (await listActiveModelConfigurations(database.pool)).find((item) => item.role === 'artifact_generator' && item.verificationStatus !== 'unsuitable');
     if (!active) throw new Error(reason);
     const configuration = { role: active.role, provider: active.provider, api: active.api, accessMode: active.accessMode, model: active.model, endpointCredentialId: active.endpointCredentialId, apiKeyCredentialId: active.apiKeyCredentialId, parameters: active.parameters };
@@ -36,6 +45,7 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
       let generationMs = 0;
       let bytes = 0;
       let validationMs = 0;
+      let validation: ArtifactValidation | undefined;
       try {
         const response = await invokePiAi({ ...session, input: JSON.stringify({ type: work.type, goal: work.goal, previousFailure: reason }), systemPrompt: 'Call submit_artifact exactly once with {type,source,semanticSummary}. Diagram source is Mermaid for Pele: flowchart, sequence, state, class or ER, max 5000 characters, 40 nodes, 60 edges, 80-character labels, 30 messages. No config, links, click, HTML, images, icons, formulas or styles. Chart source is JSON Vega-Lite with inline values only, fixed chart, no URLs, config, usermeta, events or custom functions. Explain its meaning in semanticSummary.', tools: [{ name: 'submit_artifact', description: 'Submit the requested diagram or fixed chart.', parameters: outputSchema }], silenceTimeoutMs: 60_000, now });
         generationMs = Math.round(response.durationMs);
@@ -47,17 +57,18 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
         if (!Value.Check(outputSchema, output) || output.type !== work.type) throw new Error('invalid_output');
         bytes = Buffer.byteLength(output.source);
         const validationStart = performance.now();
-        const svg = await renderDiagramInChild(output.source);
+        validation = await validateStaticArtifactInChild(output.source, output.type);
         validationMs = Math.round(performance.now() - validationStart);
-        accepted = { ...output, svg };
+        accepted = { ...output, svg: validation.svg };
         reason = 'accepted';
         await updateProviderAttemptValidation(database.pool, attemptId, 'accepted');
       } catch (error) {
         reason = error instanceof Error ? error.message : 'artifact_check_failed';
+        if (error instanceof ArtifactControlUnavailableError) disabledReason = reason;
         await database.pool.query(`UPDATE provider_attempts SET status=CASE WHEN status='sending' THEN 'failed' ELSE status END, validation=CASE WHEN status='received' THEN 'refused' ELSE validation END, rejection_reason=$2, completed_at=COALESCE(completed_at,$3) WHERE id=$1`, [attemptId, reason, now()]);
       }
-      await database.pool.query(`UPDATE static_artifacts SET reason=$2, measurements=measurements || $3::jsonb WHERE id=$1`, [work.id, reason, JSON.stringify([{ type: work.type, bytes, states: accepted ? 2 : 0, attempt, generationMs, validationMs, totalMs: Math.round(performance.now() - started), outcome: accepted ? 'accepted' : 'refused', rule: reason, fallback: !accepted && attempt === 3 }])]);
-      if (accepted) break;
+      await database.pool.query(`UPDATE static_artifacts SET reason=$2, measurements=measurements || $3::jsonb WHERE id=$1`, [work.id, reason, JSON.stringify([{ type: work.type, bytes, states: validation?.states ?? 0, nodes: validation?.nodes, edges: validation?.edges, rows: validation?.rows, parseMs: validation?.parseMs ?? 0, renderMs: validation?.renderMs ?? 0, attempt, generationMs, validationMs, totalMs: Math.round(performance.now() - started), outcome: accepted ? 'accepted' : 'refused', rule: reason, fallback: !accepted && (attempt === 3 || disabledReason !== null) }])]);
+      if (accepted || disabledReason) break;
     }
   } catch (error) { reason = error instanceof Error ? error.message : reason; }
   const client = await database.pool.connect();

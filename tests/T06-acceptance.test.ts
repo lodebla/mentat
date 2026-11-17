@@ -3,6 +3,7 @@
 // The implementer may change them, but every change is compared against the saved original and must be justified.
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { readdir, readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -160,6 +161,67 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
     for (const published of [snapshot, history]) {
       expect(published).not.toContain('https://example.test/tracking');
       expect(published).not.toContain('click a');
+    }
+  }, 120_000);
+  it('checks and attaches a fixed chart through the real worker', async () => {
+    const { projectId, sessionId } = await startStudy('Checked chart');
+    const chart = { type: 'chart', source: JSON.stringify({ data: { values: [{ x: 'A', y: 2 }, { x: 'B', y: 4 }] }, mark: 'bar', encoding: { x: { field: 'x', type: 'nominal' }, y: { field: 'y', type: 'quantitative' } } }), semanticSummary: 'B ha un valore doppio di A.' };
+    diagrams.push(chart);
+    scripts.push([{ name: 'explain', args: { conceptId: 'node-a', intent: 'Compare', presentation: { message: 'Confrontiamo A e B.', artifacts: [{ type: 'chart', goal: 'Confrontare due valori' }] } } }]);
+    await say(projectId, sessionId, 'Fammi vedere il confronto');
+    await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 60_000 }).toContain(chart.semanticSummary);
+    const published = JSON.stringify((await client.getProject(projectId)).conversation);
+    expect(published).toContain('<svg');
+    expect(published).toContain('Controllato che funzioni, non che sia corretto');
+  }, 120_000);
+  it.each([
+    ['sequence', 'sequenceDiagram\n A->>B: Richiesta\n B-->>A: Risposta'],
+    ['state', 'stateDiagram-v2\n [*] --> Aperta\n Aperta --> Chiusa: fine'],
+    ['class', 'classDiagram\n Animale <|-- Cane'],
+    ['ER', 'erDiagram\n LEARNER ||--o{ PROJECT : possiede'],
+  ])('accepts the explicitly supported %s diagram', async (kind, source) => {
+    const { projectId, sessionId } = await startStudy(`Diagram ${kind}`);
+    const semanticSummary = `Descrizione del diagramma ${kind}.`;
+    diagrams.push({ type: 'diagram', source, semanticSummary });
+    scripts.push([explainWithDiagram(`Diagramma ${kind}.`)]);
+    const previous = generatorRequests.length;
+    await say(projectId, sessionId, 'Mostra');
+    await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 60_000 }).toContain(semanticSummary);
+    expect(generatorRequests.length - previous).toBe(1);
+  }, 120_000);
+  it('forcibly terminates a stuck bounded child and the worker completes another real job', async () => {
+    const { projectId, sessionId } = await startStudy('Stuck diagram child');
+    const first = generatorRequests.length;
+    diagrams.push(validDiagram, validDiagram);
+    scripts.push([explainWithDiagram('Il controllo isolato non blocca il worker.')]);
+    await say(projectId, sessionId, 'Mostra');
+    let stoppedPid: number | undefined;
+    try {
+      await expect.poll(async () => {
+        for (const directory of await readdir('/proc')) {
+          if (!/^\d+$/.test(directory)) continue;
+          try {
+            const command = await readFile(`/proc/${directory}/cmdline`, 'utf8');
+            if (!command.includes('artifact-child.mjs')) continue;
+            const environmentVariables = await readFile(`/proc/${directory}/environ`, 'utf8');
+            if (!environmentVariables.includes(environment.databaseUrl)) continue;
+            expect(command).toContain('--max-old-space-size=256');
+            expect(command).toContain('--disallow-code-generation-from-strings');
+            stoppedPid = Number(directory);
+            process.kill(stoppedPid, 'SIGSTOP');
+            return true;
+          } catch { /* The process may finish between reading its command and environment. */ }
+        }
+        return false;
+      }, { timeout: 10_000, interval: 10 }).toBe(true);
+      await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 35_000 }).toContain(validDiagram.semanticSummary);
+      expect(generatorRequests.length - first).toBe(2);
+      const next = await startStudy('Worker survived isolated timeout');
+      scripts.push([explainWithDiagram('Il lavoro successivo si conclude.')]);
+      await say(next.projectId, next.sessionId, 'Mostra ancora');
+      await expect.poll(async () => JSON.stringify((await client.getProject(next.projectId)).conversation), { timeout: 60_000 }).toContain(validDiagram.semanticSummary);
+    } finally {
+      if (stoppedPid) { try { process.kill(stoppedPid, 'SIGKILL'); } catch { /* Already forcibly terminated by its parent. */ } }
     }
   }, 120_000);
 });

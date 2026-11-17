@@ -125,7 +125,17 @@ describe('checkChartRules: data, marks and style', () => {
 
   it('accepts every standard mark in layers', () => {
     const marks = ['arc', 'area', 'bar', 'boxplot', 'circle', 'errorband', 'errorbar', 'line', 'point', 'rect', 'rule', 'square', 'text', 'tick', 'trail'];
-    expect(fixed({ data: { values }, layer: marks.map((mark) => ({ mark })) }).ok).toBe(true);
+    expect(fixed({ data: { values }, layer: marks.map((mark) => ({ mark: mark === 'errorband' || mark === 'errorbar' ? { type: mark, extent: 'stdev' } : mark })) }).ok).toBe(true);
+  });
+  it.each([
+    [{ ...base, mark: { type: 'point', tooltip: true } }],
+    [{ ...base, mark: { type: 'point', tooltip: { content: 'data' } } }],
+    [{ ...base, encoding: { ...base.encoding, tooltip: { field: 'object', type: 'nominal' } }, data: { values: [{ x: 1, y: 2, object: { secret: 'nested' } }] } }],
+  ])('refuses non-textual tooltips', (spec) => {
+    expect(codes(fixed(spec))).toContain('forbidden_property');
+  });
+  it('does not let generator labelExpr invoke a compiler-only function', () => {
+    expect(codes(fixed({ ...base, encoding: { ...base.encoding, x: { ...base.encoding.x, axis: { labelExpr: 'isArray(datum.label)' } } } }))).toContain('function_not_allowed');
   });
 });
 
