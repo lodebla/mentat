@@ -44,7 +44,7 @@ const provider = createServer((request, response) => {
     requests.push(body);
     // A request offering a tool whose name mentions "diagram" is the artifact generator, not the Tutor.
     const offered = (JSON.parse(body) as { tools?: { function: { name: string } }[] }).tools ?? [];
-    const generatorTool = offered.find((tool) => /diagram|artifact/i.test(tool.function.name) && !['ask', 'explain'].includes(tool.function.name));
+    const generatorTool = offered.find((tool) => /diagram|artifact/i.test(tool.function.name) && !['ask', 'explain', 'artifact'].includes(tool.function.name));
     if (generatorTool && offered.every((tool) => tool.function.name !== 'explain')) generatorRequests.push(body);
     const script = generatorTool && offered.every((tool) => tool.function.name !== 'explain')
       ? [{ name: generatorTool.function.name, args: diagrams.shift() ?? validDiagram }]
