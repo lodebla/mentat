@@ -57,11 +57,11 @@ const provider = createServer((request, response) => {
     if (streaming) {
       const gate = streaming;
       streaming = undefined;
-      const args = JSON.stringify({ ...ask.args, presentation: { artifacts: [{ type: 'diagram', goal: 'PRIVATE_ARTIFACT_GOAL' }], codeRefs: [{ path: 'PRIVATE_CODE_PATH', startLine: 1 }], message: 'Che cosa proveresti per primo?' } });
+      const args = JSON.stringify({ ...ask.args, presentation: { artifacts: [{ type: 'diagram', goal: 'PRIVATE_ARTIFACT_GOAL' }], message: 'Che cosa proveresti per primo?' } });
       const split = args.indexOf('proveresti') + 'proveresti'.length;
       const chunk = (delta: object) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`;
       response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
-      response.write(chunk({ content: 'PRIVATE_NON_PRESENTATION_TEXT' }));
+      response.write(chunk({ content: 'PRIVATE_NON_PRESENTATION_TEXT PRIVATE_CODE_PATH' }));
       response.write(chunk({ tool_calls: [{ index: 0, id: 'call-0', type: 'function', function: { name: 'ask', arguments: args.slice(0, split) } }] }));
       gate.sent();
       void gate.release.then(async () => {
@@ -268,7 +268,7 @@ describe('persistent tutor conversation', () => {
       await expect.poll(async () => {
         const result = await database.pool.query("SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND validation='accepted'", [receipt.workId]);
         return result.rows[0]?.raw_output;
-      }).toEqual({ action: 'ask', args: { ...ask.args, presentation: { artifacts: [{ type: 'diagram', goal: 'PRIVATE_ARTIFACT_GOAL' }], codeRefs: [{ path: 'PRIVATE_CODE_PATH', startLine: 1 }], message: 'Che cosa proveresti per primo?' } } });
+      }).toEqual({ action: 'ask', args: { ...ask.args, presentation: { artifacts: [{ type: 'diagram', goal: 'PRIVATE_ARTIFACT_GOAL' }], message: 'Che cosa proveresti per primo?' } } });
       const before = requests.length;
       await environment.killWeb();
       await lock.query('COMMIT');
