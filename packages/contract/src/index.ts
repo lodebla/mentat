@@ -720,17 +720,6 @@ export const StartTutorRequestSchema = Type.Object({
 }, { additionalProperties: false });
 export type StartTutorRequest = Static<typeof StartTutorRequestSchema>;
 
-export const StaticArtifactSchema = Type.Object({
-  artifactId: UuidSchema,
-  type: Type.Union([Type.Literal('diagram'), Type.Literal('chart')]),
-  status: Type.Union([Type.Literal('pending'), Type.Literal('ready'), Type.Literal('fallback')]),
-  source: Type.Optional(Type.String()),
-  svg: Type.Optional(Type.String()),
-  semanticSummary: Type.Optional(Type.String()),
-  note: Type.String(),
-}, { additionalProperties: false });
-export type StaticArtifact = Static<typeof StaticArtifactSchema>;
-
 export const CodeCitationSchema = Type.Object({
   path: Type.String({ minLength: 1 }),
   snapshotId: UuidSchema,
@@ -741,6 +730,18 @@ export const CodeCitationSchema = Type.Object({
   targetPath: Type.Optional(Type.String()),
 }, { additionalProperties: false });
 export type CodeCitation = Static<typeof CodeCitationSchema>;
+export const StaticArtifactSchema = Type.Object({
+  artifactId: UuidSchema,
+  type: Type.Union([Type.Literal('diagram'), Type.Literal('chart')]),
+  status: Type.Union([Type.Literal('pending'), Type.Literal('ready'), Type.Literal('fallback')]),
+  source: Type.Optional(Type.String()),
+  svg: Type.Optional(Type.String()),
+  semanticSummary: Type.Optional(Type.String()),
+  note: Type.String(),
+  citations: Type.Optional(Type.Array(CodeCitationSchema)),
+}, { additionalProperties: false });
+export type StaticArtifact = Static<typeof StaticArtifactSchema>;
+
 
 export const ConversationEntrySchema = Type.Object({
   entryId: UuidSchema,

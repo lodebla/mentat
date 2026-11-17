@@ -32,6 +32,8 @@ let cookie = '';
 const previousRepositoryRoot = process.env.MENTAT_REPOSITORY_ROOT;
 const scripts: ScriptedCall[][] = [];
 const requests: string[] = [];
+const diagrams: object[] = [];
+const generatorRequests: string[] = [];
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -48,7 +50,9 @@ const provider = createServer((request, response) => {
   request.on('data', (chunk: string) => { body += chunk; });
   request.on('end', () => {
     requests.push(body);
-    const calls = (scripts.shift() ?? [ask]).map((call, index) => ({ index, id: `call-${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
+    const generating = body.includes('"name":"submit_artifact"');
+    if (generating) generatorRequests.push(body);
+    const calls = (generating ? [{ name: 'submit_artifact', args: diagrams.shift() ?? { type: 'diagram', source: 'flowchart LR\n a --> b', semanticSummary: 'Flusso verificato.' } }] : scripts.shift() ?? [ask]).map((call, index) => ({ index, id: `call-${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
     const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta, finish_reason: finish }], ...(finish ? { usage: { prompt_tokens: 40, completion_tokens: 9, total_tokens: 49 } } : {}) })}\n\n`;
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
     response.write(chunk({ tool_calls: calls }, null));
@@ -105,7 +109,7 @@ describe('G09 acceptance: the tutor reads the project copy of the repository', (
     const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
     const endpoint = credentials.find((credential) => credential.kind === 'provider_endpoint');
     if (!endpoint) throw new Error('Missing endpoint credential.');
-    await client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} });
+    for (const role of ['tutor', 'artifact_generator'] as const) await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} });
     for (const disclosure of await client.getProviderDisclosures()) {
       await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
     }
@@ -170,5 +174,38 @@ describe('G09 acceptance: the tutor reads the project copy of the repository', (
     const published = JSON.stringify(await client.getProject(projectId)) + JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100));
     expect(published).not.toContain('Riga sbagliata.');
     expect(published).not.toMatch(/"startLine":\s*40/);
+  }, 150_000);
+  it('validates artifact references before publishing and corrects generated artifact references', async () => {
+    const { projectId, sessionId } = await studyWithRepository('Artifact citations');
+    const firstRequest = requests.length;
+    const firstGeneration = generatorRequests.length;
+    const request = (path: string, message: string): ScriptedCall => ({ name: 'explain', args: { conceptId: 'node-a', intent: 'Explain', presentation: {
+      message, artifacts: [{ type: 'diagram', goal: 'Mostra il ritardo', codeRefs: [{ path, startLine: 1, endLine: 2 }] }],
+    } } });
+    scripts.push([request('node_modules/dep/index.js', 'Tentativo escluso.')], [request('missing.ts', 'Tentativo inesistente.')], [request('src/replica.ts', 'Artefatto ammesso.')]);
+    diagrams.push(
+      { type: 'diagram', source: 'flowchart LR\n a --> b', semanticSummary: 'Artefatto respinto.', codeRefs: [{ path: 'src/replica.ts', startLine: 900 }] },
+      { type: 'diagram', source: 'flowchart LR\n a --> b', semanticSummary: 'Artefatto corretto.', codeRefs: [{ path: 'src/replica.ts', startLine: 2, endLine: 2 }] },
+    );
+    const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Mostra il diagramma del codice' });
+    await waitForEvent(projectId, receipt.seq, 'conversation_updated');
+    await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation), { timeout: 30_000 }).toContain('Artefatto corretto.');
+    const invocations = requests.slice(firstRequest).filter((body) => !body.includes('"name":"submit_artifact"'));
+    expect(invocations).toHaveLength(3);
+    expect(invocations[1]).toContain('[escluso:');
+    expect(invocations[2]).toContain('missing.ts');
+    expect(generatorRequests.slice(firstGeneration)).toHaveLength(2);
+    expect(generatorRequests.at(-1)).toContain('src/replica.ts');
+    const conversation = (await client.getProject(projectId)).conversation;
+    const entry = conversation?.entries.find((entry) => entry.text === 'Artefatto ammesso.');
+    expect(entry?.citations).toMatchObject([{ path: 'src/replica.ts', startLine: 1, endLine: 2, content: `export function ${SOURCE_MARKER}(ms: number): number {\n  ${SECOND_LINE}` }]);
+    expect(entry?.artifacts?.[0]?.citations).toEqual(expect.arrayContaining([expect.objectContaining({ path: 'src/replica.ts', startLine: 2, endLine: 2, content: `  ${SECOND_LINE}` })]));
+    const published = JSON.stringify(await client.getProject(projectId)) + JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100));
+    for (const rejected of ['Tentativo escluso.', 'Tentativo inesistente.', 'Artefatto respinto.', EXCLUDED_MARKER]) expect(published).not.toContain(rejected);
+    expect(await environment.runCli(['erase', '--session', sessionId])).toBe('Session erased.');
+    const erased = JSON.stringify(await client.getProject(projectId)) + JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100));
+    expect(erased).not.toContain(SOURCE_MARKER);
+    expect(erased).not.toContain(SECOND_LINE);
+    expect(erased).not.toContain('Artefatto ammesso.');
   }, 150_000);
 });

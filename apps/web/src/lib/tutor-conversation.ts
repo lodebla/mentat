@@ -287,7 +287,7 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       const seq = await client.query<{ seq: number }>('SELECT (COALESCE(max(seq),0)+1)::int AS seq FROM project_events WHERE project_id=$1', [turn.project_id]);
       const entryId = randomUUID();
       const options = action.action === 'ask' && 'response' in action.args && action.args.response.kind === 'choice' ? action.args.response.options : null;
-      const resolved = await createRepositoryReader(pool, turn.account_id, turn.project_id).resolveReferences(action.args);
+      const resolved = await createRepositoryReader(client, turn.account_id, turn.project_id).resolveReferences(action.args);
       if (resolved.error) throw new Error(resolved.error);
       await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb)", [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.presentation.message, action.action, options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations)]);
       await requestStaticArtifacts(client, { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: seq.rows[0]!.seq, now: runtime.clock.now(), requests: action.args.presentation.artifacts ?? [] });

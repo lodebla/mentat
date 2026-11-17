@@ -25,8 +25,8 @@ export async function readConversation(client: Queryable, projectId: string, req
   const reads = sessionId ? await client.query<{ id: string; read_sources: string[] }>(
     "SELECT id, read_sources FROM tutor_turns WHERE session_id=$1 AND jsonb_array_length(read_sources)>0 ORDER BY started_at, id", [sessionId],
   ) : { rows: [] };
-  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; source: string | null; svg: string | null; semantic_summary: string | null }>(
-    'SELECT id, entry_id, type, status, source, svg, semantic_summary FROM static_artifacts WHERE session_id=$1 ORDER BY id', [sessionId],
+  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[] }>(
+    'SELECT id, entry_id, type, status, source, svg, semantic_summary, citations FROM static_artifacts WHERE session_id=$1 ORDER BY id', [sessionId],
   ) : { rows: [] };
   const status = latest.rows[0]?.status;
   const failure = latest.rows[0];
@@ -45,6 +45,7 @@ export async function readConversation(client: Queryable, projectId: string, req
     ...(entry.citations.length ? { citations: entry.citations } : {}),
     ...(artifacts.rows.some((artifact) => artifact.entry_id === entry.id) ? { artifacts: artifacts.rows.filter((artifact) => artifact.entry_id === entry.id).map((artifact) => ({
     artifactId: artifact.id, type: artifact.type, status: artifact.status,
+    ...(artifact.citations.length ? { citations: artifact.citations } : {}),
     ...(artifact.status === 'ready' ? { source: artifact.source, svg: artifact.svg, semanticSummary: artifact.semantic_summary } : {}),
     note: artifact.status === 'ready' ? 'Controllato che funzioni, non che sia corretto' : artifact.status === 'fallback' ? 'Non è stato possibile preparare l’artefatto dopo i tentativi disponibili. Prosegui con il testo.' : 'Sto preparando il diagramma…',
   })) } : {}) })) };

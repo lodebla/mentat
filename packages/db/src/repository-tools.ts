@@ -1,5 +1,5 @@
 import { matchesGlob } from 'node:path';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import type { CodeRef, CodeRefValidation, RepositoryExclusionReason, RoadmapCodeRefFact } from '@mentat/engine';
 import type { CodeCitation } from '@mentat/contract';
 
@@ -17,7 +17,7 @@ export interface RepositoryReader {
 }
 
 /** Every query is scoped to the owner, the live project and its current imported copy. */
-export function createRepositoryReader(pool: Pool, accountId: string, projectId: string): RepositoryReader {
+export function createRepositoryReader(pool: Pool | PoolClient, accountId: string, projectId: string): RepositoryReader {
   const scope = `FROM repository_sources s JOIN projects p ON p.id=s.project_id AND p.account_id=s.account_id
     JOIN repository_snapshots snapshot ON snapshot.id=s.current_snapshot_id AND snapshot.account_id=s.account_id
     WHERE s.account_id=$1 AND s.project_id=$2 AND NOT EXISTS (
