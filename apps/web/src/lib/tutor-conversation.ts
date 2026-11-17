@@ -113,7 +113,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     };
     const concept = roadmap?.concepts.find((item) => item.id === turn.node_id);
     const connected = roadmap?.concepts.filter((item) => concept?.prerequisiteIds.includes(item.id) || item.prerequisiteIds.includes(turn.node_id)) ?? [];
-    const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, conversation };
+    const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected,
+      conversation: { ...conversation, entries: (conversation.entries as { interrupted?: boolean }[]).filter((entry) => !entry.interrupted) } };
     const confirmedReads = turn.confirmed_reads;
     let internalReads = confirmedReads.length;
     const recordRead = async (source: string, read: () => Promise<unknown>): Promise<unknown> => {
@@ -147,7 +148,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       }
       return undefined;
     };
-    const prior = await pool.query<{ action: string }>("SELECT action FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' ORDER BY seq DESC", [turn.session_id]);
+    const prior = await pool.query<{ action: string }>("SELECT action FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted ORDER BY seq DESC", [turn.session_id]);
     let consecutiveExplains = 0;
     for (const entry of prior.rows) {
       if (entry.action === 'next') continue;

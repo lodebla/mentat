@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer, type ServerResponse } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -195,6 +196,39 @@ describe('T05 provider recovery through the public API', () => {
     expect(requests.slice(first)).toHaveLength(4);
   }, 120_000);
 
+  it('does not treat interrupted text as confirmed context or reset the consecutive explanation limit', async () => {
+    const focus = await study('Confirmed explanations survive interruption');
+    const explain: Call = { name: 'explain', args: { conceptId: 'node-a', intent: 'Spiegare', presentation: { message: 'Spiegazione confermata' } } };
+    for (let index = 0; index < 2; index++) {
+      replies.push({ calls: [explain] });
+      await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: `Spiega ${index}` });
+      await settled(focus.projectId);
+    }
+    const release = Promise.withResolvers<void>();
+    replies.push({ interrupt: true, gate: release.promise }, { status: 503 });
+    try {
+      const receipt = await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Spiega ancora' });
+      const stream = await fetch(`${environment.baseUrl}/api/projects/${focus.projectId}/events?after=${receipt.seq}&protocol=1`, { headers: { cookie }, signal: AbortSignal.timeout(30_000) });
+      const reader = stream.body!.getReader();
+      let text = '';
+      try {
+        while (!text.includes('La replica parziale')) text += new TextDecoder().decode((await reader.read()).value);
+      } finally { await reader.cancel(); }
+      release.resolve();
+      expect((await settled(focus.projectId)).status).toBe('failed');
+      replies.push({ calls: [explain] });
+      const first = requests.length;
+      await client.retryTutor(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1 });
+      await settled(focus.projectId);
+      expect(requests[first]).not.toContain('La replica parziale');
+      replies.push({ calls: [explain] }, {});
+      await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'E poi?' });
+      const conversation = await settled(focus.projectId);
+      expect(conversation.entries.filter((entry) => entry.action === 'explain')).toHaveLength(3);
+      expect(conversation.entries.at(-1)).toMatchObject({ action: 'ask' });
+    } finally { release.resolve(); }
+  }, 120_000);
+
   it('coalesces different retry command IDs while one attempt is active', async () => {
     const focus = await study('Concurrent retries');
     const first = requests.length;
@@ -288,6 +322,82 @@ describe('T05 provider recovery through the public API', () => {
         provider.listen(address.port, '127.0.0.1');
         await once(provider, 'listening');
       }
+    }
+  }, 120_000);
+
+  it('never automatically resends an uncertain invocation and retains its checkpoint for an explicit retry', async () => {
+    const focus = await study('Uncertain invocation');
+    const first = requests.length;
+    const release = Promise.withResolvers<void>();
+    replies.push({ interrupt: true, gate: release.promise });
+    try {
+      const receipt = await client.sendTutorMessage(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Un invio incerto' });
+      const stream = await fetch(`${environment.baseUrl}/api/projects/${focus.projectId}/events?after=${receipt.seq}&protocol=1`, { headers: { cookie }, signal: AbortSignal.timeout(30_000) });
+      const reader = stream.body!.getReader();
+      let text = '';
+      try {
+        while (!text.includes('La replica parziale')) text += new TextDecoder().decode((await reader.read()).value);
+      } finally { await reader.cancel(); }
+      await environment.killWeb();
+      release.resolve();
+      await environment.restart();
+      client = authenticatedClient();
+      const conversation = await settled(focus.projectId);
+      expect(conversation.status).toBe('failed');
+      expect(conversation.message).toBe('Il Tutor non è riuscito a rispondere');
+      expect(conversation.entries.filter((entry) => entry.author === 'tutor')).toEqual([
+        expect.objectContaining({ text: 'La replica parziale', interrupted: true }),
+      ]);
+      expect(requests.slice(first)).toHaveLength(1);
+      await client.retryTutor(focus.projectId, { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1 });
+      const retried = await settled(focus.projectId);
+      expect(retried.entries.filter((entry) => entry.author === 'learner')).toHaveLength(1);
+      expect(retried.entries.filter((entry) => entry.action)).toEqual([expect.objectContaining({ action: 'ask' })]);
+      expect(requests.slice(first)).toHaveLength(2);
+    } finally { release.resolve(); }
+  }, 120_000);
+
+  it('commits a received durable response after a crash without a provider call or interrupted entry, and never repeats a committed action', async () => {
+    const focus = await study('Received output');
+    const first = requests.length;
+    const release = Promise.withResolvers<void>();
+    const database = createDatabase(environment.databaseUrl);
+    const lock = await database.pool.connect();
+    replies.push({ gate: release.promise });
+    try {
+      const command = { commandId: newCommandId(), sessionId: focus.sessionId, expectedActivationVersion: 1, text: 'Un output ricevuto' };
+      const receipt = await client.sendTutorMessage(focus.projectId, command);
+      await expect.poll(async () => requests.at(-1), { timeout: 10_000 }).toContain('Un output ricevuto');
+      // The database lock controls the crash boundary; all outcomes are observed through the API.
+      await lock.query('BEGIN');
+      await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [focus.projectId]);
+      release.resolve();
+      await expect.poll(async () => (await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args });
+      await environment.killWeb();
+      await lock.query('COMMIT');
+      await environment.restart();
+      client = authenticatedClient();
+      expect(await client.sendTutorMessage(focus.projectId, command)).toEqual(receipt);
+      const recovered = await settled(focus.projectId);
+      expect(recovered.status).toBe('idle');
+      expect(recovered.entries.filter((entry) => entry.author === 'tutor')).toEqual([
+        expect.objectContaining({ action: 'ask', text: 'Quale replica leggeresti?' }),
+      ]);
+      expect(recovered.entries.some((entry) => entry.interrupted)).toBe(false);
+      expect(requests.slice(first)).toHaveLength(1);
+      await environment.restart();
+      client = authenticatedClient();
+      expect(await client.sendTutorMessage(focus.projectId, command)).toEqual(receipt);
+      expect((await client.getProject(focus.projectId)).conversation).toEqual(recovered);
+      const history = await client.getProjectEventHistory(focus.projectId, undefined, 100);
+      const confirmations = history.events.filter((event) => event.type === 'conversation_updated' && event.data.status === 'idle');
+      expect(confirmations).toHaveLength(1);
+      expect(requests.slice(first)).toHaveLength(1);
+    } finally {
+      release.resolve();
+      await lock.query('ROLLBACK');
+      lock.release();
+      await database.pool.end();
     }
   }, 120_000);
 
