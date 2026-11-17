@@ -96,8 +96,21 @@ export class WorkerSlots {
          WHERE id = $1`,
         [executionId, this.now(), work.workId ?? null, work.verificationId ?? null],
       );
+      await client.query(
+        `SELECT pg_notify('mentat_diagnostics', json_build_object('sourceId', id, 'measurements',
+          json_build_array(json_build_object('metric', 'worker.jobs', 'value', 1),
+            json_build_object('metric', 'worker.errors', 'value', CASE WHEN outcome IN ('failed','error','interrupted') THEN 1 ELSE 0 END)))::text)
+         FROM worker_executions WHERE id=$1`,
+        [executionId],
+      ).catch(() => undefined);
     } catch (error) {
       if (inserted) await client.query(`UPDATE worker_executions SET completed_at = $2, outcome = 'failed' WHERE id = $1`, [executionId, this.now()]);
+      if (inserted) await client.query(
+        `SELECT pg_notify('mentat_diagnostics', json_build_object('sourceId', $1::text, 'measurements',
+          json_build_array(json_build_object('metric', 'worker.jobs', 'value', 1),
+            json_build_object('metric', 'worker.errors', 'value', 1)))::text)`,
+        [executionId],
+      ).catch(() => undefined);
       throw error;
     } finally {
       try {
