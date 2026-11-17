@@ -811,6 +811,8 @@ export const ConversationEntrySchema = Type.Object({
   interrupted: Type.Optional(Type.Literal(true)),
   interruptionReason: Type.Optional(Type.Literal('fermata da te')),
   delivery: Type.Optional(Type.Union([Type.Literal('queued'), Type.Literal('delivered')])),
+  /** A learner message held behind an exercise the Tutor started. */
+  deliveryNote: Type.Optional(Type.Literal('arriverà dopo l’esercizio')),
   replyToEntryId: Type.Optional(UuidSchema),
   options: Type.Optional(Type.Array(Type.String())),
   attachmentIds: Type.Optional(Type.Array(UuidSchema)),

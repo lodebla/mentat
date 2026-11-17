@@ -34,8 +34,13 @@ export async function administerExercise(pool: Pool, input: AdministrationInput)
   });
 }
 
-/** Caller holds the project lock. The Tutor passes storeReceipt=false to preserve its accepted receipt. */
-export async function administerExerciseInTransaction(scope: CommandScope, input: AdministrationInput & { conceptId?: string; sessionId?: string | null; preparationCompleted?: boolean }, storeReceipt = true): Promise<CommandOutcome> {
+/**
+ * Caller holds the project lock. The Tutor passes storeReceipt=false to preserve its accepted receipt.
+ * `tutorTurnId`: the Tutor turn whose `exercise` action started this administration; its outcome or failure starts the next Tutor turn.
+ * `causedBy` null: no learner command caused it.
+ */
+export async function administerExerciseInTransaction(scope: CommandScope, input: AdministrationInput & { conceptId?: string; sessionId?: string | null; preparationCompleted?: boolean; tutorTurnId?: string; causedBy?: string | null }, storeReceipt = true): Promise<CommandOutcome> {
+    const causedBy = input.causedBy === undefined ? input.commandId : input.causedBy;
     const roadmap = await scope.client.query<{ version: number; proposal: { targets: { id: string; revision: string; conceptId: string; statement: string; requiredLevel: 1 | 2 | 3 }[] } }>(
       `SELECT version, proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [input.projectId],
     );
@@ -59,9 +64,10 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     if (decision.status !== 'blocked' && decision.preparation && !input.preparationCompleted) {
       preparationWorkId = await requestExercisePreparation(scope.client, { ...input, target, level, roadmapVersion: roadmap.rows[0]!.version, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand });
       if (preparationWorkId) {
-        const event = await appendProjectEvent(scope.client, { projectId: input.projectId, sessionId, type: 'exercise_preparation_requested', now: input.now, causedBy: input.commandId, refs: { workId: preparationWorkId }, data: { workId: preparationWorkId, targetId: target.id, level, status: 'pending' } });
+        const event = await appendProjectEvent(scope.client, { projectId: input.projectId, sessionId, type: 'exercise_preparation_requested', now: input.now, causedBy, refs: { workId: preparationWorkId }, data: { workId: preparationWorkId, targetId: target.id, level, status: 'pending' } });
         if (decision.status === 'preparation_required') {
-          await scope.client.query('UPDATE exercise_preparations SET administration_request=COALESCE(administration_request,$2::jsonb) WHERE work_id=$1', [preparationWorkId, JSON.stringify({ accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, targetId: target.id, level, sessionId })]);
+          await scope.client.query('UPDATE exercise_preparations SET administration_request=COALESCE(administration_request,$2::jsonb) WHERE work_id=$1', [preparationWorkId, JSON.stringify({ accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, targetId: target.id, level, sessionId,
+            ...(input.tutorTurnId ? { tutorTurnId: input.tutorTurnId, conceptId: input.conceptId, causedBy } : {}) })]);
           const receipt = { status: 'accepted', commandId: input.commandId, projectId: input.projectId, workId: preparationWorkId, refs: { workId: preparationWorkId }, seq: event.seq, acceptedAt: input.now.toISOString() };
           if (storeReceipt) await storeCommand(scope, receipt, event.seq, preparationWorkId);
           return { kind: 'accepted', receipt, queueWorkId: preparationWorkId };
@@ -74,14 +80,31 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     const prediction = calculateEloPrediction({ predictionId: randomUUID(), predictedAt: input.now.toISOString(), item,
       difficultyBand: item.difficultyBand === 'hard' ? 'difficult' : item.difficultyBand, ...(ratingState ? { ratingState } : {}) });
     await scope.client.query(
-      `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, snapshot_id, shown_at, selection_decision, elo_prediction, session_id, target_statement)
-       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12)`,
-      [exerciseId, input.accountId, input.projectId, JSON.stringify(item), target.id, target.revision, item.snapshotId ?? null, input.now, JSON.stringify(decision), JSON.stringify(prediction), sessionId, target.statement],
+      `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, snapshot_id, shown_at, selection_decision, elo_prediction, session_id, target_statement, tutor_turn_id)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13)`,
+      [exerciseId, input.accountId, input.projectId, JSON.stringify(item), target.id, target.revision, item.snapshotId ?? null, input.now, JSON.stringify(decision), JSON.stringify(prediction), sessionId, target.statement, input.tutorTurnId ?? null],
     );
     const view = await buildExerciseView(scope.client, exerciseId);
     if (!view) throw new Error('Administration disappeared');
-    const event = await appendProjectEvent(scope.client, { projectId: input.projectId, sessionId, type: 'exercise_administered', now: input.now, causedBy: input.commandId, refs: { exerciseId }, data: view });
+    const event = await appendProjectEvent(scope.client, { projectId: input.projectId, sessionId, type: 'exercise_administered', now: input.now, causedBy, refs: { exerciseId }, data: view });
     const receipt = completedReceipt(input, { exerciseId }, event.seq);
     if (storeReceipt) await storeCommand(scope, receipt, event.seq, null);
     return { kind: 'completed', receipt, queueWorkId: null };
+}
+
+/**
+ * Whether an `exercise` action on this target and level would administer an item (now or after the interactive preparation it
+ * starts). Runs the real selection in a transaction that is always rolled back: no item, work or event is left behind.
+ */
+export async function probeExerciseAdministration(pool: Pool, input: Omit<AdministrationInput, 'commandId'> & { conceptId: string; sessionId: string }): Promise<{ available: true } | { available: false; reason: string }> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const outcome = await administerExerciseInTransaction({ client, accountId: input.accountId, projectId: input.projectId, commandId: randomUUID(), commandType: 'administer_exercise', payload: {}, now: input.now },
+      { ...input, commandId: randomUUID(), causedBy: null }, false);
+    return outcome.kind === 'completed' || outcome.kind === 'accepted' ? { available: true } : { available: false, reason: outcome.kind === 'conflict' ? outcome.conflictType : outcome.kind };
+  } finally {
+    await client.query('ROLLBACK').catch(() => undefined);
+    client.release();
+  }
 }

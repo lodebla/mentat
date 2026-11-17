@@ -48,6 +48,8 @@ let itemToPrepare: typeof poolItem | typeof recallItem = poolItem;
 // The Tutor's scripted answers and what it was sent.
 const tutorScript: object[] = [];
 const tutorRequests: string[] = [];
+// While set, Tutor invocations are held at the provider so a message can be queued behind the open turn.
+let tutorGate: PromiseWithResolvers<void> | undefined;
 
 async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 40_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
@@ -65,7 +67,7 @@ describe('T09 acceptance: the Tutor introduces a pool exercise, stays silent dur
     server = createServer((request, response) => {
       let body = '';
       request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
-      request.on('end', () => {
+      request.on('end', async () => {
         const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
         let name = input.tools[0]!.function.name;
         const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
@@ -87,6 +89,7 @@ describe('T09 acceptance: the Tutor introduces a pool exercise, stays silent dur
         else if (name === 'submit_exercise_draft') output = { item: { ...itemToPrepare, itemId: itemToPrepare.itemId === 'e05-erasure-recall' ? itemToPrepare.itemId : preparation.itemId } };
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
+        if (input.model === 'tutor' && tutorGate) await tutorGate.promise;
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
         response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
         response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
@@ -158,27 +161,34 @@ describe('T09 acceptance: the Tutor introduces a pool exercise, stays silent dur
     const { id, sessionId, activationVersion } = await tutorStudy('Prova dal Tutor');
     // The Tutor writes its own question text: the learner must see the pool item instead.
     tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare senza aiuti', presentation: { message: 'Introduco una prova. Quale join usi per i duplicati?' } } });
+    // While the exercise is open the composer is replaced by the panel and the server refuses help (E05, T07): the learner's
+    // message is queued while the Tutor is still introducing the exercise, and must then stay behind it until the outcome.
+    const tutorBefore = tutorRequests.length;
+    tutorGate = Promise.withResolvers<void>();
     await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
+    await expect.poll(() => tutorRequests.length - tutorBefore, { timeout: 30_000 }).toBe(1);
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: 'Una domanda per dopo la prova' });
+    tutorGate.resolve();
+    tutorGate = undefined;
     const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Tutor exercise missing.');
     const exercise = administered.exercises![0]!;
+    // The learner sees the pool item, not the question the Tutor invented in its message.
     expect(exercise.item?.prompt).toBe(poolItem.prompt);
     expect(JSON.stringify(exercise)).not.toContain('per i duplicati');
 
-    // Writing during the exercise starts no Tutor turn: the message waits for the outcome.
-    const tutorBefore = tutorRequests.length;
-    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: 'Una domanda per dopo la prova' });
+    // The queued message starts no Tutor turn during the exercise: it waits for the outcome.
     const waiting = await eventually(() => client.getProject(id), (view) => JSON.stringify(view.conversation).includes('Una domanda per dopo la prova'), 'Queued message missing.');
     expect(JSON.stringify(waiting.conversation)).toContain('arriverà dopo l’esercizio');
     await delay(2_000);
-    expect(tutorRequests.length).toBe(tutorBefore);
+    expect(tutorRequests.length - tutorBefore).toBe(1);
 
     await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o2'] } } });
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'easy' });
     await eventually(() => client.getExercise(id, exercise.exerciseId), (view) => view.phase === 'evaluated', 'Outcome missing.');
-    await expect.poll(() => tutorRequests.length - tutorBefore, { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => tutorRequests.length - tutorBefore, { timeout: 30_000 }).toBe(2);
     await delay(2_000);
     // Exactly one Tutor turn after the outcome: it receives the outcome as a fact and the queued message together.
-    expect(tutorRequests.length - tutorBefore).toBe(1);
+    expect(tutorRequests.length - tutorBefore).toBe(2);
     const comment = tutorRequests.at(-1)!;
     expect(comment).toContain('Una domanda per dopo la prova');
     expect(comment).toMatch(/fail|Errata|errat/i);

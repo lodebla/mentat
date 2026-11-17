@@ -103,9 +103,14 @@ async function startRuntime(): Promise<WebRuntime> {
     await eventListener.query('LISTEN mentat_project_events');
     await eventListener.query('LISTEN mentat_diagnostics');
     await eventListener.query('LISTEN mentat_diagnostics_invalidated');
+    await eventListener.query('LISTEN mentat_tutor_turns');
     eventListener.on('notification', (notification) => {
       if (notification.channel === 'mentat_project_events' && notification.payload) {
         projectEventNotifications.emit('project', notification.payload);
+      }
+      if (notification.channel === 'mentat_tutor_turns' && notification.payload) {
+        // Outcome, failure or unavailability of an exercise starts a Tutor turn from the worker: only the web process can run it.
+        void processTutorTurn(runtime, notification.payload).catch((error: unknown) => console.error('Tutor turn after an exercise failed:', error));
       }
       if (notification.channel === 'mentat_diagnostics_invalidated') diagnostics.clear();
       if (notification.channel === 'mentat_diagnostics' && notification.payload) {
