@@ -118,6 +118,20 @@ async function withCredentialVault<T>(
   }
 }
 
+async function waitForRotation(
+  baseUrl: string,
+  cookie: string,
+  initialStatus: unknown,
+): Promise<Record<string, unknown>> {
+  let status = objectPayload(initialStatus);
+  // A zero pending count does not mean the worker has retired the old keys.
+  for (let attempt = 0; attempt < 40 && status.rotationInProgress === true; attempt += 1) {
+    await delay(250);
+    status = objectPayload((await callApi(baseUrl, cookie, '/api/admin/secrets')).payload);
+  }
+  return status;
+}
+
 describe('credential ownership, encryption and recovery', () => {
   beforeAll(async () => {
     environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowInsecureCookies: false });
@@ -442,14 +456,7 @@ describe('credential ownership, encryption and recovery', () => {
 
     const rotate = await callApi(baseUrl, adminCookie, '/api/admin/secrets/rotate', { method: 'POST' });
     expect(rotate.response.status, JSON.stringify(rotate.payload)).toBe(202);
-    let status = await callApi(baseUrl, adminCookie, '/api/admin/secrets');
-    let statusPayload = objectPayload(status.payload);
-    // The worker is a separate process, so poll its real queue progress rather than mocking timers.
-    for (let attempt = 0; attempt < 40 && Number(statusPayload.rotationPending) > 0; attempt += 1) {
-      await delay(250);
-      status = await callApi(baseUrl, adminCookie, '/api/admin/secrets');
-      statusPayload = objectPayload(status.payload);
-    }
+    const statusPayload = await waitForRotation(baseUrl, adminCookie, rotate.payload);
     expect(statusPayload).toMatchObject({ keyState: 'ready', rotationPending: 0, rotationInProgress: false });
 
     const interruptedRotation = await withCredentialVault(async (vault) => ({
@@ -463,13 +470,8 @@ describe('credential ownership, encryption and recovery', () => {
     const resumedBaseUrl = environment.baseUrl;
     if (!resumedBaseUrl) throw new Error('The web server did not restart for rotation recovery.');
     const resumedAdminCookie = await signIn(resumedBaseUrl, adminEmail, adminPassword);
-    let resumedStatus = await callApi(resumedBaseUrl, resumedAdminCookie, '/api/admin/secrets');
-    let resumedPayload = objectPayload(resumedStatus.payload);
-    for (let attempt = 0; attempt < 40 && Number(resumedPayload.rotationPending) > 0; attempt += 1) {
-      await delay(250);
-      resumedStatus = await callApi(resumedBaseUrl, resumedAdminCookie, '/api/admin/secrets');
-      resumedPayload = objectPayload(resumedStatus.payload);
-    }
+    const resumedStatus = await callApi(resumedBaseUrl, resumedAdminCookie, '/api/admin/secrets');
+    const resumedPayload = await waitForRotation(resumedBaseUrl, resumedAdminCookie, resumedStatus.payload);
     expect(resumedPayload).toMatchObject({ keyState: 'ready', rotationPending: 0, rotationInProgress: false });
     expect(await withCredentialVault((vault) => vault.readSecret({ ownerKind: 'instance', credentialId: instanceId }))).toBe(instanceSecret);
 
@@ -559,4 +561,35 @@ describe('credential ownership, encryption and recovery', () => {
     }
     rmSync(masterKeyBackup, { force: true });
   }, 120_000);
+});
+
+describe('empty vault rotation completion', () => {
+  let rotationEnvironment: TestEnvironment;
+  beforeAll(async () => {
+    rotationEnvironment = await createTestEnvironment({ startWeb: true, startWorker: true });
+  }, 90_000);
+  afterAll(async () => {
+    await rotationEnvironment?.close();
+  }, 30_000);
+
+  it('waits for an empty-vault rotation to retire its old key', async () => {
+    const baseUrl = rotationEnvironment.baseUrl;
+    if (!baseUrl) throw new Error('The rotation test web server did not start.');
+    const bootstrap = await callApi(baseUrl, '', '/api/auth/bootstrap', {
+      method: 'POST',
+      body: {
+        code: await createBootstrapCode(rotationEnvironment),
+        email: 'empty-vault@example.test',
+        password: 'empty-vault-admin-password',
+        birthYear: 1990,
+      },
+    });
+    expect(bootstrap.response.status).toBe(201);
+    const cookie = cookieFrom(bootstrap.response);
+    const rotation = await callApi(baseUrl, cookie, '/api/admin/secrets/rotate', { method: 'POST' });
+    expect(rotation.response.status).toBe(202);
+    expect(rotation.payload).toMatchObject({ rotationPending: 0, rotationInProgress: true });
+    expect(await waitForRotation(baseUrl, cookie, rotation.payload))
+      .toMatchObject({ keyState: 'ready', credentialCount: 0, rotationPending: 0, rotationInProgress: false });
+  });
 });
