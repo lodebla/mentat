@@ -99,8 +99,8 @@ async function createReadyProject(topic: string): Promise<string> {
 async function seedExercise(projectId: string, sessionId: string): Promise<string> {
   const exerciseId = randomUUID();
   await database.pool.query(
-    `INSERT INTO exercise_administrations (id, account_id, project_id, session_id, item, target_id, target_revision, shown_at)
-     SELECT $1, account_id, id, $2, $3::jsonb, 'replication-lag', 1, now() FROM projects WHERE id = $4`,
+    `INSERT INTO exercise_administrations (id, account_id, project_id, session_id, item, target_id, target_revision, shown_at, target_statement)
+     SELECT $1, account_id, id, $2, $3::jsonb, 'replication-lag', 1, now(), 'Spiegare il replication lag' FROM projects WHERE id = $4`,
     [exerciseId, sessionId, JSON.stringify(openItem), projectId],
   );
   return exerciseId;

@@ -527,6 +527,7 @@ describe('evaluateReviewerVerdict', () => {
       detail: {
         flags: [],
         misconceptions: normativeVerdict.misconceptions,
+        criterionVerdicts: normativeVerdict.criteria,
       },
       reviewerVersion: 'reviewer-v1',
       engineVersion: 'exercise-engine-v1',

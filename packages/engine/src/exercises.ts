@@ -716,6 +716,7 @@ export const ReviewerVerdictSchema = Type.Object(
 export type ReviewerVerdict = Static<typeof ReviewerVerdictSchema>;
 export type ReviewerFlag = Static<typeof ReviewerFlagSchema>;
 export interface ReviewerCorrectionDetail {
+  readonly criterionVerdicts: ReviewerVerdict['criteria'];
   readonly flags: readonly ReviewerFlag[];
   readonly misconceptions: ReviewerVerdict['misconceptions'];
 }
@@ -801,7 +802,7 @@ export function evaluateReviewerVerdict(
     status: 'scored',
     outcome,
     criteria,
-    detail: { flags: verdict.flags, misconceptions: verdict.misconceptions },
+    detail: { criterionVerdicts: verdict.criteria, flags: verdict.flags, misconceptions: verdict.misconceptions },
     reviewerVersion,
     engineVersion: EXERCISE_ENGINE_VERSION,
   };
