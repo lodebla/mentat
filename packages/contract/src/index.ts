@@ -723,7 +723,6 @@ export type StartTutorRequest = Static<typeof StartTutorRequestSchema>;
 export const StaticArtifactSchema = Type.Object({
   artifactId: UuidSchema,
   type: Type.Union([Type.Literal('diagram'), Type.Literal('chart')]),
-  goal: Type.String(),
   status: Type.Union([Type.Literal('pending'), Type.Literal('ready'), Type.Literal('fallback')]),
   source: Type.Optional(Type.String()),
   svg: Type.Optional(Type.String()),
@@ -739,6 +738,7 @@ export const ConversationEntrySchema = Type.Object({
   author: Type.Union([Type.Literal('learner'), Type.Literal('tutor')]),
   text: Type.String(),
   action: Type.Optional(Type.Union([Type.Literal('ask'), Type.Literal('explain'), Type.Literal('exercise')])),
+  interrupted: Type.Optional(Type.Literal(true)),
   options: Type.Optional(Type.Array(Type.String())),
   artifacts: Type.Optional(Type.Array(StaticArtifactSchema)),
 }, { additionalProperties: false });
@@ -950,9 +950,19 @@ const ProvisionalTutorReadsEventSchema = Type.Object({
   sources: Type.Array(Type.String()),
 }, { additionalProperties: false });
 
+const ProvisionalTutorBusyEventSchema = Type.Object({
+  v: Type.Literal(1),
+  projectId: UuidSchema,
+  kind: Type.Literal('provider_busy'),
+  turnId: UuidSchema,
+  afterSeq: Type.Integer({ minimum: 0 }),
+  waitSeconds: Type.Integer({ minimum: 0 }),
+}, { additionalProperties: false });
+
 
 export const ProvisionalProjectEventSchema = Type.Union([
   ProvisionalTutorReadsEventSchema,
+  ProvisionalTutorBusyEventSchema,
   ProvisionalTurnEventSchema,
   ProvisionalWorkTextEventSchema,
   ProvisionalProviderBusyEventSchema,

@@ -30,9 +30,9 @@ const ARTIFACT_ROLE = 'artifact_generator';
 const validDiagram = { type: 'diagram', source: 'flowchart LR\n  primario[Primario] --> replica[Replica]', semanticSummary: 'Il primario invia le scritture alla replica.' };
 const forbiddenDiagram = { type: 'diagram', source: 'flowchart LR\n  a[Primario] --> b[Replica]\n  click a "https://example.test/tracking"', semanticSummary: 'Diagramma con un collegamento esterno.' };
 const diagrams: object[] = [];
-const explainWithDiagram = (message: string): ScriptedCall => ({
+const explainWithDiagram = (message: string, goal = 'Mostrare il flusso delle scritture verso la replica'): ScriptedCall => ({
   name: 'explain',
-  args: { conceptId: 'node-a', intent: 'Explain', presentation: { message, artifacts: [{ type: 'diagram', goal: 'Mostrare il flusso delle scritture verso la replica' }] } },
+  args: { conceptId: 'node-a', intent: 'Explain', presentation: { message, artifacts: [{ type: 'diagram', goal }] } },
 });
 
 const provider = createServer((request, response) => {
@@ -299,7 +299,8 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
   it('recovers artifact requests from durable Tutor output exactly once across restarts', async () => {
     const { projectId, sessionId } = await startStudy('Recover artifact request');
     const command = { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Mostra dopo il riavvio' };
-    const action = explainWithDiagram('Spiegazione recuperata con diagramma.');
+    const privateGoal = 'PRIVATE_RECOVERY_ARTIFACT_GOAL';
+    const action = explainWithDiagram('Spiegazione recuperata con diagramma.', privateGoal);
     const requested = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const firstGenerator = generatorRequests.length;
@@ -331,6 +332,8 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
       connect();
       expect(await client.sendTutorMessage(projectId, command)).toEqual(receipt);
       const recovered = (await client.getProject(projectId)).conversation;
+      expect(JSON.stringify(recovered)).not.toContain(privateGoal);
+      expect(JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100))).not.toContain(privateGoal);
       expect(recovered?.entries.filter((entry) => entry.author === 'tutor').map((entry) => entry.text)).toEqual(['Spiegazione recuperata con diagramma.']);
       expect(recovered?.entries.flatMap((entry) => entry.artifacts ?? []).map((artifact) => artifact.artifactId)).toEqual([artifacts[0]!.artifactId]);
       expect(generatorRequests.length - firstGenerator).toBe(1);

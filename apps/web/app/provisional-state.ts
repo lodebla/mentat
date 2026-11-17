@@ -20,7 +20,7 @@ export function clearProjectProvisionals(current: ReadonlyMap<string, Provisiona
 
 export function applyProvisionalEvent(current: ReadonlyMap<string, ProvisionalDisplay>, event: ProvisionalProjectEvent): ReadonlyMap<string, ProvisionalDisplay> {
   const isTurn = 'turnId' in event;
-  const key = isTurn ? `${provisionalKey(event.projectId, 'turn', event.turnId)}${event.kind === 'tutor_reads' ? ':reads' : ''}` : provisionalKey(event.projectId, 'work', event.workId);
+  const key = isTurn ? `${provisionalKey(event.projectId, 'turn', event.turnId)}${event.kind === 'tutor_reads' ? ':reads' : event.kind === 'provider_busy' ? ':busy' : ''}` : provisionalKey(event.projectId, 'work', event.workId);
   const previous = current.get(key);
   const next = new Map(current);
   switch (event.kind) {
@@ -29,6 +29,7 @@ export function applyProvisionalEvent(current: ReadonlyMap<string, ProvisionalDi
       break;
     case 'tutor_delta':
     case 'work_delta': {
+      next.delete(`${key}:busy`);
       if (previous?.state === 'streaming') {
         if (previous.position !== event.position) return current;
         next.set(key, { ...previous, position: event.position + event.text.length, text: previous.text + event.text });
@@ -41,6 +42,7 @@ export function applyProvisionalEvent(current: ReadonlyMap<string, ProvisionalDi
       next.set(key, { turnId: event.turnId, workId: null, position: 0, state: 'revising', text: '' });
       break;
     case 'turn_snapshot':
+      next.delete(`${key}:busy`);
       next.set(key, { turnId: event.turnId, workId: null, position: event.position, state: 'streaming', text: event.text });
       break;
     case 'work_retracted':
@@ -53,7 +55,7 @@ export function applyProvisionalEvent(current: ReadonlyMap<string, ProvisionalDi
       next.set(key, { turnId: null, workId: event.workId, position: event.position, state: 'interrupted', text: event.text });
       break;
     case 'provider_busy':
-      next.set(key, { turnId: null, workId: event.workId, position: 0, state: 'provider_busy', text: `Il provider è occupato. Nuovo tentativo fra ${event.waitSeconds} secondi.` });
+      next.set(key, { turnId: isTurn ? event.turnId : null, workId: isTurn ? null : event.workId, position: 0, state: 'provider_busy', text: `Il provider è occupato, nuovo tentativo tra ${event.waitSeconds} s` });
       break;
     case 'work_progress':
       next.set(key, { turnId: null, workId: event.workId, position: previous?.position ?? 0, state: previous?.text ? 'streaming' : 'work_progress', text: previous?.text ?? '', progressText: `Lavoro in corso da ${event.elapsedSeconds} secondi.` });
