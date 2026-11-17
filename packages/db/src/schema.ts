@@ -732,6 +732,7 @@ export const exerciseAdministrations = pgTable(
     selectionDecision: jsonb('selection_decision'),
     eloPrediction: jsonb('elo_prediction'),
     eloUpdate: jsonb('elo_update'),
+    assessmentRunId: uuid('assessment_run_id').references(() => assessmentRuns.id, { onDelete: 'set null' }),
   },
   (table) => [
     check('exercise_administrations_status_check', sql`${table.evaluationStatus} in ('awaiting_answer', 'pending', 'evaluated', 'error')`),
@@ -857,3 +858,29 @@ export const projectLearningCache = pgTable('project_learning_cache', {
   lastEventSeq: integer('last_event_seq').notNull(),
   learning: jsonb('learning').notNull(),
 });
+
+export const projectPretestOffers = pgTable('project_pretest_offers', {
+  projectId: uuid('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),
+  offeredAt: timestamp('offered_at', { withTimezone: true, mode: 'date' }).notNull(),
+  choice: text('choice'),
+  chosenAt: timestamp('chosen_at', { withTimezone: true, mode: 'date' }),
+}, (table) => [check('project_pretest_offers_choice_check', sql`${table.choice} in ('start', 'skip')`)]);
+
+export const assessmentRuns = pgTable('assessment_runs', {
+  id: uuid('id').primaryKey(),
+  projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  kind: text('kind').notNull(),
+  conceptId: text('concept_id'),
+  status: text('status').notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }).notNull(),
+  concludedAt: timestamp('concluded_at', { withTimezone: true, mode: 'date' }),
+  conclusionReason: text('conclusion_reason'),
+  proposal: jsonb('proposal'),
+  selectedConceptId: text('selected_concept_id'),
+  selectedAt: timestamp('selected_at', { withTimezone: true, mode: 'date' }),
+}, (table) => [
+  check('assessment_runs_kind_check', sql`${table.kind} in ('pretest', 'test_out')`),
+  check('assessment_runs_status_check', sql`${table.status} in ('running', 'concluded')`),
+  uniqueIndex('assessment_runs_one_running').on(table.projectId).where(sql`${table.status} = 'running'`),
+  index('assessment_runs_project').on(table.projectId, table.kind, table.startedAt),
+]);

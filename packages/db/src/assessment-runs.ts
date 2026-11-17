@@ -1,0 +1,334 @@
+import { randomUUID } from 'node:crypto';
+import type { Pool, PoolClient } from 'pg';
+import { selectPretestConcept, type PretestOrientation, type RoadmapStructure } from '@mentat/engine';
+import { appendProjectEvent, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
+import { administerExerciseInTransaction } from './exercise-administration';
+import { calculateProjectLearning, readPretestOrientations } from './learning-progress';
+
+type Queryable = Pool | PoolClient;
+type JsonObject = Record<string, unknown>;
+
+export const pretestQuestionLimit = 15;
+export const pretestOfferMessage = 'Vuoi orientarti con un pretest? Sono al massimo 15 domande, puoi fermarti quando vuoi.';
+export const explainAgainLabel = 'Spiegami di nuovo questo';
+
+type RunKind = 'pretest' | 'test_out';
+interface RunRow {
+  id: string; project_id: string; kind: RunKind; concept_id: string | null; status: 'running' | 'concluded';
+  started_at: Date; concluded_at: Date | null; conclusion_reason: 'exhausted' | 'limit' | 'stopped' | null;
+  proposal: { conceptId: string; reason: string } | null; selected_concept_id: string | null; selected_at: Date | null;
+}
+interface RunAdministration {
+  id: string; target_id: string; target_revision: string; level: 1 | 2 | 3;
+  evaluation_status: 'awaiting_answer' | 'pending' | 'evaluated' | 'error'; answered: boolean; outcome: string | null;
+}
+interface ApprovedRoadmap extends RoadmapStructure {
+  readonly concepts: readonly (RoadmapStructure['concepts'][number] & { readonly title: string })[];
+  readonly targets: readonly (RoadmapStructure['targets'][number] & { readonly statement: string })[];
+}
+
+async function approvedRoadmap(client: Queryable, projectId: string): Promise<{ version: number; proposal: ApprovedRoadmap } | null> {
+  const roadmap = await client.query<{ version: number; proposal: ApprovedRoadmap }>(
+    `SELECT version, proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [projectId],
+  );
+  return roadmap.rows[0] ?? null;
+}
+
+async function latestRun(client: Queryable, projectId: string, kind: RunKind): Promise<RunRow | null> {
+  const run = await client.query<RunRow>(
+    'SELECT * FROM assessment_runs WHERE project_id = $1 AND kind = $2 ORDER BY started_at DESC, id DESC LIMIT 1', [projectId, kind],
+  );
+  return run.rows[0] ?? null;
+}
+
+async function runAdministrations(client: Queryable, runId: string): Promise<RunAdministration[]> {
+  const rows = await client.query<RunAdministration>(
+    `SELECT a.id, a.target_id, a.target_revision, (a.item->>'level')::int AS level, a.evaluation_status, a.answer IS NOT NULL AS answered,
+            e.outcome
+     FROM exercise_administrations a LEFT JOIN exercise_evidences e ON e.exercise_id = a.id
+     WHERE a.assessment_run_id = $1 ORDER BY a.shown_at, a.id`, [runId],
+  );
+  return rows.rows;
+}
+
+/** Targets whose preparation for this run is still pending or ended without an item. */
+async function runPreparations(client: Queryable, runId: string): Promise<{ target_id: string; status: string; work_id: string }[]> {
+  const rows = await client.query<{ target_id: string; status: string; work_id: string }>(
+    `SELECT target_id, status, work_id FROM exercise_preparations WHERE administration_request->>'assessmentRunId' = $1`, [runId],
+  );
+  return rows.rows;
+}
+
+function sortedTargets(roadmap: ApprovedRoadmap, conceptId: string): ApprovedRoadmap['targets'][number][] {
+  return roadmap.targets.filter((target) => target.conceptId === conceptId).sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+}
+
+/** The next target a run must observe: the rest of the current node first, then the next node to orient. */
+function nextTarget(run: RunRow, roadmap: ApprovedRoadmap, askedTargetIds: readonly string[]): ApprovedRoadmap['targets'][number] | null {
+  const asked = new Set(askedTargetIds);
+  if (run.kind === 'test_out') return sortedTargets(roadmap, run.concept_id!).find((target) => !asked.has(target.id)) ?? null;
+  const lastConcept = roadmap.targets.find((target) => target.id === askedTargetIds.at(-1))?.conceptId;
+  const current = lastConcept ? sortedTargets(roadmap, lastConcept).find((target) => !asked.has(target.id)) : undefined;
+  if (current) return current;
+  const oriented = roadmap.concepts
+    .filter((concept) => sortedTargets(roadmap, concept.id).every((target) => asked.has(target.id)))
+    .map(({ id }) => id);
+  const conceptId = selectPretestConcept(roadmap, oriented);
+  return conceptId ? sortedTargets(roadmap, conceptId).find((target) => !asked.has(target.id)) ?? null : null;
+}
+
+async function readRunProgress(client: Queryable, run: RunRow) {
+  const administrations = await runAdministrations(client, run.id);
+  const preparations = await runPreparations(client, run.id);
+  const open = administrations.find((entry) => entry.evaluation_status === 'awaiting_answer' || entry.evaluation_status === 'pending') ?? null;
+  const preparing = preparations.find((entry) => entry.status === 'pending') ?? null;
+  const asked = [...administrations.map(({ target_id }) => target_id),
+    ...preparations.filter((entry) => entry.status !== 'pending' && entry.status !== 'admitted').map(({ target_id }) => target_id)];
+  if (preparing) asked.push(preparing.target_id);
+  const answered = administrations.filter(({ answered }) => answered).length;
+  return { administrations, open, preparing, asked: [...new Set(asked)], answered };
+}
+
+/** Per-target labels: a direct answer on the target wins, then the node's direct or inferred orientation. */
+function targetClassifications(roadmap: ApprovedRoadmap, orientations: readonly PretestOrientation[]): Record<string, PretestOrientation['status']> {
+  const result: Record<string, PretestOrientation['status']> = {};
+  for (const target of roadmap.targets) {
+    const forConcept = orientations.filter((orientation) => orientation.conceptId === target.conceptId);
+    const direct = forConcept.find((orientation) => orientation.origin === 'direct');
+    const answers = direct?.supportResponses.filter((response) => response.targetId === target.id && response.targetRevision === target.revision) ?? [];
+    const inferred = forConcept.find((orientation) => orientation.origin === 'inferred'
+      && orientation.targetRevisions.some((ref) => ref.targetId === target.id && ref.revision === target.revision));
+    if (answers.some(({ verdict }) => verdict === 'partial' || verdict === 'fail')) result[target.id] = 'needs_check';
+    else if (answers.some(({ verdict }) => verdict === 'pass')) result[target.id] = 'verified_l2';
+    else if (inferred) result[target.id] = 'presumed_known';
+    else if (direct) result[target.id] = 'unassessed';
+  }
+  return result;
+}
+
+/** «Spiegami di nuovo questo» appears before a third attempt, after two consecutive non-pass outcomes on the same target and level. */
+async function explainAgainOffer(client: Queryable, projectId: string, target: { id: string; revision: string }, level: 1 | 2 | 3) {
+  const outcomes = await client.query<{ outcome: string | null; status: string }>(
+    `SELECT e.outcome, a.evaluation_status AS status FROM exercise_administrations a LEFT JOIN exercise_evidences e ON e.exercise_id = a.id
+     WHERE a.project_id = $1 AND a.target_id = $2 AND a.target_revision = $3 AND (a.item->>'level')::int = $4 AND a.evaluation_status IN ('evaluated', 'error')
+     ORDER BY a.answered_at DESC, a.id DESC`, [projectId, target.id, target.revision, level],
+  );
+  const evaluated = outcomes.rows.filter(({ status }) => status === 'evaluated').slice(0, 2);
+  return evaluated.length === 2 && evaluated.every(({ outcome }) => outcome !== 'pass')
+    ? { label: explainAgainLabel, targetId: target.id, targetRevision: target.revision, level } : null;
+}
+async function proposeNode(client: Queryable, projectId: string, roadmap: ApprovedRoadmap, orientations: readonly PretestOrientation[]): Promise<{ conceptId: string; reason: string } | null> {
+  const learning = await calculateProjectLearning(client, projectId, new Date());
+  const titles = new Map(roadmap.concepts.map((concept) => [concept.id, concept.title]));
+  const candidates = roadmap.concepts.map(({ id }) => id).filter((conceptId) => {
+    const availability = learning?.projections.availability.find((entry) => entry.conceptId === conceptId);
+    const progress = learning?.projections.concepts.find((entry) => entry.conceptId === conceptId)?.progress;
+    return availability && availability.availability !== 'locked' && progress !== 'learned';
+  });
+  const status = (conceptId: string) => orientations.find((orientation) => orientation.conceptId === conceptId && orientation.origin === 'direct')?.status
+    ?? orientations.find((orientation) => orientation.conceptId === conceptId)?.status;
+  const needsCheck = candidates.find((conceptId) => status(conceptId) === 'needs_check');
+  if (needsCheck) return { conceptId: needsCheck, reason: `Nel pretest alcune risposte su «${titles.get(needsCheck)}» non erano corrette: conviene ripartire da qui.` };
+  const unverified = candidates.find((conceptId) => status(conceptId) !== 'verified_l2' && status(conceptId) !== 'presumed_known');
+  if (unverified) return { conceptId: unverified, reason: `«${titles.get(unverified)}» è disponibile e il pretest non lo ha verificato: è il primo passo utile.` };
+  const first = candidates[0];
+  return first ? { conceptId: first, reason: `Il pretest ha orientato i nodi disponibili; «${titles.get(first)}» è il primo da consolidare.` } : null;
+}
+
+export async function readPretestView(client: Queryable, projectId: string, now: Date): Promise<JsonObject | null> {
+  const offer = await client.query<{ offered_at: Date; choice: 'start' | 'skip' | null; chosen_at: Date | null }>(
+    'SELECT offered_at, choice, chosen_at FROM project_pretest_offers WHERE project_id = $1', [projectId],
+  );
+  const offered = offer.rows[0];
+  const roadmap = await approvedRoadmap(client, projectId);
+  if (!offered || !roadmap) return null;
+  const run = await latestRun(client, projectId, 'pretest');
+  const orientations = await readPretestOrientations(client, projectId, now);
+  const base = {
+    offer: { message: pretestOfferMessage, actions: ['Inizia', 'Salta, scelgo io'], at: offered.offered_at.toISOString() },
+    choice: offered.choice, limit: pretestQuestionLimit,
+    classifications: targetClassifications(roadmap.proposal, orientations), orientations,
+  };
+  if (!run) return { ...base, status: offered.choice === 'skip' ? 'skipped' : 'offered', runId: null, answered: 0, currentExerciseId: null,
+    currentTargetId: null, preparing: false, conclusionReason: null, proposal: null, selectedConceptId: null, explainAgain: null };
+  const progress = await readRunProgress(client, run);
+  const last = run.status === 'running' ? progress.administrations.at(-1) ?? null : null;
+  const upcoming = run.status === 'running' && !progress.open && !progress.preparing ? nextTarget(run, roadmap.proposal, progress.asked) : null;
+  return { ...base, status: run.status, runId: run.id, answered: progress.answered,
+    currentExerciseId: last?.id ?? null, currentTargetId: progress.preparing?.target_id ?? last?.target_id ?? null, preparing: Boolean(progress.preparing),
+    conclusionReason: run.conclusion_reason, proposal: run.proposal, selectedConceptId: run.selected_concept_id,
+    explainAgain: upcoming ? await explainAgainOffer(client, projectId, upcoming, 2) : null };
+}
+
+export async function readTestOutView(client: Queryable, projectId: string): Promise<JsonObject | null> {
+  const run = await latestRun(client, projectId, 'test_out');
+  const roadmap = await approvedRoadmap(client, projectId);
+  if (!run || !roadmap) return null;
+  const progress = await readRunProgress(client, run);
+  const upcoming = run.status === 'running' && !progress.open && !progress.preparing ? nextTarget(run, roadmap.proposal, progress.asked) : null;
+  const last = run.status === 'running' ? progress.administrations.at(-1) ?? null : null;
+  return {
+    runId: run.id, conceptId: run.concept_id, status: run.status, conclusionReason: run.conclusion_reason,
+    currentExerciseId: last?.id ?? null, preparing: Boolean(progress.preparing),
+    targets: sortedTargets(roadmap.proposal, run.concept_id!).map((target) => {
+      const administration = progress.administrations.filter(({ target_id }) => target_id === target.id).at(-1);
+      return { targetId: target.id, targetRevision: target.revision, requiredLevel: target.requiredLevel,
+        exerciseId: administration?.id ?? null, outcome: administration?.outcome ?? null };
+    }),
+    explainAgain: upcoming ? await explainAgainOffer(client, projectId, upcoming, upcoming.requiredLevel) : null,
+  };
+}
+
+async function appendRunEvent(client: Queryable, projectId: string, type: string, now: Date, causedBy: string | null, refs: Record<string, string>): Promise<number> {
+  const data = type.startsWith('test_out') ? await readTestOutView(client, projectId) : await readPretestView(client, projectId, now);
+  const event = await appendProjectEvent(client, { projectId, type, now, causedBy, refs, data: data ?? {} });
+  return event.seq;
+}
+
+/** Called once, in the approval transaction: the single automatic pretest offer of the project. */
+export async function offerPretestInTransaction(client: Queryable, projectId: string, now: Date, causedBy: string): Promise<void> {
+  const inserted = await client.query('INSERT INTO project_pretest_offers (project_id, offered_at) VALUES ($1, $2) ON CONFLICT DO NOTHING', [projectId, now]);
+  if (inserted.rowCount) await appendRunEvent(client, projectId, 'pretest_offered', now, causedBy, { projectId });
+}
+
+async function conclude(client: Queryable, run: RunRow, reason: 'exhausted' | 'limit' | 'stopped', now: Date, causedBy: string | null): Promise<number> {
+  const roadmap = await approvedRoadmap(client, run.project_id);
+  const proposal = run.kind === 'pretest' && roadmap ? await proposeNode(client, run.project_id, roadmap.proposal, await readPretestOrientations(client, run.project_id, now)) : null;
+  await client.query(`UPDATE assessment_runs SET status = 'concluded', concluded_at = $2, conclusion_reason = $3, proposal = $4::jsonb WHERE id = $1`,
+    [run.id, now, reason, proposal ? JSON.stringify(proposal) : null]);
+  return appendRunEvent(client, run.project_id, run.kind === 'pretest' ? 'pretest_concluded' : 'test_out_concluded', now, causedBy, { projectId: run.project_id, runId: run.id });
+}
+
+/**
+ * Ask the next question of a running run, or conclude it when nothing is left (or the pretest limit is reached).
+ * A fresh run stops before a third trial that deserves «Spiegami di nuovo questo»: the offer is shown with no trial open,
+ * and the learner's next request (ignoring it) administers the trial.
+ */
+async function advance(scope: CommandScope, run: RunRow, eventType: string, stopAtOffer = false): Promise<CommandOutcome> {
+  const roadmap = await approvedRoadmap(scope.client, scope.projectId);
+  if (!roadmap) return { kind: 'conflict', conflictType: 'roadmap_not_approved', factId: scope.projectId, message: 'Approva la roadmap prima.' };
+  const progress = await readRunProgress(scope.client, run);
+  if (progress.open || progress.preparing) {
+    return { kind: 'conflict', conflictType: 'assessment_question_open', factId: progress.open?.id ?? progress.preparing!.work_id, message: 'Rispondi alla domanda aperta prima di proseguire.' };
+  }
+  const asked = [...progress.asked];
+  for (;;) {
+    const target = run.kind === 'pretest' && progress.answered >= pretestQuestionLimit ? null : nextTarget(run, roadmap.proposal, asked);
+    if (!target) {
+      const reason = run.kind === 'pretest' && progress.answered >= pretestQuestionLimit ? 'limit' : 'exhausted';
+      const seq = await conclude(scope.client, run, reason, scope.now, scope.commandId);
+      const receipt = completedReceipt(scope, { projectId: scope.projectId, runId: run.id }, seq);
+      await storeCommand(scope, receipt, seq, null);
+      return { kind: 'completed', receipt, queueWorkId: null };
+    }
+    if (stopAtOffer && await explainAgainOffer(scope.client, scope.projectId, target, run.kind === 'pretest' ? 2 : target.requiredLevel)) {
+      const seq = await appendRunEvent(scope.client, scope.projectId, eventType, scope.now, scope.commandId, { projectId: scope.projectId, runId: run.id });
+      const receipt = completedReceipt(scope, { projectId: scope.projectId, runId: run.id }, seq);
+      await storeCommand(scope, receipt, seq, null);
+      return { kind: 'completed', receipt, queueWorkId: null };
+    }
+    const outcome = await administerExerciseInTransaction(scope, {
+      accountId: scope.accountId, projectId: scope.projectId, commandId: scope.commandId, targetId: target.id, now: scope.now,
+      level: run.kind === 'pretest' ? 2 : target.requiredLevel, testOut: run.kind === 'test_out', sessionId: null, assessmentRunId: run.id,
+    }, false);
+    if (outcome.kind === 'conflict' && outcome.conflictType === 'exercise_unavailable') { asked.push(target.id); continue; }
+    if (outcome.kind !== 'completed' && outcome.kind !== 'accepted') return outcome;
+    const seq = await appendRunEvent(scope.client, scope.projectId, eventType, scope.now, scope.commandId, { projectId: scope.projectId, runId: run.id });
+    const receipt = { ...outcome.receipt, seq, refs: { ...(outcome.receipt.refs as Record<string, string>), runId: run.id } };
+    await storeCommand(scope, receipt, seq, outcome.queueWorkId);
+    return { ...outcome, receipt };
+  }
+}
+
+async function runningRun(client: PoolClient, projectId: string): Promise<RunRow | null> {
+  const run = await client.query<RunRow>(`SELECT * FROM assessment_runs WHERE project_id = $1 AND status = 'running' FOR UPDATE`, [projectId]);
+  return run.rows[0] ?? null;
+}
+
+async function createRun(scope: CommandScope, kind: RunKind, conceptId: string | null): Promise<RunRow> {
+  const run = await scope.client.query<RunRow>(
+    `INSERT INTO assessment_runs (id, project_id, kind, concept_id, status, started_at) VALUES ($1, $2, $3, $4, 'running', $5) RETURNING *`,
+    [randomUUID(), scope.projectId, kind, conceptId, scope.now],
+  );
+  return run.rows[0]!;
+}
+
+export async function choosePretest(pool: Pool, input: { accountId: string; projectId: string; commandId: string; choice: 'start' | 'skip' | 'next'; now: Date }): Promise<CommandOutcome> {
+  return runCommand(pool, { ...input, commandType: 'choose_pretest', payload: { choice: input.choice } }, async (scope) => {
+    const offer = await scope.client.query<{ choice: string | null }>('SELECT choice FROM project_pretest_offers WHERE project_id = $1 FOR UPDATE', [input.projectId]);
+    if (!offer.rows[0]) return { kind: 'conflict', conflictType: 'pretest_not_offered', factId: input.projectId, message: 'Il pretest è disponibile dopo l’approvazione della roadmap.' };
+    const running = await runningRun(scope.client, input.projectId);
+    if (input.choice === 'skip') {
+      if (offer.rows[0].choice !== null || running) return { kind: 'conflict', conflictType: 'pretest_already_chosen', factId: input.projectId, message: 'La proposta iniziale del pretest ha già una scelta.' };
+      await scope.client.query(`UPDATE project_pretest_offers SET choice = 'skip', chosen_at = $2 WHERE project_id = $1`, [input.projectId, input.now]);
+      const seq = await appendRunEvent(scope.client, input.projectId, 'pretest_skipped', input.now, input.commandId, { projectId: input.projectId });
+      const receipt = completedReceipt(input, { projectId: input.projectId }, seq);
+      await storeCommand(scope, receipt, seq, null);
+      return { kind: 'completed', receipt, queueWorkId: null };
+    }
+    if (input.choice === 'next') {
+      if (running?.kind !== 'pretest') return { kind: 'conflict', conflictType: 'pretest_not_running', factId: input.projectId, message: 'Nessun pretest in corso.' };
+      return advance(scope, running, 'pretest_question_requested');
+    }
+    if (running) return { kind: 'conflict', conflictType: 'assessment_running', factId: running.id, message: 'Concludi prima la verifica in corso.' };
+    if (offer.rows[0].choice === null) await scope.client.query(`UPDATE project_pretest_offers SET choice = 'start', chosen_at = $2 WHERE project_id = $1`, [input.projectId, input.now]);
+    return advance(scope, await createRun(scope, 'pretest', null), 'pretest_started', true);
+  });
+}
+
+export async function stopPretest(pool: Pool, input: { accountId: string; projectId: string; commandId: string; now: Date }): Promise<CommandOutcome> {
+  return runCommand(pool, { ...input, commandType: 'stop_pretest', payload: {} }, async (scope) => {
+    const running = await runningRun(scope.client, input.projectId);
+    if (running?.kind !== 'pretest') return { kind: 'conflict', conflictType: 'pretest_not_running', factId: input.projectId, message: 'Nessun pretest in corso.' };
+    const seq = await conclude(scope.client, running, 'stopped', input.now, input.commandId);
+    const receipt = completedReceipt(input, { projectId: input.projectId, runId: running.id }, seq);
+    await storeCommand(scope, receipt, seq, null);
+    return { kind: 'completed', receipt, queueWorkId: null };
+  });
+}
+
+/** Explicit test-out of one node: real Esercizi trials at each target's requiredLevel, without a learning session. */
+export async function requestTestOut(pool: Pool, input: { accountId: string; projectId: string; commandId: string; conceptId: string; next?: boolean; now: Date }): Promise<CommandOutcome> {
+  return runCommand(pool, { ...input, commandType: 'request_test_out', payload: { conceptId: input.conceptId, ...(input.next ? { next: true } : {}) } }, async (scope) => {
+    const roadmap = await approvedRoadmap(scope.client, input.projectId);
+    if (!roadmap || sortedTargets(roadmap.proposal, input.conceptId).length === 0) {
+      return { kind: 'conflict', conflictType: 'target_unavailable', factId: input.projectId, message: 'Scegli un nodo della roadmap approvata con almeno un target.' };
+    }
+    const running = await runningRun(scope.client, input.projectId);
+    if (input.next) {
+      if (running?.kind !== 'test_out' || running.concept_id !== input.conceptId) return { kind: 'conflict', conflictType: 'test_out_not_running', factId: input.projectId, message: 'Nessun test-out in corso su questo nodo.' };
+      return advance(scope, running, 'test_out_question_requested');
+    }
+    if (running) return { kind: 'conflict', conflictType: 'assessment_running', factId: running.id, message: 'Concludi prima la verifica in corso.' };
+    return advance(scope, await createRun(scope, 'test_out', input.conceptId), 'test_out_started', true);
+  });
+}
+
+/** After an evaluation commits or fails: conclude the run when no question is left (or the pretest limit is reached). */
+export async function settleAssessmentRunAfterEvaluation(client: PoolClient, exerciseId: string, now: Date): Promise<void> {
+  const found = await client.query<RunRow>(
+    `SELECT r.* FROM assessment_runs r JOIN exercise_administrations a ON a.assessment_run_id = r.id WHERE a.id = $1 AND r.status = 'running' FOR UPDATE OF r`, [exerciseId],
+  );
+  const run = found.rows[0];
+  if (!run) return;
+  const roadmap = await approvedRoadmap(client, run.project_id);
+  const progress = await readRunProgress(client, run);
+  if (!roadmap || progress.open || progress.preparing) return;
+  if (run.kind === 'pretest' && progress.answered >= pretestQuestionLimit) await conclude(client, run, 'limit', now, null);
+  else if (!nextTarget(run, roadmap.proposal, progress.asked)) await conclude(client, run, 'exhausted', now, null);
+}
+
+/** A preparation continuation administers only while its run is still running. */
+export async function assessmentRunIsRunning(client: Queryable, runId: string): Promise<boolean> {
+  const run = await client.query(`SELECT 1 FROM assessment_runs WHERE id = $1 AND status = 'running'`, [runId]);
+  return run.rowCount === 1;
+}
+
+/** The learner's effective choice after a pretest: recorded on the first node opened after the conclusion. */
+export async function recordAssessmentNodeChoice(client: Queryable, projectId: string, conceptId: string, now: Date): Promise<void> {
+  await client.query(
+    `UPDATE assessment_runs SET selected_concept_id = $2, selected_at = $3
+     WHERE id = (SELECT id FROM assessment_runs WHERE project_id = $1 AND kind = 'pretest' ORDER BY started_at DESC, id DESC LIMIT 1)
+       AND status = 'concluded' AND selected_concept_id IS NULL`, [projectId, conceptId, now],
+  );
+}

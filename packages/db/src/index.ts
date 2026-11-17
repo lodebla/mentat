@@ -37,6 +37,7 @@ export * from './accounts';
 export * from './assessment';
 export * from './exercise-administration';
 export * from './exercise-preparations';
+export * from './assessment-runs';
 export * from './learning-sessions';
 export { calculateProjectLearning } from './learning-progress';
 export * from './tutor-conversation';

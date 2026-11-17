@@ -162,7 +162,7 @@ describe('R09 acceptance: the initial pretest orients with real L2 questions and
     expect(skipped.pretest?.status).toBe('skipped');
     // Nothing was administered, and the offer is not proposed again.
     expect(skipped.pretest?.currentExerciseId ?? null).toBeNull();
-    const history = await client.getProjectEventHistory(projectId, undefined, 200);
+    const history = await client.getProjectEventHistory(projectId, undefined, 100);
     expect(history.events.filter((event) => event.type === 'exercise_administered')).toHaveLength(0);
     expect(history.events.filter((event) => event.type.startsWith('pretest') && JSON.stringify(event.data).includes('offered'))).toHaveLength(1);
   }, 180_000);
@@ -175,7 +175,8 @@ describe('R09 acceptance: the initial pretest orients with real L2 questions and
     const exerciseId = running.pretest!.currentExerciseId!;
     const exercise = await client.getExercise(projectId, exerciseId);
     // A real administration of a validated L2 item, tied to the target and revision it observes.
-    expect(exercise).toMatchObject({ item: { level: 2, knowledgeTarget: 't1', targetRevision: '1' } });
+    // The learner view hides the item's knowledgeTarget; the administration carries the real target and revision.
+    expect(exercise).toMatchObject({ targetId: 't1', targetRevision: '1', sessionId: null, item: { level: 2 } });
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Pretest answer was not evaluated.');
@@ -184,9 +185,9 @@ describe('R09 acceptance: the initial pretest orients with real L2 questions and
     expect(stopped.pretest?.classifications?.t1).toBe('verified_l2');
     // t2 was never asked: no answer and no verification for it (its requiredLevel is 3, an L2 pass could not satisfy it anyway).
     expect(stopped.pretest?.classifications?.t2).not.toBe('verified_l2');
-    const history = await client.getProjectEventHistory(projectId, undefined, 200);
+    const history = await client.getProjectEventHistory(projectId, undefined, 100);
     const administered = history.events.filter((event) => event.type === 'exercise_administered');
-    expect(administered.map((event) => JSON.stringify(event.data))).not.toEqual(expect.arrayContaining([expect.stringContaining('"knowledgeTarget":"t2"')]));
+    expect(administered.map((event) => JSON.stringify(event.data))).not.toEqual(expect.arrayContaining([expect.stringContaining('"targetId":"t2"')]));
     // No learning session was opened by the pretest.
     expect(stopped.focus.sessions).toEqual([]);
     expect(stopped.focus.activeSessionId).toBeNull();

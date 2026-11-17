@@ -1,6 +1,6 @@
 import { Value } from '@sinclair/typebox/value';
 import { ApproveRoadmapRequestSchema, type CompletedReceipt } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, createRepositoryReader } from '@mentat/db';
+import { appendProjectEvent, canonicalJson, createRepositoryReader, offerPretestInTransaction } from '@mentat/db';
 import { validateRoadmap } from '@mentat/engine';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
@@ -50,6 +50,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
     const next = await readProjectSnapshot(client, session.accountId, projectId);
     if (!next) throw new Error('Project unavailable');
     const event = await appendProjectEvent(client, { projectId, type: 'roadmap_approved', now, causedBy: input.commandId, refs: { projectId }, data: { ...next, asOfSeq: next.asOfSeq + 1 } });
+    await offerPretestInTransaction(client, projectId, now, input.commandId);
     const receipt: CompletedReceipt = { status: 'completed', commandId: input.commandId, projectId, refs: { projectId }, seq: event.seq, completedAt: now.toISOString() };
     await client.query(`INSERT INTO commands (account_id, command_id, command_type, payload, project_id, work_id, seq, receipt, accepted_at) VALUES ($1, $2, 'approve_roadmap', $3::jsonb, $4, NULL, $5, $6::jsonb, $7)`, [session.accountId, input.commandId, JSON.stringify(payload), projectId, event.seq, JSON.stringify(receipt), now]);
     await client.query('COMMIT');

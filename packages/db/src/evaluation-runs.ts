@@ -4,6 +4,7 @@ import { applyEloUpdate, deriveRecallRating, reconstructMemory, type EloPredicti
 import { appendProjectEvent, buildExerciseView, evaluateExerciseWorkType } from './assessment';
 import { mapAttempt, type ProviderAttemptRecord, type ProviderAttemptRow } from './provider-verifications';
 import { calculateProjectLearning, persistProjectLearning, readProjectEvidence } from './learning-progress';
+import { settleAssessmentRunAfterEvaluation } from './assessment-runs';
 
 /**
  * Worker side of the evaluation contract. A lease is the possession token of one acquisition of the
@@ -384,6 +385,7 @@ export async function commitEvaluation(
     if (!view) throw new Error('The exercise view could not be built.');
     await appendProjectEvent(client, { projectId: lease.projectId, sessionId: target.session_id, eventId,
       type: 'exercise_evaluation_completed', now, refs: { exerciseId: lease.exerciseId, workId: lease.workId, evaluationRunId: lease.runId }, data: view });
+    await settleAssessmentRunAfterEvaluation(client, lease.exerciseId, now);
     return { result: { status: 'committed', evidenceId, seq }, commit: true };
   });
 }
@@ -425,6 +427,7 @@ export async function failEvaluation(
       `UPDATE work_items SET status = 'failed', completed_seq = $2, completed_at = $3, outcome = $4::jsonb WHERE id = $1`,
       [lease.workId, event.seq, now, JSON.stringify({ reason })],
     );
+    await settleAssessmentRunAfterEvaluation(client, lease.exerciseId, now);
     return { result: { status: 'recorded', seq: event.seq }, commit: true };
   });
 }
