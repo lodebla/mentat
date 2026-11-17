@@ -547,7 +547,7 @@ async function eraseSession(
   await client.query('DELETE FROM tutor_entries WHERE session_id=$1', [sessionId]);
   // Confirmed node reads can copy evidence from the erased session into another turn.
   await client.query("UPDATE tutor_turns SET confirmed_reads='[]'::jsonb WHERE project_id=ANY($1::uuid[])", [projectIds]);
-  // The session cascade also deletes provider-attempt raw outputs, including repository read results.
+  // The session cascade deletes provider outputs and tutor/artifact citations; session facts erase their public copies.
   const removedSessions = await client.query<{ project_id: string }>(
     'DELETE FROM learning_sessions WHERE id = $1 RETURNING project_id',
     [sessionId],
