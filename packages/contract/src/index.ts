@@ -739,6 +739,16 @@ export const StopTutorReceiptSchema = Type.Object({
 export type StopTutorRequest = Static<typeof StopTutorRequestSchema>;
 export type StopTutorReceipt = Static<typeof StopTutorReceiptSchema>;
 
+export const CodeCitationSchema = Type.Object({
+  path: Type.String({ minLength: 1 }),
+  snapshotId: UuidSchema,
+  kind: Type.Union([Type.Literal('file'), Type.Literal('directory')]),
+  startLine: Type.Optional(Type.Integer({ minimum: 1 })),
+  endLine: Type.Optional(Type.Integer({ minimum: 1 })),
+  content: Type.Optional(Type.String()),
+  targetPath: Type.Optional(Type.String()),
+}, { additionalProperties: false });
+export type CodeCitation = Static<typeof CodeCitationSchema>;
 export const StaticArtifactSchema = Type.Object({
   artifactId: UuidSchema,
   type: Type.Union([Type.Literal('diagram'), Type.Literal('chart')]),
@@ -747,8 +757,10 @@ export const StaticArtifactSchema = Type.Object({
   svg: Type.Optional(Type.String()),
   semanticSummary: Type.Optional(Type.String()),
   note: Type.String(),
+  citations: Type.Optional(Type.Array(CodeCitationSchema)),
 }, { additionalProperties: false });
 export type StaticArtifact = Static<typeof StaticArtifactSchema>;
+
 
 export const ConversationEntrySchema = Type.Object({
   entryId: UuidSchema,
@@ -763,6 +775,7 @@ export const ConversationEntrySchema = Type.Object({
   replyToEntryId: Type.Optional(UuidSchema),
   options: Type.Optional(Type.Array(Type.String())),
   artifacts: Type.Optional(Type.Array(StaticArtifactSchema)),
+  citations: Type.Optional(Type.Array(CodeCitationSchema)),
 }, { additionalProperties: false });
 export const ConversationSchema = Type.Object({
   sessionId: Type.Union([UuidSchema, Type.Null()]),
