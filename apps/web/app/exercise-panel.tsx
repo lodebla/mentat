@@ -15,6 +15,9 @@ function answerText(item: LearnerExerciseItem, response: Record<string, unknown>
 
 function solutionLines(item: ExerciseItem): string[] {
   if (item.type === 'open_short') return [item.referenceAnswer];
+  if (item.type === 'multiple_choice' && item.options.filter((option) => option.correct).length > 1) {
+    return item.options.map((option) => `${option.text} — ${option.correct ? 'corretta' : 'errata'}`);
+  }
   if (item.type === 'multiple_choice' || item.type === 'true_false') return item.options.filter((option) => option.correct).map((option) => option.text);
   if (item.type === 'matching') return item.leftItems.map((left) => `${left.text}: ${item.rightOptions.find((right) => right.id === left.correctOptionId)?.text}`);
   return item.spaces.map((space) => `${space.id}: ${space.acceptedAnswers.join(' / ')}`);
@@ -79,6 +82,7 @@ export function ExercisePanel({ exercise, client }: { exercise: ExerciseView; cl
     <h3 ref={heading} tabIndex={-1}>{exercise.phase === 'difficulty_pending' ? 'Quanto ti è sembrato difficile?' : exercise.phase === 'evaluated' ? resultTitle : item.prompt}</h3>
     {exercise.phase === 'awaiting_answer' && <>
       <p>Circa {item.estimatedDurationSeconds} secondi. Durante la prova il Tutor non fornisce aiuti.</p>
+      {item.instruction && <p>{item.instruction}</p>}
       <form onKeyDown={keyDown} onSubmit={(event) => { event.preventDefault(); if (hasAnswer) void submit({ kind: 'answer', response }); }}>
         <fieldset disabled={busy}>
           <legend>La tua risposta</legend>

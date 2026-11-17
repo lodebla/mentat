@@ -1,6 +1,6 @@
 ---
 title: Selezione degli esercizi
-lastUpdated: 2026-11-12
+lastUpdated: 2026-11-17
 knowledge:
   - intent
   - observed
@@ -24,3 +24,9 @@ La finestra usa le ultime tre evidenze attive per target, revisione e livello, s
 Durante `tutor_study`, due esiti non `pass` consecutivi bloccano un altro esercizio finché non interviene un `explain` o `artifact` sul target dopo l'ultima evidenza, oppure una richiesta verificata. Dopo l'aiuto si riparte in B. Un richiamo scaduto in L2 preferisce item `recall`; se non ce ne sono, seleziona un item ordinario e annota `recall_not_measured`. L1 e L3 restano al livello scelto dal Tutor.
 
 Sono candidati solo gli item con stato `validated` del target, revisione e livello richiesti, diversi dall'ultimo somministrato. Si sceglie il meno recente e poi per ID. Se la fascia richiesta è vuota, si usa la fascia disponibile più vicina (a pari distanza quella inferiore) e si richiede preparazione in background; senza candidati idonei la preparazione è interattiva. Elo è riportato come dato osservativo e non cambia la fascia.
+
+## Scelta multipla a più risposte (E08)
+
+Il formato usa `multiple_choice` con almeno due opzioni corrette e almeno un distrattore. La vista learner conserva solo ID e testo delle opzioni rimescolate, `multiple: true` e la consegna `Seleziona tutte le risposte corrette`; non pubblica il numero atteso né i flag di correttezza prima dell'esito.
+
+Il correttore puro assegna un criterio per opzione corretta e soddisfa `max(0, corrette selezionate − errate selezionate)` criteri, senza eccezioni per la selezione totale. Due corrette e un'errata selezionate tutte danno `partial`, due corrette e due errate danno `fail`. La predizione mantiene `g = 0`. Il percorso atomico E05 conserva criteri, dettaglio delle selezioni errate e versione del correttore; dopo l'esito snapshot e SSE espongono `evidence.detail` e la soluzione completa, mostrata nel browser per ogni opzione.
