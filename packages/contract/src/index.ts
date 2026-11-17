@@ -993,6 +993,8 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('exercise_evaluation_completed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_failed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_retried', ExerciseViewSchema),
+  confirmedProjectEventSchema('exercise_clarification_requested', ExerciseViewSchema),
+  confirmedProjectEventSchema('exercise_clarification_answered', ExerciseViewSchema),
   confirmedProjectEventSchema('review_budget_reserved', ReviewBudgetReservationViewSchema),
   confirmedProjectEventSchema('session_switched', ProjectSessionFocusSchema),
   confirmedProjectEventSchema('conversation_updated', ConversationSchema),

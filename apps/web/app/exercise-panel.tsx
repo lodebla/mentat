@@ -46,15 +46,29 @@ function elementResults(item: ExerciseItem, answer: ExerciseAnswer) {
   return [];
 }
 
+/** The draft kept by «La domanda non è chiara»: open text as is, closed selections as JSON. */
+function restoredDraft(exercise: ExerciseView): { selected: string[]; values: Record<string, string>; text: string } {
+  const draft = exercise.phase === 'awaiting_answer' ? exercise.draft : undefined;
+  if (draft === undefined || !exercise.item) return { selected: [], values: {}, text: '' };
+  if (exercise.item.type === 'open_short') return { selected: [], values: {}, text: draft };
+  try {
+    const parsed = JSON.parse(draft) as { selected?: string[]; values?: Record<string, string> };
+    return { selected: parsed.selected ?? [], values: parsed.values ?? {}, text: '' };
+  } catch { return { selected: [], values: {}, text: '' }; }
+}
+
 export function ExercisePanel({ exercise, client }: { exercise: ExerciseView; client: MentatClient }) {
   const item = exercise.item;
-  const [selected, setSelected] = useState<string[]>([]);
-  const [values, setValues] = useState<Record<string, string>>({});
-  const [text, setText] = useState('');
+  const [initial] = useState(() => restoredDraft(exercise));
+  const [selected, setSelected] = useState<string[]>(initial.selected);
+  const [values, setValues] = useState<Record<string, string>>(initial.values);
+  const [text, setText] = useState(initial.text);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [prepared, setPrepared] = useState(false);
   const [elapsed, setElapsed] = useState(0);
+  const [asking, setAsking] = useState(false);
+  const [question, setQuestion] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
   const answerCommand = useRef<{ commandId: string; exerciseId: string; answer: ExerciseAnswer } | null>(null);
   const difficultyCommand = useRef<{ commandId: string; exerciseId: string; choice: PerceivedDifficultyChoice } | null>(null);
@@ -93,6 +107,16 @@ export function ExercisePanel({ exercise, client }: { exercise: ExerciseView; cl
     catch { setMessage('Difficoltà non salvata. Riprova la stessa scelta.'); }
     finally { setBusy(false); }
   }
+  async function askClarification() {
+    if (busy || !question.trim()) return;
+    setBusy(true); setMessage('');
+    const draft = item?.type === 'open_short' ? text : JSON.stringify({ selected, values });
+    try {
+      await client.askExerciseClarification(exercise.projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId, question, draft });
+      setAsking(false); setQuestion('');
+    } catch { setMessage('Richiesta di chiarimento non inviata. Riprova.'); }
+    finally { setBusy(false); }
+  }
   function keyDown(event: KeyboardEvent<HTMLFormElement>) {
     if (event.key === 'Escape') { setPrepared(false); return; }
     if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.shiftKey || !hasAnswer) return;
@@ -100,17 +124,26 @@ export function ExercisePanel({ exercise, client }: { exercise: ExerciseView; cl
     if (event.ctrlKey || event.metaKey || prepared) void submit({ kind: 'answer', response });
     else setPrepared(true);
   }
-  const resultTitle = exercise.phase === 'evaluated' ? exercise.answer.kind === 'dont_know' ? 'Non risposta: hai scelto «Non lo so»' : { pass: 'Corretta', partial: 'In parte', fail: 'Errata' }[exercise.evidence.outcome] : '';
+  const resultTitle = exercise.phase === 'evaluated' ? exercise.evidence.label ?? (exercise.answer.kind === 'dont_know' ? 'Non risposta: hai scelto «Non lo so»' : { pass: 'Corretta', partial: 'In parte', fail: 'Errata' }[exercise.evidence.outcome]) : '';
   const solution = exercise.phase === 'evaluated' && exercise.solution ? exercise.solution as unknown as ExerciseItem : null;
   const elements = exercise.phase === 'evaluated' && solution ? elementResults(solution, exercise.answer) : [];
+  const clarifying = exercise.phase === 'awaiting_answer' && exercise.subphase === 'clarification';
   return <section className="exercise-panel" aria-label="Esercizio" data-testid="exercise-panel">
     <h3 ref={heading} tabIndex={-1}>{exercise.phase === 'difficulty_pending' ? 'Quanto ti è sembrato difficile?' : exercise.phase === 'evaluated' ? resultTitle : item.prompt}</h3>
     {exercise.difficultyNotice === 'band_unavailable' && <p>Fascia richiesta non disponibile: viene usata quella idonea più vicina.</p>}
     {exercise.phase === 'awaiting_answer' && <>
       <p>Circa {item.estimatedDurationSeconds} secondi. Durante la prova il Tutor non fornisce aiuti.</p>
       {item.instruction && <p>{item.instruction}</p>}
+      {exercise.clarifications && <ol className="exercise-clarifications" aria-label="Chiarimenti sulla domanda" data-testid="exercise-clarifications">
+        {exercise.clarifications.map((round) => <li key={round.clarificationId} data-testid={`exercise-clarification-${round.round}`}>
+          <p>La tua domanda: {round.question}</p>
+          {round.status === 'explained' && <p>Chiarimento del Tutor: {round.explanation}</p>}
+          {round.status === 'pending' && <p role="status">Il Tutor sta chiarendo la domanda…</p>}
+          {round.status === 'failed' && <p>Chiarimento non disponibile: puoi chiederlo di nuovo.</p>}
+        </li>)}
+      </ol>}
       <form onKeyDown={keyDown} onSubmit={(event) => { event.preventDefault(); if (hasAnswer) void submit({ kind: 'answer', response }); }}>
-        <fieldset disabled={busy}>
+        <fieldset disabled={busy || clarifying}>
           <legend>La tua risposta</legend>
           {(item.type === 'multiple_choice' || item.type === 'true_false') && item.options?.map((option) => <label key={option.id}>
             <input data-testid={`exercise-option-${option.id}`} type={item.type === 'true_false' || !item.multiple ? 'radio' : 'checkbox'} name={`exercise-${exercise.exerciseId}`} checked={selected.includes(option.id)} onChange={(event) => { setPrepared(false); setSelected(item.type === 'true_false' || !item.multiple ? [option.id] : event.target.checked ? [...selected, option.id] : selected.filter((id) => id !== option.id)); }} /> {option.text}
@@ -120,13 +153,20 @@ export function ExercisePanel({ exercise, client }: { exercise: ExerciseView; cl
           {item.type === 'open_short' && <label>Risposta<textarea data-testid="exercise-open-answer" maxLength={10000} value={text} onChange={(event) => { setPrepared(false); setText(event.target.value); }} /></label>}
         </fieldset>
         <p>{prepared ? 'Risposta pronta: premi di nuovo Invio per inviare, oppure Esc per modificarla.' : 'Invio prepara; un secondo Invio conferma. Ctrl/⌘+Invio invia subito.'}</p>
-        <button data-testid="exercise-submit" type="submit" disabled={busy || !hasAnswer}>Invia</button>
-        <button data-testid="exercise-dont-know" type="button" disabled={busy} onClick={() => void submit({ kind: 'dont_know' })}>Non lo so</button>
+        <button data-testid="exercise-submit" type="submit" disabled={busy || clarifying || !hasAnswer}>Invia</button>
+        <button data-testid="exercise-dont-know" type="button" disabled={busy || clarifying} onClick={() => void submit({ kind: 'dont_know' })}>Non lo so</button>
+        <button data-testid="exercise-unclear" type="button" disabled={busy || clarifying} aria-expanded={asking} onClick={() => setAsking(!asking)}>La domanda non è chiara</button>
       </form>
+      {asking && !clarifying && <form className="exercise-clarification-request" onSubmit={(event) => { event.preventDefault(); void askClarification(); }}>
+        <label>Cosa non hai capito?<textarea data-testid="exercise-clarification-question" required maxLength={2000} value={question} onChange={(event) => setQuestion(event.target.value)} /></label>
+        <button data-testid="exercise-clarification-send" type="submit" disabled={busy || !question.trim()}>Chiedi un chiarimento</button>
+        <button type="button" onClick={() => { setAsking(false); setQuestion(''); }}>Annulla</button>
+      </form>}
     </>}
     {exercise.phase === 'difficulty_pending' && <div className="exercise-difficulty" role="group" aria-label="Difficoltà percepita">{([['easy', 'Facile'], ['effortful', 'Impegnativo'], ['very_hard', 'Molto difficile'], ['cannot_say', 'Non so dirlo']] as const).map(([choice, label]) => <button data-testid={`exercise-difficulty-${choice}`} type="button" key={choice} disabled={busy} onClick={() => void difficulty(choice)}>{label}</button>)}</div>}
     {exercise.phase === 'evaluating' && <p role="status" data-testid="exercise-evaluating">Valutazione in corso… {elapsed} s</p>}
     {exercise.phase === 'evaluated' && <div role="status" data-testid="exercise-result">
+      {exercise.evidence.note && <p data-testid="exercise-result-note">{exercise.evidence.note}</p>}
       <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" />{exercise.evidence.outcome === 'pass' ? <path d="m7 12 3 3 7-7" /> : exercise.evidence.outcome === 'partial' ? <path d="M6 12h12" /> : <path d="m8 8 8 8m0-8-8 8" />}</svg>
       {elements.length > 0 ? <table className="exercise-element-results" aria-label="Risposte e soluzioni per elemento">
         <thead><tr><th scope="col">Elemento</th><th scope="col">La tua risposta</th><th scope="col">Soluzione</th></tr></thead>
