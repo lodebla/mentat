@@ -26,6 +26,7 @@ export interface EvaluationLease {
 export interface EvaluationJob {
   readonly lease: EvaluationLease;
   readonly item: unknown;
+  readonly targetStatement: string | null;
   readonly answer: { readonly kind: 'dont_know' } | { readonly kind: 'answer'; readonly response: Record<string, unknown> };
   readonly perceivedDifficulty: 'easy' | 'effortful' | 'very_hard' | null;
   readonly answeredAt: Date;
@@ -170,6 +171,7 @@ export async function acquireEvaluationLease(pool: Pool, workId: string, now: Da
     }
     const exercise = await client.query<{
       item: unknown;
+      target_statement: string | null;
       answer: EvaluationJob['answer'] | null;
       answered_at: Date | null;
       version: number;
@@ -177,7 +179,7 @@ export async function acquireEvaluationLease(pool: Pool, workId: string, now: Da
       difficulty_status: string;
       perceived_difficulty: EvaluationJob['perceivedDifficulty'];
     }>(
-      `SELECT item, answer, answered_at, version, evaluation_status, difficulty_status, perceived_difficulty
+      `SELECT item, target_statement, answer, answered_at, version, evaluation_status, difficulty_status, perceived_difficulty
        FROM exercise_administrations WHERE id = $1`,
       [work.exercise_id],
     );
@@ -211,6 +213,7 @@ export async function acquireEvaluationLease(pool: Pool, workId: string, now: Da
         exerciseVersion: administration.version,
       },
       item: administration.item,
+      targetStatement: administration.target_statement,
       answer: administration.answer,
       perceivedDifficulty: administration.perceived_difficulty,
       answeredAt: administration.answered_at,

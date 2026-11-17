@@ -57,6 +57,7 @@ export async function readProjectEvidence(client: Queryable, projectId: string):
     id: string; exercise_id: string; target_id: string; target_revision: string; snapshot_id: string | null;
     outcome: 'pass' | 'partial' | 'fail'; answered_at: Date; created_at: Date; reviewer_version: string | null;
     engine_version: string; policy_version: string; perceived_difficulty: Evidence['perceivedDifficulty'];
+    detail: { flags?: readonly string[] };
     item: { itemId: string; version: number; level: 1 | 2 | 3 }; answer: { kind: string }; sequence: number;
   }>(
     `SELECT e.*, a.item, a.answer, COALESCE(w.completed_seq, 0)::int AS sequence
@@ -68,7 +69,9 @@ export async function readProjectEvidence(client: Queryable, projectId: string):
     id: row.id, administrationId: row.exercise_id, poolItemId: row.item.itemId,
     poolItemVersion: String(row.item.version), targetId: row.target_id, targetRevision: String(row.target_revision),
     snapshotId: row.snapshot_id, level: row.item.level, administrationType: 'exercise', response: JSON.stringify(row.answer),
-    verdict: row.answer.kind === 'dont_know' ? 'dont_know' : row.outcome,
+    verdict: row.answer.kind === 'dont_know' ? 'dont_know'
+      : row.detail.flags?.includes('empty') ? 'empty'
+      : row.detail.flags?.includes('off_topic') ? 'off_topic' : row.outcome,
     answeredAt: row.answered_at.toISOString(), recordedAt: row.created_at.toISOString(), sequence: row.sequence,
     afterClarification: false, perceivedDifficulty: row.perceived_difficulty, reviewerVersion: row.reviewer_version,
     engineVersion: row.engine_version, policyVersion: row.policy_version,
