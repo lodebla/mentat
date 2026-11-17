@@ -268,7 +268,7 @@ describe('persistent tutor conversation', () => {
       await expect.poll(async () => {
         const result = await database.pool.query("SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND validation='accepted'", [receipt.workId]);
         return result.rows[0]?.raw_output;
-      }).toEqual({ action: 'ask', args: ask.args });
+      }).toEqual({ action: 'ask', args: { ...ask.args, presentation: { artifacts: [{ type: 'diagram', goal: 'PRIVATE_ARTIFACT_GOAL' }], codeRefs: [{ path: 'PRIVATE_CODE_PATH', startLine: 1 }], message: 'Che cosa proveresti per primo?' } } });
       const before = requests.length;
       await environment.killWeb();
       await lock.query('COMMIT');
@@ -277,6 +277,7 @@ describe('persistent tutor conversation', () => {
       client = new MentatClient({ baseUrl, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
       expect(await client.sendTutorMessage(creation.projectId, command)).toEqual(receipt);
       expect((await client.getProject(creation.projectId)).conversation?.entries.map((entry) => entry.text)).toEqual(['Durable learner text', 'Che cosa proveresti per primo?']);
+      expect(JSON.stringify(await client.getProject(creation.projectId))).not.toContain('PRIVATE_');
       expect(requests.length).toBe(before);
     } finally {
       release.resolve();
