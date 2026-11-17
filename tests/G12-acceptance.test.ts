@@ -208,4 +208,36 @@ describe('G09 acceptance: the tutor reads the project copy of the repository', (
     expect(erased).not.toContain(SECOND_LINE);
     expect(erased).not.toContain('Artefatto ammesso.');
   }, 150_000);
+  it('keeps ask citations tied to the imported copy and scopes file reading and erasure to the owner', async () => {
+    const { projectId, sessionId } = await studyWithRepository('Immutable ask citation');
+    scripts.push([{ name: 'ask', args: { conceptId: 'node-a', intent: 'Check', presentation: {
+      message: 'Quale riga cambia?', codeRefs: [{ path: 'src/replica.ts', startLine: 1, endLine: 2 }, { path: 'src' }],
+    }, response: { kind: 'free_text' } } }]);
+    const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Cita la copia' });
+    await waitForEvent(projectId, receipt.seq, 'conversation_updated');
+    const citations = (await client.getProject(projectId)).conversation?.entries.at(-1)?.citations;
+    expect(citations).toMatchObject([
+      { path: 'src/replica.ts', kind: 'file', startLine: 1, endLine: 2, content: `export function ${SOURCE_MARKER}(ms: number): number {\n  ${SECOND_LINE}` },
+      { path: 'src', kind: 'directory' },
+    ]);
+    expect(citations?.[1]).not.toHaveProperty('content');
+    const source = join(root, 'learner', 'repo');
+    writeFileSync(join(source, 'src', 'replica.ts'), 'export const changed = 12345;\n');
+    execFileSync('git', ['add', '.'], { cwd: source, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'changed fixture'], { cwd: source, stdio: 'ignore' });
+    expect((await client.readRepositoryFile(projectId, 'src/replica.ts')).content).toContain(SECOND_LINE);
+    expect((await client.getProject(projectId)).conversation?.entries.at(-1)?.citations).toEqual(citations);
+    const other = await client.createAccount({ email: 'g12-other@example.test', password: 'a-long-g12-other-password', birthYear: 1995 });
+    const login = await fetch(`${environment.baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: other.email, password: 'a-long-g12-other-password' }) });
+    expect(login.status).toBe(200);
+    const otherCookie = login.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    for (const route of [`/api/projects/${projectId}`, `/api/projects/${projectId}/events/history`, `/projects/${projectId}/repository?path=src/replica.ts`]) {
+      const response = await fetch(`${environment.baseUrl}${route}`, { headers: { cookie: otherCookie } });
+      expect(response.status).toBe(404);
+      expect(await response.text()).not.toContain(SOURCE_MARKER);
+    }
+    expect(await environment.runCli(['erase', '--project', projectId])).toBe('Project erased.');
+    await expect(client.getProject(projectId)).rejects.toMatchObject({ status: 404 });
+    expect((await authenticatedFetch(`${environment.baseUrl}/projects/${projectId}/repository?path=src/replica.ts`)).status).toBe(404);
+  }, 150_000);
 });

@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-11-16
+lastUpdated: 2026-11-17
 knowledge:
   - intent
   - observed
@@ -252,6 +252,10 @@ Alla ripartenza dell'API un turno con output pedagogico valido conservato in `pr
 Nei progetti con copia repository corrente il registro aggiunge `list_files({ path, pattern? })`, `read_file({ path, startLine?, endLine? })` e `search_code({ query, regex?, path? })`. Tutti condividono il tetto di 15 letture, non chiudono il turno e passano risultati delimitati al solo provider configurato; le fonti repository in `tutor_reads` hanno prefisso `repository:`. `createRepositoryReader` in `@mentat/db` è l'adattatore comune, filtrato per account, progetto non archiviato e copia corrente: mostra esclusioni e alias, limita le letture a 300 righe e la ricerca pg_trgm a 50 risultati sui soli file canonici.
 
 Il generatore Roadmap usa lo stesso registro e conserva i risultati delle letture nelle tracce `provider_attempts`, senza consumare le correzioni delle proposte. Un primo import in corso, fallito o annullato blocca la roadmap dal codice. `referenceFacts` verifica file, cartelle e righe prima della validazione Roadmap e dell'approvazione; riferimenti errati rientrano nei budget ordinari di correzione e ripartenza prima del ripiego finale con avvisi. La proiezione `repository_contents.search_text` e il suo indice sono eliminati insieme al contenuto dalla cancellazione mirata del progetto; cancellare una sessione elimina letture e tracce del turno senza eliminare la copia condivisa dal progetto.
+
+`RepositoryReader.resolveReferences` verifica ricorsivamente `codeRefs` e `codeRef` nelle strutture validate, restituendo soltanto citazioni prese dalla copia (percorso, snapshot, intervallo e contenuto) oppure un errore correggibile. Presentazioni e richieste di artefatti passano dallo stesso controllo; `submit_artifact` ammette riferimenti facoltativi, verificati prima del commit del risultato. I blocchi tour non sono ancora eseguibili: il risolutore è già indipendente dalla posizione del riferimento.
+
+Le citazioni sono dati pubblici della conversazione in `tutor_entries.citations` e `static_artifacts.citations`, non estratti dei log tecnici: compaiono solo nei fatti confermati e vengono cancellate con la sessione o il progetto, comprese le copie negli eventi. Il display elimina il solo BOM iniziale e il CR a fine riga, conserva gli spazi e la numerazione originale. Il collegamento apre `/projects/{projectId}/repository?path=...`, lettura autenticata della copia corrente; il frammento nella conversazione resta quello conservato. Prove mirate: `pnpm exec vitest run tests/G12-acceptance.test.ts` e `pnpm test:e2e tests/e2e/G12-citations.spec.ts`.
 
 ### Comandi e ricevute
 
