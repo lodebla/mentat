@@ -47,6 +47,14 @@ async function startInterruptedProvider(): Promise<ControlledProvider> {
   };
 }
 
+let controlledProvider: ControlledProvider;
+test.beforeAll(async () => {
+  controlledProvider = await startInterruptedProvider();
+});
+test.afterAll(async () => {
+  await controlledProvider?.close();
+});
+
 test('a self-hosted administrator manages an account and only an enabled owner sees the tester panel', async ({ page, browser }, testInfo) => {
   testInfo.setTimeout(90_000);
   const consoleRecords: string[] = [];
@@ -55,7 +63,6 @@ test('a self-hosted administrator manages an account and only an enabled owner s
   let mirror: Page | undefined;
   let learnerContext: BrowserContext | undefined;
   let releaseProjectEvents: () => void = () => undefined;
-  let controlledProvider: ControlledProvider | undefined;
   const redact = (text: string) => text.replace(/[A-Za-z0-9_-]{32,}/g, '[redacted]');
   page.on('console', (message) => {
     consoleRecords.push(JSON.stringify({ type: message.type(), text: redact(message.text()) }));
@@ -140,7 +147,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     openProjectEvents();
     await projectEventsContinued;
     await page.unroute('**/api/projects/*/events*');
-    await expect(page.getByRole('status')).toContainText('Progetto creato: Progetto Playwright.');
+    await expect(page.getByRole('status').filter({ hasText: 'Progetto creato: Progetto Playwright.' })).toContainText('Progetto creato: Progetto Playwright.');
     await expect(page.getByRole('listitem')).toContainText('Pronto');
     await expect(page.getByRole('listitem')).toContainText('Come un log replicato resta coerente.');
     await expect(page.getByRole('listitem')).toContainText('Diagnosticare uno split brain.');
@@ -268,7 +275,6 @@ test('a self-hosted administrator manages an account and only an enabled owner s
       await route.continue({ url: url.toString() });
     });
 
-    controlledProvider = await startInterruptedProvider();
     const setup = await page.evaluate(async ({ endpoint, projectId }) => {
       const credentialResponse = await fetch('/api/admin/credentials', {
         method: 'PUT',
@@ -343,8 +349,6 @@ test('a self-hosted administrator manages an account and only an enabled owner s
       return await response.json() as { asOfSeq: number };
     }, receipt.projectId);
     expect(finalProject.asOfSeq).toBe(setup.projectAsOfSeq);
-    await controlledProvider.close();
-    controlledProvider = undefined;
 
     await page.unroute('**/api/projects/*/events*');
 
@@ -513,7 +517,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await learnerPage.getByTestId('create-project').click();
     expect((await testProjectResponse).status()).toBe(202);
     const testReceipt = await (await testProjectResponse).json() as { projectId: string };
-    await expect(learnerPage.getByRole('status')).toContainText('Progetto creato: Progetto account di prova.');
+    await expect(learnerPage.getByRole('status').filter({ hasText: 'Progetto creato: Progetto account di prova.' })).toContainText('Progetto creato: Progetto account di prova.');
 
     await learnerRow.getByRole('button', { name: 'Abilita vista tester per learner@example.test' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Vista tester abilitata per il titolare' }))
@@ -561,7 +565,6 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(panel).not.toContainText(testerReceipt.projectId);
   } finally {
     await learnerContext?.close();
-    await controlledProvider?.close();
     releaseProjectEvents();
     await mirror?.close();
     const browserState = await page.evaluate(() => {

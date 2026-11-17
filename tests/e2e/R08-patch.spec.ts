@@ -2,8 +2,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 
-test('requests, previews and revises a roadmap patch', async ({ page }) => {
-  let performanceId = '';
+let performanceId = '';
   const provider = createServer((request, response) => {
     let body = '';
     request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
@@ -18,9 +17,17 @@ test('requests, previews and revises a roadmap patch', async ({ page }) => {
       response.end('data: [DONE]\n\n');
     });
   });
+test.beforeAll(async () => {
   provider.listen(0, '127.0.0.1');
   await once(provider, 'listening');
-  try {
+});
+test.afterAll(async () => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  provider.close(() => resolve());
+  await promise;
+});
+
+test('requests, previews and revises a roadmap patch', async ({ page }) => {
     const address = provider.address();
     if (!address || typeof address === 'string') throw new Error('Provider unavailable');
     const code = process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;
@@ -86,9 +93,4 @@ test('requests, previews and revises a roadmap patch', async ({ page }) => {
     await page.reload();
     await page.getByRole('button', { name: /Patch in attesa — apri la proposta 2/ }).click();
     await expect(page.getByRole('region', { name: 'Proposta di patch' }).getByText('Proposta 2', { exact: false })).toBeVisible();
-  } finally {
-    const { promise, resolve } = Promise.withResolvers<void>();
-    provider.close(() => resolve());
-    await promise;
-  }
 });

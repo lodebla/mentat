@@ -236,6 +236,7 @@ export async function saveTelemetryPreferences(
         ],
       );
     }
+    await client.query("SELECT pg_notify('mentat_diagnostics_invalidated', '')");
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);

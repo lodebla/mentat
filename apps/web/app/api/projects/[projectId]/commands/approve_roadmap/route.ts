@@ -1,6 +1,6 @@
 import { Value } from '@sinclair/typebox/value';
 import { ApproveRoadmapRequestSchema, type CompletedReceipt } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson } from '@mentat/db';
+import { appendProjectEvent, canonicalJson, createRepositoryReader } from '@mentat/db';
 import { validateRoadmap } from '@mentat/engine';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
@@ -38,7 +38,9 @@ export async function POST(request: Request, context: { params: Promise<{ projec
     if (!snapshot) { await client.query('ROLLBACK'); return errorResponse('not_found', 'Project not found.', 404); }
     const roadmap = snapshot.roadmap;
     if ((roadmap?.version ?? 0) !== input.expectedVersion) { await client.query('ROLLBACK'); return jsonResponse({ error: 'stale', message: 'Reload the current proposal.', currentVersion: roadmap?.version ?? 0, snapshotUrl: `/api/projects/${projectId}` }, 409); }
-    const checked = validateRoadmap(roadmap?.proposal);
+    const repository = createRepositoryReader(state.database.pool, session.accountId, projectId);
+    const codeRefFacts = await repository.referenceFacts(roadmap?.proposal?.concepts ?? []);
+    const checked = validateRoadmap(roadmap?.proposal, { codeRefFacts });
     if (!roadmap || roadmap.status !== 'proposed' || !checked.usable || !checked.proposal || snapshot.performances?.version !== roadmap.performanceVersion) {
       await client.query('ROLLBACK');
       return jsonResponse({ error: 'conflict', message: 'The current roadmap cannot be approved.', conflictType: 'roadmap_not_approvable', factId: projectId }, 409);

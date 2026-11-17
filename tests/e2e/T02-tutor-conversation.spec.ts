@@ -2,8 +2,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 
-test('the study conversation accepts keyboard shortcuts and survives reopening', async ({ page }) => {
-  let performanceId = '';
+let performanceId = '';
   const provider = createServer((request, response) => {
     let body = '';
     request.setEncoding('utf8');
@@ -20,9 +19,17 @@ test('the study conversation accepts keyboard shortcuts and survives reopening',
       response.end('data: [DONE]\n\n');
     });
   });
+test.beforeAll(async () => {
   provider.listen(0, '127.0.0.1');
   await once(provider, 'listening');
-  try {
+});
+test.afterAll(async () => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  provider.close(() => resolve());
+  await promise;
+});
+
+test('the study conversation accepts keyboard shortcuts and survives reopening', async ({ page }) => {
     const address = provider.address();
     if (!address || typeof address === 'string') throw new Error('Provider unavailable');
     const code = process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;
@@ -105,9 +112,4 @@ test('the study conversation accepts keyboard shortcuts and survives reopening',
     await page.reload();
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
     await expect(page.getByRole('region', { name: 'Conversazione di studio' }).getByText('Terzo messaggio')).toBeVisible();
-  } finally {
-    const { promise, resolve } = Promise.withResolvers<void>();
-    provider.close(() => resolve());
-    await promise;
-  }
 });
