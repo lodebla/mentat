@@ -9,7 +9,6 @@
 // The behaviour asserted below must not change.
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { readdir, readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createDatabase } from '../packages/db/src/index';
@@ -36,10 +35,6 @@ const ARTIFACT_ROLE = 'artifact_generator';
 const validDiagram = { type: 'diagram', source: 'flowchart LR\n  primario[Primario] --> replica[Replica]', semanticSummary: 'Il primario invia le scritture alla replica.' };
 const forbiddenDiagram = { type: 'diagram', source: 'flowchart LR\n  a[Primario] --> b[Replica]\n  click a "https://example.test/tracking"', semanticSummary: 'Diagramma con un collegamento esterno.' };
 const diagrams: object[] = [];
-const explainWithDiagram = (message: string, goal = 'Mostrare il flusso delle scritture verso la replica'): ScriptedCall => ({
-  name: 'explain',
-  args: { conceptId: 'node-a', intent: 'Explain', presentation: { message, artifacts: [{ type: 'diagram', goal }] } },
-});
 
 const provider = createServer((request, response) => {
   let body = '';
@@ -155,7 +150,7 @@ describe('T10 acceptance: step-by-step explanations and complete comparisons are
     await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block!.artifactId, step: 2 });
     const reloaded = JSON.stringify((await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === published!.entryId));
     expect(reloaded).toMatch(/"step":\s*2/);
-    const history = await client.getProjectEventHistory(projectId, undefined, 200);
+    const history = await client.getProjectEventHistory(projectId, undefined, 100);
     expect(history.events.some((event) => event.type.includes('evidence') || event.type === 'exercise_evaluation_completed')).toBe(false);
   }, 120_000);
 
@@ -177,5 +172,92 @@ describe('T10 acceptance: step-by-step explanations and complete comparisons are
     const table = entries.find((entry) => entry.text === 'Tabella completa.')?.artifacts?.[0];
     expect(table).toMatchObject({ type: 'compare', status: 'ready' });
     for (const text of [...alternatives, ...criteria, 'Bassa']) expect(JSON.stringify(table)).toContain(text);
+  }, 120_000);
+
+  it('refuses steps and comparisons outside the catalogue limits within the three corrections, then fails the turn without inventing an action', async () => {
+    const { projectId, sessionId } = await startStudy('Limits');
+    const firstRequest = requests.length;
+    const oneStep = { type: 'steps', steps: [{ text: 'Solo un passo.' }] };
+    const nineSteps = { type: 'steps', steps: Array.from({ length: 9 }, (_, index) => ({ text: `Passo ${index + 1}` })) };
+    const fiveAlternatives = { type: 'compare', alternatives: ['A', 'B', 'C', 'D', 'E'], criteria: ['c1', 'c2'], cells: [['1', '2', '3', '4', '5'], ['1', '2', '3', '4', '5']] };
+    scripts.push([artifactAction('Un passo solo.', oneStep)], [artifactAction('Nove passi.', nineSteps)], [artifactAction('Cinque alternative.', fiveAlternatives)], [ask]);
+    const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Spiegami a passi' });
+    await waitForEvent(projectId, receipt.seq, 'conversation_updated');
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status).toBe('failed');
+    // Exactly the three corrections of the turn: no extra budget for blocks, no fourth call.
+    expect(requests.slice(firstRequest).filter((body) => body.includes('"explain"'))).toHaveLength(3);
+    const entries = (await client.getProject(projectId)).conversation?.entries ?? [];
+    expect(entries.filter((entry) => entry.author === 'tutor')).toHaveLength(0);
+    expect(JSON.stringify(entries)).not.toMatch(/Un passo solo|Nove passi|Cinque alternative/);
+    scripts.length = 0;
+  }, 120_000);
+
+  it('refuses comparisons with too many criteria or a missing row, and blocks of later tickets, inside the same budget', async () => {
+    const { projectId, sessionId } = await startStudy('More limits');
+    const firstRequest = requests.length;
+    const sevenCriteria = { type: 'compare', alternatives: ['A', 'B'], criteria: ['1', '2', '3', '4', '5', '6', '7'], cells: Array.from({ length: 7 }, () => ['x', 'y']) };
+    const missingRow = { type: 'compare', alternatives: ['A', 'B'], criteria: ['c1', 'c2'], cells: [['x', 'y']] };
+    const predict = { type: 'predict', question: 'Cosa vede?', options: ['Nuovo', 'Vecchio'], reveal: { text: 'Vecchio' } };
+    const eightSteps = { type: 'steps', steps: Array.from({ length: 8 }, (_, index) => ({ text: `Passo numero ${index + 1}` })) };
+    scripts.push([artifactAction('Sette criteri.', sevenCriteria)], [artifactAction('Riga mancante.', missingRow)], [artifactAction('Otto passi.', eightSteps)]);
+    await say(projectId, sessionId, 'Confronta');
+    expect(requests.slice(firstRequest).filter((body) => body.includes('"explain"'))).toHaveLength(3);
+    const block = (await client.getProject(projectId)).conversation?.entries.find((entry) => entry.text === 'Otto passi.')?.artifacts?.[0];
+    expect(block).toMatchObject({ type: 'steps', status: 'ready' });
+    expect(block?.type === 'steps' ? block.steps : []).toHaveLength(8);
+
+    const secondRequest = requests.length;
+    scripts.push([artifactAction('Prevedi.', predict)], [artifactAction('Due passi.', { type: 'steps', steps: [{ text: 'Primo.' }, { text: 'Secondo.' }] })]);
+    await say(projectId, sessionId, 'Fammi prevedere');
+    expect(requests.slice(secondRequest).filter((body) => body.includes('"explain"'))).toHaveLength(2);
+    const visible = JSON.stringify((await client.getProject(projectId)).conversation?.entries);
+    expect(visible).not.toContain('Prevedi.');
+    expect(visible).toContain('Due passi.');
+  }, 120_000);
+
+  it('checks step diagrams through the generator, falls back to the valid steps with a note, and gives the reached step to the Tutor as context', async () => {
+    const { projectId, sessionId } = await startStudy('Step diagrams');
+    // One step diagram keeps the generator order deterministic: three refused sources lead to the fallback note.
+    diagrams.push(forbiddenDiagram, forbiddenDiagram, forbiddenDiagram);
+    const withDiagram = { type: 'steps', steps: [
+      { text: 'Il primario scrive.' },
+      { text: 'La replica copia.', artifacts: [{ type: 'diagram', goal: 'Mostrare la copia verso la replica' }] },
+    ] };
+    scripts.push([artifactAction('Due passi con figure.', withDiagram)]);
+    await say(projectId, sessionId, 'Mostrami la replica');
+    const blockOf = async () => {
+      const found = (await client.getProject(projectId)).conversation?.entries.find((entry) => entry.text === 'Due passi con figure.')?.artifacts?.[0];
+      return found?.type === 'steps' ? found : undefined;
+    };
+    // The generator runs in the worker: same bound as the T06 fallback acceptance.
+    await expect.poll(async () => (await blockOf())?.steps.map((step) => step.artifacts?.[0]?.status), { timeout: 60_000 }).toEqual([undefined, 'fallback']);
+    const block = (await blockOf())!;
+    expect(block.steps[1]!.artifacts![0]!.note).toMatch(/Prosegui con il testo/);
+    expect(block.steps.map((step) => step.text)).toEqual(['Il primario scrive.', 'La replica copia.']);
+    expect(JSON.stringify(block)).not.toContain('tracking');
+    expect(block.semanticSummary).toMatch(/2 passi/);
+
+    const first = await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, step: 2 });
+    const second = await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, step: 1 });
+    expect([first.version, second.version]).toEqual([1, 2]);
+    await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, step: 3 })).rejects.toMatchObject({ status: 400 });
+    await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: '00000000-0000-4000-8000-000000000000', step: 1 })).rejects.toMatchObject({ status: 404 });
+    expect(await blockOf()).toMatchObject({ step: 1, version: 2 });
+
+    const nextRequest = requests.length;
+    scripts.push([ask]);
+    await say(projectId, sessionId, 'Continuiamo');
+    const tutorContext = requests.slice(nextRequest).find((body) => body.includes('"explain"')) ?? '';
+    expect(tutorContext).toMatch(/\\"step\\":1,\\"version\\":2/);
+    const history = await client.getProjectEventHistory(projectId, undefined, 100);
+    expect(history.events.some((event) => event.type.includes('evidence') || event.type === 'exercise_evaluation_completed')).toBe(false);
+
+    expect(await environment.runCli(['erase', '--session', sessionId])).toBe('Session erased.');
+    const erased = JSON.stringify(await client.getProject(projectId)) + JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100));
+    expect(erased).not.toContain('La replica copia.');
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      expect((await database.pool.query('SELECT count(*)::int AS n FROM artifact_events WHERE artifact_id=$1', [block.artifactId])).rows[0]).toEqual({ n: 0 });
+    } finally { await database.pool.end(); }
   }, 120_000);
 });
