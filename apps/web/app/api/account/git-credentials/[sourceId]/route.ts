@@ -7,6 +7,8 @@ import { readProjectSnapshot } from '../../../../../src/lib/projects';
 
 export const runtime = 'nodejs';
 
+const disconnectedMessage = 'Token Git eliminato subito. Revocalo anche presso il servizio Git per questa origine.';
+
 export async function DELETE(
   request: Request,
   context: { params: Promise<{ sourceId: string }> },
@@ -27,8 +29,14 @@ export async function DELETE(
     );
     const projectId = owner.rows[0]?.project_id;
     if (!projectId) {
-      await client.query('ROLLBACK');
-      return errorResponse('not_found', 'Git source not found.', 404);
+      // The source or project no longer exists (e.g. after a targeted erasure): still remove any token
+      // the account kept for it, so a learner can always clean up an orphaned credential.
+      await client.query(
+        `DELETE FROM secret_credentials WHERE owner_kind = 'account' AND account_id = $1 AND kind = 'git_token' AND source_id = $2`,
+        [route.session.accountId, sourceId],
+      );
+      await client.query('COMMIT');
+      return jsonResponse({ message: disconnectedMessage });
     }
     const active = await client.query<{ id: string; work_id: string }>(
       `SELECT i.id, i.work_id FROM repository_imports i JOIN work_items w ON w.id = i.work_id
@@ -64,7 +72,7 @@ export async function DELETE(
       });
     }
     await client.query('COMMIT');
-    return jsonResponse({ message: 'Token Git eliminato subito. Revocalo anche presso il servizio Git per questa origine.' });
+    return jsonResponse({ message: disconnectedMessage });
   } catch {
     await client.query('ROLLBACK').catch(() => undefined);
     return errorResponse('credential_store_locked', 'Impossibile scollegare la credenziale Git.', 503);
