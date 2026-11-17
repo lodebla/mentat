@@ -253,6 +253,7 @@ async function eraseProject(
     [projectId],
   );
   await client.query('DELETE FROM exercise_evidences WHERE project_id = $1', [projectId]);
+  await client.query('DELETE FROM exercise_clarifications WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM target_memory_states WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM memory_snapshots WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM project_learning_cache WHERE project_id = $1', [projectId]);
@@ -538,6 +539,7 @@ async function eraseSession(
        AND (id = ANY($2::uuid[]) OR command_id = ANY($3::uuid[]) OR exercise_id = ANY($4::uuid[]))`,
     [projectIds, allWorkIds, affectedCommandIds, exerciseIds],
   );
+  await client.query('DELETE FROM exercise_clarifications WHERE exercise_id = ANY($1::uuid[])', [exerciseIds]);
   await client.query(
     'DELETE FROM exercise_administrations WHERE project_id = ANY($1::uuid[]) AND id = ANY($2::uuid[])',
     [projectIds, exerciseIds],
