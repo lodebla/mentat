@@ -1,6 +1,7 @@
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import type { PedagogicalAction, TutorToolCall } from '@mentat/engine';
+import { CodeRefSchema } from '@mentat/contract';
 
 /**
  * The Tutor's tools (product spec §12): the tool name is the action. Schemas and registry
@@ -9,14 +10,6 @@ import type { PedagogicalAction, TutorToolCall } from '@mentat/engine';
 
 const Text = Type.String({ minLength: 1 });
 
-export const CodeRefSchema = Type.Object(
-  {
-    path: Text,
-    startLine: Type.Optional(Type.Integer({ minimum: 1 })),
-    endLine: Type.Optional(Type.Integer({ minimum: 1 })),
-  },
-  { additionalProperties: false },
-);
 
 export const StaticArtifactRequestSchema = Type.Object(
   { type: Type.Union([Type.Literal('diagram'), Type.Literal('chart')]), goal: Text },
@@ -98,6 +91,30 @@ export const NextArgsSchema = Type.Object(
 );
 export const ReadNodeArgsSchema = Type.Object({ conceptId: Text }, { additionalProperties: false });
 export const ListArtifactsArgsSchema = Type.Object({ conceptId: Text }, { additionalProperties: false });
+
+const RepositoryPath = Type.String({ maxLength: 4096, pattern: '^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[^\\u0000]*$' });
+export const ListFilesArgsSchema = Type.Object({
+  path: RepositoryPath, pattern: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
+}, { additionalProperties: false });
+export const ReadFileArgsSchema = Type.Object({
+  path: Type.Intersect([RepositoryPath, Text]),
+  startLine: Type.Optional(Type.Integer({ minimum: 1 })),
+  endLine: Type.Optional(Type.Integer({ minimum: 1 })),
+}, { additionalProperties: false });
+export const SearchCodeArgsSchema = Type.Object({
+  query: Type.String({ minLength: 1, maxLength: 1024 }),
+  regex: Type.Optional(Type.Boolean()), path: Type.Optional(RepositoryPath),
+}, { additionalProperties: false });
+export type ListFilesArgs = Static<typeof ListFilesArgsSchema>;
+export type ReadFileArgs = Static<typeof ReadFileArgsSchema>;
+export type SearchCodeArgs = Static<typeof SearchCodeArgsSchema>;
+
+export const REPOSITORY_TUTOR_TOOLS: readonly TutorToolDefinition[] = [
+  { name: 'list_files', kind: 'internal', description: 'Elenca i file della copia corrente, inclusi alias e voci escluse con motivo.', parameters: ListFilesArgsSchema },
+  { name: 'read_file', kind: 'internal', description: 'Leggi al massimo 300 righe della copia corrente, mai voci escluse.', parameters: ReadFileArgsSchema,
+    refine: (args: ReadFileArgs) => args.endLine !== undefined && args.endLine < (args.startLine ?? 1) ? 'endLine non può precedere startLine' : undefined },
+  { name: 'search_code', kind: 'internal', description: 'Cerca nella copia corrente: massimo 50 risultati, senza esclusi o duplicati alias.', parameters: SearchCodeArgsSchema },
+];
 
 export type CodeRefArgs = Static<typeof CodeRefSchema>;
 export type Presentation = Static<typeof PresentationSchema>;
