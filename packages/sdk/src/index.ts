@@ -531,6 +531,16 @@ export class MentatClient {
       CompletedReceiptSchema,
     );
   }
+  /** Exact bytes of an original attachment, as exportable data, while it has not been deleted. */
+  async getAttachmentContent(projectId: string, attachmentId: string): Promise<Uint8Array> {
+    const response = await this.fetcher(`${this.baseUrl}/api/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}/content`, { credentials: 'include' });
+    if (!response.ok) {
+      const payload: unknown = await response.json().catch(() => null);
+      const errorPayload = Value.Check(CommandErrorSchema, payload) ? payload : null;
+      throw new MentatApiError(errorPayload?.message ?? 'Mentat request failed.', response.status, errorPayload?.error ?? 'request_failed', errorPayload);
+    }
+    return new Uint8Array(await response.arrayBuffer());
+  }
   async stopTutor(projectId: string, input: StopTutorRequest): Promise<StopTutorReceipt> {
     if (!Value.Check(StopTutorRequestSchema, input)) throw new TypeError('Invalid tutor stop command.');
     return this.request(

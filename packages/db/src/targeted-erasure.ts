@@ -273,18 +273,20 @@ async function eraseProject(
     [projectId],
   );
   const accountId = removedProject.rows[0]?.account_id;
-  if (accountId) {
-    // Deleting the owned content also removes its UTF-8 search projection and trigram index entries.
-    await client.query(
-      `DELETE FROM repository_contents content
-       WHERE content.account_id = $1 AND NOT EXISTS (
-         SELECT 1 FROM repository_snapshot_files file
-         WHERE file.account_id = content.account_id AND file.digest = content.digest
-       )`,
-      [accountId],
-    );
-  }
+  // The project cascade removed its attachments; now remove contents nothing else references.
+  if (accountId) await deleteUnreferencedContents(client, accountId);
   return existing ? 'already_erased' : 'erased';
+}
+
+/** Deleting the owned content also removes its UTF-8 search projection and trigram index entries. */
+async function deleteUnreferencedContents(client: PoolClient, accountId: string): Promise<void> {
+  await client.query(
+    `DELETE FROM repository_contents content
+     WHERE content.account_id = $1
+       AND NOT EXISTS (SELECT 1 FROM repository_snapshot_files file WHERE file.account_id = content.account_id AND file.digest = content.digest)
+       AND NOT EXISTS (SELECT 1 FROM project_attachments attachment WHERE attachment.account_id = content.account_id AND attachment.digest = content.digest)`,
+    [accountId],
+  );
 }
 
 function eventIds(rows: readonly SessionFactRow[]): string[] {
@@ -544,6 +546,10 @@ async function eraseSession(
   );
   await client.query("UPDATE tutor_turns SET read_sources='[]'::jsonb WHERE session_id=$1", [sessionId]);
   // Erase queued text and ask-answer links as well as already delivered conversation entries.
+  // Attachments sent with this session's messages are learner content of the session: erase them too.
+  const erasedAttachments = await client.query<{ account_id: string }>(
+    `DELETE FROM project_attachments WHERE message_entry_id IN (SELECT id FROM tutor_entries WHERE session_id=$1) RETURNING account_id`, [sessionId]);
+  if (erasedAttachments.rows[0]) await deleteUnreferencedContents(client, erasedAttachments.rows[0].account_id);
   await client.query('DELETE FROM tutor_entries WHERE session_id=$1', [sessionId]);
   // Confirmed node reads can copy evidence from the erased session into another turn.
   await client.query("UPDATE tutor_turns SET confirmed_reads='[]'::jsonb WHERE project_id=ANY($1::uuid[])", [projectIds]);
