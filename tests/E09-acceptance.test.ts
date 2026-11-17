@@ -1,0 +1,170 @@
+// Acceptance tests written by the orchestrator BEFORE the implementation of E09.
+// Public API only (commands, exercise view, project snapshot, event history) with a controlled provider.
+// The implementer may change them, but every change is compared against the saved original and must be justified.
+//
+// Built on the public administration API delivered by E05. Assumptions to adapt (and log) if the contract differs:
+// the open answer payload `{ type: 'open_short', text }`, the evidence fields `flags` / `eloOutcome`, and that the
+// reviewer role needs an approved verification before use (do whatever the public API requires in the setup).
+import { once } from 'node:events';
+import { createServer, type Server } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+
+let environment: TestEnvironment;
+let server: Server;
+let client: MentatClient;
+let cookie = '';
+let projectId = '';
+const providerCalls: string[] = [];
+let endpointCredentialId = '';
+const performanceId = crypto.randomUUID();
+
+const authenticatedFetch: typeof fetch = async (input, init = {}) => {
+  const headers = new Headers(init.headers);
+  if (cookie) headers.set('cookie', cookie);
+  const response = await fetch(input, { ...init, headers });
+  const setCookie = response.headers.get('set-cookie');
+  if (setCookie) cookie = setCookie.split(';', 1)[0] ?? '';
+  return response;
+};
+
+// An open L2 question with two criteria: only the Reviewer can say whether they are met.
+const openItem = {
+  itemId: 'e09-open', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
+  level: 2, type: 'open_short', prompt: 'Perché una LEFT JOIN può restituire valori NULL nelle colonne di destra?',
+  referenceAnswer: 'Perché conserva le righe di sinistra anche senza corrispondenza e riempie con NULL le colonne di destra.',
+  evaluation: { criteria: [{ id: 'c1', text: 'Dice che le righe di sinistra sono conservate' }, { id: 'c2', text: 'Collega i NULL alla mancata corrispondenza' }] },
+  estimatedDurationSeconds: 90, version: 1, status: 'draft',
+};
+let itemToPrepare = openItem;
+// What the Reviewer answers next, and what it was sent.
+let verdict: object = { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
+const reviewerInputs: string[] = [];
+
+async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 40_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  let last: T | undefined;
+  while (Date.now() < deadline) {
+    last = await read();
+    if (ready(last)) return last;
+    await delay(100);
+  }
+  throw new Error(`${message} Last value: ${JSON.stringify(last)}`);
+}
+
+describe('E09 acceptance: an open answer is judged by an independent reviewer and scored by code', () => {
+  beforeAll(async () => {
+    server = createServer((request, response) => {
+      let body = '';
+      request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
+      request.on('end', () => {
+        const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[] };
+        const name = input.tools.some((tool) => tool.function.name === 'exercise') ? 'exercise' : input.tools[0]!.function.name;
+        providerCalls.push(name);
+        if (name === 'submit_verdict') reviewerInputs.push(body);
+        let output: unknown;
+        if (name === 'propose_roadmap') output = {
+          version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }],
+          targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }],
+          performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }],
+        };
+        else if (name === 'submit_verdict') output = verdict;
+        else if (name === 'submit_exercise_draft') output = { item: itemToPrepare };
+        else if (name === 'submit_solver_feedback') output = { answer: openItem.referenceAnswer, assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
+        else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: itemToPrepare };
+        response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+        response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
+        response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
+        response.end('data: [DONE]\n\n');
+      });
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Provider not listening');
+
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+    await client.bootstrap({ code: await createBootstrapCode(environment), email: 'e09@example.test', password: 'a-long-e09-password', birthYear: 1990 });
+    await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);
+    const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
+    endpointCredentialId = credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId;
+    for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer']] as const) {
+      await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
+    }
+    for (const disclosure of await client.getProviderDisclosures()) {
+      await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+    }
+
+    const project = await client.createProject({ commandId: newCommandId(), topic: 'SQL', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
+    projectId = project.projectId;
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.status === 'ready', 'Project was not created.');
+    await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+    await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    const proposed = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.roadmap?.status === 'proposed' || snapshot.roadmap?.status === 'failed', 'Roadmap was not proposed.');
+    expect(proposed.roadmap?.status).toBe('proposed');
+    await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
+    await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    const prepared = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.some((entry) => entry.level === 2 && entry.status !== 'pending') ?? false, 'Open item was not prepared.');
+    expect(prepared.exercisePreparations?.find((entry) => entry.level === 2)).toMatchObject({ status: 'admitted' });
+  }, 180_000);
+
+  afterAll(async () => {
+    await environment?.close();
+    if (server) { const closed = once(server, 'close'); server.close(); await closed; }
+  }, 60_000);
+
+  async function answerOpen(text: string, itemId: string) {
+    if (itemId !== openItem.itemId) {
+      // The pool does not hand out the same item twice in a row: prepare a fresh one for each further attempt.
+      itemToPrepare = { ...openItem, itemId };
+      await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+      await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.some((entry) => entry.itemId === itemId && entry.status === 'admitted') ?? false, 'Further open item was not prepared.');
+    }
+    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    const exerciseId = receipt.refs.exerciseId!;
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text } } });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+    const evaluated = await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'Open answer was not evaluated.');
+    if (evaluated.phase !== 'evaluated') throw new Error('Missing evaluated exercise');
+    return evaluated;
+  }
+
+  it('sends the reviewer only the exercise and the answer, once, and lets the code turn its criteria into the outcome', async () => {
+    const answer = 'Le righe di sinistra restano anche senza corrispondenza.';
+    verdict = { criteria: [{ id: 'c1', met: true, quote: 'Le righe di sinistra restano' }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
+    const sentBefore = reviewerInputs.length;
+    const evaluated = await answerOpen(answer, openItem.itemId);
+
+    // One criterion out of two: the outcome is computed by code, not chosen by the model.
+    expect(evaluated.evidence).toMatchObject({ outcome: 'partial' });
+    // Exactly one reviewer invocation for a valid verdict.
+    const sent = reviewerInputs.slice(sentBefore);
+    expect(sent).toHaveLength(1);
+    // It received the question, the reference answer, the criteria and the original answer...
+    for (const expected of [openItem.prompt, openItem.referenceAnswer, 'Collega i NULL alla mancata corrispondenza', answer]) expect(sent[0]).toContain(expected);
+    // ...but not who the learner is, what they felt, or what the solver said during preparation.
+    for (const forbidden of ['e09@example.test', '"easy"', 'difficultyBand', 'assumptions', 'Scrivere query']) expect(sent[0]).not.toContain(forbidden);
+    // The learner sees their own answer and the outcome.
+    expect(JSON.stringify(evaluated)).toContain(answer);
+  }, 120_000);
+
+  it('treats an off-topic answer as a didactic fail that measures nothing, not as a system failure', async () => {
+    verdict = { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: ['off_topic'] };
+    const before = await client.getProject(projectId);
+    const evaluated = await answerOpen('Preferisco parlare di calcio.', 'e09-open-off-topic');
+
+    // A valid verdict: there is evidence, the outcome is fail, and nothing pretends the system broke.
+    expect(evaluated.evidence).toMatchObject({ outcome: 'fail', recallOutcome: 'not_measured' });
+    expect(evaluated.evidence).not.toHaveProperty('fsrsRating', expect.any(Number));
+    const visible = JSON.stringify(evaluated);
+    expect(visible).toContain('off_topic');
+    // Memory and its schedule are exactly as they were: an off-topic answer is not an attempt.
+    const after = await client.getProject(projectId);
+    expect(after.memory).toEqual(before.memory);
+    // Still no rating internals in the learner-facing API.
+    expect(visible.toLowerCase()).not.toContain('elo');
+  }, 120_000);
+});
