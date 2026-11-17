@@ -266,7 +266,7 @@ function difficultyView(row: AdministrationRow): JsonObject {
 export function learnerItem(item: ExerciseItem): JsonObject {
   const common = { itemId: item.itemId, version: item.version, type: item.type, level: item.level,
     prompt: item.prompt, estimatedDurationSeconds: item.estimatedDurationSeconds,
-    ...(item.snapshotId ? { snapshotId: item.snapshotId } : {}), ...(item.artifacts ? { artifacts: item.artifacts } : {}) };
+    ...(item.snapshotId ? { snapshotId: item.snapshotId } : {}), ...(item.codeExcerpts ? { codeExcerpts: item.codeExcerpts } : {}), ...(item.artifacts ? { artifacts: item.artifacts } : {}) };
   const option = ({ id, text, codeRef }: { id: string; text: string; codeRef?: unknown }) => ({ id, text, ...(codeRef ? { codeRef } : {}) });
   if (item.type === 'multiple_choice' || item.type === 'true_false') return { ...common, options: item.options.map(option),
     ...(item.type === 'multiple_choice' ? item.options.filter((entry) => entry.correct).length > 1

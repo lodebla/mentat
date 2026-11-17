@@ -56,12 +56,15 @@ const provider = createServer((request, response) => {
   request.on('end', () => {
     const input = JSON.parse(body) as { tools?: { function: { name: string } }[]; messages: { role: string; content: unknown }[] };
     const offered = (input.tools ?? []).map((tool) => tool.function.name);
-    const hasToolResult = input.messages.some((message) => message.role === 'tool' || message.role === 'toolResult');
-    const user = JSON.stringify(input.messages.filter((message) => message.role === 'user').at(-1)?.content ?? '');
+    const last = input.messages.filter((message) => message.role === 'user').at(-1)?.content ?? '';
+    const userText = typeof last === 'string' ? last : (last as { text?: string }[]).map((part) => part.text ?? '').join('');
+    const user = JSON.stringify(last);
+    // Read results come back in the next request of the same attempt, as `repositoryReads` (the roadmap generator convention).
+    const hasToolResult = input.messages.some((message) => message.role === 'tool' || message.role === 'toolResult') || userText.includes('"repositoryReads"');
     let call: { name: string; args: object };
     if (offered.includes('propose_roadmap')) call = { name: 'propose_roadmap', args: {
       version: '1', concepts: [{ id: 'replica', title: 'Replica', estimatedMinutes: 30, prerequisiteIds: [] }],
-      targets: [{ id: 't1', conceptId: 'replica', revision: '1', statement: 'Leggere il calcolo del ritardo', requiredLevel: 1 }],
+      targets: [{ id: 't1', conceptId: 'replica', revision: '1', statement: 'Leggere il calcolo del ritardo', requiredLevel: 2 }],
       performances: [{ id: performanceId, description: 'Leggere il codice', conceptIds: ['replica'] }],
     } };
     else if (offered.includes('submit_exercise_draft') || offered.includes('submit_solver_feedback')) {
@@ -76,8 +79,8 @@ const provider = createServer((request, response) => {
       }
     }
     else {
-      const draft = /"draft"\s*:\s*(\{.*\})\s*[,}]/.exec(user);
-      call = { name: offered[0] ?? 'submit_exercise_decision', args: { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: draft ? JSON.parse(draft[1]!.replace(/\\"/g, '"')) as object : draftFor(crypto.randomUUID(), 't1', '1') } };
+      const draft = userText.startsWith('{') ? (JSON.parse(userText) as { draft?: object }).draft : undefined;
+      call = { name: offered[0] ?? 'submit_exercise_decision', args: { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: draft ?? draftFor(crypto.randomUUID(), 't1', '1') } };
     }
     const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -129,7 +132,8 @@ describe('G11 acceptance: code exercises carry the excerpts they need, read from
     const endpoint = credentials.find((credential) => credential.kind === 'provider_endpoint');
     if (!endpoint) throw new Error('Missing endpoint credential.');
     for (const role of ['roadmap_generator', 'exercise_generator', 'solver']) {
-      await client.configureModel({ role: role as 'roadmap_generator', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} });
+      // The solver must be an independent model (E04): same endpoint, different model.
+      await client.configureModel({ role: role as 'roadmap_generator', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: role === 'solver' ? 'local-solver-model' : 'local-test-model', endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} });
     }
     for (const disclosure of await client.getProviderDisclosures()) {
       await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
@@ -166,6 +170,8 @@ describe('G11 acceptance: code exercises carry the excerpts they need, read from
     const snapshot = await client.getProject(projectId);
     expect(snapshot.exercisePreparations?.some((entry) => entry.status === 'admitted')).toBe(false);
     expect(JSON.stringify(snapshot)).not.toContain(EXCLUDED_MARKER);
-    await expect(client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 })).resolves.not.toHaveProperty('refs.exerciseId');
+    // With nothing admitted the real contract refuses the administration (409 exercise_unavailable): no exercise exists.
+    await expect(client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 })).rejects.toMatchObject({ status: 409, details: { conflictType: 'exercise_unavailable' } });
+    expect((await client.getProject(projectId)).exercises ?? []).toEqual([]);
   }, 240_000);
 });

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { ExerciseAnswer, ExerciseView, LearnerExerciseItem, PerceivedDifficultyChoice } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import type { ExerciseItem } from '@mentat/engine';
+import { NumberedCode } from './code-citations';
 
 function answerText(item: LearnerExerciseItem, response: Record<string, unknown>): string {
   if (response.type === 'open_short') return String(response.text ?? '');
@@ -134,6 +135,12 @@ export function ExercisePanel({ exercise, client }: { exercise: ExerciseView; cl
     {exercise.phase === 'awaiting_answer' && <>
       <p>Circa {item.estimatedDurationSeconds} secondi. Durante la prova il Tutor non fornisce aiuti.</p>
       {item.instruction && <p>{item.instruction}</p>}
+      {item.codeExcerpts && <section aria-label="Codice citato" data-testid="exercise-code-excerpts">
+        {item.codeExcerpts.map((excerpt) => <figure key={`${excerpt.path}:${excerpt.startLine}`} style={{ marginInline: 0, minWidth: 0 }}>
+          <figcaption>{excerpt.path}:{excerpt.startLine}–{excerpt.endLine}</figcaption>
+          <NumberedCode content={excerpt.content} startLine={excerpt.startLine} />
+        </figure>)}
+      </section>}
       {exercise.clarifications && <ol className="exercise-clarifications" aria-label="Chiarimenti sulla domanda" data-testid="exercise-clarifications">
         {exercise.clarifications.map((round) => <li key={round.clarificationId} data-testid={`exercise-clarification-${round.round}`}>
           <p>La tua domanda: {round.question}</p>
@@ -147,6 +154,7 @@ export function ExercisePanel({ exercise, client }: { exercise: ExerciseView; cl
           <legend>La tua risposta</legend>
           {(item.type === 'multiple_choice' || item.type === 'true_false') && item.options?.map((option) => <label key={option.id}>
             <input data-testid={`exercise-option-${option.id}`} type={item.type === 'true_false' || !item.multiple ? 'radio' : 'checkbox'} name={`exercise-${exercise.exerciseId}`} checked={selected.includes(option.id)} onChange={(event) => { setPrepared(false); setSelected(item.type === 'true_false' || !item.multiple ? [option.id] : event.target.checked ? [...selected, option.id] : selected.filter((id) => id !== option.id)); }} /> {option.text}
+            {typeof option.codeRef?.path === 'string' && option.codeRef.path !== option.text && <> <code>{option.codeRef.path}{typeof option.codeRef.startLine === 'number' ? `:${option.codeRef.startLine}–${String(option.codeRef.endLine ?? option.codeRef.startLine)}` : ''}</code></>}
           </label>)}
           {item.type === 'matching' && item.leftItems?.map((left) => <label key={left.id}>{left.text}<select aria-label={left.text} data-testid={`exercise-match-${left.id}`} value={values[left.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [left.id]: event.target.value }); }}><option value="">Scegli una corrispondenza</option>{item.rightOptions?.map((right) => <option key={right.id} value={right.id} disabled={Object.entries(values).some(([id, value]) => id !== left.id && value === right.id)}>{right.text}</option>)}</select></label>)}
           {item.type === 'completion' && item.spaces?.map((space) => <label key={space.id}>Spazio {space.id}{space.options ? <select aria-label={`Spazio ${space.id}`} data-testid={`exercise-space-${space.id}`} value={values[space.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [space.id]: event.target.value }); }}><option value="">Scegli una risposta</option>{space.options.map((option) => <option key={option.id} value={option.id}>{option.text}</option>)}</select> : <input data-testid={`exercise-space-${space.id}`} value={values[space.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [space.id]: event.target.value }); }} />}</label>)}
