@@ -17,13 +17,17 @@ export async function readConversation(client: Queryable, projectId: string, req
      LEFT JOIN LATERAL (SELECT unavailability, retry_after_ms, completed_at FROM provider_attempts
        WHERE tutor_turn_id=t.id ORDER BY attempt_number DESC LIMIT 1) attempt ON true
      WHERE t.session_id = $1 GROUP BY t.id, attempt.unavailability, attempt.retry_after_ms, attempt.completed_at
-     ORDER BY (t.status IN ('accepted', 'running')) DESC, max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId],
+     ORDER BY (t.status IN ('accepted', 'running')) DESC,
+       (SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text) DESC NULLS LAST,
+       max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId],
   ) : { rows: [] };
   const reads = sessionId ? await client.query<{ id: string; read_sources: string[] }>(
     "SELECT id, read_sources FROM tutor_turns WHERE session_id=$1 AND jsonb_array_length(read_sources)>0 ORDER BY started_at, id", [sessionId],
   ) : { rows: [] };
   const status = latest.rows[0]?.status;
   const failure = latest.rows[0];
+  const unavailable = status === 'failed' ? failure?.unavailability : undefined;
+  const unavailability = unavailable === 'provider_busy' || unavailable === 'quota_exhausted' || unavailable === 'reconnect_required' ? unavailable : undefined;
   const message = failure?.unavailability === 'reconnect_required'
     ? 'Il tuo account non risponde più: ricollegalo o scegli un altro provider'
     : failure?.unavailability === 'quota_exhausted'
@@ -33,7 +37,7 @@ export async function readConversation(client: Queryable, projectId: string, req
         : failure?.unavailability
           ? 'La configurazione del Tutor non è valida: contatta l’amministratore'
           : 'Il Tutor non è riuscito a rispondere';
-  return { sessionId, status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle', ...(status === 'failed' ? { message } : {}), ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}), entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text, ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}) })) };
+  return { sessionId, status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle', ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message } : {}), ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}), entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text, ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}) })) };
 }
 
 /** A visible interruption is product history, independent of expiring provider logs. */
@@ -93,7 +97,9 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (retry) {
       const latest = await scope.client.query<{ status: string; confirmed_reads: unknown[] }>(
         `SELECT t.status, t.confirmed_reads FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id=t.id
-         WHERE t.session_id=$1 GROUP BY t.id ORDER BY max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId]);
+         WHERE t.session_id=$1 GROUP BY t.id ORDER BY
+           (SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text) DESC NULLS LAST,
+           max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId]);
       if (latest.rows[0]?.status !== 'failed') return { kind: 'invalid_request', message: 'No failed tutor turn to retry.' };
       confirmedReads = latest.rows[0].confirmed_reads;
     } else if (text === undefined) {

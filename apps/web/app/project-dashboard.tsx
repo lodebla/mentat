@@ -86,6 +86,12 @@ function summaryFromSnapshot(snapshot: ProjectSnapshot): ProjectSummary {
   };
 }
 
+function providerDisclosureText(disclosures: readonly ProviderDisclosure[] | null): string {
+  if (disclosures === null) return 'informativa non disponibile';
+  if (disclosures.length === 0) return 'nessun provider configurato';
+  return disclosures.map((item) => `${item.provider} ${item.model} (${item.role})`).join(', ');
+}
+
 export default function ProjectDashboard({ account, initialProjects, localRepositoriesEnabled }: ProjectDashboardProps) {
   const client = useMemo(() => new MentatClient(), []);
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
@@ -105,7 +111,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const minimumSnapshotSeq = useRef(new Map<string, number>());
   const [repositoryUrls, setRepositoryUrls] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [localProject, setLocalProject] = useState<string | null>(null);
-  const [localRepositories, setLocalRepositories] = useState<readonly string[]>([]);
+  const [localRepositories, setLocalRepositories] = useState<readonly string[] | null>(null);
   const [localSelection, setLocalSelection] = useState('');
   const [localProviders, setLocalProviders] = useState<readonly ProviderDisclosure[] | null>(null);
   const [localError, setLocalError] = useState(false);
@@ -288,7 +294,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       setProjectSnapshots((current) => {
         const existing = current.get(event.projectId);
         if (!existing || existing.asOfSeq > event.seq) return current;
-        return new Map(current).set(event.projectId, { ...existing, conversation: event.data, asOfSeq: event.seq });
+        return new Map(current).set(event.projectId, { ...existing, ...(event.data.sessionId === existing.focus.activeSessionId ? { conversation: event.data } : {}), asOfSeq: event.seq });
       });
       if (event.refs.turnId && (event.data.status !== 'responding' || event.data.entries.some((entry) => entry.entryId === event.refs.entryId && entry.interrupted))) {
         const turnId = event.refs.turnId;
@@ -565,11 +571,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     setLocalSelection('');
     setLocalProviders(null);
     setLocalError(false);
-    setLocalRepositories([]);
+    setLocalRepositories(null);
     try {
-      const [listing, providers] = await Promise.all([client.listLocalRepositories(), client.getProviderDisclosures()]);
-      setLocalRepositories(listing.repositories);
-      setLocalProviders(providers);
+      await Promise.all([
+        client.listLocalRepositories().then((listing) => setLocalRepositories(listing.repositories)),
+        client.getProviderDisclosures().then((providers) => setLocalProviders(providers)),
+      ]);
     } catch {
       setLocalError(true);
       setMessage('Impossibile caricare cartelle e informativa provider. Riprova.');
@@ -579,6 +586,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   async function startRepositoryImport(projectId: string, url: string, reference?: string) {
     const repositoryUrl = url.trim();
     if (!repositoryUrl || repositoryBusy !== null) return;
+    // Remote content may only leave after the learner has seen the provider disclosure; local folders load their own.
+    if (!repositoryUrl.startsWith('local:') && providerDisclosures === null) {
+      setMessage('Informativa provider non disponibile: ricarica la pagina prima di importare.');
+      return;
+    }
     const selectedReference = reference?.trim();
     setRepositoryBusy(projectId);
     setMessage('Invio del comando di importazione…');
@@ -955,12 +967,13 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         {repositoryImport?.status === 'awaiting_reference' && (
                           <>
                             <p>Scegli il riferimento completo da importare.</p>
+                            <p>Il contenuto verrà inviato a: {providerDisclosureText(providerDisclosures)}.</p>
                             <ul aria-label="Riferimenti Git disponibili">
                               {repositoryImport.availableReferences.map((reference) => (
                                 <li key={`${reference.name}:${reference.commit}`}>
                                   <button
                                     type="button"
-                                    disabled={repositoryBusy !== null}
+                                    disabled={repositoryBusy !== null || providerDisclosures === null}
                                     onClick={() => void startRepositoryImport(project.projectId, repositoryImport.url, reference.name)}
                                   >
                                     {reference.name} — {reference.commit}
@@ -980,7 +993,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                               <input type="checkbox" checked={isPrivate} onChange={(event) => { const checked = event.currentTarget.checked; setRepositoryPrivate((current) => new Map(current).set(project.projectId, checked)); }} />
                               Repository privato
                             </label>
-                            <p>Il contenuto verrà inviato a: {providerDisclosures === null ? 'informativa non disponibile' : providerDisclosures.length === 0 ? 'nessun provider configurato' : providerDisclosures.map((item) => `${item.provider} ${item.model} (${item.role})`).join(', ')}.</p>
+                            <p>Il contenuto verrà inviato a: {providerDisclosureText(providerDisclosures)}.</p>
                             {isPrivate && (
                               <div>
                                 <p>Usa un token in sola lettura limitato a questo repository.</p>
@@ -1028,11 +1041,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                                       ? localProviders.map((provider) => `${provider.provider} (${provider.role})`).join(', ')
                                       : 'nessun provider configurato'}. La cartella locale è privata e non viene inviata nel livello Contenuti.</p>
                                     <label htmlFor={`local-repository-${project.projectId}`}>Repository locale</label>
-                                    <select id={`local-repository-${project.projectId}`} value={localSelection} onChange={(event) => setLocalSelection(event.currentTarget.value)} required>
+                                    <select id={`local-repository-${project.projectId}`} disabled={localRepositories === null} value={localSelection} onChange={(event) => setLocalSelection(event.target.value)} required>
                                       <option value="">Scegli una cartella</option>
-                                      {localRepositories.map((path) => <option key={path} value={path}>{path}</option>)}
+                                      {localRepositories?.map((path) => <option key={path} value={path}>{path}</option>)}
                                     </select>
-                                    {localRepositories.length === 0 && <p>Nessun repository disponibile nella tua cartella.</p>}
+                                    {localRepositories === null && <p role="status">Caricamento delle cartelle locali…</p>}
+                                    {localRepositories?.length === 0 && <p>Nessun repository disponibile nella tua cartella.</p>}
                                     <button type="submit" disabled={!localSelection || repositoryBusy !== null}>Importa cartella locale</button>
                                   </form>
                                 )}

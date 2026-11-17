@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../packages/db/src/index';
+import { CredentialVault } from '../packages/secrets/src/vault';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 import { applyProvisionalEvent, type ProvisionalDisplay } from '../apps/web/app/provisional-state';
@@ -18,6 +20,8 @@ const requests: string[] = [];
 let streaming: { sent: () => void; release: Promise<void>; next?: { sent: () => void; release: Promise<void> } } | undefined;
 let pauseAfterRead: { sent: () => void; release: Promise<void> } | undefined;
 let failNextInvocation = false;
+let delayedFailure: { sent: () => void; release: Promise<void> } | undefined;
+let providerFailure: { status: number; message: string; afterRead?: boolean } | undefined;
 let failAfterRead = false;
 const provider = createServer((request, response) => {
   let body = '';
@@ -26,6 +30,23 @@ const provider = createServer((request, response) => {
   request.on('end', () => {
     requests.push(body);
     const calls = (scripts.shift() ?? [ask]).map((call, index) => ({ index, id: `call-${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
+    if (providerFailure && (!providerFailure.afterRead || body.includes('"role":"tool"'))) {
+      const failure = providerFailure;
+      providerFailure = undefined;
+      response.writeHead(failure.status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: failure.message } }));
+      return;
+    }
+    if (delayedFailure) {
+      const gate = delayedFailure;
+      delayedFailure = undefined;
+      gate.sent();
+      void gate.release.then(() => {
+        response.writeHead(401, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ error: { message: 'Authentication required' } }));
+      });
+      return;
+    }
     if (failNextInvocation || (failAfterRead && body.includes('"role":"tool"'))) {
       failNextInvocation = false;
       failAfterRead = false;
@@ -36,11 +57,11 @@ const provider = createServer((request, response) => {
     if (streaming) {
       const gate = streaming;
       streaming = undefined;
-      const args = JSON.stringify({ ...ask.args, presentation: { artifacts: [{ type: 'diagram', goal: 'PRIVATE_ARTIFACT_GOAL' }], codeRefs: [{ path: 'PRIVATE_CODE_PATH', startLine: 1 }], message: 'Che cosa proveresti per primo?' } });
+      const args = JSON.stringify({ ...ask.args, presentation: { artifacts: [{ type: 'diagram', goal: 'PRIVATE_ARTIFACT_GOAL' }], message: 'Che cosa proveresti per primo?' } });
       const split = args.indexOf('proveresti') + 'proveresti'.length;
       const chunk = (delta: object) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`;
       response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
-      response.write(chunk({ content: 'PRIVATE_NON_PRESENTATION_TEXT' }));
+      response.write(chunk({ content: 'PRIVATE_NON_PRESENTATION_TEXT PRIVATE_CODE_PATH' }));
       response.write(chunk({ tool_calls: [{ index: 0, id: 'call-0', type: 'function', function: { name: 'ask', arguments: args.slice(0, split) } }] }));
       gate.sent();
       void gate.release.then(async () => {
@@ -74,9 +95,9 @@ const provider = createServer((request, response) => {
   });
 });
 
-async function waitForEvent(projectId: string, after: number, name: string): Promise<void> {
+async function waitForEvent(projectId: string, after: number, name: string, eventCookie = cookie): Promise<void> {
   const controller = new AbortController();
-  const response = await fetch(`${baseUrl}/api/projects/${projectId}/events?after=${after}&protocol=1`, { headers: { cookie }, signal: controller.signal });
+  const response = await fetch(`${baseUrl}/api/projects/${projectId}/events?after=${after}&protocol=1`, { headers: { cookie: eventCookie }, signal: controller.signal });
   if (!response.ok || !response.body) throw new Error(`Could not open event stream: ${response.status}`);
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -144,11 +165,12 @@ describe('persistent tutor conversation', () => {
     ]);
     const database = createDatabase(environment.databaseUrl);
     try {
-      const attempts = await database.pool.query<{ model_config_id: string; access_mode: string; token_usage: object; cost_provenance: string; cost_usd: string | null }>(
-        `SELECT a.model_config_id, c.access_mode, a.token_usage, a.cost_provenance, a.cost_usd FROM provider_attempts a
+      const attempts = await database.pool.query<{ model_config_id: string; access_mode: string; token_usage: object; cost_provenance: string; cost_usd: string | null; raw_output: unknown }>(
+        `SELECT a.model_config_id, c.access_mode, a.token_usage, a.cost_provenance, a.cost_usd, a.raw_output FROM provider_attempts a
          JOIN model_configurations c ON c.model_config_id = a.model_config_id WHERE a.tutor_turn_id = $1`, [receipt.workId],
       );
       expect(attempts.rows).toEqual([expect.objectContaining({ model_config_id: expect.any(String), access_mode: 'local', token_usage: { input: 40, output: 9 }, cost_usd: null, cost_provenance: 'unavailable' })]);
+      expect(attempts.rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args });
       const evidence = await database.pool.query('SELECT id FROM exercise_evidences WHERE project_id = $1', [creation.projectId]);
       expect(evidence.rows).toEqual([]);
     } finally { await database.pool.end(); }
@@ -163,8 +185,212 @@ describe('persistent tutor conversation', () => {
     expect((await fetch(`${baseUrl}/api/projects/${creation.projectId}/commands/send_tutor_message`, { method: 'POST', headers: { cookie: otherCookie, 'content-type': 'application/json' }, body: JSON.stringify({ ...command, commandId: newCommandId() }) })).status).toBe(404);
     expect(await environment.runCli(['erase', '--session', activation.refs.sessionId!])).toBe('Session erased.');
     expect(JSON.stringify(await client.getProjectEventHistory(creation.projectId, undefined, 100))).not.toContain(command.text);
+    const erased = createDatabase(environment.databaseUrl);
+    try {
+      expect((await erased.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows).toEqual([]);
+    } finally { await erased.pool.end(); }
   }, 60_000);
 
+  it('keeps late failures in their originating session and erases legacy cross-session copies', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Late failure isolation', goal: { expectedKnowledge: 'Isolation', expectedCapabilities: 'Switch sessions' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const a = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const sent = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    delayedFailure = { sent: sent.resolve, release: release.promise };
+    try {
+      const first = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: a.refs.sessionId!, expectedActivationVersion: 1, text: 'Session A text' });
+      await sent.promise;
+      const b = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b' });
+      const secret = 'Session B text to erase completely';
+      const second = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: b.refs.sessionId!, expectedActivationVersion: 2, text: secret });
+      await waitForEvent(creation.projectId, second.seq, 'conversation_updated');
+      const beforeFailure = await client.getProject(creation.projectId);
+      release.resolve();
+      await waitForEvent(creation.projectId, beforeFailure.asOfSeq, 'conversation_updated');
+      const history = await client.getProjectEventHistory(creation.projectId, undefined, 100);
+      const late = history.events.filter((event) => event.type === 'conversation_updated' && event.refs.turnId === first.workId).at(-1);
+      expect(late?.data).toMatchObject({ sessionId: a.refs.sessionId, status: 'failed' });
+      expect(JSON.stringify(late)).not.toContain(secret);
+      const database = createDatabase(environment.databaseUrl);
+      try {
+        // Reproduce a flat payload written by older API versions before erasure.
+        await database.pool.query("UPDATE project_events SET data=$2::jsonb WHERE project_id=$1 AND seq=$3", [creation.projectId, JSON.stringify(beforeFailure.conversation), late!.seq]);
+      } finally { await database.pool.end(); }
+      expect(await environment.runCli(['erase', '--session', b.refs.sessionId!])).toBe('Session erased.');
+      expect(JSON.stringify(await client.getProjectEventHistory(creation.projectId, undefined, 100))).not.toContain(secret);
+      expect((await client.getProject(creation.projectId)).conversation?.entries).toEqual([]);
+    } finally { release.resolve(); }
+  }, 60_000);
+
+  it('recovers an interrupted API turn without resending an uncertain invocation', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Interrupted API', goal: { expectedKnowledge: 'Recovery', expectedCapabilities: 'Resume safely' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const sent = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    streaming = { sent: sent.resolve, release: release.promise };
+    const command = { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Before interruption' };
+    try {
+      const receipt = await client.sendTutorMessage(creation.projectId, command);
+      await sent.promise;
+      const before = requests.length;
+      await environment.killWeb();
+      await environment.restart();
+      baseUrl = environment.baseUrl!;
+      client = new MentatClient({ baseUrl, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
+      expect(await client.sendTutorMessage(creation.projectId, command)).toEqual(receipt);
+      expect((await client.getProject(creation.projectId)).conversation?.status).toBe('failed');
+      expect(requests.length).toBe(before);
+      release.resolve();
+      const retry = await client.sendTutorMessage(creation.projectId, { ...command, commandId: newCommandId(), text: 'Explicit new attempt' });
+      await waitForEvent(creation.projectId, retry.seq, 'conversation_updated');
+      expect((await client.getProject(creation.projectId)).conversation?.entries.map((entry) => entry.text)).toEqual(['Before interruption', 'Explicit new attempt', 'Che cosa proveresti per primo?']);
+    } finally { release.resolve(); }
+  }, 60_000);
+
+  it('commits a complete durable response after API restart without another provider call', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Durable response', goal: { expectedKnowledge: 'Recovery', expectedCapabilities: 'Commit once' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const sent = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    streaming = { sent: sent.resolve, release: release.promise };
+    const database = createDatabase(environment.databaseUrl);
+    const lock = await database.pool.connect();
+    try {
+      const command = { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Durable learner text' };
+      const receipt = await client.sendTutorMessage(creation.projectId, command);
+      await sent.promise;
+      await lock.query('BEGIN');
+      await lock.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [creation.projectId]);
+      release.resolve();
+      await expect.poll(async () => {
+        const result = await database.pool.query("SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND validation='accepted'", [receipt.workId]);
+        return result.rows[0]?.raw_output;
+      }).toEqual({ action: 'ask', args: { ...ask.args, presentation: { artifacts: [{ type: 'diagram', goal: 'PRIVATE_ARTIFACT_GOAL' }], message: 'Che cosa proveresti per primo?' } } });
+      const before = requests.length;
+      await environment.killWeb();
+      await lock.query('COMMIT');
+      await environment.restart();
+      baseUrl = environment.baseUrl!;
+      client = new MentatClient({ baseUrl, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
+      expect(await client.sendTutorMessage(creation.projectId, command)).toEqual(receipt);
+      expect((await client.getProject(creation.projectId)).conversation?.entries.map((entry) => entry.text)).toEqual(['Durable learner text', 'Che cosa proveresti per primo?']);
+      expect(JSON.stringify(await client.getProject(creation.projectId))).not.toContain('PRIVATE_');
+      expect(requests.length).toBe(before);
+    } finally {
+      release.resolve();
+      await lock.query('ROLLBACK');
+      lock.release();
+      await database.pool.end();
+    }
+  }, 60_000);
+
+
+  it('publishes the failed state when a delayed response is superseded by A to B to A', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Superseded response', goal: { expectedKnowledge: 'Focus', expectedCapabilities: 'Resume sending' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const a = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const sent = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    streaming = { sent: sent.resolve, release: release.promise };
+    try {
+      await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: a.refs.sessionId!, expectedActivationVersion: 1, text: 'Before focus switch' });
+      await sent.promise;
+      await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b' });
+      const resumed = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'node-a', sessionId: a.refs.sessionId! });
+      expect((await client.getProject(creation.projectId)).conversation?.status).toBe('responding');
+      release.resolve();
+      await waitForEvent(creation.projectId, resumed.seq, 'conversation_updated');
+      const snapshot = await client.getProject(creation.projectId);
+      expect(snapshot.conversation?.status).toBe('failed');
+      expect(snapshot.conversation?.entries.map((entry) => entry.text)).toEqual(['Before focus switch']);
+      const next = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: a.refs.sessionId!, expectedActivationVersion: 3, text: 'After focus switch' });
+      await waitForEvent(creation.projectId, next.seq, 'conversation_updated');
+      expect((await client.getProject(creation.projectId)).conversation?.status).toBe('idle');
+    } finally { release.resolve(); }
+  }, 60_000);
+
+  it('erases durable tutor output with its project', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Erase durable Tutor output', goal: { expectedKnowledge: 'Erasure', expectedCapabilities: 'Remove all derived output' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    scripts.push([{ name: 'read_node', args: { conceptId: 'node-a' } }], [ask]);
+    const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Erase my complete conversation' });
+    await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      expect((await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND raw_output IS NOT NULL', [receipt.workId])).rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args });
+      expect((await client.getProject(creation.projectId)).conversation?.reads).toEqual([{ turnId: receipt.workId, sources: ['node-a'] }]);
+      expect(await environment.runCli(['erase', '--project', creation.projectId])).toBe('Project erased.');
+      expect((await database.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows).toEqual([]);
+      expect((await database.pool.query('SELECT id FROM tutor_entries WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
+      expect((await database.pool.query('SELECT event_id FROM project_events WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
+      expect((await database.pool.query('SELECT id FROM tutor_turns WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
+    } finally { await database.pool.end(); }
+  }, 60_000);
+
+  it('cascades durable tutor output when its owning account is deleted', async () => {
+    const account = await client.createAccount({ email: 'erase-tutor-owner@example.test', password: 'another-long-owner-password', birthYear: 1990 });
+    let ownerCookie = '';
+    const owner = new MentatClient({ baseUrl, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', ownerCookie); return fetch(input, { ...init, headers }); } });
+    const login = await fetch(`${baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: 'erase-tutor-owner@example.test', password: 'another-long-owner-password' }) });
+    ownerCookie = login.headers.get('set-cookie')!.split(';', 1)[0]!;
+    const disclosure = (await owner.getProviderDisclosures()).find((entry) => entry.role === 'tutor')!;
+    await owner.acknowledgeProviderDisclosure({ role: 'tutor', disclosureId: disclosure.disclosureId });
+    const creation = await owner.createProject({ commandId: newCommandId(), topic: 'Erase account Tutor output', goal: { expectedKnowledge: 'Erasure', expectedCapabilities: 'Cascade owner deletion' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created', ownerCookie);
+    const activation = await owner.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    scripts.push([{ name: 'read_node', args: { conceptId: 'node-a' } }], [ask]);
+    const receipt = await owner.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Erase with my account' });
+    await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated', ownerCookie);
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      expect((await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND raw_output IS NOT NULL', [receipt.workId])).rows[0]?.raw_output).toEqual({ action: 'ask', args: ask.args });
+      expect((await owner.getProject(creation.projectId)).conversation?.reads).toEqual([{ turnId: receipt.workId, sources: ['node-a'] }]);
+      // Account closure has no public command yet; verify the storage deletion boundary itself.
+      await database.pool.query('DELETE FROM accounts WHERE id=$1', [account.accountId]);
+      expect((await database.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=$1', [receipt.workId])).rows).toEqual([]);
+      expect((await database.pool.query('SELECT id FROM tutor_entries WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
+      expect((await database.pool.query('SELECT event_id FROM project_events WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
+      expect((await database.pool.query('SELECT id FROM tutor_turns WHERE project_id=$1', [creation.projectId])).rows).toEqual([]);
+    } finally { await database.pool.end(); }
+  }, 60_000);
+
+  it('expires tutor technical content at ninety days only for finished turns while preserving product data', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Tutor retention', goal: { expectedKnowledge: 'Retention', expectedCapabilities: 'Keep product history' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const receipt = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Keep pedagogical text' });
+    await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
+    const database = createDatabase(environment.databaseUrl);
+    const old = new Date(environment.clock.now().getTime() - 90 * 86_400_000);
+    const recent = new Date(old.getTime() + 1);
+    const activeId = randomUUID();
+    try {
+      await database.pool.query("UPDATE provider_attempts SET completed_at=$2, partial_text='technical draft', partial_text_at=$2, request_capabilities='{}' WHERE tutor_turn_id=$1", [receipt.workId, old]);
+      await database.pool.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at) SELECT $2, session_id, project_id, account_id, activation_version, 'running', started_at FROM tutor_turns WHERE id=$1", [receipt.workId, activeId]);
+      for (const [turnId, number, date] of [[receipt.workId, 2, recent], [activeId, 1, old]] as const) {
+        await database.pool.query(
+          `INSERT INTO provider_attempts (id, tutor_turn_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, completed_at, partial_text, partial_text_at, request_capabilities, token_usage, cost_provenance)
+           SELECT $2, $3, $3, $3, model_config_id, role, $4, 'received', $5, $5, 'other technical draft', $5, '{}', token_usage, cost_provenance
+           FROM provider_attempts WHERE tutor_turn_id=$1 AND attempt_number=1`, [receipt.workId, randomUUID(), turnId, number, date],
+        );
+      }
+      const history = await client.getProjectEventHistory(creation.projectId, undefined, 100);
+      expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 1 });
+      expect(await client.getProjectEventHistory(creation.projectId, undefined, 100)).toEqual(history);
+      const rows = await database.pool.query("SELECT tutor_turn_id, attempt_number, raw_output, partial_text, partial_text_at, request_capabilities, token_usage, cost_provenance FROM provider_attempts WHERE tutor_turn_id=ANY($1::uuid[])", [[receipt.workId, activeId]]);
+      expect(rows.rows.find((row) => row.tutor_turn_id === receipt.workId && row.attempt_number === 1)).toMatchObject({ raw_output: null, partial_text: null, partial_text_at: null, request_capabilities: null, token_usage: { input: 40, output: 9 }, cost_provenance: 'unavailable' });
+      expect(rows.rows.filter((row) => row.partial_text !== null)).toHaveLength(2);
+      await database.pool.query("UPDATE tutor_turns SET status='failed', completed_at=$2 WHERE id=$1", [activeId, environment.clock.now()]);
+      const afterClosing = await client.getProjectEventHistory(creation.projectId, undefined, 100);
+      expect(JSON.parse(await environment.runCli(['retention', 'apply']))).toEqual({ expiredAttempts: 1 });
+      expect(await client.getProjectEventHistory(creation.projectId, undefined, 100)).toEqual(afterClosing);
+      expect((await client.getProject(creation.projectId)).conversation?.entries.map((entry) => entry.text)).toEqual(['Keep pedagogical text', 'Che cosa proveresti per primo?']);
+    } finally { await database.pool.end(); }
+  }, 60_000);
   it('opens a new node with a tutor question before any learner message', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'First scenario', goal: { expectedKnowledge: 'Understand replicas', expectedCapabilities: 'Reason about lag' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
@@ -427,6 +653,7 @@ describe('persistent tutor conversation', () => {
     expect(snapshot.conversation?.entries.map((entry) => entry.text)).toEqual(['Provo io', 'Che cosa proveresti per primo?']);
     expect(requests.slice(firstRequest)).toHaveLength(2);
   }, 60_000);
+
   it('keeps confirmed reads in context when a provider invocation is repeated', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Read before fault', goal: { expectedKnowledge: 'Replicas', expectedCapabilities: 'Reason about lag' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
@@ -442,4 +669,85 @@ describe('persistent tutor conversation', () => {
     expect(requests[firstRequest + 2]).toContain('confirmedReads');
     expect((await client.getProject(creation.projectId)).conversation?.reads?.[0]?.sources).toEqual(['node-a']);
   }, 60_000);
+
+  it('recovers an API crash after read_node as uncertain and retries without duplicating learner text', async () => {
+    const creation = await client.createProject({ commandId: newCommandId(), topic: 'Read interrupted', goal: { expectedKnowledge: 'Recovery', expectedCapabilities: 'Resume after reads' } });
+    await waitForEvent(creation.projectId, creation.seq, 'project_created');
+    const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const sent = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    pauseAfterRead = { sent: sent.resolve, release: release.promise };
+    scripts.push([{ name: 'read_node', args: { conceptId: 'node-a' } }], [ask]);
+    const command = { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Learner text before read' };
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      const receipt = await client.sendTutorMessage(creation.projectId, command);
+      await sent.promise;
+      const read = await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND attempt_number=1', [receipt.workId]);
+      expect(read.rows).toEqual([{ raw_output: null }]);
+      const before = requests.length;
+      await environment.killWeb();
+      await environment.restart();
+      baseUrl = environment.baseUrl!;
+      client = new MentatClient({ baseUrl, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
+      expect(await client.sendTutorMessage(creation.projectId, command)).toEqual(receipt);
+      const recovered = await client.getProject(creation.projectId);
+      expect(recovered.conversation).toMatchObject({ status: 'failed', reads: [{ turnId: receipt.workId, sources: ['node-a'] }] });
+      expect(requests.length).toBe(before);
+      release.resolve();
+      scripts.push([{ name: 'read_node', args: { conceptId: 'node-a' } }], [ask]);
+      const retry = await client.retryTutor(creation.projectId, { commandId: newCommandId(), sessionId: command.sessionId, expectedActivationVersion: 1 });
+      await waitForEvent(creation.projectId, retry.seq, 'conversation_updated');
+      expect((await client.getProject(creation.projectId)).conversation?.entries.map((entry) => entry.text)).toEqual([command.text, 'Che cosa proveresti per primo?']);
+      expect((await database.pool.query('SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND raw_output IS NOT NULL', [retry.workId])).rows).toEqual([{ raw_output: { action: 'ask', args: ask.args } }]);
+      await environment.runCli(['erase', '--session', command.sessionId]);
+      expect(JSON.stringify(await client.getProjectEventHistory(creation.projectId, undefined, 100))).not.toContain('node-a');
+      expect((await database.pool.query('SELECT id FROM provider_attempts WHERE tutor_turn_id=ANY($1::uuid[])', [[receipt.workId, retry.workId]])).rows).toEqual([]);
+      expect((await database.pool.query('SELECT id FROM tutor_turns WHERE session_id=$1', [command.sessionId])).rows).toEqual([]);
+    } finally {
+      release.resolve();
+      await database.pool.end();
+    }
+  }, 60_000);
+
+  it('reports tutor authentication and quota failures to the owning personal provider status', async () => {
+    const database = createDatabase(environment.databaseUrl);
+    const vault = new CredentialVault(database.pool, environment.masterKeyFile, () => environment.clock.now());
+    try {
+      const accountId = (await client.getSession()).accountId;
+      const other = await client.createAccount({ email: 'tutor-status-other@example.test', password: 'another-long-password', birthYear: 1990 });
+      for (const id of [accountId, other.accountId]) {
+        await vault.store({ ownerKind: 'account', kind: 'provider_oauth', accountId: id, provider: 'openai', oauthCredential: { type: 'oauth', access: 'controlled-access', refresh: 'controlled-refresh', expires: environment.clock.now().getTime() + 3_600_000, clientId: 'controlled-client', scopes: ['chatgpt.tokens.use.direct'] } });
+      }
+      const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string; provider: string }[];
+      const endpoint = credentials.find((entry) => entry.kind === 'provider_endpoint' && entry.provider === 'openai-compatible')!;
+      const localConfiguration = { role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} } as const;
+      const subscriptionConfiguration = { role: 'tutor', provider: 'openai', api: 'openai-responses', accessMode: 'subscription', model: 'gpt-6.1-sol', endpointCredentialId: null, apiKeyCredentialId: null, parameters: {} } as const;
+      const creation = await client.createProject({ commandId: newCommandId(), topic: 'Personal Tutor failures', goal: { expectedKnowledge: 'Provider state', expectedCapabilities: 'Reconnect' } });
+      await waitForEvent(creation.projectId, creation.seq, 'project_created');
+      const activation = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+      for (const [status, message, state] of [[401, 'invalid_api_key', 'reconnect_required'], [429, 'insufficient_quota', 'quota_exhausted']] as const) {
+        await client.configureModel(localConfiguration);
+        const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'tutor')!;
+        await client.acknowledgeProviderDisclosure({ role: 'tutor', disclosureId: disclosure.disclosureId });
+        scripts.push([{ name: 'read_node', args: { conceptId: 'node-a' } }], [ask]);
+        providerFailure = { status, message, afterRead: true };
+        const command = { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1 };
+        const receipt = status === 401
+          ? await client.sendTutorMessage(creation.projectId, { ...command, text: 'Provider failure after reading' })
+          : await client.retryTutor(creation.projectId, command);
+        await waitForEvent(creation.projectId, receipt.seq, 'conversation_updated');
+        // Subscription endpoints cannot be redirected: reuse the observed Tutor outcome as the persisted subscription fixture.
+        const subscription = await client.configureModel(subscriptionConfiguration);
+        await database.pool.query("UPDATE provider_attempts SET model_config_id=$2, completed_at=$3::timestamptz + attempt_number * interval '1 millisecond' WHERE tutor_turn_id=$1", [receipt.workId, subscription.modelConfigId, new Date(environment.clock.now().getTime() + status)]);
+        expect(await client.getPersonalProviderStatus()).toMatchObject({ state, retryAt: null });
+        expect((await client.getProject(creation.projectId)).conversation).toMatchObject({ status: 'failed', unavailability: state });
+        expect((await client.getProject(creation.projectId)).conversation?.entries.map((entry) => entry.text)).toEqual(['Provider failure after reading']);
+      }
+      const login = await fetch(`${baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: 'tutor-status-other@example.test', password: 'another-long-password' }) });
+      const otherCookie = login.headers.get('set-cookie')!.split(';', 1)[0]!;
+      expect(await (await fetch(`${baseUrl}/api/account/provider-status`, { headers: { cookie: otherCookie } })).json()).toMatchObject({ state: 'unknown' });
+    } finally { await database.pool.end(); }
+  }, 60_000);
+
 });

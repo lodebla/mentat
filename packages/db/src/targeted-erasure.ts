@@ -257,12 +257,22 @@ async function eraseProject(
   await client.query('DELETE FROM project_learning_cache WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM work_items WHERE project_id = $1', [projectId]);
   await client.query('DELETE FROM object_lifecycle_events WHERE project_id = $1', [projectId]);
+  await client.query(
+    `DELETE FROM secret_credentials credential
+     USING projects project
+     WHERE project.id = $1 AND credential.owner_kind = 'account' AND credential.kind = 'git_token'
+       AND credential.account_id = project.account_id
+       AND (credential.source_id = project.id
+         OR credential.source_id IN (SELECT id FROM repository_sources WHERE project_id = project.id))`,
+    [projectId],
+  );
   const removedProject = await client.query<{ account_id: string }>(
     'DELETE FROM projects WHERE id = $1 RETURNING account_id',
     [projectId],
   );
   const accountId = removedProject.rows[0]?.account_id;
   if (accountId) {
+    // Deleting the owned content also removes its UTF-8 search projection and trigram index entries.
     await client.query(
       `DELETE FROM repository_contents content
        WHERE content.account_id = $1 AND NOT EXISTS (
@@ -530,6 +540,7 @@ async function eraseSession(
   await client.query("UPDATE tutor_turns SET read_sources='[]'::jsonb WHERE session_id=$1", [sessionId]);
   // Confirmed node reads can copy evidence from the erased session into another turn.
   await client.query("UPDATE tutor_turns SET confirmed_reads='[]'::jsonb WHERE project_id=ANY($1::uuid[])", [projectIds]);
+  // The session cascade also deletes provider-attempt raw outputs, including repository read results.
   const removedSessions = await client.query<{ project_id: string }>(
     'DELETE FROM learning_sessions WHERE id = $1 RETURNING project_id',
     [sessionId],
@@ -555,6 +566,11 @@ async function eraseSession(
   await client.query(
     `UPDATE project_events SET data = data - 'conversation'
      WHERE project_id = ANY($1::uuid[]) AND data->'conversation'->>'sessionId' = $2`,
+    [projectIds, sessionId],
+  );
+  await client.query(
+    `UPDATE project_events SET data = jsonb_build_object('sessionId', NULL, 'status', 'idle', 'entries', '[]'::jsonb)
+     WHERE project_id = ANY($1::uuid[]) AND event_type = 'conversation_updated' AND data->>'sessionId' = $2`,
     [projectIds, sessionId],
   );
   // Project snapshot facts can also contain activities from the erased session.
@@ -634,6 +650,8 @@ export async function eraseTargetedObject(
     const outcome = input.objectType === 'project'
       ? await eraseProject(client, input.objectId, input.now)
       : await eraseSession(client, input.objectId, input.now);
+    // Invalidate transient diagnostic copies in every API process, in this deletion's commit.
+    await client.query("SELECT pg_notify('mentat_diagnostics_invalidated', '')");
     await client.query('COMMIT');
     return outcome;
   } catch (error) {

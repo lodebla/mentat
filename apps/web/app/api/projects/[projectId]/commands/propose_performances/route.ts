@@ -39,7 +39,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
     } else {
       const snapshot = await readProjectSnapshot(client, session.accountId, projectId);
       if (!snapshot) { await client.query('ROLLBACK'); return errorResponse('not_found', 'Project not found.', 404); }
-      if (snapshot.status !== 'ready' || !snapshot.goal) {
+      if (snapshot.status !== 'ready' || !snapshot.goal || (snapshot.repositoryImport && !snapshot.repositorySource)) {
         await client.query('ROLLBACK');
         return jsonResponse({ error: 'conflict', message: 'Project is not ready for a proposal.', conflictType: 'project_not_ready', factId: projectId }, 409);
       }
@@ -56,7 +56,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
       receipt = { status: 'accepted', commandId: input.commandId, workId, projectId, refs: { projectId, workId }, seq: event.seq, acceptedAt: now.toISOString() };
       await client.query(`INSERT INTO commands (account_id, command_id, command_type, payload, project_id, work_id, seq, receipt, accepted_at) VALUES ($1, $2, 'propose_performances', $3::jsonb, $4, $5, $6, $7::jsonb, $8)`, [session.accountId, input.commandId, JSON.stringify(payload), projectId, workId, event.seq, JSON.stringify(receipt), now]);
       await client.query(`INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at) VALUES ($1, $2, $3, $4, 'propose_performances', 'accepted', $5, $6)`, [workId, session.accountId, input.commandId, projectId, event.seq, now]);
-      await client.query(`INSERT INTO performance_proposal_runs (work_id, project_id, diagnostic, context, context_version, selection_version) VALUES ($1, $2, $3::jsonb, $4::jsonb, 'initial-goal-v1', $5)`, [workId, projectId, JSON.stringify(input.diagnostic), JSON.stringify({ topic: snapshot.topic, goal: snapshot.goal }), snapshot.performances?.version ?? 0]);
+      await client.query(`INSERT INTO performance_proposal_runs (work_id, project_id, diagnostic, context, context_version, selection_version) VALUES ($1, $2, $3::jsonb, $4::jsonb, 'initial-goal-v1', $5)`, [workId, projectId, JSON.stringify(input.diagnostic), JSON.stringify({ topic: snapshot.topic, goal: snapshot.goal, repository: snapshot.repositorySource }), snapshot.performances?.version ?? 0]);
       await client.query('COMMIT');
     }
   } catch (error) {

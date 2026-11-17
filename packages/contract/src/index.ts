@@ -569,6 +569,12 @@ export const ProposePerformancesRequestSchema = Type.Object({
   }, { additionalProperties: false }), { maxItems: 5 }),
 }, { additionalProperties: false });
 
+export const CodeRefSchema = Type.Object({
+  path: Type.String({ minLength: 1 }),
+  startLine: Type.Optional(Type.Integer({ minimum: 1 })),
+  endLine: Type.Optional(Type.Integer({ minimum: 1 })),
+}, { additionalProperties: false });
+
 export const RoadmapProposalSchema = Type.Object({
   version: Type.String({ minLength: 1 }),
   concepts: Type.Array(Type.Object({
@@ -576,6 +582,7 @@ export const RoadmapProposalSchema = Type.Object({
     title: Type.String({ minLength: 1 }),
     estimatedMinutes: Type.Number(),
     prerequisiteIds: Type.Array(Type.String({ minLength: 1 })),
+    codeRefs: Type.Optional(Type.Array(CodeRefSchema)),
   }, { additionalProperties: false })),
   targets: Type.Array(Type.Object({
     id: Type.String({ minLength: 1 }),
@@ -725,6 +732,7 @@ export const ConversationEntrySchema = Type.Object({
 export const ConversationSchema = Type.Object({
   sessionId: Type.Union([UuidSchema, Type.Null()]),
   status: Type.Union([Type.Literal('idle'), Type.Literal('responding'), Type.Literal('failed')]),
+  unavailability: Type.Optional(Type.Union([Type.Literal('provider_busy'), Type.Literal('quota_exhausted'), Type.Literal('reconnect_required')])),
   message: Type.Optional(Type.String()),
   reads: Type.Optional(Type.Array(Type.Object({ turnId: UuidSchema, sources: Type.Array(Type.String()) }, { additionalProperties: false }))),
   entries: Type.Array(ConversationEntrySchema),

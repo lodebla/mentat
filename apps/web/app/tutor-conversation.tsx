@@ -84,17 +84,17 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
   }
   return <section aria-label="Conversazione di studio">
     <h2>Conversazione</h2>
-      {snapshot.conversation?.status === 'failed' && <div role="alert"><p>{snapshot.conversation.message}</p><button type="button" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
+      {snapshot.conversation?.status === 'failed' && <div role="alert"><p>{snapshot.conversation.message}{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account">Account</a></>}</p><button type="button" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
     {!sessionId ? <p>Scegli un nodo dalla mappa per iniziare.</p> : <>
       <div aria-live="polite" aria-relevant="additions text">
         {conversation.map((entry) => <div key={entry.entryId} style={entry.interrupted ? { opacity: 0.65 } : undefined}><p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>{entry.interrupted && <p>risposta interrotta</p>}</div>)}
       </div>
       {snapshot.conversation?.reads?.filter((read) => !provisionals.some((provisional) => provisional.state === 'reading' && provisional.turnId === read.turnId)).map((read) => <details key={read.turnId} className="tutor-reads">
         <summary>Ha letto {read.sources.length} {read.sources.length === 1 ? 'fonte' : 'fonti'} <span aria-hidden="true">▸</span></summary>
-        <ul>{read.sources.map((source, index) => <li key={`${index}:${source}`}>Nodo {source}</li>)}</ul>
+        <ul>{read.sources.map((source, index) => <li key={`${index}:${source}`}>{source.startsWith('repository:') ? source.slice(11) : `Nodo ${source}`}</li>)}</ul>
       </details>)}
       {provisionals.filter((provisional) => provisional.state === 'reading').map((provisional) => <div key={`${provisional.turnId}:reads`} role="status">
-        {provisional.sources?.map((source, index) => <p key={`${index}:${source}`}>Sto leggendo il nodo {source}…</p>)}
+        {provisional.sources?.map((source, index) => <p key={`${index}:${source}`}>Sto leggendo {source.startsWith('repository:') ? source.slice(11) : `il nodo ${source}`}…</p>)}
       </div>)}
       {provisionals.map((provisional) => provisional.state === 'provider_busy'
         ? <p key={`${provisional.turnId}:busy`} role="status">{provisional.text}</p>
