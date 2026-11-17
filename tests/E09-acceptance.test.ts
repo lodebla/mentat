@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import type { ReviewerVerdict } from '../packages/engine/src/index';
 
 let environment: TestEnvironment;
 let server: Server;
@@ -40,7 +41,7 @@ const openItem = {
 };
 let itemToPrepare = openItem;
 // What the Reviewer answers next, and what it was sent.
-let verdict: object = { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
+let verdict: ReviewerVerdict = { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
 const reviewerInputs: string[] = [];
 
 async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 40_000): Promise<T> {
@@ -140,11 +141,12 @@ describe('E09 acceptance: an open answer is judged by an independent reviewer an
 
     // One criterion out of two: the outcome is computed by code, not chosen by the model.
     expect(evaluated.evidence).toMatchObject({ outcome: 'partial' });
+    expect(evaluated.evidence.detail).toMatchObject({ criterionVerdicts: verdict.criteria });
     // Exactly one reviewer invocation for a valid verdict.
     const sent = reviewerInputs.slice(sentBefore);
     expect(sent).toHaveLength(1);
     // It received the question, the reference answer, the criteria and the original answer...
-    for (const expected of [openItem.prompt, openItem.referenceAnswer, 'Collega i NULL alla mancata corrispondenza', answer]) expect(sent[0]).toContain(expected);
+    for (const expected of ['Spiegare una join', openItem.prompt, openItem.referenceAnswer, 'Collega i NULL alla mancata corrispondenza', answer]) expect(sent[0]).toContain(expected);
     // ...but not who the learner is, what they felt, or what the solver said during preparation.
     for (const forbidden of ['e09@example.test', '"easy"', 'difficultyBand', 'assumptions', 'Scrivere query']) expect(sent[0]).not.toContain(forbidden);
     // The learner sees their own answer and the outcome.
@@ -163,7 +165,8 @@ describe('E09 acceptance: an open answer is judged by an independent reviewer an
     expect(visible).toContain('off_topic');
     // Memory and its schedule are exactly as they were: an off-topic answer is not an attempt.
     const after = await client.getProject(projectId);
-    expect(after.memory).toEqual(before.memory);
+    // lastEventSeq is projection freshness, not a memory measurement or scheduling change.
+    expect(after.memory.map(({ lastEventSeq: _seq, ...memory }) => memory)).toEqual(before.memory.map(({ lastEventSeq: _seq, ...memory }) => memory));
     // Still no rating internals in the learner-facing API.
     expect(visible.toLowerCase()).not.toContain('elo');
   }, 120_000);

@@ -176,6 +176,7 @@ async function runReviewerCycle(
   const { lease } = job;
   const answer = job.answer as Extract<Answer, { kind: 'answer' }>;
   const learnerAnswer = typeof answer.response.text === 'string' ? answer.response.text : '';
+  if (!job.targetStatement) return 'invalid_item';
 
   const current = (await listActiveModelConfigurations(database.pool)).find(({ role }) => role === 'reviewer');
   const pinnedId = await pinEvaluationReviewer(
@@ -203,6 +204,7 @@ async function runReviewerCycle(
 
 
   const userMessage = reviewerUserMessage({
+    target: job.targetStatement,
     prompt: item.prompt,
     referenceAnswer: item.referenceAnswer,
     criteria: item.evaluation.criteria.map(({ id, text }) => ({ id, text })),
