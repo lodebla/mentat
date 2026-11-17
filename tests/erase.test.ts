@@ -81,6 +81,11 @@ async function insertSessionFacts(input: {
          VALUES ($1, $2, $3, $4, $5, 'erasure-fixture', 1, 'pass', '[]'::jsonb, '{}'::jsonb, 'fixture', 'fixture', $6, $6)`,
         [evidenceId, input.exerciseId, evaluationRunId, ownerAccountId, input.projectId, now],
       );
+      await client.query(
+        `INSERT INTO exercise_clarifications (id, exercise_id, account_id, project_id, round, question, status, explanation, asked_at, explained_at)
+         VALUES ($1, $2, $3, $4, 1, $5, 'explained', 'Spiegazione del testo.', $6, $6)`,
+        [randomUUID(), input.exerciseId, ownerAccountId, input.projectId, `Domanda ${input.responseText}`, now],
+      );
       const sessionView = {
         exerciseId: input.exerciseId,
         projectId: input.projectId,
@@ -306,6 +311,12 @@ describe('targeted erasure CLI', () => {
 
     expect(await owner.getProject(target.projectId)).toMatchObject({ projectId: target.projectId });
     await expect(owner.getExercise(target.projectId, exerciseId)).rejects.toMatchObject({ status: 404 });
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      expect((await database.pool.query('SELECT 1 FROM exercise_clarifications WHERE exercise_id = $1', [exerciseId])).rowCount).toBe(0);
+    } finally {
+      await database.pool.end();
+    }
     const sourceAfter = await owner.getProjectEventHistory(target.projectId);
     const erasedFact = sourceAfter.events.find((event) => event.type === 'session_support_deleted');
     expect(erasedFact).toMatchObject({ supportDeletionNote: 'supporto cancellato su richiesta', data: { status: 'redacted' } });
