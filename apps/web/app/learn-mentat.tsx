@@ -80,8 +80,8 @@ export function LearnMentat({ client, disclosureText, disclosuresReady, onAccept
       ) : (
         <p>Studia il codice della versione installata ({status.version}, commit {status.commit?.slice(0, 12)}).</p>
       )}
-      {remote && <p>Il contenuto verrà inviato a: {disclosureText}.</p>}
-      <button type="submit" data-testid="learn-mentat-create" disabled={busy || (remote && !disclosuresReady)}>Impara Mentat</button>
+      <p>Il contenuto verrà inviato a: {disclosureText}.{!remote && ' La cartella locale è privata e non viene inviata nel livello Contenuti.'}</p>
+      <button type="submit" data-testid="learn-mentat-create" disabled={busy || !disclosuresReady}>Impara Mentat</button>
     </form>
   </section>;
 }

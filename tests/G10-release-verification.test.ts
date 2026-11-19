@@ -1,12 +1,12 @@
 // The release step «Mentat spiega Mentat» (`mentat verify-release`) against a real stack, with a provider controlled by the test
 // standing in for the model and a local Git repository standing in for the forge. A real model cannot run here: these tests
 // prove the path and the shape of the outcome, which is why a controlled run never counts as a verified release.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, type IncomingHttpHeaders } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { releasePerformanceStatement } from '../apps/cli/src/release-verification';
 import { createDatabase } from '../packages/db/src/index';
@@ -188,6 +188,69 @@ describe('G10: release verification «Mentat spiega Mentat»', () => {
     expect(existsSync(output)).toBe(true);
     expect(JSON.parse(readFileSync(output, 'utf8'))).toMatchObject({ outcome: 'failed', release: { commit: releaseCommit } });
   }, 60_000);
+  it('replaces an earlier success with the interrupted marker before it waits for the password', async () => {
+    const output = join(root, 'waiting.json');
+    writeFileSync(output, JSON.stringify({ outcome: 'valid_roadmap', release: { commit: missingCommit } }));
+    // The password never arrives: standard input stays open, as when the process is killed while the operator is still typing.
+    const child = spawn(process.execPath, [resolve(process.cwd(), 'node_modules/tsx/dist/cli.mjs'), resolve(process.cwd(), 'apps/cli/src/index.ts'),
+      'verify-release', '--base-url', environment.baseUrl!, '--email', 'qa@example.test', '--commit', releaseCommit, '--model', 'controlled', '--password-stdin', '--output', output],
+    { stdio: ['pipe', 'ignore', 'ignore'] });
+    try {
+      await expect.poll(() => JSON.parse(readFileSync(output, 'utf8')), { timeout: 30_000 })
+        .toMatchObject({ outcome: 'failed', releaseVerified: false, failure: { stage: 'run', code: 'interrupted' }, release: { commit: releaseCommit } });
+    } finally {
+      const exited = once(child, 'exit');
+      child.kill('SIGKILL');
+      await exited;
+    }
+  }, 60_000);
+
+  it('names the model that generated the roadmap, not the one that was active when the verification started', async () => {
+    // A relay holds the creation of the project, so the generator can be changed after the command has read its configuration.
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const relay = createServer((request, response) => {
+      void (async () => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(chunk as Buffer);
+        if (request.method === 'POST' && request.url === '/api/learn-mentat/projects') { held.resolve(); await release.promise; }
+        const headers: IncomingHttpHeaders = { ...request.headers };
+        delete headers.host; delete headers['content-length']; delete headers.connection;
+        const upstream = await fetch(new URL(request.url!, environment.baseUrl!), {
+          method: request.method, headers: headers as Record<string, string>, body: chunks.length ? Buffer.concat(chunks) : undefined,
+        });
+        const answered: Record<string, string | string[]> = { 'content-type': upstream.headers.get('content-type') ?? 'application/json' };
+        const cookies = upstream.headers.getSetCookie();
+        if (cookies.length) answered['set-cookie'] = cookies;
+        response.writeHead(upstream.status, answered);
+        response.end(Buffer.from(await upstream.arrayBuffer()));
+      })();
+    });
+    relay.listen(0, '127.0.0.1'); await once(relay, 'listening');
+    const address = relay.address();
+    if (!address || typeof address === 'string') throw new Error('Missing relay');
+    const configure = async (model: string): Promise<void> => {
+      const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
+      await environment.runCli(['models', 'configure', '--request-json', JSON.stringify({
+        role: 'roadmap_generator', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model,
+        endpointCredentialId: credentials.find((entry) => entry.kind === 'provider_endpoint')!.credentialId, apiKeyCredentialId: null, parameters: {},
+      })]);
+    };
+    try {
+      const running = verify({ model: 'real', baseUrl: `http://127.0.0.1:${address.port}` });
+      await held.promise;
+      await configure('release-model-b');
+      release.resolve();
+      const { result, failed } = await running;
+      expect(failed).toBe(false);
+      expect(result).toMatchObject({ outcome: 'valid_roadmap', model: { role: 'roadmap_generator', model: 'release-model-b' } });
+    } finally {
+      release.resolve();
+      relay.closeAllConnections();
+      relay.close();
+      await configure('release-model');
+    }
+  }, 300_000);
 });
 
 async function signedIn(): Promise<MentatClient> {
