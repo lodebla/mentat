@@ -502,6 +502,13 @@ export const repositorySnapshotFiles = pgTable(
   ],
 );
 
+export const learnMentatProjects = pgTable('learn_mentat_projects', {
+  projectId: uuid('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),
+  accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+  followsInstalledVersion: boolean('follows_installed_version').notNull().default(true),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
+});
+
 export const repositoryImports = pgTable(
   'repository_imports',
   {
