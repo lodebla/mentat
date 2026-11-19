@@ -16,9 +16,15 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+/** A message that was not delivered, with the very command that failed. */
+interface UnsentMessage { command: SendTutorMessageRequest; retryable: boolean }
+
 export function TutorConversation({ snapshot, provisionals }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[] }) {
   const client = useMemo(() => new MentatClient(), []);
   const [text, setText] = useState('');
+  const composerText = useRef('');
+  composerText.current = text;
+  const [unsent, setUnsent] = useState<readonly UnsentMessage[]>([]);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
   const [files, setFiles] = useState<readonly File[]>([]);
@@ -53,7 +59,7 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
       })
       .finally(() => setPending(false));
   }, [client, exerciseBlocking, sessionId, snapshot.conversation, snapshot.focus.activationVersion, snapshot.projectId]);
-  useEffect(() => { setWaitingAfter(null); setMessage(''); }, [sessionId]);
+  useEffect(() => { setWaitingAfter(null); setMessage(''); setUnsent([]); }, [sessionId]);
   const firstAttachment = !snapshot.hadAttachments;
   useEffect(() => {
     if (!firstAttachment) return;
@@ -79,19 +85,36 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
       setPending(false);
       return;
     }
-    setText((current) => current === value ? '' : current);
+    await deliver(command, value, selected.length > 0, true);
+  }
+  async function resend(entry: UnsentMessage) {
+    if (exerciseBlocking) return;
+    setPending(true);
+    setMessage('');
+    // A retryable failure keeps its command; one the server refused is a new request with the same content.
+    await deliver(entry.retryable ? entry.command : { ...entry.command, commandId: newCommandId() }, entry.command.text, false, false);
+  }
+  /**
+   * Sends one prepared command. Every failed message keeps its own command: it goes back to the composer when this is free,
+   * otherwise it stays in the list of unsent messages, so concurrent failures never lose a message.
+   */
+  async function deliver(command: SendTutorMessageRequest, value: string, withFiles: boolean, fromComposer: boolean) {
+    setUnsent((list) => list.filter((entry) => entry.command.commandId !== command.commandId));
+    if (fromComposer) setText((current) => current === value ? '' : current);
     try {
       await client.sendTutorMessage(snapshot.projectId, command);
       failedMessages.current = failedMessages.current.filter((entry) => entry.commandId !== command.commandId);
-      if (selected.length) {
+      if (withFiles) {
         setFiles([]);
         if (fileInput.current) fileInput.current.value = '';
       }
     } catch (error) {
-      if (!(error instanceof MentatApiError) || error.status >= 500) {
-        if (!failedMessages.current.some((entry) => entry.commandId === command.commandId)) failedMessages.current.push(command);
-      }
-      setText((current) => current || value);
+      const retryable = !(error instanceof MentatApiError) || error.status >= 500;
+      if (retryable && !failedMessages.current.some((entry) => entry.commandId === command.commandId)) failedMessages.current.push(command);
+      if (fromComposer && (composerText.current === '' || composerText.current === value)) {
+        composerText.current = value;
+        setText(value);
+      } else setUnsent((list) => [...list.filter((entry) => entry.command.commandId !== command.commandId), { command, retryable }]);
       setMessage(error instanceof MentatApiError && error.code === 'attachment_refused'
         ? error.message
         : error instanceof MentatApiError && error.code === 'provider_disclosure_required'
@@ -169,6 +192,9 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
         <textarea id={`tutor-message-${snapshot.projectId}`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
         <p>Invio per inviare; Maiusc+Invio per andare a capo; Ctrl/⌘+Invio per inviare sempre. Alt+. per fermare il Tutor.</p>
         <button type="submit" disabled={!text.trim()}>Invia</button>
+        {unsent.length > 0 && <ul aria-label="Messaggi non inviati">{unsent.map((entry) => <li key={entry.command.commandId}>
+          <span style={{ whiteSpace: 'pre-wrap' }}>{entry.command.text}</span> <button type="button" aria-label={`Reinvia il messaggio: ${entry.command.text}`} disabled={pending} onClick={() => void resend(entry)}>Reinvia</button>
+        </li>)}</ul>}
         <label htmlFor={`tutor-attachments-${snapshot.projectId}`}>Allega file di testo</label>
         <input ref={fileInput} id={`tutor-attachments-${snapshot.projectId}`} type="file" multiple onChange={(event) => setFiles([...(event.target.files ?? [])])} />
         {files.length > 0 && <ul aria-label="File da inviare">{files.map((file, index) => <li key={`${index}:${file.name}`}>{file.name}</li>)}</ul>}
