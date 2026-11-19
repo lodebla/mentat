@@ -54,12 +54,27 @@ function argumentsOf(message: { content: readonly unknown[] }): unknown {
   try { return JSON.parse(call.arguments) as unknown; } catch { return null; }
 }
 
+/** What a summary would fold now: the summary to extend and the entries it would absorb (none when there is nothing to do). */
+async function pendingFold(input: EnsureSummaryInput): Promise<{ previous: StoredSummary | null; fold: SummarySourceEntry[] }> {
+  const sessionId = input.kind === 'chat' ? null : input.sessionId;
+  const previous = await latestUsableSummary(input.pool, { projectId: input.projectId, kind: input.kind, sessionId, now: input.now() });
+  const uncovered = await readSummarySources(input.pool, { projectId: input.projectId, sessionId, afterSeq: previous?.coveredSeq ?? 0 });
+  if (input.kind === 'compaction') {
+    const plan = planCompaction(uncovered, input.compactionThreshold ?? readLimits().compactionThresholdEntries);
+    return { previous, fold: plan ? uncovered.slice(0, plan.foldCount) : [] };
+  }
+  return { previous, fold: !previous && !uncovered.some((entry) => entry.author === 'learner') ? [] : uncovered };
+}
+
 /**
  * Brings the summary of one scope up to date, outside any transaction. A provider fault or an invalid output never removes
  * an entry or a pending activity: the caller keeps using the log (or the previous summary) and the failure is recorded.
- * Callers of the same scope wait for one another, so concurrent generators share one summary instead of paying for several.
+ * Callers of the same scope wait for one another, so concurrent generators share one summary instead of paying for several;
+ * when there is nothing to fold no connection is held and no lock is taken.
  */
 export async function ensureSummary(input: EnsureSummaryInput): Promise<SummaryResult> {
+  const early = await pendingFold(input);
+  if (early.fold.length === 0) return { summary: early.previous, outcome: 'current' };
   const lock = await input.pool.connect();
   const key = `context-summary:${input.projectId}:${input.kind}:${input.kind === 'chat' ? '' : input.sessionId}`;
   let broken = false;
@@ -75,17 +90,9 @@ export async function ensureSummary(input: EnsureSummaryInput): Promise<SummaryR
 async function refreshSummary(input: EnsureSummaryInput): Promise<SummaryResult> {
   const { pool, kind } = input;
   const sessionId = kind === 'chat' ? null : input.sessionId;
-  const previous = await latestUsableSummary(pool, { projectId: input.projectId, kind, sessionId, now: input.now() });
-  const uncovered = await readSummarySources(pool, { projectId: input.projectId, sessionId, afterSeq: previous?.coveredSeq ?? 0 });
-  let fold: SummarySourceEntry[];
-  if (kind === 'compaction') {
-    const plan = planCompaction(uncovered, input.compactionThreshold ?? readLimits().compactionThresholdEntries);
-    if (!plan) return { summary: previous, outcome: 'current' };
-    fold = uncovered.slice(0, plan.foldCount);
-  } else {
-    fold = uncovered;
-    if (fold.length === 0 || (!previous && !fold.some((entry) => entry.author === 'learner'))) return { summary: previous, outcome: 'current' };
-  }
+  // Read again under the lock: a concurrent caller may have just stored the summary.
+  const { previous, fold } = await pendingFold(input);
+  if (fold.length === 0) return { summary: previous, outcome: 'current' };
   const startedAt = input.now();
   const unavailable = async (failure: string): Promise<SummaryResult> => {
     await recordSummaryAttempt(pool, { accountId: input.accountId, projectId: input.projectId, kind, attemptNumber: 1, modelConfigId: null, outcome: 'unavailable', failure, startedAt, durationMs: null });
