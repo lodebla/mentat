@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -138,6 +139,11 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   delete childEnvironment.MENTAT_TEST_DATABASE_URL;
   childEnvironment.DATABASE_URL = databaseUrl;
   childEnvironment.MENTAT_MASTER_KEY_FILE = masterKeyFile;
+  if (!childEnvironment.MENTAT_BUILD_INFO_FILE) {
+    // The processes refuse to start without build metadata: a test build without commit stands in for local development.
+    childEnvironment.MENTAT_BUILD_INFO_FILE = join(keyringDirectory, 'build-info.json');
+    writeFileSync(childEnvironment.MENTAT_BUILD_INFO_FILE, JSON.stringify({ repositoryUrl: 'https://example.test/mentat', commit: '', version: '0.0.0-test' }));
+  }
   childEnvironment.MENTAT_TEST_MODE = '1';
   childEnvironment.MENTAT_TEST_NOW = testNow;
   childEnvironment.MENTAT_ALLOW_INSECURE_COOKIES = options.allowInsecureCookies === false ? '0' : '1';

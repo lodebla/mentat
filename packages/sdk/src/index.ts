@@ -32,6 +32,8 @@ import {
   ApproveRoadmapRequestSchema,
   SetSearchExclusionRequestSchema,
   ImportRepositoryRequestSchema,
+  CreateLearnMentatProjectRequestSchema,
+  LearnMentatStatusSchema,
   LocalRepositoryListSchema,
   RepositoryFileSchema,
   RepositoryImportReportViewSchema,
@@ -69,6 +71,8 @@ import {
   ModelVerificationSnapshotSchema,
   TelemetryPreferencesSchema,
   type ImportRepositoryRequest,
+  type CreateLearnMentatProjectRequest,
+  type LearnMentatStatus,
   type RepositoryFile,
   type RepositoryImportReportView,
   PersonalProviderStatusSchema,
@@ -516,6 +520,13 @@ export class MentatClient {
       { method: 'POST', body: JSON.stringify(input) },
       AcceptedReceiptSchema,
     );
+  }
+  async getLearnMentatStatus(): Promise<LearnMentatStatus> {
+    return this.request('/api/learn-mentat', { method: 'GET' }, LearnMentatStatusSchema);
+  }
+  async createLearnMentatProject(input: CreateLearnMentatProjectRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(CreateLearnMentatProjectRequestSchema, input)) throw new TypeError('Invalid «Impara Mentat» command.');
+    return this.request('/api/learn-mentat/projects', { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
   }
   async cancelRepositoryImport(projectId: string, input: ArchiveProjectRequest): Promise<CompletedReceipt> {
     if (!Value.Check(ArchiveProjectRequestSchema, input)) throw new TypeError('Invalid cancellation command.');
