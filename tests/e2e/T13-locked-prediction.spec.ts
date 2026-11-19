@@ -137,7 +137,9 @@ test('hides the result until the choice, locks the choice across a second tab an
   await expect(block.getByRole('button', { name: 'Conferma la previsione' })).toHaveCount(0);
 
   // Another tab (here: the API) cannot change the stored choice.
-  const artifactId = ((await client.getProject(projectId)).conversation?.entries.find((entry) => entry.text === message)?.artifacts?.[0])!.artifactId;
+  const stored = (await client.getProject(projectId)).conversation?.entries.find((entry) => entry.text === message)?.artifacts?.[0];
+  if (stored?.type !== 'predict') throw new Error('The prediction block is missing.');
+  const artifactId = stored.artifactId;
   await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId, choice: 1 })).rejects.toMatchObject({ status: 409 });
   await page.reload();
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
