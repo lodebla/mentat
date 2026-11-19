@@ -35,7 +35,7 @@ function shuffle<T>(values: readonly T[]): T[] {
 }
 function solverInput(item: ExerciseItem): unknown {
   const common = { type: item.type, prompt: item.prompt, ...(item.codeExcerpts ? { codeExcerpts: item.codeExcerpts } : {}), ...(item.artifacts ? { artifacts: item.artifacts } : {}), ...(item.hints ? { hints: item.hints } : {}) };
-  if (item.type === 'multiple_choice' || item.type === 'true_false') return { ...common, options: shuffle(item.options.map(({ id, text }) => ({ id, text }))) };
+  if (item.type === 'multiple_choice' || item.type === 'true_false') return { ...common, options: shuffle(item.options.map(({ id, text, codeRef }) => ({ id, text, ...(codeRef ? { codeRef } : {}) }))) };
   if (item.type === 'matching') return { ...common, leftItems: item.leftItems.map(({ id, text }) => ({ id, text })), rightOptions: shuffle(item.rightOptions.map(({ id, text }) => ({ id, text }))) };
   if (item.type === 'completion') return { ...common, spaces: item.spaces.map(({ id, options }) => ({ id, ...(options ? { options: shuffle(options.map(({ id: optionId, text }) => ({ id: optionId, text }))) } : {}) })) };
   return common;

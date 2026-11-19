@@ -116,6 +116,7 @@ export function createRepositoryReader(pool: Pool | PoolClient, accountId: strin
            FROM repository_snapshot_files f JOIN repository_contents c ON c.account_id=f.account_id AND c.digest=f.digest
            CROSS JOIN LATERAL unnest(string_to_array(c.search_text, E'\\n')) WITH ORDINALITY line(text, number)
            WHERE f.account_id=$1 AND f.snapshot_id=(SELECT snapshot.id ${scope}) AND f.kind='file'
+             AND NOT EXISTS (SELECT 1 ${attachmentScope} AND a.logical_path=f.path)
              AND ($4::text IS NULL OR f.path=$4 OR starts_with(f.path, $4 || '/'))
              AND c.search_text ${operator} $3 AND line.text ${operator} $3
            ORDER BY f.path, line.number LIMIT 50`, [accountId, projectId, pattern, args.path || null]) : { rows: [] };
@@ -191,7 +192,8 @@ export function createRepositoryReader(pool: Pool | PoolClient, accountId: strin
           citations.push({ path: reference.path, kind: 'file', source, ...excerpt(attached.text, reference) });
           continue;
         }
-        if (inAttachmentFolder(reference.path) && checked.kind === 'directory') {
+        // Only the virtual root is the attachments folder; a repository folder below `allegati/` is a normal copy folder.
+        if (reference.path.replace(/\/$/, '') === ATTACHMENTS_FOLDER && (await activeAttachments()).length > 0) {
           citations.push({ path: ATTACHMENTS_FOLDER, kind: 'directory' });
           continue;
         }
