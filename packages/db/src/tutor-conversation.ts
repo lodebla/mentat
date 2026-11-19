@@ -206,21 +206,24 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
       return { kind: 'accepted', receipt, queueWorkId: null };
     }
     let confirmedReads: unknown[] = [];
+    // A retried return turn keeps the fact it had to comment on, under a key of its own (the original key deduplicates the original delivery).
+    let retriedReturn: { exerciseId: string; kind: ExerciseReturnKind } | null = null;
     if (retry) {
-      const latest = await scope.client.query<{ status: string; confirmed_reads: unknown[] }>(
-        `SELECT t.status, t.confirmed_reads FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id=t.id
+      const latest = await scope.client.query<{ status: string; confirmed_reads: unknown[]; exercise_id: string | null; trigger_key: string | null }>(
+        `SELECT t.status, t.confirmed_reads, t.exercise_id, t.trigger_key FROM tutor_turns t LEFT JOIN tutor_entries e ON e.turn_id=t.id
          WHERE t.session_id=$1 GROUP BY t.id ORDER BY
            (SELECT max(event.seq) FROM project_events event WHERE event.project_id=t.project_id AND event.refs->>'turnId'=t.id::text) DESC NULLS LAST,
            max(e.seq) DESC NULLS LAST, t.started_at DESC LIMIT 1`, [sessionId]);
       if (latest.rows[0]?.status !== 'failed') return { kind: 'invalid_request', message: 'No failed tutor turn to retry.' };
       confirmedReads = latest.rows[0].confirmed_reads;
+      if (latest.rows[0].exercise_id) retriedReturn = { exerciseId: latest.rows[0].exercise_id, kind: exerciseReturnKind(latest.rows[0].trigger_key) };
     } else if (text === undefined) {
       const existing = await scope.client.query<{ id: string }>('SELECT id FROM tutor_turns WHERE session_id = $1 LIMIT 1', [sessionId]);
       if (existing.rows[0]) return { kind: 'conflict', conflictType: 'tutor_already_started', factId: existing.rows[0].id, message: 'The conversation has already started.' };
     }
     const turnId = randomUUID();
     let entryId: string | undefined;
-    await scope.client.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at, confirmed_reads) VALUES ($1,$2,$3,$4,$5,'accepted',$6,$7::jsonb)", [turnId, sessionId, projectId, accountId, version, now, JSON.stringify(confirmedReads)]);
+    await scope.client.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at, confirmed_reads, exercise_id, trigger_key) VALUES ($1,$2,$3,$4,$5,'accepted',$6,$7::jsonb,$8,$9)", [turnId, sessionId, projectId, accountId, version, now, JSON.stringify(confirmedReads), retriedReturn?.exerciseId ?? null, retriedReturn ? `${retriedReturn.kind}:retry:${turnId}` : null]);
     await scope.client.query("UPDATE tutor_entries SET turn_id=$2, delivery_status='delivered' WHERE session_id=$1 AND delivery_status='queued'", [sessionId, turnId]);
     if (text !== undefined) {
       entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: 'delivered' });
@@ -266,27 +269,74 @@ export async function deliverQueuedTutorMessages(client: PoolClient, sessionId: 
   return turnId;
 }
 
-/**
- * The outcome (or the technical failure of one evaluation run) of an exercise the Tutor administered starts exactly one
- * Tutor turn, which also takes the queued messages. Caller holds the project lock; `trigger_key` makes a redelivery a no-op.
- * An exercise of a session that is no longer active starts nothing: it is seen when that node is resumed.
- */
-export async function startExerciseReturnTurn(client: PoolClient, input: { exerciseId: string; trigger: { kind: 'outcome' } | { kind: 'failure'; evaluationRunId: string }; now: Date }): Promise<string | null> {
-  const found = await client.query<{ project_id: string; account_id: string; session_id: string; activation_version: number }>(
+/** What a return turn comments on: the outcome of an exercise or the technical failure of one evaluation run. */
+export type ExerciseReturnKind = 'outcome' | 'failure';
+
+/** The kind is the prefix of the trigger key (`outcome:…`, `failure:…`; a retried return turn adds `:retry:<turnId>`). */
+export function exerciseReturnKind(triggerKey: string | null): ExerciseReturnKind {
+  return triggerKey?.startsWith('failure:') ? 'failure' : 'outcome';
+}
+
+interface ReturnTarget { project_id: string; account_id: string; session_id: string; activation_version: number }
+
+async function findReturnTarget(client: PoolClient, exerciseId: string): Promise<ReturnTarget | null> {
+  const found = await client.query<ReturnTarget>(
     `SELECT a.project_id, a.account_id, a.session_id, p.activation_version FROM exercise_administrations a
      JOIN learning_sessions s ON s.id=a.session_id AND s.status='active' JOIN projects p ON p.id=a.project_id
-     WHERE a.id=$1 AND a.tutor_turn_id IS NOT NULL`, [input.exerciseId]);
-  const row = found.rows[0];
-  if (!row) return null;
+     WHERE a.id=$1 AND a.tutor_turn_id IS NOT NULL`, [exerciseId]);
+  return found.rows[0] ?? null;
+}
+
+async function insertReturnTurn(client: PoolClient, row: ReturnTarget, exerciseId: string, key: string, now: Date): Promise<string | null> {
   const turnId = randomUUID();
-  const key = input.trigger.kind === 'outcome' ? `outcome:${input.exerciseId}` : `failure:${input.trigger.evaluationRunId}`;
   const inserted = await client.query(
     `INSERT INTO tutor_turns (id,session_id,project_id,account_id,activation_version,status,started_at,exercise_id,trigger_key)
      VALUES ($1,$2,$3,$4,$5,'accepted',$6,$7,$8) ON CONFLICT (trigger_key) WHERE trigger_key IS NOT NULL DO NOTHING`,
-    [turnId, row.session_id, row.project_id, row.account_id, row.activation_version, input.now, input.exerciseId, key]);
+    [turnId, row.session_id, row.project_id, row.account_id, row.activation_version, now, exerciseId, key]);
   if (!inserted.rowCount) return null;
-  await publishStartedTurn(client, row.project_id, row.session_id, turnId, input.now);
+  await publishStartedTurn(client, row.project_id, row.session_id, turnId, now);
   return turnId;
+}
+
+/**
+ * The outcome (or the technical failure of one evaluation run) of an exercise the Tutor administered starts exactly one
+ * Tutor turn, which also takes the queued messages. Caller holds the project lock; `trigger_key` makes a redelivery a no-op.
+ * A session has one active turn: if one is still running, the return is stored and starts when that turn ends
+ * (`startDeferredExerciseReturn`), so the commit of the outcome never depends on the free place.
+ * An exercise of a session that is no longer active starts nothing: it is seen when that node is resumed.
+ */
+export async function startExerciseReturnTurn(client: PoolClient, input: { exerciseId: string; trigger: { kind: 'outcome' } | { kind: 'failure'; evaluationRunId: string }; now: Date }): Promise<string | null> {
+  const row = await findReturnTarget(client, input.exerciseId);
+  if (!row) return null;
+  const key = input.trigger.kind === 'outcome' ? `outcome:${input.exerciseId}` : `failure:${input.trigger.evaluationRunId}`;
+  const active = await client.query("SELECT 1 FROM tutor_turns WHERE session_id=$1 AND status IN ('accepted','running')", [row.session_id]);
+  if (active.rowCount) {
+    await client.query(
+      `INSERT INTO tutor_deferred_returns (trigger_key, session_id, exercise_id, created_at)
+       SELECT $1,$2,$3,$4 WHERE NOT EXISTS (SELECT 1 FROM tutor_turns WHERE trigger_key=$1) ON CONFLICT (trigger_key) DO NOTHING`,
+      [key, row.session_id, input.exerciseId, input.now]);
+    return null;
+  }
+  return insertReturnTurn(client, row, input.exerciseId, key, input.now);
+}
+
+/**
+ * Starts the oldest return that waited for the end of a Tutor turn of this session, if nothing else is active or open.
+ * Caller holds the project lock and has just ended the turn that was active. It also takes the queued messages.
+ */
+export async function startDeferredExerciseReturn(client: PoolClient, sessionId: string, now: Date): Promise<string | null> {
+  const due = await client.query<{ trigger_key: string; exercise_id: string }>(
+    `SELECT d.trigger_key, d.exercise_id FROM tutor_deferred_returns d JOIN learning_sessions s ON s.id=d.session_id AND s.status='active'
+     WHERE d.session_id=$1
+       AND NOT EXISTS (SELECT 1 FROM tutor_turns WHERE session_id=$1 AND status IN ('accepted','running'))
+       AND NOT EXISTS (SELECT 1 FROM exercise_administrations WHERE project_id=s.project_id
+         AND (session_id=$1 OR session_id IS NULL) AND evaluation_status IN ('awaiting_answer','pending'))
+     ORDER BY d.created_at, d.trigger_key LIMIT 1`, [sessionId]);
+  const next = due.rows[0];
+  if (!next) return null;
+  await client.query('DELETE FROM tutor_deferred_returns WHERE trigger_key=$1', [next.trigger_key]);
+  const row = await findReturnTarget(client, next.exercise_id);
+  return row ? insertReturnTurn(client, row, next.exercise_id, next.trigger_key, now) : null;
 }
 
 /** The exercise could not be administered (no suitable item and no generation): the held messages go to a normal turn. */
@@ -329,7 +379,7 @@ export async function stopTutor(pool: Pool, input: { accountId: string; projectI
            COALESCE((SELECT partial_text FROM provider_attempts WHERE tutor_turn_id=$4 AND NOT partial_text_retracted ORDER BY attempt_number DESC LIMIT 1),''),true,true)`,
         [entryId, sessionId, projectId, turnId]);
       await scope.client.query("UPDATE provider_attempts SET status='failed',attempt_class='failed',cause='stopped',completed_at=$2 WHERE tutor_turn_id=$1 AND status='sending'", [turnId, now]);
-      const nextTurnId = await deliverQueuedTutorMessages(scope.client, sessionId, now);
+      const nextTurnId = await startDeferredExerciseReturn(scope.client, sessionId, now) ?? await deliverQueuedTutorMessages(scope.client, sessionId, now);
       if (nextTurnId) refs.nextTurnId = nextTurnId;
       const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId, sessionId) });
       seq = event.seq;
