@@ -121,6 +121,7 @@ export {
   CLOSED_SCORER_VERSION,
   ClosedAnswerSchema,
   EXERCISE_ENGINE_VERSION,
+  exerciseCodeRefs,
   ExerciseItemSchema,
   ReviewerVerdictSchema,
   convertCriteriaToOutcome,

@@ -26,6 +26,9 @@ import {
   RequestRoadmapPatchSchema,
   PrepareExerciseRequestSchema,
   AdministerExerciseRequestSchema,
+  ChoosePretestRequestSchema,
+  StopPretestRequestSchema,
+  RequestTestOutRequestSchema,
   ApproveRoadmapRequestSchema,
   SetSearchExclusionRequestSchema,
   ImportRepositoryRequestSchema,
@@ -43,6 +46,10 @@ import {
   StartTutorRequestSchema,
   StopTutorRequestSchema,
   StopTutorReceiptSchema,
+  RecordArtifactInteractionRequestSchema,
+  RecordArtifactInteractionReceiptSchema,
+  type RecordArtifactInteractionRequest,
+  type RecordArtifactInteractionReceipt,
   type StopTutorRequest,
   type StopTutorReceipt,
   ProjectSnapshotSchema,
@@ -93,6 +100,9 @@ import {
   type RequestRoadmapPatch,
   type PrepareExerciseRequest,
   type AdministerExerciseRequest,
+  type ChoosePretestRequest,
+  type StopPretestRequest,
+  type RequestTestOutRequest,
   type ApproveRoadmapRequest,
   type SetSearchExclusionRequest,
   type ActivateSessionRequest,
@@ -439,6 +449,26 @@ export class MentatClient {
       { method: 'POST', body: JSON.stringify(input) }, CommandReceiptSchema);
   }
 
+  /** Initial pretest offer: start (also a new run from the menu), skip, or ask for the next question. */
+  async choosePretest(projectId: string, input: ChoosePretestRequest): Promise<CompletedReceipt | AcceptedReceipt> {
+    if (!Value.Check(ChoosePretestRequestSchema, input)) throw new TypeError('Invalid pretest choice command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/choose_pretest`,
+      { method: 'POST', body: JSON.stringify(input) }, CommandReceiptSchema);
+  }
+
+  async stopPretest(projectId: string, input: StopPretestRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(StopPretestRequestSchema, input)) throw new TypeError('Invalid pretest stop command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/stop_pretest`,
+      { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+
+  /** Explicit test-out of one node, or its next trial with `next: true`; never opens a learning session. */
+  async requestTestOut(projectId: string, input: RequestTestOutRequest): Promise<CompletedReceipt | AcceptedReceipt> {
+    if (!Value.Check(RequestTestOutRequestSchema, input)) throw new TypeError('Invalid test-out command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/request_test_out`,
+      { method: 'POST', body: JSON.stringify(input) }, CommandReceiptSchema);
+  }
+
   async approveRoadmap(projectId: string, input: ApproveRoadmapRequest): Promise<CompletedReceipt> {
     if (!Value.Check(ApproveRoadmapRequestSchema, input)) throw new TypeError('Invalid roadmap approval command.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/approve_roadmap`,
@@ -547,6 +577,15 @@ export class MentatClient {
       `/api/projects/${encodeURIComponent(projectId)}/commands/stop_turn`,
       { method: 'POST', body: JSON.stringify(input) },
       StopTutorReceiptSchema,
+    );
+  }
+  /** Records the step reached in a block or the control values of an interactive chart; both come back after a reload. Never evidence. */
+  async recordArtifactInteraction(projectId: string, input: RecordArtifactInteractionRequest): Promise<RecordArtifactInteractionReceipt> {
+    if (!Value.Check(RecordArtifactInteractionRequestSchema, input)) throw new TypeError('Invalid artifact interaction command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/record_artifact_interaction`,
+      { method: 'POST', body: JSON.stringify(input) },
+      RecordArtifactInteractionReceiptSchema,
     );
   }
   async startTutor(projectId: string, input: StartTutorRequest): Promise<AcceptedReceipt> {

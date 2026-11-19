@@ -107,6 +107,11 @@ export const LearnerExerciseItemSchema = Type.Object({
   level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
   prompt: Type.String(), estimatedDurationSeconds: Type.Integer({ minimum: 1 }),
   snapshotId: Type.Optional(Type.String()),
+  /** Lines the exercise cites, embedded when the item was prepared: from the copy `snapshotId`, or from an attachment whose identity `source` keeps. The exercise needs no source. */
+  codeExcerpts: Type.Optional(Type.Array(Type.Object({
+    path: Type.String(), startLine: Type.Integer({ minimum: 1 }), endLine: Type.Integer({ minimum: 1 }), content: Type.String(),
+    source: Type.Optional(Type.Object({ sourceKind: Type.Literal('attachment'), attachmentId: Type.String(), digest: Type.String(), derivation: Type.Literal('quoted_passage') }, { additionalProperties: false })),
+  }, { additionalProperties: false }))),
   artifacts: Type.Optional(Type.Array(Type.Object({ type: Type.String(), goal: Type.String() }, { additionalProperties: false }))),
   multiple: Type.Optional(Type.Boolean()),
   instruction: Type.Optional(Type.Literal('Seleziona tutte le risposte corrette')),

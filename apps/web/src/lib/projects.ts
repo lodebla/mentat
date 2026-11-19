@@ -6,7 +6,7 @@ import type {
   RepositoryImportState,
   RepositoryReference,
 } from '@mentat/contract';
-import { buildExerciseView, readConversation, readProjectAttachments, readProjectSessionFocus, type DatabaseConnection } from '@mentat/db';
+import { buildExerciseView, readConversation, readPretestView, readProjectAttachments, readProjectSessionFocus, readTestOutView, type DatabaseConnection } from '@mentat/db';
 
 interface ProjectSnapshotRow {
   id: string;
@@ -178,6 +178,8 @@ export async function readProjectSnapshot(
         WHERE m.project_id = $1 AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.proposal->'targets') t WHERE t->>'id' = m.target_id AND t->>'revision' = m.target_revision)
         ORDER BY m.target_id`, [projectId],
     );
+    const pretest = await readPretestView(client, projectId, new Date());
+    const testOut = await readTestOutView(client, projectId);
     const repositorySource = project.source_id && project.source_url && project.source_ref
       && project.snapshot_id && project.snapshot_commit && project.snapshot_ref
       && project.snapshot_created_at && project.snapshot_counts && project.snapshot_report
@@ -241,6 +243,8 @@ export async function readProjectSnapshot(
       exercises: exercises.filter((view) => view !== null) as NonNullable<ProjectSnapshot['exercises']>,
       ...(learning.rows[0] ? { learning: learning.rows[0].learning } : {}),
       memory: memory.rows.map(({ view }) => view),
+      ...(pretest ? { pretest: pretest as NonNullable<ProjectSnapshot['pretest']> } : {}),
+      ...(testOut ? { testOut: testOut as NonNullable<ProjectSnapshot['testOut']> } : {}),
       ...(project.performance_version !== null && project.performance_confirmed !== null
         ? { performances: {
             version: project.performance_version, confirmed: project.performance_confirmed,

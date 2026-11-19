@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { ExerciseAnswer, ExerciseView, LearnerExerciseItem, PerceivedDifficultyChoice } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import type { ExerciseItem } from '@mentat/engine';
+import { NumberedCode } from './code-citations';
 
 function answerText(item: LearnerExerciseItem, response: Record<string, unknown>): string {
   if (response.type === 'open_short') return String(response.text ?? '');
@@ -70,9 +71,12 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
   const [asking, setAsking] = useState(false);
   const [question, setQuestion] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
+  const difficultyGroup = useRef<HTMLDivElement>(null);
+  const headingId = useId();
   const answerCommand = useRef<{ commandId: string; exerciseId: string; answer: ExerciseAnswer } | null>(null);
   const difficultyCommand = useRef<{ commandId: string; exerciseId: string; choice: PerceivedDifficultyChoice } | null>(null);
-  useEffect(() => { heading.current?.focus(); }, [exercise.phase]);
+  const clarificationCommand = useRef<{ commandId: string; exerciseId: string; question: string; draft: string } | null>(null);
+  useEffect(() => { (exercise.phase === 'difficulty_pending' ? difficultyGroup : heading).current?.focus(); }, [exercise.phase]);
   useEffect(() => {
     if (exercise.phase !== 'evaluating') return;
     const start = Date.now();
@@ -110,18 +114,33 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
   async function askClarification() {
     if (busy || !question.trim()) return;
     setBusy(true); setMessage('');
-    const draft = item?.type === 'open_short' ? text : JSON.stringify({ selected, values });
+    // An uncertain outcome (the server may have stored the round) is retried with the same command and payload;
+    // a different question is a new request.
+    const prior = clarificationCommand.current;
+    const command = prior && prior.exerciseId === exercise.exerciseId && prior.question === question
+      ? prior
+      : { commandId: newCommandId(), exerciseId: exercise.exerciseId, question, draft: item?.type === 'open_short' ? text : JSON.stringify({ selected, values }) };
+    clarificationCommand.current = command;
     try {
-      await client.askExerciseClarification(exercise.projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId, question, draft });
+      await client.askExerciseClarification(exercise.projectId, command);
+      clarificationCommand.current = null;
       setAsking(false); setQuestion('');
-    } catch { setMessage('Richiesta di chiarimento non inviata. Riprova.'); }
+    } catch (error) {
+      if (error instanceof MentatApiError && error.status < 500) clarificationCommand.current = null;
+      setMessage('Richiesta di chiarimento non inviata. Riprova.');
+    }
     finally { setBusy(false); }
   }
   function keyDown(event: KeyboardEvent<HTMLFormElement>) {
-    if (event.key === 'Escape') { setPrepared(false); return; }
-    if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.shiftKey || !hasAnswer) return;
+    // Esc only leaves the prepared state while one exists: otherwise it keeps closing the enclosing study screen.
+    if (event.key === 'Escape') { if (prepared) { event.preventDefault(); setPrepared(false); } return; }
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.shiftKey) return;
+    const command = event.ctrlKey || event.metaKey;
+    // A plain Enter on a button keeps its native meaning (click); only Ctrl/⌘+Enter is a shortcut from anywhere in the form.
+    if (!command && event.target instanceof HTMLButtonElement) return;
     event.preventDefault();
-    if (event.ctrlKey || event.metaKey || prepared) void submit({ kind: 'answer', response });
+    if (!hasAnswer) return;
+    if (command || prepared) void submit({ kind: 'answer', response });
     else setPrepared(true);
   }
   const resultTitle = exercise.phase === 'evaluated' ? exercise.evidence.label ?? (exercise.answer.kind === 'dont_know' ? 'Non risposta: hai scelto «Non lo so»' : { pass: 'Corretta', partial: 'In parte', fail: 'Errata' }[exercise.evidence.outcome]) : '';
@@ -129,11 +148,18 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
   const elements = exercise.phase === 'evaluated' && solution ? elementResults(solution, exercise.answer) : [];
   const clarifying = exercise.phase === 'awaiting_answer' && exercise.subphase === 'clarification';
   return <section className="exercise-panel" aria-label="Esercizio" data-testid="exercise-panel" data-exercise-id={exercise.exerciseId}>
-    <h3 ref={heading} tabIndex={-1}>{exercise.phase === 'difficulty_pending' ? 'Quanto ti è sembrato difficile?' : exercise.phase === 'evaluated' ? resultTitle : item.prompt}</h3>
+    <h3 id={headingId} ref={heading} tabIndex={-1}>{exercise.phase === 'difficulty_pending' ? 'Quanto ti è sembrato difficile?' : exercise.phase === 'evaluated' ? resultTitle : item.prompt}</h3>
+    <p role="status" className="visually-hidden" data-testid="exercise-announcement">{exercise.phase === 'evaluating' ? 'Valutazione in corso.' : exercise.phase === 'evaluated' ? 'Esito pronto.' : ''}</p>
     {exercise.difficultyNotice === 'band_unavailable' && <p>Fascia richiesta non disponibile: viene usata quella idonea più vicina.</p>}
     {exercise.phase === 'awaiting_answer' && <>
       <p>Circa {item.estimatedDurationSeconds} secondi. Durante la prova il Tutor non fornisce aiuti.</p>
       {item.instruction && <p>{item.instruction}</p>}
+      {item.codeExcerpts && <section aria-label="Codice citato" data-testid="exercise-code-excerpts">
+        {item.codeExcerpts.map((excerpt) => <figure key={`${excerpt.path}:${excerpt.startLine}`} style={{ marginInline: 0, minWidth: 0 }}>
+          <figcaption>{excerpt.path}:{excerpt.startLine}–{excerpt.endLine}</figcaption>
+          <NumberedCode content={excerpt.content} startLine={excerpt.startLine} />
+        </figure>)}
+      </section>}
       {exercise.clarifications && <ol className="exercise-clarifications" aria-label="Chiarimenti sulla domanda" data-testid="exercise-clarifications">
         {exercise.clarifications.map((round) => <li key={round.clarificationId} data-testid={`exercise-clarification-${round.round}`}>
           <p>La tua domanda: {round.question}</p>
@@ -143,16 +169,18 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
         </li>)}
       </ol>}
       <form onKeyDown={keyDown} onSubmit={(event) => { event.preventDefault(); if (hasAnswer) void submit({ kind: 'answer', response }); }}>
-        <fieldset disabled={busy || clarifying}>
+        <fieldset disabled={busy || clarifying} onClick={() => setPrepared(false)}>
           <legend>La tua risposta</legend>
           {(item.type === 'multiple_choice' || item.type === 'true_false') && item.options?.map((option) => <label key={option.id}>
             <input data-testid={`exercise-option-${option.id}`} type={item.type === 'true_false' || !item.multiple ? 'radio' : 'checkbox'} name={`exercise-${exercise.exerciseId}`} checked={selected.includes(option.id)} onChange={(event) => { setPrepared(false); setSelected(item.type === 'true_false' || !item.multiple ? [option.id] : event.target.checked ? [...selected, option.id] : selected.filter((id) => id !== option.id)); }} /> {option.text}
+            {typeof option.codeRef?.path === 'string' && option.codeRef.path !== option.text && <> <code>{option.codeRef.path}{typeof option.codeRef.startLine === 'number' ? `:${option.codeRef.startLine}–${String(option.codeRef.endLine ?? option.codeRef.startLine)}` : ''}</code></>}
           </label>)}
           {item.type === 'matching' && item.leftItems?.map((left) => <label key={left.id}>{left.text}<select aria-label={left.text} data-testid={`exercise-match-${left.id}`} value={values[left.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [left.id]: event.target.value }); }}><option value="">Scegli una corrispondenza</option>{item.rightOptions?.map((right) => <option key={right.id} value={right.id} disabled={Object.entries(values).some(([id, value]) => id !== left.id && value === right.id)}>{right.text}</option>)}</select></label>)}
           {item.type === 'completion' && item.spaces?.map((space) => <label key={space.id}>Spazio {space.id}{space.options ? <select aria-label={`Spazio ${space.id}`} data-testid={`exercise-space-${space.id}`} value={values[space.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [space.id]: event.target.value }); }}><option value="">Scegli una risposta</option>{space.options.map((option) => <option key={option.id} value={option.id}>{option.text}</option>)}</select> : <input data-testid={`exercise-space-${space.id}`} value={values[space.id] ?? ''} onChange={(event) => { setPrepared(false); setValues({ ...values, [space.id]: event.target.value }); }} />}</label>)}
           {item.type === 'open_short' && <label>Risposta<textarea data-testid="exercise-open-answer" maxLength={10000} value={text} onChange={(event) => { setPrepared(false); setText(event.target.value); }} /></label>}
         </fieldset>
-        <p>{prepared ? 'Risposta pronta: premi di nuovo Invio per inviare, oppure Esc per modificarla.' : 'Invio prepara; un secondo Invio conferma. Ctrl/⌘+Invio invia subito.'}</p>
+        <p role="status" data-testid="exercise-prepared">{prepared ? 'Pronta: premi Invio per inviare · Esc per modificare' : ''}</p>
+        <p>{item.type === 'open_short' ? 'Invio prepara la risposta, un secondo Invio la invia; Maiusc+Invio va a capo; Ctrl/⌘+Invio invia subito.' : 'Invio prepara la risposta, un secondo Invio la invia; Ctrl/⌘+Invio invia subito.'}</p>
         <button data-testid="exercise-submit" type="submit" disabled={busy || clarifying || !hasAnswer}>Invia</button>
         <button data-testid="exercise-dont-know" type="button" disabled={busy || clarifying} onClick={() => void submit({ kind: 'dont_know' })}>Non lo so</button>
         <button data-testid="exercise-unclear" type="button" disabled={busy || clarifying} aria-expanded={asking} onClick={() => setAsking(!asking)}>La domanda non è chiara</button>
@@ -160,13 +188,13 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
       {asking && !clarifying && <form className="exercise-clarification-request" onSubmit={(event) => { event.preventDefault(); void askClarification(); }}>
         <label>Cosa non hai capito?<textarea data-testid="exercise-clarification-question" required maxLength={2000} value={question} onChange={(event) => setQuestion(event.target.value)} /></label>
         <button data-testid="exercise-clarification-send" type="submit" disabled={busy || !question.trim()}>Chiedi un chiarimento</button>
-        <button type="button" onClick={() => { setAsking(false); setQuestion(''); }}>Annulla</button>
+        <button data-testid="exercise-clarification-cancel" type="button" onClick={() => { clarificationCommand.current = null; setAsking(false); setQuestion(''); }}>Annulla</button>
       </form>}
     </>}
-    {exercise.phase === 'difficulty_pending' && <div className="exercise-difficulty" role="group" aria-label="Difficoltà percepita">{([['easy', 'Facile'], ['effortful', 'Impegnativo'], ['very_hard', 'Molto difficile'], ['cannot_say', 'Non so dirlo']] as const).map(([choice, label]) => <button data-testid={`exercise-difficulty-${choice}`} type="button" key={choice} disabled={busy} onClick={() => void difficulty(choice)}>{label}</button>)}</div>}
-    {exercise.phase === 'evaluating' && <p role="status" data-testid="exercise-evaluating">Valutazione in corso… {elapsed} s</p>}
+    {exercise.phase === 'difficulty_pending' && <div ref={difficultyGroup} tabIndex={-1} className="exercise-difficulty" role="group" aria-labelledby={headingId} data-testid="exercise-difficulty">{([['easy', 'Facile'], ['effortful', 'Impegnativo'], ['very_hard', 'Molto difficile'], ['cannot_say', 'Non so dirlo']] as const).map(([choice, label]) => <button data-testid={`exercise-difficulty-${choice}`} type="button" key={choice} disabled={busy} onClick={() => void difficulty(choice)}>{label}</button>)}</div>}
+    {exercise.phase === 'evaluating' && <p data-testid="exercise-evaluating">Valutazione in corso… <span aria-hidden="true">{elapsed} s</span></p>}
     {exercise.phase === 'evaluating' && providerBusy && <p role="status" data-testid="exercise-provider-busy">{providerBusy}</p>}
-    {exercise.phase === 'evaluated' && <div role="status" data-testid="exercise-result">
+    {exercise.phase === 'evaluated' && <div data-testid="exercise-result">
       {exercise.evidence.note && <p data-testid="exercise-result-note">{exercise.evidence.note}</p>}
       <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10" />{exercise.evidence.outcome === 'pass' ? <path d="m7 12 3 3 7-7" /> : exercise.evidence.outcome === 'partial' ? <path d="M6 12h12" /> : <path d="m8 8 8 8m0-8-8 8" />}</svg>
       {elements.length > 0 ? <table className="exercise-element-results" aria-label="Risposte e soluzioni per elemento">

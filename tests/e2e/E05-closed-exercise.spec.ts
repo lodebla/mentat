@@ -83,10 +83,9 @@ test('a pool exercise replaces the composer, requires difficulty and shows the o
     await page.reload();
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
     await expect(panel.getByText('Quanto ti è sembrato difficile?')).toBeVisible();
-    await Promise.all([
-      expect(panel.getByTestId('exercise-evaluating')).toContainText(/Valutazione in corso… \d+ s/),
-      panel.getByRole('button', { name: 'Non so dirlo', exact: true }).click(),
-    ]);
+    // A closed answer is graded by code in milliseconds, so the in-progress indicator may never be painted here:
+    // tests/e2e/E09-open-reviewer.spec.ts asserts it while the reviewer is held.
+    await panel.getByRole('button', { name: 'Non so dirlo', exact: true }).click();
     await expect(panel.getByText('Corretta', { exact: true })).toBeVisible();
     await expect(panel.getByText('La tua risposta: LEFT JOIN')).toBeVisible();
     await expect(panel.getByText('Soluzione: LEFT JOIN')).toBeVisible();

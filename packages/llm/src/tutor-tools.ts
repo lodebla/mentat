@@ -110,10 +110,10 @@ export type ReadFileArgs = Static<typeof ReadFileArgsSchema>;
 export type SearchCodeArgs = Static<typeof SearchCodeArgsSchema>;
 
 export const REPOSITORY_TUTOR_TOOLS: readonly TutorToolDefinition[] = [
-  { name: 'list_files', kind: 'internal', description: 'Elenca i file della copia corrente, inclusi alias e voci escluse con motivo.', parameters: ListFilesArgsSchema },
-  { name: 'read_file', kind: 'internal', description: 'Leggi al massimo 300 righe della copia corrente, mai voci escluse.', parameters: ReadFileArgsSchema,
+  { name: 'list_files', kind: 'internal', description: 'Elenca i file della copia corrente, inclusi alias e voci escluse con motivo, e gli allegati attivi del progetto nella cartella allegati/.', parameters: ListFilesArgsSchema },
+  { name: 'read_file', kind: 'internal', description: 'Leggi al massimo 300 righe di un file della copia corrente o di un allegato (allegati/<nome>), mai voci escluse.', parameters: ReadFileArgsSchema,
     refine: (args: ReadFileArgs) => args.endLine !== undefined && args.endLine < (args.startLine ?? 1) ? 'endLine non può precedere startLine' : undefined },
-  { name: 'search_code', kind: 'internal', description: 'Cerca nella copia corrente: massimo 50 risultati, senza esclusi o duplicati alias.', parameters: SearchCodeArgsSchema },
+  { name: 'search_code', kind: 'internal', description: 'Cerca nella copia corrente e negli allegati attivi: massimo 50 risultati, senza esclusi o duplicati alias.', parameters: SearchCodeArgsSchema },
 ];
 
 export type CodeRefArgs = Static<typeof CodeRefSchema>;
@@ -137,6 +137,10 @@ export interface TutorToolDefinition {
 
 function refineArtifact(args: ArtifactArgs): string | undefined {
   const { artifact } = args;
+  if (artifact.type === 'steps') {
+    const blank = artifact.steps.findIndex((step) => step.text.trim() === '');
+    return blank === -1 ? undefined : `/artifact/steps/${blank}/text non può essere vuoto`;
+  }
   if (artifact.type !== 'compare') return undefined;
   const complete =
     artifact.cells.length === artifact.criteria.length &&

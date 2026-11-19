@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { render } from 'pele';
 import type { StaticArtifact } from '@mentat/contract';
+import { InteractiveChartDisplay } from './interactive-chart';
 
-export function StaticArtifactDisplay({ artifact }: { artifact: StaticArtifact }) {
+/** `projectId` lets an interactive chart save the learner's control values. */
+export function StaticArtifactDisplay({ artifact, projectId }: { artifact: StaticArtifact; projectId?: string }) {
   const [chartSvg, setChartSvg] = useState<string | null>(null);
   useEffect(() => {
     if (artifact.type !== 'chart' || artifact.status !== 'ready' || !artifact.source) return;
@@ -23,6 +25,7 @@ export function StaticArtifactDisplay({ artifact }: { artifact: StaticArtifact }
       return svg;
     } catch { return null; }
   }, [artifact, chartSvg]);
+  if (artifact.type === 'interactive_chart' && artifact.status === 'ready' && projectId) return <InteractiveChartDisplay artifact={artifact} projectId={projectId} />;
   if (artifact.status === 'pending') return <p role="status">{artifact.note}</p>;
   if (artifact.status === 'fallback') return <p>{artifact.note}</p>;
   return <figure className="static-artifact" style={{ marginInline: 0, maxWidth: '100%' }} aria-label={artifact.semanticSummary}>

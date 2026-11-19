@@ -14,10 +14,16 @@ export async function requestExercisePreparation(client: PoolClient, input: Prep
     const existing = await client.query('SELECT 1 FROM exercise_preparations WHERE project_id=$1 AND target_id=$2 AND target_revision=$3 AND level=$4 AND unlock_ordinal=$5', [input.projectId, input.target.id, input.target.revision, input.level, input.unlockOrdinal]);
     if (existing.rowCount) return null;
   } else {
-    const existing = await client.query<{ work_id: string; status: string }>(`SELECT p.work_id, p.status FROM exercise_preparations p JOIN work_items w ON w.id=p.work_id WHERE p.project_id=$1 AND p.target_id=$2 AND p.target_revision=$3 AND p.level=$4 AND ($5::text IS NULL OR p.difficulty_band=$5 OR p.difficulty_band IS NULL) ORDER BY (p.status='pending') DESC, w.accepted_seq DESC, w.accepted_at DESC LIMIT 1`, [input.projectId, input.target.id, input.target.revision, input.level, input.priority === 'interactive' ? null : input.difficultyBand ?? null]);
+    // A failed or held pool preparation never blocks an interactive request: only a failed request stops automatic retries.
+    const existing = await client.query<{ work_id: string; status: string }>(`SELECT p.work_id, p.status FROM exercise_preparations p JOIN work_items w ON w.id=p.work_id WHERE p.project_id=$1 AND p.target_id=$2 AND p.target_revision=$3 AND p.level=$4 AND ($5::text IS NULL OR p.difficulty_band=$5 OR p.difficulty_band IS NULL) AND (NOT $6::boolean OR p.status='pending' OR p.unlock_ordinal IS NULL) ORDER BY (p.status='pending') DESC, w.accepted_seq DESC, w.accepted_at DESC LIMIT 1`, [input.projectId, input.target.id, input.target.revision, input.level, input.priority === 'interactive' ? null : input.difficultyBand ?? null, input.priority === 'interactive']);
     const last = existing.rows[0];
     if (last?.status === 'pending') {
-      if (input.priority === 'interactive') await client.query("UPDATE exercise_preparations SET priority='interactive' WHERE work_id=$1", [last.work_id]);
+      if (input.priority === 'interactive') {
+        await client.query("UPDATE exercise_preparations SET priority='interactive' WHERE work_id=$1", [last.work_id]);
+        // A background job already queued waits behind the whole pool backlog: release the claim so the caller re-enqueues it
+        // on the interactive queue. The worker claims a work only once, so the leftover background message is a no-op.
+        await client.query("UPDATE work_items SET queued_at = NULL WHERE id=$1 AND status='accepted'", [last.work_id]);
+      }
       return last.work_id;
     }
     if (last?.status === 'hold' || last?.status === 'failed') return null;
