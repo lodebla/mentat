@@ -1,7 +1,8 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
-import { calculateEloPrediction, selectProductiveExercise, type EloRatingState, type ExerciseItem } from '@mentat/engine';
+import { calculateEloPrediction, selectProductiveExercise, type ExerciseItem } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
+import { readCurrentEloState } from './elo-state';
 import { readProjectEvidence } from './learning-progress';
 import { requestExercisePreparation } from './exercise-preparations';
 
@@ -32,6 +33,11 @@ export async function administerExercise(pool: Pool, input: AdministrationInput)
   return runCommand(pool, { ...input, commandType: 'administer_exercise', payload }, async (scope) => {
     const activeTurn = await scope.client.query<{ id: string }>("SELECT id FROM tutor_turns WHERE project_id = $1 AND status IN ('accepted', 'running') LIMIT 1", [input.projectId]);
     if (activeTurn.rows[0]) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: activeTurn.rows[0].id, message: 'Wait for the tutor turn to finish before starting an exercise.' };
+    // A test-out has no session: an open sessionless trial is the one to answer, never to hide behind a second one.
+    const openTrial = input.testOut
+      ? await scope.client.query<{ id: string }>("SELECT id FROM exercise_administrations WHERE project_id = $1 AND session_id IS NULL AND evaluation_status IN ('awaiting_answer', 'pending') ORDER BY shown_at DESC, id DESC LIMIT 1", [input.projectId])
+      : null;
+    if (openTrial?.rows[0]) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: openTrial.rows[0].id, message: 'Answer the open trial before starting another.' };
     return administerExerciseInTransaction(scope, input);
   });
 }
@@ -50,10 +56,10 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
       `SELECT final_item FROM exercise_preparations WHERE project_id = $1 AND status = 'admitted' AND final_item IS NOT NULL`, [input.projectId],
     );
     const evidence = await readProjectEvidence(scope.client, input.projectId);
-    const previous = await scope.client.query<{ item: ExerciseItem; elo_update: { state: EloRatingState | null } | null }>(
-      `SELECT item, elo_update FROM exercise_administrations WHERE project_id = $1 ORDER BY shown_at DESC, id DESC`, [input.projectId],
+    const previous = await scope.client.query<{ item: ExerciseItem }>(
+      `SELECT item FROM exercise_administrations WHERE project_id = $1 ORDER BY shown_at DESC, id DESC LIMIT 1`, [input.projectId],
     );
-    const ratingState = previous.rows.find((row) => row.elo_update?.state?.targetId === target.id && String(row.elo_update.state.targetRevision) === target.revision && row.elo_update.state.level === level)?.elo_update?.state ?? undefined;
+    const ratingState = await readCurrentEloState(scope.client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level });
     const decision = selectProductiveExercise({ targetId: target.id, targetRevision: target.revision, level, source: input.conceptId ? 'tutor_study' : 'code_selected', now: input.now,
       items: poolItems.rows.map(({ final_item }) => ({ item: final_item, poolItemVersion: String(final_item.version) })), evidence, validityEvents: [], learnerMessages: [], learnerRequest: null,
       lastExercise: previous.rows[0] ? { itemId: previous.rows[0].item.itemId, sequence: 0 } : null, helpSinceEvidence: [], memory: null, eloRating: ratingState?.rating ?? null });
