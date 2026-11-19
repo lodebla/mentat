@@ -1,10 +1,12 @@
 import { Agent, type AgentTool } from '@earendil-works/pi-agent-core';
-import { DEFAULT_TUTOR_TURN_LIMITS, judgeTutorResponse, type TutorTurnState } from '@mentat/engine';
+import { DEFAULT_TUTOR_TURN_LIMITS, judgeTutorResponse, type PedagogicalAction, type TutorToolCall, type TutorTurnState } from '@mentat/engine';
+import { Type } from '@sinclair/typebox';
 import { createTutorToolRegistry, CORE_TUTOR_TOOLS, type ExplainArgs } from './tutor-tools';
 import type { PiModelSession } from './provider-session';
 import { TutorProviderError } from './tutor-agent';
 
 const clarificationRegistry = createTutorToolRegistry(CORE_TUTOR_TOOLS.filter((tool) => tool.name === 'explain'));
+const BLOCKED_ACTIONS = ['ask', 'artifact', 'exercise', 'next'] as const;
 
 /**
  * The isolated Tutor round of «La domanda non è chiara» (Tutor spec, «Chiarimento»): the model sees the
@@ -38,8 +40,17 @@ export async function runClarificationTutor(input: {
       return { content: [{ type: 'text', text: 'Spiegazione registrata.' }], details: undefined, terminate: true };
     },
   }));
+  // Never offered to the model, but registered so that a call to one of them reaches the judge and gets the reason.
+  for (const name of BLOCKED_ACTIONS) {
+    tools.push({
+      name, label: name, description: 'Non ammessa durante un chiarimento.', parameters: Type.Any(),
+      execute: async () => { throw new Error('Azione non ammessa durante un chiarimento.'); },
+    });
+  }
   const judge = (calls: readonly { name: string; arguments: unknown }[]) =>
-    judgeTutorResponse(state(), calls.map((call) => clarificationRegistry.parse(call.name, call.arguments).call), limits);
+    judgeTutorResponse(state(), calls.map((call): TutorToolCall => (BLOCKED_ACTIONS as readonly string[]).includes(call.name)
+      ? { kind: 'pedagogical', action: call.name as PedagogicalAction }
+      : clarificationRegistry.parse(call.name, call.arguments).call), limits);
   const agent = new Agent({
     initialState: {
       model: input.session.model,
@@ -54,7 +65,8 @@ export async function runClarificationTutor(input: {
         return response;
       };
       armSilence();
-      return input.session.provider.streamSimple(model, context, { ...options, apiKey: input.session.apiKey, maxRetries: 0, fetch: observedFetch, onPayload: input.session.onPayload });
+      const offered = { ...context, tools: context.tools?.filter((tool) => !(BLOCKED_ACTIONS as readonly string[]).includes(tool.name)) };
+      return input.session.provider.streamSimple(model, offered, { ...options, apiKey: input.session.apiKey, maxRetries: 0, fetch: observedFetch, onPayload: input.session.onPayload });
     },
     toolExecution: 'sequential',
     beforeToolCall: async ({ assistantMessage }) => {
