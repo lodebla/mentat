@@ -199,7 +199,8 @@ describe('G09 acceptance: the tutor reads the project copy of the repository', (
     const conversation = (await client.getProject(projectId)).conversation;
     const entry = conversation?.entries.find((entry) => entry.text === 'Artefatto ammesso.');
     expect(entry?.citations).toMatchObject([{ path: 'src/replica.ts', startLine: 1, endLine: 2, content: `export function ${SOURCE_MARKER}(ms: number): number {\n  ${SECOND_LINE}` }]);
-    expect(entry?.artifacts?.[0]?.citations).toEqual(expect.arrayContaining([expect.objectContaining({ path: 'src/replica.ts', startLine: 2, endLine: 2, content: `  ${SECOND_LINE}` })]));
+    const artifact = entry?.artifacts?.[0];
+    expect(artifact && 'note' in artifact ? artifact.citations : undefined).toEqual(expect.arrayContaining([expect.objectContaining({ path: 'src/replica.ts', startLine: 2, endLine: 2, content: `  ${SECOND_LINE}` })]));
     const published = JSON.stringify(await client.getProject(projectId)) + JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100));
     for (const rejected of ['Tentativo escluso.', 'Tentativo inesistente.', 'Artefatto respinto.', EXCLUDED_MARKER]) expect(published).not.toContain(rejected);
     expect(await environment.runCli(['erase', '--session', sessionId])).toBe('Session erased.');

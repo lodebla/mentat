@@ -27,8 +27,20 @@ export async function readConversation(client: Queryable, projectId: string, req
   const reads = sessionId ? await client.query<{ id: string; read_sources: string[] }>(
     "SELECT id, read_sources FROM tutor_turns WHERE session_id=$1 AND jsonb_array_length(read_sources)>0 ORDER BY started_at, id", [sessionId],
   ) : { rows: [] };
-  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[] }>(
-    'SELECT id, entry_id, type, status, source, svg, semantic_summary, citations FROM static_artifacts WHERE session_id=$1 ORDER BY id', [sessionId],
+  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null }>(
+    'SELECT id, entry_id, type, status, source, svg, semantic_summary, citations, block_id, step_index FROM static_artifacts WHERE session_id=$1 ORDER BY id', [sessionId],
+  ) : { rows: [] };
+  const view = (artifact: (typeof artifacts.rows)[number]) => ({
+    artifactId: artifact.id, type: artifact.type, status: artifact.status,
+    ...(artifact.citations.length ? { citations: artifact.citations } : {}),
+    ...(artifact.status === 'ready' ? { source: artifact.source, svg: artifact.svg, semanticSummary: artifact.semantic_summary } : {}),
+    note: artifact.status === 'ready' ? 'Controllato che funzioni, non che sia corretto' : artifact.status === 'fallback' ? 'Non è stato possibile preparare l’artefatto dopo i tentativi disponibili. Prosegui con il testo.' : 'Sto preparando il diagramma…',
+  });
+  // A block's state is its latest ArtifactEvent: there is no separate state table.
+  const blocks = sessionId ? await client.query<{ id: string; entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { step: number } | null; version: number | null }>(
+    `SELECT b.id, b.entry_id, b.type, b.content, b.semantic_summary, e.value, e.version FROM tutor_blocks b
+     LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE artifact_id=b.id ORDER BY version DESC LIMIT 1) e ON true
+     WHERE b.session_id=$1 ORDER BY b.id`, [sessionId],
   ) : { rows: [] };
   const attachments = sessionId ? await client.query<{ message_entry_id: string; ids: string[] }>(
     `SELECT a.message_entry_id, array_agg(a.id ORDER BY a.position) AS ids FROM project_attachments a
@@ -59,12 +71,22 @@ export async function readConversation(client: Queryable, projectId: string, req
       ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}),
       ...(attachmentIds.has(entry.id) ? { attachmentIds: attachmentIds.get(entry.id) } : {}),
       ...(entry.citations.length ? { citations: entry.citations } : {}),
-      ...(artifacts.rows.some((artifact) => artifact.entry_id === entry.id) ? { artifacts: artifacts.rows.filter((artifact) => artifact.entry_id === entry.id).map((artifact) => ({
-        artifactId: artifact.id, type: artifact.type, status: artifact.status,
-        ...(artifact.citations.length ? { citations: artifact.citations } : {}),
-        ...(artifact.status === 'ready' ? { source: artifact.source, svg: artifact.svg, semanticSummary: artifact.semantic_summary } : {}),
-        note: artifact.status === 'ready' ? 'Controllato che funzioni, non che sia corretto' : artifact.status === 'fallback' ? 'Non è stato possibile preparare l’artefatto dopo i tentativi disponibili. Prosegui con il testo.' : 'Sto preparando il diagramma…',
-      })) } : {}) })) };
+      ...(() => {
+        const shown = [
+          ...blocks.rows.filter((block) => block.entry_id === entry.id).map((block) => ({
+            artifactId: block.id, type: block.type, status: 'ready', semanticSummary: block.semantic_summary,
+            ...(block.type === 'steps' ? {
+              steps: (block.content.steps as { text: string }[]).map((step, index) => {
+                const own = artifacts.rows.filter((artifact) => artifact.block_id === block.id && artifact.step_index === index);
+                return { ...step, ...(own.length ? { artifacts: own.map(view) } : {}) };
+              }),
+              ...(block.value ? { step: block.value.step, version: block.version } : {}),
+            } : block.content),
+          })),
+          ...artifacts.rows.filter((artifact) => artifact.entry_id === entry.id && artifact.block_id === null).map(view),
+        ];
+        return shown.length ? { artifacts: shown } : {};
+      })() })) };
 }
 
 /** An exercise started by the Tutor is open or still being prepared: no ordinary Tutor turn may start until its outcome or failure. */
