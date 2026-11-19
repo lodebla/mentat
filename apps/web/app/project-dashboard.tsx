@@ -130,6 +130,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const pendingFocusCommands = useRef(new Map<string, PendingFocusCommand>());
   const staleFocusProjects = useRef(new Set<string>());
   const active = useRef(false);
+  /** Attachments the loaded snapshots already list, or whose refresh is on its way. */
+  const knownAttachments = useRef(new Set<string>());
+  const attachmentsSeq = useRef(new Map<string, number>());
   const pendingStorageKey = pendingCommandStorageKey(account.accountId);
 
   useEffect(() => {
@@ -151,6 +154,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }, [pendingStorageKey]);
 
   const applySnapshot = useCallback((snapshot: ProjectSnapshot) => {
+    for (const attachment of snapshot.attachments ?? []) knownAttachments.current.add(attachment.attachmentId);
     if (archivedProjects.current.has(snapshot.projectId)) return;
     if (snapshot.asOfSeq < (minimumSnapshotSeq.current.get(snapshot.projectId) ?? 0)) return;
     const summary = summaryFromSnapshot(snapshot);
@@ -295,6 +299,23 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       return;
     }
     if (event.type === 'conversation_updated') {
+      // A confirmed upload adds attachments the event's conversation only names by id: the project snapshot carries the list.
+      const unknown = event.data.entries.flatMap((entry) => entry.attachmentIds ?? []).filter((attachmentId) => !knownAttachments.current.has(attachmentId));
+      if (unknown.length > 0) {
+        for (const attachmentId of unknown) knownAttachments.current.add(attachmentId);
+        void client.getProject(event.projectId).then((snapshot) => {
+          // Only the attachment list is taken: later events may already have moved the loaded snapshot past this one.
+          if (!active.current || snapshot.asOfSeq < (attachmentsSeq.current.get(snapshot.projectId) ?? 0)) return;
+          attachmentsSeq.current.set(snapshot.projectId, snapshot.asOfSeq);
+          for (const attachment of snapshot.attachments ?? []) knownAttachments.current.add(attachment.attachmentId);
+          setProjectSnapshots((current) => {
+            const existing = current.get(snapshot.projectId);
+            return existing ? new Map(current).set(snapshot.projectId, { ...existing, ...(snapshot.attachments ? { attachments: snapshot.attachments } : {}), ...(snapshot.hadAttachments ? { hadAttachments: snapshot.hadAttachments } : {}) }) : current;
+          });
+        }).catch(() => {
+          for (const attachmentId of unknown) knownAttachments.current.delete(attachmentId);
+        });
+      }
       setProjectSnapshots((current) => {
         const existing = current.get(event.projectId);
         if (!existing || existing.asOfSeq > event.seq) return current;
