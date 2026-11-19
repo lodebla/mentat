@@ -17,7 +17,7 @@ let client: MentatClient;
 let cookie = '';
 const performanceId = crypto.randomUUID();
 // Request bodies received by the controlled provider, per configured model.
-const requests: Record<string, string[]> = { roadmap: [], generator: [], solver: [], reviewer: [], tutor: [], summary: [] };
+const requests: Record<'roadmap' | 'generator' | 'solver' | 'reviewer' | 'tutor' | 'summary', string[]> = { roadmap: [], generator: [], solver: [], reviewer: [], tutor: [], summary: [] };
 let summaryFailures = 0;
 const SUMMARY_MARKER = 'RIASSUNTO-T12';
 const PREFERENCE = 'Preferisco esempi di cucina';
@@ -74,7 +74,7 @@ describe('T12 acceptance: long conversations stay usable and generators get a ch
       request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
       request.on('end', () => {
         const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[] };
-        requests[input.model]?.push(body);
+        if (input.model in requests) requests[input.model as keyof typeof requests].push(body);
         if (input.model === 'summary' && summaryFailures > 0) {
           summaryFailures -= 1;
           response.writeHead(500, { 'content-type': 'application/json' });
