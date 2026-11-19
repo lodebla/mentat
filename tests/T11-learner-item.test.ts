@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest';
 import type { ExerciseItem } from '../packages/engine/src/index';
 import { learnerItem } from '../packages/db/src/index';
 
-const SECRETS = ['RISPOSTA_RISERVATA', 'CRITERIO_RISERVATO', 'RAZIONALE_RISERVATO', 'INDIZIO_RISERVATO', 'ACCETTATA_RISERVATA', 'ABBINAMENTO_RISERVATO'];
 const SECRETS = ['RISPOSTA_RISERVATA', 'CRITERIO_RISERVATO', 'RAZIONALE_RISERVATO', 'INDIZIO_RISERVATO', 'ACCETTATA_RISERVATA'];
+const base = { itemId: 'i', knowledgeTarget: 't1', targetRevision: '1', difficultyBand: 'intermediate', estimatedDurationSeconds: 60, version: 1, status: 'validated', hints: ['INDIZIO_RISERVATO'] } as const;
 
 const items: Record<string, unknown> = {
   open_short: { ...base, memoryMeasurement: 'recall', level: 2, type: 'open_short', prompt: 'Testo aperto', referenceAnswer: 'RISPOSTA_RISERVATA', evaluation: { criteria: [{ id: 'c1', text: 'CRITERIO_RISERVATO' }, { id: 'c2', text: 'CRITERIO_RISERVATO' }] } },

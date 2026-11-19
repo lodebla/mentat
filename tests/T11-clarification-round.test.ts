@@ -154,7 +154,7 @@ describe('T11: an isolated explain round per press, blind to reserved data, repe
   }
 
   const exerciseEvaluations = async (id: string, exerciseId: string) =>
-    (await client.getProjectEventHistory(id, undefined, 100)).events.filter((event) => event.type === 'exercise_evaluated' && JSON.stringify(event).includes(exerciseId));
+    (await client.getProjectEventHistory(id, undefined, 100)).events.filter((event) => event.type === 'exercise_evaluation_completed' && JSON.stringify(event).includes(exerciseId));
 
   it('refuses every other action with the reason, accepts one explain per round, and lets a failed round be asked again', async () => {
     withReserved = false;
@@ -263,6 +263,6 @@ describe('T11: an isolated explain round per press, blind to reserved data, repe
     // Same single administration, and the item neither retired nor replaced by the clarifications.
     const project = await client.getProject(id);
     expect(project.exercises).toHaveLength(1);
-    expect(project.exercisePreparations?.find((entry) => entry.itemId === evaluated.item.itemId)).toMatchObject({ status: 'admitted' });
+    expect(project.exercisePreparations?.find((entry) => entry.itemId === evaluated.item?.itemId)).toMatchObject({ status: 'admitted' });
   }, 240_000);
 });

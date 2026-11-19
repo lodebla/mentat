@@ -39,7 +39,7 @@ const openItem = {
 };
 let itemToPrepare = openItem;
 // What the Reviewer answers next, and what it was sent.
-let verdict: ReviewerVerdict = { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
+const verdict: ReviewerVerdict = { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
 const reviewerInputs: string[] = [];
 // What the isolated Tutor round of each clarification was sent.
 const clarificationInputs: string[] = [];
@@ -178,6 +178,6 @@ describe('T11 acceptance: an isolated clarification round per press, repeatable 
     const project = await client.getProject(projectId);
     expect(project.exercises?.filter((exercise) => exercise.exerciseId === exerciseId)).toHaveLength(1);
     const history = await client.getProjectEventHistory(projectId, undefined, 100);
-    expect(history.events.filter((event) => event.type === 'exercise_evaluated' && JSON.stringify(event).includes(exerciseId))).toHaveLength(0);
+    expect(history.events.filter((event) => event.type === 'exercise_evaluation_completed' && JSON.stringify(event).includes(exerciseId))).toHaveLength(0);
   }, 240_000);
 });
