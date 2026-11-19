@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import type { ProjectSnapshot, ProviderDisclosure, SendTutorMessageRequest, StartTutorRequest, StopTutorRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
-import type { ProvisionalDisplay } from './provisional-state';
+import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePanel } from './exercise-panel';
 import { StaticArtifactDisplay } from './static-artifact';
 import { TutorBlockDisplay } from './tutor-block';
@@ -163,7 +163,7 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
       {!exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && latest.options && <div aria-label="Opzioni di risposta">{latest.options.map((option) => <button key={option} type="button" onClick={() => void send(option)}>{option}</button>)}</div>}
       {responding && <p role="status">Il Tutor sta rispondendo…</p>}
       {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client}
-        providerBusy={'workId' in exercise ? provisionals.find((provisional) => provisional.state === 'provider_busy' && provisional.workId === exercise.workId)?.text : undefined} />}
+        providerBusy={providerBusyNotice(provisionals, 'workId' in exercise ? exercise.workId : undefined)} />}
       {!exerciseBlocking && <form onSubmit={submit}>
         <label htmlFor={`tutor-message-${snapshot.projectId}`}>Messaggio al Tutor</label>
         <textarea id={`tutor-message-${snapshot.projectId}`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
