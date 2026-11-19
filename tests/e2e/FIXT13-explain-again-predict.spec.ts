@@ -102,12 +102,14 @@ test('a prediction answering «Spiegami di nuovo questo» is chosen, locked and 
   await pretest.getByRole('button', { name: 'Inizia' }).click();
   await expect(pretest.getByTestId('exercise-panel')).toBeVisible();
   await answerWrong(pretest);
-  await expect(pretest.getByTestId('pretest-counter')).toHaveText('Risposte: 1 di 15');
+  await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'evaluated').length).toBe(1);
+  await expect(pretest.getByTestId('exercise-panel').getByTestId('exercise-result-s1')).toBeVisible();
   await pretest.getByRole('button', { name: 'Interrompi' }).click();
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
   await expect(pretest.getByTestId('exercise-panel')).toBeVisible();
   await answerWrong(pretest);
-  await expect(pretest.getByTestId('pretest-counter')).toHaveText('Risposte: 1 di 15');
+  await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'evaluated').length).toBe(2);
+  await expect(pretest.getByTestId('exercise-panel').getByTestId('exercise-result-s1')).toBeVisible();
   await pretest.getByRole('button', { name: 'Interrompi' }).click();
   await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
   await expect(pretest.getByRole('button', { name: 'Spiegami di nuovo questo' })).toBeVisible();
