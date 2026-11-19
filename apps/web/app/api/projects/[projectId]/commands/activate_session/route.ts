@@ -18,6 +18,7 @@ export async function POST(
       nodeId: input.nodeId,
       ...(input.sessionId ? { sessionId: input.sessionId } : {}),
       ...(input.access ? { access: input.access } : {}),
+      ...(input.dontKnowExerciseId ? { dontKnowExerciseId: input.dontKnowExerciseId } : {}),
       now,
     }),
   );
