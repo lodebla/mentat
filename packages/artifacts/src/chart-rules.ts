@@ -86,6 +86,24 @@ export const DEFAULT_CHART_LIMITS: ChartLimits = {
   maxBins: 100,
 };
 
+/**
+ * For a chart the worker already checked against the instance limits (`config/limits.json`): the browser keeps every rule of
+ * content and safety but never refuses a chart for its size or count, so it cannot disagree with the limits the server applied.
+ */
+export const CHECKED_CHART_LIMITS: ChartLimits = {
+  maxControls: Number.MAX_SAFE_INTEGER,
+  maxSliderPositions: Number.MAX_SAFE_INTEGER,
+  minMenuOptions: 0,
+  maxMenuOptions: Number.MAX_SAFE_INTEGER,
+  maxWrittenRows: Number.MAX_SAFE_INTEGER,
+  maxRows: Number.MAX_SAFE_INTEGER,
+  maxSequencePoints: Number.MAX_SAFE_INTEGER,
+  maxInlineBytes: Number.MAX_SAFE_INTEGER,
+  maxDensitySteps: Number.MAX_SAFE_INTEGER,
+  minQuantileStep: Number.MIN_VALUE,
+  maxBins: Number.MAX_SAFE_INTEGER,
+};
+
 export interface ChartRulesInput {
   /** `chart`: fixed, no controls. `interactive_chart`: 1 to `maxControls` sliders or menus. */
   readonly kind: 'chart' | 'interactive_chart';

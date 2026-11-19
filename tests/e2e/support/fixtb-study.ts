@@ -50,8 +50,8 @@ export async function startProvider(respond: (kind: Exclude<ProviderKind, 'roadm
 }
 
 /** Signs the first learner up, configures the roles, accepts every disclosure and opens the conversation of a fresh study session. */
-export async function openStudy(page: Page, provider: StudyProvider, options: { email: string; topic: string; generator?: boolean }): Promise<Locator> {
-  const code = process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;
+export async function openStudy(page: Page, provider: StudyProvider, options: { email: string; topic: string; generator?: boolean; bootstrapCode?: string }): Promise<Locator> {
+  const code = options.bootstrapCode ?? process.env.MENTAT_E2E_BOOTSTRAP_TOKEN;
   if (!code) throw new Error('Bootstrap token unavailable');
   await page.goto('/bootstrap');
   await page.getByLabel('Codice monouso').fill(code);
