@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
-import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome } from './assessment';
+import { appendProjectEvent, buildExerciseView, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import type { CodeCitation } from '@mentat/contract';
 import { DEFAULT_ATTACHMENT_LIMITS, type AcceptedAttachment, type AttachmentLimits } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
@@ -91,13 +91,14 @@ export async function readConversation(client: Queryable, projectId: string, req
         : failure?.unavailability
           ? 'La configurazione del Tutor non è valida: contatta l’amministratore'
           : 'Il Tutor non è riuscito a rispondere';
+  const behindExercise = sessionId ? await exerciseInFlight(client, projectId, sessionId) : false;
   return { sessionId, ...(latest.rows[0] ? { turnId: latest.rows[0].id } : {}),
     status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle',
     ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message } : {}),
     ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}),
     entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text,
       ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.stopped_by_learner ? { interruptionReason: 'fermata da te' } : {}),
-      ...(entry.author === 'learner' ? { delivery: entry.delivery_status } : {}), ...(entry.reply_to_entry_id ? { replyToEntryId: entry.reply_to_entry_id } : {}),
+      ...(entry.author === 'learner' ? { delivery: entry.delivery_status } : {}), ...(entry.author === 'learner' && entry.delivery_status === 'queued' && behindExercise ? { deliveryNote: 'arriverà dopo l’esercizio' } : {}), ...(entry.reply_to_entry_id ? { replyToEntryId: entry.reply_to_entry_id } : {}),
       ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}),
       ...(attachmentIds.has(entry.id) ? { attachmentIds: attachmentIds.get(entry.id) } : {}),
       ...(entry.citations.length ? { citations: entry.citations } : {}),
@@ -108,6 +109,16 @@ export async function readConversation(client: Queryable, projectId: string, req
         ];
         return shown.length ? { artifacts: shown } : {};
       })() })) };
+}
+
+/** An exercise started by the Tutor is open or still being prepared: no ordinary Tutor turn may start until its outcome or failure. */
+export async function exerciseInFlight(client: Queryable, projectId: string, sessionId: string): Promise<boolean> {
+  const result = await client.query<{ open: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR session_id IS NULL)
+       AND evaluation_status IN ('awaiting_answer','pending'))
+     OR EXISTS (SELECT 1 FROM exercise_preparations WHERE project_id=$1 AND status='pending'
+       AND administration_request->>'sessionId'=$2::text AND administration_request->>'tutorTurnId' IS NOT NULL) AS open`, [projectId, sessionId]);
+  return result.rows[0]!.open;
 }
 
 /** A visible interruption is product history, independent of expiring provider logs. */
@@ -133,6 +144,21 @@ export async function recordTutorInterruption(pool: Pool, turnId: string, attemp
     }
     await client.query('COMMIT');
   } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
+}
+
+/**
+ * Caller holds the project lock. An exercise opened by a deferred administration wins over Tutor turns still in
+ * flight: they are closed without an answer, so no explanation can be published while the trial is open
+ * (the turn that wanted to publish finds itself superseded and the message can be retried after the trial).
+ */
+export async function supersedeActiveTutorTurns(client: PoolClient, projectId: string, now: Date): Promise<void> {
+  const turns = await client.query<{ id: string; session_id: string }>(
+    "UPDATE tutor_turns SET status='failed', completed_at=$2 WHERE project_id=$1 AND status IN ('accepted','running') RETURNING id, session_id", [projectId, now],
+  );
+  for (const turn of turns.rows) {
+    await appendProjectEvent(client, { projectId, sessionId: turn.session_id, type: 'conversation_updated', now,
+      refs: { projectId, sessionId: turn.session_id, turnId: turn.id }, data: await readConversation(client, projectId, turn.session_id) });
+  }
 }
 
 /**
@@ -167,12 +193,15 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
       accepted = decision.attachments;
     }
     const active = await scope.client.query<{ id: string }>("SELECT id FROM tutor_turns WHERE session_id = $1 AND status IN ('accepted', 'running')", [sessionId]);
-    if (active.rows[0]) {
-      if (!retry && text === undefined) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: active.rows[0].id, message: 'The tutor is responding.' };
+    // An exercise the Tutor chose is still being prepared: no ordinary turn may start before its outcome, so the message waits.
+    const holdingTurn = active.rows[0] ?? (text !== undefined && !retry && await exerciseInFlight(scope.client, projectId, sessionId)
+      ? (await scope.client.query<{ id: string }>('SELECT id FROM tutor_turns WHERE session_id=$1 ORDER BY started_at DESC, id LIMIT 1', [sessionId])).rows[0] : undefined);
+    if (holdingTurn) {
+      if (!retry && text === undefined) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: holdingTurn.id, message: 'The tutor is responding.' };
       if (text !== undefined) {
-        const entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId: active.rows[0].id, text, delivery: 'queued' });
+        const entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId: holdingTurn.id, text, delivery: 'queued' });
         await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
-        const refs = { projectId, sessionId, turnId: active.rows[0].id, entryId };
+        const refs = { projectId, sessionId, turnId: holdingTurn.id, entryId };
         const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
         const receipt = { status: 'completed', commandId, projectId, refs, seq: event.seq, completedAt: now.toISOString() };
         await storeCommand(scope, receipt, event.seq, null);
@@ -180,8 +209,8 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
       }
       const latest = await scope.client.query<{ seq: number }>('SELECT max(seq)::int AS seq FROM project_events WHERE project_id=$1', [projectId]);
       const existing = await scope.client.query<{ receipt: Record<string, unknown> }>(
-        "SELECT receipt FROM commands WHERE project_id=$1 AND receipt->>'workId'=$2 ORDER BY seq LIMIT 1", [projectId, active.rows[0].id]);
-      const receipt = existing.rows[0]?.receipt ?? { status: 'accepted', commandId, projectId, refs: { projectId, sessionId, turnId: active.rows[0].id }, workId: active.rows[0].id, seq: latest.rows[0]!.seq, acceptedAt: now.toISOString() };
+        "SELECT receipt FROM commands WHERE project_id=$1 AND receipt->>'workId'=$2 ORDER BY seq LIMIT 1", [projectId, holdingTurn.id]);
+      const receipt = existing.rows[0]?.receipt ?? { status: 'accepted', commandId, projectId, refs: { projectId, sessionId, turnId: holdingTurn.id }, workId: holdingTurn.id, seq: latest.rows[0]!.seq, acceptedAt: now.toISOString() };
       await storeCommand(scope, receipt, latest.rows[0]!.seq, null);
       return { kind: 'accepted', receipt, queueWorkId: null };
     }
@@ -235,6 +264,8 @@ export async function deliverQueuedTutorMessages(client: PoolClient, sessionId: 
        AND NOT EXISTS (SELECT 1 FROM tutor_turns WHERE session_id=$1 AND status IN ('accepted','running'))
        AND NOT EXISTS (SELECT 1 FROM exercise_administrations WHERE project_id=s.project_id
          AND (session_id=$1 OR session_id IS NULL) AND evaluation_status IN ('awaiting_answer','pending'))
+       AND NOT EXISTS (SELECT 1 FROM exercise_preparations WHERE project_id=s.project_id AND status='pending'
+         AND administration_request->>'sessionId'=$1::text AND administration_request->>'tutorTurnId' IS NOT NULL)
        AND EXISTS (SELECT 1 FROM tutor_entries WHERE session_id=$1 AND delivery_status='queued')`, [sessionId]);
   const row = session.rows[0];
   if (!row) return null;
@@ -242,6 +273,45 @@ export async function deliverQueuedTutorMessages(client: PoolClient, sessionId: 
   await client.query("INSERT INTO tutor_turns (id,session_id,project_id,account_id,activation_version,status,started_at) VALUES ($1,$2,$3,$4,$5,'accepted',$6)", [turnId, sessionId, row.project_id, row.account_id, row.activation_version, now]);
   await client.query("UPDATE tutor_entries SET turn_id=$2,delivery_status='delivered' WHERE session_id=$1 AND delivery_status='queued'", [sessionId, turnId]);
   return turnId;
+}
+
+/**
+ * The outcome (or the technical failure of one evaluation run) of an exercise the Tutor administered starts exactly one
+ * Tutor turn, which also takes the queued messages. Caller holds the project lock; `trigger_key` makes a redelivery a no-op.
+ * An exercise of a session that is no longer active starts nothing: it is seen when that node is resumed.
+ */
+export async function startExerciseReturnTurn(client: PoolClient, input: { exerciseId: string; trigger: { kind: 'outcome' } | { kind: 'failure'; evaluationRunId: string }; now: Date }): Promise<string | null> {
+  const found = await client.query<{ project_id: string; account_id: string; session_id: string; activation_version: number }>(
+    `SELECT a.project_id, a.account_id, a.session_id, p.activation_version FROM exercise_administrations a
+     JOIN learning_sessions s ON s.id=a.session_id AND s.status='active' JOIN projects p ON p.id=a.project_id
+     WHERE a.id=$1 AND a.tutor_turn_id IS NOT NULL`, [input.exerciseId]);
+  const row = found.rows[0];
+  if (!row) return null;
+  const turnId = randomUUID();
+  const key = input.trigger.kind === 'outcome' ? `outcome:${input.exerciseId}` : `failure:${input.trigger.evaluationRunId}`;
+  const inserted = await client.query(
+    `INSERT INTO tutor_turns (id,session_id,project_id,account_id,activation_version,status,started_at,exercise_id,trigger_key)
+     VALUES ($1,$2,$3,$4,$5,'accepted',$6,$7,$8) ON CONFLICT (trigger_key) WHERE trigger_key IS NOT NULL DO NOTHING`,
+    [turnId, row.session_id, row.project_id, row.account_id, row.activation_version, input.now, input.exerciseId, key]);
+  if (!inserted.rowCount) return null;
+  await publishStartedTurn(client, row.project_id, row.session_id, turnId, input.now);
+  return turnId;
+}
+
+/** The exercise could not be administered (no suitable item and no generation): the held messages go to a normal turn. */
+export async function releaseQueuedAfterUnavailableExercise(client: PoolClient, sessionId: string, now: Date): Promise<string | null> {
+  const turnId = await deliverQueuedTutorMessages(client, sessionId, now);
+  if (!turnId) return null;
+  const project = await client.query<{ project_id: string }>('SELECT project_id FROM tutor_turns WHERE id=$1', [turnId]);
+  await publishStartedTurn(client, project.rows[0]!.project_id, sessionId, turnId, now, false);
+  return turnId;
+}
+
+async function publishStartedTurn(client: PoolClient, projectId: string, sessionId: string, turnId: string, now: Date, deliverQueued = true): Promise<void> {
+  if (deliverQueued) await client.query("UPDATE tutor_entries SET turn_id=$2,delivery_status='delivered' WHERE session_id=$1 AND delivery_status='queued'", [sessionId, turnId]);
+  await appendProjectEvent(client, { projectId, sessionId, type: 'conversation_updated', now, refs: { projectId, sessionId, turnId }, data: await readConversation(client, projectId, sessionId) });
+  // Delivered to every web instance: the turn is claimed once, so a redelivery cannot comment twice.
+  await client.query("SELECT pg_notify('mentat_tutor_turns', $1)", [turnId]);
 }
 
 export async function stopTutor(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId: string; turnId: string; expectedActivationVersion: number; now: Date }): Promise<CommandOutcome> {
@@ -280,4 +350,19 @@ export async function stopTutor(pool: Pool, input: { accountId: string; projectI
     await storeCommand(scope, receipt, seq, null);
     return { kind: 'completed', receipt, queueWorkId: null };
   });
+}
+
+/**
+ * What the Tutor receives about a returned exercise, as a fact. An outcome carries what the reserved phases hid
+ * (solution, criteria, citations, misconceptions); a failure carries only the state «non valutato», never the answer.
+ */
+export async function readExerciseReturnFact(client: Queryable, exerciseId: string, kind: 'outcome' | 'failure'): Promise<Record<string, unknown> | null> {
+  const view = await buildExerciseView(client, exerciseId) as { phase: string; targetId: string; item: { level: number; prompt: string }; answer?: unknown; difficulty?: unknown; solution?: unknown;
+    evidence?: { outcome: string; label: string; criteria: unknown; detail: unknown; afterClarification: boolean } } | null;
+  if (!view) return null;
+  if (kind === 'failure') return { tipo: 'valutazione_non_riuscita', stato: 'non valutato', targetId: view.targetId, livello: view.item.level, domandaDellEsercizio: view.item.prompt };
+  if (view.phase !== 'evaluated' || !view.evidence) return null;
+  return { tipo: 'esito_esercizio', targetId: view.targetId, livello: view.item.level, esercizio: view.item, rispostaDelLearner: view.answer,
+    esito: { risultato: view.evidence.outcome, etichetta: view.evidence.label, criteri: view.evidence.criteria, dettaglio: view.evidence.detail, dopoChiarimento: view.evidence.afterClarification },
+    difficoltaPercepita: view.difficulty, rispostaDiRiferimento: view.solution };
 }

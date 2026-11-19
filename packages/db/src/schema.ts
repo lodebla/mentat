@@ -1,4 +1,5 @@
 import {
+  bigint,
   bigserial,
   boolean,
   check,
@@ -732,6 +733,7 @@ export const exerciseAdministrations = pgTable(
     selectionDecision: jsonb('selection_decision'),
     eloPrediction: jsonb('elo_prediction'),
     eloUpdate: jsonb('elo_update'),
+    eloAppliedSeq: bigint('elo_applied_seq', { mode: 'number' }),
     assessmentRunId: uuid('assessment_run_id').references(() => assessmentRuns.id, { onDelete: 'set null' }),
     answerDraft: text('answer_draft'),
   },
