@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -83,6 +83,8 @@ export interface TestEnvironmentOptions {
   readonly allowUsernames?: boolean;
   readonly allowInsecureCookies?: boolean;
   readonly telemetryDestination?: string;
+  /** Conversation entries beyond which the Tutor context is compacted (the installation default otherwise). */
+  readonly compactionThresholdEntries?: number;
   readonly smtp?: {
     readonly url: string;
     readonly from: string;
@@ -145,6 +147,12 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   childEnvironment.MENTAT_TEST_NOW = testNow;
   childEnvironment.MENTAT_ALLOW_INSECURE_COOKIES = options.allowInsecureCookies === false ? '0' : '1';
   childEnvironment.MENTAT_DEPLOYMENT_MODE = options.deploymentMode ?? 'self-hosted';
+  if (options.compactionThresholdEntries !== undefined) {
+    const base = JSON.parse(readFileSync(process.env.MENTAT_LIMITS_FILE || resolve(repositoryRoot, 'config/limits.json'), 'utf8')) as Record<string, unknown>;
+    const limitsFile = join(keyringDirectory, 'limits.json');
+    writeFileSync(limitsFile, JSON.stringify({ ...base, compactionThresholdEntries: options.compactionThresholdEntries }));
+    childEnvironment.MENTAT_LIMITS_FILE = limitsFile;
+  }
   if (options.allowUsernames) childEnvironment.MENTAT_ALLOW_USERNAMES = 'true';
   else delete childEnvironment.MENTAT_ALLOW_USERNAMES;
   if (options.telemetryDestination) childEnvironment.MENTAT_TELEMETRY_DESTINATION = options.telemetryDestination;

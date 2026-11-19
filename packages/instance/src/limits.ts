@@ -10,6 +10,8 @@ export interface InstanceLimits {
   roadmapRestarts: number;
   tutorCorrections: number;
   tutorPartialSaveMs: number;
+  /** Conversation entries not yet covered by a summary beyond which the Tutor context is compacted. */
+  compactionThresholdEntries: number;
   workerConcurrency: number;
   workerInteractiveReserved: number;
   diagram: { maxCharacters: number; maxNodes: number; maxEdges: number; maxLabelCharacters: number; maxMessages: number };
@@ -26,6 +28,7 @@ export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE |
   limits.repositoryMaxTransferBytes ??= 1_000_000_000;
   limits.tutorCorrections ??= 3;
   limits.tutorPartialSaveMs ??= 1000;
+  limits.compactionThresholdEntries ??= 60;
   limits.diagram ??= { maxCharacters: 5000, maxNodes: 40, maxEdges: 60, maxLabelCharacters: 80, maxMessages: 30 };
   if (!limits.diagram || typeof limits.diagram !== 'object' || Object.values(limits.diagram).some((value) => !Number.isSafeInteger(value) || (value as number) < 1)) throw new Error('Invalid diagram limits.');
   limits.chart = { ...DEFAULT_CHART_LIMITS, ...(limits.chart && typeof limits.chart === 'object' ? limits.chart : {}) };
@@ -33,6 +36,7 @@ export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE |
   if (Object.values(limits.chart as object).some((value) => !Number.isFinite(value) || value <= 0) || !Number.isSafeInteger(limits.chartMaxCalculatedRows) || (limits.chartMaxCalculatedRows as number) < 1) throw new Error('Invalid chart limits.');
   limits.attachments = { maxFileBytes: 1_000_000, maxFilesPerMessage: 10, maxActiveProjectBytes: 20_000_000, ...(limits.attachments && typeof limits.attachments === 'object' ? limits.attachments : {}) };
   if (Object.values(limits.attachments as object).some((value) => !Number.isSafeInteger(value) || value < 1)) throw new Error('Invalid attachment limits.');
+  if (!Number.isSafeInteger(limits.compactionThresholdEntries) || (limits.compactionThresholdEntries as number) < 2) throw new Error('Invalid resource limit: compactionThresholdEntries.');
   for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency']) {
     if (!Number.isSafeInteger(limits[key]) || (limits[key] as number) < 1) throw new Error(`Invalid resource limit: ${key}.`);
   }

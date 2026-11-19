@@ -61,3 +61,20 @@ it('loads installation limits independently of the working directory', () => {
     if (override !== undefined) process.env.MENTAT_LIMITS_FILE = override;
   }
 });
+it('accepts a configured compaction threshold of at least two entries and defaults it', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mentat-compaction-limits-'));
+  const file = join(dir, 'limits.json');
+  const limits = { modelSilenceMs: 1000, repositorySilenceMs: 2000, repositoryMaxFiles: 10, repositoryMaxTextBytes: 200, roadmapRestarts: 1, workerConcurrency: 4, workerInteractiveReserved: 1 };
+  try {
+    writeFileSync(file, JSON.stringify(limits));
+    expect(readLimits(file).compactionThresholdEntries).toBe(60);
+    writeFileSync(file, JSON.stringify({ ...limits, compactionThresholdEntries: 6 }));
+    expect(readLimits(file).compactionThresholdEntries).toBe(6);
+    for (const invalid of [1, 0, 2.5, '6']) {
+      writeFileSync(file, JSON.stringify({ ...limits, compactionThresholdEntries: invalid }));
+      expect(() => readLimits(file)).toThrow();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
