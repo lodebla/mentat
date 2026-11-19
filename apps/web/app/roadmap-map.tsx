@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ExerciseView, ProjectSnapshot } from '@mentat/contract';
 import { layoutRoadmapMap } from '@mentat/engine';
-import { newCommandId, type MentatClient } from '@mentat/sdk';
+import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { RoadmapPatchCard } from './roadmap-patch';
 import { TutorConversation } from './tutor-conversation';
 import { ExercisePanel } from './exercise-panel';
@@ -129,7 +129,8 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
           void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.id, level: target.requiredLevel, testOut: true })
             .then(() => client.getProject(snapshot.projectId)).then(onReload)
             .then(() => setChoice({ busy: false, message: '' }))
-            .catch(() => setChoice({ busy: false, message: 'Verifica non disponibile. Puoi continuare con la chat.' }));
+            .catch((error: unknown) => setChoice({ busy: false, message: error instanceof MentatApiError && error.details && 'conflictType' in error.details && error.details.conflictType === 'exercise_answer_required'
+              ? 'Hai già una prova aperta: rispondi prima a quella.' : 'Verifica non disponibile. Puoi continuare con la chat.' }));
         }}>Verifica questo obiettivo: {target.statement}</button>
         <ExercisePreparationStatus snapshot={snapshot} targetId={target.id} level={target.requiredLevel} client={client} onReload={onReload} />
         {snapshot.exercises?.filter((exercise) => exercise.targetId === target.id && !exercise.sessionId && exercise.exerciseId !== snapshot.testOut?.currentExerciseId && exercise.exerciseId !== snapshot.pretest?.currentExerciseId).slice(-1).map((exercise) => <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} />)}

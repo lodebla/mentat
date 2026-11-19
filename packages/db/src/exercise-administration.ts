@@ -33,6 +33,11 @@ export async function administerExercise(pool: Pool, input: AdministrationInput)
   return runCommand(pool, { ...input, commandType: 'administer_exercise', payload }, async (scope) => {
     const activeTurn = await scope.client.query<{ id: string }>("SELECT id FROM tutor_turns WHERE project_id = $1 AND status IN ('accepted', 'running') LIMIT 1", [input.projectId]);
     if (activeTurn.rows[0]) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: activeTurn.rows[0].id, message: 'Wait for the tutor turn to finish before starting an exercise.' };
+    // A test-out has no session: an open sessionless trial is the one to answer, never to hide behind a second one.
+    const openTrial = input.testOut
+      ? await scope.client.query<{ id: string }>("SELECT id FROM exercise_administrations WHERE project_id = $1 AND session_id IS NULL AND evaluation_status IN ('awaiting_answer', 'pending') ORDER BY shown_at DESC, id DESC LIMIT 1", [input.projectId])
+      : null;
+    if (openTrial?.rows[0]) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: openTrial.rows[0].id, message: 'Answer the open trial before starting another.' };
     return administerExerciseInTransaction(scope, input);
   });
 }
