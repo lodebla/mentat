@@ -4,6 +4,7 @@ import { Value } from '@sinclair/typebox/value';
 import {
   convertCriteriaToOutcome,
   evaluateReviewerVerdict,
+  exerciseCodeRefs,
   ExerciseItemSchema,
   ReviewerVerdictSchema,
   scoreClosedAnswer,
@@ -134,6 +135,32 @@ describe('validateExerciseItem', () => {
         ? { ...result, reference: { path: 'different/path' } }
         : result),
     }).valid).toBe(false);
+  });
+
+  it('verifies item-level code references and keeps code-embedded excerpts', () => {
+    const cited = { ...multipleChoiceItem, codeRefs: [{ path: 'src/replica.ts', startLine: 2, endLine: 2 }], snapshotId: 'snap-1',
+      codeExcerpts: [{ path: 'src/replica.ts', startLine: 2, endLine: 2, content: '  return ms * 2;' }] };
+    expect(Value.Check(ExerciseItemSchema, cited)).toBe(true);
+    expect(exerciseCodeRefs(cited as never)).toEqual([{ path: 'src/replica.ts', startLine: 2, endLine: 2 }]);
+    expect(validateExerciseItem(cited, { repositoryReferences: [{ status: 'valid', reference: cited.codeRefs[0]!, kind: 'file' }] }).valid).toBe(true);
+    // Without a repository there is nothing to verify the citation against.
+    expect(validateExerciseItem(cited).valid).toBe(false);
+    expect(validateExerciseItem(cited, { repositoryReferences: [{ status: 'excluded', reference: cited.codeRefs[0]!, reason: 'default' } as never] }).valid).toBe(false);
+  });
+
+  it('requires a verified reference on every option of a «Dove succede?» item', () => {
+    const partial = { ...whereItHappensItem, options: whereItHappensItem.options.map((option, index) => index === 3 ? { id: option.id, text: option.text, correct: false } : option) };
+    const results = whereItHappensItem.options.slice(0, 3).map((option) => ({ status: 'valid' as const, reference: option.codeRef, kind: 'directory' as const }));
+    expect(validateExerciseItem(partial, { repositoryReferences: results }).valid).toBe(false);
+  });
+
+  it('corrects an admitted «Dove succede?» item by code, from the references fixed at admission', () => {
+    expect(scoreClosedAnswer(whereItHappensItem, { type: 'multiple_choice', selectedOptionIds: ['o1'] })).toMatchObject({ status: 'scored', outcome: 'pass' });
+    expect(scoreClosedAnswer(whereItHappensItem, { type: 'multiple_choice', selectedOptionIds: ['o2'] })).toMatchObject({ status: 'scored', outcome: 'fail' });
+    // Admission fixed the references to a copy: an item without its snapshot cannot be corrected.
+    const unanchored: Record<string, unknown> = { ...whereItHappensItem };
+    delete unanchored.snapshotId;
+    expect(scoreClosedAnswer(unanchored, { type: 'multiple_choice', selectedOptionIds: ['o1'] })).toMatchObject({ status: 'invalid_item' });
   });
   it('rejects incoherent types, invalid durations, and open items without a 2–4 criterion rubric', () => {
     expect(validateExerciseItem({ ...multipleChoiceItem, level: 2 }).valid).toBe(false);
