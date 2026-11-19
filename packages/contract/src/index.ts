@@ -723,6 +723,80 @@ export const ExercisePreparationRequestedSchema = Type.Object({
   status: Type.Literal('pending'),
 }, { additionalProperties: false });
 
+export const ChoosePretestRequestSchema = Type.Object({
+  commandId: UuidV7Schema,
+  choice: Type.Union([Type.Literal('start'), Type.Literal('skip'), Type.Literal('next')]),
+}, { additionalProperties: false });
+export type ChoosePretestRequest = Static<typeof ChoosePretestRequestSchema>;
+export const StopPretestRequestSchema = Type.Object({ commandId: UuidV7Schema }, { additionalProperties: false });
+export type StopPretestRequest = Static<typeof StopPretestRequestSchema>;
+export const RequestTestOutRequestSchema = Type.Object({
+  commandId: UuidV7Schema,
+  conceptId: Type.String({ minLength: 1, pattern: '\\S' }),
+  next: Type.Optional(Type.Literal(true)),
+}, { additionalProperties: false });
+export type RequestTestOutRequest = Static<typeof RequestTestOutRequestSchema>;
+
+const PretestStatusSchema = Type.Union([Type.Literal('verified_l2'), Type.Literal('presumed_known'), Type.Literal('needs_check'), Type.Literal('unassessed')]);
+const ExplainAgainOfferSchema = Type.Object({
+  label: Type.Literal('Spiegami di nuovo questo'),
+  targetId: Type.String(),
+  targetRevision: Type.String(),
+  level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
+}, { additionalProperties: false });
+export const PretestOrientationSchema = Type.Object({
+  id: Type.String(),
+  conceptId: Type.String(),
+  origin: Type.Union([Type.Literal('direct'), Type.Literal('inferred')]),
+  status: PretestStatusSchema,
+  roadmapVersion: Type.String(),
+  targetRevisions: Type.Array(Type.Object({ targetId: Type.String(), revision: Type.String() }, { additionalProperties: false })),
+  supportEvidenceIds: Type.Array(Type.String()),
+  supportOrientationIds: Type.Array(Type.String()),
+  supportResponses: Type.Array(Type.Object({
+    evidenceId: Type.String(), targetId: Type.String(), targetRevision: Type.String(), response: Type.String(),
+    verdict: Type.String(), occurredAt: IsoDateTimeSchema,
+  }, { additionalProperties: false })),
+  occurredAt: IsoDateTimeSchema,
+}, { additionalProperties: false });
+export const PretestViewSchema = Type.Object({
+  status: Type.Union([Type.Literal('offered'), Type.Literal('skipped'), Type.Literal('running'), Type.Literal('concluded')]),
+  offer: Type.Object({
+    message: Type.String(),
+    actions: Type.Tuple([Type.Literal('Inizia'), Type.Literal('Salta, scelgo io')]),
+    at: IsoDateTimeSchema,
+  }, { additionalProperties: false }),
+  choice: Type.Union([Type.Literal('start'), Type.Literal('skip'), Type.Null()]),
+  runId: Type.Union([UuidSchema, Type.Null()]),
+  limit: Type.Literal(15),
+  answered: Type.Integer({ minimum: 0 }),
+  currentExerciseId: Type.Union([UuidSchema, Type.Null()]),
+  currentTargetId: Type.Union([Type.String(), Type.Null()]),
+  preparing: Type.Boolean(),
+  conclusionReason: Type.Union([Type.Literal('exhausted'), Type.Literal('limit'), Type.Literal('stopped'), Type.Null()]),
+  classifications: Type.Record(Type.String(), PretestStatusSchema),
+  orientations: Type.Array(PretestOrientationSchema),
+  proposal: Type.Union([Type.Object({ conceptId: Type.String(), reason: Type.String() }, { additionalProperties: false }), Type.Null()]),
+  selectedConceptId: Type.Union([Type.String(), Type.Null()]),
+  explainAgain: Type.Union([ExplainAgainOfferSchema, Type.Null()]),
+}, { additionalProperties: false });
+export type PretestView = Static<typeof PretestViewSchema>;
+export const TestOutViewSchema = Type.Object({
+  runId: UuidSchema,
+  conceptId: Type.String(),
+  status: Type.Union([Type.Literal('running'), Type.Literal('concluded')]),
+  conclusionReason: Type.Union([Type.Literal('exhausted'), Type.Literal('limit'), Type.Literal('stopped'), Type.Null()]),
+  currentExerciseId: Type.Union([UuidSchema, Type.Null()]),
+  preparing: Type.Boolean(),
+  targets: Type.Array(Type.Object({
+    targetId: Type.String(), targetRevision: Type.String(), requiredLevel: Type.Union([Type.Literal(2), Type.Literal(3)]),
+    exerciseId: Type.Union([UuidSchema, Type.Null()]),
+    outcome: Type.Union([Type.Literal('pass'), Type.Literal('partial'), Type.Literal('fail'), Type.Null()]),
+  }, { additionalProperties: false })),
+  explainAgain: Type.Union([ExplainAgainOfferSchema, Type.Null()]),
+}, { additionalProperties: false });
+export type TestOutView = Static<typeof TestOutViewSchema>;
+
 /** A text file sent with a message. Validity and limits are decided by the server, which names file and reason on refusal. */
 export const AttachmentUploadSchema = Type.Object({
   name: Type.String({ minLength: 1, maxLength: 255 }),
@@ -915,6 +989,8 @@ export const ProjectSnapshotSchema = Type.Object(
     exercises: Type.Optional(Type.Array(ExerciseViewSchema)),
     learning: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
     memory: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Unknown()))),
+    pretest: Type.Optional(PretestViewSchema),
+    testOut: Type.Optional(TestOutViewSchema),
     archivedAt: Type.Optional(Type.Union([IsoDateTimeSchema, Type.Null()])),
     /** The «Allegati» view: every accepted attachment of the project, in sending order. */
     attachments: Type.Optional(Type.Array(AttachmentViewSchema)),
@@ -1016,6 +1092,14 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('exercise_evaluation_completed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_failed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_retried', ExerciseViewSchema),
+  confirmedProjectEventSchema('pretest_offered', PretestViewSchema),
+  confirmedProjectEventSchema('pretest_skipped', PretestViewSchema),
+  confirmedProjectEventSchema('pretest_started', PretestViewSchema),
+  confirmedProjectEventSchema('pretest_question_requested', PretestViewSchema),
+  confirmedProjectEventSchema('pretest_concluded', PretestViewSchema),
+  confirmedProjectEventSchema('test_out_started', TestOutViewSchema),
+  confirmedProjectEventSchema('test_out_question_requested', TestOutViewSchema),
+  confirmedProjectEventSchema('test_out_concluded', TestOutViewSchema),
   confirmedProjectEventSchema('exercise_clarification_requested', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_clarification_answered', ExerciseViewSchema),
   confirmedProjectEventSchema('review_budget_reserved', ReviewBudgetReservationViewSchema),

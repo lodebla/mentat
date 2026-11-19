@@ -19,6 +19,10 @@ const CodeRefSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+const CodeExcerptSchema = Type.Object(
+  { path: NonEmptyStringSchema, startLine: Type.Integer({ minimum: 1 }), endLine: Type.Integer({ minimum: 1 }), content: Type.String() },
+  { additionalProperties: false },
+);
 const ArtifactSchema = Type.Object(
   { type: NonEmptyStringSchema, goal: NonEmptyStringSchema },
   { additionalProperties: false },
@@ -71,6 +75,9 @@ const ExerciseItemFields = {
   hints: Type.Optional(Type.Array(NonEmptyStringSchema)),
   estimatedDurationSeconds: Type.Integer({ minimum: 1 }),
   snapshotId: Type.Optional(NonEmptyStringSchema),
+  /** Lines the prompt cites; the code embeds them as `codeExcerpts` read from the copy `snapshotId`. */
+  codeRefs: Type.Optional(Type.Array(CodeRefSchema, { minItems: 1 })),
+  codeExcerpts: Type.Optional(Type.Array(CodeExcerptSchema)),
   version: Type.Integer({ minimum: 1 }),
   status: Type.Union([Type.Literal('draft'), Type.Literal('validated'), Type.Literal('retired')]),
 };
@@ -144,6 +151,8 @@ type CompletionExerciseItem = Static<typeof CompletionExerciseItemSchema>;
 
 export interface ExerciseItemValidationOptions {
   readonly repositoryReferences?: readonly CodeRefValidation[];
+  /** The item is in the pool: its references were verified at admission against `snapshotId`. */
+  readonly admittedReferences?: boolean;
 }
 
 export type ExerciseItemValidation =
@@ -343,9 +352,10 @@ function validateCompletionItem(item: CompletionExerciseItem, errors: string[]):
   }
 }
 
-function collectCodeRefs(item: ExerciseItem): CodeRef[] {
-  if (item.type !== 'multiple_choice' && item.type !== 'true_false') return [];
-  return item.options.flatMap(({ codeRef }) => (codeRef === undefined ? [] : [codeRef]));
+/** Every code reference of an item: the cited lines and the options of «Dove succede?». */
+export function exerciseCodeRefs(item: ExerciseItem): CodeRef[] {
+  const options = item.type === 'multiple_choice' || item.type === 'true_false' ? item.options.flatMap(({ codeRef }) => (codeRef === undefined ? [] : [codeRef])) : [];
+  return [...(item.codeRefs ?? []), ...options];
 }
 
 function validateRepositoryReferences(
@@ -353,13 +363,18 @@ function validateRepositoryReferences(
   options: ExerciseItemValidationOptions,
   errors: string[],
 ): void {
-  const references = collectCodeRefs(item);
+  const references = exerciseCodeRefs(item);
+  if ((item.type === 'multiple_choice' || item.type === 'true_false') && item.options.some(({ codeRef }) => codeRef) && item.options.some(({ codeRef }) => !codeRef)) {
+    errors.push('every option of a repository-location item requires a code reference');
+  }
   const results = options.repositoryReferences ?? [];
   if (references.length === 0) {
     if (results.length > 0) errors.push('repository validation results were provided for an item without code references');
     return;
   }
   if (!item.snapshotId) errors.push('items with code references require snapshotId');
+  // Admission verified the references against the copy `snapshotId`; correcting the item never re-reads the repository.
+  if (options.admittedReferences) return;
   if (results.length !== references.length) {
     errors.push('every code reference requires one Repository validation result');
     return;
@@ -401,7 +416,7 @@ export function validateExerciseItem(
   if (!isNonEmpty(item.knowledgeTarget)) errors.push('knowledgeTarget must not be blank');
   if (!isNonEmpty(item.prompt)) errors.push('prompt must not be blank');
   if (item.snapshotId !== undefined && !isNonEmpty(item.snapshotId)) errors.push('snapshotId must not be blank');
-  for (const reference of collectCodeRefs(item)) {
+  for (const reference of exerciseCodeRefs(item)) {
     if (!isNonEmpty(reference.path)) errors.push('code reference path must not be blank');
   }
   if (item.estimatedDurationSeconds < 1 || !Number.isSafeInteger(item.estimatedDurationSeconds)) {
@@ -558,7 +573,7 @@ export function scoreClosedAnswer(
   answerValue: unknown,
   options: ExerciseItemValidationOptions = {},
 ): ClosedCorrectionResult {
-  const itemValidation = validateExerciseItem(itemValue, options);
+  const itemValidation = validateExerciseItem(itemValue, { admittedReferences: true, ...options });
   if (!itemValidation.valid) return { status: 'invalid_item', errors: itemValidation.errors };
   if (!Value.Check(ClosedAnswerSchema, answerValue)) {
     return invalidAnswer(schemaValidationErrors(ClosedAnswerSchema, answerValue));

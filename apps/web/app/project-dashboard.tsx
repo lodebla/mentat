@@ -8,6 +8,7 @@ import { applyProvisionalEvent, clearProjectProvisionals, provisionalKey, type P
 import { RoadmapReview } from './roadmap-review';
 import { learnerError } from './learner-error';
 import { RoadmapMap } from './roadmap-map';
+import { PretestPanel } from './assessment-panels';
 import { SearchExclusion } from './search-exclusion';
 import { providerRecipients } from './attachments-view';
 
@@ -797,6 +798,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <PretestPanel snapshot={snapshot} client={client} onReload={applySnapshot} onChoose={(nodeId, access) => {
+                      const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
+                      return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
+                    }} />
                     <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null} onChoose={(nodeId, access) => {
                       const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
                       return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
@@ -804,7 +809,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
                       <h3>Informazioni sul percorso</h3>
-                      <p>Proposta di partenza: non ancora disponibile.</p>
+                      <p>Proposta di partenza: {snapshot.pretest?.proposal ? `${snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === snapshot.pretest!.proposal!.conceptId)?.title ?? snapshot.pretest.proposal.conceptId}. ${snapshot.pretest.proposal.reason}` : 'non ancora disponibile.'}</p>
                       {!snapshot.roadmapPatch && <p>Patch pendenti: nessuna.</p>}
                       <p>Progresso storico e padronanza corrente: non ancora disponibili.</p>
                       <p>Memoria e piano di review: non ancora disponibili.</p>
