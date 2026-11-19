@@ -10,7 +10,7 @@ export function CodeCitations({ citations, projectId }: { citations: readonly Co
   if (!citations.length) return null;
   return <section aria-label="Citazioni dalla copia">
     {citations.map((citation, index) => <figure key={`${index}:${citation.path}`} style={{ marginInline: 0, minWidth: 0 }}>
-      <figcaption><a href={`/projects/${projectId}/repository?path=${encodeURIComponent(citation.path)}${citation.startLine ? `#L${citation.startLine}` : ''}`} title="Apri nella copia corrente del progetto">{citation.path}{citation.startLine !== undefined ? `:${citation.startLine}–${citation.endLine}` : ''}</a>{citation.targetPath && <> → {citation.targetPath}</>}</figcaption>
+      <figcaption><a href={`/projects/${projectId}/repository?path=${encodeURIComponent(citation.path)}${citation.startLine ? `#L${citation.startLine}` : ''}`} title={citation.source ? 'Apri l’allegato del progetto' : 'Apri nella copia corrente del progetto'}>{citation.path}{citation.startLine !== undefined ? `:${citation.startLine}–${citation.endLine}` : ''}</a>{citation.targetPath && <> → {citation.targetPath}</>}</figcaption>
       {citation.content !== undefined && <NumberedCode content={citation.content} startLine={citation.startLine} />}
     </figure>)}
   </section>;

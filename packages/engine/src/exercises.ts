@@ -19,8 +19,13 @@ const CodeRefSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+/** Identity of the attachment a passage was quoted from; the code sets it, never the model. */
+const AttachmentPassageSourceSchema = Type.Object(
+  { sourceKind: Type.Literal('attachment'), attachmentId: NonEmptyStringSchema, digest: Type.String({ pattern: '^[a-f0-9]{64}$' }), derivation: Type.Literal('quoted_passage') },
+  { additionalProperties: false },
+);
 const CodeExcerptSchema = Type.Object(
-  { path: NonEmptyStringSchema, startLine: Type.Integer({ minimum: 1 }), endLine: Type.Integer({ minimum: 1 }), content: Type.String() },
+  { path: NonEmptyStringSchema, startLine: Type.Integer({ minimum: 1 }), endLine: Type.Integer({ minimum: 1 }), content: Type.String(), source: Type.Optional(AttachmentPassageSourceSchema) },
   { additionalProperties: false },
 );
 const ArtifactSchema = Type.Object(
@@ -372,7 +377,9 @@ function validateRepositoryReferences(
     if (results.length > 0) errors.push('repository validation results were provided for an item without code references');
     return;
   }
-  if (!item.snapshotId) errors.push('items with code references require snapshotId');
+  // Repository references anchor to the copy `snapshotId`; an item citing only attachments is anchored by the identity of each quoted passage.
+  const quotesOnlyAttachments = !!item.codeExcerpts?.length && item.codeExcerpts.every((excerpt) => excerpt.source !== undefined);
+  if (!item.snapshotId && !quotesOnlyAttachments) errors.push('items with code references require snapshotId');
   // Admission verified the references against the copy `snapshotId`; correcting the item never re-reads the repository.
   if (options.admittedReferences) return;
   if (results.length !== references.length) {
