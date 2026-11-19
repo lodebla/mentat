@@ -75,6 +75,7 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
   const headingId = useId();
   const answerCommand = useRef<{ commandId: string; exerciseId: string; answer: ExerciseAnswer } | null>(null);
   const difficultyCommand = useRef<{ commandId: string; exerciseId: string; choice: PerceivedDifficultyChoice } | null>(null);
+  const clarificationCommand = useRef<{ commandId: string; exerciseId: string; question: string; draft: string } | null>(null);
   useEffect(() => { (exercise.phase === 'difficulty_pending' ? difficultyGroup : heading).current?.focus(); }, [exercise.phase]);
   useEffect(() => {
     if (exercise.phase !== 'evaluating') return;
@@ -113,11 +114,21 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
   async function askClarification() {
     if (busy || !question.trim()) return;
     setBusy(true); setMessage('');
-    const draft = item?.type === 'open_short' ? text : JSON.stringify({ selected, values });
+    // An uncertain outcome (the server may have stored the round) is retried with the same command and payload;
+    // a different question is a new request.
+    const prior = clarificationCommand.current;
+    const command = prior && prior.exerciseId === exercise.exerciseId && prior.question === question
+      ? prior
+      : { commandId: newCommandId(), exerciseId: exercise.exerciseId, question, draft: item?.type === 'open_short' ? text : JSON.stringify({ selected, values }) };
+    clarificationCommand.current = command;
     try {
-      await client.askExerciseClarification(exercise.projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId, question, draft });
+      await client.askExerciseClarification(exercise.projectId, command);
+      clarificationCommand.current = null;
       setAsking(false); setQuestion('');
-    } catch { setMessage('Richiesta di chiarimento non inviata. Riprova.'); }
+    } catch (error) {
+      if (error instanceof MentatApiError && error.status < 500) clarificationCommand.current = null;
+      setMessage('Richiesta di chiarimento non inviata. Riprova.');
+    }
     finally { setBusy(false); }
   }
   function keyDown(event: KeyboardEvent<HTMLFormElement>) {
@@ -177,7 +188,7 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
       {asking && !clarifying && <form className="exercise-clarification-request" onSubmit={(event) => { event.preventDefault(); void askClarification(); }}>
         <label>Cosa non hai capito?<textarea data-testid="exercise-clarification-question" required maxLength={2000} value={question} onChange={(event) => setQuestion(event.target.value)} /></label>
         <button data-testid="exercise-clarification-send" type="submit" disabled={busy || !question.trim()}>Chiedi un chiarimento</button>
-        <button data-testid="exercise-clarification-cancel" type="button" onClick={() => { setAsking(false); setQuestion(''); }}>Annulla</button>
+        <button data-testid="exercise-clarification-cancel" type="button" onClick={() => { clarificationCommand.current = null; setAsking(false); setQuestion(''); }}>Annulla</button>
       </form>}
     </>}
     {exercise.phase === 'difficulty_pending' && <div ref={difficultyGroup} tabIndex={-1} className="exercise-difficulty" role="group" aria-labelledby={headingId} data-testid="exercise-difficulty">{([['easy', 'Facile'], ['effortful', 'Impegnativo'], ['very_hard', 'Molto difficile'], ['cannot_say', 'Non so dirlo']] as const).map(([choice, label]) => <button data-testid={`exercise-difficulty-${choice}`} type="button" key={choice} disabled={busy} onClick={() => void difficulty(choice)}>{label}</button>)}</div>}

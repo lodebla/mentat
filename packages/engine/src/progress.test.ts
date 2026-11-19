@@ -719,6 +719,40 @@ describe('calculateLearningState availability', () => {
     ]);
   });
 
+  it('does not let an after-clarification attempt support a new first-pass access, until an unaided attempt follows', () => {
+    const targets = [
+      { id: 'p1', conceptId: 'pre', revision: 'r1', requiredLevel: 2 as const },
+      { id: 'p2', conceptId: 'pre', revision: 'r1', requiredLevel: 2 as const },
+      { id: 'next-target', conceptId: 'c', revision: 'r1', requiredLevel: 2 as const },
+    ];
+    const roadmapInput = roadmap(targets, ['pre']);
+    const request = { id: 'open-recommended', conceptId: 'c', kind: 'recommendation' } as const;
+    const assisted = [
+      exercise({ id: 'pass-1', targetId: 'p1', outcome: 'pass' }),
+      exercise({ id: 'clarified-2', targetId: 'p2', outcome: 'pass', afterClarification: true, sequence: 2 }),
+    ];
+    const blocked = evaluate(roadmapInput, { evidence: assisted, validityEvents: [], pretestOrientations: [], accessRequest: request });
+
+    // The assisted answer still counts as the first real attempt of p2 ...
+    expect(blocked.concessions.targetAttempted.map(({ targetId }) => targetId)).toEqual(['p1', 'p2']);
+    expect(blocked.projections.targets.find(({ targetId }) => targetId === 'p2')).toMatchObject({ firstAttemptAt: '2026-01-02T03:04:05.000Z' });
+    // ... but it supports no new access.
+    expect(blocked.accessRequest).toMatchObject({ granted: false, reason: 'not_recommended' });
+    expect(blocked.concessions.accessGranted).toEqual([]);
+    expect(blocked.concessions.relaxedUnlocks).toEqual([]);
+
+    const state: LearningState = { ...emptyState, targetAttempted: blocked.concessions.targetAttempted, targetStarted: blocked.concessions.targetStarted, targetLearned: blocked.concessions.targetLearned };
+    const unaided = [...assisted, exercise({ id: 'fail-2', targetId: 'p2', outcome: 'fail', sequence: 3 })];
+    const opened = evaluate(roadmapInput, { evidence: unaided, validityEvents: [], pretestOrientations: [], accessRequest: request }, state);
+    expect(opened.accessRequest).toMatchObject({ granted: true });
+    expect(opened.concessions.relaxedUnlocks).toEqual([
+      expect.objectContaining({
+        prerequisiteId: 'pre', reason: 'first_pass', targetCount: 2, attemptedTargetCount: 2, learnedTargetCount: 1,
+        support: expect.objectContaining({ attemptedEvidenceIds: ['pass-1', 'fail-2'] }),
+      }),
+    ]);
+  });
+
   it('checks prerequisites separately and never lets repeated attempts replace missing targets', () => {
     const targets = [
       ...['a1', 'a2', 'a3', 'a4'].map((id) => ({
