@@ -101,7 +101,7 @@ test('an L3 open answer gets a reviewer outcome, with original text and didactic
   await expect(panel.getByTestId('exercise-submit')).toBeDisabled();
   await panel.getByLabel('Risposta', { exact: true }).fill(answer);
   await panel.getByTestId('exercise-submit').click();
-  await expect(panel.getByRole('heading', { name: 'Quanto ti è sembrato difficile?' })).toBeFocused();
+  await expect(panel.getByRole('group', { name: 'Quanto ti è sembrato difficile?' })).toBeFocused();
   await expect(panel.getByText('Corretta', { exact: true })).toHaveCount(0);
   await panel.getByRole('button', { name: 'Non so dirlo', exact: true }).click();
   await expect(panel.getByTestId('exercise-evaluating')).toContainText(/Valutazione in corso… \d+ s/);
