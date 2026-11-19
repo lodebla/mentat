@@ -10,7 +10,6 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createDatabase } from '../packages/db/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type ScriptedCall = { name: string; args: object };
@@ -32,7 +31,6 @@ let pausedTutor: { requested(): void; release: Promise<void> } | undefined;
 // shape { type, source, semanticSummary }. The behaviour asserted below must not change.
 const ARTIFACT_ROLE = 'artifact_generator';
 const validDiagram = { type: 'diagram', source: 'flowchart LR\n  primario[Primario] --> replica[Replica]', semanticSummary: 'Il primario invia le scritture alla replica.' };
-const forbiddenDiagram = { type: 'diagram', source: 'flowchart LR\n  a[Primario] --> b[Replica]\n  click a "https://example.test/tracking"', semanticSummary: 'Diagramma con un collegamento esterno.' };
 const diagrams: object[] = [];
 
 const provider = createServer((request, response) => {
