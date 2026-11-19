@@ -178,7 +178,10 @@ describe('G11 exercises on the code', () => {
     const withoutRepository = await approvedProject('Senza repository', false);
     const plain = await settledPreparations(withoutRepository);
     expect(plain.some((entry) => entry.status === 'admitted')).toBe(false);
-    await expect(client.administerExercise(withoutRepository, { commandId: newCommandId(), targetId: 't1', level: 1 })).rejects.toMatchObject({ status: 409, details: { conflictType: 'exercise_unavailable' } });
+    // The learner's request prepares a new item interactively (R09): it is refused the same way and no exercise starts.
+    await expect(client.administerExercise(withoutRepository, { commandId: newCommandId(), targetId: 't1', level: 1 })).resolves.not.toHaveProperty('refs.exerciseId');
+    expect((await settledPreparations(withoutRepository)).some((entry) => entry.status === 'admitted')).toBe(false);
+    expect((await client.getProject(withoutRepository)).exercises ?? []).toEqual([]);
 
     scenario = 'where-missing';
     const missing = await approvedProject('Opzione mancante', true);
