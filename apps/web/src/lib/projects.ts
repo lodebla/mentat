@@ -17,6 +17,7 @@ interface ProjectSnapshotRow {
   created_at: Date;
   updated_at: Date;
   as_of_seq: number;
+  learn_follows: boolean | null;
   source_id: string | null;
   source_url: string | null;
   source_private: boolean | null;
@@ -107,6 +108,7 @@ export async function readProjectSnapshot(
       `SELECT p.id, p.topic, p.goal, p.status, p.created_at, p.updated_at, p.exclude_from_other_projects_search,
               COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq,
               CASE WHEN lifecycle.transition = 'archived' THEN lifecycle.occurred_at ELSE NULL END AS archived_at,
+              learn.follows_installed_version AS learn_follows,
               source.id AS source_id, source.url AS source_url, source.ref AS source_ref,
               source.private AS source_private, source.is_private AS source_is_private, latest.private AS import_private,
               (SELECT jsonb_build_object('kind', c.kind, 'lastFour', c.last_four,
@@ -141,6 +143,7 @@ export async function readProjectSnapshot(
               JOIN work_items w ON w.id = ep.work_id WHERE ep.project_id = p.id), '[]'::jsonb) AS exercise_preparations
        FROM projects p
        LEFT JOIN project_performance_selections performances ON performances.project_id = p.id
+       LEFT JOIN learn_mentat_projects learn ON learn.project_id = p.id
        LEFT JOIN project_roadmaps roadmap ON roadmap.project_id = p.id
        LEFT JOIN LATERAL (SELECT * FROM roadmap_patch_proposals WHERE project_id = p.id ORDER BY version DESC LIMIT 1) patch ON true
        LEFT JOIN LATERAL (
@@ -237,6 +240,7 @@ export async function readProjectSnapshot(
       ...(project.archived_at ? { archivedAt: project.archived_at.toISOString() } : {}),
       repositorySource,
       repositoryImport,
+      ...(project.learn_follows === null ? {} : { learnMentat: { follow: project.learn_follows ? 'installed_version' as const : 'manual' as const } }),
       ...(project.roadmap ? { roadmap: project.roadmap } : {}),
       ...(project.roadmap_patch ? { roadmapPatch: project.roadmap_patch } : {}),
       exercisePreparations: project.exercise_preparations,

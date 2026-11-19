@@ -1,0 +1,91 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import { MentatClient } from '../../packages/sdk/src/index';
+import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
+
+let root = '';
+let commit = '';
+const previous = { root: process.env.MENTAT_REPOSITORY_ROOT, build: process.env.MENTAT_BUILD_INFO_FILE };
+
+interface Session { environment: TestEnvironment; client: MentatClient; cookie: () => string }
+
+async function start(name: string, buildCommit: string): Promise<Session> {
+  const file = join(root, `build-${name}.json`);
+  writeFileSync(file, JSON.stringify({ repositoryUrl: 'local:mentat', commit: buildCommit, version: '1.2.3' }));
+  process.env.MENTAT_BUILD_INFO_FILE = file;
+  const environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true });
+  let cookie = '';
+  const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: async (input, init = {}) => {
+    const headers = new Headers(init.headers);
+    if (cookie) headers.set('cookie', cookie);
+    const response = await fetch(input, { ...init, headers });
+    const setCookie = response.headers.get('set-cookie');
+    if (setCookie) cookie = setCookie.split(';', 1)[0] ?? '';
+    return response;
+  } });
+  await client.bootstrap({ code: await createBootstrapCode(environment), email: `${name}@example.test`, username: 'learner', password: 'a-long-g10-browser-password', birthYear: 1990 });
+  await client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: false, quality: false, content: false } });
+  return { environment, client, cookie: () => cookie };
+}
+
+async function open(page: Page, session: Session): Promise<void> {
+  const cookie = session.cookie();
+  const separator = cookie.indexOf('=');
+  await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: session.environment.baseUrl! }]);
+  await page.goto(session.environment.baseUrl!);
+}
+
+test.beforeAll(() => {
+  root = mkdtempSync(join(tmpdir(), 'mentat-g10-browser-'));
+  const source = join(root, 'learner', 'mentat');
+  mkdirSync(source, { recursive: true });
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: source, stdio: 'ignore' });
+  git('init', '-b', 'main'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.test');
+  writeFileSync(join(source, 'README.md'), 'Mentat\n');
+  git('add', '.'); git('commit', '-m', 'release'); git('tag', 'v1.2.3');
+  commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: source }).toString().trim();
+  process.env.MENTAT_REPOSITORY_ROOT = root;
+});
+
+test.afterAll(() => {
+  for (const [key, value] of [['MENTAT_REPOSITORY_ROOT', previous.root], ['MENTAT_BUILD_INFO_FILE', previous.build]] as const) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  if (root) rmSync(root, { recursive: true, force: true });
+});
+
+test('«Impara Mentat» creates the project on the installed commit with one action', async ({ page }) => {
+  const session = await start('g10-browser-commit', commit);
+  try {
+    await open(page, session);
+    await expect(page.getByRole('region', { name: 'Impara Mentat' }).getByText(`commit ${commit.slice(0, 12)}`)).toBeVisible();
+    await expect(page.getByTestId('learn-mentat-url')).toHaveCount(0);
+    await page.getByTestId('learn-mentat-create').click();
+    await expect.poll(async () => {
+      const [summary] = await session.client.listProjects();
+      return summary ? (await session.client.getProject(summary.projectId)).repositoryImport?.status : undefined;
+    }, { timeout: 60_000 }).toBe('completed');
+    await expect(page.getByText('Impara Mentat — Pronto — Segue la versione installata')).toBeVisible();
+  } finally { await session.environment.close(); }
+});
+
+test('a build without a commit asks for URL and reference, proposing the version tag', async ({ page }) => {
+  const session = await start('g10-browser-nocommit', '');
+  try {
+    await open(page, session);
+    await expect(page.getByTestId('learn-mentat-url')).toHaveValue('local:mentat');
+    await expect(page.getByTestId('learn-mentat-ref')).toHaveValue('v1.2.3');
+    await page.getByTestId('learn-mentat-create').click();
+    await expect.poll(async () => {
+      const [summary] = await session.client.listProjects();
+      return summary ? (await session.client.getProject(summary.projectId)).repositoryImport?.status : undefined;
+    }, { timeout: 60_000 }).toBe('completed');
+    const [summary] = await session.client.listProjects();
+    await expect(session.client.getProject(summary!.projectId)).resolves.toMatchObject({ repositorySource: { ref: 'refs/tags/v1.2.3', snapshot: { commit } } });
+    await expect(page.getByText('Impara Mentat — Pronto — Segue la versione installata')).toBeVisible();
+  } finally { await session.environment.close(); }
+});

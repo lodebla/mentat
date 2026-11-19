@@ -10,6 +10,7 @@ import { learnerError } from './learner-error';
 import { RoadmapMap } from './roadmap-map';
 import { PretestPanel } from './assessment-panels';
 import { SearchExclusion } from './search-exclusion';
+import { LearnMentat } from './learn-mentat';
 import { providerRecipients } from './attachments-view';
 
 interface PendingCommand {
@@ -804,6 +805,13 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           {pending ? 'Riprova creazione' : 'Crea progetto'}
         </button>
       </form>
+      <LearnMentat
+        client={client}
+        disclosureText={providerDisclosureText(providerDisclosures)}
+        disclosuresReady={providerDisclosures !== null}
+        onAccepted={(receipt) => { setMessage('Comando accettato. Importazione del repository in corso.'); subscribeProject(receipt.projectId, receipt.seq - 1); }}
+        onMessage={setMessage}
+      />
       <p role="status" aria-live="polite">{message}</p>
       <h2>Progetti</h2>
       {projects.length === 0 ? <p>Nessun progetto.</p> : (
@@ -822,6 +830,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
             return (
               <li key={project.projectId}>
                 <strong>{project.topic}</strong> — {project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}
+                {snapshot?.learnMentat?.follow === 'installed_version' && <> — Segue la versione installata</>}
                 {snapshot && (
                   <>
                     <section aria-label={`Conversazione iniziale per ${snapshot.topic}`}>
