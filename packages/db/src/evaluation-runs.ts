@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { applyEloUpdate, deriveRecallRating, reconstructMemory, type EloPrediction, type EloRatingState, type ExerciseItem, type MemoryObservation } from '@mentat/engine';
+import { applyEloUpdate, deriveRecallRating, reconstructMemory, type EloPrediction, type ExerciseItem, type MemoryObservation } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, evaluateExerciseWorkType } from './assessment';
 import { mapAttempt, type ProviderAttemptRecord, type ProviderAttemptRow } from './provider-verifications';
 import { calculateProjectLearning, persistProjectLearning, readProjectEvidence } from './learning-progress';
+import { readCurrentEloState } from './elo-state';
 import { settleAssessmentRunAfterEvaluation } from './assessment-runs';
 
 /**
@@ -347,18 +348,14 @@ export async function commitEvaluation(
     const evidence = await readProjectEvidence(client, lease.projectId);
     const currentEvidence = evidence.find(({ id }) => id === evidenceId)!;
     if (target.elo_prediction) {
-      const states = await client.query<{ elo_update: { state: EloRatingState | null } }>(
-        `SELECT elo_update FROM exercise_administrations WHERE project_id = $1 AND target_id = $2 AND target_revision = $3
-         AND item->>'level' = $4 AND elo_update IS NOT NULL ORDER BY answered_at DESC, id DESC LIMIT 1`,
-        [lease.projectId, target.target_id, target.target_revision, String(target.item.level)],
-      );
+      const state = await readCurrentEloState(client, { projectId: lease.projectId, targetId: target.target_id, targetRevision: target.target_revision, level: target.item.level });
       const roadmap = await client.query<{ revision: string }>(
         `SELECT t->>'revision' AS revision FROM project_roadmaps, jsonb_array_elements(proposal->'targets') t WHERE project_id = $1 AND t->>'id' = $2`, [lease.projectId, target.target_id],
       );
       const elo = applyEloUpdate({ prediction: target.elo_prediction, evidence: currentEvidence, validity: 'active',
         currentTargetRevision: roadmap.rows[0]?.revision ?? target.target_revision, updatedAt: now.toISOString(),
-        ...(states.rows[0]?.elo_update.state ? { ratingState: states.rows[0].elo_update.state } : {}) });
-      await client.query('UPDATE exercise_administrations SET elo_update = $2::jsonb WHERE id = $1', [lease.exerciseId, JSON.stringify(elo)]);
+        ...(state ? { ratingState: state } : {}) });
+      await client.query('UPDATE exercise_administrations SET elo_update = $2::jsonb, elo_applied_seq = $3 WHERE id = $1', [lease.exerciseId, JSON.stringify(elo), seq]);
     }
     const observations = await client.query<{ id: string; fsrs_rating: MemoryObservation['rating'] }>(
       'SELECT id, fsrs_rating FROM exercise_evidences WHERE project_id = $1', [lease.projectId],
