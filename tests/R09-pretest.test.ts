@@ -52,6 +52,8 @@ let openL2 = false;
 let generated = 0;
 let reviewerSteps: ('server_error' | 'invalid_quote')[] = [];
 let tutorConcept = 'a';
+// Interleavings with the pool preparations queued at unlock: hold or fail the first draft for one target and level.
+let draftHook: { targetId: string; level: number; mode: 'hold' | 'fail'; seen: () => void; release: Promise<void> } | null = null;
 
 const itemFor = (targetId: string, level: number, sequence: number) => level === 3 || openL2
   ? { itemId: `r09-${targetId}-l${level}-${sequence}`, knowledgeTarget: targetId, targetRevision: '1', memoryMeasurement: level === 3 ? 'none' : 'recall', difficultyBand: 'intermediate',
@@ -89,17 +91,31 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
         if (step === 'server_error') { response.writeHead(500, { 'content-type': 'application/json' }); response.end(JSON.stringify({ error: { message: step } })); return; }
         let output: unknown;
         if (name === 'propose_roadmap') output = { version: '1', ...roadmap, performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: roadmap.concepts.map(({ id }) => id) }] };
-        else if (name === 'submit_exercise_draft') output = { item: itemFor(preparation.targetId!, preparation.level!, ++generated) };
+        else if (name === 'submit_exercise_draft') {
+          const hook = draftHook;
+          if (hook && hook.targetId === preparation.targetId && hook.level === preparation.level) {
+            if (hook.mode === 'hold') draftHook = null;
+            hook.seen();
+            if (hook.mode === 'hold') {
+              void hook.release.then(() => respond({ item: itemFor(preparation.targetId!, preparation.level!, ++generated) }));
+              return;
+            }
+            output = { item: { ...itemFor(preparation.targetId!, 2, ++generated), level: 2 } };
+          } else output = { item: itemFor(preparation.targetId!, preparation.level!, ++generated) };
+        }
         else if (name === 'explain') output = { conceptId: tutorConcept, intent: 'Rispiegare il target', presentation: { message: 'Ecco di nuovo la spiegazione del target.' } };
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else if (name === 'submit_verdict') output = step === 'invalid_quote'
           ? { criteria: [{ id: 'c1', met: true, quote: 'parole assenti dalla risposta' }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] }
           : { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
-        response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
-        response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
-        response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
-        response.end('data: [DONE]\n\n');
+        respond(output);
+        function respond(value: unknown) {
+          response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+          response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(value) } }] }, finish_reason: null }] })}\n\n`);
+          response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
+          response.end('data: [DONE]\n\n');
+        }
       });
     });
     server.listen(0, '127.0.0.1');
@@ -323,4 +339,31 @@ describe('R09: pretest and test-out with real Esercizi trials', () => {
     expect(third).toMatchObject({ targetId: 'tc', sessionId: null, item: { level: 3 } });
     expect((await client.getProject(projectId)).testOut?.explainAgain).toBeNull();
   }, 180_000);
+
+  for (const mode of ['hold', 'fail'] as const) {
+    it(`a test-out still gets its L3 question when the pool preparation for that target is ${mode === 'hold' ? 'already running' : 'already failed'}`, async () => {
+      const started = Promise.withResolvers<void>();
+      const released = Promise.withResolvers<void>();
+      draftHook = { targetId: 'tc', level: 3, mode, seen: started.resolve, release: released.promise };
+      const projectId = await approvedProject(`Test-out con pool ${mode}`, chain);
+      // Passing tb unlocks c: E06 queues the pool preparations of tc in background.
+      await client.requestTestOut(projectId, { commandId: newCommandId(), conceptId: 'b' });
+      const passed = await openQuestion(projectId, 'testOut');
+      await answer(projectId, passed, true);
+      await eventually(() => client.getProject(projectId), (snapshot) => snapshot.testOut?.status === 'concluded', 'Test-out did not conclude.');
+      await started.promise;
+      if (mode === 'fail') {
+        // Every pool preparation of tc at L3 (one per unlock ordinal) fails before the learner asks.
+        await eventually(() => client.getProject(projectId), (snapshot) => {
+          const l3 = snapshot.exercisePreparations?.filter((entry) => entry.targetId === 'tc' && entry.level === 3) ?? [];
+          return l3.length > 0 && l3.every((entry) => entry.status === 'failed');
+        }, 'The pool preparations did not fail.');
+        draftHook = null;
+      }
+      await client.requestTestOut(projectId, { commandId: newCommandId(), conceptId: 'c' });
+      if (mode === 'hold') released.resolve();
+      const trial = await openQuestion(projectId, 'testOut', [passed.exerciseId]);
+      expect(trial).toMatchObject({ targetId: 'tc', sessionId: null, item: { level: 3 } });
+    }, 180_000);
+  }
 });
