@@ -23,6 +23,7 @@ import { authConfiguration, type AuthConfiguration } from './config';
 import { processTutorTurn } from './tutor-conversation';
 import { processExerciseClarification } from './exercise-clarification';
 import { DiagnosticsExporter } from '../../../../packages/instance/src/diagnostics';
+import { readBuildInfo, type BuildInfo } from '../../../../packages/instance/src/build-info';
 import { authorizeTelemetry } from './telemetry';
 
 export interface WebRuntime {
@@ -30,6 +31,8 @@ export interface WebRuntime {
   readonly boss: PgBoss;
   readonly clock: Clock;
   readonly auth: AuthConfiguration;
+  /** Read once at startup: without the build metadata the application does not start. */
+  readonly build: BuildInfo;
   readonly telemetryDestination: string | null;
   readonly diagnostics: DiagnosticsExporter;
   readonly projectEventNotifications: EventEmitter;
@@ -79,6 +82,7 @@ export function getRuntime(): Promise<WebRuntime> {
 
 async function startRuntime(): Promise<WebRuntime> {
   const auth = authConfiguration();
+  const build = readBuildInfo();
   const database = createDatabase();
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
@@ -139,6 +143,7 @@ async function startRuntime(): Promise<WebRuntime> {
       boss,
       clock: configuredClock(),
       auth,
+      build,
       telemetryDestination: configuredTelemetryDestination(),
       diagnostics,
       projectEventNotifications,

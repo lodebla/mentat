@@ -1,15 +1,14 @@
-import { randomUUID } from 'node:crypto';
 import { Value } from '@sinclair/typebox/value';
 import {
   ImportRepositoryRequestSchema,
   type AcceptedReceipt,
   type ProjectSnapshot,
 } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, readObjectLifecycleEvent, repositoryImportWorkType } from '@mentat/db';
+import { canonicalJson, readObjectLifecycleEvent, repositoryImportWorkType } from '@mentat/db';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
 import { enqueueWork, getRuntime } from '../../../../../../src/lib/runtime';
-import { readProjectSnapshot } from '../../../../../../src/lib/projects';
+import { normalizeRepositorySource, recordAcceptedRepositoryImport } from '../../../../../../src/lib/repository-import-command';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -29,19 +28,6 @@ interface ExistingCommand {
   readonly work_id: string | null;
   readonly work_status: string | null;
   readonly queued_at: Date | null;
-}
-
-function normalizedRepositoryUrl(value: string): { href: string; error?: string } {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return { href: '', error: 'Enter a valid HTTPS repository URL.' };
-  }
-  if (url.protocol !== 'https:') return { href: '', error: 'Only HTTPS repository URLs are allowed.' };
-  if (url.username !== '' || url.password !== '') return { href: '', error: 'Repository URLs must not contain embedded credentials.' };
-  url.hash = '';
-  return { href: url.href };
 }
 
 function conflict(message: string, conflictType: string, factId: string): Response {
@@ -64,14 +50,7 @@ export async function POST(
   if (!Value.Check(ImportRepositoryRequestSchema, input)) {
     return errorResponse('invalid_request', 'Provide a commandId, HTTPS repository URL, and optional reference.', 400);
   }
-  const local = input.url.startsWith('local:');
-  if (local && input.private) return errorResponse('invalid_request', 'Le cartelle locali non usano token Git.', 400);
-  const localPath = local ? input.url.slice('local:'.length) : '';
-  if (local && (runtime.auth.deploymentMode !== 'self-hosted' || !process.env.MENTAT_REPOSITORY_ROOT || !session.username
-    || !localPath || localPath.startsWith('/') || localPath.split('/').some((part) => !part || part === '.' || part === '..' || part.includes('\\')))) {
-    return errorResponse('invalid_request', 'Percorso locale non consentito.', 400);
-  }
-  const normalized = local ? { href: input.url } : normalizedRepositoryUrl(input.url);
+  const normalized = normalizeRepositorySource(runtime, session, input);
   if (normalized.error) return errorResponse('invalid_request', normalized.error, 400);
 
   const now = runtime.clock.now();
@@ -191,53 +170,16 @@ export async function POST(
         );
       }
 
-      const repositoryImportId = randomUUID();
-      workId = randomUUID();
-      const eventId = randomUUID();
-      const acceptedAt = now.toISOString();
-      const sequenceResult = await poolClient.query<{ seq: number }>(
-        'SELECT COALESCE(max(seq), 0) + 1 AS seq FROM project_events WHERE project_id = $1',
-        [projectId],
-      );
-      const seq = Number(sequenceResult.rows[0]?.seq ?? 1);
-      receipt = {
-        status: 'accepted',
+      ({ receipt, workId } = await recordAcceptedRepositoryImport(poolClient, {
+        accountId: session.accountId,
+        projectId,
         commandId: input.commandId,
-        workId,
-        projectId,
-        refs: { projectId, repositoryImportId },
-        seq,
-        acceptedAt,
-      };
-
-      await poolClient.query(
-        `INSERT INTO commands (account_id, command_id, command_type, payload, project_id, work_id, seq, receipt, accepted_at)
-         VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8::jsonb, $9)`,
-        [session.accountId, input.commandId, repositoryImportWorkType, JSON.stringify(payload), projectId, workId, seq, JSON.stringify(receipt), now],
-      );
-      await poolClient.query(
-        `INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at)
-         VALUES ($1, $2, $3, $4, $5, 'accepted', $6, $7)`,
-        [workId, session.accountId, input.commandId, projectId, repositoryImportWorkType, seq, now],
-      );
-      await poolClient.query(
-        `INSERT INTO repository_imports
-           (id, account_id, project_id, command_id, work_id, url, reference, status, accepted_at, updated_at, private)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'accepted', $8, $8, $9)`,
-        [repositoryImportId, session.accountId, projectId, input.commandId, workId, normalized.href, input.reference ?? null, now, input.private ?? false],
-      );
-      await poolClient.query('UPDATE projects SET updated_at = $2 WHERE id = $1', [projectId, now]);
-      const snapshot = await readProjectSnapshot(poolClient, session.accountId, projectId);
-      if (!snapshot) throw new Error('Project unavailable');
-      await appendProjectEvent(poolClient, {
-        projectId,
-        eventId,
-        type: 'repository_import_accepted',
+        payload,
+        url: normalized.href,
+        reference: input.reference ?? null,
+        private: input.private ?? false,
         now,
-        causedBy: input.commandId,
-        refs: { projectId, repositoryImportId, workId },
-        data: { ...snapshot, asOfSeq: seq },
-      });
+      }));
       await poolClient.query('COMMIT');
       shouldQueue = true;
     }

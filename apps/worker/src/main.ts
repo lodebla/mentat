@@ -39,6 +39,7 @@ import { processExercisePreparation, scheduleUnlockedExercisePools } from './exe
 import { WorkerSlots } from './worker-slots';
 import { processStaticArtifact } from './static-artifacts';
 import { artifactGenerationQueue } from '@mentat/db';
+import { readBuildInfo } from '../../../packages/instance/src/build-info';
 
 interface CreateProjectJob {
   readonly workId: string;
@@ -350,6 +351,7 @@ async function runCredentialRotation(vault: CredentialVault): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  readBuildInfo(); // Fatal configuration error when the build metadata is missing.
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
     throw new Error('DATABASE_URL is required.');

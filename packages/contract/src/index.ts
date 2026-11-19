@@ -434,6 +434,34 @@ export const ImportRepositoryRequestSchema = Type.Object(
   { additionalProperties: false },
 );
 
+export const LearnMentatStatusSchema = Type.Object(
+  {
+    repositoryUrl: Type.String({ minLength: 1, maxLength: 2048 }),
+    /** The commit of the installed build; null when the build has none and the learner must choose URL and reference. */
+    commit: Type.Union([Type.String({ pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' }), Type.Null()]),
+    version: Type.String(),
+    /** The version tag offered when there is no commit. */
+    proposedRef: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+  },
+  { additionalProperties: false },
+);
+
+export const CreateLearnMentatProjectRequestSchema = Type.Object(
+  {
+    commandId: UuidV7Schema,
+    /** Only for a build without commit: the repository to study. */
+    url: Type.Optional(Type.String({ minLength: 1, maxLength: 2048 })),
+    /** Only for a build without commit: the branch, tag or commit to study. */
+    ref: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
+  },
+  { additionalProperties: false },
+);
+
+export const LearnMentatViewSchema = Type.Object(
+  { follow: Type.Union([Type.Literal('installed_version'), Type.Literal('manual')]) },
+  { additionalProperties: false },
+);
+
 export const LocalRepositoryListSchema = Type.Object({
   repositories: Type.Array(Type.String({ minLength: 1, maxLength: 2048 })),
 }, { additionalProperties: false });
@@ -983,6 +1011,8 @@ export const ProjectSnapshotSchema = Type.Object(
     updatedAt: IsoDateTimeSchema,
     repositorySource: Type.Union([RepositorySourceSchema, Type.Null()]),
     repositoryImport: Type.Union([RepositoryImportStateSchema, Type.Null()]),
+    /** Present only on the «Impara Mentat» project. */
+    learnMentat: Type.Optional(LearnMentatViewSchema),
     performances: Type.Optional(PerformanceSelectionSchema),
     roadmap: Type.Optional(RoadmapViewSchema),
     roadmapPatch: Type.Optional(RoadmapPatchViewSchema),
@@ -1280,6 +1310,8 @@ export type TargetPerformance = Static<typeof TargetPerformanceSchema>;
 export type EmailTokenRequest = Static<typeof EmailTokenRequestSchema>;
 export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
 export type ImportRepositoryRequest = Static<typeof ImportRepositoryRequestSchema>;
+export type LearnMentatStatus = Static<typeof LearnMentatStatusSchema>;
+export type CreateLearnMentatProjectRequest = Static<typeof CreateLearnMentatProjectRequestSchema>;
 export type RepositoryReference = Static<typeof RepositoryReferenceSchema>;
 export type RepositoryImportCounts = Static<typeof RepositoryImportCountsSchema>;
 export type RepositoryExcludedEntry = Static<typeof RepositoryExcludedEntrySchema>;
