@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { StaticArtifact } from '@mentat/contract';
 import { MentatClient, newCommandId } from '@mentat/sdk';
+import { useArtifactState } from './artifact-state';
 
 type Values = Record<string, number | string | boolean>;
 type Handle = { svg(): Promise<string>; set(values: Values): Promise<string>; close(): void };
@@ -19,24 +20,27 @@ export function InteractiveChartDisplay({ artifact, projectId }: { artifact: Sta
   const client = useMemo(() => new MentatClient(), []);
   const controls = artifact.controls ?? [];
   const initial = useMemo<Values>(() => Object.fromEntries(controls.map((control) => [control.name, control.initial])), [controls]);
-  const [values, setValues] = useState<Values>(() => ({ ...initial, ...artifact.values }));
+  const state = useArtifactState<Values>({
+    confirmed: artifact.values ? { value: { ...initial, ...artifact.values }, version: artifact.version ?? 0 } : undefined,
+    initial,
+    same: sameValues,
+    delayMs: SAVE_DELAY_MS,
+    save: async (chosen) => (await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: artifact.artifactId, values: chosen })).version,
+  });
+  const values = state.value;
+  const unsaved = state.unsaved;
   const [svg, setSvg] = useState<string | null>(() => (artifact.values && !sameValues({ ...initial, ...artifact.values }, initial) ? null : artifact.svg ?? null));
   const [failed, setFailed] = useState(false);
-  const [unsaved, setUnsaved] = useState(false);
   const [ready, setReady] = useState(false);
   const handle = useRef<Handle | null>(null);
-  const latest = useRef(values);
-  // True from a change until it is saved: meanwhile a saved state from the stream must not move the controls back.
-  const dirty = useRef(false);
-  const timer = useRef<number | undefined>(undefined);
-  const recording = useRef(Promise.resolve());
   const labelId = useId();
 
   useEffect(() => {
     if (!artifact.source) return;
     let active = true;
-    void import('../../../packages/artifacts/src/chart-runtime').then(async ({ openInteractiveChart }) => {
-      const opened = await openInteractiveChart(JSON.parse(artifact.source!));
+    void Promise.all([import('../../../packages/artifacts/src/chart-runtime'), import('../../../packages/artifacts/src/chart-rules')]).then(async ([{ openInteractiveChart }, { CHECKED_CHART_LIMITS }]) => {
+      // The worker published this chart after checking it with the instance limits: the browser does not apply its own.
+      const opened = await openInteractiveChart(JSON.parse(artifact.source!), CHECKED_CHART_LIMITS);
       if (!active) { opened.close(); return; }
       handle.current = opened;
       setReady(true);
@@ -52,28 +56,8 @@ export function InteractiveChartDisplay({ artifact, projectId }: { artifact: Sta
     return () => { active = false; };
   }, [ready, values]);
 
-  // The values come back from the latest ArtifactEvent, also from another tab, unless the learner is still moving a control.
-  useEffect(() => {
-    if (!artifact.values || dirty.current) return;
-    const saved = { ...initial, ...artifact.values };
-    if (!sameValues(saved, latest.current)) { latest.current = saved; setValues(saved); }
-  }, [artifact.values, artifact.version, initial]);
-
-  const flush = () => {
-    const chosen = latest.current;
-    recording.current = recording.current
-      .then(() => client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: artifact.artifactId, values: chosen }))
-      .then(() => { if (latest.current === chosen) dirty.current = false; setUnsaved(false); }, () => setUnsaved(true));
-  };
-  const change = (name: string, value: number | string | boolean) => {
-    const next = { ...latest.current, [name]: value };
-    latest.current = next;
-    dirty.current = true;
-    setValues(next);
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(flush, SAVE_DELAY_MS);
-  };
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  // A change waits for its delay, is saved in order, is saved even if the chart goes away first, and the saved state of any tab is adopted when nothing local is pending.
+  const change = (name: string, value: number | string | boolean) => state.change((current) => ({ ...current, [name]: value }));
 
   const safe = svg && !/<(?:a|image|script|foreignObject)\b|\bon\w+\s*=/i.test(svg) ? svg : null;
   const description = `${artifact.semanticSummary ?? ''} ${controls.map((control) => `${control.name}: ${String(values[control.name])}`).join(', ')}`.trim();

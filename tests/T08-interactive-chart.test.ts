@@ -113,9 +113,8 @@ describe('T08: interactive chart controls, sample, fallbacks and saved values', 
     if (!endpoint) throw new Error('Missing endpoint credential.');
     await client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} });
     await client.configureModel({ role: ARTIFACT_ROLE as 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} });
-    const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'tutor');
-    if (!disclosure) throw new Error('Missing tutor disclosure.');
-    await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+    // Every provider role that receives learner content needs its own accepted disclosure, the artifact generator included.
+    for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
   }, 120_000);
 
   afterAll(async () => {
@@ -249,5 +248,23 @@ describe('T08: interactive chart controls, sample, fallbacks and saved values', 
     ]);
     // The fixed chart carries no controls to record.
     await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: artifact.artifactId, values: { carico: 2 } })).rejects.toMatchObject({ status: 400 });
+  }, 240_000);
+
+  it('accepts as saved values every decimal position of a slider and the longest allowed menu option, and still refuses what is off the grid', async () => {
+    const { projectId, sessionId } = await startStudy('Chart decimal grid');
+    const longOption = 'o'.repeat(200);
+    diagrams.push(chart([{ name: 'carico', value: 0.5, bind: { input: 'range', min: 0, max: 1, step: 0.1 } }, { name: 'serie', value: longOption, bind: { input: 'select', options: [longOption, 'b'] } }], 'datum.x * carico + (serie == "b" ? 1 : 0)', [0, 6]));
+    scripts.push([askChart('Posizioni decimali.')]);
+    await say(projectId, sessionId, 'Posizioni decimali');
+    await expect.poll(async () => (await chartOf(projectId))?.status, { timeout: 90_000 }).toBe('ready');
+    const artifact = (await chartOf(projectId))!;
+    expect(artifact).toMatchObject({ type: 'interactive_chart', controls: [{ kind: 'slider', name: 'carico', step: 0.1, initial: 0.5 }, { kind: 'menu', name: 'serie', options: [longOption, 'b'] }] });
+    // 0.3 and 0.7 are not multiples of 0.1 in binary floating point, yet they are positions of the slider.
+    for (const [index, carico] of [0.3, 0.7, 1].entries()) {
+      const receipt = await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: artifact.artifactId, values: { carico, serie: longOption } });
+      expect(receipt.version).toBe(index + 1);
+    }
+    await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: artifact.artifactId, values: { carico: 0.35, serie: longOption } })).rejects.toMatchObject({ status: 400 });
+    expect(await chartOf(projectId)).toMatchObject({ values: { carico: 1, serie: longOption }, version: 3 });
   }, 240_000);
 });

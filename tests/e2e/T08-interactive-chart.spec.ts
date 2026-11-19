@@ -65,11 +65,13 @@ test('moves a slider and a menu with the keyboard, recomputes the chart in the b
       const statuses = [];
       for (const role of ['roadmap_generator', 'tutor', 'artifact_generator']) statuses.push((await fetch('/api/models/configurations', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'browser-model', endpointCredentialId: credentialId, apiKeyCredentialId: null, parameters: {} }) })).status);
       const disclosures = await (await fetch('/api/account/provider-disclosures')).json() as { role: string; disclosureId: string }[];
-      const tutor = disclosures.find((entry) => entry.role === 'tutor')!;
-      statuses.push((await fetch('/api/account/provider-disclosures', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: 'tutor', disclosureId: tutor.disclosureId }) })).status);
+      for (const role of ['tutor', 'artifact_generator']) {
+        const disclosure = disclosures.find((entry) => entry.role === role)!;
+        statuses.push((await fetch('/api/account/provider-disclosures', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role, disclosureId: disclosure.disclosureId }) })).status);
+      }
       return statuses;
     }, `http://127.0.0.1:${address.port}/v1`);
-    expect(statuses).toEqual([201, 201, 201, 200]);
+    expect(statuses).toEqual([201, 201, 201, 200, 200]);
     await page.getByLabel('Argomento').fill('Grafici');
     await page.getByLabel('Cosa ti aspetti di sapere?').fill('Conoscere');
     await page.getByLabel('Cosa ti aspetti di saper fare?').fill('Applicare');

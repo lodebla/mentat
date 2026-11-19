@@ -1,0 +1,288 @@
+// FIXTB: regression tests for the T09 review (return from the exercise outcome or failure): attachments taken over by the
+// return turn, a return that finds the Tutor still answering, the causation of the work started by a return turn, and the
+// explicit retry of a failed return turn. Public API, real Postgres and worker, controlled HTTP provider.
+import { once } from 'node:events';
+import { createServer, type Server } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase } from '../packages/db/src/index';
+import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+
+let environment: TestEnvironment;
+let server: Server;
+let client: MentatClient;
+let cookie = '';
+let endpointCredentialId = '';
+const performanceId = crypto.randomUUID();
+
+const authenticatedFetch: typeof fetch = async (input, init = {}) => {
+  const headers = new Headers(init.headers);
+  if (cookie) headers.set('cookie', cookie);
+  const response = await fetch(input, { ...init, headers });
+  const setCookie = response.headers.get('set-cookie');
+  if (setCookie) cookie = setCookie.split(';', 1)[0] ?? '';
+  return response;
+};
+function connect() { client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch }); }
+
+const base = { knowledgeTarget: 't1', targetRevision: '1', difficultyBand: 'intermediate', estimatedDurationSeconds: 60, version: 1, status: 'draft' } as const;
+function itemFor(level: number, itemId: string): object {
+  if (level === 1) return { ...base, itemId, memoryMeasurement: 'none', level: 1, type: 'multiple_choice', prompt: 'Quale join conserva le righe senza corrispondenza a sinistra?',
+    options: [{ id: 'o1', text: 'LEFT JOIN', correct: true }, { id: 'o2', text: 'INNER JOIN', correct: false }, { id: 'o3', text: 'CROSS JOIN', correct: false }] };
+  const recall = level === 2;
+  return { ...base, itemId, memoryMeasurement: recall ? 'recall' : 'none', level, type: 'open_short',
+    prompt: `Perché una LEFT JOIN può restituire valori NULL nelle colonne di destra? (livello ${level})`,
+    artifacts: [{ type: 'text', goal: 'Materiale testuale: clienti {id: 1}; tabella ordini vuota.' }],
+    referenceAnswer: 'Perché conserva le righe di sinistra anche senza corrispondenza e riempie con NULL le colonne di destra.',
+    evaluation: { criteria: [{ id: 'c1', text: 'Dice che le righe di sinistra sono conservate', ...(recall ? { measurement: 'recall' } : {}) }, { id: 'c2', text: 'Collega i NULL alla mancata corrispondenza', ...(recall ? { measurement: 'recall' } : {}) }] } };
+}
+const openAnswer = 'Le righe di sinistra restano e i NULL riempiono la destra.';
+const partialVerdict = { criteria: [{ id: 'c1', met: true, quote: 'Le righe di sinistra restano' }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
+
+const tutorScript: { name: string; args: object }[] = [];
+const tutorRequests: string[] = [];
+const reviewerInputs: string[] = [];
+const draftRequests: string[] = [];
+let tutorGate: PromiseWithResolvers<void> | undefined;
+let generatorGate: PromiseWithResolvers<void> | undefined;
+let generatorMode: 'valid' | 'invalid' = 'valid';
+let reviewerFailures = 0;
+let verdict: object = partialVerdict;
+const exerciseAction = (level: 1 | 2 | 3, message: string) => ({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level, intent: 'Verificare senza aiuti', presentation: { message } } });
+const explainAction = (message: string) => ({ name: 'explain', args: { conceptId: 'joins', intent: 'Commentare', presentation: { message } } });
+
+const file = (name: string, content: string) => ({ name, contentBase64: Buffer.from(content).toString('base64') });
+/** One entry per Tutor invocation, consumed in order: an HTTP status the provider fails with. */
+const tutorFaults: number[] = [];
+
+async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolean, message: string, timeoutMs = 40_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  let last: T | undefined;
+  while (Date.now() < deadline) {
+    last = await read();
+    if (ready(last)) return last;
+    await delay(100);
+  }
+  throw new Error(`${message} Last value: ${JSON.stringify(last)}`);
+}
+
+// What the Tutor was told besides its fixed system prompt.
+function userPart(body: string): string {
+  const { messages } = JSON.parse(body) as { messages: { role: string; content: unknown }[] };
+  return messages.filter((message) => message.role !== 'system').map((message) => JSON.stringify(message.content)).join('\n');
+}
+
+function userText(input: { messages: { role: string; content: string | { text?: string }[] }[] }): string {
+  const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
+  return typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
+}
+
+describe('FIXTB: the return of an exercise to the Tutor', () => {
+  beforeAll(async () => {
+    server = createServer((request, response) => {
+      let body = '';
+      request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
+      request.on('end', async () => {
+        const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
+        let name = input.tools[0]!.function.name;
+        const text = userText(input);
+        let output: unknown;
+        if (name === 'propose_roadmap') output = {
+          version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }],
+          targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }],
+          performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }],
+        };
+        else if (input.model === 'tutor') {
+          tutorRequests.push(body);
+          const fault = tutorFaults.shift();
+          if (fault) {
+            response.writeHead(fault, { 'content-type': 'application/json' });
+            response.end(JSON.stringify({ error: { message: 'controlled failure' } }));
+            return;
+          }
+          const next = tutorScript.shift() ?? explainAction('Commento del Tutor.');
+          name = next.name;
+          output = next.args;
+        } else if (name === 'submit_exercise_draft') {
+          draftRequests.push(text);
+          const requested = JSON.parse(text) as { itemId: string; level: number };
+          if (generatorGate) await generatorGate.promise;
+          output = { item: generatorMode === 'invalid' ? { itemId: requested.itemId } : itemFor(requested.level, requested.itemId) };
+        } else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
+        else if (name === 'submit_verdict') {
+          reviewerInputs.push(text);
+          if (reviewerFailures > 0) {
+            reviewerFailures--;
+            response.writeHead(500, { 'content-type': 'application/json' });
+            response.end(JSON.stringify({ error: { message: 'server_error' } }));
+            return;
+          }
+          output = verdict;
+        } else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: (JSON.parse(text) as { draft: object }).draft };
+        if (input.model === 'tutor' && tutorGate) await tutorGate.promise;
+        response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+        response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
+        response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
+        response.end('data: [DONE]\n\n');
+      });
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Provider not listening');
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+    connect();
+    await client.bootstrap({ code: await createBootstrapCode(environment), email: 'fixtb-return@example.test', password: 'a-long-fixtb-return-password', birthYear: 1990 });
+    await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);
+    const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
+    endpointCredentialId = credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId;
+    for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer'], ['tutor', 'tutor']] as const) {
+      await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
+    }
+    for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+  }, 180_000);
+
+  afterAll(async () => {
+    tutorGate?.resolve();
+    generatorGate?.resolve();
+    await environment?.close();
+    if (server) { const closed = once(server, 'close'); server.close(); await closed; }
+  }, 60_000);
+
+  async function tutorStudy(topic: string): Promise<{ id: string; sessionId: string; activationVersion: number }> {
+    generatorMode = 'valid';
+    tutorGate?.resolve();
+    generatorGate?.resolve();
+    tutorGate = undefined;
+    generatorGate = undefined;
+    tutorScript.length = 0;
+    reviewerFailures = 0;
+    const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
+    const id = project.projectId;
+    await eventually(() => client.getProject(id), (snapshot) => snapshot.status === 'ready', 'Project missing.');
+    await client.confirmPerformances(id, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+    await client.generateRoadmap(id, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    const proposed = await eventually(() => client.getProject(id), (snapshot) => snapshot.roadmap?.status === 'proposed', 'Roadmap missing.');
+    await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
+    await eventually(() => client.getProject(id), (snapshot) => !!snapshot.exercisePreparations?.length && snapshot.exercisePreparations.every((entry) => entry.status !== 'pending'), 'Background pool did not settle.', 90_000);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+    const focus = (await client.getProject(id)).focus;
+    return { id, sessionId: focus.activeSessionId!, activationVersion: focus.activationVersion };
+  }
+
+  const conversationText = async (id: string) => JSON.stringify((await client.getProject(id)).conversation);
+
+  const closedAnswer = { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } as const;
+  const openAnswerFor = { kind: 'answer', response: { type: 'open_short', text: openAnswer } } as const;
+
+  it('erases with the session the attachment of a message that the return turn took over', async () => {
+    const { id, sessionId, activationVersion } = await tutorStudy('Allegati al ritorno');
+    const marker = 'allegato_di_ritorno_9c41';
+    const before = tutorRequests.length;
+    tutorScript.push(exerciseAction(1, 'Una prova a risposta chiusa.'));
+    tutorGate = Promise.withResolvers<void>();
+    await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
+    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(1);
+    // Written while the exercise is being introduced: held until the outcome, then owned by the return turn.
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion, text: 'Appunti durante la prova', attachments: [file('ritorno.txt', marker)] });
+    tutorGate.resolve();
+    tutorGate = undefined;
+    const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Closed exercise missing.');
+    const exercise = administered.exercises![0]!;
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: closedAnswer });
+    await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'easy' });
+    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(2);
+    expect(tutorRequests.at(-1)).toContain('Appunti durante la prova');
+    await expect.poll(async () => (await client.getProject(id)).conversation?.status, { timeout: 40_000 }).toBe('idle');
+    const attachment = (await client.getProject(id)).attachments?.find((entry) => entry.name === 'ritorno.txt');
+    expect(attachment).toBeDefined();
+
+    expect(await environment.runCli(['erase', '--session', sessionId])).toBe('Session erased.');
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      const left = await database.pool.query("SELECT 1 FROM project_attachments WHERE id=$1 UNION ALL SELECT 1 FROM repository_contents WHERE search_text LIKE '%' || $2 || '%'", [attachment!.attachmentId, marker]);
+      expect(left.rowCount).toBe(0);
+    } finally { await database.pool.end(); }
+    expect((await client.getProject(id)).attachments ?? []).toHaveLength(0);
+  }, 240_000);
+
+  it('commits a retried evaluation while the Tutor still answers the failure, then comments the outcome once that turn is over', async () => {
+    const { id, sessionId, activationVersion } = await tutorStudy('Ritorno con turno attivo');
+    const before = tutorRequests.length;
+    tutorScript.push(exerciseAction(2, 'Proviamo con una domanda aperta.'), explainAction('La valutazione non è riuscita: nessun voto.'), explainAction('Hai colto la conservazione delle righe.'));
+    await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
+    const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Open exercise missing.');
+    const exercise = administered.exercises![0]!;
+    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(1);
+
+    reviewerFailures = 2;
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: openAnswerFor });
+    // The Tutor is held while it writes the message about the failure.
+    tutorGate = Promise.withResolvers<void>();
+    await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'easy' });
+    await eventually(() => client.getExercise(id, exercise.exerciseId), (view) => view.phase === 'error', 'Technical failure missing.');
+    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(2);
+
+    // The learner retries at once and the evaluation ends before the Tutor has finished: it must still be committed.
+    verdict = partialVerdict;
+    await client.retryExerciseEvaluation(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId });
+    const evaluated = await eventually(() => client.getExercise(id, exercise.exerciseId), (view) => view.phase === 'evaluated', 'The retried evaluation was not committed.', 40_000);
+    expect(evaluated).toMatchObject({ evidence: { outcome: 'partial' } });
+    tutorGate.resolve();
+    tutorGate = undefined;
+    // The outcome is commented by one Tutor turn that starts after the one that was answering.
+    await expect.poll(() => tutorRequests.length - before, { timeout: 40_000 }).toBe(3);
+    expect(userPart(tutorRequests.at(-1)!)).toMatch(/tipo\W+esito_esercizio/);
+    await eventually(() => conversationText(id), (text) => text.includes('Hai colto la conservazione delle righe.'), 'Outcome comment missing.');
+    await expect.poll(async () => (await client.getProject(id)).conversation?.status, { timeout: 40_000 }).toBe('idle');
+    await delay(1_500);
+    expect(tutorRequests.length - before).toBe(3);
+  }, 240_000);
+
+  it.each(['valid', 'invalid'] as const)('keeps no learner command as the cause of a preparation started by a return turn (generation %s)', async (mode) => {
+    const { id, sessionId, activationVersion } = await tutorStudy(`Causazione ${mode}`);
+    tutorScript.push(exerciseAction(1, 'Una prova a risposta chiusa.'), exerciseAction(3, 'Ora una prova più impegnativa.'), explainAction('Proseguiamo.'), explainAction('Ancora un passo.'));
+    await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
+    const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Closed exercise missing.');
+    const exercise = administered.exercises![0]!;
+    // The pool holds no level-3 item: the Tutor's next exercise, requested after the outcome, needs a new preparation.
+    generatorMode = mode;
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: closedAnswer });
+    await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'easy' });
+    const settled = await eventually(() => client.getProject(id),
+      (view) => view.exercisePreparations?.some((entry) => entry.level === 3 && entry.status !== 'pending') === true && (mode === 'invalid' || (view.exercises?.length ?? 0) > 1),
+      'The level-3 preparation did not settle.', 90_000);
+    expect(settled.exercisePreparations?.filter((entry) => entry.level === 3 && entry.status === 'failed')).toHaveLength(mode === 'invalid' ? 1 : 0);
+    // Every event stored by the system is in the public history, and none names a learner command as its cause.
+    const history = await client.getProjectEventHistory(id, undefined, 100);
+    const preparation = history.events.filter((event) => event.type === 'exercise_preparation_completed' || event.type === 'exercise_preparation_failed');
+    expect(preparation.some((event) => event.type === (mode === 'invalid' ? 'exercise_preparation_failed' : 'exercise_preparation_completed'))).toBe(true);
+    for (const event of preparation) expect(event.causedBy).toBeUndefined();
+  }, 240_000);
+
+  it.each(['failure', 'outcome'] as const)('keeps the %s fact when the failed return turn is retried explicitly', async (kind) => {
+    const { id, sessionId, activationVersion } = await tutorStudy(`Riprova del ritorno ${kind}`);
+    const before = tutorRequests.length;
+    tutorScript.push(exerciseAction(kind === 'failure' ? 2 : 1, 'Ecco la prova.'), explainAction('Eccomi, dopo il guasto.'));
+    await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
+    const administered = await eventually(() => client.getProject(id), (view) => (view.exercises?.length ?? 0) > 0, 'Exercise missing.');
+    const exercise = administered.exercises![0]!;
+    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(1);
+
+    // The Tutor's comment on the return fails (credential rejected): the learner presses «Riprova».
+    tutorFaults.push(401);
+    if (kind === 'failure') reviewerFailures = 2;
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: kind === 'failure' ? openAnswerFor : closedAnswer });
+    await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'easy' });
+    await expect.poll(async () => (await client.getProject(id)).conversation?.status, { timeout: 40_000 }).toBe('failed');
+    expect(tutorRequests.length - before).toBe(2);
+
+    await client.retryTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: activationVersion });
+    await expect.poll(() => tutorRequests.length - before, { timeout: 30_000 }).toBe(3);
+    const retried = userPart(tutorRequests.at(-1)!);
+    expect(retried).toMatch(kind === 'failure' ? /tipo\W+valutazione_non_riuscita/ : /tipo\W+esito_esercizio/);
+    if (kind === 'failure') expect(retried).not.toContain(openAnswer);
+    await eventually(() => conversationText(id), (text) => text.includes('Eccomi, dopo il guasto.'), 'Retried comment missing.');
+  }, 240_000);
+});

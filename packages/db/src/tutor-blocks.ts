@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { CodeRef } from '@mentat/engine';
+import { isSliderPosition } from '../../artifacts/src/slider-grid';
 import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { createRepositoryReader } from './repository-tools';
 import { requestStaticArtifacts } from './static-artifacts';
@@ -57,8 +58,7 @@ function controlValuesProblem(controls: readonly StoredControl[], values: Readon
       if (!control.options.some((option) => option === value)) return `«${control.name}» must be one of its options.`;
       continue;
     }
-    const position = typeof value === 'number' ? (value - control.min) / control.step : Number.NaN;
-    if (typeof value !== 'number' || value < control.min || value > control.max || Math.abs(position - Math.round(position)) > 1e-6) return `«${control.name}» must be a position of its slider.`;
+    if (!isSliderPosition(control, value)) return `«${control.name}» must be a position of its slider.`;
   }
   return undefined;
 }

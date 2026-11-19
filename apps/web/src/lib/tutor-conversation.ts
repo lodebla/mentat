@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import type { PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
-import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listActiveModelConfigurations, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, recordTutorInterruption } from '@mentat/db';
+import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs, type TutorAgentAction } from '@mentat/llm';
@@ -93,13 +94,25 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     finally { checkingCancellation = false; }
   };
   const cancellationTimer = setInterval(() => void checkCancellation(), 100);
+  let disclosureLock: PoolClient | undefined;
+  const releaseDisclosure = async () => {
+    const held = disclosureLock;
+    disclosureLock = undefined;
+    if (!held) return;
+    await held.query('ROLLBACK').catch(() => undefined);
+    held.release();
+  };
   try {
-    const active = (await listActiveModelConfigurations(pool)).find((entry) => entry.role === 'tutor');
-    const disclosure = await getCurrentProviderDisclosure(pool, 'tutor');
-    if (!disclosure || !await isProviderDisclosureAcknowledged(pool, turn.account_id, 'tutor', disclosure.disclosureId)) throw new Error('Tutor provider disclosure must be acknowledged.');
-    if (!active || active.verificationStatus === 'unsuitable') throw new Error('Tutor model is not available.');
-    const record = await getModelConfiguration(pool, 'tutor', active.modelConfigId);
-    modelConfigId = active.modelConfigId;
+    // The disclosure the learner accepted selects the configuration, and a shared lock on it keeps that configuration and its
+    // endpoint unchanged until the model has answered: an administrator cannot redirect or replace the Tutor meanwhile.
+    const authorization = await pool.connect();
+    disclosureLock = authorization;
+    await authorization.query('BEGIN');
+    const disclosure = await getCurrentProviderDisclosure(authorization, 'tutor', true);
+    if (!disclosure || !await isProviderDisclosureAcknowledged(authorization, turn.account_id, 'tutor', disclosure.disclosureId)) throw new Error('Tutor provider disclosure must be acknowledged.');
+    if (disclosure.verificationStatus === 'unsuitable') throw new Error('Tutor model is not available.');
+    const record = await getModelConfiguration(pool, 'tutor', disclosure.modelConfigId);
+    modelConfigId = disclosure.modelConfigId;
     if (!record) throw new Error('Tutor configuration not found.');
     const configuration = { role: record.role, provider: record.provider, api: record.api, accessMode: record.accessMode, model: record.model, endpointCredentialId: record.endpointCredentialId, apiKeyCredentialId: record.apiKeyCredentialId, parameters: record.parameters };
     if (!Value.Check(ModelConfigurationRequestSchema, configuration)) throw new Error('Invalid tutor model configuration.');
@@ -143,7 +156,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     };
     const concept = roadmap?.concepts.find((item) => item.id === turn.node_id);
     const connected = roadmap?.concepts.filter((item) => concept?.prerequisiteIds.includes(item.id) || item.prerequisiteIds.includes(turn.node_id)) ?? [];
-    const returnFact = turn.exercise_id ? await readExerciseReturnFact(pool, turn.exercise_id, turn.trigger_key?.startsWith('failure:') ? 'failure' : 'outcome') : null;
+    const returnFact = turn.exercise_id ? await readExerciseReturnFact(pool, turn.exercise_id, exerciseReturnKind(turn.trigger_key)) : null;
     const repository = createRepositoryReader(pool, turn.account_id, turn.project_id);
     const hasRepository = project.rows[0]?.has_repository ?? false;
     const attachments = await repository.activeAttachments();
@@ -225,8 +238,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
         JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
         WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);
       if (!valid.rowCount) throw new Error('Tutor turn was superseded.');
-      const currentDisclosure = await getCurrentProviderDisclosure(pool, 'tutor');
-      if (!currentDisclosure || currentDisclosure.modelConfigId !== record.modelConfigId || !await isProviderDisclosureAcknowledged(pool, turn.account_id, 'tutor', currentDisclosure.disclosureId)) throw new Error('Tutor provider disclosure changed.');
+      const currentDisclosure = await getCurrentProviderDisclosure(authorization, 'tutor');
+      if (!currentDisclosure || currentDisclosure.modelConfigId !== record.modelConfigId || !await isProviderDisclosureAcknowledged(authorization, turn.account_id, 'tutor', currentDisclosure.disclosureId)) throw new Error('Tutor provider disclosure changed.');
       attemptId = randomUUID();
       attemptNumber++;
       start = performance.now();
@@ -283,6 +296,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
         }
       }
     }
+    await releaseDisclosure();
     outcome = await completeTutorTurn(runtime, turnId, turn, action);
   } catch (error) {
     console.error('Tutor turn failed.');
@@ -298,6 +312,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       await client.query('COMMIT');
     } catch (failure) { await client.query('ROLLBACK'); throw failure; } finally { client.release(); }
   } finally {
+    await releaseDisclosure();
     clearInterval(partialSaveTimer);
     clearInterval(cancellationTimer);
     // Technical log: timings and identifiers only, never learner or Tutor text.
@@ -346,8 +361,10 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         await publishTutorBlock(client, { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: seq.rows[0]!.seq, now: runtime.clock.now(), block: action.args.artifact, semanticSummary: summarizeArtifactSpec(action.args.artifact) });
       }
       await client.query("UPDATE tutor_turns SET status='completed', completed_at=$2 WHERE id=$1", [turnId, runtime.clock.now()]);
-      if (action.action !== 'exercise') await deliverQueuedTutorMessages(client, turn.session_id, runtime.clock.now());
-      await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, entryId }, data: await readConversation(client, turn.project_id) });
+      // A return that waited for this turn starts now (taking the queued messages too); otherwise the queue is drained as a normal turn.
+      const nextTurnId = action.action === 'exercise' ? null : await startDeferredExerciseReturn(client, turn.session_id, runtime.clock.now()) ?? await deliverQueuedTutorMessages(client, turn.session_id, runtime.clock.now());
+      // The turn that the queue drain created is anchored to this very event: its stream is confirmed from here on.
+      await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, entryId, ...(nextTurnId ? { nextTurnId } : {}) }, data: await readConversation(client, turn.project_id) });
       if (action.action === 'exercise') {
         const source = await client.query<{ command_id: string }>(
           `SELECT command_id FROM commands WHERE project_id=$1 AND

@@ -939,6 +939,8 @@ export const StaticArtifactSchema = Type.Object({
   svg: Type.Optional(Type.String()),
   semanticSummary: Type.Optional(Type.String()),
   note: Type.String(),
+  /** A fallback that is not a failure: the learner must first read and acknowledge the generator's provider information. */
+  requires: Type.Optional(Type.Literal('provider_disclosure')),
   citations: Type.Optional(Type.Array(CodeCitationSchema)),
   /** Interactive charts: the sliders and menus that passed the checks. */
   controls: Type.Optional(Type.Array(ChartControlSchema)),
