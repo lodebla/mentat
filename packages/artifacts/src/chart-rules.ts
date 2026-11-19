@@ -1,5 +1,10 @@
 import { parseExpression } from 'vega-expression';
 import { isRecord } from './type-guards';
+import { isSliderPosition, sliderPositionCount } from './slider-grid';
+
+/** Longest control name and menu text: the learner's choice travels in a `ChartControlValues` command with these limits. */
+export const MAX_CONTROL_NAME_LENGTH = 100;
+export const MAX_MENU_TEXT_LENGTH = 200;
 
 /**
  * Static allowlist for a Vega-Lite specification written by the generator (Tutor spec,
@@ -172,8 +177,8 @@ function readControl(param: unknown, path: string, limits: ChartLimits, issues: 
     issues.push({ code, path, message });
     return undefined;
   };
-  if (!isRecord(param) || typeof param.name !== 'string' || param.name === '') {
-    return refuse('control_not_allowed', 'Ogni parametro ha un nome e un controllo slider o menu.');
+  if (!isRecord(param) || typeof param.name !== 'string' || param.name === '' || param.name.length > MAX_CONTROL_NAME_LENGTH) {
+    return refuse('control_not_allowed', `Ogni parametro ha un nome (al massimo ${MAX_CONTROL_NAME_LENGTH} caratteri) e un controllo slider o menu.`);
   }
   const extra = Object.keys(param).filter((key) => key !== 'name' && key !== 'value' && key !== 'bind');
   if (extra.length > 0) {
@@ -190,11 +195,11 @@ function readControl(param: unknown, path: string, limits: ChartLimits, issues: 
     if (typeof step !== 'number' || !Number.isFinite(step) || step <= 0) {
       return refuse('slider_invalid', `Lo slider «${param.name}» richiede un passo positivo.`);
     }
-    if (Math.floor((max - min) / step + 1e-9) + 1 > limits.maxSliderPositions) {
+    if (sliderPositionCount({ min, max, step }) > limits.maxSliderPositions) {
       return refuse('slider_invalid', `Lo slider «${param.name}» supera ${limits.maxSliderPositions} posizioni.`);
     }
-    if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
-      return refuse('slider_invalid', `Il valore iniziale dello slider «${param.name}» deve stare fra minimo e massimo.`);
+    if (!isSliderPosition({ min, max, step }, value)) {
+      return refuse('slider_invalid', `Il valore iniziale dello slider «${param.name}» deve essere una delle sue posizioni: minimo più un multiplo del passo, fra minimo e massimo.`);
     }
     return { kind: 'slider', name: param.name, min, max, step, initial: value };
   }
@@ -203,9 +208,9 @@ function readControl(param: unknown, path: string, limits: ChartLimits, issues: 
     if (!Array.isArray(options) || options.length < limits.minMenuOptions || options.length > limits.maxMenuOptions) {
       return refuse('menu_invalid', `Il menu «${param.name}» richiede da ${limits.minMenuOptions} a ${limits.maxMenuOptions} valori.`);
     }
-    const simple = options.every((option) => typeof option === 'string' || typeof option === 'boolean' || (typeof option === 'number' && Number.isFinite(option)));
+    const simple = options.every((option) => (typeof option === 'string' && option.length <= MAX_MENU_TEXT_LENGTH) || typeof option === 'boolean' || (typeof option === 'number' && Number.isFinite(option)));
     if (!simple || new Set(options).size !== options.length) {
-      return refuse('menu_invalid', `Il menu «${param.name}» ammette solo valori semplici e distinti (numero, stringa, booleano).`);
+      return refuse('menu_invalid', `Il menu «${param.name}» ammette solo valori semplici e distinti (numero, stringa di al massimo ${MAX_MENU_TEXT_LENGTH} caratteri, booleano).`);
     }
     const value = param.value as number | string | boolean;
     if (!options.includes(value)) return refuse('menu_invalid', `Il valore iniziale del menu «${param.name}» deve essere una delle opzioni.`);

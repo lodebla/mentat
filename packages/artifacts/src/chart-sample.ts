@@ -1,4 +1,5 @@
-import type { ChartControl, SliderControl } from './chart-rules';
+import type { ChartControl } from './chart-rules';
+import { sliderGridValue, sliderPositionCount } from './slider-grid';
 
 /**
  * Deterministic sample of control states on which a chart is executed before it is shown,
@@ -11,29 +12,19 @@ export type ChartState = Readonly<Record<string, ControlValue>>;
 
 export const FULL_SAMPLE_SLIDER_POSITIONS = 25;
 export const INTERIOR_SAMPLE_POSITIONS = 5;
-
-function sliderPositionCount(slider: SliderControl): number {
-  return Math.floor((slider.max - slider.min) / slider.step + 1e-9) + 1;
-}
-
-function onGrid(slider: SliderControl, index: number): number {
-  // Avoids binary noise such as 0.30000000000000004 on decimal steps.
-  return Number((slider.min + index * slider.step).toPrecision(12));
-}
-
 /** Values of one control to try while the others stay at their initial value. */
 export function sampleControlValues(control: ChartControl): readonly ControlValue[] {
   if (control.kind === 'menu') return control.options;
   const count = sliderPositionCount(control);
   const values: number[] = [];
   if (count <= FULL_SAMPLE_SLIDER_POSITIONS) {
-    for (let index = 0; index < count; index += 1) values.push(onGrid(control, index));
+    for (let index = 0; index < count; index += 1) values.push(sliderGridValue(control, index));
     if (!values.includes(control.max)) values.push(control.max);
     if (!values.includes(control.initial)) values.push(control.initial);
   } else {
     values.push(control.min, control.initial, control.max);
     for (let part = 1; part <= INTERIOR_SAMPLE_POSITIONS; part += 1) {
-      values.push(onGrid(control, Math.round((part * (count - 1)) / (INTERIOR_SAMPLE_POSITIONS + 1))));
+      values.push(sliderGridValue(control, Math.round((part * (count - 1)) / (INTERIOR_SAMPLE_POSITIONS + 1))));
     }
   }
   return [...new Set(values)].sort((left, right) => left - right);
