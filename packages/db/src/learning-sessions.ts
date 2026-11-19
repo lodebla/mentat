@@ -8,7 +8,8 @@ import {
   storeCommand,
   type CommandOutcome,
 } from './assessment';
-import { calculateProjectLearning, persistProjectLearning } from './learning-progress';
+import { calculateProjectLearning, persistProjectLearning, readPretestOrientations } from './learning-progress';
+import { recordAssessmentNodeChoice } from './assessment-runs';
 
 type Queryable = Pool | PoolClient;
 type JsonObject = Record<string, unknown>;
@@ -63,6 +64,10 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
   }
 
   const learning = await calculateProjectLearning(client, projectId, new Date());
+  const orientations = await readPretestOrientations(client, projectId, new Date());
+  // A direct observation always prevails over an inference on the same node.
+  const pretestClassification = (conceptId: string) => (orientations.find((entry) => entry.conceptId === conceptId && entry.origin === 'direct')
+    ?? orientations.find((entry) => entry.conceptId === conceptId))?.status ?? null;
   const availability = learning?.projections.availability.map((item) => ({
     conceptId: item.conceptId, availability: item.availability, isOpen: item.isOpen,
     targetCount: learning.projections.concepts.find((concept) => concept.conceptId === item.conceptId)?.scope.targets.length ?? 0,
@@ -71,7 +76,7 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
     prerequisites: item.prerequisites.map((prerequisite) => ({
       conceptId: prerequisite.conceptId, targetCount: prerequisite.targetCount,
       attemptedTargetCount: prerequisite.attemptedTargetCount, learnedTargetCount: prerequisite.learnedTargetCount,
-      requiredLearnedTargetCount: prerequisite.requiredLearnedTargetCount, pretestClassification: null,
+      requiredLearnedTargetCount: prerequisite.requiredLearnedTargetCount, pretestClassification: pretestClassification(prerequisite.conceptId),
     })),
   })) ?? [];
   const access = learning?.concessions.accessGranted.map((grant) => ({
@@ -122,6 +127,7 @@ export async function activateLearningSession(
       const currentVersion = project.rows[0]?.activation_version;
       if (currentVersion === undefined) return { kind: 'not_found' };
       if (currentVersion !== input.expectedActivationVersion) return { kind: 'stale', currentVersion };
+      await recordAssessmentNodeChoice(scope.client, input.projectId, input.nodeId, input.now);
 
       let destinationId = input.sessionId;
       if (destinationId) {

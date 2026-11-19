@@ -1,0 +1,157 @@
+import { once } from 'node:events';
+import { createServer, type Server } from 'node:http';
+import { expect, test, type Locator } from '@playwright/test';
+import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+test.describe.configure({ mode: 'serial' });
+
+let provider: Server;
+let client: MentatClient;
+let projectId = '';
+let cookie = '';
+let generated = 0;
+const performanceId = crypto.randomUUID();
+
+test.beforeAll(async ({ baseURL }) => {
+  provider = createServer((request, response) => {
+    let body = '';
+    request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
+    request.on('end', () => {
+      const input = JSON.parse(body) as { tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
+      const name = input.tools[0]!.function.name;
+      const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
+      const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
+        ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; draft?: object } : {};
+      let output: unknown;
+      if (name === 'propose_roadmap') output = { version: '1', concepts: [
+        { id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] },
+        { id: 'subqueries', title: 'Sottoquery', estimatedMinutes: 30, prerequisiteIds: ['joins'] },
+      ], targets: [
+        { id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 },
+        { id: 't2', conceptId: 'subqueries', revision: '1', statement: 'Richiamare una sottoquery', requiredLevel: 2 },
+      ], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins', 'subqueries'] }] };
+      else if (name === 'submit_exercise_draft') {
+        generated += 1;
+        output = { item: { itemId: `r09-${preparation.targetId}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: 'intermediate', level: preparation.level,
+          prompt: `Completa il nome della join (${preparation.targetId} ${generated}).`, estimatedDurationSeconds: 45, version: 1, status: 'draft',
+          memoryMeasurement: 'recall', type: 'completion', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] } };
+      } else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
+      else output = { decision: 'keep', rationale: 'Esercizio determinabile.', unresolvedSubstantialIssue: false, item: preparation.draft };
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.write(`data: ${JSON.stringify({ id: 'r09', object: 'chat.completion.chunk', created: 1, model: 'r09', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
+      response.write('data: {"id":"r09","object":"chat.completion.chunk","created":1,"model":"r09","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
+      response.end('data: [DONE]\n\n');
+    });
+  });
+  provider.listen(0, '127.0.0.1');
+  await once(provider, 'listening');
+  const address = provider.address();
+  if (!address || typeof address === 'string') throw new Error('Provider not listening');
+  client = new MentatClient({ baseUrl: baseURL!, fetch: async (input, init = {}) => {
+    const headers = new Headers(init.headers);
+    if (cookie) headers.set('cookie', cookie);
+    const response = await fetch(input, { ...init, headers });
+    const next = response.headers.get('set-cookie');
+    if (next) cookie = next.split(';', 1)[0]!;
+    return response;
+  } });
+  await client.bootstrap({ code: process.env.MENTAT_E2E_BOOTSTRAP_TOKEN!, email: 'r09-browser@example.test', password: 'an-r09-browser-password', birthYear: 1990 });
+  await client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: true, quality: false, content: false } });
+  const credential = await client.saveInstanceCredential({ kind: 'provider_endpoint', provider: 'openai-compatible', value: `http://127.0.0.1:${address.port}/v1` });
+  for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver']] as const) {
+    await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId: credential.credentialId, apiKeyCredentialId: null, parameters: {} });
+  }
+  const created = await client.createProject({ commandId: newCommandId(), topic: 'SQL R09 browser', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
+  projectId = created.projectId;
+  await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
+  await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+  await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
+  await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
+});
+
+test.afterAll(async () => {
+  if (provider) { const closed = once(provider, 'close'); provider.close(); await closed; }
+});
+
+test.beforeEach(async ({ page, baseURL }) => {
+  const separator = cookie.indexOf('=');
+  await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: baseURL! }]);
+  await page.goto('/');
+});
+
+async function answerWrong(scope: Locator) {
+  const panel = scope.getByTestId('exercise-panel');
+  await panel.getByLabel('Spazio s1').fill('INNER JOIN');
+  await panel.getByTestId('exercise-submit').click();
+  await panel.getByTestId('exercise-difficulty-easy').click();
+}
+
+test('the single initial offer can be skipped: the available nodes are listed without a recommendation, and the choice persists', async ({ page }) => {
+  const pretest = page.getByRole('region', { name: 'Pretest' });
+  await expect(pretest.getByText('al massimo 15 domande, puoi fermarti quando vuoi')).toBeVisible();
+  await pretest.getByRole('button', { name: 'Salta, scelgo io' }).click();
+  await expect(pretest.getByRole('list', { name: 'Nodi disponibili' }).getByRole('button', { name: 'Join' })).toBeVisible();
+  await expect(pretest.getByText(/^Proposta:/)).toHaveCount(0);
+  await page.reload();
+  await expect(pretest.getByRole('button', { name: 'Inizia' })).toHaveCount(0);
+  await expect(pretest.getByRole('button', { name: 'Rifai il pretest' })).toBeVisible();
+  expect((await client.getProject(projectId)).exercises ?? []).toEqual([]);
+});
+
+test('a pretest from the menu shows its counter, can be stopped mid-way, and another node can be chosen without blame', async ({ page }) => {
+  const pretest = page.getByRole('region', { name: 'Pretest' });
+  await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
+  await expect(pretest.getByTestId('pretest-counter')).toHaveText('Risposte: 0 di 15');
+  await answerWrong(pretest);
+  await expect(pretest.getByTestId('pretest-counter')).toHaveText('Risposte: 1 di 15');
+  await pretest.getByRole('button', { name: 'Interrompi' }).click();
+  await expect(pretest.getByText(/^Pretest interrotto\./)).toBeVisible();
+  await expect(pretest.getByRole('list', { name: 'Esito del pretest' })).toContainText('Riconoscere le join: da controllare');
+  await expect(pretest.getByRole('list', { name: 'Esito del pretest' })).toContainText('Richiamare una sottoquery: materiale non valutato');
+  await expect(pretest.getByTestId('pretest-proposal')).toContainText('Join');
+  await pretest.getByRole('list', { name: 'Altri nodi' }).getByRole('button', { name: 'Sottoquery' }).click();
+  await expect.poll(async () => (await client.getProject(projectId)).pretest?.selectedConceptId).toBe('subqueries');
+  await expect(pretest.getByRole('status')).not.toContainText(/errore|sbagli/i);
+  expect((await client.getProject(projectId)).pretest?.proposal?.conceptId).toBe('joins');
+});
+
+test('in the pretest «Spiegami di nuovo questo» appears before a third trial, never with a question open, and can be ignored', async ({ page }) => {
+  const pretest = page.getByRole('region', { name: 'Pretest' });
+  await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
+  await expect(pretest.getByTestId('exercise-panel')).toBeVisible();
+  await expect(pretest.getByRole('button', { name: 'Spiegami di nuovo questo' })).toHaveCount(0);
+  await answerWrong(pretest);
+  await expect(pretest.getByTestId('pretest-counter')).toHaveText('Risposte: 1 di 15');
+  await expect(pretest.getByTestId('exercise-panel').getByTestId('exercise-result-s1')).toBeVisible();
+  await pretest.getByRole('button', { name: 'Interrompi' }).click();
+  await pretest.getByRole('button', { name: 'Rifai il pretest' }).click();
+  await expect(pretest.getByRole('button', { name: 'Spiegami di nuovo questo' })).toBeVisible();
+  await expect(pretest.getByTestId('exercise-panel')).toHaveCount(0);
+  await pretest.getByRole('button', { name: 'Prossima domanda' }).click();
+  await expect(pretest.getByTestId('exercise-panel')).toBeVisible();
+  await expect(pretest.getByRole('button', { name: 'Spiegami di nuovo questo' })).toHaveCount(0);
+  await pretest.getByRole('button', { name: 'Interrompi' }).click();
+  await expect(pretest.getByText(/^Pretest interrotto\./)).toBeVisible();
+});
+
+test('a node test-out gives real trials without a learning session, and offers «Spiegami di nuovo questo» before the third', async ({ page }) => {
+  const sessionsBefore = (await client.getProject(projectId)).focus.sessions.length;
+  await page.getByRole('list', { name: 'Nodi del percorso' }).getByRole('button', { name: /^Sottoquery:/ }).click();
+  const testOut = page.getByRole('dialog').getByRole('region', { name: 'Test-out del nodo' });
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await testOut.getByRole('button', { name: 'Test-out del nodo' }).click();
+    if (attempt === 2) {
+      // Two non-pass outcomes on t2 at L2: the offer comes before the third trial, with no trial open, and can be ignored.
+      await expect(testOut.getByRole('button', { name: 'Spiegami di nuovo questo' })).toBeVisible();
+      await expect(testOut.getByTestId('exercise-panel')).toHaveCount(0);
+      await testOut.getByRole('button', { name: 'Prossima prova' }).click();
+    }
+    await expect(testOut.getByTestId('exercise-panel')).toBeVisible();
+    await expect(testOut.getByRole('button', { name: 'Spiegami di nuovo questo' })).toHaveCount(0);
+    await answerWrong(testOut);
+    await expect(testOut.getByRole('list', { name: 'Prove del test-out' })).toContainText('Richiamare una sottoquery — livello richiesto 2: fail');
+  }
+  const snapshot = await client.getProject(projectId);
+  expect(snapshot.focus.sessions).toHaveLength(sessionsBefore);
+  expect(snapshot.exercises!.filter((exercise) => exercise.targetId === 't2').every((exercise) => exercise.sessionId === null)).toBe(true);
+});
