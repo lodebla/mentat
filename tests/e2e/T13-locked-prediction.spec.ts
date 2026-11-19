@@ -159,7 +159,9 @@ test('keeps the prediction and the valid explanation when a visual of the result
   const question = 'Quanto ritardo vedrà la replica? (ripiego)';
   generator = 'forbidden';
   const callsBefore = generatorCalls;
-  tutorActions.push(predictArgs(message, question, { text: REVEAL, artifacts: [{ type: 'diagram', goal: 'Mostrare la copia verso la replica' }] }));
+  // A result text of its own: the first test already revealed REVEAL in the same conversation.
+  const explanation = 'La spiegazione resta leggibile anche senza il diagramma.';
+  tutorActions.push(predictArgs(message, question, { text: explanation, artifacts: [{ type: 'diagram', goal: 'Mostrare la copia verso la replica' }] }));
   await tutorShows(message);
   const chat = await openChat(page);
   const block = chat.getByRole('group', { name: question });
@@ -167,14 +169,14 @@ test('keeps the prediction and the valid explanation when a visual of the result
   // The generator tries three times and fails; none of it is visible before the choice.
   await expect.poll(() => generatorCalls - callsBefore, { timeout: 60_000 }).toBe(3);
   await expect(chat.getByText(/Prosegui con il testo|Sto preparando il diagramma/)).toHaveCount(0);
-  await expect(chat.getByText(REVEAL)).toHaveCount(0);
+  await expect(chat.getByText(explanation)).toHaveCount(0);
 
   await block.getByRole('radio', { name: options[2]! }).check();
   await block.getByRole('button', { name: 'Conferma la previsione' }).click();
   await expect.poll(() => revealed(message), { timeout: 30_000 }).toEqual([{ type: 'diagram', status: 'fallback' }]);
   const result = block.getByRole('region', { name: 'Risultato' });
   await expect(block.getByText('Previsione bloccata: hai scelto «Diversi secondi».')).toBeVisible();
-  await expect(result.getByText(REVEAL, { exact: true })).toBeVisible();
+  await expect(result.getByText(explanation, { exact: true })).toBeVisible();
   await expect(result.getByText(/Prosegui con il testo/)).toBeVisible();
   await expect(chat.getByText('tracking')).toHaveCount(0);
 });
