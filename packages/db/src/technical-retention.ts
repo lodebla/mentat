@@ -27,6 +27,9 @@ export async function applyTechnicalRetention(pool: Pool, now: Date): Promise<{ 
        )) OR (a.exercise_preparation_work_id IS NOT NULL AND EXISTS (
          SELECT 1 FROM exercise_preparations p WHERE p.work_id = a.exercise_preparation_work_id
            AND p.completed_at IS NOT NULL
+       )) OR (a.artifact_id IS NOT NULL AND EXISTS (
+         SELECT 1 FROM static_artifacts s WHERE s.id = a.artifact_id
+           AND s.status IN ('ready', 'fallback')
        )) OR (a.tutor_turn_id IS NOT NULL AND EXISTS (
          SELECT 1 FROM tutor_turns t WHERE t.id = a.tutor_turn_id
            AND t.status IN ('completed', 'failed')

@@ -63,6 +63,17 @@ describe('judgeTutorResponse', () => {
     }
   });
 
+  it('answers «Spiegami di nuovo questo» with an explanation only, never a trial, a question or an advancement', () => {
+    const again = { ...study, mode: 'explain_again' as const, consecutiveOrdinaryExplains: 3 };
+    for (const name of ['explain', 'artifact'] as const) {
+      expect(judgeTutorResponse(again, [action(name)])).toMatchObject({ decision: 'confirm_action', action: name });
+    }
+    for (const name of ['ask', 'exercise', 'next'] as const) {
+      expect(judgeTutorResponse(again, [action(name)])).toMatchObject({ decision: 'reject', reason: 'blocked_in_explain_again' });
+    }
+    expect(judgeTutorResponse(again, [action('explain')])).toMatchObject({ consecutiveOrdinaryExplains: 3 });
+  });
+
   it('keeps trials and advancement out of the Tutor’s hands during a review', () => {
     const review = { ...study, mode: 'review' as const };
     for (const name of ['ask', 'explain', 'artifact'] as const) {

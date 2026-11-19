@@ -1,12 +1,12 @@
 import { Value } from '@sinclair/typebox/value';
-import { CreateLearnMentatProjectRequestSchema, type AcceptedReceipt, type ProjectGoal } from '@mentat/contract';
+import { CreateLearnMentatProjectRequestSchema, type AcceptedReceipt, type CreateLearnMentatProjectRequest, type ProjectGoal, type Session } from '@mentat/contract';
 import { appendProjectEvent, canonicalJson, repositoryImportWorkType } from '@mentat/db';
 import { randomUUID } from 'node:crypto';
 import { authenticatedSession } from '../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../src/lib/http';
 import { readProjectSnapshot } from '../../../../src/lib/projects';
 import { normalizeRepositorySource, recordAcceptedRepositoryImport } from '../../../../src/lib/repository-import-command';
-import { enqueueWork, getRuntime } from '../../../../src/lib/runtime';
+import { enqueueWork, getRuntime, type WebRuntime } from '../../../../src/lib/runtime';
 import { BuildInfoError, learnMentatBuild } from '../../../../../../packages/instance/src/build-info';
 
 export const runtime = 'nodejs';
@@ -29,18 +29,10 @@ interface ExistingCommand {
 }
 
 /**
- * Creates the «Impara Mentat» project: a ready project that follows the installed version and whose first import
- * is accepted in the same transaction, on the build commit or, for a build without one, on the learner's URL and reference.
+ * The repository and reference the installed build (or, for a build without commit, the request) designates, or the
+ * response that refuses them.
  */
-export async function POST(request: Request): Promise<Response> {
-  const runtimeState = await getRuntime();
-  const session = await authenticatedSession(runtimeState, request);
-  if (!session) return errorResponse('unauthorized', 'Sign in to continue.', 401);
-
-  const input: unknown = await readJson(request);
-  if (!Value.Check(CreateLearnMentatProjectRequestSchema, input)) {
-    return errorResponse('invalid_request', 'Provide a commandId and, for a build without commit, the repository URL and reference.', 400);
-  }
+function resolveSource(runtimeState: WebRuntime, session: Session, input: CreateLearnMentatProjectRequest): { href: string; reference: string } | Response {
   let build;
   try {
     build = learnMentatBuild(runtimeState.build);
@@ -69,9 +61,26 @@ export async function POST(request: Request): Promise<Response> {
       ? errorResponse('configuration_error', `The repository URL of the build cannot be imported: ${normalized.error}`, 503)
       : errorResponse('invalid_request', normalized.error, 400);
   }
+  return { href: normalized.href, reference };
+}
+
+/**
+ * Creates the «Impara Mentat» project: a ready project that follows the installed version and whose first import
+ * is accepted in the same transaction, on the build commit or, for a build without one, on the learner's URL and reference.
+ */
+export async function POST(request: Request): Promise<Response> {
+  const runtimeState = await getRuntime();
+  const session = await authenticatedSession(runtimeState, request);
+  if (!session) return errorResponse('unauthorized', 'Sign in to continue.', 401);
+
+  const input: unknown = await readJson(request);
+  if (!Value.Check(CreateLearnMentatProjectRequestSchema, input)) {
+    return errorResponse('invalid_request', 'Provide a commandId and, for a build without commit, the repository URL and reference.', 400);
+  }
 
   const now = runtimeState.clock.now();
-  const payload = { learnMentat: true, url: normalized.href, reference };
+  // The identity of the command is the request as received; the build values it resolved to live in the import it created.
+  const payload = { learnMentat: true, url: input.url ?? null, ref: input.ref ?? null };
   const projectId = randomUUID();
   const client = await runtimeState.database.pool.connect();
   let receipt: AcceptedReceipt;
@@ -110,6 +119,13 @@ export async function POST(request: Request): Promise<Response> {
       shouldQueue = previous.work_status === 'accepted' && previous.queued_at === null;
       await client.query('COMMIT');
     } else {
+      // The build is read only for a command not seen before: a replay returns the receipt of its first acceptance, whatever the build is now.
+      const source = resolveSource(runtimeState, session, input);
+      if (source instanceof Response) {
+        await client.query('ROLLBACK');
+        return source;
+      }
+      const { href, reference } = source;
       await client.query(
         `INSERT INTO projects (id, account_id, topic, goal, status, created_at, updated_at) VALUES ($1, $2, $3, $4::jsonb, 'ready', $5, $5)`,
         [projectId, session.accountId, topic, JSON.stringify(goal), now],
@@ -125,7 +141,7 @@ export async function POST(request: Request): Promise<Response> {
       });
       ({ receipt, workId } = await recordAcceptedRepositoryImport(client, {
         accountId: session.accountId, projectId, commandId: input.commandId, payload,
-        url: normalized.href, reference, private: false, now,
+        url: href, reference, private: false, now,
       }));
       await client.query('COMMIT');
       shouldQueue = true;

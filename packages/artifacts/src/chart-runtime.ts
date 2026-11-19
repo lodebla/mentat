@@ -92,6 +92,24 @@ function signatureValue(value: unknown): unknown {
   return JSON.stringify(value);
 }
 
+/** A color paints when it is set, is not transparent, and its opacity is not zero. */
+function paints(color: unknown, opacity: unknown): boolean {
+  return color !== undefined && color !== null && color !== 'transparent' && opacity !== 0;
+}
+
+/**
+ * Whether an item draws something: not fully transparent, with extent where the mark type has one, and
+ * painting with its fill or with its stroke (alternatives, not both required). Text paints with its fill
+ * and only when it has characters.
+ */
+function isVisibleItem(marktype: string, item: Record<string, unknown>): boolean {
+  if (item.opacity === 0) return false;
+  if (marktype === 'rect' && !(Number(item.width) > 0 && Number(item.height) > 0)) return false;
+  if (marktype === 'symbol' && item.size === 0) return false;
+  if (marktype === 'text') return item.text !== undefined && item.text !== null && item.text !== '' && paints(item.fill, item.fillOpacity);
+  return paints(item.fill, item.fillOpacity) || (paints(item.stroke, item.strokeOpacity) && item.strokeWidth !== 0);
+}
+
 /**
  * Broken-state rules for the current state of a view, and the signature of its data marks: the visible
  * properties of the items of `mark` nodes only, so axes, legends and titles cannot simulate a change.
@@ -124,9 +142,11 @@ function inspectState(view: View, prepared: PreparedChart, maxCalculatedRows: nu
       for (const item of value.items) {
         if (!isRecord(item) || item.defined === false) continue;
         for (const key of geometry) if (typeof item[key] === 'number' && !Number.isFinite(item[key])) throw new Error('non_finite_geometry');
-        if (item.opacity !== 0 && item.fillOpacity !== 0 && item.strokeOpacity !== 0 && (value.marktype !== 'rect' || (Number(item.width) > 0 && Number(item.height) > 0))) visible++;
+        const shown = isVisibleItem(String(value.marktype), item);
+        if (shown) visible++;
         if (item.tooltip !== undefined && item.tooltip !== null && typeof item.tooltip !== 'string') throw new Error('non_text_tooltip');
-        items.push(SIGNATURE_PROPERTIES.map((key) => signatureValue(item[key])));
+        // The signature reads only what the learner can see: a fully transparent item cannot make a control look effective.
+        if (shown) items.push(SIGNATURE_PROPERTIES.map((key) => signatureValue(item[key])));
       }
       marks.push([value.marktype, items]);
     }

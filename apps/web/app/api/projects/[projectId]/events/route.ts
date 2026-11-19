@@ -149,7 +149,7 @@ export async function GET(
            JOIN learning_sessions s ON s.id=t.session_id AND s.status='active'
            JOIN projects p ON p.id=t.project_id AND p.activation_version=t.activation_version
            JOIN LATERAL (SELECT seq FROM project_events WHERE project_id=t.project_id
-             AND event_type='conversation_updated' AND refs->>'turnId'=t.id::text ORDER BY seq LIMIT 1) event ON true
+             AND event_type='conversation_updated' AND (refs->>'turnId'=t.id::text OR refs->>'nextTurnId'=t.id::text) ORDER BY seq LIMIT 1) event ON true
            WHERE t.project_id=$1 AND a.partial_text_retracted AND a.validation='refused'
              AND COALESCE(a.partial_text, '') <> '' AND event.seq <= $2
              AND (($3::uuid IS NULL AND t.status='running') OR t.id=$3)
@@ -307,7 +307,7 @@ export async function GET(
            FROM tutor_turns t
            JOIN learning_sessions s ON s.id=t.session_id AND s.status='active'
            JOIN projects p ON p.id=t.project_id AND p.activation_version=t.activation_version
-           JOIN LATERAL (SELECT seq FROM project_events WHERE project_id=t.project_id AND event_type='conversation_updated' AND refs->>'turnId'=t.id::text ORDER BY seq LIMIT 1) event ON true
+           JOIN LATERAL (SELECT seq FROM project_events WHERE project_id=t.project_id AND event_type='conversation_updated' AND (refs->>'turnId'=t.id::text OR refs->>'nextTurnId'=t.id::text) ORDER BY seq LIMIT 1) event ON true
            JOIN LATERAL (SELECT id, status, partial_text, partial_text_retracted FROM provider_attempts WHERE tutor_turn_id=t.id ORDER BY attempt_number DESC LIMIT 1) attempt ON true
            WHERE t.project_id=$1 AND t.status='running' AND event.seq <= $2`, [projectId, cursor],
         );

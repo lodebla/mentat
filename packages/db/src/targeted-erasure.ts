@@ -586,6 +586,8 @@ async function eraseSession(
   const deletion = await recordDeletion(client, 'session', sessionId, now, existing);
   const projectIds = [...new Set([...affected.map((row) => row.project_id), ...(learningProjectId ? [learningProjectId] : [])])].sort();
   const affectedEventIds = [...new Set(affected.map((row) => row.event_id))];
+  // Collected first: deleting the exercises cascades to the return turns and their entries, which own the messages (and so the attachments) they took over.
+  const erasedAttachments = await sessionAttachments(client, sessionId);
   const sessionExercises = await client.query<{ id: string }>(
     'SELECT id FROM exercise_administrations WHERE session_id = $1',
     [sessionId],
@@ -593,7 +595,7 @@ async function eraseSession(
   const exerciseIds = [...new Set([
     ...idsForReference(affected, 'exerciseId'),
     ...sessionExercises.rows.map((row) => row.id),
-    ...await exercisesQuotingAttachments(client, await sessionAttachments(client, sessionId)),
+    ...await exercisesQuotingAttachments(client, erasedAttachments),
   ])];
   const requestedPreparations = await client.query<{ work_id: string }>('SELECT work_id FROM exercise_preparations WHERE administration_request->>\'sessionId\'=$1', [sessionId]);
   const workIds = [...new Set([...idsForReference(affected, 'workId'), ...requestedPreparations.rows.map((row) => row.work_id)])];
@@ -663,7 +665,6 @@ async function eraseSession(
   // Erase queued text and ask-answer links as well as already delivered conversation entries.
   // Attachments sent with this session's messages are learner content of the session: erase them too,
   // with every copy of their identity, text and passages that other sessions, pools and snapshots hold.
-  const erasedAttachments = await sessionAttachments(client, sessionId);
   await client.query('DELETE FROM project_attachments WHERE id = ANY($1::uuid[])', [erasedAttachments.map((entry) => entry.id)]);
   await eraseAttachmentCopies(client, erasedAttachments);
   const attachmentAccount = await client.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id = ANY($1::uuid[]) LIMIT 1', [erasedAttachments.map((entry) => entry.project_id)]);
