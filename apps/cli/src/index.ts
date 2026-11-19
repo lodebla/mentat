@@ -5,6 +5,7 @@ import { fixedClock, systemClock } from '@mentat/engine';
 import { applyTechnicalRetention, createDatabase, eraseTargetedObject, secretRotationQueue } from '@mentat/db';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { runModelsCommand } from './models';
+import { runVerifyReleaseCommand } from './release-verification';
 import { instanceCapabilities } from '../../../packages/instance/src/capabilities';
 import { readBuildInfo } from '../../../packages/instance/src/build-info';
 
@@ -482,6 +483,10 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (command === 'verify-release') {
+    await runVerifyReleaseCommand(args);
+    return;
+  }
   if (command === 'models') {
     await runModelsCommand(args);
     return;
