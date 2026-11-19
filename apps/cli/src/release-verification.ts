@@ -47,6 +47,9 @@ export interface ReleaseVerificationOptions {
   readonly now?: () => Date;
 }
 
+/** The learning goal the release run confirms before generating the roadmap. */
+export const releasePerformanceStatement = 'Spiegare come Mentat importa un repository, genera la roadmap e verifica i riferimenti al codice.';
+
 class StageFailure extends Error {
   constructor(readonly stage: VerificationStage, readonly code: string) {
     super(`${stage}: ${code}`);
@@ -99,7 +102,7 @@ export async function verifyRelease(client: MentatClient, options: ReleaseVerifi
 
     await inStage('generation', async () => {
       await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [
-        { id: newCommandId(), statement: 'Spiegare come Mentat importa un repository, genera la roadmap e verifica i riferimenti al codice.' },
+        { id: newCommandId(), statement: releasePerformanceStatement },
       ] });
       await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     });

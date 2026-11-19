@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { releasePerformanceStatement } from '../apps/cli/src/release-verification';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -31,14 +32,14 @@ const roadmap = (performanceId: string, withReferences: boolean) => ({
     { id: 'import', title: 'Importare il repository', estimatedMinutes: 30, prerequisiteIds: [], ...(withReferences ? { codeRefs: [{ path: 'src/import.ts', startLine: 1, endLine: 3 }, { path: 'src' }] } : {}) },
   ],
   targets: [1, 2, 3].map((n) => ({ id: `import-${n}`, conceptId: 'import', revision: '1', statement: `Spiegare l'importazione ${n}`, requiredLevel: 2 })),
-  performances: [{ id: performanceId, description: 'Spiegare come Mentat importa un repository', conceptIds: ['import'] }],
+  performances: [{ id: performanceId, description: releasePerformanceStatement, conceptIds: ['import'] }],
 });
 const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
   request.on('end', () => {
-    const performanceId = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/.exec(body)?.[0] ?? newCommandId();
+    const performanceId = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\W{1,8}statement/.exec(body)?.[1] ?? newCommandId();
     const args = mode === 'invalid' ? { version: '1', concepts: [], targets: [], performances: [] } : roadmap(performanceId, mode === 'valid');
     response.writeHead(200, { 'content-type': 'text/event-stream' });
     response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'release-model', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: 'propose_roadmap', arguments: JSON.stringify(args) } }] }, finish_reason: null }] })}\n\n`);
