@@ -67,9 +67,21 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     if (decision.status !== 'blocked' && decision.preparation && !input.preparationCompleted) {
       preparationWorkId = await requestExercisePreparation(scope.client, { ...input, target, level, roadmapVersion: roadmap.rows[0]!.version, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand });
       if (preparationWorkId) {
+        // The shared preparation keeps one continuation. Another running flow already owns it (an ordinary request, or another
+        // assessment run): accepting here would never deliver this flow's question. A stopped run's continuation is dead and is replaced.
+        let takeOver = false;
+        if (decision.status === 'preparation_required') {
+          const holder = await scope.client.query<{ administration_request: { assessmentRunId?: string } | null }>('SELECT administration_request FROM exercise_preparations WHERE work_id=$1 FOR UPDATE', [preparationWorkId]);
+          const held = holder.rows[0]?.administration_request;
+          const heldRunId = held?.assessmentRunId ?? null;
+          if (held && heldRunId !== (input.assessmentRunId ?? null)) {
+            takeOver = heldRunId !== null && (await scope.client.query("SELECT 1 FROM assessment_runs WHERE id=$1 AND status='running'", [heldRunId])).rowCount === 0;
+            if (!takeOver) return { kind: 'conflict', conflictType: 'exercise_preparation_in_progress', factId: preparationWorkId, message: 'Lo stesso esercizio è già in preparazione per un’altra richiesta: riprova quando sarà pronto.' };
+          }
+        }
         const event = await appendProjectEvent(scope.client, { projectId: input.projectId, sessionId, type: 'exercise_preparation_requested', now: input.now, causedBy: input.commandId, refs: { workId: preparationWorkId }, data: { workId: preparationWorkId, targetId: target.id, level, status: 'pending' } });
         if (decision.status === 'preparation_required') {
-          await scope.client.query('UPDATE exercise_preparations SET administration_request=COALESCE(administration_request,$2::jsonb) WHERE work_id=$1', [preparationWorkId, JSON.stringify({ accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, targetId: target.id, level, sessionId, ...(input.assessmentRunId ? { assessmentRunId: input.assessmentRunId } : {}) })]);
+          await scope.client.query(`UPDATE exercise_preparations SET administration_request=${takeOver ? '$2::jsonb' : 'COALESCE(administration_request,$2::jsonb)'} WHERE work_id=$1`, [preparationWorkId, JSON.stringify({ accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, targetId: target.id, level, sessionId, ...(input.assessmentRunId ? { assessmentRunId: input.assessmentRunId } : {}) })]);
           const receipt = { status: 'accepted', commandId: input.commandId, projectId: input.projectId, workId: preparationWorkId, refs: { workId: preparationWorkId }, seq: event.seq, acceptedAt: input.now.toISOString() };
           if (storeReceipt) await storeCommand(scope, receipt, event.seq, preparationWorkId);
           return { kind: 'accepted', receipt, queueWorkId: preparationWorkId };
