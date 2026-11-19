@@ -4,7 +4,7 @@ import { createRepositoryReader } from './repository-tools';
 import type { CodeRef } from '@mentat/engine';
 
 /** Requests and their worker jobs commit with the original Tutor message. */
-export async function requestStaticArtifacts(client: PoolClient, input: { entryId: string; sessionId: string; projectId: string; accountId: string; seq: number; now: Date; requests: readonly { type: 'diagram' | 'chart'; goal: string; codeRefs?: readonly CodeRef[] }[]; step?: { blockId: string; index: number } }): Promise<void> {
+export async function requestStaticArtifacts(client: PoolClient, input: { entryId: string; sessionId: string; projectId: string; accountId: string; seq: number; now: Date; requests: readonly { type: 'diagram' | 'chart' | 'interactive_chart'; goal: string; codeRefs?: readonly CodeRef[] }[]; step?: { blockId: string; index: number } }): Promise<void> {
   for (const request of input.requests) {
     const resolved = await createRepositoryReader(client, input.accountId, input.projectId).resolveReferences(request);
     if (resolved.error) throw new Error(resolved.error);

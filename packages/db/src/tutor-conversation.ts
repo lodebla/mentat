@@ -27,15 +27,26 @@ export async function readConversation(client: Queryable, projectId: string, req
   const reads = sessionId ? await client.query<{ id: string; read_sources: string[] }>(
     "SELECT id, read_sources FROM tutor_turns WHERE session_id=$1 AND jsonb_array_length(read_sources)>0 ORDER BY started_at, id", [sessionId],
   ) : { rows: [] };
-  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null }>(
-    'SELECT id, entry_id, type, status, source, svg, semantic_summary, citations, block_id, step_index FROM static_artifacts WHERE session_id=$1 ORDER BY id', [sessionId],
+  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null }>(
+    `SELECT s.id, s.entry_id, s.type, s.status, s.source, s.svg, s.semantic_summary, s.citations, s.block_id, s.step_index, s.fixed_fallback, s.controls, s.sampled_states, e.value, e.version
+     FROM static_artifacts s LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE chart_id=s.id ORDER BY version DESC LIMIT 1) e ON true
+     WHERE s.session_id=$1 ORDER BY s.id`, [sessionId],
   ) : { rows: [] };
-  const view = (artifact: (typeof artifacts.rows)[number]) => ({
-    artifactId: artifact.id, type: artifact.type, status: artifact.status,
-    ...(artifact.citations.length ? { citations: artifact.citations } : {}),
-    ...(artifact.status === 'ready' ? { source: artifact.source, svg: artifact.svg, semanticSummary: artifact.semantic_summary } : {}),
-    note: artifact.status === 'ready' ? 'Controllato che funzioni, non che sia corretto' : artifact.status === 'fallback' ? 'Non è stato possibile preparare l’artefatto dopo i tentativi disponibili. Prosegui con il testo.' : 'Sto preparando il diagramma…',
-  });
+  const view = (artifact: (typeof artifacts.rows)[number]) => {
+    const interactive = artifact.type === 'interactive_chart' && artifact.status === 'ready' && !artifact.fixed_fallback;
+    const ready = artifact.status === 'ready';
+    return {
+      artifactId: artifact.id, type: ready && artifact.fixed_fallback ? 'chart' : artifact.type, status: artifact.status,
+      ...(artifact.citations.length ? { citations: artifact.citations } : {}),
+      ...(ready ? { source: artifact.source, svg: artifact.svg, semanticSummary: artifact.semantic_summary } : {}),
+      // Interactive charts claim only what the checks proved: the deterministic sample, never correctness.
+      ...(interactive ? { controls: artifact.controls ?? [], sampledStates: artifact.sampled_states ?? 1, ...(artifact.value ? { values: artifact.value.values, version: artifact.version } : {}) } : {}),
+      note: interactive ? `Supera il campione deterministico di ${artifact.sampled_states ?? 1} stati: controllato che funzioni, non che sia corretto`
+        : ready ? (artifact.fixed_fallback ? 'Il grafico interattivo non è riuscito: ecco una versione fissa. Controllato che funzioni, non che sia corretto' : 'Controllato che funzioni, non che sia corretto')
+          : artifact.status === 'fallback' ? (artifact.type === 'interactive_chart' ? 'Non è stato possibile preparare il grafico, nemmeno in versione fissa. Prosegui con il testo.' : 'Non è stato possibile preparare l’artefatto dopo i tentativi disponibili. Prosegui con il testo.')
+            : artifact.type === 'interactive_chart' ? 'Sto preparando il grafico interattivo…' : 'Sto preparando il diagramma…',
+    };
+  };
   // A block's state is its latest ArtifactEvent: there is no separate state table.
   const blocks = sessionId ? await client.query<{ id: string; entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { step: number } | null; version: number | null }>(
     `SELECT b.id, b.entry_id, b.type, b.content, b.semantic_summary, e.value, e.version FROM tutor_blocks b

@@ -11,11 +11,15 @@ export interface ArtifactValidation {
   nodes?: number;
   edges?: number;
   rows?: number;
+  /** Interactive charts: the controls found and the phase times of the sample. */
+  controls?: unknown;
+  compileMs?: number;
+  statesMs?: number;
 }
 export class ArtifactControlUnavailableError extends Error {}
 
 /** A fresh, resource-limited process per check also ensures a crash cannot poison the next check. */
-export function validateStaticArtifactInChild(source: string, type: 'diagram' | 'chart'): Promise<ArtifactValidation> {
+export function validateStaticArtifactInChild(source: string, type: 'diagram' | 'chart' | 'interactive_chart'): Promise<ArtifactValidation> {
   const configuration = readLimits();
   const limits = configuration.diagram;
   if (type === 'diagram') {
@@ -24,7 +28,7 @@ export function validateStaticArtifactInChild(source: string, type: 'diagram' | 
   } else {
     let spec: unknown;
     try { spec = JSON.parse(source); } catch { return Promise.reject(new Error('invalid_chart_json')); }
-    const checked = checkChartRules({ kind: 'chart', spec }, configuration.chart);
+    const checked = checkChartRules({ kind: type, spec }, configuration.chart);
     if (!checked.ok) return Promise.reject(new Error(checked.issues.map((issue) => issue.code).join(', ')));
   }
   const { promise, resolve, reject } = Promise.withResolvers<ArtifactValidation>();
