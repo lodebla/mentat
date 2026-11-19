@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, Session, TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
-import { applyProvisionalEvent, clearProjectProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
+import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
 import { RoadmapReview } from './roadmap-review';
 import { learnerError } from './learner-error';
 import { RoadmapMap } from './roadmap-map';
@@ -367,6 +367,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         return new Map(current).set(event.projectId, { ...existing, exercises, asOfSeq: event.seq });
       });
     }
+    if (event.type === 'exercise_evaluation_completed' || event.type === 'exercise_evaluation_failed' || event.type === 'exercise_evaluation_retried') {
+      const workId = event.refs.workId;
+      if (workId) setProvisionalTurns((current) => clearWorkProvisional(current, event.projectId, workId));
+    }
     if (event.type.startsWith('exercise_')) {
       void client.getProject(event.projectId).then((snapshot) => {
         if (active.current) applySnapshot(snapshot);
@@ -378,6 +382,14 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const applyProvisional = useCallback((event: ProvisionalProjectEvent) => {
     setProvisionalTurns((current) => applyProvisionalEvent(current, event));
   }, []);
+  // A wait is announced once and never revoked by the server: the notice leaves with the deadline it carries.
+  useEffect(() => {
+    const deadlines = [...provisionalTurns.values()].flatMap((provisional) => provisional.expiresAt === undefined ? [] : [provisional.expiresAt]);
+    if (deadlines.length === 0) return;
+    const deadline = Math.min(...deadlines);
+    const timer = setTimeout(() => setProvisionalTurns((current) => expireProvisionals(current, Math.max(Date.now(), deadline))), Math.max(0, deadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [provisionalTurns]);
   const markStreamReconnecting = useCallback((projectId: string) => {
     setProvisionalTurns((current) => {
       const next = new Map(current);
@@ -820,7 +832,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
-                    <PretestPanel snapshot={snapshot} client={client} onReload={applySnapshot} onChoose={(nodeId, access) => {
+                    <PretestPanel snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} client={client} onReload={applySnapshot} onChoose={(nodeId, access) => {
                       const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
                       return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
                     }} />
