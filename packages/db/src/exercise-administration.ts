@@ -68,7 +68,7 @@ async function decideAdministration(client: CommandScope['client'], input: Decis
 export async function administerExerciseInTransaction(scope: CommandScope, input: AdministrationInput & { conceptId?: string; sessionId?: string | null; preparationCompleted?: boolean; tutorTurnId?: string; causedBy?: string | null }, storeReceipt = true): Promise<CommandOutcome> {
     const causedBy = input.causedBy === undefined ? input.commandId : input.causedBy;
     const decided = await decideAdministration(scope.client, input);
-    if ('conflict' in decided) return decided.conflict;
+    if (decided.conflict) return decided.conflict;
     const { roadmapVersion, target, sessionId, level, ratingState, decision } = decided;
     let preparationWorkId: string | null = null;
     if (decision.status !== 'blocked' && decision.preparation && !input.preparationCompleted) {
@@ -111,7 +111,7 @@ export async function probeExerciseAdministration(pool: Pool, input: Omit<Admini
   try {
     const commandId = randomUUID();
     const decided = await decideAdministration(client, { ...input, commandId });
-    if ('conflict' in decided) return { available: false, reason: decided.conflict.conflictType };
+    if (decided.conflict) return { available: false, reason: decided.conflict.conflictType };
     const { decision, target, level, roadmapVersion } = decided;
     if (decision.status === 'selected') return { available: true };
     if (decision.status === 'preparation_required' && decision.preparation
