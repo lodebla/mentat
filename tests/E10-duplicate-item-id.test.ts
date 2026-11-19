@@ -34,10 +34,10 @@ const requested = (body: string): { itemId?: string; draft?: object } => {
 };
 
 const item = {
-  knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'recall', difficultyBand: 'intermediate',
-  level: 1, type: 'multiple_choice', prompt: 'Quale join conserva le righe di sinistra?',
-  options: [{ id: 'o1', text: 'LEFT JOIN' }, { id: 'o2', text: 'INNER JOIN' }], correctOptionIds: ['o1'],
-  artifacts: [], estimatedDurationSeconds: 30, version: 1, status: 'draft',
+  knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
+  level: 1, type: 'multiple_choice', prompt: 'Quale join mantiene tutte le righe a sinistra?',
+  options: [{ id: 'a', text: 'LEFT JOIN', correct: true }, { id: 'b', text: 'INNER JOIN', correct: false }],
+  estimatedDurationSeconds: 30, version: 1, status: 'draft',
 };
 
 beforeAll(async () => {
@@ -96,7 +96,7 @@ describe('E10 fixtures: one item id per preparation', () => {
 
     // Whatever completes first (the explicit request or a pool preparation scheduled in the background) takes the fixed id.
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    await expect.poll(async () => (await preparations()).some((entry) => entry.itemId === FIXED_ID && entry.status === 'admitted'), { timeout: 60_000 }).toBe(true);
+    await expect.poll(preparations, { timeout: 60_000 }).toContainEqual(expect.objectContaining({ itemId: FIXED_ID, status: 'admitted' }));
 
     // From then on every new preparation answered with the same id fails, and the learner's request ends in a failure.
     const second = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
