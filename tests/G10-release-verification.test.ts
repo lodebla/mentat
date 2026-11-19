@@ -7,8 +7,8 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -90,8 +90,8 @@ beforeAll(async () => {
   })]);
   await environment.runCli(['create-test-account', '--email', 'qa@example.test', '--password', testerPassword, '--birth-year', '1995']);
   // The local forge is addressed per learner folder, so the preparation gives the test account the folder name.
-  const pool = new Pool({ connectionString: environment.databaseUrl, max: 1 });
-  try { await pool.query("UPDATE accounts SET username = 'tester' WHERE email = 'qa@example.test'"); } finally { await pool.end(); }
+  const database = createDatabase(environment.databaseUrl, 1);
+  try { await database.pool.query("UPDATE accounts SET username = 'tester' WHERE email = 'qa@example.test'"); } finally { await database.pool.end(); }
 }, 180_000);
 
 afterAll(async () => {
