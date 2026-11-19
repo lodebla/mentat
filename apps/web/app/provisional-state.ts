@@ -2,6 +2,8 @@ import type { ProvisionalProjectEvent } from '@mentat/contract';
 
 export interface ProvisionalDisplay {
   readonly turnId: string | null;
+  /** Sequence of the confirmed event that announced the turn or work: provisional text never describes anything earlier. */
+  readonly afterSeq?: number;
   readonly workId: string | null;
   readonly position: number;
   readonly state: 'streaming' | 'reading' | 'revising' | 'retracted' | 'interrupted' | 'provider_busy' | 'work_progress' | 'reconnecting';
@@ -61,5 +63,22 @@ export function applyProvisionalEvent(current: ReadonlyMap<string, ProvisionalDi
       next.set(key, { turnId: null, workId: event.workId, position: previous?.position ?? 0, state: previous?.text ? 'streaming' : 'work_progress', text: previous?.text ?? '', progressText: `Lavoro in corso da ${event.elapsedSeconds} secondi.` });
       break;
   }
+  const written = next.get(key);
+  if (written && written.afterSeq === undefined) next.set(key, { ...written, afterSeq: event.afterSeq });
   return next;
+}
+
+/**
+ * A snapshot that already knows a turn (its accepted event is at or before `asOfSeq`) and no longer shows it as the one being
+ * answered has settled that turn: its provisional text must not outlive the confirmed fact. Without this, a resync or a reload
+ * that skips the final event would leave the draft beside the confirmed entry forever.
+ */
+export function reconcileProvisionals(
+  current: ReadonlyMap<string, ProvisionalDisplay>,
+  snapshot: { readonly projectId: string; readonly asOfSeq: number; readonly conversation?: { readonly status: string; readonly turnId?: string } },
+): ReadonlyMap<string, ProvisionalDisplay> {
+  const answering = snapshot.conversation?.status === 'responding' ? snapshot.conversation.turnId : undefined;
+  const settled = ([key, value]: [string, ProvisionalDisplay]) => key.startsWith(`${snapshot.projectId}:turn:`)
+    && value.afterSeq !== undefined && value.afterSeq <= snapshot.asOfSeq && value.turnId !== answering;
+  return [...current].some(settled) ? new Map([...current].filter((entry) => !settled(entry))) : current;
 }
