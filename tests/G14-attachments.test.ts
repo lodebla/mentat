@@ -161,6 +161,18 @@ async function poolItems(projectId: string): Promise<Map<string, unknown>> {
   return new Map(rows.rows.map((row) => [row.work_id, row.final_item]));
 }
 
+/** Every public event of the project, all pages of the history. */
+async function wholeHistory(projectId: string): Promise<string> {
+  const pages: string[] = [];
+  for (let before: number | undefined; ;) {
+    const page = await client.getProjectEventHistory(projectId, before, 100);
+    pages.push(JSON.stringify(page.events));
+    if (page.nextBefore === null) break;
+    before = page.nextBefore;
+  }
+  return pages.join('\n');
+}
+
 describe('G14 attachments across the project', () => {
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), 'mentat-g14-'));
@@ -426,5 +438,79 @@ describe('G14 attachments across the project', () => {
     expect(archivedRequests.length).toBeGreaterThan(0);
     // The earlier patch may name the path in its history, but no listing, no tool and no text of the archived file reach the generator.
     expect(archivedRequests.every((request) => !request.readTools && userInput((JSON.parse(request.body) as { messages: { role: string; content: unknown }[] }).messages).attachments === undefined && !request.body.includes(NOTE_MARKER))).toBe(true);
+  }, 600_000);
+
+  it('erasing the source session removes the passages other sessions cited from its attachment: snapshot, history and the next Tutor request', async () => {
+    const projectId = await study('Erase a cited attachment');
+    const source = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    scripts.push([ask('node-a')]);
+    await say(projectId, source.refs.sessionId!, 1, 'Appunti riservati', [file('appunti.md', NOTE_TEXT)]);
+    const attachment = (await client.getProject(projectId)).attachments![0]!;
+    // Another session of another node cites the passage: the citation holds its text and the source identity.
+    const citing = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b' });
+    scripts.push([explain('node-b', { message: 'Guarda la riga della nota.', codeRefs: [{ path: 'allegati/appunti.md', startLine: 2, endLine: 2 }] })]);
+    await say(projectId, citing.refs.sessionId!, 2, 'Dove è scritto?');
+    const cited = (await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.author === 'tutor').at(-1);
+    expect(cited?.citations).toMatchObject([{ content: expect.stringContaining(NOTE_MARKER), source: { attachmentId: attachment.attachmentId } }]);
+
+    await environment.runCli(['erase', '--session', source.refs.sessionId!]);
+
+    const leaks = [NOTE_MARKER, attachment.attachmentId, attachment.source.digest, 'allegati/appunti.md'];
+    const current = await client.getProject(projectId);
+    const published = JSON.stringify(current) + await wholeHistory(projectId);
+    for (const forbidden of leaks) expect(published).not.toContain(forbidden);
+    // The citing session and its message survive; only the passage that came from the erased file is gone.
+    expect(current.conversation?.entries.filter((entry) => entry.author === 'tutor').at(-1)).toMatchObject({ text: 'Guarda la riga della nota.' });
+    expect(current.conversation?.entries.at(-1)?.citations).toBeUndefined();
+    expect(current.hadAttachments).toBe(true);
+    const stored = await database.pool.query<{ found: boolean }>(
+      `SELECT (SELECT count(*) FROM tutor_entries WHERE project_id=$1 AND (citations::text LIKE '%' || $2 || '%' OR citations::text LIKE '%' || $3 || '%'))
+            + (SELECT count(*) FROM static_artifacts WHERE project_id=$1 AND citations::text LIKE '%' || $2 || '%') > 0 AS found`,
+      [projectId, attachment.attachmentId, NOTE_MARKER]);
+    expect(stored.rows[0]!.found).toBe(false);
+    // The next request to the provider for the surviving session carries nothing of the erased file.
+    const before = tutorRequests.length;
+    scripts.push([explain('node-b')]);
+    await say(projectId, citing.refs.sessionId!, current.focus.activationVersion, 'E adesso?');
+    expect(tutorRequests.length).toBeGreaterThan(before);
+    for (const request of tutorRequests.slice(before)) for (const forbidden of leaks) expect(request).not.toContain(forbidden);
+  }, 300_000);
+
+  it('erasing the source session removes pool items, administered exercises and generator reads that came from its attachment', async () => {
+    const projectId = await approvedProject('Erase an attachment used by the generators');
+    const initial = await settledPreparations(projectId);
+    const firstReceipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const firstId = firstReceipt.refs.exerciseId!;
+    await closeEasy(projectId, firstId);
+    const source = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' });
+    await say(projectId, source.refs.sessionId!, 1, 'Ecco i miei appunti', [file('appunti.md', NOTE_TEXT)]);
+    // The generators run for another session of the project, opened afterwards, once the attachment exists.
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'replica' });
+    const attachment = (await client.getProject(projectId)).attachments![0]!;
+    // New generations read and cite the attachment; one of their items is administered to the learner.
+    const secondReceipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    await settledPreparations(projectId, initial.length + 1);
+    await closeEasy(projectId, secondReceipt.refs.exerciseId!);
+    const third = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const thirdId = third.refs.exerciseId!;
+    expect((await client.getExercise(projectId, thirdId)).item?.codeExcerpts).toMatchObject([{ source: { attachmentId: attachment.attachmentId } }]);
+    const derived = async (text: string) => (await database.pool.query<{ source: string; found: number }>(
+      `SELECT 'preparations' AS source, count(*)::int AS found FROM exercise_preparations WHERE project_id=$1
+         AND (coalesce(draft::text,'') || coalesce(solver_input::text,'') || coalesce(decision::text,'') || coalesce(final_item::text,'')) LIKE '%' || $2 || '%'
+       UNION ALL SELECT 'administrations', count(*)::int FROM exercise_administrations WHERE project_id=$1 AND item::text LIKE '%' || $2 || '%'
+       UNION ALL SELECT 'attempts', count(*)::int FROM provider_attempts a JOIN exercise_preparations p ON p.work_id=a.exercise_preparation_work_id WHERE p.project_id=$1 AND a.raw_output::text LIKE '%' || $2 || '%'`,
+      [projectId, text])).rows;
+    expect((await derived(attachment.attachmentId)).filter((row) => row.source !== 'attempts').every((row) => row.found > 0)).toBe(true);
+    expect((await derived(NOTE_MARKER)).find((row) => row.source === 'attempts')!.found).toBeGreaterThan(0);
+
+    await environment.runCli(['erase', '--session', source.refs.sessionId!]);
+
+    const leaks = [NOTE_MARKER, attachment.attachmentId, attachment.source.digest, 'allegati/appunti.md'];
+    for (const text of [attachment.attachmentId, NOTE_MARKER, 'allegati/appunti.md']) expect((await derived(text)).filter((row) => row.found > 0)).toEqual([]);
+    const published = JSON.stringify(await client.getProject(projectId)) + await wholeHistory(projectId);
+    for (const forbidden of leaks) expect(published).not.toContain(forbidden);
+    await expect(client.getExercise(projectId, thirdId)).rejects.toMatchObject({ status: 404 });
+    // What the learner did before the attachment existed is untouched.
+    expect((await client.getExercise(projectId, firstId)).phase).toBe('evaluated');
   }, 600_000);
 });
