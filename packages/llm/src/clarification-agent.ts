@@ -1,10 +1,12 @@
 import { Agent, type AgentTool } from '@earendil-works/pi-agent-core';
-import { DEFAULT_TUTOR_TURN_LIMITS, judgeTutorResponse, type TutorTurnState } from '@mentat/engine';
+import { DEFAULT_TUTOR_TURN_LIMITS, judgeTutorResponse, type PedagogicalAction, type TutorToolCall, type TutorTurnState } from '@mentat/engine';
 import { createTutorToolRegistry, CORE_TUTOR_TOOLS, type ExplainArgs } from './tutor-tools';
 import type { PiModelSession } from './provider-session';
 import { TutorProviderError } from './tutor-agent';
 
+// Only `explain` is offered; a call to any other action never runs and is answered with the reason of a clarification.
 const clarificationRegistry = createTutorToolRegistry(CORE_TUTOR_TOOLS.filter((tool) => tool.name === 'explain'));
+const OTHER_ACTIONS: readonly string[] = ['ask', 'artifact', 'exercise', 'next'];
 
 /**
  * The isolated Tutor round of «La domanda non è chiara» (Tutor spec, «Chiarimento»): the model sees the
@@ -39,7 +41,9 @@ export async function runClarificationTutor(input: {
     },
   }));
   const judge = (calls: readonly { name: string; arguments: unknown }[]) =>
-    judgeTutorResponse(state(), calls.map((call) => clarificationRegistry.parse(call.name, call.arguments).call), limits);
+    judgeTutorResponse(state(), calls.map((call): TutorToolCall => OTHER_ACTIONS.includes(call.name)
+      ? { kind: 'pedagogical', action: call.name as PedagogicalAction }
+      : clarificationRegistry.parse(call.name, call.arguments).call), limits);
   const agent = new Agent({
     initialState: {
       model: input.session.model,
