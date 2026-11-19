@@ -9,8 +9,9 @@ export type PedagogicalAction = 'ask' | 'explain' | 'artifact' | 'exercise' | 'n
 /**
  * `study`: ordinary activity on a node. `clarification`: a «La domanda non è chiara» round on
  * an open administration. `review`: conversation between the trials of a review plan.
+ * `explain_again`: the answer to «Spiegami di nuovo questo» of a pretest or test-out, explanatory only.
  */
-export type TutorTurnMode = 'study' | 'clarification' | 'review';
+export type TutorTurnMode = 'study' | 'clarification' | 'review' | 'explain_again';
 
 export const ORDINARY_EXPLAIN_LIMIT = 3;
 export const INTERNAL_READ_LIMIT = 5;
@@ -66,6 +67,7 @@ export type TutorRejectionReason =
   | 'explain_limit'
   | 'blocked_in_clarification'
   | 'blocked_in_review'
+  | 'blocked_in_explain_again'
   | 'read_limit'
   | 'next_without_request';
 
@@ -87,7 +89,7 @@ export type TutorTurnDecision =
 /** The explain counter after a confirmed action; learner messages never reset it. */
 export function explainCountAfter(state: Pick<TutorTurnState, 'mode' | 'rephrase' | 'consecutiveOrdinaryExplains'>, action: PedagogicalAction): number {
   if (action === 'ask' || action === 'artifact' || action === 'exercise') return 0;
-  if (action === 'explain' && state.mode !== 'clarification' && !state.rephrase) return state.consecutiveOrdinaryExplains + 1;
+  if (action === 'explain' && state.mode !== 'clarification' && state.mode !== 'explain_again' && !state.rephrase) return state.consecutiveOrdinaryExplains + 1;
   return state.consecutiveOrdinaryExplains;
 }
 
@@ -97,6 +99,12 @@ function blockedAction(state: TutorTurnState, call: Extract<TutorToolCall, { kin
     return call.action === 'explain'
       ? undefined
       : { reason: 'blocked_in_clarification', feedback: 'Durante un chiarimento è ammesso soltanto un `explain` che chiarisce la domanda dell’esercizio, senza aiutare a risolverlo.' };
+  }
+  if (state.mode === 'explain_again') {
+    // The learner explicitly asked to hear the target again: only an explanation answers, and the ordinary explain limit does not apply.
+    return call.action === 'explain' || call.action === 'artifact'
+      ? undefined
+      : { reason: 'blocked_in_explain_again', feedback: 'Il learner ha chiesto di rispiegare un obiettivo dopo due prove non riuscite: rispondi soltanto con `explain` o `artifact`, senza `ask`, `exercise` o `next`.' };
   }
   if (state.mode === 'review' && (call.action === 'exercise' || call.action === 'next')) {
     return { reason: 'blocked_in_review', feedback: 'Durante una review le prove e l’avanzamento li decide il piano: usa `ask`, `explain` o `artifact`.' };

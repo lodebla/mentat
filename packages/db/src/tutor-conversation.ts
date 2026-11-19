@@ -8,6 +8,22 @@ import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile 
 
 type Queryable = Pool | PoolClient;
 
+/** Identity of the target a learner asked to hear again; persisted with the learner message, never content. */
+export interface ExplainAgainIntent { readonly targetId: string; readonly targetRevision: string; readonly level: 1 | 2 | 3 }
+
+/** The turn answering the latest learner message is explanation-only when that message chose «Spiegami di nuovo questo». */
+export async function readExplainAgainIntent(client: Queryable, sessionId: string): Promise<ExplainAgainIntent | null> {
+  const latest = await client.query<{ explain_again: ExplainAgainIntent | null }>(
+    `SELECT e.explain_again FROM tutor_entries e WHERE e.session_id=$1 AND e.author='learner' ORDER BY e.seq DESC LIMIT 1`, [sessionId]);
+  const intent = latest.rows[0]?.explain_again ?? null;
+  if (!intent) return null;
+  // Once the Tutor has answered that message the intent is spent; an interrupted attempt does not answer it.
+  const answered = await client.query(
+    `SELECT 1 FROM tutor_entries t WHERE t.session_id=$1 AND t.author='tutor' AND NOT t.interrupted
+       AND t.seq > (SELECT max(e.seq) FROM tutor_entries e WHERE e.session_id=$1 AND e.author='learner') LIMIT 1`, [sessionId]);
+  return answered.rowCount ? null : intent;
+}
+
 export async function readConversation(client: Queryable, projectId: string, requestedSessionId?: string): Promise<Record<string, unknown>> {
   const active = requestedSessionId ? null : await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [projectId]);
   const sessionId = requestedSessionId ?? active?.rows[0]?.id ?? null;
@@ -154,10 +170,10 @@ export async function supersedeActiveTutorTurns(client: PoolClient, projectId: s
  * Message and attachments are one command: they are accepted together in one transaction, also when the
  * message is queued behind a running turn, or refused together before anything is saved.
  */
-export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId: string; expectedActivationVersion: number; text?: string; attachments?: readonly AttachmentFile[]; attachmentLimits?: AttachmentLimits; retry?: boolean; now: Date }): Promise<CommandOutcome> {
-  const { accountId, projectId, commandId, sessionId, expectedActivationVersion, text, attachments = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, retry = false, now } = input;
+export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId: string; expectedActivationVersion: number; text?: string; explainAgain?: ExplainAgainIntent; attachments?: readonly AttachmentFile[]; attachmentLimits?: AttachmentLimits; retry?: boolean; now: Date }): Promise<CommandOutcome> {
+  const { accountId, projectId, commandId, sessionId, expectedActivationVersion, text, explainAgain, attachments = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, retry = false, now } = input;
   // The command identity covers the files through their digests, not their contents.
-  const payload = { sessionId, expectedActivationVersion, ...(text === undefined ? {} : { text }),
+  const payload = { sessionId, expectedActivationVersion, ...(text === undefined ? {} : { text }), ...(explainAgain ? { explainAgain } : {}),
     ...(attachments.length ? { attachments: attachments.map((file) => ({ name: file.name, byteSize: file.bytes.byteLength, sha256: createHash('sha256').update(file.bytes).digest('hex') })) } : {}) };
   return runCommand(pool, { accountId, projectId, commandId, commandType: retry ? 'retry_tutor' : text === undefined ? 'start_tutor' : 'send_tutor_message', payload, now }, async (scope) => {
     const exercise = await scope.client.query<{ id: string }>(
@@ -169,6 +185,10 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (!disclosure) return { kind: 'invalid_request', message: 'Configure a tutor model first.' };
     if (!await isProviderDisclosureAcknowledged(scope.client, accountId, 'tutor', disclosure.disclosureId)) return { kind: 'provider_disclosure_required', role: 'tutor', disclosureId: disclosure.disclosureId };
     if (text !== undefined && new TextDecoder('utf-8', { fatal: true }).decode(new TextEncoder().encode(text)) !== text) return { kind: 'invalid_request', message: 'Text must be valid UTF-8.' };
+    if (explainAgain) {
+      const known = await scope.client.query("SELECT 1 FROM project_roadmaps r, jsonb_array_elements(r.proposal->'targets') target WHERE r.project_id=$1 AND r.status='approved' AND target->>'id'=$2 AND target->>'revision'=$3", [projectId, explainAgain.targetId, explainAgain.targetRevision]);
+      if (!known.rowCount) return { kind: 'invalid_request', message: 'The target to explain again is not in the approved roadmap.' };
+    }
     const project = await scope.client.query<{ activation_version: number }>('SELECT activation_version FROM projects WHERE id = $1', [projectId]);
     const version = project.rows[0]?.activation_version;
     if (version === undefined) return { kind: 'not_found' };
@@ -188,7 +208,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (holdingTurn) {
       if (!retry && text === undefined) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: holdingTurn.id, message: 'The tutor is responding.' };
       if (text !== undefined) {
-        const entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId: holdingTurn.id, text, delivery: 'queued' });
+        const entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId: holdingTurn.id, text, delivery: 'queued', ...(explainAgain ? { explainAgain } : {}) });
         await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
         const refs = { projectId, sessionId, turnId: holdingTurn.id, entryId };
         const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
@@ -221,7 +241,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     await scope.client.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at, confirmed_reads) VALUES ($1,$2,$3,$4,$5,'accepted',$6,$7::jsonb)", [turnId, sessionId, projectId, accountId, version, now, JSON.stringify(confirmedReads)]);
     await scope.client.query("UPDATE tutor_entries SET turn_id=$2, delivery_status='delivered' WHERE session_id=$1 AND delivery_status='queued'", [sessionId, turnId]);
     if (text !== undefined) {
-      entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: 'delivered' });
+      entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: 'delivered', ...(explainAgain ? { explainAgain } : {}) });
       await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
     }
     const refs = { projectId, sessionId, turnId, ...(entryId ? { entryId } : {}) };
@@ -234,14 +254,14 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
   });
 }
 
-async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered' }): Promise<string> {
+async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explainAgain?: ExplainAgainIntent }): Promise<string> {
   const entryId = randomUUID();
   await client.query(
-    `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, delivery_status, reply_to_entry_id)
+    `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, delivery_status, reply_to_entry_id, explain_again)
      VALUES ($1,$2,$3,$4,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$3),'learner',$5,$6,
        (SELECT a.id FROM tutor_entries a WHERE a.session_id=$2 AND a.action='ask'
-        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id=a.session_id AND r.author='learner' AND r.seq>a.seq) ORDER BY a.seq DESC LIMIT 1))`,
-    [entryId, input.sessionId, input.projectId, input.turnId, input.text, input.delivery]);
+        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id=a.session_id AND r.author='learner' AND r.seq>a.seq) ORDER BY a.seq DESC LIMIT 1),$7::jsonb)`,
+    [entryId, input.sessionId, input.projectId, input.turnId, input.text, input.delivery, input.explainAgain ? JSON.stringify(input.explainAgain) : null]);
   return entryId;
 }
 
