@@ -150,8 +150,15 @@ describe('T12 acceptance: long conversations stay usable and generators get a ch
     const after = await client.getProject(projectId);
     expect(JSON.stringify(after.conversation)).not.toContain(SUMMARY_MARKER);
     expect(JSON.stringify(after.conversation)).toContain(OLDEST);
-    const history = await client.getProjectEventHistory(projectId, undefined, 200);
-    expect(JSON.stringify(history)).not.toContain(SUMMARY_MARKER);
+    // The history is paged (at most 100 events per page): read all of it.
+    const pages: unknown[] = [];
+    for (let before: number | undefined; ;) {
+      const page = await client.getProjectEventHistory(projectId, before, 100);
+      pages.push(page.events);
+      if (page.nextBefore === null) break;
+      before = page.nextBefore;
+    }
+    expect(JSON.stringify(pages)).not.toContain(SUMMARY_MARKER);
   }, 400_000);
 
   it('generators receive the chat summary with preferences, not the transcript, and another project sees nothing of it', async () => {
@@ -171,15 +178,17 @@ describe('T12 acceptance: long conversations stay usable and generators get a ch
       const tools = sent.tools.map((tool) => tool.function.name);
       expect(tools.some((tool) => /session|conversation|history|messag/i.test(tool))).toBe(false);
     }
-    // The first project's own preparations (decision step, pool) must be over, or their later calls would be taken for the other project's.
-    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.every((entry) => entry.status !== 'pending') ?? false, { timeout: 60_000 }).toBe(true);
-
-    // A project without chat gets no summary of the other project's conversation.
+    // A project without chat gets no summary of the other project's conversation. The first project may still be preparing exercises
+    // in the background: the requests of the other project are those that carry its own work identifiers.
     const otherId = await approvedProject('Isolato');
     const otherBefore = requests.generator.length;
     await client.prepareExercise(otherId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    await expect.poll(() => requests.generator.length, { timeout: 60_000 }).toBeGreaterThan(otherBefore);
-    const otherInput = requests.generator.slice(otherBefore).join('\n');
+    const otherWork = async () => (await client.getProject(otherId)).exercisePreparations ?? [];
+    await expect.poll(async () => { const work = await otherWork(); return work.length > 0 && work.every((entry) => entry.status !== 'pending'); }, { timeout: 60_000 }).toBe(true);
+    const workIds = (await otherWork()).map((entry) => entry.workId);
+    const otherRequests = requests.generator.slice(otherBefore).filter((body) => workIds.some((workId) => body.includes(workId)));
+    expect(otherRequests.length).toBeGreaterThan(0);
+    const otherInput = otherRequests.join('\n');
     expect(otherInput).not.toContain(SUMMARY_MARKER);
     expect(otherInput).not.toContain('analista');
   }, 400_000);

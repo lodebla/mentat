@@ -158,12 +158,19 @@ describe('T12 summaries across the API', () => {
     const sixth = requests.tutor.find((body) => body.includes('Domanda catena 6'))!;
     expect(sixth).toContain(second.text.split('\n\n')[0]);
     expect(sixth).not.toContain(first.text);
-    for (const index of [1, 2, 3]) expect(sixth).not.toContain(`Domanda catena ${index}`);
-    for (const index of [4, 5, 6]) expect(sixth).toContain(`Domanda catena ${index}`);
+    for (const index of [1, 2, 3, 4]) expect(sixth).not.toContain(`Domanda catena ${index}`);
+    for (const index of [5, 6]) expect(sixth).toContain(`Domanda catena ${index}`);
     // Neither snapshot, conversation nor history ever shows a summary.
     const snapshot = await client.getProject(projectId);
     expect(JSON.stringify(snapshot)).not.toMatch(/Sintesi n\d/);
-    expect(JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 200))).not.toMatch(/Sintesi n\d/);
+    const pages: unknown[] = [];
+    for (let before: number | undefined; ;) {
+      const page = await client.getProjectEventHistory(projectId, before, 100);
+      pages.push(page.events);
+      if (page.nextBefore === null) break;
+      before = page.nextBefore;
+    }
+    expect(JSON.stringify(pages)).not.toMatch(/Sintesi n\d/);
     expect(entries.map((entry) => entry.text).filter((text) => text.startsWith('Domanda catena'))).toHaveLength(6);
   }, 300_000);
 
@@ -234,22 +241,25 @@ describe('T12 summaries across the API', () => {
     const { projectId, sessionId } = await studySession('Allegati e riassunti');
     await say(projectId, sessionId, 'Ecco gli appunti da usare.', [file('appunti.md', `# Appunti\n${ATTACHMENT_SECRET}\n`)]);
     const appunti = (await client.getProject(projectId)).attachments![0]!;
-    for (let index = 1; index <= 3; index += 1) await say(projectId, sessionId, `Messaggio allegati ${index}`);
-    await say(projectId, sessionId, 'Ecco anche una nota breve.', [file('nota.txt', 'testo della nota')]);
-    const nota = (await client.getProject(projectId)).attachments!.find((attachment) => attachment.name === 'nota.txt')!;
-    const [summary] = await summariesOf(projectId, 'compaction');
-    expect(summary).toBeDefined();
+    for (let index = 1; index <= 5; index += 1) await say(projectId, sessionId, `Messaggio allegati ${index}`);
+    // Two compactions so far: the second extends the first and inherits its dependency on the attachment.
+    const compactions = await summariesOf(projectId, 'compaction');
+    expect(compactions).toHaveLength(2);
+    const [summary, later] = compactions as [SummaryRow, SummaryRow];
     // The summarizer saw the attachment as name and ID, never its content; the stored summary cites only what the project knows.
     const input = requests.summary.map(summaryInput).find((candidate) => candidate.entries.some((entry) => entry.attachments?.length));
     expect(input!.entries.find((entry) => entry.attachments?.length)!.attachments).toEqual([{ attachmentId: appunti.attachmentId, name: 'appunti.md' }]);
     expect(requests.summary.join('\n')).not.toContain(ATTACHMENT_SECRET);
-    expect(summary!.attachment_ids).toEqual([appunti.attachmentId]);
-    expect(summary!.text).toContain(`«appunti.md» (ID ${appunti.attachmentId}): serve per gli esempi`);
-    expect(summary!.text).not.toContain('nome-inventato');
-    expect(summary!.text).not.toContain(ATTACHMENT_SECRET);
-    // The recent message with an attachment is still in the Tutor context, by name and ID while the attachment is active.
-    await say(projectId, sessionId, 'Ripassiamo.');
-    expect(requests.tutor.at(-1)).toContain(summary!.text.split('\n\n')[0]);
+    expect(summary.attachment_ids).toEqual([appunti.attachmentId]);
+    expect(summary.text).toContain(`«appunti.md» (ID ${appunti.attachmentId}): serve per gli esempi`);
+    expect(summary.text).not.toContain('nome-inventato');
+    expect(summary.text).not.toContain(ATTACHMENT_SECRET);
+    expect(later.attachment_ids).toEqual([appunti.attachmentId]);
+    expect(later.text).toContain(`«appunti.md» (ID ${appunti.attachmentId})`);
+    // A recent message with an attachment is in the Tutor context by name and ID while the attachment is active.
+    await say(projectId, sessionId, 'Ecco anche una nota breve.', [file('nota.txt', 'testo della nota')]);
+    const nota = (await client.getProject(projectId)).attachments!.find((attachment) => attachment.name === 'nota.txt')!;
+    expect(requests.tutor.at(-1)).toContain(later.text.split('\n\n')[0]);
     expect(requests.tutor.at(-1)).toContain(nota.attachmentId);
 
     // Archiving the first attachment: the next call uses the placeholder and a new summary built from the log.
@@ -257,12 +267,13 @@ describe('T12 summaries across the API', () => {
     await database.pool.query("UPDATE project_attachments SET status='archived' WHERE id=$1", [nota.attachmentId]);
     const generated = requests.summary.length;
     await say(projectId, sessionId, 'Dopo l’archiviazione.');
-    const stale = (await summariesOf(projectId, 'compaction')).find((row) => row.id === summary!.id)!;
-    expect(stale.invalidation_reason).toBe('source_archived');
+    const staleRows = (await summariesOf(projectId, 'compaction')).filter((row) => [summary.id, later.id].includes(row.id));
+    expect(staleRows.map((row) => row.invalidation_reason)).toEqual(['source_archived', 'source_archived']);
     const tutorInput = requests.tutor.at(-1)!;
     expect(tutorInput).toContain('[allegato archiviato: nota.txt]');
     expect(tutorInput).not.toContain(nota.attachmentId);
-    expect(tutorInput).not.toContain(summary!.text.split('\n\n')[0]!);
+    expect(tutorInput).not.toContain(summary.text.split('\n\n')[0]!);
+    expect(tutorInput).not.toContain(later.text.split('\n\n')[0]!);
     const rebuilt = requests.summary.slice(generated).map(summaryInput).find((candidate) => candidate.kind === 'compaction')!;
     expect(rebuilt.previousSummary).toBeUndefined();
     expect(rebuilt.entries.find((entry) => entry.text === 'Ecco gli appunti da usare.')!.attachments).toEqual(['[allegato archiviato: appunti.md]']);
