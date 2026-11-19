@@ -114,6 +114,21 @@ export async function recordTutorInterruption(pool: Pool, turnId: string, attemp
 }
 
 /**
+ * Caller holds the project lock. An exercise opened by a deferred administration wins over Tutor turns still in
+ * flight: they are closed without an answer, so no explanation can be published while the trial is open
+ * (the turn that wanted to publish finds itself superseded and the message can be retried after the trial).
+ */
+export async function supersedeActiveTutorTurns(client: PoolClient, projectId: string, now: Date): Promise<void> {
+  const turns = await client.query<{ id: string; session_id: string }>(
+    "UPDATE tutor_turns SET status='failed', completed_at=$2 WHERE project_id=$1 AND status IN ('accepted','running') RETURNING id, session_id", [projectId, now],
+  );
+  for (const turn of turns.rows) {
+    await appendProjectEvent(client, { projectId, sessionId: turn.session_id, type: 'conversation_updated', now,
+      refs: { projectId, sessionId: turn.session_id, turnId: turn.id }, data: await readConversation(client, projectId, turn.session_id) });
+  }
+}
+
+/**
  * Message and attachments are one command: they are accepted together in one transaction, also when the
  * message is queued behind a running turn, or refused together before anything is saved.
  */
