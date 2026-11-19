@@ -46,7 +46,7 @@ export async function readConversation(client: Queryable, projectId: string, req
   const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null }>(
     `SELECT s.id, s.entry_id, s.type, s.status, s.source, s.svg, s.semantic_summary, s.citations, s.block_id, s.step_index, s.fixed_fallback, s.controls, s.sampled_states, e.value, e.version
      FROM static_artifacts s LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE chart_id=s.id ORDER BY version DESC LIMIT 1) e ON true
-     WHERE s.session_id=$1 ORDER BY s.id`, [sessionId],
+     WHERE s.session_id=$1 ORDER BY s.reveal_index, s.id`, [sessionId],
   ) : { rows: [] };
   const view = (artifact: (typeof artifacts.rows)[number]) => {
     const interactive = artifact.type === 'interactive_chart' && artifact.status === 'ready' && !artifact.fixed_fallback;
@@ -64,11 +64,31 @@ export async function readConversation(client: Queryable, projectId: string, req
     };
   };
   // A block's state is its latest ArtifactEvent: there is no separate state table.
-  const blocks = sessionId ? await client.query<{ id: string; entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { step: number } | null; version: number | null }>(
+  const blocks = sessionId ? await client.query<{ id: string; entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { step: number } | { choice: number } | null; version: number | null }>(
     `SELECT b.id, b.entry_id, b.type, b.content, b.semantic_summary, e.value, e.version FROM tutor_blocks b
      LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE artifact_id=b.id ORDER BY version DESC LIMIT 1) e ON true
      WHERE b.session_id=$1 ORDER BY b.id`, [sessionId],
   ) : { rows: [] };
+  const blockView = (block: (typeof blocks.rows)[number]) => {
+    const base = { artifactId: block.id, type: block.type, status: 'ready', semanticSummary: block.semantic_summary };
+    const belonging = artifacts.rows.filter((artifact) => artifact.block_id === block.id);
+    if (block.type === 'steps') {
+      return { ...base,
+        steps: (block.content.steps as { text: string }[]).map((step, index) => {
+          const own = belonging.filter((artifact) => artifact.step_index === index);
+          return { ...step, ...(own.length ? { artifacts: own.map(view) } : {}) };
+        }),
+        ...(block.value && 'step' in block.value ? { step: block.value.step, version: block.version } : {}) };
+    }
+    if (block.type !== 'predict') return { ...base, ...block.content };
+    const { question, options, reveal } = block.content as { question: string; options: string[]; reveal: { text: string } };
+    const choice = block.value && 'choice' in block.value ? block.value.choice : undefined;
+    // The result, and the visuals prepared for it, leave the server only after the first choice.
+    if (choice === undefined) return { ...base, question, options };
+    return { ...base, question, options, choice, version: block.version,
+      semanticSummary: `${block.semantic_summary} Hai scelto: ${options[choice - 1]}. Risultato: ${reveal.text}`,
+      reveal: { text: reveal.text, ...(belonging.length ? { artifacts: belonging.map(view) } : {}) } };
+  };
   const attachments = sessionId ? await client.query<{ message_entry_id: string; ids: string[] }>(
     `SELECT a.message_entry_id, array_agg(a.id ORDER BY a.position) AS ids FROM project_attachments a
      JOIN tutor_entries e ON e.id = a.message_entry_id WHERE e.session_id = $1 GROUP BY a.message_entry_id`, [sessionId],
@@ -100,16 +120,7 @@ export async function readConversation(client: Queryable, projectId: string, req
       ...(entry.citations.length ? { citations: entry.citations } : {}),
       ...(() => {
         const shown = [
-          ...blocks.rows.filter((block) => block.entry_id === entry.id).map((block) => ({
-            artifactId: block.id, type: block.type, status: 'ready', semanticSummary: block.semantic_summary,
-            ...(block.type === 'steps' ? {
-              steps: (block.content.steps as { text: string }[]).map((step, index) => {
-                const own = artifacts.rows.filter((artifact) => artifact.block_id === block.id && artifact.step_index === index);
-                return { ...step, ...(own.length ? { artifacts: own.map(view) } : {}) };
-              }),
-              ...(block.value ? { step: block.value.step, version: block.version } : {}),
-            } : block.content),
-          })),
+          ...blocks.rows.filter((block) => block.entry_id === entry.id).map(blockView),
           ...artifacts.rows.filter((artifact) => artifact.entry_id === entry.id && artifact.block_id === null).map(view),
         ];
         return shown.length ? { artifacts: shown } : {};

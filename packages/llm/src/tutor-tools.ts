@@ -141,6 +141,13 @@ function refineArtifact(args: ArtifactArgs): string | undefined {
     const blank = artifact.steps.findIndex((step) => step.text.trim() === '');
     return blank === -1 ? undefined : `/artifact/steps/${blank}/text non può essere vuoto`;
   }
+  if (artifact.type === 'predict') {
+    if (artifact.question.trim() === '') return '/artifact/question non può essere vuota';
+    const blank = artifact.options.findIndex((option) => option.trim() === '');
+    if (blank !== -1) return `/artifact/options/${blank} non può essere vuota`;
+    if (new Set(artifact.options.map((option) => option.trim().toLowerCase())).size !== artifact.options.length) return '/artifact/options deve avere opzioni distinte';
+    return artifact.reveal.text.trim() === '' ? '/artifact/reveal/text non può essere vuoto' : undefined;
+  }
   if (artifact.type !== 'compare') return undefined;
   const complete =
     artifact.cells.length === artifact.criteria.length &&

@@ -192,12 +192,11 @@ describe('T10 acceptance: step-by-step explanations and complete comparisons are
     scripts.length = 0;
   }, 120_000);
 
-  it('refuses comparisons with too many criteria or a missing row, and blocks of later tickets, inside the same budget', async () => {
+  it('refuses comparisons with too many criteria or a missing row inside the same budget', async () => {
     const { projectId, sessionId } = await startStudy('More limits');
     const firstRequest = requests.length;
     const sevenCriteria = { type: 'compare', alternatives: ['A', 'B'], criteria: ['1', '2', '3', '4', '5', '6', '7'], cells: Array.from({ length: 7 }, () => ['x', 'y']) };
     const missingRow = { type: 'compare', alternatives: ['A', 'B'], criteria: ['c1', 'c2'], cells: [['x', 'y']] };
-    const predict = { type: 'predict', question: 'Cosa vede?', options: ['Nuovo', 'Vecchio'], reveal: { text: 'Vecchio' } };
     const eightSteps = { type: 'steps', steps: Array.from({ length: 8 }, (_, index) => ({ text: `Passo numero ${index + 1}` })) };
     scripts.push([artifactAction('Sette criteri.', sevenCriteria)], [artifactAction('Riga mancante.', missingRow)], [artifactAction('Otto passi.', eightSteps)]);
     await say(projectId, sessionId, 'Confronta');
@@ -205,14 +204,6 @@ describe('T10 acceptance: step-by-step explanations and complete comparisons are
     const block = (await client.getProject(projectId)).conversation?.entries.find((entry) => entry.text === 'Otto passi.')?.artifacts?.[0];
     expect(block).toMatchObject({ type: 'steps', status: 'ready' });
     expect(block?.type === 'steps' ? block.steps : []).toHaveLength(8);
-
-    const secondRequest = requests.length;
-    scripts.push([artifactAction('Prevedi.', predict)], [artifactAction('Due passi.', { type: 'steps', steps: [{ text: 'Primo.' }, { text: 'Secondo.' }] })]);
-    await say(projectId, sessionId, 'Fammi prevedere');
-    expect(requests.slice(secondRequest).filter((body) => body.includes('"explain"'))).toHaveLength(2);
-    const visible = JSON.stringify((await client.getProject(projectId)).conversation?.entries);
-    expect(visible).not.toContain('Prevedi.');
-    expect(visible).toContain('Due passi.');
   }, 120_000);
 
   it('checks step diagrams through the generator, falls back to the valid steps with a note, and gives the reached step to the Tutor as context', async () => {
