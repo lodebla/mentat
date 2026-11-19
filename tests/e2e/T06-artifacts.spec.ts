@@ -97,6 +97,13 @@ test('keeps chat active while checking and mounts the artifact in its original m
     await expect(chat.getByText('Possiamo continuare a parlare.', { exact: true })).toBeVisible();
     await generationStarted.promise;
     release.resolve();
+    // A generator job (cold child process included) is a server fact with job-sized duration: wait for it through the snapshot, then measure delivery to the DOM.
+    const artifactStates = () => page.evaluate(async () => {
+      const projects = await (await fetch('/api/projects')).json() as { projectId: string }[];
+      const snapshot = await (await fetch(`/api/projects/${projects[0]!.projectId}`)).json() as { conversation?: { entries: { artifacts?: { type: string; status: string }[] }[] } };
+      return snapshot.conversation?.entries.flatMap((entry) => entry.artifacts ?? []).map((artifact) => `${artifact.type}:${artifact.status}`) ?? [];
+    });
+    await expect.poll(artifactStates, { timeout: 30_000 }).toContain('diagram:ready');
     const image = chat.getByRole('img', { name: 'Il primario invia le scritture alla replica.' });
     await expect(image.locator('svg')).toBeVisible();
     await expect(image.locator('a, image, script, foreignObject')).toHaveCount(0);
@@ -112,6 +119,7 @@ test('keeps chat active while checking and mounts the artifact in its original m
     await chat.getByLabel('Messaggio al Tutor').fill('Mostra il confronto');
     await chat.getByRole('button', { name: 'Invia', exact: true }).click();
     await chartStarted.promise;
+    await expect.poll(artifactStates, { timeout: 30_000 }).toContain('chart:ready');
     const chart = chat.getByRole('img', { name: 'B ha il doppio del valore di A.' });
     await expect(chart.locator('svg')).toBeVisible();
     await expect(chart.locator('a, image, script, foreignObject')).toHaveCount(0);
