@@ -1,5 +1,5 @@
-import { calculateLearningState } from '@mentat/engine';
-import type { AccessRequest, Evidence, LearningConcession, LearningResult, LearningState, MemorySnapshot, ReconstructedMemoryState, RoadmapStructure } from '@mentat/engine';
+import { calculateLearningState, classifyPretest } from '@mentat/engine';
+import type { AccessRequest, Evidence, LearningConcession, LearningResult, LearningState, MemorySnapshot, PretestOrientation, ReconstructedMemoryState, RoadmapStructure } from '@mentat/engine';
 import type { Pool, PoolClient } from 'pg';
 
 type Queryable = Pool | PoolClient;
@@ -49,7 +49,39 @@ export async function calculateProjectLearning(
     : { targetId: memory.targetId, targetRevision: memory.targetRevision, status: 'unknown', dueAt: null });
   const evidence = await readProjectEvidence(client, projectId);
   return calculateLearningState({ roadmap: roadmap.rows[0].proposal, state: mutable,
-    facts: { evidence, validityEvents: [], pretestOrientations: [], ...(accessRequest ? { accessRequest } : {}) }, parameters, now });
+    facts: { evidence, validityEvents: [], pretestOrientations: await readPretestOrientations(client, projectId, now), ...(accessRequest ? { accessRequest } : {}) }, parameters, now });
+}
+
+/**
+ * The current pretest orientation, recomputed from every answered pretest administration against the current roadmap:
+ * verdicts and revisions come from Esercizi evidence, so a revision change or a lost support re-examines the inference.
+ */
+export async function readPretestOrientations(client: Queryable, projectId: string, now: Date): Promise<PretestOrientation[]> {
+  const run = await client.query<{ id: string }>(
+    `SELECT id FROM assessment_runs WHERE project_id = $1 AND kind = 'pretest' ORDER BY ordinal DESC LIMIT 1`, [projectId],
+  );
+  const roadmap = await client.query<{ proposal: RoadmapStructure }>(
+    `SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [projectId],
+  );
+  if (!run.rows[0] || !roadmap.rows[0]) return [];
+  const proposal = roadmap.rows[0].proposal;
+  const administrations = await client.query<{ id: string; target_id: string }>(
+    `SELECT a.id, a.target_id FROM exercise_administrations a JOIN assessment_runs r ON r.id = a.assessment_run_id
+     WHERE r.project_id = $1 AND r.kind = 'pretest' AND a.answer IS NOT NULL`, [projectId],
+  );
+  const pretestIds = new Set(administrations.rows.map(({ id }) => id));
+  const queriedConceptIds = [...new Set(administrations.rows
+    .map(({ target_id }) => proposal.targets.find((target) => target.id === target_id)?.conceptId)
+    .filter((conceptId): conceptId is string => Boolean(conceptId)))];
+  const evidence = (await readProjectEvidence(client, projectId)).filter(({ administrationId }) => pretestIds.has(administrationId));
+  return classifyPretest({
+    roadmap: proposal, runId: run.rows[0].id, queriedConceptIds, now,
+    responses: evidence.map((entry) => ({
+      evidenceId: entry.id, targetId: entry.targetId, targetRevision: entry.targetRevision, level: entry.level,
+      verdict: entry.verdict, response: entry.response, observedAt: entry.answeredAt, validity: 'active' as const,
+      afterClarification: entry.afterClarification,
+    })),
+  });
 }
 
 export async function readProjectEvidence(client: Queryable, projectId: string): Promise<Evidence[]> {

@@ -26,6 +26,9 @@ import {
   RequestRoadmapPatchSchema,
   PrepareExerciseRequestSchema,
   AdministerExerciseRequestSchema,
+  ChoosePretestRequestSchema,
+  StopPretestRequestSchema,
+  RequestTestOutRequestSchema,
   ApproveRoadmapRequestSchema,
   SetSearchExclusionRequestSchema,
   ImportRepositoryRequestSchema,
@@ -97,6 +100,9 @@ import {
   type RequestRoadmapPatch,
   type PrepareExerciseRequest,
   type AdministerExerciseRequest,
+  type ChoosePretestRequest,
+  type StopPretestRequest,
+  type RequestTestOutRequest,
   type ApproveRoadmapRequest,
   type SetSearchExclusionRequest,
   type ActivateSessionRequest,
@@ -440,6 +446,26 @@ export class MentatClient {
   async administerExercise(projectId: string, input: AdministerExerciseRequest): Promise<CompletedReceipt | AcceptedReceipt> {
     if (!Value.Check(AdministerExerciseRequestSchema, input)) throw new TypeError('Invalid exercise administration command.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/administer_exercise`,
+      { method: 'POST', body: JSON.stringify(input) }, CommandReceiptSchema);
+  }
+
+  /** Initial pretest offer: start (also a new run from the menu), skip, or ask for the next question. */
+  async choosePretest(projectId: string, input: ChoosePretestRequest): Promise<CompletedReceipt | AcceptedReceipt> {
+    if (!Value.Check(ChoosePretestRequestSchema, input)) throw new TypeError('Invalid pretest choice command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/choose_pretest`,
+      { method: 'POST', body: JSON.stringify(input) }, CommandReceiptSchema);
+  }
+
+  async stopPretest(projectId: string, input: StopPretestRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(StopPretestRequestSchema, input)) throw new TypeError('Invalid pretest stop command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/stop_pretest`,
+      { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+
+  /** Explicit test-out of one node, or its next trial with `next: true`; never opens a learning session. */
+  async requestTestOut(projectId: string, input: RequestTestOutRequest): Promise<CompletedReceipt | AcceptedReceipt> {
+    if (!Value.Check(RequestTestOutRequestSchema, input)) throw new TypeError('Invalid test-out command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/request_test_out`,
       { method: 'POST', body: JSON.stringify(input) }, CommandReceiptSchema);
   }
 

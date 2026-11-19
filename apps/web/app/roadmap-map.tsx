@@ -9,6 +9,7 @@ import { TutorConversation } from './tutor-conversation';
 import { ExercisePanel } from './exercise-panel';
 import type { ProvisionalDisplay } from './provisional-state';
 import { ExercisePreparationStatus } from './exercise-preparation-status';
+import { TestOutPanel } from './assessment-panels';
 
 type Proposal = NonNullable<NonNullable<ProjectSnapshot['roadmap']>['proposal']>;
 export type NodeState = { progress: 'non iniziato' | 'in corso' | 'appreso'; availability: 'disponibile' | 'non ancora raccomandato' | 'consigliabile con riserva' | 'aperto con riserva'; mastery: 'non disponibile' | 'da riconfermare' | 'consolidata'; memory: 'non disponibile' | 'da ripassare' | 'consolidata'; recommended: boolean; learnedTargets: number; totalTargets: number };
@@ -120,6 +121,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
         const prerequisite = snapshot.focus.availability.find((item) => item.conceptId === node.id)?.prerequisites.find((item) => item.conceptId === id);
         return <li key={id}><span>{displayed.concepts.find((item) => item.id === id)?.title ?? id}</span>{prerequisite && <p>{prerequisite.targetCount} target totali; {prerequisite.attemptedTargetCount} distinti affrontati; {prerequisite.learnedTargetCount} appresi; soglia richiesta: {prerequisite.requiredLearnedTargetCount}.{prerequisite.pretestClassification && ` Pretest: ${prerequisite.pretestClassification}.`}</p>}</li>;
       })}</ul> : <p>Nessun prerequisito.</p>}<h4>Obiettivi</h4><ul>{(changes[node.id] === 'nodo archiviato' ? proposal.targets : displayed.targets).filter((target) => target.conceptId === node.id).map((target) => <li key={target.id}>{target.statement}</li>)}</ul>
+      {activeNode && <TestOutPanel snapshot={snapshot} conceptId={node.id} client={client} onReload={onReload} />}
       {nodeResumable.length > 0 && <><h4>Valutazioni da riprendere</h4>{resumeList(nodeResumable, 'detail')}</>}
       {activeNode && proposal.targets.filter((target) => target.conceptId === node.id).map((target) => <div key={target.id}>
         <button type="button" disabled={choice.busy} onClick={() => {
@@ -130,7 +132,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
             .catch(() => setChoice({ busy: false, message: 'Verifica non disponibile. Puoi continuare con la chat.' }));
         }}>Verifica questo obiettivo: {target.statement}</button>
         <ExercisePreparationStatus snapshot={snapshot} targetId={target.id} level={target.requiredLevel} client={client} onReload={onReload} />
-        {snapshot.exercises?.filter((exercise) => exercise.targetId === target.id && !exercise.sessionId).slice(-1).map((exercise) => <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} />)}
+        {snapshot.exercises?.filter((exercise) => exercise.targetId === target.id && !exercise.sessionId && exercise.exerciseId !== snapshot.testOut?.currentExerciseId && exercise.exerciseId !== snapshot.pretest?.currentExerciseId).slice(-1).map((exercise) => <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} />)}
       </div>)}
       {snapshot.focus.access.filter((grant) => grant.conceptId === node.id && grant.mode === 'relaxed').map((grant) => <p key={grant.requestId}>Accesso con riserva: {grant.reasons.map((reason) => `${proposal.concepts.find((item) => item.id === reason.prerequisiteId)?.title ?? reason.prerequisiteId}: ${reason.reason === 'learner_request' ? 'scelta del learner' : reason.reason === 'first_pass' ? 'prima esplorazione' : 'pretest'} (${reason.attemptedTargetCount}/${reason.targetCount} affrontati, ${reason.learnedTargetCount}/${reason.requiredLearnedTargetCount} appresi)`).join('; ')}.</p>)}
       {activeNode && <><button type="button" disabled={choice.busy} onClick={() => {

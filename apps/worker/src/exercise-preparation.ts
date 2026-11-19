@@ -4,7 +4,7 @@ import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
 import { ExerciseItemSchema, exerciseCodeRefs, validateExerciseItem, classifyProviderAttempt, costOfInvocation, type CodeRefValidation, type ExerciseItem } from '@mentat/engine';
-import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, updateProviderAttempt, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
+import { administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, createRepositoryReader, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, updateProviderAttempt, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
 import { createPiModelSession, createTutorToolRegistry, invokePiAi, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs } from '@mentat/llm';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
@@ -229,9 +229,10 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     }
     await client.query('UPDATE exercise_preparations SET status = $2, item_id = $3, failure = $4, final_item = COALESCE($5::jsonb, final_item), completed_at = $6 WHERE work_id = $1', [workId, status, admitted?.itemId ?? null, failure, admitted ? JSON.stringify(admitted) : null, now()]);
     if (admitted) {
-      const continuation = await client.query<{ administration_request: { accountId: string; projectId: string; commandId: string; targetId: string; level: 1 | 2 | 3; sessionId: string | null } | null }>('SELECT administration_request FROM exercise_preparations WHERE work_id=$1', [workId]);
+      const continuation = await client.query<{ administration_request: { accountId: string; projectId: string; commandId: string; targetId: string; level: 1 | 2 | 3; sessionId: string | null; assessmentRunId?: string } | null }>('SELECT administration_request FROM exercise_preparations WHERE work_id=$1', [workId]);
       const request = continuation.rows[0]?.administration_request;
-      if (request) {
+      // A pretest or test-out question is not shown once its run was stopped or concluded.
+      if (request && (!request.assessmentRunId || await assessmentRunIsRunning(client, request.assessmentRunId))) {
         const input = { ...request, now: now(), preparationCompleted: true };
         const result = await administerExerciseInTransaction({ client, ...input, commandType: 'administer_exercise', payload: { targetId: input.targetId, level: input.level } }, input, false);
         if (result.kind !== 'completed') throw new Error('Prepared exercise could not be administered');

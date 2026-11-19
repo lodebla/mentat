@@ -171,7 +171,8 @@ describe('E09 acceptance: an open answer is judged by an independent reviewer an
     const decoder = new TextDecoder();
     let stream = '';
     try {
-      while (!stream.includes('event: exercise_evaluation_completed')) {
+      // Read until the whole frame has arrived: a chunk may end in the middle of its data line.
+      while (!/event: exercise_evaluation_completed\n(?:[^\n]+\n)*\n/.test(stream)) {
         const chunk = await reader.read();
         if (chunk.done) throw new Error('SSE ended before the verdict.');
         stream += decoder.decode(chunk.value, { stream: true });
