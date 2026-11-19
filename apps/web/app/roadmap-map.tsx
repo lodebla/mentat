@@ -3,11 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ExerciseView, ProjectSnapshot } from '@mentat/contract';
 import { layoutRoadmapMap } from '@mentat/engine';
-import { newCommandId, type MentatClient } from '@mentat/sdk';
+import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { RoadmapPatchCard } from './roadmap-patch';
 import { TutorConversation } from './tutor-conversation';
 import { ExercisePanel } from './exercise-panel';
-import type { ProvisionalDisplay } from './provisional-state';
+import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePreparationStatus } from './exercise-preparation-status';
 import { TestOutPanel } from './assessment-panels';
 import { ConceptCodeRefs } from './concept-code-refs';
@@ -115,7 +115,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
     </div>}
     {view !== 'project' && <dialog ref={dialog} className="roadmap-screen" aria-label="Vista del percorso" onCancel={(event) => { event.preventDefault(); setView(view === 'detail' ? detailBack : view === 'map' ? origin : view === 'resume' ? resuming?.back ?? 'project' : 'project'); }}>
       {view === 'resume' && <><button type="button" onClick={() => setView(resuming?.back ?? 'project')}>Indietro</button><h2>Valutazione da riprendere</h2>{resumed
-        ? <ExercisePanel key={resumed.exerciseId} exercise={resumed} client={client} providerBusy={'workId' in resumed ? provisionals.find((provisional) => provisional.state === 'provider_busy' && provisional.workId === resumed.workId)?.text : undefined} />
+        ? <ExercisePanel key={resumed.exerciseId} exercise={resumed} client={client} providerBusy={providerBusyNotice(provisionals, 'workId' in resumed ? resumed.workId : undefined)} />
         : <p>Questa valutazione non è più disponibile.</p>}</>}
       {view === 'study' && <><button type="button" onClick={() => setView('project')}>Indietro al progetto</button><div className="roadmap-study"><section><TutorConversation snapshot={snapshot} provisionals={provisionals} />{proposal.targets.filter((target) => target.conceptId === active).map((target) => <div key={target.id}>{([1, 2, 3] as const).map((level) => <ExercisePreparationStatus key={level} snapshot={snapshot} targetId={target.id} level={level} client={client} onReload={onReload} />)}</div>)}<RoadmapPatchCard snapshot={snapshot} client={client} onReload={onReload} /><button type="button" onClick={() => openMap('study')}>Percorso</button></section><aside className="roadmap-mini"><Graph proposal={displayed} selected={selected} onSelect={(id) => { setSelected(id); openMap('study'); }} states={states} changes={changes} compact /></aside></div></>}
       {(view === 'map' || view === 'detail') && <><button type="button" onClick={() => setView(view === 'detail' ? detailBack : origin)}>Indietro</button><h2>{view === 'map' ? 'Mappa del percorso' : 'Dettaglio del nodo'}</h2>{preview && <p>Anteprima della patch: le modifiche non sono applicate alla roadmap.</p>}{view === 'map' && <><Graph proposal={displayed} selected={selected} onSelect={(id) => { setSelected(id); setDetailBack('map'); setView('detail'); }} states={states} changes={changes} /><section><h3>Legenda</h3><p>Il bordo indica la disponibilità; il testo distingue progresso storico e stato attuale. La freccia segnala il nodo consigliato. Le linee tratteggiate sono archi nascosti.</p></section></>}{node && <section><h3>{node.title}</h3>{changes[node.id] && <p>Anteprima: {changes[node.id]}.</p>}{activeNode && <p>{describeMapState(states[node.id]!)}</p>}<h4>{activeNode ? 'Prerequisiti effettivi' : 'Prerequisiti proposti'}</h4>{(activeNode ?? node).prerequisiteIds.length ? <ul>{(activeNode ?? node).prerequisiteIds.map((id) => {
@@ -123,7 +123,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
         return <li key={id}><span>{displayed.concepts.find((item) => item.id === id)?.title ?? id}</span>{prerequisite && <p>{prerequisite.targetCount} target totali; {prerequisite.attemptedTargetCount} distinti affrontati; {prerequisite.learnedTargetCount} appresi; soglia richiesta: {prerequisite.requiredLearnedTargetCount}.{prerequisite.pretestClassification && ` Pretest: ${prerequisite.pretestClassification}.`}</p>}</li>;
       })}</ul> : <p>Nessun prerequisito.</p>}<h4>Obiettivi</h4><ul>{(changes[node.id] === 'nodo archiviato' ? proposal.targets : displayed.targets).filter((target) => target.conceptId === node.id).map((target) => <li key={target.id}>{target.statement}</li>)}</ul>
       <ConceptCodeRefs codeRefs={node.codeRefs} projectId={snapshot.projectId} />
-      {activeNode && <TestOutPanel snapshot={snapshot} conceptId={node.id} client={client} onReload={onReload} />}
+      {activeNode && <TestOutPanel snapshot={snapshot} conceptId={node.id} provisionals={provisionals} client={client} onReload={onReload} />}
       {nodeResumable.length > 0 && <><h4>Valutazioni da riprendere</h4>{resumeList(nodeResumable, 'detail')}</>}
       {activeNode && proposal.targets.filter((target) => target.conceptId === node.id).map((target) => <div key={target.id}>
         <button type="button" disabled={choice.busy} onClick={() => {
@@ -131,10 +131,11 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
           void client.administerExercise(snapshot.projectId, { commandId: newCommandId(), targetId: target.id, level: target.requiredLevel, testOut: true })
             .then(() => client.getProject(snapshot.projectId)).then(onReload)
             .then(() => setChoice({ busy: false, message: '' }))
-            .catch(() => setChoice({ busy: false, message: 'Verifica non disponibile. Puoi continuare con la chat.' }));
+            .catch((error: unknown) => setChoice({ busy: false, message: error instanceof MentatApiError && error.details && 'conflictType' in error.details && error.details.conflictType === 'exercise_answer_required'
+              ? 'Hai già una prova aperta: rispondi prima a quella.' : 'Verifica non disponibile. Puoi continuare con la chat.' }));
         }}>Verifica questo obiettivo: {target.statement}</button>
         <ExercisePreparationStatus snapshot={snapshot} targetId={target.id} level={target.requiredLevel} client={client} onReload={onReload} />
-        {snapshot.exercises?.filter((exercise) => exercise.targetId === target.id && !exercise.sessionId && exercise.exerciseId !== snapshot.testOut?.currentExerciseId && exercise.exerciseId !== snapshot.pretest?.currentExerciseId).slice(-1).map((exercise) => <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} />)}
+        {snapshot.exercises?.filter((exercise) => exercise.targetId === target.id && !exercise.sessionId && exercise.exerciseId !== snapshot.testOut?.currentExerciseId && exercise.exerciseId !== snapshot.pretest?.currentExerciseId).slice(-1).map((exercise) => <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} providerBusy={providerBusyNotice(provisionals, 'workId' in exercise ? exercise.workId : undefined)} />)}
       </div>)}
       {snapshot.focus.access.filter((grant) => grant.conceptId === node.id && grant.mode === 'relaxed').map((grant) => <p key={grant.requestId}>Accesso con riserva: {grant.reasons.map((reason) => `${proposal.concepts.find((item) => item.id === reason.prerequisiteId)?.title ?? reason.prerequisiteId}: ${reason.reason === 'learner_request' ? 'scelta del learner' : reason.reason === 'first_pass' ? 'prima esplorazione' : 'pretest'} (${reason.attemptedTargetCount}/${reason.targetCount} affrontati, ${reason.learnedTargetCount}/${reason.requiredLearnedTargetCount} appresi)`).join('; ')}.</p>)}
       {activeNode && <><button type="button" disabled={choice.busy} onClick={() => {

@@ -607,6 +607,8 @@ async function eraseSession(
     await client.query(`DELETE FROM memory_snapshots WHERE project_id = ANY($1::uuid[])
       AND (memory::text LIKE ANY($2::text[]) OR learning::text LIKE ANY($2::text[]))`, [projectIds, deletedEvidenceIds.map((id) => `%${id}%`)]);
   }
+  // Snapshots copy the exercises and answers whether or not an evidence was ever produced (a failed evaluation
+  // leaves only the answer): copies are found by exercise and by evidence references alike.
   if (exerciseIds.length > 0) {
     const snapshots = await client.query<{ event_id: string; data: unknown }>(
       `SELECT event_id, data FROM project_events WHERE project_id = ANY($1::uuid[])

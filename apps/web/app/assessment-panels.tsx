@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { ProjectSnapshot } from '@mentat/contract';
 import { newCommandId, type MentatClient } from '@mentat/sdk';
 import { ExercisePanel } from './exercise-panel';
+import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 
 type Pretest = NonNullable<ProjectSnapshot['pretest']>;
 type Offer = NonNullable<Pretest['explainAgain']>;
@@ -48,7 +49,7 @@ function ExplainAgain({ offer, snapshot, client, onReload }: { offer: Offer; sna
   </section>;
 }
 
-export function PretestPanel({ snapshot, client, onReload, onChoose }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request') => Promise<string> }) {
+export function PretestPanel({ snapshot, provisionals, client, onReload, onChoose }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request') => Promise<string> }) {
   const { busy, message, run } = useCommand(client, snapshot.projectId, onReload);
   const [choiceMessage, setChoiceMessage] = useState('');
   const pretest = snapshot.pretest;
@@ -79,7 +80,7 @@ export function PretestPanel({ snapshot, client, onReload, onChoose }: { snapsho
     {pretest.status === 'running' && <>
       <p data-testid="pretest-counter">Risposte: {pretest.answered} di {pretest.limit}</p>
       {pretest.preparing && <p>Sto preparando la prossima domanda…</p>}
-      {current && <ExercisePanel key={current.exerciseId} exercise={current} client={client} />}
+      {current && <ExercisePanel key={current.exerciseId} exercise={current} client={client} providerBusy={providerBusyNotice(provisionals, 'workId' in current ? current.workId : undefined)} />}
       {!open && !pretest.preparing && pretest.explainAgain && <ExplainAgain offer={pretest.explainAgain} snapshot={snapshot} client={client} onReload={onReload} />}
       {!open && !pretest.preparing && <button type="button" disabled={busy} onClick={() => choose('next')}>Prossima domanda</button>}
       <button type="button" disabled={busy} onClick={() => run(() => client.stopPretest(snapshot.projectId, { commandId: newCommandId() }), 'Il pretest non è stato interrotto. Riprova.')}>Interrompi</button>
@@ -96,7 +97,7 @@ export function PretestPanel({ snapshot, client, onReload, onChoose }: { snapsho
   </section>;
 }
 
-export function TestOutPanel({ snapshot, conceptId, client, onReload }: { snapshot: ProjectSnapshot; conceptId: string; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void }) {
+export function TestOutPanel({ snapshot, conceptId, provisionals, client, onReload }: { snapshot: ProjectSnapshot; conceptId: string; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void }) {
   const { busy, message, run } = useCommand(client, snapshot.projectId, onReload);
   const testOut = snapshot.testOut?.conceptId === conceptId ? snapshot.testOut : null;
   const running = snapshot.testOut?.status === 'running' || snapshot.pretest?.status === 'running';
@@ -109,7 +110,7 @@ export function TestOutPanel({ snapshot, conceptId, client, onReload }: { snapsh
     {testOut && <ul aria-label="Prove del test-out">{testOut.targets.map((target) => <li key={target.targetId}>{statement(target.targetId)} — livello richiesto {target.requiredLevel}: {target.outcome ?? (target.exerciseId ? 'in corso' : 'da provare')}</li>)}</ul>}
     {testOut?.status === 'running' && <>
       {testOut.preparing && <p>Sto preparando la prova…</p>}
-      {current && <ExercisePanel key={current.exerciseId} exercise={current} client={client} />}
+      {current && <ExercisePanel key={current.exerciseId} exercise={current} client={client} providerBusy={providerBusyNotice(provisionals, 'workId' in current ? current.workId : undefined)} />}
       {!open && !testOut.preparing && testOut.explainAgain && <ExplainAgain offer={testOut.explainAgain} snapshot={snapshot} client={client} onReload={onReload} />}
       {!open && !testOut.preparing && <button type="button" disabled={busy} onClick={() => request(true)}>Prossima prova</button>}
     </>}
