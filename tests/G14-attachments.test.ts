@@ -15,6 +15,10 @@ import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from
 type ScriptedCall = { name: string; args: object };
 const NOTE_MARKER = 'appuntoRitardo_77e1';
 const NOTE_TEXT = `# Appunti\nil ritardo vale ms * 3 (${NOTE_MARKER})\nterza riga\n`;
+const OLD_MARKER = 'versioneVecchia_aa11';
+const NEW_MARKER = 'versioneNuova_cc33';
+const SHARED_MARKER = 'marcatoreComune_dd44';
+const DEMO_MARKER = 'demoEsempio_bb22';
 const REPO_MARKER = 'applyReplicaLag_b6d0';
 const performanceId = crypto.randomUUID();
 
@@ -186,6 +190,17 @@ describe('G14 attachments across the project', () => {
     writeFileSync(join(source, 'src', 'replica.ts'), `export function ${REPO_MARKER}(ms: number): number {\n  return ms * 2;\n}\n`);
     git('add', '.');
     git('commit', '-m', 'fixture');
+    // A second repository whose own tree has an «allegati/» folder: one file the learner's attachment will shadow, one folder of examples.
+    const collisions = join(root, 'learner', 'collisions');
+    mkdirSync(join(collisions, 'allegati', 'esempi'), { recursive: true });
+    const collisionGit = (...args: string[]) => execFileSync('git', args, { cwd: collisions, stdio: 'ignore' });
+    collisionGit('init', '-b', 'main');
+    collisionGit('config', 'user.email', 'learner@example.test');
+    collisionGit('config', 'user.name', 'Learner');
+    writeFileSync(join(collisions, 'allegati', 'appunti.md'), `# Copia\n${OLD_MARKER}\n${SHARED_MARKER} nel repository\n`);
+    writeFileSync(join(collisions, 'allegati', 'esempi', 'demo.ts'), `export const ${DEMO_MARKER} = 1;\n`);
+    collisionGit('add', '.');
+    collisionGit('commit', '-m', 'fixture');
     process.env.MENTAT_REPOSITORY_ROOT = root;
     provider.listen(0, '127.0.0.1');
     await once(provider, 'listening');
@@ -513,4 +528,34 @@ describe('G14 attachments across the project', () => {
     // What the learner did before the attachment existed is untouched.
     expect((await client.getExercise(projectId, firstId)).phase).toBe('evaluated');
   }, 600_000);
+
+  it('lets an attachment win in search as it does in listing and reading, without duplicating a path the repository also has', async () => {
+    const projectId = await study('Search precedence');
+    await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:collisions' });
+    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+    const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    scripts.push([ask('node-a')]);
+    await say(projectId, session.refs.sessionId!, 1, 'Il mio appunto', [file('appunti.md', `# Mio\n${NEW_MARKER}\n${SHARED_MARKER} nell’allegato\n`)]);
+    const search = (query: string, regex = false): ScriptedCall => ({ name: 'search_code', args: { query, ...(regex ? { regex: true } : {}) } });
+    scripts.push([read('allegati/appunti.md')], [{ name: 'list_files', args: { path: 'allegati' } }], [search(OLD_MARKER)], [search('versione(Vecchia|Nuova)_', true)], [search(SHARED_MARKER)], [ask('node-a')]);
+    await say(projectId, session.refs.sessionId!, 1, 'Cerca nei miei file');
+    const results = toolResults(tutorRequests.at(-1)!);
+    expect(results[0]).toMatchObject({ path: 'allegati/appunti.md', content: expect.stringContaining(NEW_MARKER) });
+    expect(results[1]).toEqual({ entries: ['allegati/appunti.md', 'allegati/esempi/demo.ts'] });
+    // The shadowed repository text is not offered as if it were at that path.
+    expect(results[2]).toEqual({ results: [] });
+    expect(results[3]).toEqual({ results: [{ path: 'allegati/appunti.md', line: NEW_MARKER, lineNumber: 2 }] });
+    expect(results[4]).toEqual({ results: [{ path: 'allegati/appunti.md', line: `${SHARED_MARKER} nell’allegato`, lineNumber: 3 }] });
+  }, 240_000);
+
+  it('keeps a repository folder under allegati/ a repository folder when it is cited: its own path and snapshot', async () => {
+    const projectId = await study('Repository folder under allegati');
+    await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:collisions' });
+    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+    const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    scripts.push([explain('node-a', { message: 'Guarda gli esempi.', codeRefs: [{ path: 'allegati/esempi' }] })]);
+    await say(projectId, session.refs.sessionId!, 1, 'Dove sono gli esempi?');
+    const cited = (await client.getProject(projectId)).conversation?.entries.filter((entry) => entry.author === 'tutor').at(-1);
+    expect(cited?.citations).toEqual([{ path: 'allegati/esempi', kind: 'directory', snapshotId: expect.any(String) }]);
+  }, 240_000);
 });
