@@ -497,10 +497,14 @@ async function eraseSession(
     const patterns = deletedEvidenceIds.map((id) => `%${id}%`);
     await client.query(`DELETE FROM memory_snapshots WHERE project_id = ANY($1::uuid[])
       AND (memory::text LIKE ANY($2::text[]) OR learning::text LIKE ANY($2::text[]))`, [projectIds, patterns]);
+  }
+  // Snapshots copy the exercises and answers whether or not an evidence was ever produced (a failed evaluation
+  // leaves only the answer): copies are found by exercise and by evidence references alike.
+  const referencePatterns = [...deletedEvidenceIds, ...exerciseIds].map((id) => `%${id}%`);
+  if (referencePatterns.length > 0) {
     const snapshots = await client.query<{ event_id: string; data: unknown }>(
-      `SELECT event_id, data FROM project_events WHERE project_id = ANY($1::uuid[])
-       AND (data::text LIKE ANY($2::text[]) OR data::text LIKE ANY($3::text[]))`,
-      [projectIds, patterns, exerciseIds.map((id) => `%${id}%`)],
+      `SELECT event_id, data FROM project_events WHERE project_id = ANY($1::uuid[]) AND data::text LIKE ANY($2::text[])`,
+      [projectIds, referencePatterns],
     );
     for (const row of snapshots.rows) {
       const filtered = eraseExerciseProjections(row.data, new Set(exerciseIds), new Set(deletedEvidenceIds));
