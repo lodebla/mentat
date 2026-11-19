@@ -106,7 +106,7 @@ describe('T12 acceptance: long conversations stay usable and generators get a ch
     if (!address || typeof address === 'string') throw new Error('Provider not listening');
 
     // A low compaction threshold so a handful of exchanges crosses it (adapt to the configuration T12 introduces).
-    environment = await createTestEnvironment({ startWeb: true, startWorker: true, compactionThresholdEntries: 6 } as Parameters<typeof createTestEnvironment>[0]);
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true, compactionThresholdEntries: 6 });
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 't12@example.test', password: 'a-long-t12-password', birthYear: 1990 });
     await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);

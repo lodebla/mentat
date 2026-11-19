@@ -347,6 +347,8 @@ async function eraseProject(
   }
 
   await client.query("UPDATE tutor_turns SET read_sources='[]'::jsonb, confirmed_reads='[]'::jsonb WHERE project_id=$1", [projectId]);
+  await client.query('DELETE FROM context_summaries WHERE project_id=$1', [projectId]);
+  await client.query('DELETE FROM context_summary_attempts WHERE project_id=$1', [projectId]);
   await client.query('DELETE FROM tutor_entries WHERE project_id=$1', [projectId]);
   await client.query(
     `UPDATE commands
@@ -666,6 +668,14 @@ async function eraseSession(
   await eraseAttachmentCopies(client, erasedAttachments);
   const attachmentAccount = await client.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id = ANY($1::uuid[]) LIMIT 1', [erasedAttachments.map((entry) => entry.project_id)]);
   if (attachmentAccount.rows[0]) await deleteUnreferencedContents(client, attachmentAccount.rows[0].account_id);
+  // Summaries are copies of the conversation. Those of this session and those built from its entries go; so does every chat
+  // summary of the affected projects, which merges all sessions: the next call generates a new one from what remains in the log.
+  await client.query(
+    `DELETE FROM context_summaries
+     WHERE project_id = ANY($1::uuid[])
+       AND (kind = 'chat' OR session_id = $2 OR source_entry_ids && COALESCE((SELECT array_agg(id) FROM tutor_entries WHERE session_id = $2), '{}'::uuid[]))`,
+    [projectIds, sessionId],
+  );
   await client.query('DELETE FROM tutor_entries WHERE session_id=$1', [sessionId]);
   // Confirmed node reads can copy evidence from the erased session into another turn.
   await client.query("UPDATE tutor_turns SET confirmed_reads='[]'::jsonb WHERE project_id=ANY($1::uuid[])", [projectIds]);

@@ -48,6 +48,8 @@ export function planCompaction(uncovered: readonly CompactionEntry[], threshold:
 
 export interface RelevanceNote { readonly attachmentId: string; readonly relevance: string }
 
+const CITATIONS_HEADING = '\n\nAllegati citati:\n';
+
 /**
  * The stored text of a summary: the model's prose, then every attachment the summary depends on by name and ID with one line
  * on why it matters. Names come from the project, never from the model, and no passage of an attachment is ever copied.
@@ -59,5 +61,11 @@ export function renderSummaryText(prose: string, dependencies: readonly SummaryA
     const note = notes.find((candidate) => candidate.attachmentId === attachment.attachmentId)?.relevance.replace(/\s+/g, ' ').trim();
     return `- «${attachment.name}» (ID ${attachment.attachmentId}): ${note || 'allegato nei messaggi riassunti'}`;
   });
-  return `${text}\n\nAllegati citati:\n${lines.join('\n')}`;
+  return `${text}${CITATIONS_HEADING}${lines.join('\n')}`;
+}
+
+/** The model's prose of a stored summary, without the citation lines the code appended (they are rebuilt on every summary). */
+export function summaryProse(text: string): string {
+  const index = text.indexOf(CITATIONS_HEADING);
+  return index < 0 ? text : text.slice(0, index);
 }

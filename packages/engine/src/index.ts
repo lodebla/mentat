@@ -89,7 +89,7 @@ export type {
 } from './repository-content';
 export { ATTACHMENTS_FOLDER, decideAttachments, DEFAULT_ATTACHMENT_LIMITS } from './attachments';
 export type { AcceptedAttachment, AttachmentDecision, AttachmentLimits, AttachmentRefusal, AttachmentRefusalReason } from './attachments';
-export { attachmentPlaceholder, planCompaction, renderSummaryText } from './context-summary';
+export { attachmentPlaceholder, planCompaction, renderSummaryText, summaryProse } from './context-summary';
 export type { CompactionEntry, RelevanceNote, SummaryAttachment, SummaryAttachmentStatus, SummaryKind } from './context-summary';
 export { compareRepositoryCodeRef, validateRepositoryCodeRef } from './repository-references';
 export type { CodeRef, CodeRefComparison, CodeRefValidation } from './repository-references';
