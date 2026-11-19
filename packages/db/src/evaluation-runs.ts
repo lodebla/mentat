@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { applyEloUpdate, deriveRecallRating, reconstructMemory, type EloPrediction, type ExerciseItem, type MemoryObservation } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, evaluateExerciseWorkType } from './assessment';
 import { mapAttempt, type ProviderAttemptRecord, type ProviderAttemptRow } from './provider-verifications';
+import { startExerciseReturnTurn } from './tutor-conversation';
 import { calculateProjectLearning, persistProjectLearning, readProjectEvidence } from './learning-progress';
 import { readCurrentEloState } from './elo-state';
 import { settleAssessmentRunAfterEvaluation } from './assessment-runs';
@@ -385,6 +386,7 @@ export async function commitEvaluation(
     await appendProjectEvent(client, { projectId: lease.projectId, sessionId: target.session_id, eventId,
       type: 'exercise_evaluation_completed', now, refs: { exerciseId: lease.exerciseId, workId: lease.workId, evaluationRunId: lease.runId }, data: view });
     await settleAssessmentRunAfterEvaluation(client, lease.exerciseId, now);
+    await startExerciseReturnTurn(client, { exerciseId: lease.exerciseId, trigger: { kind: 'outcome' }, now });
     return { result: { status: 'committed', evidenceId, seq }, commit: true };
   });
 }
@@ -427,6 +429,7 @@ export async function failEvaluation(
       [lease.workId, event.seq, now, JSON.stringify({ reason })],
     );
     await settleAssessmentRunAfterEvaluation(client, lease.exerciseId, now);
+    await startExerciseReturnTurn(client, { exerciseId: lease.exerciseId, trigger: { kind: 'failure', evaluationRunId: lease.runId }, now });
     return { result: { status: 'recorded', seq: event.seq }, commit: true };
   });
 }
