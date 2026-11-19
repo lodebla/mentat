@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { ProjectSnapshot } from '@mentat/contract';
 import { newCommandId, type MentatClient } from '@mentat/sdk';
 import { ExercisePanel } from './exercise-panel';
+import { EntryArtifacts } from './tutor-block';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 
 type Pretest = NonNullable<ProjectSnapshot['pretest']>;
@@ -44,7 +45,10 @@ function ExplainAgain({ offer, snapshot, client, onReload }: { offer: Offer; sna
       text: `${offer.label}: ${statement}`, explainAgain: offer,
     }), 'La richiesta non è stata inviata. Riprova.')}>{offer.label}</button>
     {!sessionId && <p>Per parlare con il Tutor apri prima un nodo del percorso.</p>}
-    {reply && sessionId && <p><strong>Tutor:</strong> {reply.text}</p>}
+    {reply && sessionId && <>
+      <p><strong>Tutor:</strong> {reply.text}</p>
+      {reply.artifacts && <EntryArtifacts artifacts={reply.artifacts} projectId={snapshot.projectId} />}
+    </>}
     {message && <p role="status">{message}</p>}
   </section>;
 }

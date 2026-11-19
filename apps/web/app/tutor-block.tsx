@@ -1,7 +1,7 @@
 'use client';
 
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { TutorBlock } from '@mentat/contract';
+import type { StaticArtifact, TutorBlock } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { StaticArtifactDisplay } from './static-artifact';
 import { useArtifactState } from './artifact-state';
@@ -15,6 +15,21 @@ export function TutorBlockDisplay({ block, projectId }: { block: TutorBlock; pro
     {block.type === 'steps' ? <StepsBlock block={block} projectId={projectId} /> : block.type === 'compare' ? <CompareBlock block={block} /> : <PredictBlock block={block} projectId={projectId} />}
     <figcaption><small>Controllato che funzioni, non che sia corretto</small><details><summary>Descrizione testuale</summary><p>{block.semanticSummary}</p></details></figcaption>
   </figure>;
+}
+
+/** A diagram or chart with the lines of the copy it cites, which the worker verified and the server resolved. */
+function VisualWithCitations({ artifact, projectId }: { artifact: StaticArtifact; projectId: string }) {
+  return <>
+    <StaticArtifactDisplay artifact={artifact} projectId={projectId} />
+    {artifact.citations && <CodeCitations citations={artifact.citations} projectId={projectId} />}
+  </>;
+}
+
+/** What a Tutor entry shows besides its text, wherever the entry is displayed: blocks and visuals with their citations. */
+export function EntryArtifacts({ artifacts, projectId }: { artifacts: readonly (TutorBlock | StaticArtifact)[]; projectId: string }) {
+  return artifacts.map((artifact) => artifact.type === 'steps' || artifact.type === 'compare' || artifact.type === 'predict'
+    ? <TutorBlockDisplay key={artifact.artifactId} block={artifact} projectId={projectId} />
+    : <VisualWithCitations key={artifact.artifactId} artifact={artifact} projectId={projectId} />);
 }
 
 /**
@@ -54,7 +69,7 @@ function PredictBlock({ block, projectId }: { block: Extract<TutorBlock, { type:
     {state.kind === 'error' && <p role="alert">{state.message}</p>}
     {block.reveal && <section aria-label="Risultato" style={{ maxWidth: '100%' }}>
       <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{block.reveal.text}</p>
-      {block.reveal.artifacts?.map((artifact) => <StaticArtifactDisplay key={artifact.artifactId} artifact={artifact} projectId={projectId} />)}
+      {block.reveal.artifacts?.map((artifact) => <VisualWithCitations key={artifact.artifactId} artifact={artifact} projectId={projectId} />)}
     </section>}
   </div>;
 }
