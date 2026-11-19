@@ -792,9 +792,11 @@ export const RecordArtifactInteractionReceiptSchema = Type.Object({
 export type RecordArtifactInteractionRequest = Static<typeof RecordArtifactInteractionRequestSchema>;
 export type RecordArtifactInteractionReceipt = Static<typeof RecordArtifactInteractionReceiptSchema>;
 
+/** A repository citation names its snapshot; an attachment citation names the attachment and the digest it was verified against. */
 export const CodeCitationSchema = Type.Object({
   path: Type.String({ minLength: 1 }),
-  snapshotId: UuidSchema,
+  snapshotId: Type.Optional(UuidSchema),
+  source: Type.Optional(AttachmentSourceRefSchema),
   kind: Type.Union([Type.Literal('file'), Type.Literal('directory')]),
   startLine: Type.Optional(Type.Integer({ minimum: 1 })),
   endLine: Type.Optional(Type.Integer({ minimum: 1 })),
