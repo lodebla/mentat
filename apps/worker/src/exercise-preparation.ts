@@ -247,7 +247,12 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     }
     const next = await readProjectSnapshot(client, work.account_id, work.project_id);
     if (!next) throw new Error('Project unavailable');
-    const event = await appendProjectEvent(client, { projectId: work.project_id, type: status === 'failed' ? 'exercise_preparation_failed' : 'exercise_preparation_completed', now: now(), causedBy: work.unlock_ordinal === null ? work.command_id : undefined, refs: { projectId: work.project_id, workId }, data: { ...next, asOfSeq: next.asOfSeq + 1 } });
+    // A preparation requested by a Tutor turn that no learner command started (a return turn) has no cause but the Tutor: its technical
+    // command id is not a learner command and must not be published as `causedBy`.
+    const origin = await client.query<{ administration_request: { tutorTurnId?: string; causedBy?: string | null } | null }>('SELECT administration_request FROM exercise_preparations WHERE work_id=$1', [workId]);
+    const originRequest = origin.rows[0]?.administration_request;
+    const causedBy = originRequest?.tutorTurnId ? originRequest.causedBy ?? undefined : work.unlock_ordinal === null ? work.command_id : undefined;
+    const event = await appendProjectEvent(client, { projectId: work.project_id, type: status === 'failed' ? 'exercise_preparation_failed' : 'exercise_preparation_completed', now: now(), causedBy, refs: { projectId: work.project_id, workId }, data: { ...next, asOfSeq: next.asOfSeq + 1 } });
     await client.query('UPDATE work_items SET status = $2, completed_seq = $3, completed_at = $4, outcome = $5::jsonb WHERE id = $1', [workId, status === 'failed' ? 'failed' : 'completed', event.seq, now(), JSON.stringify({ status, ...(failure ? { reason: failure } : {}) })]);
     await client.query('COMMIT');
   } catch (error) { await client.query('ROLLBACK').catch(() => undefined); throw error; } finally { client.release(); }
