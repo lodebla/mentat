@@ -22,7 +22,7 @@ export default async function RepositoryPage({ params, searchParams }: { params:
   return <main>
     <a href="/">Torna ai progetti</a>
     <h1>{path}</h1>
-    <p>Copia corrente del progetto, in sola lettura.</p>
+    <p>{citation.source ? 'Allegato del progetto, in sola lettura.' : 'Copia corrente del progetto, in sola lettura.'}</p>
     {citation.targetPath && <p>Alias di {citation.targetPath}</p>}
     {citation.content !== undefined && <NumberedCode content={citation.content} lineAnchors />}
     {listing && <ul>{listing.entries.map((entry) => <li key={entry}>{entry}</li>)}</ul>}

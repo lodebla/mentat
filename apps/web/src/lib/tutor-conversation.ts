@@ -143,7 +143,10 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     };
     const concept = roadmap?.concepts.find((item) => item.id === turn.node_id);
     const connected = roadmap?.concepts.filter((item) => concept?.prerequisiteIds.includes(item.id) || item.prerequisiteIds.includes(turn.node_id)) ?? [];
-    const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected,
+    const repository = createRepositoryReader(pool, turn.account_id, turn.project_id);
+    const hasRepository = project.rows[0]?.has_repository ?? false;
+    const attachments = await repository.activeAttachments();
+    const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, ...(attachments.length > 0 ? { attachments } : {}),
       conversation: { ...conversation, entries: (conversation.entries as { interrupted?: boolean; delivery?: string }[]).filter((entry) => !entry.interrupted && entry.delivery !== 'queued') } };
     const confirmedReads = turn.confirmed_reads;
     let internalReads = confirmedReads.length;
@@ -163,10 +166,9 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       return result;
     };
     const readNodeForTurn = (conceptId: string) => recordRead(conceptId, () => readNode(conceptId));
-    const repository = createRepositoryReader(pool, turn.account_id, turn.project_id);
-    const hasRepository = project.rows[0]?.has_repository ?? false;
-    const registry = hasRepository ? createTutorToolRegistry().with(REPOSITORY_TUTOR_TOOLS) : createTutorToolRegistry();
-    const internalTools = hasRepository ? {
+    const hasSources = hasRepository || attachments.length > 0;
+    const registry = hasSources ? createTutorToolRegistry().with(REPOSITORY_TUTOR_TOOLS) : createTutorToolRegistry();
+    const internalTools = hasSources ? {
       list_files: (args: unknown) => recordRead(`repository:Elenco ${(args as ListFilesArgs).path || '/'}`, () => repository.listFiles(args as ListFilesArgs)),
       read_file: (args: unknown) => recordRead(`repository:${(args as ReadFileArgs).path}`, () => repository.readFile(args as ReadFileArgs)),
       search_code: (args: unknown) => recordRead(`repository:Ricerca ${(args as SearchCodeArgs).query}`, () => repository.searchCode(args as SearchCodeArgs)),
