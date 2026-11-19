@@ -170,8 +170,13 @@ describe('G11 acceptance: code exercises carry the excerpts they need, read from
     const snapshot = await client.getProject(projectId);
     expect(snapshot.exercisePreparations?.some((entry) => entry.status === 'admitted')).toBe(false);
     expect(JSON.stringify(snapshot)).not.toContain(EXCLUDED_MARKER);
-    // With nothing admitted the real contract refuses the administration (409 exercise_unavailable): no exercise exists.
-    await expect(client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 })).rejects.toMatchObject({ status: 409, details: { conflictType: 'exercise_unavailable' } });
-    expect((await client.getProject(projectId)).exercises ?? []).toEqual([]);
+    // With nothing admitted, the learner's request starts a new interactive preparation (R09) and never an exercise;
+    // that preparation cites the same excluded entry and is refused too.
+    await expect(client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 })).resolves.not.toHaveProperty('refs.exerciseId');
+    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.every((entry) => entry.status !== 'pending'), { timeout: 90_000 }).toBe(true);
+    const after = await client.getProject(projectId);
+    expect(after.exercisePreparations?.some((entry) => entry.status === 'admitted')).toBe(false);
+    expect(after.exercises ?? []).toEqual([]);
+    expect(JSON.stringify(after)).not.toContain(EXCLUDED_MARKER);
   }, 240_000);
 });
