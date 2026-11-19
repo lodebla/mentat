@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { ExerciseView, ProjectSnapshot } from '../packages/contract/src/index';
+import type { ExerciseView } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -36,21 +36,8 @@ const chain = {
     { id: 'tc', conceptId: 'c', revision: '1', statement: 'Applicare una finestra', requiredLevel: 3 },
   ],
 };
-// Three independent nodes with six targets each: eighteen targets, more than the fifteen-answer limit.
-const wide = {
-  concepts: ['n1', 'n2', 'n3'].map((id) => ({ id, title: `Nodo ${id}`, estimatedMinutes: 30, prerequisiteIds: [] })),
-  targets: ['n1', 'n2', 'n3'].flatMap((conceptId) => [1, 2, 3, 4, 5, 6].map((index) => ({
-    id: `${conceptId}-t${index}`, conceptId, revision: '1', statement: `Obiettivo ${index} di ${conceptId}`, requiredLevel: 2,
-  }))),
-};
-const single = {
-  concepts: [{ id: 'a', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }],
-  targets: [{ id: 'ta', conceptId: 'a', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }],
-};
 let roadmap: typeof chain = chain;
-let openL2 = false;
 let generated = 0;
-let reviewerSteps: ('server_error' | 'invalid_quote')[] = [];
 let tutorConcept = 'a';
 // Scripted Tutor actions, one per provider call; an empty script answers with an explanation.
 let tutorScript: ('exercise' | 'explain')[] = [];
@@ -58,7 +45,7 @@ let tutorCalls = 0;
 // Interleavings with the pool preparations queued at unlock: hold or fail the first draft for one target and level.
 let draftHook: { targetId: string; level: number; mode: 'hold' | 'fail'; seen: () => void; release: Promise<void> } | null = null;
 
-const itemFor = (targetId: string, level: number, sequence: number) => level === 3 || openL2
+const itemFor = (targetId: string, level: number, sequence: number) => level === 3
   ? { itemId: `r09-${targetId}-l${level}-${sequence}`, knowledgeTarget: targetId, targetRevision: '1', memoryMeasurement: level === 3 ? 'none' : 'recall', difficultyBand: 'intermediate',
       level, type: 'open_short', prompt: `Spiega il caso ${sequence}.`, referenceAnswer: 'Conserva le righe della tabella sinistra.',
       evaluation: { criteria: [{ id: 'c1', text: 'Conserva le righe di sinistra', ...(level === 3 ? {} : { measurement: 'recall' }) }, { id: 'c2', text: 'Gestisce le righe senza corrispondenza', ...(level === 3 ? {} : { measurement: 'recall' }) }] },
@@ -91,8 +78,6 @@ describe('FIXR9: assessment flows against concurrent work', () => {
         const content = input.messages.findLast((message) => message.role === 'user')!.content;
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
           ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; draft?: object } : {};
-        const step = name === 'submit_verdict' ? reviewerSteps.shift() : undefined;
-        if (step === 'server_error') { response.writeHead(500, { 'content-type': 'application/json' }); response.end(JSON.stringify({ error: { message: step } })); return; }
         let output: unknown;
         if (name === 'propose_roadmap') output = { version: '1', ...roadmap, performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: roadmap.concepts.map(({ id }) => id) }] };
         else if (name === 'submit_exercise_draft') {
@@ -110,9 +95,7 @@ describe('FIXR9: assessment flows against concurrent work', () => {
         else if (name === 'exercise') output = { conceptId: tutorConcept, knowledgeTarget: 'ta', level: 2, intent: 'Verificare', presentation: { message: 'Prova questo esercizio.' } };
         else if (name === 'explain') output = { conceptId: tutorConcept, intent: 'Rispiegare il target', presentation: { message: 'Ecco di nuovo la spiegazione del target.' } };
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
-        else if (name === 'submit_verdict') output = step === 'invalid_quote'
-          ? { criteria: [{ id: 'c1', met: true, quote: 'parole assenti dalla risposta' }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] }
-          : { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
+        else if (name === 'submit_verdict') output = { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
         respond(output);
         function respond(value: unknown) {
@@ -181,11 +164,6 @@ describe('FIXR9: assessment flows against concurrent work', () => {
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'easy' });
     const view = await eventually(() => client.getExercise(projectId, exercise.exerciseId), (value) => value.phase === 'evaluated' || value.phase === 'error', 'Answer was not evaluated.');
     return view.phase === 'evaluated' ? { phase: view.phase, evidence: view.evidence } : { phase: view.phase };
-  }
-
-  function targetProgress(snapshot: ProjectSnapshot, targetId: string): string | undefined {
-    const learning = snapshot.learning as { projections?: { targets?: { targetId: string; progress: string }[] } } | undefined;
-    return learning?.projections?.targets?.find((target) => target.targetId === targetId)?.progress;
   }
 
   it('refuses a pretest question that would land on the continuation of another flow, instead of accepting it silently', async () => {
