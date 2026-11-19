@@ -579,7 +579,7 @@ export class MentatClient {
       StopTutorReceiptSchema,
     );
   }
-  /** Records the step reached in a block; the block shows it again after a reload. Never evidence. */
+  /** Records the step reached in a block or the control values of an interactive chart; both come back after a reload. Never evidence. */
   async recordArtifactInteraction(projectId: string, input: RecordArtifactInteractionRequest): Promise<RecordArtifactInteractionReceipt> {
     if (!Value.Check(RecordArtifactInteractionRequestSchema, input)) throw new TypeError('Invalid artifact interaction command.');
     return this.request(
