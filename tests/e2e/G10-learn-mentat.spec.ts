@@ -89,3 +89,20 @@ test('a build without a commit asks for URL and reference, proposing the version
     await expect(page.getByText('Impara Mentat — Pronto — Segue la versione installata')).toBeVisible();
   } finally { await session.environment.close(); }
 });
+
+test('a local repository is announced like a remote one: recipients shown before creating, creation blocked while the disclosure is unavailable', async ({ page }) => {
+  const session = await start('g10-browser-local', commit); // the fixture build points at «local:mentat»
+  try {
+    await page.route('**/api/account/provider-disclosures', (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"code":"unavailable","message":"Unavailable."}' }));
+    await open(page, session);
+    const region = page.getByRole('region', { name: 'Impara Mentat' });
+    await expect(region.getByText(/Il contenuto verrà inviato a: informativa non disponibile/)).toBeVisible();
+    await expect(page.getByTestId('learn-mentat-create')).toBeDisabled();
+
+    await page.unroute('**/api/account/provider-disclosures');
+    await page.reload();
+    await expect(region.getByText(/Il contenuto verrà inviato a: nessun provider configurato/)).toBeVisible();
+    await expect(region.getByText(/La cartella locale è privata/)).toBeVisible();
+    await expect(page.getByTestId('learn-mentat-create')).toBeEnabled();
+  } finally { await session.environment.close(); }
+});

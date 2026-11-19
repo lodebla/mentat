@@ -141,4 +141,35 @@ describe('G10: «Impara Mentat» from the installed build', () => {
       expect(project).toMatchObject({ status: 'ready', repositorySource: null, learnMentat: { follow: 'installed_version' }, repositoryImport: { errorCode: 'address_blocked' } });
     } finally { await blocked.environment.close(); }
   }, 240_000);
+
+  it('answers the replay of an accepted command with its receipt after an upgrade, an override or a broken build, and still refuses a different request', async () => {
+    const started = await start('g10-replay', { repositoryUrl: 'local:mentat', commit: commits.mentat, version: '1.0.0' });
+    const buildFile = process.env.MENTAT_BUILD_INFO_FILE!;
+    // The port may change with the restart: sign in again on the current address.
+    const signedIn = async (): Promise<MentatClient> => {
+      const client = signedClient(started.environment);
+      await client.login({ identifier: 'g10-replay@example.test', password: 'a-long-g10-password' });
+      return client;
+    };
+    try {
+      const commandId = newCommandId();
+      const first = await started.client.createLearnMentatProject({ commandId });
+      await expect.poll(async () => (await started.client.getProject(first.projectId)).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
+
+      for (const build of [
+        { repositoryUrl: 'local:fork', commit: commits.fork, version: '2.0.0' }, // the next release
+        { repositoryUrl: 'local:mentat', commit: 'unknown', version: 'dev' }, // a build without commit, which would ask for URL and reference
+        { repositoryUrl: 'local:mentat', commit: 'abc123', version: '3.0.0' }, // a configuration error
+      ]) {
+        writeFileSync(buildFile, JSON.stringify(build));
+        await started.environment.restart();
+        const client = await signedIn();
+        await expect(client.createLearnMentatProject({ commandId })).resolves.toEqual(first);
+        expect(await client.listProjects()).toHaveLength(1);
+      }
+      const again = await signedIn();
+      await expect(again.createLearnMentatProject({ commandId, url: 'local:fork', ref: 'main' })).rejects.toMatchObject({ status: 409, code: 'command_id_reused' });
+      expect(await again.listProjects()).toHaveLength(1);
+    } finally { await started.environment.close(); }
+  }, 300_000);
 });

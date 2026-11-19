@@ -41,7 +41,7 @@ function ExplainAgain({ offer, snapshot, client, onReload }: { offer: Offer; sna
     <p>Le ultime due prove su «{statement}» non sono andate a buon fine. Puoi chiedere una nuova spiegazione oppure rispondere subito.</p>
     <button type="button" disabled={busy || !sessionId} onClick={() => run(() => client.sendTutorMessage(snapshot.projectId, {
       commandId: newCommandId(), sessionId: sessionId!, expectedActivationVersion: snapshot.focus.activationVersion,
-      text: `${offer.label}: ${statement}`,
+      text: `${offer.label}: ${statement}`, explainAgain: offer,
     }), 'La richiesta non è stata inviata. Riprova.')}>{offer.label}</button>
     {!sessionId && <p>Per parlare con il Tutor apri prima un nodo del percorso.</p>}
     {reply && sessionId && <p><strong>Tutor:</strong> {reply.text}</p>}
