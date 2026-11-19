@@ -98,6 +98,12 @@ test('moves a slider and a menu with the keyboard, recomputes the chart in the b
     await expect(chat.getByText('Muovi i controlli e guarda il ritardo.', { exact: true })).toBeVisible();
     await expect(chat.getByText('Sto preparando il grafico interattivo…', { exact: true })).toBeVisible();
     release.resolve();
+    // The generator job (cold child process included) is a server fact with job-sized duration: wait for it through the snapshot, then measure delivery to the DOM.
+    await expect.poll(() => page.evaluate(async () => {
+      const projects = await (await fetch('/api/projects')).json() as { projectId: string }[];
+      const snapshot = await (await fetch(`/api/projects/${projects[0]!.projectId}`)).json() as { conversation?: { entries: { artifacts?: { type: string; status: string }[] }[] } };
+      return snapshot.conversation?.entries.flatMap((entry) => entry.artifacts ?? []).map((artifact) => `${artifact.type}:${artifact.status}`) ?? [];
+    }), { timeout: 30_000 }).toContain('interactive_chart:ready');
     const figure = chat.getByRole('figure', { name: chart.semanticSummary });
     const drawing = figure.getByRole('img', { name: /Il ritardo cresce con il carico/ });
     const slider = figure.getByRole('slider', { name: /^carico/ });
