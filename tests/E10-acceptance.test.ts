@@ -60,8 +60,13 @@ describe('E10 acceptance: a failed evaluation leaves no grade and the same answe
       let body = '';
       request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
       request.on('end', () => {
-        const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[] };
+        const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
         let name = input.tools.some((tool) => tool.function.name === 'exercise') ? 'exercise' : input.tools[0]!.function.name;
+        // A generator receives the id its item must carry (preparations of one project must not share one) and the draft to decide on.
+        const requested = (): { itemId?: string; draft?: object } => {
+          const content = input.messages.findLast((message) => message.role === 'user')?.content ?? '';
+          return JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join(''));
+        };
         providerCalls.push(name);
         if (name === 'submit_verdict') reviewerInputs.push(body);
         const step = name === 'submit_verdict' ? reviewerSteps.shift() : undefined;
@@ -79,9 +84,9 @@ describe('E10 acceptance: a failed evaluation leaves no grade and the same answe
         else if (name === 'submit_verdict') output = step === 'invalid_quote'
           ? { ...verdict, criteria: [{ id: 'c1', met: true, quote: 'fabricated words absent from answer' }, { id: 'c2', met: false, quote: null }] }
           : verdict;
-        else if (name === 'submit_exercise_draft') output = { item: itemToPrepare };
+        else if (name === 'submit_exercise_draft') output = { item: itemToPrepare === openItem && requested().itemId ? { ...openItem, itemId: requested().itemId } : itemToPrepare };
         else if (name === 'submit_solver_feedback') output = { answer: openItem.referenceAnswer, assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
-        else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: itemToPrepare };
+        else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: itemToPrepare === openItem && requested().draft ? requested().draft : itemToPrepare };
         if (step === 'wrong_tool') name = 'not_submit_verdict';
         const calls = [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }];
         if (step === 'two_tools') calls.push({ ...calls[0]!, index: 1, id: 'call-2' });
@@ -119,7 +124,8 @@ describe('E10 acceptance: a failed evaluation leaves no grade and the same answe
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
     const prepared = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.exercisePreparations?.some((entry) => entry.level === 2 && entry.status !== 'pending') ?? false, 'Open item was not prepared.');
-    expect(prepared.exercisePreparations?.find((entry) => entry.level === 2)).toMatchObject({ status: 'admitted' });
+    // On a red, the message carries every preparation with its failure and the logs of the processes under test.
+    expect(prepared.exercisePreparations?.find((entry) => entry.level === 2), `preparations: ${JSON.stringify(prepared.exercisePreparations)}\n${environment.logs}`).toMatchObject({ status: 'admitted' });
   }, 180_000);
 
   afterAll(async () => {
