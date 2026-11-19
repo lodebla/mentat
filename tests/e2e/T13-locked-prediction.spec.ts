@@ -43,7 +43,7 @@ const provider = createServer((request, response) => {
     const name = isGenerator ? 'submit_artifact' : isTutor ? 'artifact' : 'propose_roadmap';
     const args = isGenerator ? (generator === 'chart' ? chart : generator === 'forbidden' ? forbiddenDiagram : diagram)
       : isTutor ? tutorActions.shift()
-        : { version: '1', concepts: [{ id: 'a', title: 'Alfa', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [1, 2, 3].map((n) => ({ id: `a${n}`, conceptId: 'a', revision: '1', statement: `Alfa ${n}`, requiredLevel: 2 })), performances: [{ id: performanceId, description: 'Risultato', conceptIds: ['a'] }] };
+        : { version: '1', concepts: [{ id: 'a', title: 'Alfa', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [1, 2, 3].map((n) => ({ id: `a${n}`, conceptId: 'a', revision: '1', statement: `Alfa ${n}`, requiredLevel: 2 })), performances: [{ id: performanceId, description: 'Prevedere il ritardo', conceptIds: ['a'] }] };
     const chunk = (delta: object, finish: string | null = null) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'browser-model', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
     response.writeHead(200, { 'content-type': 'text/event-stream' });
     response.write(chunk({ tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }));
@@ -147,7 +147,7 @@ test('hides the result until the choice, locks the choice across a second tab an
   await expect(reloaded.getByRole('region', { name: 'Risultato' }).getByText(REVEAL, { exact: true })).toBeVisible();
 
   // The text description gives the same content without the graphic.
-  const reloadedFigure = page.locator('figure.tutor-block', { has: reloaded });
+  const reloadedFigure = page.locator('figure.tutor-block').filter({ has: page.getByRole('group', { name: question }) });
   await reloadedFigure.getByText('Descrizione testuale').first().click();
   await expect(reloadedFigure.getByText(/Hai scelto: Circa 200 ms\. Risultato: La replica resta indietro/)).toBeVisible();
   await page.setViewportSize({ width: 360, height: 800 });
