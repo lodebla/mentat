@@ -370,7 +370,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       const workId = event.refs.workId;
       if (workId) setProvisionalTurns((current) => clearWorkProvisional(current, event.projectId, workId));
     }
-    if (event.type.startsWith('exercise_')) {
+    // Pretest and test-out facts carry no exercise: the snapshot is the way another tab follows an offer, a choice or a conclusion.
+    if (event.type.startsWith('exercise_') || event.type.startsWith('pretest_') || event.type.startsWith('test_out_')) {
       void client.getProject(event.projectId).then((snapshot) => {
         if (active.current) applySnapshot(snapshot);
       }).catch(() => {
