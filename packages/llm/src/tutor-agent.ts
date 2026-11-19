@@ -28,6 +28,8 @@ export async function runTutorAgent(input: {
   readonly correctionLimit?: number;
   readonly previousInternalReads?: number;
   readonly hasRepository?: boolean;
+  /** `explain_again`: the turn answers «Spiegami di nuovo questo» and may only explain. Defaults to ordinary study. */
+  readonly mode?: 'study' | 'explain_again';
   readonly readNode: (conceptId: string) => Promise<unknown>;
   readonly registry?: TutorToolRegistry;
   readonly internalTools?: Readonly<Record<string, (args: unknown) => Promise<unknown>>>;
@@ -120,7 +122,7 @@ export async function runTutorAgent(input: {
     toolExecution: 'sequential',
     beforeToolCall: async ({ assistantMessage, toolCall }) => {
       const calls = assistantMessage.content.filter((item) => item.type === 'toolCall');
-      const state: TutorTurnState = { mode: 'study', rephrase: false, consecutiveOrdinaryExplains: input.consecutiveExplains, internalReads, hasRepository: input.hasRepository ?? false, rejectedResponses: rejected, learnerRequestedNext: false };
+      const state: TutorTurnState = { mode: input.mode ?? 'study', rephrase: false, consecutiveOrdinaryExplains: input.consecutiveExplains, internalReads, hasRepository: input.hasRepository ?? false, rejectedResponses: rejected, learnerRequestedNext: false };
       const parsed = calls.map((call) => registry.parse(call.name, call.arguments));
       const decision = judgeTutorResponse(state, parsed.map((entry) => entry.call), limits);
       if (decision.decision === 'run_internal_tool') return undefined;
@@ -135,7 +137,7 @@ export async function runTutorAgent(input: {
     },
     finishTurn: async ({ message }) => {
       const calls = message.content.filter((item) => item.type === 'toolCall');
-      const state: TutorTurnState = { mode: 'study', rephrase: false, consecutiveOrdinaryExplains: input.consecutiveExplains, internalReads, hasRepository: input.hasRepository ?? false, rejectedResponses: rejected, learnerRequestedNext: false };
+      const state: TutorTurnState = { mode: input.mode ?? 'study', rephrase: false, consecutiveOrdinaryExplains: input.consecutiveExplains, internalReads, hasRepository: input.hasRepository ?? false, rejectedResponses: rejected, learnerRequestedNext: false };
       const decision = judgeTutorResponse(state, calls.map((call) => registry.parse(call.name, call.arguments).call), limits);
       const rejectionReason = result || readCompleted || message.stopReason === 'error' || message.stopReason === 'aborted' ? undefined : decision.decision === 'reject' ? decision.reason : actionRefusal ? 'invalid_code_reference' : 'wrong_concept';
       await input.onMessage?.(message, usageObserver.value(), usageObserver.providerReportedUsd(), result !== undefined || readCompleted, providerStatus, retryAfterMs, rejectionReason, transportErrorCode);
@@ -164,7 +166,7 @@ export async function runTutorAgent(input: {
         const call = calls[0];
         // A block's message appears only together with its checked block, never provisionally.
         if (calls.length === 1 && call && (call.name === 'ask' || call.name === 'explain')) {
-          const state: TutorTurnState = { mode: 'study', rephrase: false, consecutiveOrdinaryExplains: input.consecutiveExplains, internalReads, hasRepository: input.hasRepository ?? false, rejectedResponses: rejected, learnerRequestedNext: false };
+          const state: TutorTurnState = { mode: input.mode ?? 'study', rephrase: false, consecutiveOrdinaryExplains: input.consecutiveExplains, internalReads, hasRepository: input.hasRepository ?? false, rejectedResponses: rejected, learnerRequestedNext: false };
           const decision = judgeTutorResponse(state, [{ kind: 'pedagogical', action: call.name }], limits);
           const args = call.arguments as { conceptId?: unknown; presentation?: { message?: unknown } };
           if (decision.decision === 'confirm_action' && args.conceptId === input.conceptId && typeof args.presentation?.message === 'string' && args.presentation.message) {

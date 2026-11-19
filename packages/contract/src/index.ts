@@ -808,6 +808,8 @@ export const SendTutorMessageRequestSchema = Type.Object({
   expectedActivationVersion: Type.Integer({ minimum: 1 }),
   text: Type.String({ minLength: 1, maxLength: 10000, pattern: '\\S' }),
   attachments: Type.Optional(Type.Array(AttachmentUploadSchema)),
+  /** The offer chosen with «Spiegami di nuovo questo»: the Tutor answers this message with an explanation only. */
+  explainAgain: Type.Optional(ExplainAgainOfferSchema),
 }, { additionalProperties: false });
 /**
  * Identity of anything that comes from an attachment. The original file has `derivation: 'original'`;
