@@ -42,30 +42,45 @@ export async function administerExercise(pool: Pool, input: AdministrationInput)
   });
 }
 
-/** Caller holds the project lock. The Tutor passes storeReceipt=false to preserve its accepted receipt. */
-export async function administerExerciseInTransaction(scope: CommandScope, input: AdministrationInput & { conceptId?: string; sessionId?: string | null; preparationCompleted?: boolean }, storeReceipt = true): Promise<CommandOutcome> {
-    const roadmap = await scope.client.query<{ version: number; proposal: { targets: { id: string; revision: string; conceptId: string; statement: string; requiredLevel: 1 | 2 | 3 }[] } }>(
+interface DecisionInput extends AdministrationInput { conceptId?: string; sessionId?: string | null }
+
+/** Reads only: target, session, level and the engine's selection for this request. */
+async function decideAdministration(client: CommandScope['client'], input: DecisionInput) {
+    const roadmap = await client.query<{ version: number; proposal: { targets: { id: string; revision: string; conceptId: string; statement: string; requiredLevel: 1 | 2 | 3 }[] } }>(
       `SELECT version, proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [input.projectId],
     );
     const target = roadmap.rows[0]?.proposal.targets.find((entry) => entry.id === input.targetId && (!input.conceptId || entry.conceptId === input.conceptId));
-    if (!target) return { kind: 'conflict', conflictType: 'target_unavailable', factId: input.projectId, message: 'An approved target is required.' };
-    const session = await scope.client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [input.projectId]);
+    if (!target) return { conflict: { kind: 'conflict', conflictType: 'target_unavailable', factId: input.projectId, message: 'An approved target is required.' } satisfies CommandOutcome };
+    const session = await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [input.projectId]);
     const sessionId = input.testOut ? null : input.sessionId === undefined ? session.rows[0]?.id ?? null : input.sessionId;
     const level = input.testOut ? target.requiredLevel : input.level;
-    const poolItems = await scope.client.query<{ final_item: ExerciseItem }>(
+    const poolItems = await client.query<{ final_item: ExerciseItem }>(
       `SELECT final_item FROM exercise_preparations WHERE project_id = $1 AND status = 'admitted' AND final_item IS NOT NULL`, [input.projectId],
     );
-    const evidence = await readProjectEvidence(scope.client, input.projectId);
-    const previous = await scope.client.query<{ item: ExerciseItem }>(
+    const evidence = await readProjectEvidence(client, input.projectId);
+    const previous = await client.query<{ item: ExerciseItem }>(
       `SELECT item FROM exercise_administrations WHERE project_id = $1 ORDER BY shown_at DESC, id DESC LIMIT 1`, [input.projectId],
     );
-    const ratingState = await readCurrentEloState(scope.client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level });
+    const ratingState = await readCurrentEloState(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level });
     const decision = selectProductiveExercise({ targetId: target.id, targetRevision: target.revision, level, source: input.conceptId ? 'tutor_study' : 'code_selected', now: input.now,
       items: poolItems.rows.map(({ final_item }) => ({ item: final_item, poolItemVersion: String(final_item.version) })), evidence, validityEvents: [], learnerMessages: [], learnerRequest: null,
       lastExercise: previous.rows[0] ? { itemId: previous.rows[0].item.itemId, sequence: 0 } : null, helpSinceEvidence: [], memory: null, eloRating: ratingState?.rating ?? null });
+    return { roadmapVersion: roadmap.rows[0]!.version, target, sessionId, level, ratingState, decision };
+}
+
+/**
+ * Caller holds the project lock. The Tutor passes storeReceipt=false to preserve its accepted receipt.
+ * `tutorTurnId`: the Tutor turn whose `exercise` action started this administration; its outcome or failure starts the next Tutor turn.
+ * `causedBy` null: no learner command caused it.
+ */
+export async function administerExerciseInTransaction(scope: CommandScope, input: AdministrationInput & { conceptId?: string; sessionId?: string | null; preparationCompleted?: boolean; tutorTurnId?: string; causedBy?: string | null }, storeReceipt = true): Promise<CommandOutcome> {
+    const causedBy = input.causedBy === undefined ? input.commandId : input.causedBy;
+    const decided = await decideAdministration(scope.client, input);
+    if (decided.conflict) return decided.conflict;
+    const { roadmapVersion, target, sessionId, level, ratingState, decision } = decided;
     let preparationWorkId: string | null = null;
     if (decision.status !== 'blocked' && decision.preparation && !input.preparationCompleted) {
-      preparationWorkId = await requestExercisePreparation(scope.client, { ...input, target, level, roadmapVersion: roadmap.rows[0]!.version, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand });
+      preparationWorkId = await requestExercisePreparation(scope.client, { ...input, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand });
       if (preparationWorkId) {
         // The shared preparation keeps one continuation. Another running flow already owns it (an ordinary request, or another
         // assessment run): accepting here would never deliver this flow's question. A stopped run's continuation is dead and is replaced.
@@ -79,9 +94,10 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
             if (!takeOver) return { kind: 'conflict', conflictType: 'exercise_preparation_in_progress', factId: preparationWorkId, message: 'Lo stesso esercizio è già in preparazione per un’altra richiesta: riprova quando sarà pronto.' };
           }
         }
-        const event = await appendProjectEvent(scope.client, { projectId: input.projectId, sessionId, type: 'exercise_preparation_requested', now: input.now, causedBy: input.commandId, refs: { workId: preparationWorkId }, data: { workId: preparationWorkId, targetId: target.id, level, status: 'pending' } });
+        const event = await appendProjectEvent(scope.client, { projectId: input.projectId, sessionId, type: 'exercise_preparation_requested', now: input.now, causedBy, refs: { workId: preparationWorkId }, data: { workId: preparationWorkId, targetId: target.id, level, status: 'pending' } });
         if (decision.status === 'preparation_required') {
-          await scope.client.query(`UPDATE exercise_preparations SET administration_request=${takeOver ? '$2::jsonb' : 'COALESCE(administration_request,$2::jsonb)'} WHERE work_id=$1`, [preparationWorkId, JSON.stringify({ accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, targetId: target.id, level, sessionId, ...(input.assessmentRunId ? { assessmentRunId: input.assessmentRunId } : {}) })]);
+          await scope.client.query(`UPDATE exercise_preparations SET administration_request=${takeOver ? '$2::jsonb' : 'COALESCE(administration_request,$2::jsonb)'} WHERE work_id=$1`, [preparationWorkId, JSON.stringify({ accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, targetId: target.id, level, sessionId, ...(input.assessmentRunId ? { assessmentRunId: input.assessmentRunId } : {}),
+            ...(input.tutorTurnId ? { tutorTurnId: input.tutorTurnId, conceptId: input.conceptId, causedBy } : {}) })]);
           const receipt = { status: 'accepted', commandId: input.commandId, projectId: input.projectId, workId: preparationWorkId, refs: { workId: preparationWorkId }, seq: event.seq, acceptedAt: input.now.toISOString() };
           if (storeReceipt) await storeCommand(scope, receipt, event.seq, preparationWorkId);
           return { kind: 'accepted', receipt, queueWorkId: preparationWorkId };
@@ -94,14 +110,34 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     const prediction = calculateEloPrediction({ predictionId: randomUUID(), predictedAt: input.now.toISOString(), item,
       difficultyBand: item.difficultyBand === 'hard' ? 'difficult' : item.difficultyBand, ...(ratingState ? { ratingState } : {}) });
     await scope.client.query(
-      `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, snapshot_id, shown_at, selection_decision, elo_prediction, session_id, target_statement, assessment_run_id)
-       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13)`,
-      [exerciseId, input.accountId, input.projectId, JSON.stringify(item), target.id, target.revision, item.snapshotId ?? null, input.now, JSON.stringify(decision), JSON.stringify(prediction), sessionId, target.statement, input.assessmentRunId ?? null],
+      `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, snapshot_id, shown_at, selection_decision, elo_prediction, session_id, target_statement, assessment_run_id, tutor_turn_id)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14)`,
+      [exerciseId, input.accountId, input.projectId, JSON.stringify(item), target.id, target.revision, item.snapshotId ?? null, input.now, JSON.stringify(decision), JSON.stringify(prediction), sessionId, target.statement, input.assessmentRunId ?? null, input.tutorTurnId ?? null],
     );
     const view = await buildExerciseView(scope.client, exerciseId);
     if (!view) throw new Error('Administration disappeared');
-    const event = await appendProjectEvent(scope.client, { projectId: input.projectId, sessionId, type: 'exercise_administered', now: input.now, causedBy: input.commandId, refs: { exerciseId }, data: view });
+    const event = await appendProjectEvent(scope.client, { projectId: input.projectId, sessionId, type: 'exercise_administered', now: input.now, causedBy, refs: { exerciseId }, data: view });
     const receipt = completedReceipt(input, { exerciseId }, event.seq);
     if (storeReceipt) await storeCommand(scope, receipt, event.seq, null);
     return { kind: 'completed', receipt, queueWorkId: null };
+}
+
+/**
+ * Whether an `exercise` action on this target and level would administer an item (now or after the interactive preparation it
+ * starts). Runs the real selection without taking locks or writing anything: no item, work or event is left behind.
+ */
+export async function probeExerciseAdministration(pool: Pool, input: Omit<AdministrationInput, 'commandId'> & { conceptId: string; sessionId: string }): Promise<{ available: true } | { available: false; reason: string }> {
+  const client = await pool.connect();
+  try {
+    const commandId = randomUUID();
+    const decided = await decideAdministration(client, { ...input, commandId });
+    if (decided.conflict) return { available: false, reason: decided.conflict.conflictType };
+    const { decision, target, level, roadmapVersion } = decided;
+    if (decision.status === 'selected') return { available: true };
+    if (decision.status === 'preparation_required' && decision.preparation
+      && await requestExercisePreparation(client, { ...input, commandId, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand, dryRun: true })) return { available: true };
+    return { available: false, reason: 'exercise_unavailable' };
+  } finally {
+    client.release();
+  }
 }

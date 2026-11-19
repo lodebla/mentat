@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
-import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation, readExplainAgainIntent, recordTutorInterruption } from '@mentat/db';
+import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listActiveModelConfigurations, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, recordTutorInterruption } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs, type TutorAgentAction } from '@mentat/llm';
@@ -12,7 +12,7 @@ import { enqueueWork, type WebRuntime } from './runtime';
 import { publishTutorBlock, requestStaticArtifacts } from '@mentat/db';
 import { summarizeArtifactSpec } from '@mentat/llm';
 
-type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; confirmed_reads: { conceptId: string; result: unknown }[] };
+type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; exercise_id: string | null; trigger_key: string | null; confirmed_reads: { conceptId: string; result: unknown }[] };
 
 export async function processTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> {
   runtime.diagnostics.enterTurn();
@@ -69,7 +69,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
   const claim = await pool.query<TutorTurn>(
     `UPDATE tutor_turns t SET status = 'running' FROM learning_sessions s
      WHERE t.id = $1 AND t.status = 'accepted' AND s.id = t.session_id
-     RETURNING t.project_id, t.session_id, t.account_id, t.activation_version, s.node_id, t.confirmed_reads`, [turnId],
+     RETURNING t.project_id, t.session_id, t.account_id, t.activation_version, s.node_id, t.exercise_id, t.trigger_key, t.confirmed_reads`, [turnId],
   );
   const turn = claim.rows[0];
   if (!turn) return;
@@ -143,10 +143,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     };
     const concept = roadmap?.concepts.find((item) => item.id === turn.node_id);
     const connected = roadmap?.concepts.filter((item) => concept?.prerequisiteIds.includes(item.id) || item.prerequisiteIds.includes(turn.node_id)) ?? [];
+    const returnFact = turn.exercise_id ? await readExerciseReturnFact(pool, turn.exercise_id, turn.trigger_key?.startsWith('failure:') ? 'failure' : 'outcome') : null;
     const repository = createRepositoryReader(pool, turn.account_id, turn.project_id);
     const hasRepository = project.rows[0]?.has_repository ?? false;
     const attachments = await repository.activeAttachments();
-    const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, ...(attachments.length > 0 ? { attachments } : {}),
+    const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, ...(attachments.length > 0 ? { attachments } : {}), ...(returnFact ? { evento: returnFact } : {}),
       conversation: { ...conversation, entries: (conversation.entries as { interrupted?: boolean; delivery?: string }[]).filter((entry) => !entry.interrupted && entry.delivery !== 'queued') } };
     const confirmedReads = turn.confirmed_reads;
     let internalReads = confirmedReads.length;
@@ -179,9 +180,10 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       const referenceError = (await repository.resolveReferences(args)).error;
       if (referenceError) return referenceError;
       if ('knowledgeTarget' in args && 'level' in args) {
-        const availability = await pool.query<{ status: string; has_item: boolean }>(`SELECT p.status, EXISTS (SELECT 1 FROM exercise_preparations ready WHERE ready.project_id=p.project_id AND ready.target_id=p.target_id AND ready.target_revision=p.target_revision AND ready.level=p.level AND ready.status='admitted') AS has_item FROM exercise_preparations p JOIN work_items w ON w.id=p.work_id WHERE p.project_id=$1 AND p.target_id=$2 AND p.level=$3 ORDER BY w.accepted_seq DESC LIMIT 1`, [turn.project_id, args.knowledgeTarget, args.level]);
-        const latest = availability.rows[0];
-        if (latest && !latest.has_item && (latest.status === 'hold' || latest.status === 'failed')) return 'Verifica non disponibile per questo target e livello. Scegli ask o explain; solo il learner può richiedere esplicitamente un nuovo esercizio.';
+        const targets = roadmap?.targets.filter((target) => target.conceptId === turn.node_id) ?? [];
+        if (!targets.some((target) => target.id === args.knowledgeTarget)) return `Il target «${args.knowledgeTarget}» non esiste nel nodo attivo. Target disponibili: ${targets.map((target) => target.id).join(', ') || 'nessuno'}.`;
+        const availability = await probeExerciseAdministration(pool, { accountId: turn.account_id, projectId: turn.project_id, targetId: args.knowledgeTarget, level: args.level, conceptId: turn.node_id, sessionId: turn.session_id, now: runtime.clock.now() });
+        if (!availability.available) return 'Verifica non disponibile per questo target e livello. Scegli ask o explain; solo il learner può richiedere esplicitamente un nuovo esercizio.';
       }
       return undefined;
     };
@@ -352,11 +354,12 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         const source = await client.query<{ command_id: string }>(
           `SELECT command_id FROM commands WHERE project_id=$1 AND
            (receipt->>'workId'=$2 OR receipt->'refs'->>'entryId' IN (SELECT id::text FROM tutor_entries WHERE turn_id=$2::uuid AND author='learner')) ORDER BY seq LIMIT 1`, [turn.project_id, turnId]);
-        const commandId = source.rows[0]?.command_id;
-        if (!commandId) throw new Error('Tutor turn has no originating command.');
+        // A turn started by an outcome or a failure has no learner command of its own: nothing caused the administration but the Tutor.
+        const causedBy = source.rows[0]?.command_id ?? null;
+        const commandId = causedBy ?? randomUUID();
         const now = runtime.clock.now();
-        const input = { accountId: turn.account_id, projectId: turn.project_id, commandId,
-          targetId: action.args.knowledgeTarget, level: action.args.level, conceptId: turn.node_id, now };
+        const input = { accountId: turn.account_id, projectId: turn.project_id, commandId, causedBy,
+          targetId: action.args.knowledgeTarget, level: action.args.level, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now };
         const administration = await administerExerciseInTransaction({ client, accountId: turn.account_id, projectId: turn.project_id,
           commandId, commandType: 'administer_exercise', payload: { targetId: input.targetId, level: input.level }, now }, input, false);
         if (administration.kind !== 'completed' && administration.kind !== 'accepted') throw new Error('The requested exercise is unavailable.');

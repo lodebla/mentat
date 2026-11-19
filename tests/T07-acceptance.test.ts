@@ -346,10 +346,10 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
       await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
       await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
       await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 10_000 }).toBe('evaluated');
-      expect((await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('queued');
+      // T09: the outcome itself starts the first Tutor turn, which takes the queued message together with the outcome.
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery, { timeout: 10_000 }).toBe('delivered');
+      await expect.poll(() => lastTutorRequest() ?? '', { timeout: 10_000 }).toContain('Da leggere dopo la prova');
       await say(projectId, sessionId, 'Riprendiamo dopo l’esito');
-      expect((await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('delivered');
-      expect(lastTutorRequest()).toContain('Da leggere dopo la prova');
     } finally { invocation.release(); }
   });
 
