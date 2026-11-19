@@ -7,7 +7,8 @@ import { MentatApiError, MentatClient, newCommandId } from '../packages/sdk/src/
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
-const ask = { conceptId: 'node-a', intent: 'Check', presentation: { message: 'Che cosa hai allegato?' }, response: { kind: 'free_text' } };
+let askedConcept = 'node-a';
+const ask = () => ({ conceptId: askedConcept, intent: 'Check', presentation: { message: 'Che cosa hai allegato?' }, response: { kind: 'free_text' } });
 const CONTENT_MARKER = 'contenutoPrivato_5e1d';
 const NAME_MARKER = 'appunti-riservati_77.md';
 
@@ -26,7 +27,7 @@ const provider = createServer((request, response) => {
     const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta, finish_reason: finish }], ...(finish ? { usage: { prompt_tokens: 40, completion_tokens: 9, total_tokens: 49 } } : {}) })}\n\n`;
     const send = () => {
       response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
-      response.write(chunk({ tool_calls: [{ index: 0, id: 'call-0', type: 'function', function: { name: 'ask', arguments: JSON.stringify(ask) } }] }, null));
+      response.write(chunk({ tool_calls: [{ index: 0, id: 'call-0', type: 'function', function: { name: 'ask', arguments: JSON.stringify(ask()) } }] }, null));
       response.write(chunk({}, 'tool_calls'));
       response.end('data: [DONE]\n\n');
     };
@@ -210,6 +211,71 @@ describe('G13 text attachments through send_tutor_message', () => {
     await expect.poll(() => collected.length, { timeout: 30_000 }).toBeGreaterThan(before);
     const exported = collected.join('\n');
     for (const forbidden of [NAME_MARKER, CONTENT_MARKER, 'allegati/']) expect(exported).not.toContain(forbidden);
+  }, 150_000);
+
+  it('scopes the attachment identity of a command to its account: the same commandId carries files for two accounts', async () => {
+    const password = 'a-long-g13-second-password';
+    const account = await client.createAccount({ email: 'g13-second@example.test', password, birthYear: 1992 });
+    const login = await fetch(`${environment.baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: account.email, password }) });
+    expect(login.status).toBe(200);
+    const secondCookie = login.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    const second = new MentatClient({ baseUrl: environment.baseUrl!, fetch: async (input, init = {}) => {
+      const headers = new Headers(init.headers);
+      headers.set('cookie', secondCookie);
+      return fetch(input, { ...init, headers });
+    } });
+    for (const disclosure of await second.getProviderDisclosures()) await second.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+    const mine = await study('Comando condiviso, primo account');
+    const project = await second.createProject({ commandId: newCommandId(), topic: 'Comando condiviso, secondo account', goal: { expectedKnowledge: 'Allegati', expectedCapabilities: 'Inviare file' } });
+    await expect.poll(async () => (await second.getProject(project.projectId)).status, { timeout: 30_000 }).toBe('ready');
+    const activation = await second.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const commandId = newCommandId();
+    const first = await client.sendTutorMessage(mine.projectId, { commandId, sessionId: mine.sessionId, expectedActivationVersion: 1, text: 'Dal primo', attachments: [file('uno.txt', 'contenuto del primo')] });
+    const other = await second.sendTutorMessage(project.projectId, { commandId, sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Dal secondo', attachments: [file('due.txt', 'contenuto del secondo')] });
+    expect(other.refs.entryId).not.toBe(first.refs.entryId);
+    const [firstAttachment] = (await client.getProject(mine.projectId)).attachments ?? [];
+    const [secondAttachment] = (await second.getProject(project.projectId)).attachments ?? [];
+    expect(firstAttachment).toMatchObject({ name: 'uno.txt', messageEntryId: first.refs.entryId });
+    expect(secondAttachment).toMatchObject({ name: 'due.txt', messageEntryId: other.refs.entryId });
+    // Repeating each command returns its own receipt and stores nothing more.
+    expect((await client.sendTutorMessage(mine.projectId, { commandId, sessionId: mine.sessionId, expectedActivationVersion: 1, text: 'Dal primo', attachments: [file('uno.txt', 'contenuto del primo')] })).refs.entryId).toBe(first.refs.entryId);
+    expect((await second.sendTutorMessage(project.projectId, { commandId, sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Dal secondo', attachments: [file('due.txt', 'contenuto del secondo')] })).refs.entryId).toBe(other.refs.entryId);
+    expect((await client.getProject(mine.projectId)).attachments).toHaveLength(1);
+    expect((await second.getProject(project.projectId)).attachments).toHaveLength(1);
+  }, 150_000);
+
+  it('erases every public copy of the attachment metadata: later snapshots in the history leave nothing of the erased file', async () => {
+    const { projectId, sessionId } = await study('Metadati negli snapshot');
+    const bytes = 'contenuto-di-diagnosi-riservata_c7a2';
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Allegato riservato', attachments: [file('diagnosi-riservata.txt', bytes)] });
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 30_000 }).toBe('idle');
+    const erased = (await client.getProject(projectId)).attachments![0]!;
+    // A file of another session of the project must survive the erasure.
+    const other = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b' });
+    askedConcept = 'node-b';
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: other.refs.sessionId!, expectedActivationVersion: 2, text: 'Un altro file', attachments: [file('altro-file.txt', 'nessun segreto')] });
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 30_000 }).toBe('idle');
+    askedConcept = 'node-a';
+    const keep = (await client.getProject(projectId)).attachments!.find((entry) => entry.name === 'altro-file.txt')!;
+    // A later project fact snapshots the whole attachment list.
+    await client.setSearchExclusion(projectId, { commandId: newCommandId(), excludeFromOtherProjectsSearch: true });
+    await environment.runCli(['erase', '--session', sessionId]);
+    const pages: string[] = [];
+    for (let before: number | undefined; ;) {
+      const page = await client.getProjectEventHistory(projectId, before, 100);
+      pages.push(JSON.stringify(page.events));
+      if (page.nextBefore === null) break;
+      before = page.nextBefore;
+    }
+    const history = pages.join('\n');
+    for (const forbidden of ['diagnosi-riservata', erased.attachmentId, erased.source.digest, erased.logicalPath, bytes]) expect(history).not.toContain(forbidden);
+    const snapshot = JSON.stringify(await client.getProject(projectId));
+    for (const forbidden of ['diagnosi-riservata', erased.attachmentId]) expect(snapshot).not.toContain(forbidden);
+    // The permanent fact and the other session's file survive, in the current view and in the snapshots that listed it.
+    const after = await client.getProject(projectId);
+    expect(after.hadAttachments).toBe(true);
+    expect(after.attachments?.map((entry) => entry.attachmentId)).toEqual([keep.attachmentId]);
+    expect(history).toContain(keep.attachmentId);
   }, 150_000);
 
   it.each(['session', 'project'] as const)('removes attachments and their contents on targeted %s erasure', async (kind) => {

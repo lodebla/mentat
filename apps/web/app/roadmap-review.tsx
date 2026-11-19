@@ -5,6 +5,7 @@ import type { ProjectSnapshot } from '@mentat/contract';
 import { performanceConcepts } from '@mentat/engine';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { learnerError } from './learner-error';
+import { ConceptCodeRefs } from './concept-code-refs';
 
 type Pending = { kind: 'generate'; commandId: string; expectedPerformanceVersion: number; expectedRoadmapVersion?: number; modification?: string } | { kind: 'approve'; commandId: string; expectedVersion: number };
 
@@ -78,6 +79,7 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
       <ul>{roadmap.proposal.concepts.map((node) => <li key={node.id}>
         <strong>{node.title}</strong> — {node.estimatedMinutes} minuti
         {node.prerequisiteIds.length > 0 && <p>Prerequisiti: {node.prerequisiteIds.join(', ')}</p>}
+        <ConceptCodeRefs codeRefs={node.codeRefs} projectId={snapshot.projectId} />
         <ul>{roadmap.proposal!.targets.filter((target) => target.conceptId === node.id).map((target) => <li key={target.id}>{target.statement} — livello minimo L{target.requiredLevel}</li>)}</ul>
       </li>)}</ul>
       <ul>{roadmap.proposal.performances.map((performance) => {

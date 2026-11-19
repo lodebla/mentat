@@ -22,7 +22,7 @@ const provider = createServer((request, response) => {
     const roadmap = body.includes('"name":"propose_roadmap"');
     const reading = !roadmap && tutorCalls++ === 0;
     const name = roadmap ? 'propose_roadmap' : reading ? 'read_file' : 'ask';
-    const args = roadmap ? { version: '1', concepts: [{ id: 'replica', title: 'Replica', estimatedMinutes: 30, prerequisiteIds: [], codeRefs: [{ path: 'src/replica.ts' }] }], targets: [1, 2, 3].map((n) => ({ id: `replica-${n}`, conceptId: 'replica', revision: '1', statement: `Replica ${n}`, requiredLevel: 2 })), performances: [{ id: performanceId, description: 'Modificare il ritardo', conceptIds: ['replica'] }] }
+    const args = roadmap ? { version: '1', concepts: [{ id: 'replica', title: 'Replica', estimatedMinutes: 30, prerequisiteIds: [], codeRefs: [{ path: 'src/replica.ts', startLine: 1, endLine: 2 }] }, { id: 'panoramica', title: 'Panoramica', estimatedMinutes: 20, prerequisiteIds: [] }], targets: ['replica', 'panoramica'].flatMap((conceptId) => [1, 2, 3].map((n) => ({ id: `${conceptId}-${n}`, conceptId, revision: '1', statement: `${conceptId} ${n}`, requiredLevel: 2 }))), performances: [{ id: performanceId, description: 'Modificare il ritardo', conceptIds: ['replica', 'panoramica'] }] }
       : reading ? { path: 'src/replica.ts' } : { conceptId: 'replica', intent: 'Comprendere', presentation: { message: 'Dove cambieresti il ritardo?' }, response: { kind: 'free_text' } };
     const send = () => {
       response.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -37,7 +37,7 @@ const provider = createServer((request, response) => {
 test.beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'mentat-g09-browser-'));
   const source = join(root, 'learner', 'repo'); mkdirSync(join(source, 'src'), { recursive: true });
-  writeFileSync(join(source, 'src', 'replica.ts'), 'export const replicaLag = 20;\n');
+  writeFileSync(join(source, 'src', 'replica.ts'), 'export const replicaLag = 20;\nexport const replicaRetry = 3;\nexport const replicaMax = 5;\n');
   const git = (...args: string[]) => execFileSync('git', args, { cwd: source, stdio: 'ignore' });
   git('init', '-b', 'main'); git('config', 'user.name', 'Fixture'); git('config', 'user.email', 'fixture@example.test'); git('add', '.'); git('commit', '-m', 'fixture');
   process.env.MENTAT_REPOSITORY_ROOT = root;
@@ -97,4 +97,22 @@ test('shows a repository read live, then compacts it into a persistent expandabl
   await expect(chat.locator('summary', { hasText: 'Ha letto 1 fonte' })).toBeVisible();
   await chat.locator('summary', { hasText: 'Ha letto 1 fonte' }).click();
   await expect(chat.getByText('src/replica.ts', { exact: true })).toBeVisible();
+});
+
+test('shows the code the roadmap ties to a concept, in the roadmap and in the node detail, and nothing for a concept without any', async ({ page }) => {
+  const separator = cookie.indexOf('=');
+  await page.context().addCookies([{ name: cookie.slice(0, separator), value: cookie.slice(separator + 1), url: environment.baseUrl! }]);
+  await page.goto(environment.baseUrl!);
+  const roadmap = page.getByRole('region', { name: 'Roadmap per Copia Replica' });
+  const references = roadmap.getByRole('region', { name: 'Riferimenti al codice' });
+  await expect(references).toHaveCount(1);
+  await expect(references.getByRole('link', { name: 'src/replica.ts:1–2' })).toHaveAttribute('href', /\/repository\?path=src%2Freplica\.ts#L1$/);
+
+  const dialog = page.getByRole('dialog', { name: 'Vista del percorso' });
+  await page.getByRole('button', { name: /^Replica: / }).click();
+  await expect(dialog.getByRole('region', { name: 'Riferimenti al codice' }).getByRole('link', { name: 'src/replica.ts:1–2' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Indietro', exact: true }).click();
+  await page.getByRole('button', { name: /^Panoramica: / }).click();
+  await expect(dialog.getByRole('heading', { name: 'Panoramica' })).toBeVisible();
+  await expect(dialog.getByRole('region', { name: 'Riferimenti al codice' })).toHaveCount(0);
 });

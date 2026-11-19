@@ -67,12 +67,12 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
     setPending(true);
     setMessage('');
     const selected = files;
-    const names = selected.map((file) => file.name).join('\n');
-    const previous = failedMessages.current.find((command) => command.sessionId === sessionId && command.expectedActivationVersion === snapshot.focus.activationVersion && command.text === value
-      && (command.attachments ?? []).map((file) => file.name).join('\n') === names);
     let command: SendTutorMessageRequest;
     try {
-      const attachments = previous ? [] : await Promise.all(selected.map(async (file) => ({ name: file.name, contentBase64: toBase64(new Uint8Array(await file.arrayBuffer())) })));
+      const attachments = await Promise.all(selected.map(async (file) => ({ name: file.name, contentBase64: toBase64(new Uint8Array(await file.arrayBuffer())) })));
+      // A failed command is reused (same commandId) only for the very same request: same text and the same files, by name and by content.
+      const previous = failedMessages.current.find((entry) => entry.sessionId === sessionId && entry.expectedActivationVersion === snapshot.focus.activationVersion && entry.text === value
+        && JSON.stringify(entry.attachments ?? []) === JSON.stringify(attachments));
       command = previous ?? { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value, ...(attachments.length ? { attachments } : {}) };
     } catch {
       setMessage('Non è stato possibile leggere i file allegati.');
