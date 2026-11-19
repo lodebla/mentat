@@ -87,14 +87,33 @@ export interface ClarificationContext {
   readonly previousRounds: readonly { readonly question: string; readonly explanation: string }[];
 }
 
-/** Moves a `pending` round to `running`; returns null when another owner already took it. */
+/**
+ * Moves a `pending` round to `running`; returns null when another owner already took it or when the account is
+ * deactivated (the round waits, untouched, until the account is eligible again).
+ */
 export async function claimExerciseClarification(pool: Pool, clarificationId: string): Promise<ClarificationContext | null> {
-  const claimed = await pool.query<{ id: string; exercise_id: string; account_id: string; project_id: string; question: string; round: number }>(
-    `UPDATE exercise_clarifications SET status = 'running' WHERE id = $1 AND status = 'pending'
-     RETURNING id, exercise_id, account_id, project_id, question, round`,
-    [clarificationId],
-  );
-  const round = claimed.rows[0];
+  const client = await pool.connect();
+  let round: { id: string; exercise_id: string; account_id: string; project_id: string; question: string; round: number } | undefined;
+  try {
+    await client.query('BEGIN');
+    const found = await client.query<{ id: string; exercise_id: string; account_id: string; project_id: string; question: string; round: number }>(
+      `SELECT id, exercise_id, account_id, project_id, question, round FROM exercise_clarifications
+       WHERE id = $1 AND status = 'pending' FOR UPDATE`,
+      [clarificationId],
+    );
+    round = found.rows[0];
+    if (round) {
+      const account = await client.query<{ deactivated_at: Date | null }>('SELECT deactivated_at FROM accounts WHERE id = $1 FOR SHARE', [round.account_id]);
+      if (!account.rows[0] || account.rows[0].deactivated_at) round = undefined;
+    }
+    if (round) await client.query(`UPDATE exercise_clarifications SET status = 'running' WHERE id = $1`, [clarificationId]);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
   if (!round) return null;
   const administration = await pool.query<{ item: ExerciseItem }>('SELECT item FROM exercise_administrations WHERE id = $1', [round.exercise_id]);
   const item = administration.rows[0]?.item;
@@ -109,7 +128,11 @@ export async function claimExerciseClarification(pool: Pool, clarificationId: st
   };
 }
 
-/** Closes a running round with the explanation or a technical failure, and publishes the same administration. */
+/**
+ * Closes a running round with the explanation or a technical failure, and publishes the same administration.
+ * A deactivated account gets no new effect: its explanation is discarded and the round waits again to be
+ * (re)run when the account is eligible; a failure leaves the round as it is.
+ */
 export async function finishExerciseClarification(
   pool: Pool,
   clarificationId: string,
@@ -119,12 +142,18 @@ export async function finishExerciseClarification(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const found = await client.query<{ exercise_id: string; project_id: string }>(
-      'SELECT exercise_id, project_id FROM exercise_clarifications WHERE id = $1', [clarificationId],
+    const found = await client.query<{ exercise_id: string; project_id: string; account_id: string }>(
+      'SELECT exercise_id, project_id, account_id FROM exercise_clarifications WHERE id = $1', [clarificationId],
     );
     const round = found.rows[0];
     if (!round) { await client.query('ROLLBACK'); return false; }
     await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [round.project_id]);
+    const account = await client.query<{ deactivated_at: Date | null }>('SELECT deactivated_at FROM accounts WHERE id = $1 FOR SHARE', [round.account_id]);
+    if (!account.rows[0] || account.rows[0].deactivated_at) {
+      if ('explanation' in result) await client.query(`UPDATE exercise_clarifications SET status = 'pending' WHERE id = $1 AND status = 'running'`, [clarificationId]);
+      await client.query('COMMIT');
+      return false;
+    }
     const closed = 'explanation' in result
       ? await client.query(
         `UPDATE exercise_clarifications SET status = 'explained', explanation = $2, explained_at = $3 WHERE id = $1 AND status = 'running'`,
@@ -152,10 +181,14 @@ export async function finishExerciseClarification(
   }
 }
 
-/** Rounds left open by a stopped process: `pending` ones are run again, `running` ones had an uncertain outcome. */
+/**
+ * Rounds left open by a stopped process: `pending` ones are run again, `running` ones had an uncertain outcome.
+ * Rounds of deactivated accounts are left alone.
+ */
 export async function listOpenExerciseClarifications(pool: Pool): Promise<{ readonly id: string; readonly status: 'pending' | 'running' }[]> {
   const rounds = await pool.query<{ id: string; status: 'pending' | 'running' }>(
-    `SELECT id, status FROM exercise_clarifications WHERE status IN ('pending', 'running') ORDER BY asked_at`,
+    `SELECT c.id, c.status FROM exercise_clarifications c JOIN accounts a ON a.id = c.account_id
+     WHERE c.status IN ('pending', 'running') AND a.deactivated_at IS NULL ORDER BY c.asked_at`,
   );
   return rounds.rows;
 }
