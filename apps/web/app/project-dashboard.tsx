@@ -809,6 +809,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         disclosureText={providerDisclosureText(providerDisclosures)}
         disclosuresReady={providerDisclosures !== null}
         onAccepted={(receipt) => { setMessage('Comando accettato. Importazione del repository in corso.'); subscribeProject(receipt.projectId, receipt.seq - 1); }}
+        onMessage={setMessage}
       />
       <p role="status" aria-live="polite">{message}</p>
       <h2>Progetti</h2>

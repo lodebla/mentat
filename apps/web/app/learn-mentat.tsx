@@ -13,17 +13,17 @@ interface PendingCommand { readonly commandId: string; readonly url: string; rea
  * «Impara Mentat»: the project that studies the repository of the installed build. A build with a commit needs one click;
  * a build without one (local development) asks for URL and reference, proposing the version tag.
  */
-export function LearnMentat({ client, disclosureText, disclosuresReady, onAccepted }: {
+export function LearnMentat({ client, disclosureText, disclosuresReady, onAccepted, onMessage }: {
   client: MentatClient;
   disclosureText: string;
   disclosuresReady: boolean;
   onAccepted: (receipt: AcceptedReceipt) => void;
+  onMessage: (message: string) => void;
 }) {
   const [state, setState] = useState<StatusState>({ kind: 'loading' });
   const [url, setUrl] = useState<string | null>(null);
   const [ref, setRef] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
   const pending = useRef<PendingCommand | null>(null);
 
   useEffect(() => {
@@ -51,14 +51,14 @@ export function LearnMentat({ client, disclosureText, disclosuresReady, onAccept
     const command = previous && previous.url === chosenUrl && previous.ref === chosenRef ? previous : { commandId: newCommandId(), url: chosenUrl, ref: chosenRef };
     pending.current = command;
     setBusy(true);
-    setMessage('Creazione di «Impara Mentat»…');
+    onMessage('Creazione di «Impara Mentat»…');
     try {
       const receipt = await client.createLearnMentatProject({ commandId: command.commandId, ...(withoutCommit ? { url: command.url, ref: command.ref } : {}) });
       pending.current = null;
-      setMessage('Progetto creato. Importazione del repository in corso.');
+      onMessage('Progetto creato. Importazione del repository in corso.');
       onAccepted(receipt);
     } catch (error) {
-      setMessage(error instanceof MentatApiError && error.code === 'configuration_error'
+      onMessage(error instanceof MentatApiError && error.code === 'configuration_error'
         ? learnerError('configuration_error')
         : 'Impossibile creare «Impara Mentat». Controlla indirizzo e riferimento e riprova.');
     } finally {
@@ -83,6 +83,5 @@ export function LearnMentat({ client, disclosureText, disclosuresReady, onAccept
       {remote && <p>Il contenuto verrà inviato a: {disclosureText}.</p>}
       <button type="submit" data-testid="learn-mentat-create" disabled={busy || (remote && !disclosuresReady)}>Impara Mentat</button>
     </form>
-    <p role="status" aria-live="polite">{message}</p>
   </section>;
 }
