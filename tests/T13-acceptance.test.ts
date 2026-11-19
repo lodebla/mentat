@@ -2,9 +2,9 @@
 // They exercise only the public API (commands, project snapshot, events) with a controlled provider.
 // The implementer may change them, but every change is compared against the saved original and must be justified.
 //
-// Built on T10 (`artifact` action, `entry.artifacts`, `client.recordArtifactInteraction`). Assumptions to adapt (and log):
-// the block is `args.artifact = { type: 'predict', question, options: [{ id, text }], reveal: { text } }`, and the choice
-// is recorded with `client.recordArtifactInteraction(projectId, { commandId, artifactId, choice })`.
+// Built on T10 (`artifact` action, `entry.artifacts`, `client.recordArtifactInteraction`). Contract used (adapted to §12 of the
+// product spec): `args.artifact = { type: 'predict', question, options: string[], reveal: { text } }`, and the choice is the
+// option position counted from 1: `client.recordArtifactInteraction(projectId, { commandId, artifactId, choice })`.
 // The behaviour asserted below must not change.
 import { once } from 'node:events';
 import { createServer } from 'node:http';
@@ -131,9 +131,9 @@ describe('T13 acceptance: a locked prediction comes before the revealed result',
   }, 60_000);
 
   const REVEAL = 'La replica resta indietro di circa 200 ms.';
-  const predict = (options: { id: string; text: string }[]) => ({ type: 'predict', question: 'Quanto ritardo vedrà la replica?', options, reveal: { text: REVEAL } });
+  const predict = (options: string[]) => ({ type: 'predict', question: 'Quanto ritardo vedrà la replica?', options, reveal: { text: REVEAL } });
   const artifactAction = (message: string, artifact: object): ScriptedCall => ({ name: 'artifact', args: { conceptId: 'node-a', intent: 'Predict', presentation: { message }, artifact } });
-  const three = [{ id: 'o1', text: 'Nessuno' }, { id: 'o2', text: 'Circa 200 ms' }, { id: 'o3', text: 'Diversi secondi' }];
+  const three = ['Nessuno', 'Circa 200 ms', 'Diversi secondi'];
 
   it('hides the result until the first choice, then locks that choice across reloads, retries and a different concurrent choice', async () => {
     const { projectId, sessionId } = await startStudy('Predict');
@@ -148,20 +148,20 @@ describe('T13 acceptance: a locked prediction comes before the revealed result',
 
     const commandId = newCommandId();
     const results = await Promise.allSettled([
-      client.recordArtifactInteraction(projectId, { commandId, artifactId: block!.artifactId, choice: 'o2' }),
-      client.recordArtifactInteraction(projectId, { commandId, artifactId: block!.artifactId, choice: 'o2' }),
-      client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block!.artifactId, choice: 'o3' }),
+      client.recordArtifactInteraction(projectId, { commandId, artifactId: block!.artifactId, choice: 2 }),
+      client.recordArtifactInteraction(projectId, { commandId, artifactId: block!.artifactId, choice: 2 }),
+      client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block!.artifactId, choice: 3 }),
     ]);
     expect(results.filter((result) => result.status === 'fulfilled').length).toBeGreaterThanOrEqual(1);
     const after = JSON.stringify((await client.getProject(projectId)).conversation?.entries.find((item) => item.entryId === entry!.entryId));
     expect(after).toContain(REVEAL);
     // Whichever request arrived first, exactly one choice is stored and a later one never overwrites it.
-    const chosen = after.match(/"choice":"(o[23])"/)?.[1];
+    const chosen = after.match(/"choice":([23])\b/)?.[1];
     expect(chosen).toBeDefined();
-    await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block!.artifactId, choice: 'o1' }).catch(() => undefined);
+    await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block!.artifactId, choice: 1 }).catch(() => undefined);
     const reloaded = JSON.stringify((await client.getProject(projectId)).conversation?.entries.find((item) => item.entryId === entry!.entryId));
-    expect(reloaded).toContain(`"choice":"${chosen}"`);
-    expect(reloaded).not.toContain('"choice":"o1"');
+    expect(reloaded).toContain(`"choice":${chosen}`);
+    expect(reloaded).not.toContain('"choice":1');
     // The prediction is never evidence.
     const history = await client.getProjectEventHistory(projectId, undefined, 100);
     expect(history.events.some((event) => event.type.includes('evidence') || event.type === 'exercise_evaluation_completed')).toBe(false);
@@ -171,8 +171,8 @@ describe('T13 acceptance: a locked prediction comes before the revealed result',
     const { projectId, sessionId } = await startStudy('Predict limits');
     const first = requests.length;
     scripts.push(
-      [artifactAction('Una sola opzione.', predict([{ id: 'o1', text: 'Solo questa' }]))],
-      [artifactAction('Sei opzioni.', predict(Array.from({ length: 6 }, (_, index) => ({ id: `o${index + 1}`, text: `Opzione ${index + 1}` }))))],
+      [artifactAction('Una sola opzione.', predict(['Solo questa']))],
+      [artifactAction('Sei opzioni.', predict(Array.from({ length: 6 }, (_, index) => `Opzione ${index + 1}`)))],
       [artifactAction('Tre opzioni valide.', predict(three))],
     );
     await say(projectId, sessionId, 'Fammi prevedere');

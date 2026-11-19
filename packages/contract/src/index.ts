@@ -866,10 +866,17 @@ export const RecordArtifactInteractionRequestSchema = Type.Union([
     /** Every control of the chart with the value the learner chose. */
     values: ChartControlValuesSchema,
   }, { additionalProperties: false }),
+  Type.Object({
+    commandId: UuidV7Schema,
+    artifactId: UuidSchema,
+    /** The option chosen in a prediction, counted from 1. The first confirmed choice is final. */
+    choice: Type.Integer({ minimum: 1, maximum: 5 }),
+  }, { additionalProperties: false }),
 ]);
 export const RecordArtifactInteractionReceiptSchema = Type.Object({
   ...CompletedReceiptSchema.properties,
   step: Type.Optional(Type.Integer({ minimum: 1 })),
+  choice: Type.Optional(Type.Integer({ minimum: 1 })),
   values: Type.Optional(ChartControlValuesSchema),
   /** Version of the `ArtifactEvent` that now holds the artifact state. */
   version: Type.Integer({ minimum: 1 }),
@@ -936,6 +943,20 @@ export const TutorBlockSchema = Type.Union([
     criteria: Type.Array(Type.String(), { minItems: 2, maxItems: 6 }),
     /** cells[criterion][alternative] */
     cells: Type.Array(Type.Array(Type.String())),
+  }, { additionalProperties: false }),
+  Type.Object({
+    artifactId: UuidSchema,
+    type: Type.Literal('predict'),
+    status: Type.Literal('ready'),
+    /** Before the choice the description covers only question and options; the result is never in it. */
+    semanticSummary: Type.String(),
+    question: Type.String(),
+    options: Type.Array(Type.String(), { minItems: 2, maxItems: 5 }),
+    /** The option chosen, counted from 1, and the version of the `ArtifactEvent` that holds it: present once the choice is stored. */
+    choice: Type.Optional(Type.Integer({ minimum: 1, maximum: 5 })),
+    version: Type.Optional(Type.Integer({ minimum: 1 })),
+    /** The result, present only after the choice: text plus visuals that passed the artifact checks (or their fallback note). */
+    reveal: Type.Optional(Type.Object({ text: Type.String(), artifacts: Type.Optional(Type.Array(StaticArtifactSchema)) }, { additionalProperties: false })),
   }, { additionalProperties: false }),
 ]);
 export type TutorBlock = Static<typeof TutorBlockSchema>;

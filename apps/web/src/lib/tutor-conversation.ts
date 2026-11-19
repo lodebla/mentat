@@ -174,8 +174,6 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       search_code: (args: unknown) => recordRead(`repository:Ricerca ${(args as SearchCodeArgs).query}`, () => repository.searchCode(args as SearchCodeArgs)),
     } : undefined;
     const validateAction = async (args: TutorAgentAction['args']) => {
-      // predict belongs to a later ticket: refused like any other invalid action, within the same budget.
-      if ('artifact' in args && args.artifact.type === 'predict') return 'Il blocco predict non è disponibile: usa steps, compare o interactive_chart, oppure ask o explain.';
       const referenceError = (await repository.resolveReferences(args)).error;
       if (referenceError) return referenceError;
       if ('knowledgeTarget' in args && 'level' in args) {
@@ -341,7 +339,7 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       if (action.action === 'artifact' && action.args.artifact.type === 'interactive_chart') {
         await requestStaticArtifacts(client, { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: seq.rows[0]!.seq, now: runtime.clock.now(), requests: [{ type: 'interactive_chart', goal: action.args.artifact.goal }] });
       }
-      if (action.action === 'artifact' && (action.args.artifact.type === 'steps' || action.args.artifact.type === 'compare')) {
+      if (action.action === 'artifact' && action.args.artifact.type !== 'interactive_chart') {
         await publishTutorBlock(client, { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: seq.rows[0]!.seq, now: runtime.clock.now(), block: action.args.artifact, semanticSummary: summarizeArtifactSpec(action.args.artifact) });
       }
       await client.query("UPDATE tutor_turns SET status='completed', completed_at=$2 WHERE id=$1", [turnId, runtime.clock.now()]);
