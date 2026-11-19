@@ -1,0 +1,229 @@
+// G11 public API: «Dove succede?», read limits, privacy of repository items and stability against new sources.
+import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+
+const SOURCE_MARKER = 'applyReplicaLag_c41e';
+const SECOND_LINE = 'return ms * 3 + 41_07;';
+const ATTACHMENT_MARKER = 'allegatoNuovo_5d2b';
+const performanceId = crypto.randomUUID();
+
+type Scenario = 'quote' | 'where' | 'where-missing';
+let scenario: Scenario = 'quote';
+let environment: TestEnvironment;
+let client: MentatClient;
+let root = '';
+let cookie = '';
+const previousRepositoryRoot = process.env.MENTAT_REPOSITORY_ROOT;
+/** Generator requests that offered the read tools, by item ID (the preparation work). */
+const generatorReadOffers = new Map<string, number>();
+
+const authenticatedFetch: typeof fetch = async (input, init = {}) => {
+  const headers = new Headers(init.headers);
+  if (cookie) headers.set('cookie', cookie);
+  const response = await fetch(input, { ...init, headers });
+  const setCookie = response.headers.get('set-cookie');
+  if (setCookie) cookie = setCookie.split(';', 1)[0] ?? '';
+  return response;
+};
+
+interface DraftRequest { itemId?: string; level?: number; difficultyBand?: string; draft?: object; repositoryReads?: unknown[] }
+const common = (request: DraftRequest, itemId: string) => ({ itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: request.difficultyBand ?? 'intermediate',
+  level: request.level ?? 1, estimatedDurationSeconds: 60, version: 1, status: 'draft' });
+const draftFor = (request: DraftRequest, itemId: string): object => scenario === 'quote'
+  ? { ...common(request, itemId), type: 'multiple_choice', prompt: 'Nella riga citata, quanto vale il risultato per ms = 1?', codeRefs: [{ path: 'src/replica.ts', startLine: 2, endLine: 2 }],
+    options: [{ id: 'o1', text: '4110', correct: true }, { id: 'o2', text: '3', correct: false }, { id: 'o3', text: '4107', correct: false }] }
+  : { ...common(request, itemId), type: 'multiple_choice', prompt: 'Dove si calcola il ritardo della replica?', options: [
+    { id: 'o1', text: `${SOURCE_MARKER}()`, correct: true, codeRef: { path: 'src/replica.ts', startLine: 1, endLine: 3 } },
+    { id: 'o2', text: 'README.md', correct: false, codeRef: { path: 'README.md' } },
+    { id: 'o3', text: 'docs', correct: false, codeRef: { path: scenario === 'where' ? 'docs' : 'docs/missing' } },
+  ] };
+
+const provider = createServer((request, response) => {
+  let body = '';
+  request.setEncoding('utf8');
+  request.on('data', (chunk: string) => { body += chunk; });
+  request.on('end', () => {
+    const input = JSON.parse(body) as { tools?: { function: { name: string } }[]; messages: { role: string; content: unknown }[] };
+    const offered = (input.tools ?? []).map((tool) => tool.function.name);
+    const last = input.messages.filter((message) => message.role === 'user').at(-1)?.content ?? '';
+    const text = typeof last === 'string' ? last : (last as { text?: string }[]).map((part) => part.text ?? '').join('');
+    const data: DraftRequest = text.startsWith('{') ? JSON.parse(text) as DraftRequest : {};
+    let call: { name: string; args: object };
+    if (offered.includes('propose_roadmap')) call = { name: 'propose_roadmap', args: {
+      version: '1', concepts: [{ id: 'replica', title: 'Replica', estimatedMinutes: 30, prerequisiteIds: [] }],
+      targets: [{ id: 't1', conceptId: 'replica', revision: '1', statement: 'Orientarsi nel calcolo del ritardo', requiredLevel: 2 }],
+      performances: [{ id: performanceId, description: 'Leggere il codice', conceptIds: ['replica'] }],
+    } };
+    else if (offered.includes('submit_exercise_draft')) {
+      const itemId = data.itemId ?? crypto.randomUUID();
+      // This generator keeps reading as long as reading is offered: the code must stop offering it.
+      if (offered.includes('read_file')) {
+        generatorReadOffers.set(itemId, (generatorReadOffers.get(itemId) ?? 0) + 1);
+        call = { name: 'read_file', args: { path: 'src/replica.ts' } };
+      } else call = { name: 'submit_exercise_draft', args: { item: draftFor(data, itemId) } };
+    } else if (offered.includes('submit_solver_feedback')) {
+      call = offered.includes('read_file') && !data.repositoryReads ? { name: 'list_files', args: { path: '' } }
+        : { name: 'submit_solver_feedback', args: { answer: 'o1', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false } };
+    } else if (offered.includes('submit_exercise_decision')) {
+      call = { name: 'submit_exercise_decision', args: { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: data.draft ?? {} } };
+    } else call = { name: 'explain', args: { conceptId: 'replica', intent: 'Rispondere', presentation: { message: 'Ricevuto.' } } };
+    const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+    response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+    response.write(chunk({ tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }] }, null));
+    response.write(chunk({}, 'tool_calls'));
+    response.end('data: [DONE]\n\n');
+  });
+});
+
+async function approvedProject(topic: string, repository: boolean): Promise<string> {
+  const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Replica lag', expectedCapabilities: 'Read the code' } });
+  await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 30_000 }).toBe('ready');
+  if (repository) {
+    await client.importRepository(project.projectId, { commandId: newCommandId(), url: 'local:repo' });
+    await expect.poll(async () => (await client.getProject(project.projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+  }
+  await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Leggere il codice' }] });
+  await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+  await expect.poll(async () => (await client.getProject(project.projectId)).roadmap?.status, { timeout: 40_000 }).toBe('proposed');
+  const proposed = await client.getProject(project.projectId);
+  await client.approveRoadmap(project.projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
+  return project.projectId;
+}
+
+async function settledPreparations(projectId: string) {
+  await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.length ?? 0, { timeout: 60_000 }).toBeGreaterThan(0);
+  await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.every((entry) => entry.status !== 'pending'), { timeout: 120_000 }).toBe(true);
+  return (await client.getProject(projectId)).exercisePreparations ?? [];
+}
+
+describe('G11 exercises on the code', () => {
+  beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), 'mentat-g11-code-'));
+    const source = join(root, 'learner', 'repo');
+    mkdirSync(join(source, 'src'), { recursive: true });
+    mkdirSync(join(source, 'docs'), { recursive: true });
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: source, stdio: 'ignore' });
+    git('init', '-b', 'main');
+    git('config', 'user.email', 'learner@example.test');
+    git('config', 'user.name', 'Learner');
+    writeFileSync(join(source, 'README.md'), '# Replica demo\n');
+    writeFileSync(join(source, 'docs', 'guide.md'), '# Guida\n');
+    writeFileSync(join(source, 'src', 'replica.ts'), `export function ${SOURCE_MARKER}(ms: number): number {\n  ${SECOND_LINE}\n}\n`);
+    git('add', '.');
+    git('commit', '-m', 'fixture');
+    process.env.MENTAT_REPOSITORY_ROOT = root;
+    provider.listen(0, '127.0.0.1');
+    await once(provider, 'listening');
+    const address = provider.address();
+    if (!address || typeof address === 'string') throw new Error('Provider did not bind.');
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true });
+    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+    await client.bootstrap({ code: await createBootstrapCode(environment), email: 'g11-code@example.test', username: 'learner', password: 'a-long-g11-code-password', birthYear: 1990 });
+    await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);
+    const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
+    const endpoint = credentials.find((credential) => credential.kind === 'provider_endpoint');
+    if (!endpoint) throw new Error('Missing endpoint credential.');
+    for (const role of ['roadmap_generator', 'exercise_generator', 'solver', 'tutor'] as const) {
+      await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: role === 'solver' ? 'local-solver-model' : 'local-test-model', endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} });
+    }
+    for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+  }, 120_000);
+
+  afterAll(async () => {
+    await environment?.close();
+    if (provider.listening) { const closed = once(provider, 'close'); provider.closeAllConnections(); provider.close(); await closed; }
+    if (previousRepositoryRoot === undefined) delete process.env.MENTAT_REPOSITORY_ROOT;
+    else process.env.MENTAT_REPOSITORY_ROOT = previousRepositoryRoot;
+    if (root) rmSync(root, { recursive: true, force: true });
+  }, 60_000);
+
+  it('offers «Dove succede?» with verified file, folder and function options, corrected by code, and bounds the reads', async () => {
+    scenario = 'where';
+    const projectId = await approvedProject('Dove succede', true);
+    const preparations = await settledPreparations(projectId);
+    expect(preparations.some((entry) => entry.status === 'admitted')).toBe(true);
+    // The generator never got more than the allowed reads: then only the draft tool was offered and it answered.
+    const admittedOffers = preparations.filter((entry) => entry.status === 'admitted').map((entry) => generatorReadOffers.get(entry.itemId!));
+    expect(admittedOffers.every((count) => count === 15)).toBe(true);
+
+    const first = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const exercise = await client.getExercise(projectId, first.refs.exerciseId!);
+    expect(exercise.item?.snapshotId).toEqual(expect.any(String));
+    const references = exercise.item?.options?.map((option) => option.codeRef);
+    expect(references).toHaveLength(3);
+    expect(references).toEqual(expect.arrayContaining([{ path: 'README.md' }, { path: 'docs' }, { path: 'src/replica.ts', startLine: 1, endLine: 3 }]));
+    expect(JSON.stringify(exercise)).not.toMatch(/"correct"/);
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'easy' });
+    await expect.poll(async () => (await client.getExercise(projectId, exercise.exerciseId)).phase, { timeout: 30_000 }).toBe('evaluated');
+    expect(await client.getExercise(projectId, exercise.exerciseId)).toMatchObject({ evidence: { outcome: 'pass', closedScorerVersion: expect.any(String) } });
+
+    const second = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const wrong = second.refs.exerciseId!;
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: wrong, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o3'] } } });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: wrong, choice: 'easy' });
+    await expect.poll(async () => (await client.getExercise(projectId, wrong)).phase, { timeout: 30_000 }).toBe('evaluated');
+    expect(await client.getExercise(projectId, wrong)).toMatchObject({ evidence: { outcome: 'fail' } });
+  }, 300_000);
+
+  it('never admits «Dove succede?» without a repository or with an option the copy does not contain', async () => {
+    scenario = 'where';
+    const withoutRepository = await approvedProject('Senza repository', false);
+    const plain = await settledPreparations(withoutRepository);
+    expect(plain.some((entry) => entry.status === 'admitted')).toBe(false);
+    await expect(client.administerExercise(withoutRepository, { commandId: newCommandId(), targetId: 't1', level: 1 })).rejects.toMatchObject({ status: 409, details: { conflictType: 'exercise_unavailable' } });
+
+    scenario = 'where-missing';
+    const missing = await approvedProject('Opzione mancante', true);
+    const refused = await settledPreparations(missing);
+    expect(refused.some((entry) => entry.status === 'admitted')).toBe(false);
+    expect(refused.every((entry) => entry.failure === 'invalid_draft')).toBe(true);
+  }, 400_000);
+
+  it('keeps repository items private and unchanged when new sources arrive', async () => {
+    scenario = 'quote';
+    const projectId = await approvedProject('Privato e stabile', true);
+    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.some((entry) => entry.status === 'admitted'), { timeout: 120_000 }).toBe(true);
+    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const exerciseId = receipt.refs.exerciseId!;
+    const before = await client.getExercise(projectId, exerciseId);
+    expect(before.item?.codeExcerpts).toEqual([{ path: 'src/replica.ts', startLine: 2, endLine: 2, content: `  ${SECOND_LINE}` }]);
+
+    // Another account sees neither the project nor its code exercises.
+    const other = await client.createAccount({ email: 'g11-other@example.test', password: 'a-long-g11-other-password', birthYear: 1995 });
+    const login = await fetch(`${environment.baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: other.email, password: 'a-long-g11-other-password' }) });
+    expect(login.status).toBe(200);
+    const otherCookie = login.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
+    for (const route of [`/api/projects/${projectId}/exercises/${exerciseId}`, `/api/projects/${projectId}`, `/api/projects/${projectId}/events/history`]) {
+      const response = await fetch(`${environment.baseUrl}${route}`, { headers: { cookie: otherCookie } });
+      expect(response.status).toBe(404);
+      expect(await response.text()).not.toContain(SECOND_LINE);
+    }
+
+    // A new source (an attachment, sent once the exercise is closed) does not touch what was already prepared.
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+    await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 30_000 }).toBe('evaluated');
+    const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' });
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Ecco una fonte nuova',
+      attachments: [{ name: 'nota.txt', contentBase64: Buffer.from(`${ATTACHMENT_MARKER}\n`).toString('base64') }] });
+    expect((await client.getProject(projectId)).attachments).toHaveLength(1);
+    const after = await client.getExercise(projectId, exerciseId);
+    expect(after.item).toEqual(before.item);
+    expect(after).toMatchObject({ evidence: { outcome: 'pass' } });
+    // The Tutor turn of that message closes before a new exercise can start.
+    await expect.poll(async () => JSON.stringify((await client.getProject(projectId)).conversation?.entries ?? []), { timeout: 30_000 }).toContain('Ricevuto.');
+    // Items prepared earlier and administered now still carry their original text, excerpt and version.
+    const next = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const later = await client.getExercise(projectId, next.refs.exerciseId!);
+    expect(later.item).toMatchObject({ version: 1, prompt: before.item?.prompt, snapshotId: before.item?.snapshotId, codeExcerpts: before.item?.codeExcerpts });
+    expect(JSON.stringify(later)).not.toContain(ATTACHMENT_MARKER);
+  }, 300_000);
+});

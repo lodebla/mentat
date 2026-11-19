@@ -137,6 +137,10 @@ export interface TutorToolDefinition {
 
 function refineArtifact(args: ArtifactArgs): string | undefined {
   const { artifact } = args;
+  if (artifact.type === 'steps') {
+    const blank = artifact.steps.findIndex((step) => step.text.trim() === '');
+    return blank === -1 ? undefined : `/artifact/steps/${blank}/text non può essere vuoto`;
+  }
   if (artifact.type !== 'compare') return undefined;
   const complete =
     artifact.cells.length === artifact.criteria.length &&
