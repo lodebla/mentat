@@ -60,7 +60,9 @@ li { margin-block: 0.5rem; }
 .exercise-element-results { width: 100%; table-layout: fixed; border-collapse: collapse; }
 .exercise-element-results th, .exercise-element-results td { text-align: start; vertical-align: top; padding: 0.5rem; white-space: pre-wrap; }
 .exercise-difficulty { display: flex; flex-wrap: wrap; gap: 0.75rem; }
-@media (max-width: 700px) { .exercise-difficulty { display: grid; } .exercise-difficulty button { width: 100%; } }
+.exercise-difficulty:focus-visible, .exercise-panel h3:focus-visible { outline: 3px solid #a34300; outline-offset: 3px; }
+.exercise-panel .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+@media (max-width: 700px) { .exercise-difficulty { display: grid; grid-template-columns: minmax(0, 1fr); } .exercise-difficulty button { width: 100%; } }
 
 .static-artifact .pele { --pele-bg: #fff; --pele-fg: #17202a; --pele-muted: #4a5560; --pele-line: #17202a; --pele-surface: #f4f6f8; --pele-border: #7b8792; --pele-accent: #173f62; --pele-font: system-ui, sans-serif; }
 .static-artifact .highlight :is(rect, path, polygon, circle, ellipse) { fill: #dcebf7; stroke: #173f62; }
