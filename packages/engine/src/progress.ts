@@ -578,6 +578,9 @@ export function calculateLearningState(input: LearningInput): LearningResult {
   const qualifyingEvidenceByTarget = new Map<string, Evidence[]>();
   const deferredReviewEvidenceByTarget = new Map<string, Evidence[]>();
   const supportingEvidenceByTarget = new Map<string, Evidence>();
+  // New access grants need an attempt that is not itself practice-only: after-clarification answers keep
+  // counting for first exploration (TargetAttempted) but never support a first-pass access.
+  const accessAttemptEvidenceIdByTarget = new Map<string, string>();
 
   for (const target of roadmap.targets) {
     const targetEvidence = evidencesByTarget.get(target.id) ?? [];
@@ -611,6 +614,17 @@ export function calculateLearningState(input: LearningInput): LearningResult {
         attemptedByTarget.set(target.id, concession);
         newAttempted.push(concession);
       }
+    }
+
+    const recordedAttempt = attemptedByTarget.get(target.id);
+    const recordedEvidence = recordedAttempt ? evidenceById.get(recordedAttempt.firstEvidenceId) : undefined;
+    if (recordedAttempt && !recordedEvidence?.afterClarification) {
+      accessAttemptEvidenceIdByTarget.set(target.id, recordedAttempt.firstEvidenceId);
+    } else {
+      const unaidedAttempt = earliestEvidence(
+        targetEvidence.filter((evidence) => REAL_ATTEMPT_VERDICTS[evidence.verdict] && !evidence.afterClarification),
+      );
+      if (unaidedAttempt) accessAttemptEvidenceIdByTarget.set(target.id, unaidedAttempt.id);
     }
 
     const qualifyingEvidence = targetEvidence.filter(
@@ -714,10 +728,7 @@ export function calculateLearningState(input: LearningInput): LearningResult {
     }
   }
 
-  const attemptedTargetIds = new Set([
-    ...state.targetAttempted.map(({ targetId }) => targetId),
-    ...newAttempted.map(({ targetId }) => targetId),
-  ]);
+  const attemptedTargetIds = new Set(accessAttemptEvidenceIdByTarget.keys());
   const learnedTargetIds = new Set([...learnedByTarget.keys()]);
   const pretestOrientationsById = new Map(facts.pretestOrientations.map((orientation) => [orientation.id, orientation]));
   const pretestByConcept = new Map<string, PretestOrientation>();
@@ -775,7 +786,7 @@ export function calculateLearningState(input: LearningInput): LearningResult {
       const qualifies = learned || known || firstPassReady;
       const pretestOrientation = known ? pretestByConcept.get(prerequisiteId) : undefined;
       const attemptedEvidenceIds = prerequisiteTargets
-        .map(({ id }) => attemptedByTarget.get(id)?.firstEvidenceId)
+        .map(({ id }) => accessAttemptEvidenceIdByTarget.get(id))
         .filter((id): id is string => Boolean(id));
       const learnedTargetEvidenceIds = prerequisiteTargets
         .map(({ id }) => learnedByTarget.get(id)?.evidenceId)
