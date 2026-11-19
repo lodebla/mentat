@@ -139,7 +139,7 @@ describe('E13 acceptance: contextual generation is private, self-contained and f
 
     // A seen exercise answered wrongly: the error is the learner's, the generator must know it.
     tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
-    await client.startTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Proponimi una prova.' });
     const administered = await eventually(() => client.getProject(projectId), (view) => (view.exercises?.length ?? 0) > 0, 'Exercise missing.');
     const exercise = administered.exercises![0]!;
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o2'] } } });
