@@ -148,6 +148,21 @@ describe('validateExerciseItem', () => {
     expect(validateExerciseItem(cited, { repositoryReferences: [{ status: 'excluded', reference: cited.codeRefs[0]!, reason: 'default' } as never] }).valid).toBe(false);
   });
 
+  it('anchors an item that quotes only an attachment by the identity of the passage, not by a repository snapshot', () => {
+    const source = { sourceKind: 'attachment' as const, attachmentId: '0b0d58b0-3f5a-4e5a-9c61-0d0b3f6b1a11', digest: 'a'.repeat(64), derivation: 'quoted_passage' as const };
+    const reference = { path: 'allegati/appunti.md', startLine: 2, endLine: 2 };
+    const quoted = { ...multipleChoiceItem, codeRefs: [reference], codeExcerpts: [{ ...reference, content: 'il ritardo vale ms * 3', source }] };
+    delete (quoted as { snapshotId?: string }).snapshotId;
+    expect(Value.Check(ExerciseItemSchema, quoted)).toBe(true);
+    const results = [{ status: 'valid' as const, reference, kind: 'file' as const }];
+    expect(validateExerciseItem(quoted, { repositoryReferences: results }).valid).toBe(true);
+    // The reference must still be verified, and a passage without the source's identity does not replace the snapshot.
+    expect(validateExerciseItem(quoted).valid).toBe(false);
+    const anonymous = { ...quoted, codeExcerpts: [{ ...reference, content: 'il ritardo vale ms * 3' }] };
+    expect(validateExerciseItem(anonymous, { repositoryReferences: results }).valid).toBe(false);
+    expect(validateExerciseItem({ ...quoted, codeExcerpts: [{ ...reference, content: 'x', source: { ...source, derivation: 'original' } }] }, { repositoryReferences: results }).valid).toBe(false);
+  });
+
   it('requires a verified reference on every option of a «Dove succede?» item', () => {
     const partial = { ...whereItHappensItem, options: whereItHappensItem.options.map((option, index) => index === 3 ? { id: option.id, text: option.text, correct: false } : option) };
     const results = whereItHappensItem.options.slice(0, 3).map((option) => ({ status: 'valid' as const, reference: option.codeRef, kind: 'directory' as const }));
