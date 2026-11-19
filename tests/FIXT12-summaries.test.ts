@@ -3,7 +3,6 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CredentialVault } from '../packages/secrets/src/vault';
 import { createDatabase, readSummarySources, type DatabaseConnection } from '../packages/db/src/index';
@@ -11,6 +10,7 @@ import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 import { ensureSummary, type SummaryResult } from '../apps/worker/src/context-summaries';
 
+type Pool = DatabaseConnection['pool'];
 type Role = 'roadmap' | 'generator' | 'solver' | 'tutor' | 'summary';
 const requests: Record<Role, string[]> = { roadmap: [], generator: [], solver: [], tutor: [], summary: [] };
 /** While set, the next summary request is held until the test releases it. */
@@ -149,7 +149,8 @@ describe('FIXT12: review findings on the context summaries', () => {
   it('P1-1: concurrent summaries never wait for a connection while holding the lock of their scope', async () => {
     const [first, second] = [await conversation('Pool uno', 2), await conversation('Pool due', 2)];
     // Two connections: with a held lock connection and nested queries on the same pool, both generators would wait for one another.
-    const small = new Pool({ connectionString: environment.databaseUrl, max: 2 });
+    const smallDatabase = createDatabase(environment.databaseUrl, 2);
+    const small = smallDatabase.pool;
     try {
       const vault = new CredentialVault(small);
       await vault.initialize();
