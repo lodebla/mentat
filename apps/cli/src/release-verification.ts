@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createDatabase, listActiveModelConfigurations } from '@mentat/db';
+import { createDatabase, getModelConfiguration, listActiveModelConfigurations, type DatabaseConnection, type ModelConfigurationRecord } from '@mentat/db';
 import { MentatApiError, MentatClient, newCommandId } from '../../../packages/sdk/src/index';
 
 /** Whether the roadmap generator of the run is a real model or a provider controlled by a test. */
@@ -40,7 +40,10 @@ export interface ReleaseVerificationResult {
 export interface ReleaseVerificationOptions {
   readonly commit: string;
   readonly modelClass: ModelClass;
+  /** The generator configured when the run starts: without one the run fails at once. It is not what the outcome reports. */
   readonly model: GeneratorModel | null;
+  /** The model the generation work actually used, read from the work itself; null when it cannot be identified. */
+  readonly generatorOf: (workId: string) => Promise<GeneratorModel | null>;
   readonly importTimeoutMilliseconds: number;
   readonly generationTimeoutMilliseconds: number;
   readonly pollMilliseconds?: number;
@@ -84,7 +87,8 @@ export async function verifyRelease(client: MentatClient, options: ReleaseVerifi
   const now = options.now ?? (() => new Date());
   const pollMilliseconds = options.pollMilliseconds ?? 1000;
   let version: string | null = null;
-  const base = (): Pick<ReleaseVerificationResult, 'schemaVersion' | 'modelClass' | 'model'> => ({ schemaVersion: 1, modelClass: options.modelClass, model: options.model });
+  let model = options.model;
+  const base = (): Pick<ReleaseVerificationResult, 'schemaVersion' | 'modelClass' | 'model'> => ({ schemaVersion: 1, modelClass: options.modelClass, model });
   try {
     if (options.model === null) throw new StageFailure('configuration', 'generator_model_missing');
     const status = await inStage('build', () => client.getLearnMentatStatus());
@@ -100,17 +104,20 @@ export async function verifyRelease(client: MentatClient, options: ReleaseVerifi
     if (imported.repositoryImport?.status !== 'completed') throw new StageFailure('import', imported.repositoryImport?.errorCode ?? imported.repositoryImport?.status ?? 'unknown');
     if (imported.repositorySource?.snapshot.commit !== options.commit) throw new StageFailure('import', 'commit_mismatch');
 
-    await inStage('generation', async () => {
+    const generation = await inStage('generation', async () => {
       await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [
         { id: newCommandId(), statement: releasePerformanceStatement },
       ] });
-      await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+      return client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     });
     const generated = await until(async () => {
       const roadmap = (await inStage('generation', () => client.getProject(projectId))).roadmap;
       return roadmap === undefined || roadmap.status === 'pending' ? undefined : roadmap;
     }, options.generationTimeoutMilliseconds, pollMilliseconds, 'generation');
+    // The generator is chosen when the work starts, so the outcome names the model recorded by that work, not the configuration read earlier.
+    model = generation.workId ? await options.generatorOf(generation.workId).catch(() => null) : null;
     if (generated.status !== 'proposed' || !generated.proposal) throw new StageFailure('generation', 'roadmap_failed');
+    if (model === null) throw new StageFailure('generation', 'model_unidentified');
     if (generated.issues.some((issue) => issue.severity === 'blocking')) throw new StageFailure('validation', 'blocking_issues');
 
     const codeReferences = generated.proposal.concepts.reduce((total, concept) => total + (concept.codeRefs?.length ?? 0), 0);
@@ -200,25 +207,41 @@ function sessionClient(baseUrl: string): MentatClient {
   } });
 }
 
-async function generatorModel(): Promise<GeneratorModel | null> {
-  const database = createDatabase();
-  try {
-    const configuration = (await listActiveModelConfigurations(database.pool)).find(({ role }) => role === 'roadmap_generator');
-    return configuration
-      ? {
-          role: 'roadmap_generator',
-          modelConfigId: configuration.modelConfigId,
-          provider: configuration.provider,
-          api: configuration.api,
-          accessMode: configuration.accessMode,
-          model: configuration.model,
-          reasoningEffort: typeof configuration.parameters.reasoningEffort === 'string' ? configuration.parameters.reasoningEffort : null,
-          verificationStatus: configuration.verificationStatus,
-        }
-      : null;
-  } finally {
-    await database.pool.end();
-  }
+function publicModel(configuration: ModelConfigurationRecord, verificationStatus: string): GeneratorModel {
+  return {
+    role: 'roadmap_generator',
+    modelConfigId: configuration.modelConfigId,
+    provider: configuration.provider,
+    api: configuration.api,
+    accessMode: configuration.accessMode,
+    model: configuration.model,
+    reasoningEffort: typeof configuration.parameters.reasoningEffort === 'string' ? configuration.parameters.reasoningEffort : null,
+    verificationStatus,
+  };
+}
+
+/** The generator configured now, and the model a given generation work recorded when it started. */
+interface GeneratorModels {
+  readonly active: () => Promise<GeneratorModel | null>;
+  readonly ofWork: (workId: string) => Promise<GeneratorModel | null>;
+}
+
+function generatorModels(database: DatabaseConnection): GeneratorModels {
+  const activeConfigurations = async () => (await listActiveModelConfigurations(database.pool)).find(({ role }) => role === 'roadmap_generator');
+  return {
+    active: async () => {
+      const configuration = await activeConfigurations();
+      return configuration ? publicModel(configuration, configuration.verificationStatus) : null;
+    },
+    ofWork: async (workId) => {
+      const run = await database.pool.query<{ model_config_id: string | null }>('SELECT model_config_id FROM roadmap_generation_runs WHERE work_id = $1', [workId]);
+      const modelConfigId = run.rows[0]?.model_config_id;
+      const configuration = modelConfigId ? await getModelConfiguration(database.pool, 'roadmap_generator', modelConfigId) : null;
+      if (!configuration) return null;
+      const current = await activeConfigurations();
+      return publicModel(configuration, current?.modelConfigId === configuration.modelConfigId ? current.verificationStatus : 'unknown');
+    },
+  };
 }
 
 async function readStdin(): Promise<string> {
@@ -234,30 +257,38 @@ async function readStdin(): Promise<string> {
  */
 export async function runVerifyReleaseCommand(args: readonly string[]): Promise<void> {
   const options = parseCommand(args);
-  const password = await readStdin();
   const incomplete: ReleaseVerificationResult = {
     schemaVersion: 1, release: { commit: options.commit, version: null }, modelClass: options.modelClass, model: null,
     outcome: 'failed', releaseVerified: false, failure: { stage: 'run', code: 'interrupted' }, roadmap: null, verifiedAt: new Date().toISOString(),
   };
+  // The old result is replaced before anything can wait or fail: a process stopped while the operator types the password leaves this marker.
   if (options.output) writeFileSync(options.output, `${JSON.stringify(incomplete)}\n`);
+  const password = await readStdin();
   const failed = (stage: VerificationStage, code: string): ReleaseVerificationResult => ({ ...incomplete, failure: { stage, code } });
   const client = sessionClient(options.baseUrl);
   let result: ReleaseVerificationResult;
+  let database: DatabaseConnection | null = null;
   try {
     const session = await client.login({ identifier: options.email, password });
     if (!session.isTestAccount) {
       result = failed('account', 'not_test_account');
     } else {
-      let model: GeneratorModel | null;
+      let models: GeneratorModels | null = null;
+      let model: GeneratorModel | null = null;
       try {
-        model = await generatorModel();
+        database = createDatabase();
+        models = generatorModels(database);
+        model = await models.active();
       } catch {
         model = null;
       }
-      result = await verifyRelease(client, { ...options, model });
+      const ofWork = models?.ofWork;
+      result = await verifyRelease(client, { ...options, model, generatorOf: ofWork ?? (() => Promise.resolve(null)) });
     }
   } catch (error) {
     result = failed('account', error instanceof MentatApiError ? error.code : 'request_failed');
+  } finally {
+    await database?.pool.end();
   }
   const text = `${JSON.stringify(result)}\n`;
   if (options.output) writeFileSync(options.output, text);
