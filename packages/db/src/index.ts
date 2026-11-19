@@ -64,3 +64,17 @@ export function queueForWorkType(workType: string): string {
   if (workType === repositoryImportWorkType) return repositoryImportQueue;
   return projectCreationQueue;
 }
+
+/**
+ * Queue and pg-boss priority for a work the caller has just claimed (`claimWorkForQueue`). The preparation priority is read here,
+ * after the claim took the row lock: a pool preparation promoted to interactive since the caller listed it is then never delivered
+ * to the background queue, where it would wait behind the whole pool backlog while background jobs yield to it.
+ */
+export async function deliveryForClaimedWork(client: Pick<PoolClient, 'query'>, workId: string, workType: string): Promise<{ queue: string; priority: 1 | -1 }> {
+  if (workType === 'prepare_exercise') {
+    const preparation = await client.query<{ priority: string }>('SELECT priority FROM exercise_preparations WHERE work_id=$1', [workId]);
+    return preparation.rows[0]?.priority === 'background' ? { queue: exerciseBackgroundPreparationQueue, priority: -1 } : { queue: exercisePreparationQueue, priority: 1 };
+  }
+  const queue = queueForWorkType(workType);
+  return { queue, priority: queue === repositoryImportQueue ? -1 : 1 };
+}

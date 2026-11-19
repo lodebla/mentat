@@ -21,14 +21,18 @@ const provider = createServer((request, response) => {
   let body = '';
   request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
   request.on('end', () => {
-    const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[] };
+    const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { type: string; text?: string }[] }[] };
     const name = input.tools.some((tool) => tool.function.name === 'exercise') ? 'exercise' : input.tools[0]!.function.name;
+    // Every preparation (the explicit request and the pool of the unlocked node) gets its own item: a shared id would make all but the first fail as duplicates.
+    const content = input.messages.findLast((message) => message.role === 'user')!.content;
+    const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
+      ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; draft?: object } : {};
     const args = name === 'propose_roadmap'
       ? { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Explain joins', requiredLevel: 2 }], performances: [{ id: performanceId, description: 'Write queries', conceptIds: ['joins'] }] }
       : name === 'exercise' ? exerciseArgs
-        : name === 'submit_exercise_draft' ? { item }
+        : name === 'submit_exercise_draft' ? { item: { ...item, itemId: preparation.itemId } }
           : name === 'submit_solver_feedback' ? { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
-            : { decision: 'keep', rationale: 'Solver agrees', unresolvedSubstantialIssue: false, item };
+            : { decision: 'keep', rationale: 'Solver agrees', unresolvedSubstantialIssue: false, item: preparation.draft };
     const send = () => {
       response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
       response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, finish_reason: null }] })}\n\n`);
@@ -55,7 +59,7 @@ async function settled(ready: (snapshot: ProjectSnapshot) => boolean) {
     if (ready(snapshot)) return snapshot;
     await delay(100);
   }
-  throw new Error('Project state did not settle.');
+  throw new Error(`Project state did not settle. ${JSON.stringify((await client.getProject(projectId)).exercisePreparations?.map((p) => [p.level, p.status, p.failure]))}`);
 }
 beforeAll(async () => {
   provider.listen(0, '127.0.0.1');
@@ -80,8 +84,8 @@ beforeAll(async () => {
   const proposed = await settled((snapshot) => snapshot.roadmap?.status === 'proposed' || snapshot.roadmap?.status === 'failed');
   expect(proposed.roadmap, JSON.stringify(proposed.roadmap)).toMatchObject({ status: 'proposed' });
   await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
-  await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-  await settled((snapshot) => snapshot.exercisePreparations?.[0]?.status === 'admitted');
+  const prepared = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+  await settled((snapshot) => snapshot.exercisePreparations?.find((entry) => entry.workId === prepared.workId)?.status === 'admitted');
 }, 180_000);
 afterAll(async () => {
   release.resolve();

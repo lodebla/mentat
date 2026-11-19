@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, Session, TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
-import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, type ProvisionalDisplay } from './provisional-state';
+import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
 import { RoadmapReview } from './roadmap-review';
 import { learnerError } from './learner-error';
 import { RoadmapMap } from './roadmap-map';
@@ -169,6 +169,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       if (existing && existing.asOfSeq > snapshot.asOfSeq) return current;
       return new Map(current).set(snapshot.projectId, snapshot);
     });
+    setProvisionalTurns((current) => reconcileProvisionals(current, snapshot));
   }, []);
 
   const applyEvent = useCallback((event: ProjectEvent) => {
