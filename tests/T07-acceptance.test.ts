@@ -378,6 +378,9 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
     const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
     const endpointCredentialId = credentials.find((entry) => entry.kind === 'provider_endpoint')!.credentialId;
     await client.configureModel({ role: 'artifact_generator', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
+    const generatorDisclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'artifact_generator');
+    if (!generatorDisclosure) throw new Error('Missing artifact generator disclosure.');
+    await client.acknowledgeProviderDisclosure({ role: generatorDisclosure.role as 'tutor', disclosureId: generatorDisclosure.disclosureId });
     const invocation = holdNextInvocation();
     const firstRequest = requests.length;
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Mostra il flusso delle scritture' });

@@ -4,7 +4,6 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createDatabase } from '../packages/db/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 const askArguments = (message: string) => ({ conceptId: 'node-a', intent: 'Check', presentation: { message }, response: { kind: 'free_text' } });
@@ -188,35 +187,31 @@ describe('FIXTB: the turn created by the queue drain and the Tutor provider auth
   it('keeps the Tutor configuration whose disclosure was accepted stable until the model has answered', async () => {
     const { projectId, sessionId } = await startStudy('Tutor authorization lock');
     const before = { a: byModel['tutor-a'] ?? 0, b: byModel['tutor-b'] ?? 0 };
-    const database = createDatabase(environment.databaseUrl);
-    const hold = await database.pool.connect();
+    const arrived = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    plans.push({ hold: { arrived: arrived.resolve, release: release.promise } });
     let switched: Promise<unknown> = Promise.resolve();
     try {
-      // Hold the acknowledgement lookup: the turn has verified nothing yet when the administrator switches the Tutor.
-      await hold.query('BEGIN');
-      await hold.query('LOCK TABLE provider_disclosure_acknowledgements IN ACCESS EXCLUSIVE MODE');
       await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Spiegami il ritardo' });
-      await expect.poll(async () => (await database.pool.query(
-        `SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query ILIKE '%provider_disclosure_acknowledgements%' AND pid <> pg_backend_pid()`,
-      )).rowCount, { timeout: 30_000 }).toBeGreaterThan(0);
+      // The model is answering (the provider holds the answer): the administrator now switches the Tutor to a model the learner has not accepted.
+      await arrived.promise;
       switched = client.configureModel(tutorConfiguration('tutor-b'));
-      // Without protection the switch lands now; with it, it waits for the turn in flight (no assertion on the wait itself).
-      await Promise.race([switched.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 2_000))]);
+      const landed = await Promise.race([switched.then(() => true, () => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2_000))]);
+      // The accepted disclosure keeps its configuration and endpoint unchanged until the answer is in: the switch has to wait.
+      expect(landed).toBe(false);
     } finally {
-      await hold.query('ROLLBACK');
-      hold.release();
+      release.resolve();
     }
     try {
       await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 40_000 }).toBe('idle');
       await switched;
-      // The turn of an accepted disclosure A is answered by A and never sent to B, which the learner has not accepted.
+      // The turn of an accepted disclosure A is answered by A and never sent to B.
       expect((byModel['tutor-b'] ?? 0) - before.b).toBe(0);
       expect((byModel['tutor-a'] ?? 0) - before.a).toBe(1);
       expect((await client.getProject(projectId)).conversation?.entries.some((entry) => entry.author === 'tutor')).toBe(true);
     } finally {
       await switched.catch(() => undefined);
       await client.configureModel(tutorConfiguration('tutor-a'));
-      await database.pool.end();
     }
   }, 120_000);
 });

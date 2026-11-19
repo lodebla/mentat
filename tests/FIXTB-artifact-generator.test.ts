@@ -2,6 +2,7 @@
 // recovery of an output received before a restart, classification and waiting, technical retention of the raw outputs.
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import type { StaticArtifact } from '../packages/contract/src/index';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { applyTechnicalRetention, createDatabase } from '../packages/db/src/index';
@@ -86,7 +87,8 @@ async function askForDiagram(projectId: string, sessionId: string, goal: string)
   await waitForEvent(projectId, receipt.seq, 'conversation_updated');
 }
 
-const artifactsOf = async (projectId: string) => (await client.getProject(projectId)).conversation?.entries.flatMap((entry) => entry.artifacts ?? []) ?? [];
+const isStaticArtifact = (artifact: { type: string }): artifact is StaticArtifact => artifact.type === 'diagram' || artifact.type === 'chart' || artifact.type === 'interactive_chart';
+const artifactsOf = async (projectId: string): Promise<StaticArtifact[]> => ((await client.getProject(projectId)).conversation?.entries.flatMap((entry) => entry.artifacts ?? []) ?? []).filter(isStaticArtifact);
 const generatorRequestsFor = (sentinel: string) => requestsByModel[GENERATOR_MODEL]!.filter((entry) => entry.body.includes(sentinel));
 /** Polls until `read` returns a value (`expect.poll` hands back no value); the awaited facts are server-side jobs. */
 const eventually = <T>(read: () => Promise<T | undefined>, timeout = 90_000): Promise<T> => vi.waitFor(async () => {

@@ -120,9 +120,8 @@ describe('T06 acceptance: generated diagrams are shown only after the checks', (
     if (!endpoint) throw new Error('Missing endpoint credential.');
     await client.configureModel({ role: 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} });
     await client.configureModel({ role: ARTIFACT_ROLE as 'tutor', provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'local-test-model', endpointCredentialId: endpoint.credentialId, apiKeyCredentialId: null, parameters: {} });
-    const disclosure = (await client.getProviderDisclosures()).find((entry) => entry.role === 'tutor');
-    if (!disclosure) throw new Error('Missing tutor disclosure.');
-    await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+    // Every provider role that receives learner content needs its own accepted disclosure, the artifact generator included.
+    for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
   }, 120_000);
 
   afterAll(async () => {
