@@ -175,8 +175,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       search_code: (args: unknown) => recordRead(`repository:Ricerca ${(args as SearchCodeArgs).query}`, () => repository.searchCode(args as SearchCodeArgs)),
     } : undefined;
     const validateAction = async (args: TutorAgentAction['args']) => {
-      // predict and interactive_chart belong to later tickets: refused like any other invalid action, within the same budget.
-      if ('artifact' in args && args.artifact.type !== 'steps' && args.artifact.type !== 'compare') return `Il blocco ${args.artifact.type} non è disponibile: usa steps o compare, oppure ask o explain.`;
+      // predict belongs to a later ticket: refused like any other invalid action, within the same budget.
+      if ('artifact' in args && args.artifact.type === 'predict') return 'Il blocco predict non è disponibile: usa steps, compare o interactive_chart, oppure ask o explain.';
       const referenceError = (await repository.resolveReferences(args)).error;
       if (referenceError) return referenceError;
       if ('knowledgeTarget' in args && 'level' in args) {
@@ -339,6 +339,10 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       if (resolved.error) throw new Error(resolved.error);
       await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb)", [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.presentation.message, action.action, options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations)]);
       await requestStaticArtifacts(client, { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: seq.rows[0]!.seq, now: runtime.clock.now(), requests: action.args.presentation.artifacts ?? [] });
+      // An interactive chart is written by the generator from the goal: the request commits with the message, the worker publishes it.
+      if (action.action === 'artifact' && action.args.artifact.type === 'interactive_chart') {
+        await requestStaticArtifacts(client, { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: seq.rows[0]!.seq, now: runtime.clock.now(), requests: [{ type: 'interactive_chart', goal: action.args.artifact.goal }] });
+      }
       if (action.action === 'artifact' && (action.args.artifact.type === 'steps' || action.args.artifact.type === 'compare')) {
         await publishTutorBlock(client, { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: seq.rows[0]!.seq, now: runtime.clock.now(), block: action.args.artifact, semanticSummary: summarizeArtifactSpec(action.args.artifact) });
       }

@@ -851,16 +851,27 @@ export const StopTutorReceiptSchema = Type.Object({
 }, { additionalProperties: false });
 export type StopTutorRequest = Static<typeof StopTutorRequestSchema>;
 export type StopTutorReceipt = Static<typeof StopTutorReceiptSchema>;
-export const RecordArtifactInteractionRequestSchema = Type.Object({
-  commandId: UuidV7Schema,
-  artifactId: UuidSchema,
-  /** The step reached, counted from 1. */
-  step: Type.Integer({ minimum: 1, maximum: 8 }),
-}, { additionalProperties: false });
+/** Control values of an interactive chart: the learner's slider positions and menu choices. */
+export const ChartControlValuesSchema = Type.Record(Type.String({ minLength: 1, maxLength: 100 }), Type.Union([Type.Number(), Type.String({ maxLength: 200 }), Type.Boolean()]), { minProperties: 1, maxProperties: 3 });
+export const RecordArtifactInteractionRequestSchema = Type.Union([
+  Type.Object({
+    commandId: UuidV7Schema,
+    artifactId: UuidSchema,
+    /** The step reached, counted from 1. */
+    step: Type.Integer({ minimum: 1, maximum: 8 }),
+  }, { additionalProperties: false }),
+  Type.Object({
+    commandId: UuidV7Schema,
+    artifactId: UuidSchema,
+    /** Every control of the chart with the value the learner chose. */
+    values: ChartControlValuesSchema,
+  }, { additionalProperties: false }),
+]);
 export const RecordArtifactInteractionReceiptSchema = Type.Object({
   ...CompletedReceiptSchema.properties,
-  step: Type.Integer({ minimum: 1 }),
-  /** Version of the `ArtifactEvent` that now holds the block state. */
+  step: Type.Optional(Type.Integer({ minimum: 1 })),
+  values: Type.Optional(ChartControlValuesSchema),
+  /** Version of the `ArtifactEvent` that now holds the artifact state. */
   version: Type.Integer({ minimum: 1 }),
 }, { additionalProperties: false });
 export type RecordArtifactInteractionRequest = Static<typeof RecordArtifactInteractionRequestSchema>;
@@ -878,15 +889,27 @@ export const CodeCitationSchema = Type.Object({
   targetPath: Type.Optional(Type.String()),
 }, { additionalProperties: false });
 export type CodeCitation = Static<typeof CodeCitationSchema>;
+export const ChartControlSchema = Type.Union([
+  Type.Object({ kind: Type.Literal('slider'), name: Type.String(), min: Type.Number(), max: Type.Number(), step: Type.Number(), initial: Type.Number() }, { additionalProperties: false }),
+  Type.Object({ kind: Type.Literal('menu'), name: Type.String(), options: Type.Array(Type.Union([Type.Number(), Type.String(), Type.Boolean()])), initial: Type.Union([Type.Number(), Type.String(), Type.Boolean()]) }, { additionalProperties: false }),
+]);
+export type ChartControlView = Static<typeof ChartControlSchema>;
 export const StaticArtifactSchema = Type.Object({
   artifactId: UuidSchema,
-  type: Type.Union([Type.Literal('diagram'), Type.Literal('chart')]),
+  type: Type.Union([Type.Literal('diagram'), Type.Literal('chart'), Type.Literal('interactive_chart')]),
   status: Type.Union([Type.Literal('pending'), Type.Literal('ready'), Type.Literal('fallback')]),
   source: Type.Optional(Type.String()),
   svg: Type.Optional(Type.String()),
   semanticSummary: Type.Optional(Type.String()),
   note: Type.String(),
   citations: Type.Optional(Type.Array(CodeCitationSchema)),
+  /** Interactive charts: the sliders and menus that passed the checks. */
+  controls: Type.Optional(Type.Array(ChartControlSchema)),
+  /** Interactive charts: states of the deterministic sample that the chart passed. */
+  sampledStates: Type.Optional(Type.Integer({ minimum: 1 })),
+  /** Interactive charts: values of the latest `ArtifactEvent`, and its version. */
+  values: Type.Optional(ChartControlValuesSchema),
+  version: Type.Optional(Type.Integer({ minimum: 1 })),
 }, { additionalProperties: false });
 export type StaticArtifact = Static<typeof StaticArtifactSchema>;
 /** A Mentat component whose contents the Tutor wrote; the description is composed by code. */
