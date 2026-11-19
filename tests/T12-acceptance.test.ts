@@ -92,6 +92,8 @@ describe('T12 acceptance: long conversations stay usable and generators get a ch
         else if (input.model === 'solver') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else if (input.model === 'reviewer') output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item };
         else if (input.model === 'summary') output = { summary: `${SUMMARY_MARKER}: interessi SQL, esempi di cucina, contesto di lavoro analista.` };
+        // The Tutor may not explain more than a few times in a row: every third answer is a question the next message replies to.
+        else if (requests.tutor.length % 3 === 0) { name = 'ask'; output = { conceptId: 'joins', intent: 'Rispondere', presentation: { message: `Domanda ${requests.tutor.length}?` }, response: { kind: 'free_text' } }; }
         else { name = 'explain'; output = { conceptId: 'joins', intent: 'Rispondere', presentation: { message: `Risposta ${requests.tutor.length}.` } }; }
         const calls = [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }];
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });

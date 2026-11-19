@@ -75,6 +75,9 @@ beforeAll(async () => {
         summaryCount += 1;
         // The model also names an attachment that does not exist, and adds a name of its own: neither may reach the stored text.
         output = { summary: `Sintesi n${summaryCount}`, attachments: [...cited.map((attachmentId) => ({ attachmentId, relevance: 'serve per gli esempi', name: 'nome-inventato.txt' })), { attachmentId: crypto.randomUUID(), relevance: 'inesistente' }] };
+      } else if (requests.tutor.length % 3 === 0) {
+        // The Tutor may not explain more than a few times in a row: every third answer is a question the next message replies to.
+        name = 'ask'; output = { conceptId: 'joins', intent: 'Rispondere', presentation: { message: `Domanda ${requests.tutor.length}?` }, response: { kind: 'free_text' } };
       } else { name = 'explain'; output = { conceptId: 'joins', intent: 'Rispondere', presentation: { message: `Risposta ${requests.tutor.length}.` } }; }
       response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
       response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);

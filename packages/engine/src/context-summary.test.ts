@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attachmentPlaceholder, planCompaction, renderSummaryText, type CompactionEntry } from './context-summary';
+import { attachmentPlaceholder, planCompaction, renderSummaryText, summaryProse, type CompactionEntry } from './context-summary';
 
 const entries = (count: number, from = 1): CompactionEntry[] => Array.from({ length: count }, (_, index) => ({
   entryId: `e${from + index}`, seq: (from + index) * 10, author: index % 2 === 0 ? 'learner' : 'tutor', action: index % 2 === 0 ? null : 'explain',
@@ -44,5 +44,13 @@ describe('attachmentPlaceholder', () => {
     expect(attachmentPlaceholder({ attachmentId: 'a', name: 'n.txt', status: 'archived' })).toBe('[allegato archiviato: n.txt]');
     expect(attachmentPlaceholder({ attachmentId: 'a', name: 'n.txt', status: 'deleted' })).toBe('[allegato cancellato: n.txt]');
     expect(attachmentPlaceholder({ attachmentId: 'a', name: 'n.txt', status: 'active' })).toBeNull();
+  });
+});
+
+describe('summaryProse', () => {
+  it('returns what the model wrote, dropping the citation block the code appended', () => {
+    const rendered = renderSummaryText('Prima.\n\nSeconda.', [{ attachmentId: 'a1', name: 'note.txt', status: 'active' }], []);
+    expect(summaryProse(rendered)).toBe('Prima.\n\nSeconda.');
+    expect(summaryProse('Senza allegati')).toBe('Senza allegati');
   });
 });
