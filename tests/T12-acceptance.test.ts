@@ -85,7 +85,7 @@ describe('T12 acceptance: long conversations stay usable and generators get a ch
         let output: unknown;
         if (input.model === 'roadmap') output = {
           version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }],
-          targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 1 }],
+          targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }],
           performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }],
         };
         else if (input.model === 'generator') output = { item };

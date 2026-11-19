@@ -73,7 +73,7 @@ export async function latestUsableSummary(client: Queryable, input: { projectId:
 export async function readSummarySources(client: Queryable, input: { projectId: string; sessionId: string | null; afterSeq: number }): Promise<SummarySourceEntry[]> {
   const entries = await client.query<{ id: string; seq: number; author: 'learner' | 'tutor'; text: string; action: string | null; answered: boolean }>(
     `SELECT e.id, e.seq, e.author, e.text, e.action,
-            EXISTS (SELECT 1 FROM tutor_entries reply WHERE reply.reply_to_entry_id = e.id) AS answered
+            EXISTS (SELECT 1 FROM tutor_entries reply WHERE reply.reply_to_entry_id = e.id AND reply.delivery_status = 'delivered') AS answered
      FROM tutor_entries e
      WHERE e.project_id = $1 AND ($2::uuid IS NULL OR e.session_id = $2) AND e.seq > $3 AND NOT e.interrupted AND e.delivery_status = 'delivered'
      ORDER BY e.seq`,
