@@ -99,6 +99,11 @@ describe('Tutor tool registry', () => {
     ['a missing row', 'artifact', { ...common, artifact: { type: 'compare', alternatives: ['A', 'B'], criteria: ['c1', 'c2'], cells: [['x', 'y']] } }],
     ['one prediction option', 'artifact', { ...common, artifact: { type: 'predict', question: 'q', options: ['a'], reveal: { text: 'r' } } }],
     ['six prediction options', 'artifact', { ...common, artifact: { type: 'predict', question: 'q', options: ['a', 'b', 'c', 'd', 'e', 'f'], reveal: { text: 'r' } } }],
+    ['a blank prediction question', 'artifact', { ...common, artifact: { type: 'predict', question: '  ', options: ['a', 'b'], reveal: { text: 'r' } } }],
+    ['a blank prediction option', 'artifact', { ...common, artifact: { type: 'predict', question: 'q', options: ['a', ' '], reveal: { text: 'r' } } }],
+    ['repeated prediction options', 'artifact', { ...common, artifact: { type: 'predict', question: 'q', options: ['Sì', ' sì'], reveal: { text: 'r' } } }],
+    ['a blank prediction result', 'artifact', { ...common, artifact: { type: 'predict', question: 'q', options: ['a', 'b'], reveal: { text: '  ' } } }],
+    ['a prediction result with a chart that is not interactive', 'artifact', { ...common, artifact: { type: 'predict', question: 'q', options: ['a', 'b'], reveal: { text: 'r', chart: { type: 'chart', goal: 'g' } } } }],
     ['a block outside the catalogue', 'artifact', { ...common, artifact: { type: 'html', source: '<script>' } }],
     ['a reversed line range', 'explain', { ...common, presentation: { message: 'm', codeRefs: [{ path: 'a.ts', startLine: 9, endLine: 3 }] } }],
     ['a reversed line range in a step', 'artifact', { ...common, artifact: { type: 'steps', steps: [{ text: 'a' }, { text: 'b', codeRefs: [{ path: 'a.ts', startLine: 9, endLine: 3 }] }] } }],
@@ -111,7 +116,8 @@ describe('Tutor tool registry', () => {
   it('accepts complete catalogue blocks at their bounds', () => {
     const steps = { type: 'steps', steps: Array.from({ length: 8 }, (_, index) => ({ text: `passo ${index}` })) };
     const compare = { type: 'compare', alternatives: ['A', 'B', 'C', 'D'], criteria: ['c1', 'c2'], cells: [['1', '2', '3', '4'], ['5', '6', '7', '8']] };
-    for (const artifact of [steps, compare, { type: 'interactive_chart', goal: 'g' }]) {
+    const predict = { type: 'predict', question: 'q', options: ['a', 'b', 'c', 'd', 'e'], reveal: { text: 'r', artifacts: [{ type: 'diagram', goal: 'g' }], chart: { type: 'interactive_chart', goal: 'g' } } };
+    for (const artifact of [steps, compare, predict, { type: 'interactive_chart', goal: 'g' }]) {
       expect(registry.parse('artifact', { ...common, artifact }).call).toEqual({ kind: 'pedagogical', action: 'artifact' });
     }
   });
