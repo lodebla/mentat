@@ -176,7 +176,7 @@ export interface SummaryAttemptRecord {
 export async function recordSummaryAttempt(pool: Pool, record: SummaryAttemptRecord): Promise<void> {
   await pool.query(
     `INSERT INTO context_summary_attempts (id, account_id, project_id, kind, attempt_number, model_config_id, outcome, failure, started_at, duration_ms, token_usage, cost_usd, cost_provenance)
-     SELECT $1, $2, p.id, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13 FROM projects p WHERE p.id = $3 AND p.account_id = $2`,
+     SELECT $1::uuid, $2::uuid, p.id, $4::text, $5::integer, $6::text, $7::text, $8::text, $9::timestamptz, $10::integer, $11::jsonb, $12::numeric, $13::text FROM projects p WHERE p.id = $3::uuid AND p.account_id = $2::uuid`,
     [randomUUID(), record.accountId, record.projectId, record.kind, record.attemptNumber, record.modelConfigId, record.outcome, record.failure ?? null, record.startedAt, record.durationMs,
       record.tokenUsage ? JSON.stringify(record.tokenUsage) : null, record.costUsd ?? null, record.costProvenance ?? null],
   );

@@ -169,6 +169,8 @@ describe('T12 acceptance: long conversations stay usable and generators get a ch
       const tools = sent.tools.map((tool) => tool.function.name);
       expect(tools.some((tool) => /session|conversation|history|messag/i.test(tool))).toBe(false);
     }
+    // The first project's own preparations (decision step, pool) must be over, or their later calls would be taken for the other project's.
+    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.every((entry) => entry.status !== 'pending') ?? false, { timeout: 60_000 }).toBe(true);
 
     // A project without chat gets no summary of the other project's conversation.
     const otherId = await approvedProject('Isolato');
