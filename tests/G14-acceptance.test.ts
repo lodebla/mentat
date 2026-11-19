@@ -114,6 +114,9 @@ describe('G14 acceptance: active attachments are usable across the whole project
     scripts.push([ask]);
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: onA.refs.sessionId!, expectedActivationVersion: 1, text: 'I miei appunti', attachments: [file('appunti.md', `# Appunti\n${NOTE_MARKER}\n`)] });
     await expect.poll(async () => (await client.getProject(projectId)).attachments?.length ?? 0, { timeout: 30_000 }).toBe(1);
+    // The Tutor turn of the first message must be over before its scripts and request count are reused on node B.
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries?.some((entry) => entry.author === 'tutor') ?? false, { timeout: 30_000 }).toBe(true);
+    expect(scripts).toHaveLength(0);
     const logicalPath = (await client.getProject(projectId)).attachments![0]!.logicalPath;
 
     const onB = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b' });

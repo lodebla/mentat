@@ -101,6 +101,114 @@ async function rebuildErasedMemory(client: PoolClient, projectId: string, eventI
   }
 }
 
+interface ErasedAttachment {
+  id: string;
+  project_id: string;
+  logical_path: string;
+}
+
+/** The attachments sent with this session's messages: learner content of the session, not of the project. */
+async function sessionAttachments(client: PoolClient, sessionId: string): Promise<ErasedAttachment[]> {
+  const result = await client.query<ErasedAttachment>(
+    `SELECT id, project_id, logical_path FROM project_attachments
+     WHERE message_entry_id IN (SELECT id FROM tutor_entries WHERE session_id = $1)`,
+    [sessionId],
+  );
+  return result.rows;
+}
+
+const idPatterns = (ids: readonly string[]): string[] => ids.map((id) => `%${id}%`);
+
+/** Administered exercises that embed a passage of an attachment: the item is immutable, so it goes with its source. */
+async function exercisesQuotingAttachments(client: PoolClient, attachments: readonly ErasedAttachment[]): Promise<string[]> {
+  if (attachments.length === 0) return [];
+  const result = await client.query<{ id: string }>(
+    'SELECT id FROM exercise_administrations WHERE project_id = ANY($1::uuid[]) AND item::text LIKE ANY($2::text[])',
+    [[...new Set(attachments.map((entry) => entry.project_id))], idPatterns(attachments.map((entry) => entry.id))],
+  );
+  return result.rows.map((row) => row.id);
+}
+
+/** Removes the entries of a projection that carry the identity or the text of a deleted attachment, keeping the rest. */
+function dropAttachmentCopies(value: unknown, attachmentIds: ReadonlySet<string>): { value: unknown; changed: boolean } {
+  if (Array.isArray(value)) {
+    let changed = false;
+    const kept: unknown[] = [];
+    for (const entry of value) {
+      const object = entry && typeof entry === 'object' ? entry as { attachmentId?: unknown; source?: { attachmentId?: unknown } } : null;
+      if ((typeof entry === 'string' && attachmentIds.has(entry)) || (object && (attachmentIds.has(String(object.attachmentId)) || attachmentIds.has(String(object.source?.attachmentId))))) {
+        changed = true;
+        continue;
+      }
+      const next = dropAttachmentCopies(entry, attachmentIds);
+      changed ||= next.changed;
+      kept.push(next.value);
+    }
+    return { value: kept, changed };
+  }
+  if (value && typeof value === 'object') {
+    let changed = false;
+    const entries = Object.entries(value).map(([key, entry]) => {
+      const next = dropAttachmentCopies(entry, attachmentIds);
+      changed ||= next.changed;
+      return [key, next.value];
+    });
+    return { value: Object.fromEntries(entries), changed };
+  }
+  return { value, changed: false };
+}
+
+/**
+ * Everything derived from the deleted attachments outside their own session: the attachment list and the passages
+ * quoted in other sessions' messages, artifacts and pool items, in the stored state and in the public history.
+ */
+async function eraseAttachmentCopies(client: PoolClient, attachments: readonly ErasedAttachment[]): Promise<void> {
+  if (attachments.length === 0) return;
+  const ids = attachments.map((entry) => entry.id);
+  const patterns = idPatterns(ids);
+  const projectIds = [...new Set(attachments.map((entry) => entry.project_id))];
+  const quotedPaths = attachments.map((entry) => JSON.stringify(entry.logical_path));
+  const labels = attachments.map((entry) => `repository:${entry.logical_path}`);
+  for (const table of ['tutor_entries', 'static_artifacts']) {
+    await client.query(
+      `UPDATE ${table} SET citations = COALESCE((SELECT jsonb_agg(citation) FROM jsonb_array_elements(citations) citation
+                                                WHERE COALESCE(citation#>>'{source,attachmentId}', '') <> ALL($2::text[])), '[]'::jsonb)
+       WHERE project_id = ANY($1::uuid[]) AND citations::text LIKE ANY($3::text[])`,
+      [projectIds, ids, patterns],
+    );
+  }
+  await client.query(
+    `UPDATE tutor_turns SET read_sources = COALESCE((SELECT jsonb_agg(source) FROM jsonb_array_elements(read_sources) source
+                                                    WHERE (source #>> '{}') <> ALL($2::text[])), '[]'::jsonb)
+     WHERE project_id = ANY($1::uuid[]) AND jsonb_array_length(read_sources) > 0`,
+    [projectIds, labels],
+  );
+  // Pool items prepared from the attachment, and any preparation whose generator or solver read it, go with it.
+  const preparations = await client.query<{ work_id: string }>(
+    `SELECT p.work_id FROM exercise_preparations p
+     WHERE p.project_id = ANY($1::uuid[])
+       AND EXISTS (SELECT 1 FROM unnest($2::text[] || $3::text[]) needle
+                   WHERE strpos(concat_ws(' ', p.draft::text, p.solver_input::text, p.solver_feedback::text, p.decision::text, p.final_item::text,
+                                          (SELECT string_agg(a.raw_output::text, ' ') FROM provider_attempts a WHERE a.exercise_preparation_work_id = p.work_id)), needle) > 0)`,
+    [projectIds, quotedPaths, ids],
+  );
+  const workIds = preparations.rows.map((row) => row.work_id);
+  if (workIds.length > 0) {
+    await client.query('DELETE FROM worker_executions WHERE work_id = ANY($1::uuid[])', [workIds]);
+    await client.query('DELETE FROM provider_attempts WHERE work_id = ANY($1::uuid[]) OR exercise_preparation_work_id = ANY($1::uuid[])', [workIds]);
+    await client.query('DELETE FROM work_items WHERE id = ANY($1::uuid[])', [workIds]);
+  }
+  const deleted = new Set(ids);
+  const events = await client.query<{ event_id: string; data: unknown }>(
+    'SELECT event_id, data FROM project_events WHERE project_id = ANY($1::uuid[]) AND data::text LIKE ANY($2::text[])',
+    [projectIds, patterns],
+  );
+  for (const row of events.rows) {
+    const cleaned = dropAttachmentCopies(row.data, deleted);
+    if (cleaned.changed) await client.query('UPDATE project_events SET data = $2::jsonb WHERE event_id = $1', [row.event_id, JSON.stringify(cleaned.value)]);
+  }
+}
+
 async function lockTarget(client: PoolClient, type: ErasureObjectType, id: string): Promise<void> {
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`mentat.erase.${type}.${id}`]);
 }
@@ -330,6 +438,7 @@ async function sessionReferenceIds(
   return [...new Set([
     ...referenceIds(rows, sessionId),
     ...await evidenceIdsForExercises(client, rows),
+    ...await exercisesQuotingAttachments(client, await sessionAttachments(client, sessionId)),
   ])];
 }
 
@@ -482,6 +591,7 @@ async function eraseSession(
   const exerciseIds = [...new Set([
     ...idsForReference(affected, 'exerciseId'),
     ...sessionExercises.rows.map((row) => row.id),
+    ...await exercisesQuotingAttachments(client, await sessionAttachments(client, sessionId)),
   ])];
   const requestedPreparations = await client.query<{ work_id: string }>('SELECT work_id FROM exercise_preparations WHERE administration_request->>\'sessionId\'=$1', [sessionId]);
   const workIds = [...new Set([...idsForReference(affected, 'workId'), ...requestedPreparations.rows.map((row) => row.work_id)])];
@@ -494,13 +604,14 @@ async function eraseSession(
   await redactLearningConcessions(client, projectIds, erasedEvidence.rows.map((row) => row.id));
   const deletedEvidenceIds = erasedEvidence.rows.map((row) => row.id);
   if (deletedEvidenceIds.length > 0) {
-    const patterns = deletedEvidenceIds.map((id) => `%${id}%`);
     await client.query(`DELETE FROM memory_snapshots WHERE project_id = ANY($1::uuid[])
-      AND (memory::text LIKE ANY($2::text[]) OR learning::text LIKE ANY($2::text[]))`, [projectIds, patterns]);
+      AND (memory::text LIKE ANY($2::text[]) OR learning::text LIKE ANY($2::text[]))`, [projectIds, deletedEvidenceIds.map((id) => `%${id}%`)]);
+  }
+  if (exerciseIds.length > 0) {
     const snapshots = await client.query<{ event_id: string; data: unknown }>(
       `SELECT event_id, data FROM project_events WHERE project_id = ANY($1::uuid[])
        AND (data::text LIKE ANY($2::text[]) OR data::text LIKE ANY($3::text[]))`,
-      [projectIds, patterns, exerciseIds.map((id) => `%${id}%`)],
+      [projectIds, deletedEvidenceIds.map((id) => `%${id}%`), exerciseIds.map((id) => `%${id}%`)],
     );
     for (const row of snapshots.rows) {
       const filtered = eraseExerciseProjections(row.data, new Set(exerciseIds), new Set(deletedEvidenceIds));
@@ -546,10 +657,13 @@ async function eraseSession(
   );
   await client.query("UPDATE tutor_turns SET read_sources='[]'::jsonb WHERE session_id=$1", [sessionId]);
   // Erase queued text and ask-answer links as well as already delivered conversation entries.
-  // Attachments sent with this session's messages are learner content of the session: erase them too.
-  const erasedAttachments = await client.query<{ account_id: string }>(
-    `DELETE FROM project_attachments WHERE message_entry_id IN (SELECT id FROM tutor_entries WHERE session_id=$1) RETURNING account_id`, [sessionId]);
-  if (erasedAttachments.rows[0]) await deleteUnreferencedContents(client, erasedAttachments.rows[0].account_id);
+  // Attachments sent with this session's messages are learner content of the session: erase them too,
+  // with every copy of their identity, text and passages that other sessions, pools and snapshots hold.
+  const erasedAttachments = await sessionAttachments(client, sessionId);
+  await client.query('DELETE FROM project_attachments WHERE id = ANY($1::uuid[])', [erasedAttachments.map((entry) => entry.id)]);
+  await eraseAttachmentCopies(client, erasedAttachments);
+  const attachmentAccount = await client.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id = ANY($1::uuid[]) LIMIT 1', [erasedAttachments.map((entry) => entry.project_id)]);
+  if (attachmentAccount.rows[0]) await deleteUnreferencedContents(client, attachmentAccount.rows[0].account_id);
   await client.query('DELETE FROM tutor_entries WHERE session_id=$1', [sessionId]);
   // Confirmed node reads can copy evidence from the erased session into another turn.
   await client.query("UPDATE tutor_turns SET confirmed_reads='[]'::jsonb WHERE project_id=ANY($1::uuid[])", [projectIds]);

@@ -14,7 +14,7 @@ const SECOND_LINE = 'return ms * 3 + 41_07;';
 const ATTACHMENT_MARKER = 'allegatoNuovo_5d2b';
 const performanceId = crypto.randomUUID();
 
-type Scenario = 'quote' | 'where' | 'where-missing';
+type Scenario = 'quote' | 'where' | 'where-missing' | 'where-twins' | 'where-allegati';
 let scenario: Scenario = 'quote';
 let environment: TestEnvironment;
 let client: MentatClient;
@@ -23,6 +23,8 @@ let cookie = '';
 const previousRepositoryRoot = process.env.MENTAT_REPOSITORY_ROOT;
 /** Generator requests that offered the read tools, by item ID (the preparation work). */
 const generatorReadOffers = new Map<string, number>();
+/** What the solver received for each request, as parsed from its input. */
+const solverRequests: DraftRequest[] = [];
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -33,12 +35,24 @@ const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   return response;
 };
 
-interface DraftRequest { itemId?: string; level?: number; difficultyBand?: string; draft?: object; repositoryReads?: unknown[] }
+interface DraftRequest { itemId?: string; level?: number; difficultyBand?: string; draft?: object; repositoryReads?: unknown[]; options?: { id: string; text: string; codeRef?: { path: string; startLine?: number; endLine?: number } }[] }
 const common = (request: DraftRequest, itemId: string) => ({ itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: request.difficultyBand ?? 'intermediate',
   level: request.level ?? 1, estimatedDurationSeconds: 60, version: 1, status: 'draft' });
 const draftFor = (request: DraftRequest, itemId: string): object => scenario === 'quote'
   ? { ...common(request, itemId), type: 'multiple_choice', prompt: 'Nella riga citata, quanto vale il risultato per ms = 1?', codeRefs: [{ path: 'src/replica.ts', startLine: 2, endLine: 2 }],
     options: [{ id: 'o1', text: '4110', correct: true }, { id: 'o2', text: '3', correct: false }, { id: 'o3', text: '4107', correct: false }] }
+  : scenario === 'where-twins'
+  ? { ...common(request, itemId), type: 'multiple_choice', prompt: 'Quale funzione esegue i lavori in coda?', options: [
+    { id: 'o1', text: 'handle()', correct: true, codeRef: { path: 'src/jobs.ts', startLine: 1, endLine: 1 } },
+    { id: 'o2', text: 'handle()', correct: false, codeRef: { path: 'src/http.ts', startLine: 1, endLine: 1 } },
+    { id: 'o3', text: 'README.md', correct: false, codeRef: { path: 'README.md' } },
+  ] }
+  : scenario === 'where-allegati'
+  ? { ...common(request, itemId), type: 'multiple_choice', prompt: 'In quale cartella degli esempi si trova la demo?', options: [
+    { id: 'o1', text: 'esempi', correct: true, codeRef: { path: 'allegati/esempi' } },
+    { id: 'o2', text: 'altri', correct: false, codeRef: { path: 'allegati/altri' } },
+    { id: 'o3', text: 'vari', correct: false, codeRef: { path: 'allegati/vari' } },
+  ] }
   : { ...common(request, itemId), type: 'multiple_choice', prompt: 'Dove si calcola il ritardo della replica?', options: [
     { id: 'o1', text: `${SOURCE_MARKER}()`, correct: true, codeRef: { path: 'src/replica.ts', startLine: 1, endLine: 3 } },
     { id: 'o2', text: 'README.md', correct: false, codeRef: { path: 'README.md' } },
@@ -69,6 +83,7 @@ const provider = createServer((request, response) => {
         call = { name: 'read_file', args: { path: 'src/replica.ts' } };
       } else call = { name: 'submit_exercise_draft', args: { item: draftFor(data, itemId) } };
     } else if (offered.includes('submit_solver_feedback')) {
+      solverRequests.push(data);
       call = offered.includes('read_file') && !data.repositoryReads ? { name: 'list_files', args: { path: '' } }
         : { name: 'submit_solver_feedback', args: { answer: 'o1', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false } };
     } else if (offered.includes('submit_exercise_decision')) {
@@ -114,7 +129,15 @@ describe('G11 exercises on the code', () => {
     git('config', 'user.email', 'learner@example.test');
     git('config', 'user.name', 'Learner');
     writeFileSync(join(source, 'README.md'), '# Replica demo\n');
+    mkdirSync(join(source, 'allegati', 'esempi'), { recursive: true });
+    mkdirSync(join(source, 'allegati', 'altri'), { recursive: true });
     writeFileSync(join(source, 'docs', 'guide.md'), '# Guida\n');
+    writeFileSync(join(source, 'src', 'http.ts'), 'export function handle() { return "http"; }\n');
+    writeFileSync(join(source, 'src', 'jobs.ts'), 'export function handle() { return "jobs"; }\n');
+    writeFileSync(join(source, 'allegati', 'esempi', 'demo.ts'), 'export const demo = 1;\n');
+    writeFileSync(join(source, 'allegati', 'altri', 'note.ts'), 'export const note = 2;\n');
+    mkdirSync(join(source, 'allegati', 'vari'), { recursive: true });
+    writeFileSync(join(source, 'allegati', 'vari', 'extra.ts'), 'export const extra = 3;\n');
     writeFileSync(join(source, 'src', 'replica.ts'), `export function ${SOURCE_MARKER}(ms: number): number {\n  ${SECOND_LINE}\n}\n`);
     git('add', '.');
     git('commit', '-m', 'fixture');
@@ -228,5 +251,35 @@ describe('G11 exercises on the code', () => {
     const later = await client.getExercise(projectId, next.refs.exerciseId!);
     expect(later.item).toMatchObject({ version: 1, prompt: before.item?.prompt, snapshotId: before.item?.snapshotId, codeExcerpts: before.item?.codeExcerpts });
     expect(JSON.stringify(later)).not.toContain(ATTACHMENT_MARKER);
+  }, 300_000);
+
+  it('gives the solver the code reference of every option, so identical option texts stay distinguishable, and never the answer', async () => {
+    scenario = 'where-twins';
+    const projectId = await approvedProject('Opzioni gemelle', true);
+    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.some((entry) => entry.status === 'admitted'), { timeout: 120_000 }).toBe(true);
+    // Only this scenario's solver requests count: earlier projects may still be refilling their pools.
+    const twins = solverRequests.filter((request) => request.options?.some((option) => option.text === 'handle()'));
+    expect(twins.length).toBeGreaterThan(0);
+    for (const request of twins) {
+      expect(request.options!.map((option) => option.codeRef).sort((a, b) => (a?.path ?? '').localeCompare(b?.path ?? ''))).toEqual([
+        { path: 'README.md' }, { path: 'src/http.ts', startLine: 1, endLine: 1 }, { path: 'src/jobs.ts', startLine: 1, endLine: 1 }]);
+      expect(JSON.stringify(request)).not.toMatch(/"correct"/);
+    }
+    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const exercise = await client.getExercise(projectId, receipt.refs.exerciseId!);
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'easy' });
+    await expect.poll(async () => (await client.getExercise(projectId, exercise.exerciseId)).phase, { timeout: 30_000 }).toBe('evaluated');
+    expect(await client.getExercise(projectId, exercise.exerciseId)).toMatchObject({ evidence: { outcome: 'pass' } });
+  }, 300_000);
+
+  it('admits «Dove succede?» whose options are repository folders under allegati/, keeping their own path and snapshot', async () => {
+    scenario = 'where-allegati';
+    const projectId = await approvedProject('Cartelle sotto allegati', true);
+    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.some((entry) => entry.status === 'admitted'), { timeout: 120_000 }).toBe(true);
+    const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const exercise = await client.getExercise(projectId, receipt.refs.exerciseId!);
+    expect(exercise.item?.snapshotId).toEqual(expect.any(String));
+    expect(exercise.item?.options?.map((option) => option.codeRef)).toEqual(expect.arrayContaining([{ path: 'allegati/esempi' }, { path: 'allegati/altri' }, { path: 'allegati/vari' }]));
   }, 300_000);
 });
