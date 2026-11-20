@@ -103,6 +103,38 @@ describe('T15 «Riformula»', () => {
     if (provider.listening) { const closed = once(provider, 'close'); provider.close(); await closed; }
   }, 60_000);
 
+  it('counts the choices of the recent window, from the injected clock, and passes them to the next calls', async () => {
+    const { projectId, sessionId } = await studying('Finestra');
+    await say(projectId, sessionId, 'Spiegami', explain(ORIGINAL));
+    const original = (await conversation(projectId)).entries.find((entry) => entry.text === ORIGINAL)!;
+    await rephrase(projectId, sessionId, original.entryId, 'shorter', explain('Breve uno.'));
+    await rephrase(projectId, sessionId, original.entryId, 'shorter', explain('Breve due.'));
+    // The choice being answered is already counted: the Tutor sees what the learner has been choosing, this one included.
+    expect(contextOf(tutorBodies.at(-1)!)).toMatchObject({ riformulazioni_recenti: { giorni: WINDOW_DAYS, scelte: { 'più breve': 2 } } });
+
+    now = new Date(now.getTime() + DAY);
+    await environment.restart();
+    connect();
+    await rephrase(projectId, sessionId, original.entryId, 'example', explain('Esempio uno.'));
+    await say(projectId, sessionId, 'Continua', explain('Seguito ordinario.'));
+    expect(contextOf(tutorBodies.at(-1)!)).toMatchObject({ riformulazioni_recenti: { giorni: WINDOW_DAYS, scelte: { 'più breve': 2, 'con un esempio': 1 } } });
+
+    // Two and a half days after the first two choices they leave the window; the one of a day and a half ago stays.
+    now = new Date(now.getTime() + 1.5 * DAY);
+    await environment.restart();
+    connect();
+    await say(projectId, sessionId, 'Ancora', { name: 'ask', args: { conceptId: 'node-a', intent: 'Verificare', presentation: { message: 'Proviamo?' }, response: { kind: 'free_text' } } });
+    const recent = contextOf(tutorBodies.at(-1)!).riformulazioni_recenti as { scelte: Record<string, number> };
+    expect(recent.scelte).toEqual({ 'con un esempio': 1 });
+    // Without a choice in the window nothing is passed, and the log still holds every choice with its link.
+    now = new Date(now.getTime() + 3 * DAY);
+    await environment.restart();
+    connect();
+    await say(projectId, sessionId, 'Dopo', explain('Dopo molto tempo.'));
+    expect(contextOf(tutorBodies.at(-1)!)).not.toHaveProperty('riformulazioni_recenti');
+    expect((await conversation(projectId)).entries.filter((entry) => entry.choice !== undefined && entry.rephraseOf === original.entryId)).toHaveLength(3);
+  }, 240_000);
+
   it('links the choice and the new explanation to the original, refuses what is not a Tutor message of the session', async () => {
     const { projectId, sessionId } = await studying('Collegamenti');
     await say(projectId, sessionId, 'Spiegami la replica', explain(ORIGINAL));
@@ -144,38 +176,6 @@ describe('T15 «Riformula»', () => {
     await expect.poll(async () => (await conversation(projectId)).status, { timeout: 30_000 }).toBe('failed');
     expect(JSON.stringify(await conversation(projectId))).not.toContain('Quarta ordinaria.');
   }, 180_000);
-
-  it('counts the choices of the recent window, from the injected clock, and passes them to the next calls', async () => {
-    const { projectId, sessionId } = await studying('Finestra');
-    await say(projectId, sessionId, 'Spiegami', explain(ORIGINAL));
-    const original = (await conversation(projectId)).entries.find((entry) => entry.text === ORIGINAL)!;
-    await rephrase(projectId, sessionId, original.entryId, 'shorter', explain('Breve uno.'));
-    await rephrase(projectId, sessionId, original.entryId, 'shorter', explain('Breve due.'));
-    // The choice being answered is already counted: the Tutor sees what the learner has been choosing, this one included.
-    expect(contextOf(tutorBodies.at(-1)!)).toMatchObject({ riformulazioni_recenti: { giorni: WINDOW_DAYS, scelte: { 'più breve': 2 } } });
-
-    now = new Date(now.getTime() + DAY);
-    await environment.restart();
-    connect();
-    await rephrase(projectId, sessionId, original.entryId, 'example', explain('Esempio uno.'));
-    await say(projectId, sessionId, 'Continua', explain('Seguito ordinario.'));
-    expect(contextOf(tutorBodies.at(-1)!)).toMatchObject({ riformulazioni_recenti: { giorni: WINDOW_DAYS, scelte: { 'più breve': 2, 'con un esempio': 1 } } });
-
-    // Two and a half days after the first two choices they leave the window; the one of a day and a half ago stays.
-    now = new Date(now.getTime() + 1.5 * DAY);
-    await environment.restart();
-    connect();
-    await say(projectId, sessionId, 'Ancora', { name: 'ask', args: { conceptId: 'node-a', intent: 'Verificare', presentation: { message: 'Proviamo?' }, response: { kind: 'free_text' } } });
-    const recent = contextOf(tutorBodies.at(-1)!).riformulazioni_recenti as { scelte: Record<string, number> };
-    expect(recent.scelte).toEqual({ 'con un esempio': 1 });
-    // Without a choice in the window nothing is passed, and the log still holds every choice with its link.
-    now = new Date(now.getTime() + 3 * DAY);
-    await environment.restart();
-    connect();
-    await say(projectId, sessionId, 'Dopo', explain('Dopo molto tempo.'));
-    expect(contextOf(tutorBodies.at(-1)!)).not.toHaveProperty('riformulazioni_recenti');
-    expect((await conversation(projectId)).entries.filter((entry) => entry.choice !== undefined && entry.rephraseOf === original.entryId)).toHaveLength(3);
-  }, 240_000);
 
   it('«con un diagramma» goes through the real path of the artifacts and the Tutor is told the choice', async () => {
     const { projectId, sessionId } = await studying('Diagramma');
