@@ -18,6 +18,7 @@ let projectId = '';
 let sessionId = '';
 let cookie = '';
 const item = { itemId: 'browser-t15', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: 'Quale join conserva tutte le righe a sinistra?', options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 45, version: 1, status: 'draft' };
+let generated = 0;
 const tutorScript: Call[] = [];
 let releaseArtifact: () => void = () => undefined;
 let artifactGate: Promise<void> = Promise.resolve();
@@ -28,8 +29,10 @@ test.beforeAll(async ({ baseURL }) => {
     let body = '';
     request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
     request.on('end', () => {
-      const input = JSON.parse(body) as { tools: { function: { name: string } }[] };
+      const input = JSON.parse(body) as { tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
       const names = input.tools.map((tool) => tool.function.name);
+      const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
+      const userText = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
       let name = names[0]!;
       let output: unknown;
       let wait: Promise<void> = Promise.resolve();
@@ -47,9 +50,9 @@ test.beforeAll(async ({ baseURL }) => {
       ], targets: [
         { id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 },
       ], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] };
-      else if (name === 'submit_exercise_draft') output = { item };
+      else if (name === 'submit_exercise_draft') output = { item: { ...item, itemId: `t15-${++generated}` } };
       else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
-      else output = { decision: 'keep', rationale: 'Esercizio determinabile.', unresolvedSubstantialIssue: false, item };
+      else output = { decision: 'keep', rationale: 'Esercizio determinabile.', unresolvedSubstantialIssue: false, item: (JSON.parse(userText) as { draft: object }).draft };
       void wait.then(() => {
         response.writeHead(200, { 'content-type': 'text/event-stream' });
         response.write(`data: ${JSON.stringify({ id: 't15', object: 'chat.completion.chunk', created: 1, model: 't15', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
@@ -228,7 +231,7 @@ test('during an exercise ↻ is hidden and refused, and it comes back with the r
   const buttons = page.getByRole('button', { name: 'Riformula', exact: true });
   await expect(buttons.first()).toBeAttached();
   await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-  await expect.poll(async () => ((await client.getProject(projectId)).exercisePreparations ?? [])[0], { timeout: 60_000 }).toMatchObject({ status: 'admitted' });
+  await expect.poll(async () => ((await client.getProject(projectId)).exercisePreparations ?? []).map((preparation) => preparation.status), { timeout: 30_000 }).toContain('admitted');
   await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
   const panel = page.getByTestId('exercise-panel');
   await expect(panel).toBeVisible();
