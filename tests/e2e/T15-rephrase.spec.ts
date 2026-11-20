@@ -159,6 +159,9 @@ test('with the keyboard: the choice is a message at the end, the explanation lin
   await page.keyboard.press('Escape');
   await expect(latest).toHaveAttribute('aria-expanded', 'false');
   await expect(choices).toHaveCount(0);
+  // Escape closed the menu only: the study screen (a modal dialog) is still there and the focus is back on ↻.
+  await expect(page.getByLabel('Messaggio al Tutor')).toBeVisible();
+  await expect(latest).toBeFocused();
   await page.keyboard.press('Enter');
   await page.keyboard.press('Tab');
   await expect(choices.getByRole('button', { name: 'più breve' })).toBeFocused();
