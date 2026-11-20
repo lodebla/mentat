@@ -1,7 +1,7 @@
 // T15: ↻ «Riformula» on the real messages of the conversation: keyboard, earlier messages, phone, artifact loading, exercises.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const performanceId = crypto.randomUUID();
@@ -166,6 +166,8 @@ test('with the keyboard: the choice is a message at the end, the explanation lin
   await expect(choices.getByRole('button', { name: 'con un esempio' })).toBeFocused();
   tutorScript.push(explain('Esempio: due tabelle con una chiave comune.'));
   await page.keyboard.press('Enter');
+  // The menu closes with the choice: the focus does not fall to the page, it stays on ↻ (the study screen is a modal dialog).
+  await expect(latest).toBeFocused();
 
   // The server fact first: the choice, linked to the original, then the new explanation.
   const original = before.find((entry) => entry.text === SECOND)!;
@@ -181,6 +183,8 @@ test('with the keyboard: the choice is a message at the end, the explanation lin
   await expect(shown.last()).toContainText('Esempio: due tabelle con una chiave comune.');
   await expect(page.getByText(SECOND, { exact: true })).toHaveCount(1);
   await expect(holder(buttons.last())).toHaveCSS('opacity', '1');
+  // ↻ of the answered message kept the focus; once it moves away the earlier ↻ is hidden again.
+  await page.getByLabel('Messaggio al Tutor').focus();
   await expect(holder(buttons.nth(-2))).toHaveCSS('opacity', '0');
 });
 
@@ -245,4 +249,45 @@ test('during an exercise ↻ is hidden and refused, and it comes back with the r
   await panel.getByTestId('exercise-difficulty-easy').click();
   await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'evaluated').length, { timeout: 30_000 }).toBe(1);
   await expect(buttons.first()).toBeAttached();
+});
+
+test('two overlapping choices keep a command each: the retry of the one whose answer was lost repeats its own commandId', async ({ page, baseURL }) => {
+  await openChat(page, baseURL!);
+  const all = await entries();
+  const tutorEntries = all.filter((entry) => entry.author === 'tutor');
+  const first = tutorEntries.at(-2)!;
+  const second = tutorEntries.at(-1)!;
+  const buttons = page.getByRole('button', { name: 'Riformula', exact: true });
+  const sent: { commandId: string; entryId: string; choice: string; route: Route }[] = [];
+  await page.route('**/commands/rephrase_tutor_entry', (route) => {
+    const body = JSON.parse(route.request().postData()!) as { commandId: string; entryId: string; choice: string };
+    sent.push({ ...body, route });
+  });
+  const choose = async (index: number, label: string) => {
+    await buttons.nth(index).click();
+    await page.getByRole('group', { name: 'Forma della riformulazione' }).getByRole('button', { name: label }).click();
+  };
+  tutorScript.push(explain('Prima riformulata.'), explain('Seconda riformulata.'));
+  // A (on the earlier message) and B (on the latest) are both in flight when the first answer arrives.
+  await choose(-2, 'più breve');
+  await choose(-1, 'con un esempio');
+  await expect.poll(() => sent.length, { timeout: 30_000 }).toBe(2);
+  const a = sent.find((request) => request.entryId === first.entryId)!;
+  const b = sent.find((request) => request.entryId === second.entryId)!;
+  expect(a.commandId).not.toBe(b.commandId);
+  await a.route.continue();
+  await expect.poll(async () => (await entries()).filter((entry) => entry.choice === 'shorter' && entry.rephraseOf === first.entryId).length, { timeout: 30_000 }).toBe(1);
+  // B reaches the server but its answer is lost on the way back.
+  await b.route.fetch();
+  await b.route.abort('failed');
+  await expect(page.getByText('La riformulazione non è stata inviata. Riprova.')).toBeVisible();
+  const choicesOfB = async () => (await entries()).filter((entry) => entry.choice === 'example' && entry.rephraseOf === second.entryId);
+  await expect.poll(async () => (await choicesOfB()).length, { timeout: 30_000 }).toBe(1);
+  // The retry of the same choice repeats the command: the server answers with the stored receipt and records nothing more.
+  await page.unroute('**/commands/rephrase_tutor_entry');
+  const retried = page.waitForRequest((request) => request.url().includes('/commands/rephrase_tutor_entry'));
+  await choose(-1, 'con un esempio');
+  expect((JSON.parse((await retried).postData()!) as { commandId: string }).commandId).toBe(b.commandId);
+  await expect.poll(async () => (await entries()).filter((entry) => entry.author === 'tutor').length, { timeout: 30_000 }).toBeGreaterThanOrEqual(tutorEntries.length + 2);
+  expect(await choicesOfB()).toHaveLength(1);
 });
