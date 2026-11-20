@@ -15,7 +15,7 @@ interface PoolRow {
   unlock_ordinal: number | null; band: ExerciseDifficultyBand | null;
 }
 
-const poolRows = (client: PoolClient, projectId: string, where: string, parameters: unknown[]) => client.query<PoolRow>(
+const poolRows = (client: Pool | PoolClient, projectId: string, where: string, parameters: unknown[]) => client.query<PoolRow>(
   `SELECT work_id, item_id, target_id, target_revision, level, unlock_ordinal, final_item->>'difficultyBand' AS band
    FROM exercise_preparations WHERE project_id = $1 AND status = 'admitted' AND item_id IS NOT NULL AND ${where} ORDER BY completed_at, work_id`, [projectId, ...parameters]);
 
@@ -148,7 +148,33 @@ export async function retireItemsForRevisionChange(client: PoolClient, input: { 
   for (const { itemId, currentRevision } of retirements) {
     const item = pool.rows.find((row) => row.item_id === itemId)!;
     const retired = await retireItem(client, { accountId: input.accountId, projectId: input.projectId, now: input.now, causedBy: input.causedBy, replacementCommandId: randomUUID(), reason: 'revision_changed', note: null, newRevision: currentRevision, item });
+    if (retired) retiredItems += 1;
     if (retired?.replacementWorkId) queued.push(retired.replacementWorkId);
   }
-  return queued;
+  return { retired: retiredItems, queued };
+}
+
+/** Admitted pool items that cite the attachment (their embedded excerpts name it) and are not retired yet. */
+const citingRows = (client: Pool | PoolClient, projectId: string, attachmentId: string) => poolRows(client, projectId,
+  `position($2 in final_item::text) > 0 AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = exercise_preparations.project_id AND r.item_id = exercise_preparations.item_id)`, [attachmentId]);
+
+export async function countItemsCitingAttachment(client: Pool | PoolClient, projectId: string, attachmentId: string): Promise<number> {
+  return (await citingRows(client, projectId, attachmentId)).rowCount ?? 0;
+}
+
+/**
+ * Archiving a source retires every pool item that cites it as `source_archived`, each with one replacement for the same target, level and band:
+ * the replacement is an ordinary preparation, so it never receives the retired item or the archived passage, and it does not count as a dispute.
+ * Evidences and the administrations already shown keep their own copy. The caller holds the project lock, has archived the attachment in the
+ * same transaction and hands the returned works to the queue after COMMIT.
+ */
+export async function retireItemsForArchivedSource(client: PoolClient, input: { accountId: string; projectId: string; attachmentId: string; now: Date; causedBy: string | null }): Promise<{ retired: number; queued: string[] }> {
+  const queued: string[] = [];
+  let retiredItems = 0;
+  for (const item of (await citingRows(client, input.projectId, input.attachmentId)).rows) {
+    const retired = await retireItem(client, { accountId: input.accountId, projectId: input.projectId, now: input.now, causedBy: input.causedBy, replacementCommandId: randomUUID(), reason: 'source_archived', note: null, newRevision: null, item });
+    if (retired) retiredItems += 1;
+    if (retired?.replacementWorkId) queued.push(retired.replacementWorkId);
+  }
+  return { retired: retiredItems, queued };
 }

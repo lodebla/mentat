@@ -297,4 +297,61 @@ describe('E17 acceptance: archiving an attachment retires and replaces the items
     expect(JSON.stringify(evaluated.item?.codeExcerpts)).toContain(NOTE_MARKER);
     for (const request of roleRequests.slice(mark)) expect(request.body).not.toContain(NOTE_MARKER);
   }, 600_000);
+
+  it('does not reinstate retired items when the source comes back, and answers an item of the pool that never cites it', async () => {
+    const { projectId, attachment, opened, citing } = await citedAttachment('Il ripristino non reintegra');
+    expect((await archive(projectId, attachment.attachmentId)).status).toBeLessThan(300);
+    await closeEasy(projectId, opened);
+    const settled = await settledPreparations(projectId);
+    const retired = settled.filter((entry) => entry.retirement?.reason === 'source_archived').map((entry) => entry.itemId);
+    expect([...citing].sort()).toEqual(retired.filter((itemId): itemId is string => itemId !== null && citing.includes(itemId)).sort());
+    // G15 will restore the file; here the row is put back by hand: nothing else may change.
+    await database.pool.query("UPDATE project_attachments SET status = 'active', archived_at = NULL WHERE id = $1", [attachment.attachmentId]);
+    const stillRetired = (await client.getProject(projectId)).exercisePreparations!.filter((entry) => entry.retirement?.reason === 'source_archived').map((entry) => entry.itemId);
+    expect(stillRetired.sort()).toEqual(retired.sort());
+    const next = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const item = (await client.getExercise(projectId, next.refs.exerciseId!)).item!;
+    expect(citing).not.toContain(item.itemId);
+    expect(retired).not.toContain(item.itemId);
+  }, 600_000);
+
+  it('previews and archives with the public contract: unknown or foreign attachments are not found, a repeated command replays, a second archive conflicts and the Tutor cannot read the file any more', async () => {
+    const projectId = await approvedProject('Contratto dell’archiviazione');
+    const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' });
+    await say(projectId, session.refs.sessionId!, 1, 'Ecco i miei appunti', [file('appunti.md', NOTE_TEXT)]);
+    const attachment = (await client.getProject(projectId)).attachments![0]!;
+    expect(await impact(projectId, attachment.attachmentId)).toMatchObject({ attachmentId: attachment.attachmentId, status: 'active' });
+    expect(await client.getAttachmentArchiveImpact(projectId, attachment.attachmentId)).toMatchObject({ replacedExercises: expect.any(Number), openExercises: [], notice: expect.stringContaining('storico') });
+
+    const unknown = crypto.randomUUID();
+    expect((await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/attachments/${unknown}/archive-impact`)).status).toBe(404);
+    expect((await archive(projectId, unknown)).status).toBe(404);
+    const created = await client.createAccount({ email: 'e17-other@example.test', password: 'a-long-e17-other-password', birthYear: 1991 });
+    const login = await fetch(`${environment.baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: created.email, password: 'a-long-e17-other-password' }) });
+    const foreign = { cookie: login.headers.get('set-cookie')?.split(';', 1)[0] ?? '' };
+    expect((await fetch(`${environment.baseUrl}/api/projects/${projectId}/attachments/${attachment.attachmentId}/archive-impact`, { headers: foreign })).status).toBe(404);
+    expect((await fetch(`${environment.baseUrl}/api/projects/${projectId}/commands/archive_attachment`, { method: 'POST', headers: { ...foreign, 'content-type': 'application/json' }, body: JSON.stringify({ commandId: newCommandId(), attachmentId: attachment.attachmentId }) })).status).toBe(404);
+    expect((await client.getProject(projectId)).attachments![0]!.status).toBe('active');
+
+    const commandId = newCommandId();
+    const body = JSON.stringify({ commandId, attachmentId: attachment.attachmentId });
+    const post = (text: string) => authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/commands/archive_attachment`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: text });
+    const first = await post(body);
+    expect(first.status).toBe(200);
+    const receipt = await first.json();
+    expect(await (await post(body)).json()).toEqual(receipt);
+    const again = await archive(projectId, attachment.attachmentId);
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ conflictType: 'attachment_already_archived' });
+    expect((await post(JSON.stringify({ commandId, attachmentId: unknown }))).status).toBe(409);
+    expect((await client.getProject(projectId)).attachments![0]).toMatchObject({ status: 'archived' });
+    expect(await impact(projectId, attachment.attachmentId)).toMatchObject({ status: 'archived' });
+    expect(await wholeHistory(projectId)).toContain('attachment_archived');
+
+    // The Tutor is no longer offered the file, and nothing it asks reaches it.
+    const mark = tutorRequests.length;
+    scripts.push([read('allegati/appunti.md')], [explain('replica')]);
+    await say(projectId, session.refs.sessionId!, 1, 'Rileggi gli appunti');
+    expect(tutorRequests.slice(mark).some((request) => request.includes(NOTE_MARKER))).toBe(false);
+  }, 600_000);
 });
