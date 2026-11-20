@@ -12,6 +12,8 @@ export interface SeenExercise {
   readonly type: string;
   readonly prompt: string;
   readonly options?: readonly string[];
+  /** Matching: the elements of the left column, whose right-hand options are `options`. */
+  readonly leftItems?: readonly string[];
   readonly outcome: string;
   readonly errors?: {
     readonly chosenWrong?: readonly string[];
@@ -60,8 +62,21 @@ export function relevantTargets(roadmap: RoadmapShape, targetId: string): { targ
 
 interface HistoryRow { item_id: string; item: unknown; target_id: string; answer: unknown; evidence_id: string | null; outcome: string | null; criteria: unknown; detail: unknown }
 
+const textById = (entries: unknown): Map<string, string> => new Map(Array.isArray(entries) ? entries.flatMap((entry): [string, string][] => { const option = record(entry); return typeof option?.id === 'string' && typeof option.text === 'string' ? [[option.id, option.text]] : []; }) : []);
+
+/** The wrong pairs of a matching exercise and the wrong spaces of a completion one, in words: what the corrector kept in `detail`, read with the texts of the item. */
+function closedErrors(item: Record<string, unknown>, detail: Record<string, unknown> | undefined): string[] {
+  const matches = Array.isArray(detail?.matches) ? detail.matches.flatMap((entry) => { const match = record(entry); return match ? [match] : []; }) : [];
+  const left = textById(item.leftItems);
+  const right = textById(item.rightOptions);
+  const wrongPairs = matches.filter((match) => match.selectedRightId !== match.correctRightId).map((match) => `${left.get(String(match.leftId)) ?? String(match.leftId)} → ${match.selectedRightId === null ? 'nessuna scelta' : right.get(String(match.selectedRightId)) ?? String(match.selectedRightId)}`);
+  const completions = Array.isArray(detail?.completions) ? detail.completions.flatMap((entry) => { const completion = record(entry); return completion ? [completion] : []; }) : [];
+  const wrongSpaces = completions.filter((completion) => completion.met === false).map((completion) => `spazio ${String(completion.spaceId)}: ${typeof completion.answer === 'string' ? `«${completion.answer}»` : 'vuoto'}`);
+  return [...wrongPairs, ...wrongSpaces].map(clip);
+}
+
 /** The learner's exercises on the given targets, most recent first, with what went wrong; only this account's, only this project's. */
-export async function readGenerationHistory(pool: Pool, input: { accountId: string; projectId: string; roadmap: RoadmapShape | null; targetId: string }): Promise<GenerationHistory> {
+export async function readGenerationHistory(pool: Pick<Pool, 'query'>, input: { accountId: string; projectId: string; roadmap: RoadmapShape | null; targetId: string }): Promise<GenerationHistory> {
   const { targetIds, terms } = input.roadmap ? relevantTargets(input.roadmap, input.targetId) : { targetIds: [input.targetId], terms: [] };
   const result = await pool.query<HistoryRow>(
     `SELECT a.id AS item_id, a.item, a.target_id, a.answer, e.id AS evidence_id, e.outcome, e.criteria, e.detail
@@ -74,11 +89,12 @@ export async function readGenerationHistory(pool: Pool, input: { accountId: stri
   const seenExercises = result.rows.flatMap((row): SeenExercise[] => {
     const item = record(row.item);
     if (!item || typeof item.prompt !== 'string') return [];
-    const options = Array.isArray(item.options) ? item.options.flatMap((option) => typeof record(option)?.text === 'string' ? [record(option)!.text as string] : []) : [];
+    const options = [...textById(item.options ?? item.rightOptions).values()];
+    const leftItems = [...textById(item.leftItems).values()];
     const detail = record(row.detail);
     const answer = record(row.answer);
     const wrongIds = new Set([...texts(detail?.incorrectSelectedOptionIds), ...(row.outcome !== 'pass' && typeof detail?.selectedOptionId === 'string' ? [detail.selectedOptionId] : [])]);
-    const chosenWrong = Array.isArray(item.options) ? item.options.flatMap((option) => { const entry = record(option); return entry && wrongIds.has(String(entry.id)) && typeof entry.text === 'string' ? [clip(entry.text)] : []; }) : [];
+    const chosenWrong = [...(Array.isArray(item.options) ? item.options.flatMap((option) => { const entry = record(option); return entry && wrongIds.has(String(entry.id)) && typeof entry.text === 'string' ? [clip(entry.text)] : []; }) : []), ...closedErrors(item, detail)];
     const misconceptions = Array.isArray(detail?.misconceptions) ? detail.misconceptions.flatMap((entry) => typeof record(entry)?.text === 'string' ? [clip(record(entry)!.text as string)] : []) : [];
     const failed = new Set(Array.isArray(row.criteria) ? row.criteria.flatMap((entry) => record(entry)?.met === false ? [String(record(entry)!.id)] : []) : []);
     const criteria = record(item.evaluation)?.criteria;
@@ -88,8 +104,61 @@ export async function readGenerationHistory(pool: Pool, input: { accountId: stri
     exerciseIds.push(row.item_id);
     return [{
       itemId: typeof item.itemId === 'string' ? item.itemId : row.item_id, targetId: row.target_id, type: String(item.type), prompt: clip(item.prompt),
-      ...(options.length ? { options: options.map(clip) } : {}), outcome: row.outcome ?? 'not_evaluated', ...(Object.keys(errors).length ? { errors } : {}),
+      ...(options.length ? { options: options.map(clip) } : {}), ...(leftItems.length ? { leftItems: leftItems.map(clip) } : {}), outcome: row.outcome ?? 'not_evaluated', ...(Object.keys(errors).length ? { errors } : {}),
     }];
   });
   return { seenExercises, exerciseIds, evidenceIds, targetIds, terms };
+}
+
+interface OfferedPassage { readonly attachmentId: string; readonly path: string; readonly startLine: number; readonly endLine: number }
+
+/**
+ * What an item was made from, as identifiers and ranges only (never the text of the sources): the pedagogical provenance kept with the preparation.
+ * A replacement (E14) stays private like the item it replaces, for the same reasons.
+ */
+export function generationProvenance(input: {
+  accountId: string; history: GenerationHistory; chatSummaryId: string | null; passages: readonly OfferedPassage[];
+  citedAttachmentIds?: readonly string[]; privateRepository?: boolean; repositorySnapshotId?: string | null;
+  replacesItemId?: string | null; inheritedPrivateReasons?: readonly string[];
+}) {
+  const cited = input.citedAttachmentIds ?? [];
+  const privateReasons = [...new Set([...(input.inheritedPrivateReasons ?? []), ...(input.chatSummaryId ? ['chat_summary'] : []), ...(input.passages.length > 0 || cited.length > 0 ? ['attachments'] : []), ...(input.privateRepository ? ['private_repository'] : [])])];
+  return {
+    version: 1, ownerAccountId: input.accountId, private: privateReasons.length > 0, privateReasons, replacesItemId: input.replacesItemId ?? null,
+    seenExerciseIds: input.history.exerciseIds, evidenceIds: input.history.evidenceIds, chatSummaryId: input.chatSummaryId,
+    offeredPassages: input.passages.map(({ attachmentId, path, startLine, endLine }) => ({ attachmentId, path, startLine, endLine })),
+    citedAttachmentIds: cited, repositorySnapshotId: input.repositorySnapshotId ?? null,
+  };
+}
+
+/**
+ * Reads what the generator will be told about the learner's exercises and, in the same transaction on the project, records the provenance
+ * of the item before any provider is invoked. An erasure takes the same lock: either it ran first (the erased exercises are not read) or
+ * it runs after and finds the provenance, so the preparation in flight is erased with its sources and cannot admit what they shaped.
+ * The summary and the attachment passages are made outside the transaction (a provider call, a repository read): if an erasure removed
+ * one of them meanwhile, the context is no longer valid and nothing is sent.
+ */
+export async function registerGenerationContext(pool: Pool, input: {
+  accountId: string; projectId: string; workId: string; roadmap: RoadmapShape | null; targetId: string; chatSummaryId: string | null; passages: readonly OfferedPassage[];
+}): Promise<GenerationHistory> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT id FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [input.projectId, input.accountId]);
+    const attachmentIds = [...new Set(input.passages.map((passage) => passage.attachmentId))];
+    const sources = await client.query<{ summaries: number; attachments: number }>(
+      `SELECT (SELECT count(*)::int FROM context_summaries WHERE id = $1::uuid AND invalidated_at IS NULL) AS summaries,
+              (SELECT count(*)::int FROM project_attachments WHERE id = ANY($2::uuid[]) AND project_id = $3 AND status = 'active') AS attachments`,
+      [input.chatSummaryId, attachmentIds, input.projectId]);
+    if ((input.chatSummaryId !== null && sources.rows[0]?.summaries !== 1) || sources.rows[0]?.attachments !== attachmentIds.length) throw new Error('context_changed');
+    const history = await readGenerationHistory(client, input);
+    await client.query('UPDATE exercise_preparations SET provenance = $2::jsonb WHERE work_id = $1', [input.workId, JSON.stringify(generationProvenance({ accountId: input.accountId, history, chatSummaryId: input.chatSummaryId, passages: input.passages }))]);
+    await client.query('COMMIT');
+    return history;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
 }

@@ -181,13 +181,22 @@ export async function chatSummaryForGenerators(input: SummaryRuntime & { account
 const summaryLockKey = (projectId: string, kind: EnsureSummaryInput['kind'], sessionId: string | null): string => `context-summary:${projectId}:${kind}:${sessionId ?? ''}`;
 
 /**
- * The continuity summary written when the session was suspended, for the Tutor that resumes it. A summary still being written
- * holds the lock of its scope, so reading under the same lock waits for it instead of missing it.
+ * The continuity summary of a suspended session, for the Tutor that resumes it, settling first the request the change left behind:
+ * whoever gets here first (the generation started after the commit, or the Tutor that resumes) writes the summary under the lock of
+ * its scope and closes the request; the other waits for the lock and finds it closed. A request is closed also when the summary could
+ * not be written (the failed attempts are recorded), never when it was discarded: the next call builds it again from the log.
  */
-export async function continuitySummary(input: { pool: Pool; projectId: string; sessionId: string; now: () => Date }): Promise<StoredSummary | null> {
-  const release = await lockOutsidePool(input.pool, summaryLockKey(input.projectId, 'continuity', input.sessionId));
+export async function settleContinuity(input: SummaryRuntime & { accountId: string; projectId: string; sessionId: string }): Promise<StoredSummary | null> {
+  const { pool } = input;
+  const release = await lockOutsidePool(pool, summaryLockKey(input.projectId, 'continuity', input.sessionId));
   try {
-    return await latestUsableSummary(input.pool, { projectId: input.projectId, kind: 'continuity', sessionId: input.sessionId, now: input.now() });
+    const owed = await pool.query('SELECT 1 FROM continuity_summary_requests WHERE session_id=$1', [input.sessionId]);
+    if (owed.rowCount) {
+      const result = await refreshSummary({ ...input, kind: 'continuity' });
+      if (result.outcome !== 'discarded') await pool.query('DELETE FROM continuity_summary_requests WHERE session_id=$1', [input.sessionId]);
+      return result.summary;
+    }
+    return await latestUsableSummary(pool, { projectId: input.projectId, kind: 'continuity', sessionId: input.sessionId, now: input.now() });
   } finally {
     await release();
   }
