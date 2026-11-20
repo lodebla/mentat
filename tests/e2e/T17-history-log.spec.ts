@@ -91,8 +91,11 @@ test('an open question offers «Rispondi», which cites it in the composer, and 
     await chat.getByRole('button', { name: 'Invia', exact: true }).click();
     await expect.poll(async () => (await api.getProject(projectId)).conversation?.entries.find((entry) => entry.text === 'Preferisco la replica sincrona')?.replyToEntryId).toBe(open.entryId);
     await expect(citation).toHaveCount(0);
-    await expect(chat.getByText('domanda aperta')).toHaveCount(0);
-    expect((await api.getProject(projectId)).conversation!.entries.some((entry) => entry.open)).toBe(false);
+    // The answered question is no longer open. The one the resumption asked in the meantime went unanswered, and stays open: it is not counted or repeated.
+    const stillOpen = (await api.getProject(projectId)).conversation!.entries.filter((entry) => entry.open);
+    expect(stillOpen.map((entry) => entry.entryId)).not.toContain(open.entryId);
+    await expect(chat.getByText('domanda aperta')).toHaveCount(stillOpen.length);
+    await expect(chat.getByRole('button', { name: `Rispondi alla domanda: ${open.text}`, exact: true })).toHaveCount(0);
   } finally {
     await context.close();
   }
