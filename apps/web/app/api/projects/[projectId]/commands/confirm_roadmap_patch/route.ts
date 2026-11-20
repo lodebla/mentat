@@ -1,6 +1,6 @@
 import { Value } from '@sinclair/typebox/value';
 import { ConfirmRoadmapPatchSchema, type CompletedReceipt } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, createRepositoryReader, retireItemsForRevisionChange } from '@mentat/db';
+import { appendProjectEvent, calculateProjectLearning, canonicalJson, createRepositoryReader, retireItemsForRevisionChange } from '@mentat/db';
 import { calculateRoadmapPatch, type RoadmapPatchOperation, type RoadmapProposal } from '@mentat/engine';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
@@ -84,6 +84,11 @@ export async function POST(request: Request, context: { params: Promise<{ projec
     );
     // Esercizi owns the consequences on its pool: same transaction, from the shared revision facts.
     queued = await retireItemsForRevisionChange(client, { accountId: session.accountId, projectId, effects: rebuilt.effects, now, causedBy: input.commandId });
+    // The learning read model follows the new structure (counts, needed nodes, «da riconfermare»); stored concessions and milestones are untouched.
+    const learning = await calculateProjectLearning(client, projectId, now);
+    if (learning) {
+      await client.query(`UPDATE project_learning_cache SET learning = $2::jsonb, last_event_seq = (SELECT COALESCE(max(seq), 0) + 1 FROM project_events WHERE project_id = $1) WHERE project_id = $1`, [projectId, JSON.stringify(learning)]);
+    }
     const next = await readProjectSnapshot(client, session.accountId, projectId);
     if (!next) throw new Error('Project unavailable');
     const event = await appendProjectEvent(client, { projectId, type: 'roadmap_patch_applied', now, causedBy: input.commandId, refs: { projectId, workId: patch.workId }, data: { ...next, asOfSeq: next.asOfSeq + 1 } });
