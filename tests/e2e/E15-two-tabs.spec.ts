@@ -67,6 +67,8 @@ test('two tabs with different drafts: the first confirmed answer wins and the ot
     await page.reload();
     await second.goto('/');
     for (const tab of [page, second]) await tab.getByRole('button', { name: 'Apri conversazione' }).click();
+    await expect(page.getByText('Parliamo delle join.')).toBeVisible();
+    await expect(second.getByText('Parliamo delle join.')).toBeVisible();
     await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
     const first = page.getByTestId('exercise-panel');
     const other = second.getByTestId('exercise-panel');
@@ -77,6 +79,7 @@ test('two tabs with different drafts: the first confirmed answer wins and the ot
     await first.getByLabel('LEFT JOIN', { exact: true }).check();
     await first.getByRole('button', { name: 'Invia', exact: true }).click();
     await expect(first.getByText('Quanto ti è sembrato difficile?')).toBeVisible();
+    await expect(first.getByRole('alert')).toHaveCount(0);
     // The other tab follows the confirmed answer: its draft is gone and it says so.
     await expect(other.getByText('Quanto ti è sembrato difficile?')).toBeVisible();
     await expect(other.getByRole('alert')).toContainText('La tua bozza è stata scartata');
