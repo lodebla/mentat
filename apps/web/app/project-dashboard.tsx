@@ -26,6 +26,7 @@ interface PendingFocusCommand {
   readonly nodeId: string;
   readonly sessionId?: string;
   readonly access?: 'recommendation' | 'learner_request';
+  readonly dontKnowExerciseId?: string;
 }
 
 function isPendingCommand(value: unknown): value is PendingCommand {
