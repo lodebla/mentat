@@ -10,7 +10,7 @@ import {
   recordExerciseAnswer,
   type CommandOutcome,
 } from './assessment';
-import { calculateProjectLearning, persistProjectLearning, readPretestOrientations } from './learning-progress';
+import { calculateProjectLearning, isArchivedNode, persistProjectLearning, readPretestOrientations } from './learning-progress';
 import { recordAssessmentNodeChoice } from './assessment-runs';
 import { resumeTutorSession } from './tutor-conversation';
 
@@ -75,6 +75,7 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
     conceptId: item.conceptId, availability: item.availability, isOpen: item.isOpen,
     targetCount: learning.projections.concepts.find((concept) => concept.conceptId === item.conceptId)?.scope.targets.length ?? 0,
     learnedTargetCount: learning.projections.targets.filter((target) => target.scope.conceptId === item.conceptId && target.progress === 'learned').length,
+    reconfirmTargetIds: learning.projections.targets.filter((target) => target.scope.conceptId === item.conceptId && target.needsVerification).map((target) => target.targetId),
     progress: learning.projections.concepts.find((concept) => concept.conceptId === item.conceptId)?.progress ?? 'unseen',
     prerequisites: item.prerequisites.map((prerequisite) => ({
       conceptId: prerequisite.conceptId, targetCount: prerequisite.targetCount,
@@ -132,6 +133,9 @@ export async function activateLearningSession(
       const currentVersion = project.rows[0]?.activation_version;
       if (currentVersion === undefined) return { kind: 'not_found' };
       if (currentVersion !== input.expectedActivationVersion) return { kind: 'stale', currentVersion };
+      if (await isArchivedNode(scope.client, input.projectId, input.nodeId)) {
+        return { kind: 'conflict', conflictType: 'node_archived', factId: input.nodeId, message: 'This node was archived by a roadmap patch: its history stays readable, new activities are not possible.' };
+      }
       await recordAssessmentNodeChoice(scope.client, input.projectId, input.nodeId, input.now);
 
       let destinationId = input.sessionId;

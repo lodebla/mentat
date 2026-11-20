@@ -4,6 +4,15 @@ import type { Pool, PoolClient } from 'pg';
 
 type Queryable = Pool | PoolClient;
 
+/** A node a confirmed roadmap patch archived (and no later patch brought back): its sessions stay as history, no new activity starts on it. */
+export async function isArchivedNode(client: Queryable, projectId: string, nodeId: string): Promise<boolean> {
+  const archived = await client.query(
+    `SELECT 1 FROM project_roadmaps r WHERE r.project_id = $1 AND r.status = 'approved'
+       AND EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(r.proposal->'archivedConcepts', '[]'::jsonb)) a WHERE a->'concept'->>'id' = $2)
+       AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(r.proposal->'concepts') c WHERE c->>'id' = $2)`, [projectId, nodeId]);
+  return (archived.rowCount ?? 0) > 0;
+}
+
 const parameters = {
   engineVersion: 'progress-engine-v1', policyVersion: 'policy-v1', progressRuleVersion: 'progress-v1',
   availabilityRuleVersion: 'availability-v1', recommendedTargetCount: { minimum: 3, maximum: 7 },

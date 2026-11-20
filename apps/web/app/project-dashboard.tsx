@@ -246,6 +246,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       || event.type === 'roadmap_approved'
       || event.type === 'roadmap_patch_requested'
       || event.type === 'roadmap_patch_proposed'
+      || event.type === 'roadmap_patch_applied'
       || event.type === 'roadmap_patch_failed'
       || event.type === 'project_search_exclusion_changed'
     ) {

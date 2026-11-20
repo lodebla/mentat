@@ -5,6 +5,7 @@ import { appendProjectEvent, buildExerciseView, runCommand, storeCommand, type C
 import type { CodeCitation } from '@mentat/contract';
 import { DEFAULT_ATTACHMENT_LIMITS, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
+import { isArchivedNode } from './learning-progress';
 
 type Queryable = Pool | PoolClient;
 
@@ -288,8 +289,12 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     const version = project.rows[0]?.activation_version;
     if (version === undefined) return { kind: 'not_found' };
     if (version !== expectedActivationVersion) return { kind: 'stale', currentVersion: version };
-    const session = await scope.client.query("SELECT id FROM learning_sessions WHERE id = $1 AND project_id = $2 AND account_id = $3 AND status = 'active'", [sessionId, projectId, accountId]);
-    if (!session.rowCount) return { kind: 'not_found' };
+    const session = await scope.client.query<{ node_id: string }>("SELECT node_id FROM learning_sessions WHERE id = $1 AND project_id = $2 AND account_id = $3 AND status = 'active'", [sessionId, projectId, accountId]);
+    if (!session.rows[0]) return { kind: 'not_found' };
+    // The conversation of an archived node stays readable; it takes no new turn.
+    if (await isArchivedNode(scope.client, projectId, session.rows[0].node_id)) {
+      return { kind: 'conflict', conflictType: 'node_archived', factId: session.rows[0].node_id, message: 'This node was archived by a roadmap patch: its conversation stays readable, new turns are not possible.' };
+    }
     if (replyToEntryId) {
       // «Rispondi»: the question must still be open in this very session, and a message that answers one is not a «Riformula» choice or a restart.
       if (rephrase || text === undefined || retry) return { kind: 'invalid_request', message: 'Only a message can answer an open question.' };

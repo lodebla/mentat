@@ -113,6 +113,8 @@ export interface TestEnvironment {
   restart(): Promise<void>;
   /** Kills every worker process without a graceful stop (a crash). */
   killWorkers(): Promise<void>;
+  /** Kills only the oldest worker process (a crash) and leaves the others running. */
+  killOldestWorker(): Promise<void>;
   /** Kills the API process without draining persisted Tutor turns. */
   killWeb(): Promise<void>;
   /** Sends SIGTERM to worker processes and waits for their graceful shutdown. */
@@ -286,6 +288,17 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
           }
           children.splice(children.indexOf(managed), 1);
         }
+      },
+      async killOldestWorker() {
+        const managed = children.find(({ name }) => name === 'worker');
+        if (!managed) throw new Error('No worker process is running.');
+        const child = managed.child;
+        if (child.exitCode === null && child.signalCode === null) {
+          const exit = once(child, 'exit');
+          child.kill('SIGKILL');
+          await exit;
+        }
+        children.splice(children.indexOf(managed), 1);
       },
       async stopWorkersGracefully() {
         for (const managed of [...children].filter(({ name }) => name === 'worker')) {

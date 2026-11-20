@@ -41,7 +41,7 @@ export * from './exercise-preparations';
 export * from './exercise-retirement';
 export * from './assessment-runs';
 export * from './learning-sessions';
-export { calculateProjectLearning } from './learning-progress';
+export { calculateProjectLearning, persistProjectLearning } from './learning-progress';
 export * from './tutor-conversation';
 export * from './attachments';
 export * from './static-artifacts';
