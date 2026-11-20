@@ -5,7 +5,7 @@ import type { Tool } from '@earendil-works/pi-ai';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
 import { attachmentPlaceholder, classifyProviderAttempt, costOfInvocation, decideNextInvocation, planCompaction, renderSummaryText, summaryProse, type CycleAttempt } from '@mentat/engine';
 import {
-  getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, latestUsableSummary, listActiveModelConfigurations, readAttachmentsById, readSummarySources,
+  confirmSummary, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, latestUsableSummary, listActiveModelConfigurations, lockOutsidePool, readAttachmentsById, readSummarySources,
   recordSummaryAttempt, storeSummary, type StoredSummary, type SummarySourceEntry,
 } from '@mentat/db';
 import { createPiModelSession, invokePiAi, PiAiInvocationError, type PiModelSession } from '@mentat/llm';
@@ -77,16 +77,14 @@ async function pendingFold(input: EnsureSummaryInput): Promise<{ previous: Store
  */
 export async function ensureSummary(input: EnsureSummaryInput): Promise<SummaryResult> {
   const early = await pendingFold(input);
-  if (early.fold.length === 0) return { summary: early.previous, outcome: 'current' };
-  const lock = await input.pool.connect();
-  const key = `context-summary:${input.projectId}:${input.kind}:${input.kind === 'chat' ? '' : input.sessionId}`;
-  let broken = false;
+  if (early.fold.length === 0) return { summary: await confirmSummary(input.pool, early.previous), outcome: 'current' };
+  // The lock lives on a connection of its own, outside the pool: the generation that holds it needs pooled connections, and a lock
+  // holder waiting for one while others hold theirs waiting for the lock would never finish.
+  const release = await lockOutsidePool(input.pool, `context-summary:${input.projectId}:${input.kind}:${input.kind === 'chat' ? '' : input.sessionId}`);
   try {
-    await lock.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [key]);
     return await refreshSummary(input);
   } finally {
-    await lock.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [key]).catch(() => { broken = true; });
-    lock.release(broken);
+    await release();
   }
 }
 
@@ -95,11 +93,11 @@ async function refreshSummary(input: EnsureSummaryInput): Promise<SummaryResult>
   const sessionId = kind === 'chat' ? null : input.sessionId;
   // Read again under the lock: a concurrent caller may have just stored the summary.
   const { previous, fold } = await pendingFold(input);
-  if (fold.length === 0) return { summary: previous, outcome: 'current' };
+  if (fold.length === 0) return { summary: await confirmSummary(pool, previous), outcome: 'current' };
   const startedAt = input.now();
   const unavailable = async (failure: string): Promise<SummaryResult> => {
     await recordSummaryAttempt(pool, { accountId: input.accountId, projectId: input.projectId, kind, attemptNumber: 1, modelConfigId: null, outcome: 'unavailable', failure, startedAt, durationMs: null });
-    return { summary: previous, outcome: 'unavailable' };
+    return { summary: await confirmSummary(pool, previous), outcome: 'unavailable' };
   };
   const active = (await listActiveModelConfigurations(pool)).find((entry) => entry.role === 'continuity_summary' && entry.verificationStatus !== 'unsuitable');
   const disclosure = active ? await getCurrentProviderDisclosure(pool, 'continuity_summary') : null;
@@ -146,7 +144,13 @@ async function refreshSummary(input: EnsureSummaryInput): Promise<SummaryResult>
       } else {
         // Dependencies: the active attachments of the folded messages and of the summary being extended; the model only supplies the reasons.
         const known = new Set([...fold.flatMap((entry) => entry.attachments.filter((attachment) => attachment.status === 'active').map((attachment) => attachment.attachmentId)), ...(previous?.attachmentIds ?? [])]);
-        const dependencies = (await readAttachmentsById(pool, input.projectId, [...known])).filter((attachment) => attachment.status === 'active');
+        const dependencies = await readAttachmentsById(pool, input.projectId, [...known]);
+        // An attachment archived or deleted while the provider answered makes the summary stale before it exists: discard it, and the
+        // next call builds it again from the log with the placeholder.
+        if (dependencies.length !== known.size || dependencies.some((attachment) => attachment.status !== 'active')) {
+          await settle('discarded', accounting);
+          return { summary: await confirmSummary(pool, previous), outcome: 'discarded' };
+        }
         const notes = (output.attachments ?? []).filter((note) => known.has(note.attachmentId));
         const stored = await storeSummary(pool, {
           accountId: input.accountId, projectId: input.projectId, sessionId, kind, text: renderSummaryText(output.summary, dependencies, notes),
@@ -154,7 +158,7 @@ async function refreshSummary(input: EnsureSummaryInput): Promise<SummaryResult>
           attachmentIds: dependencies.map((attachment) => attachment.attachmentId), modelConfigId: active.modelConfigId, now: input.now(),
         });
         await settle(stored ? 'stored' : 'discarded', accounting);
-        return stored ? { summary: stored, outcome: 'generated' } : { summary: previous, outcome: 'discarded' };
+        return stored ? { summary: stored, outcome: 'generated' } : { summary: await confirmSummary(pool, previous), outcome: 'discarded' };
       }
     } catch (error) {
       if (input.signal?.aborted) throw error;
@@ -164,7 +168,7 @@ async function refreshSummary(input: EnsureSummaryInput): Promise<SummaryResult>
     }
     // One automatic repetition after a failed attempt; a rejection or a configuration fault is not worth waiting for here.
     const next = decideNextInvocation('continuity_summary', history);
-    if (next.action !== 'send' || history.at(-1)?.class !== 'failed') return { summary: previous, outcome: 'failed' };
+    if (next.action !== 'send' || history.at(-1)?.class !== 'failed') return { summary: await confirmSummary(pool, previous), outcome: 'failed' };
   }
 }
 

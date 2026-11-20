@@ -387,7 +387,9 @@ async function showCostMeasurements(): Promise<void> {
     const result = await database.pool.query<{ provenance: string; invocations: number; usd: string | null }>(
       `SELECT COALESCE(cost_provenance, 'unknown') AS provenance,
               count(*)::int AS invocations, sum(cost_usd)::text AS usd
-       FROM provider_attempts GROUP BY COALESCE(cost_provenance, 'unknown')`,
+       FROM (SELECT cost_provenance, cost_usd FROM provider_attempts
+             UNION ALL SELECT cost_provenance, cost_usd FROM context_summary_attempts WHERE outcome <> 'unavailable') attempts
+       GROUP BY COALESCE(cost_provenance, 'unknown')`,
     );
     const provenances = ['provider_reported', 'catalog_estimate', 'subscription_equivalent', 'not_executed', 'unavailable', 'unknown'] as const;
     const byProvenance = Object.fromEntries(provenances.map((provenance) => {
