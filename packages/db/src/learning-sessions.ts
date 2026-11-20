@@ -6,6 +6,8 @@ import {
   completedReceipt,
   runCommand,
   storeCommand,
+  lockAdministration,
+  recordExerciseAnswer,
   type CommandOutcome,
 } from './assessment';
 import { calculateProjectLearning, persistProjectLearning, readPretestOrientations } from './learning-progress';
@@ -100,6 +102,7 @@ export async function activateLearningSession(
     readonly nodeId: string;
     readonly sessionId?: string;
     readonly access?: 'recommendation' | 'learner_request';
+    readonly dontKnowExerciseId?: string;
     readonly now: Date;
   },
 ): Promise<CommandOutcome> {
@@ -108,6 +111,7 @@ export async function activateLearningSession(
     nodeId: input.nodeId,
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
     ...(input.access ? { access: input.access } : {}),
+    ...(input.dontKnowExerciseId ? { dontKnowExerciseId: input.dontKnowExerciseId } : {}),
   };
   return runCommand(
     pool,
@@ -161,6 +165,7 @@ export async function activateLearningSession(
           message: 'The requested session is already active.',
         };
       }
+      let openExerciseId: string | null = null;
       if (previousSessionId) {
         const unanswered = await scope.client.query<{ id: string }>(
           `SELECT id FROM exercise_administrations
@@ -168,14 +173,16 @@ export async function activateLearningSession(
            ORDER BY shown_at, id LIMIT 1`,
           [previousSessionId],
         );
-        if (unanswered.rows[0]) {
+        const open = unanswered.rows[0];
+        if (open && input.dontKnowExerciseId !== open.id) {
           return {
             kind: 'conflict',
             conflictType: 'exercise_answer_required',
-            factId: unanswered.rows[0].id,
+            factId: open.id,
             message: 'Answer the open exercise or choose “Non lo so” before changing nodes.',
           };
         }
+        openExerciseId = open?.id ?? null;
       }
 
       const currentLearning = await calculateProjectLearning(scope.client, input.projectId, input.now);
@@ -191,6 +198,20 @@ export async function activateLearningSession(
       }
       if (learning) await persistProjectLearning(scope.client, input.projectId, learning);
 
+      // «Rispondo “Non lo so” e cambio nodo»: that explicit choice is the only thing recorded for the open exercise, in the same
+      // transaction as the switch, and its evaluation does not delay the change.
+      let dontKnowWorkId: string | null = null;
+      if (openExerciseId) {
+        const exercise = await lockAdministration(scope.client, openExerciseId, input.projectId, input.accountId);
+        if (!exercise || exercise.answer) {
+          return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: openExerciseId, message: 'The open exercise changed: reopen the window and choose again.' };
+        }
+        const round = await scope.client.query<{ id: string }>(`SELECT id FROM exercise_clarifications WHERE exercise_id = $1 AND status IN ('pending', 'running')`, [openExerciseId]);
+        if (round.rows[0]) {
+          return { kind: 'conflict', conflictType: 'clarification_in_progress', factId: round.rows[0].id, message: 'A clarification of this exercise is still being answered.' };
+        }
+        dontKnowWorkId = (await recordExerciseAnswer(scope.client, { exercise, projectId: input.projectId, accountId: input.accountId, commandId: input.commandId, answer: { kind: 'dont_know' }, now: input.now })).workId;
+      }
       const nextVersion = currentVersion + 1;
       if (previousSessionId) {
         await scope.client.query(
@@ -238,7 +259,7 @@ export async function activateLearningSession(
         ...(previousSessionId ? { previousSessionId } : {}),
       }, event.seq);
       await storeCommand(scope, receipt, event.seq, null);
-      return { kind: 'completed', receipt, queueWorkId: null };
+      return { kind: 'completed', receipt, queueWorkId: dontKnowWorkId };
     },
   );
 }
