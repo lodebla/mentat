@@ -21,7 +21,6 @@ const CONTINUITY_MARKER = 'CONTINUITA-T16';
 const tutorScript: object[] = [];
 const tutorRequests: string[] = [];
 let summaryFailures = 0;
-let summaryCalls = 0;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -77,7 +76,6 @@ describe('T16 acceptance: resuming a node brings back what was left half done, a
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
           ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; draft?: object } : {};
         if (input.model === 'summary') {
-          summaryCalls += 1;
           if (summaryFailures > 0) {
             summaryFailures -= 1;
             response.writeHead(500, { 'content-type': 'application/json' });

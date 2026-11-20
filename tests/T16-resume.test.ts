@@ -185,7 +185,7 @@ describe('T16: resuming a node', () => {
     tutorScript.push({ name: 'ask', args: { conceptId: 'subquery', intent: 'Capire', presentation: { message: 'Cosa sai delle subquery?' }, response: { kind: 'free_text' } } });
     await client.startTutor(id, { commandId: newCommandId(), sessionId: otherSession, expectedActivationVersion: 2 });
     await expect.poll(() => tutorRequests.length, { timeout: 30_000 }).toBeGreaterThan(requestsBefore);
-    expect(tutorRequests.slice(requestsBefore).join('\n')).not.toContain(exercise.exerciseId);
+    expect(tutorRequests.slice(requestsBefore).join('\n')).not.toContain(poolItem.prompt);
     expect(JSON.stringify((await client.getProject(id)).conversation)).not.toContain('Una prova.');
 
     // Resumed: one turn comments the outcome, with the exercise not administered again.
@@ -193,7 +193,8 @@ describe('T16: resuming a node', () => {
     const resumedAt = tutorRequests.length;
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'joins', sessionId });
     await expect.poll(() => tutorRequests.length, { timeout: 30_000 }).toBeGreaterThan(resumedAt);
-    expect(tutorRequests[resumedAt]).toContain(exercise.exerciseId);
+    expect(tutorRequests[resumedAt]).toContain('evento');
+    expect(tutorRequests[resumedAt]).toContain(poolItem.prompt);
     expect(tutorRequests[resumedAt]).toContain('ripresa');
     await expect.poll(async () => (await database.pool.query("SELECT 1 FROM tutor_turns WHERE session_id=$1 AND trigger_key=$2 AND status='completed'", [sessionId, `outcome:${exercise.exerciseId}`])).rowCount, { timeout: 30_000 }).toBe(1);
     expect((await client.getProject(id)).exercises).toHaveLength(1);
