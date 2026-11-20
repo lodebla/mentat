@@ -166,7 +166,7 @@ describe('FIXE14: retirement and replacement', () => {
 
   /** The learner answers an exercise that was offered by the API (no Tutor turn follows). */
   async function answeredAlone(id: string, exerciseId: string): Promise<string> {
-    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o2'] } } });
+    await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: 'Risposta riservata del sostituto.' } } });
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
     return evidenceOf(exerciseId);
@@ -199,7 +199,9 @@ describe('FIXE14: retirement and replacement', () => {
     const exerciseId = receipt.refs.exerciseId!;
     expect((await client.getExercise(id, exerciseId)).item!.prompt).toContain(replacement.workId);
     const evidenceId = await answeredAlone(id, exerciseId);
-    expect(await historyText(id)).toContain(replacement.workId);
+    const before = await historyText(id);
+    expect(before).toContain(replacement.workId);
+    expect(before).toContain('Risposta riservata del sostituto.');
 
     await environment.runCli(['erase', '--session', first]);
 
@@ -208,7 +210,7 @@ describe('FIXE14: retirement and replacement', () => {
     expect(await exists('SELECT 1 FROM exercise_administrations WHERE id = $1', [exerciseId]), 'the administration of the replacement survives').toBe(false);
     expect(await exists('SELECT 1 FROM exercise_evidences WHERE id = $1', [evidenceId]), 'the evidence of the replacement survives').toBe(false);
     const history = await historyText(id);
-    for (const text of [replacement.workId, exerciseId, evidenceId]) expect(history, `the history still holds ${text}`).not.toContain(text);
+    for (const text of [replacement.workId, exerciseId, evidenceId, 'Risposta riservata del sostituto.']) expect(history, `the history still holds ${text}`).not.toContain(text);
     // What was made before the first session is kept.
     expect((await preparationsOf(id)).filter((entry) => entry.status === 'admitted' && entry.level < 3).length).toBeGreaterThan(0);
   }, 600_000);
