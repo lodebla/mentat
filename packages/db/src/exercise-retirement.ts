@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { retirementsForRoadmapEffects, type ExerciseDifficultyBand, type ItemRetirementReason, type RoadmapPatchEffect } from '@mentat/engine';
 import { appendProjectEvent, completedReceipt, runCommand, storeCommand, type CommandOutcome } from './assessment';
@@ -47,6 +47,19 @@ async function poolSlot(client: PoolClient, projectId: string, item: PoolRow): P
      SELECT unlock_ordinal FROM chain WHERE unlock_ordinal IS NOT NULL ORDER BY depth LIMIT 1`,
     [projectId, item.item_id]);
   return chain.rows[0]?.unlock_ordinal ?? null;
+}
+
+/**
+ * A replacement has no public command of its own: its work is identified by a fresh UUID in the version 7 shape the event envelope requires
+ * for `causedBy`, because the events of its preparation name that identity as their cause.
+ */
+function replacementCommandId(now: Date): string {
+  const bytes = randomBytes(16);
+  bytes.writeUIntBE(now.getTime(), 0, 6);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x70;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 /** Caller holds the project lock. Returns null when the item was already retired (nothing happens, nothing is queued). */
@@ -147,7 +160,7 @@ export async function retireItemsForRevisionChange(client: PoolClient, input: { 
   const queued: string[] = [];
   for (const { itemId, currentRevision } of retirements) {
     const item = pool.rows.find((row) => row.item_id === itemId)!;
-    const retired = await retireItem(client, { accountId: input.accountId, projectId: input.projectId, now: input.now, causedBy: input.causedBy, replacementCommandId: randomUUID(), reason: 'revision_changed', note: null, newRevision: currentRevision, item });
+    const retired = await retireItem(client, { accountId: input.accountId, projectId: input.projectId, now: input.now, causedBy: input.causedBy, replacementCommandId: replacementCommandId(input.now), reason: 'revision_changed', note: null, newRevision: currentRevision, item });
     if (retired?.replacementWorkId) queued.push(retired.replacementWorkId);
   }
   return queued;
@@ -171,7 +184,7 @@ export async function retireItemsForArchivedSource(client: PoolClient, input: { 
   const queued: string[] = [];
   let retiredItems = 0;
   for (const item of (await citingRows(client, input.projectId, input.attachmentId)).rows) {
-    const retired = await retireItem(client, { accountId: input.accountId, projectId: input.projectId, now: input.now, causedBy: input.causedBy, replacementCommandId: randomUUID(), reason: 'source_archived', note: null, newRevision: null, item });
+    const retired = await retireItem(client, { accountId: input.accountId, projectId: input.projectId, now: input.now, causedBy: input.causedBy, replacementCommandId: replacementCommandId(input.now), reason: 'source_archived', note: null, newRevision: null, item });
     if (retired) retiredItems += 1;
     if (retired?.replacementWorkId) queued.push(retired.replacementWorkId);
   }
