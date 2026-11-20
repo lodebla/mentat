@@ -120,6 +120,7 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     await second.getByRole('button', { name: 'Subquery: disponibile' }).click();
     await second.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect.poll(activeNodes).toEqual(['subquery']);
+    await second.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Indietro', exact: true }).click();
     await expect(page.getByRole('alert').filter({ hasText: 'La sessione è passata a Subquery in un’altra scheda.' })).toBeVisible();
     await expect(composer(page)).toBeDisabled();
     await expect(send(page)).toBeDisabled();
@@ -142,6 +143,7 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     await page.getByRole('button', { name: /^Join: / }).click();
     await page.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect.poll(activeNodes).toEqual(['joins']);
+    await page.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Indietro', exact: true }).click();
     await expect.poll(async () => (await client.getProject(projectId)).focus.activeSessionId).toBe(first.refs.sessionId);
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
     await expect(chat1.getByRole('separator')).toContainText(/^Ripresa · sospesa il /);
