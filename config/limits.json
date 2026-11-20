@@ -8,6 +8,7 @@
   "tutorCorrections": 3,
   "tutorPartialSaveMs": 1000,
   "compactionThresholdEntries": 60,
+  "rephraseWindowDays": 30,
   "workerConcurrency": 4,
   "workerInteractiveReserved": 1,
   "diagram": { "maxCharacters": 5000, "maxNodes": 40, "maxEdges": 60, "maxLabelCharacters": 80, "maxMessages": 30 },

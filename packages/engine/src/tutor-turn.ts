@@ -68,6 +68,7 @@ export type TutorRejectionReason =
   | 'blocked_in_clarification'
   | 'blocked_in_review'
   | 'blocked_in_explain_again'
+  | 'blocked_in_rephrase'
   | 'read_limit'
   | 'next_without_request';
 
@@ -93,6 +94,10 @@ export function explainCountAfter(state: Pick<TutorTurnState, 'mode' | 'rephrase
   return state.consecutiveOrdinaryExplains;
 }
 
+/** The four forms of «Riformula», in the words the learner sees and the Tutor reads. */
+export type RephraseChoice = 'shorter' | 'example' | 'diagram' | 'detailed';
+export const REPHRASE_LABELS: Readonly<Record<RephraseChoice, string>> = { shorter: 'più breve', example: 'con un esempio', diagram: 'con un diagramma', detailed: 'più dettagliata' };
+
 function blockedAction(state: TutorTurnState, call: Extract<TutorToolCall, { kind: 'pedagogical' }>, limits: TutorTurnLimits): { reason: TutorRejectionReason; feedback: string } | undefined {
   if (state.mode === 'clarification') {
     // The only admitted action of a clarification round: the ordinary explain limit cannot block it.
@@ -105,6 +110,10 @@ function blockedAction(state: TutorTurnState, call: Extract<TutorToolCall, { kin
     return call.action === 'explain' || call.action === 'artifact'
       ? undefined
       : { reason: 'blocked_in_explain_again', feedback: 'Il learner ha chiesto di rispiegare un obiettivo dopo due prove non riuscite: rispondi soltanto con `explain` o `artifact`, senza `ask`, `exercise` o `next`.' };
+  }
+  if (state.rephrase && call.action !== 'explain') {
+    // The learner chose a form of the same explanation: only an `explain` is that, and the ordinary explain limit does not apply.
+    return { reason: 'blocked_in_rephrase', feedback: 'Il learner ha chiesto di riformulare un tuo messaggio: rispondi soltanto con `explain`, nella forma scelta, senza `ask`, `artifact`, `exercise` o `next`.' };
   }
   if (state.mode === 'review' && (call.action === 'exercise' || call.action === 'next')) {
     return { reason: 'blocked_in_review', feedback: 'Durante una review le prove e l’avanzamento li decide il piano: usa `ask`, `explain` o `artifact`.' };

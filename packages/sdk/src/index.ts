@@ -45,6 +45,7 @@ import {
   ProjectListSchema,
   ActivateSessionRequestSchema,
   SendTutorMessageRequestSchema,
+  RephraseTutorEntryRequestSchema,
   StartTutorRequestSchema,
   StopTutorRequestSchema,
   StopTutorReceiptSchema,
@@ -112,6 +113,7 @@ import {
   type ActivateSessionRequest,
   type SendTutorMessageRequest,
   type StartTutorRequest,
+  type RephraseTutorEntryRequest,
   type LoginRequest,
   type ProjectEvent,
   type ProjectSnapshot,
@@ -581,6 +583,15 @@ export class MentatClient {
       throw new MentatApiError(errorPayload?.message ?? 'Mentat request failed.', response.status, errorPayload?.error ?? 'request_failed', errorPayload);
     }
     return new Uint8Array(await response.arrayBuffer());
+  }
+  /** ↻ «Riformula» under a Tutor message; the explanation is appended at the end and the original stays as it is. */
+  async rephraseTutorEntry(projectId: string, input: RephraseTutorEntryRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(RephraseTutorEntryRequestSchema, input)) throw new TypeError('Invalid rephrase command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/rephrase_tutor_entry`,
+      { method: 'POST', body: JSON.stringify(input) },
+      CompletedReceiptSchema,
+    );
   }
   async stopTutor(projectId: string, input: StopTutorRequest): Promise<StopTutorReceipt> {
     if (!Value.Check(StopTutorRequestSchema, input)) throw new TypeError('Invalid tutor stop command.');
