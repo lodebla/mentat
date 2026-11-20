@@ -103,11 +103,12 @@ function resultOf(body: string): Result {
 async function say(learner: MentatClient, projectId: string, sessionId: string, text: string, calls: Call[] = [], extra: { attachments?: { name: string; contentBase64: string }[]; replyToEntryId?: string } = {}): Promise<Result[]> {
   const first = tutorRequests.length;
   const snapshot = await learner.getProject(projectId);
-  const before = snapshot.conversation!.entries.length;
+  const before = snapshot.conversation!.entries.at(-1)?.seq ?? 0;
   tutorScript.push(...calls);
   await learner.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text, ...(extra.attachments ? { attachments: extra.attachments } : {}), ...(extra.replyToEntryId ? { replyToEntryId: extra.replyToEntryId } : {}) });
   await expect.poll(() => tutorRequests.length - first, { timeout: 60_000 }).toBe(calls.length + 1);
-  await expect.poll(async () => (await learner.getProject(projectId)).conversation!.entries.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(before + 2);
+  // The log is paged: the answer is the Tutor entry that closes it, after the sequence the log had.
+  await expect.poll(async () => { const last = (await learner.getProject(projectId)).conversation!.entries.at(-1); return last?.author === 'tutor' && last.seq > before; }, { timeout: 30_000 }).toBe(true);
   await expect.poll(async () => (await learner.getProject(projectId)).conversation!.status, { timeout: 30_000 }).toBe('idle');
   return calls.map((_, index) => resultOf(tutorRequests[first + 1 + index]!));
 }
@@ -406,7 +407,7 @@ describe('T17 history tools', () => {
     await say(client, id, sessionId, 'Rispondo adesso', [], { replyToEntryId: question.entryId });
     const answer = (await entries()).find((entry) => entry.text === 'Rispondo adesso')!;
     expect(answer.replyToEntryId).toBe(question.entryId);
-    expect((await entries()).some((entry) => entry.open)).toBe(false);
+    expect((await entries()).filter((entry) => entry.open).map((entry) => ({ text: entry.text, seq: entry.seq, action: entry.action }))).toEqual([]);
     // The Tutor sees the link.
     expect(contextEntries(tutorRequests.at(-1)!).find((entry) => entry.text === 'Rispondo adesso')?.replyToEntryId).toBe(question.entryId);
 
