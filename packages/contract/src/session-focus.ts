@@ -43,6 +43,8 @@ const NodeAvailabilitySchema = Type.Object({
   progress: Type.Union([Type.Literal('unseen'), Type.Literal('learning'), Type.Literal('learned')]),
   targetCount: Type.Integer({ minimum: 0 }),
   learnedTargetCount: Type.Integer({ minimum: 0 }),
+  /** Targets of the node whose current revision has no current support although they were learned or practiced on an earlier one: «da riconfermare». */
+  reconfirmTargetIds: Type.Array(Type.String()),
   prerequisites: Type.Array(PrerequisiteReadinessSchema),
 }, { additionalProperties: false });
 const AccessGrantSchema = Type.Object({
