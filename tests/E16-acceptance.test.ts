@@ -70,6 +70,17 @@ async function eventsOf(id: string, type: string, exerciseId: string) {
   return history.events.filter((event) => event.type === type && JSON.stringify(event.refs).includes(exerciseId));
 }
 
+/** Every event of the public history: one page holds at most 100 (the original called `getProjectEventHistory(id, undefined, 500)`). */
+async function allEvents(id: string) {
+  const events = [];
+  for (let before: number | undefined; ;) {
+    const page = await client.getProjectEventHistory(id, before, 100);
+    events.push(...page.events);
+    if (page.nextBefore === null) return events;
+    before = page.nextBefore;
+  }
+}
+
 describe('E16 acceptance: contesting a grade excludes that evidence from the estimates and replaces the item, without rewriting or revoking anything', () => {
   beforeAll(async () => {
     server = createServer((request, response) => {
@@ -158,7 +169,7 @@ describe('E16 acceptance: contesting a grade excludes that evidence from the est
     // The original answer and verdict are not rewritten.
     expect(view).toMatchObject({ phase: 'evaluated', evidence: { evidenceId, outcome: 'pass' }, answer: { kind: 'answer', response: { selectedOptionIds: ['o1'] } } });
 
-    const history = await client.getProjectEventHistory(id, undefined, 500);
+    const history = { events: await allEvents(id) };
     expect(history.events.filter((event) => /contest/.test(event.type) && JSON.stringify(event).includes(evidenceId))).toHaveLength(1);
     expect(history.events.filter((event) => event.type === 'exercise_item_retired' && JSON.stringify(event.data).includes(itemId))).toHaveLength(1);
 
@@ -173,6 +184,6 @@ describe('E16 acceptance: contesting a grade excludes that evidence from the est
     const { id, exerciseId } = await administered('Nessun voto');
     const refused = await contest(id, { commandId: newCommandId(), exerciseId });
     expect(refused.status).toBeGreaterThanOrEqual(400);
-    expect((await client.getProjectEventHistory(id, undefined, 500)).events.filter((event) => /contest/.test(event.type))).toHaveLength(0);
+    expect((await allEvents(id)).filter((event) => /contest/.test(event.type))).toHaveLength(0);
   }, 400_000);
 });
