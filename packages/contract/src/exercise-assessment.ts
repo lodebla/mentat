@@ -112,7 +112,7 @@ export const LearnerExerciseItemSchema = Type.Object({
     path: Type.String(), startLine: Type.Integer({ minimum: 1 }), endLine: Type.Integer({ minimum: 1 }), content: Type.String(),
     source: Type.Optional(Type.Object({ sourceKind: Type.Literal('attachment'), attachmentId: Type.String(), digest: Type.String(), derivation: Type.Literal('quoted_passage') }, { additionalProperties: false })),
   }, { additionalProperties: false }))),
-  artifacts: Type.Optional(Type.Array(Type.Object({ type: Type.String(), goal: Type.String() }, { additionalProperties: false }))),
+  artifacts: Type.Optional(Type.Array(Type.Object({ type: Type.String(), goal: Type.String(), semanticSummary: Type.Optional(Type.String()), svg: Type.Optional(Type.String()) }, { additionalProperties: false }))),
   multiple: Type.Optional(Type.Boolean()),
   instruction: Type.Optional(Type.Literal('Seleziona tutte le risposte corrette')),
   options: Type.Optional(Type.Array(LearnerOptionSchema)),
