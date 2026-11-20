@@ -328,18 +328,19 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
   it('a worker that stops during the decision of a preparation reuses the stored draft and solver output; the interrupted decision is uncertain, consumes the budget and is not relaunched', async () => {
     const { id } = await administered('Preparazione interrotta', 1);
     // The next decision call is the one of this preparation (the pool has settled and nothing else is being prepared).
-    const hold = { gates: [newGate()] };
+    const gate = newGate();
+    const hold = { gates: [gate] };
     const before = generatorCalls.length;
     decisionHold = hold;
     const receipt = await client.prepareExercise(id, { commandId: newCommandId(), targetId: 't1', level: 1 });
     const workId = receipt.workId;
-    await hold.gates[0]!.entered.promise;
+    await gate.entered.promise;
     decisionHold = null;
     await environment.killWorkers();
     await environment.startWorker();
     const preparation = await eventually(async () => (await client.getProject(id)).exercisePreparations?.find((entry) => entry.workId === workId), (entry) => entry?.status !== 'pending', 'The preparation did not end.');
     expect(preparation).toMatchObject({ status: 'failed', failure: 'invocation_uncertain', itemId: null });
-    hold.gates[0]!.release.resolve();
+    gate.release.resolve();
     await delay(1_000);
     const calls = (name: string) => generatorCalls.slice(before).filter((call) => call.name === name).length;
     expect({ draft: calls('submit_exercise_draft'), solver: calls('submit_solver_feedback'), decision: calls('submit_exercise_decision') }).toEqual({ draft: 1, solver: 1, decision: 1 });
