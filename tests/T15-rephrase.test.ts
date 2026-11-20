@@ -21,14 +21,16 @@ let now = new Date('2026-06-01T12:00:00.000Z');
 const tutorBodies: string[] = [];
 const generatorBodies: string[] = [];
 const tutorScript: Call[] = [];
+/** While set, the Tutor provider holds its answer: the turn stays active and the learner can queue a choice behind it. */
+let tutorGate: Promise<void> | null = null;
 const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
-  request.on('end', () => {
+  request.on('end', async () => {
     const input = JSON.parse(body) as { model: string };
     let call: Call;
-    if (input.model === 'tutor') { tutorBodies.push(body); call = tutorScript.shift() ?? explain('Spiegazione di riserva.'); }
+    if (input.model === 'tutor') { tutorBodies.push(body); call = tutorScript.shift() ?? explain('Spiegazione di riserva.'); await tutorGate; }
     else { generatorBodies.push(body); call = { name: 'submit_artifact', args: validDiagram }; }
     const chunk = (payload: object) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, ...payload })}\n\n`;
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -175,6 +177,32 @@ describe('T15 «Riformula»', () => {
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Quattro' });
     await expect.poll(async () => (await conversation(projectId)).status, { timeout: 30_000 }).toBe('failed');
     expect(JSON.stringify(await conversation(projectId))).not.toContain('Quarta ordinaria.');
+  }, 180_000);
+
+  it('keeps the intent, the link and the exemption of a choice queued during an active turn once that turn has answered', async () => {
+    const { projectId, sessionId } = await studying('Coda');
+    await say(projectId, sessionId, 'Uno', explain(ORIGINAL));
+    await say(projectId, sessionId, 'Due', explain('Seconda spiegazione ordinaria.'));
+    const original = (await conversation(projectId)).entries.find((entry) => entry.text === ORIGINAL)!;
+    // The third ordinary explain is held: the choice is queued behind it and the answer of that turn is written after the choice.
+    const release = Promise.withResolvers<void>();
+    tutorGate = release.promise;
+    const heldBefore = tutorBodies.length;
+    tutorScript.push(explain('Terza spiegazione ordinaria.'), explain('Riformulata più breve.'));
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Tre' });
+    await expect.poll(() => tutorBodies.length, { timeout: 30_000 }).toBe(heldBefore + 1);
+    await client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, entryId: original.entryId, choice: 'shorter' });
+    expect((await conversation(projectId)).entries.at(-1)).toMatchObject({ choice: 'shorter', delivery: 'queued' });
+    tutorGate = null;
+    release.resolve();
+    await expect.poll(async () => (await conversation(projectId)).entries.filter((entry) => entry.author === 'tutor').length, { timeout: 30_000 }).toBe(4);
+    await expect.poll(async () => (await conversation(projectId)).status, { timeout: 30_000 }).not.toBe('responding');
+    // The turn that took the choice over was asked to redo the original in the chosen form, and its answer is the linked rephrasing.
+    expect(contextOf(tutorBodies.at(-1)!)).toMatchObject({ richiesta_riformulazione: { scelta: 'più breve', messaggioOriginale: ORIGINAL } });
+    const entries = (await conversation(projectId)).entries;
+    expect(entries.at(-1)).toMatchObject({ author: 'tutor', text: 'Riformulata più breve.', rephraseOf: original.entryId });
+    expect(entries.find((entry) => entry.text === 'Terza spiegazione ordinaria.')).not.toHaveProperty('rephraseOf');
+    expect((await conversation(projectId)).status).not.toBe('failed');
   }, 180_000);
 
   it('«con un diagramma» goes through the real path of the artifacts and the Tutor is told the choice', async () => {
