@@ -111,6 +111,11 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
   return <>
     {view === 'project' && <div>{snapshot.roadmapPatch && <button type="button" onClick={() => setView('study')}>Patch in attesa — apri la proposta {snapshot.roadmapPatch.version}</button>} <button type="button" onClick={() => setView('study')}>Apri conversazione</button> <button type="button" onClick={() => openMap('project')}>Apri mappa</button>
       <ul aria-label="Nodi del percorso">{proposal.concepts.map((item) => <li key={item.id}><button type="button" onClick={() => { setSelected(item.id); setDetailBack('project'); setView('detail'); }}>{item.title}: {states[item.id]!.availability}</button></li>)}</ul>
+      {(snapshot.roadmap?.proposal?.archivedConcepts?.length ?? 0) > 0 && <section aria-label="Archiviati"><h3>Archiviati</h3><p>Nodi tolti dal percorso attivo: restano consultabili con i loro obiettivi e le prove già fatte, ma non entrano nelle nuove attività.</p><ul>{snapshot.roadmap!.proposal!.archivedConcepts!.map((entry) => <li key={entry.concept.id}><strong>{entry.concept.title}</strong> (archiviato il {new Date(entry.archivedAt).toLocaleDateString('it-IT')})<ul>{entry.targetIds.map((targetId) => {
+        const target = snapshot.roadmap!.proposal!.archivedTargets?.find((archived) => archived.target.id === targetId)?.target;
+        const trials = (snapshot.exercises ?? []).filter((exercise) => exercise.targetId === targetId && exercise.phase === 'evaluated').length;
+        return <li key={targetId}>{target?.statement ?? targetId}: {trials === 1 ? '1 prova valutata' : `${trials} prove valutate`}</li>;
+      })}</ul></li>)}</ul></section>}
       {resumable.length > 0 && <section aria-label="Valutazioni da riprendere" data-testid="evaluations-to-resume"><h3>{resumable.length} {resumable.length === 1 ? 'valutazione' : 'valutazioni'} da riprendere</h3>{resumeList(resumable, 'project')}</section>}
     </div>}
     {view !== 'project' && <dialog ref={dialog} className="roadmap-screen" aria-label="Vista del percorso" onCancel={(event) => { event.preventDefault(); setView(view === 'detail' ? detailBack : view === 'map' ? origin : view === 'resume' ? resuming?.back ?? 'project' : 'project'); }}>
