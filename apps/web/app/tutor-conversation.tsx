@@ -18,7 +18,10 @@ function toBase64(bytes: Uint8Array): string {
 /** A message that was not delivered, with the very command that failed. */
 interface UnsentMessage { command: SendTutorMessageRequest; retryable: boolean }
 
-export function TutorConversation({ snapshot, provisionals }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[] }) {
+/** The session a tab keeps showing after another tab moved the project elsewhere: its conversation as last seen, kept up to date, read-only. */
+export interface AwayView { readonly sessionId: string; readonly nodeId: string; readonly conversation: NonNullable<ProjectSnapshot['conversation']> }
+
+export function TutorConversation({ snapshot, provisionals, away, onFollow }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; away: AwayView | null; onFollow: (stale: boolean) => void }) {
   const client = useMemo(() => new MentatClient(), []);
   const [text, setText] = useState('');
   const composerText = useRef('');
@@ -35,11 +38,18 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
   const stopCommand = useRef<StopTutorRequest | null>(null);
   const [stopping, setStopping] = useState(false);
   const [waitingAfter, setWaitingAfter] = useState<number | null>(null);
-  const sessionId = snapshot.focus.activeSessionId;
-  const conversation = snapshot.conversation?.sessionId === sessionId ? snapshot.conversation.entries : [];
+  const sessionId = away?.sessionId ?? snapshot.focus.activeSessionId;
+  const shown = away ? away.conversation : snapshot.conversation;
+  const conversation = shown?.sessionId === sessionId ? shown.entries : [];
+  const items = [
+    ...conversation.map((entry) => ({ seq: entry.seq, entry, resumption: undefined })),
+    ...(shown?.sessionId === sessionId ? shown.resumptions ?? [] : []).map((resumption) => ({ seq: resumption.seq, entry: undefined, resumption })),
+  ].sort((first, second) => first.seq - second.seq);
+  const activeNodeId = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId;
+  const activeTitle = (snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal.concepts.find((concept) => concept.id === activeNodeId)?.title : undefined) ?? activeNodeId;
   const latest = conversation.at(-1);
-  const responding = waitingAfter !== null || (snapshot.conversation?.sessionId === sessionId && snapshot.conversation.status === 'responding');
-  const exercise = snapshot.exercises?.filter((entry) => !entry.sessionId || entry.sessionId === sessionId).at(-1);
+  const responding = waitingAfter !== null || (shown?.sessionId === sessionId && shown.status === 'responding');
+  const exercise = away ? undefined : snapshot.exercises?.filter((entry) => !entry.sessionId || entry.sessionId === sessionId).at(-1);
   const exerciseBlocking = exercise !== undefined && exercise.phase !== 'evaluated' && exercise.phase !== 'error';
   useEffect(() => {
     if (waitingAfter !== null && (snapshot.conversation?.status === 'failed' || conversation.some((entry) => entry.author === 'tutor' && entry.seq > waitingAfter))) setWaitingAfter(null);
@@ -108,6 +118,7 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
         if (fileInput.current) fileInput.current.value = '';
       }
     } catch (error) {
+      if (error instanceof MentatApiError && error.code === 'stale') onFollow(true);
       const retryable = !(error instanceof MentatApiError) || error.status >= 500;
       if (retryable && !failedMessages.current.some((entry) => entry.commandId === command.commandId)) failedMessages.current.push(command);
       if (fromComposer && (composerText.current === '' || composerText.current === value)) {
@@ -165,10 +176,11 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
   }
   return <section aria-label="Conversazione di studio">
     <h2>Conversazione</h2>
-      {snapshot.conversation?.status === 'failed' && <div role="alert"><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account">Account</a></>}</p><button type="button" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
+    <div role="status">{away && <><p>La sessione è passata a {activeTitle} in un’altra scheda.</p> <button type="button" onClick={() => onFollow(false)}>Vai alla sessione attiva</button></>}</div>
+      {!away && snapshot.conversation?.status === 'failed' && <div role="alert"><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account">Account</a></>}</p><button type="button" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
     {!sessionId ? <p>Scegli un nodo dalla mappa per iniziare.</p> : <>
       <div aria-live="polite" aria-relevant="additions text">
-        {conversation.map((entry) => <div key={entry.entryId} style={entry.interrupted ? { opacity: 0.65 } : undefined}><p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>{entry.interrupted && <p>risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}{entry.delivery === 'queued' && <p>{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}{entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} />}{entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />}</div>)}
+        {items.map(({ seq, entry, resumption }) => resumption ? <p key={`resumption:${seq}`} role="separator"><em>Ripresa · sospesa il {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} style={entry.interrupted ? { opacity: 0.65 } : undefined}><p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>{entry.interrupted && <p>risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}{entry.delivery === 'queued' && <p>{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}{entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} />}{entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />}</div>)}
       </div>
       {snapshot.conversation?.reads?.filter((read) => !provisionals.some((provisional) => provisional.state === 'reading' && provisional.turnId === read.turnId)).map((read) => <details key={read.turnId} className="tutor-reads">
         <summary>Ha letto {read.sources.length} {read.sources.length === 1 ? 'fonte' : 'fonti'} <span aria-hidden="true">▸</span></summary>
@@ -182,11 +194,11 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
         : provisional.state === 'revising'
         ? <p key={provisional.turnId} role="status">Il Tutor sta riformulando…</p>
         : provisional.text ? <p key={provisional.turnId} aria-hidden="true"><strong>Tutor:</strong> {provisional.text}</p> : null)}
-      {!exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && latest.options && <div aria-label="Opzioni di risposta">{latest.options.map((option) => <button key={option} type="button" onClick={() => void send(option)}>{option}</button>)}</div>}
+      {!away && !exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && latest.options && <div aria-label="Opzioni di risposta">{latest.options.map((option) => <button key={option} type="button" onClick={() => void send(option)}>{option}</button>)}</div>}
       {responding && <p role="status">Il Tutor sta rispondendo…</p>}
       {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client}
         providerBusy={providerBusyNotice(provisionals, 'workId' in exercise ? exercise.workId : undefined)} />}
-      {!exerciseBlocking && <form onSubmit={submit}>
+      {!exerciseBlocking && <form onSubmit={submit}><fieldset disabled={away !== null} style={{ border: 0, padding: 0, margin: 0 }}>
         <label htmlFor={`tutor-message-${snapshot.projectId}`}>Messaggio al Tutor</label>
         <textarea id={`tutor-message-${snapshot.projectId}`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
         <p>Invio per inviare; Maiusc+Invio per andare a capo; Ctrl/⌘+Invio per inviare sempre. Alt+. per fermare il Tutor.</p>
@@ -198,8 +210,8 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
         <input ref={fileInput} id={`tutor-attachments-${snapshot.projectId}`} type="file" multiple onChange={(event) => setFiles([...(event.target.files ?? [])])} />
         {files.length > 0 && <ul aria-label="File da inviare">{files.map((file, index) => <li key={`${index}:${file.name}`}>{file.name}</li>)}</ul>}
         {firstAttachment && <p>Il contenuto verrà inviato a: {disclosures === null ? 'informativa non disponibile' : providerRecipients(disclosures)}. Solo file di testo UTF-8: fino a 1 MB per file, 10 file per messaggio, 20 MB di allegati attivi nel progetto.</p>}
-        {responding && <button type="button" aria-keyshortcuts="Alt+." disabled={stopping} onClick={() => void stopTurn()}>Ferma</button>}
-      </form>}
+        {responding && !away && <button type="button" aria-keyshortcuts="Alt+." disabled={stopping} onClick={() => void stopTurn()}>Ferma</button>}
+      </fieldset></form>}
       {message && <p role="alert">{message} <a href="/account">Account</a></p>}
       <AttachmentsView snapshot={snapshot} />
     </>}
