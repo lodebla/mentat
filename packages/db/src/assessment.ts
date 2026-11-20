@@ -29,6 +29,7 @@ export type CommandOutcome =
   | { readonly kind: 'provider_disclosure_required'; readonly role: string; readonly disclosureId: string }
   | { readonly kind: 'command_id_reused' }
   | { readonly kind: 'not_found' }
+  | { readonly kind: 'forbidden'; readonly message: string }
   | { readonly kind: 'account_blocked'; readonly error: 'account_deactivated' | 'password_change_required' };
 
 export function canonicalJson(value: unknown): string {

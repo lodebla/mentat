@@ -37,7 +37,8 @@ export function TutorConversation({ snapshot, provisionals, away, onFollow }: { 
   const failedMessages = useRef<SendTutorMessageRequest[]>([]);
   const retryTurnCommand = useRef<StartTutorRequest | null>(null);
   const stopCommand = useRef<StopTutorRequest | null>(null);
-  const rephraseCommand = useRef<{ key: string; commandId: string } | null>(null);
+  // One command per choice not yet confirmed: overlapping choices neither share nor clear each other's identity.
+  const rephraseCommands = useRef(new Map<string, string>());
   const [stopping, setStopping] = useState(false);
   const [waitingAfter, setWaitingAfter] = useState<number | null>(null);
   const sessionId = away?.sessionId ?? snapshot.focus.activeSessionId;
@@ -171,15 +172,14 @@ export function TutorConversation({ snapshot, provisionals, away, onFollow }: { 
     setMessage('');
     // A failed choice is repeated with the same command until the server has taken it.
     const key = `${sessionId}:${snapshot.focus.activationVersion}:${entryId}:${choice}`;
-    const previous = rephraseCommand.current;
-    const command = previous?.key === key ? previous : { key, commandId: newCommandId() };
-    rephraseCommand.current = command;
+    const commandId = rephraseCommands.current.get(key) ?? newCommandId();
+    rephraseCommands.current.set(key, commandId);
     try {
-      const receipt = await client.rephraseTutorEntry(snapshot.projectId, { commandId: command.commandId, sessionId, expectedActivationVersion: snapshot.focus.activationVersion, entryId, choice });
-      rephraseCommand.current = null;
+      const receipt = await client.rephraseTutorEntry(snapshot.projectId, { commandId, sessionId, expectedActivationVersion: snapshot.focus.activationVersion, entryId, choice });
+      rephraseCommands.current.delete(key);
       setWaitingAfter(receipt.seq);
     } catch (error) {
-      if (error instanceof MentatApiError && error.status < 500) rephraseCommand.current = null;
+      if (error instanceof MentatApiError && error.status < 500) rephraseCommands.current.delete(key);
       setMessage('La riformulazione non è stata inviata. Riprova.');
     }
   }

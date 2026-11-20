@@ -36,3 +36,29 @@ export async function requestExercisePreparation(client: PoolClient, input: Prep
   await client.query(`INSERT INTO exercise_preparations (work_id, project_id, target_id, target_revision, target_statement, level, roadmap_version, status, priority, difficulty_band, unlock_ordinal) VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10)`, [workId, input.projectId, input.target.id, input.target.revision, input.target.statement, input.level, input.roadmapVersion, input.priority, input.difficultyBand ?? null, input.unlockOrdinal ?? null]);
   return workId;
 }
+
+export interface ReplacementInput {
+  accountId: string; projectId: string; commandId: string; now: Date;
+  target: { id: string; revision: string; statement: string }; level: 1 | 2 | 3; roadmapVersion: number;
+  difficultyBand: ExerciseDifficultyBand;
+  /** The retired item this preparation replaces. */
+  replacesItemId: string;
+  /** Set when this is «Riprova generazione» of a failed replacement. */
+  retryOfWorkId?: string;
+  /** The pool slot the retired item held on the replaced revision: the replacement takes it, so the pool is not refilled twice. */
+  unlockOrdinal?: number | null;
+}
+
+/**
+ * Queues one background preparation that replaces a retired item. It is an ordinary preparation (same worker, same checks) with a new item
+ * identity, for the retired item's level and band. Caller holds the project lock. The unique indexes make a second automatic replacement of
+ * the same item, or a second retry of the same failure, impossible.
+ */
+export async function requestItemReplacement(client: PoolClient, input: ReplacementInput): Promise<string> {
+  const workId = randomUUID();
+  await client.query(`INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at) SELECT $1,$2,$3,$4,'prepare_exercise','accepted',COALESCE(max(seq),0)+1,$5 FROM project_events WHERE project_id=$4`, [workId, input.accountId, input.commandId, input.projectId, input.now]);
+  const slotTaken = input.unlockOrdinal === undefined || input.unlockOrdinal === null ? false
+    : (await client.query('SELECT 1 FROM exercise_preparations WHERE project_id=$1 AND target_id=$2 AND target_revision=$3 AND level=$4 AND unlock_ordinal=$5', [input.projectId, input.target.id, input.target.revision, input.level, input.unlockOrdinal])).rowCount !== 0;
+  await client.query(`INSERT INTO exercise_preparations (work_id, project_id, target_id, target_revision, target_statement, level, roadmap_version, status, priority, difficulty_band, unlock_ordinal, replaces_item_id, retry_of_work_id) VALUES ($1,$2,$3,$4,$5,$6,$7,'pending','background',$8,$9,$10,$11)`, [workId, input.projectId, input.target.id, input.target.revision, input.target.statement, input.level, input.roadmapVersion, input.difficultyBand, slotTaken ? null : input.unlockOrdinal ?? null, input.replacesItemId, input.retryOfWorkId ?? null]);
+  return workId;
+}

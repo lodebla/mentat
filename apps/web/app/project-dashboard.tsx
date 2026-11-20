@@ -12,6 +12,7 @@ import type { AwayView } from './tutor-conversation';
 import { PretestPanel } from './assessment-panels';
 import { SearchExclusion } from './search-exclusion';
 import { LearnMentat } from './learn-mentat';
+import { TesterPool } from './tester-pool';
 import { LeaveExerciseDialog } from './leave-exercise-dialog';
 import { providerRecipients } from './attachments-view';
 
@@ -819,6 +820,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                   ))}
                 </ul>
               )}
+              {testerView.panel.projects.map((project) => {
+                const loaded = projectSnapshots.get(project.projectId);
+                return loaded ? <TesterPool key={project.projectId} snapshot={loaded} client={client} onReload={applySnapshot} /> : null;
+              })}
             </div>
           )}
         </section>
