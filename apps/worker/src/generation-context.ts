@@ -76,13 +76,14 @@ function closedErrors(item: Record<string, unknown>, detail: Record<string, unkn
   return [...wrongPairs, ...wrongSpaces].map(clip);
 }
 
-/** The learner's exercises on the given targets, most recent first, with what went wrong; only this account's, only this project's. */
+/** The learner's exercises on the given targets, most recent first, with what went wrong; only this account's, only this project's. One that cites an archived or deleted source is left out: its text may quote the passage. */
 export async function readGenerationHistory(pool: Pick<Pool, 'query'>, input: { accountId: string; projectId: string; roadmap: RoadmapShape | null; targetId: string }): Promise<GenerationHistory> {
   const { targetIds, terms } = input.roadmap ? relevantTargets(input.roadmap, input.targetId) : { targetIds: [input.targetId], terms: [] };
   const result = await pool.query<HistoryRow>(
     `SELECT a.id AS item_id, a.item, a.target_id, a.answer, e.id AS evidence_id, e.outcome, e.criteria, e.detail
      FROM exercise_administrations a LEFT JOIN exercise_evidences e ON e.exercise_id = a.id
      WHERE a.account_id = $1 AND a.project_id = $2 AND a.target_id = ANY($3::text[]) AND a.answer IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM project_attachments source WHERE source.project_id = a.project_id AND source.status <> 'active' AND position(source.id::text in a.item::text) > 0)
      ORDER BY a.shown_at DESC LIMIT $4`,
     [input.accountId, input.projectId, targetIds, MAX_SEEN]);
   const evidenceIds: string[] = [];
