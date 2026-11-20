@@ -40,9 +40,9 @@ interface SummaryInput { kind: string; previousSummary?: string; entries: { seq:
 const summaryInput = (body: string): SummaryInput => JSON.parse(/<dati_non_attendibili>([\s\S]*)<\/dati_non_attendibili>/.exec(userText(body))![1]!);
 
 const baseItem = {
-  knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'recall', difficultyBand: 'intermediate',
+  knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
   level: 1, type: 'multiple_choice', prompt: 'Quale join conserva le righe di sinistra?',
-  options: [{ id: 'o1', text: 'LEFT JOIN' }, { id: 'o2', text: 'INNER JOIN' }], correctOptionIds: ['o1'],
+  options: [{ id: 'o1', text: 'LEFT JOIN', correct: true }, { id: 'o2', text: 'INNER JOIN', correct: false }],
   artifacts: [], estimatedDurationSeconds: 30, version: 1, status: 'draft',
 };
 
