@@ -63,11 +63,16 @@ async function eventually<T>(read: () => Promise<T>, ready: (value: T) => boolea
   throw new Error(`${message} Last value: ${JSON.stringify(last)}`);
 }
 
-async function configure(learner: MentatClient, endpointCredentialId: string): Promise<void> {
-  for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer'], ['tutor', 'tutor'], ['continuity_summary', 'summary']] as const) {
-    await learner.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
-  }
+/** The models are the instance's (set by the administrator); every learner reads and accepts the disclosures of the roles. */
+async function acknowledgeDisclosures(learner: MentatClient): Promise<void> {
   for (const disclosure of await learner.getProviderDisclosures()) await learner.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+}
+
+async function configure(administrator: MentatClient, endpointCredentialId: string): Promise<void> {
+  for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer'], ['tutor', 'tutor'], ['continuity_summary', 'summary']] as const) {
+    await administrator.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
+  }
+  await acknowledgeDisclosures(administrator);
 }
 
 /** A project with an active session on `node-a`; there is no roadmap. */
@@ -280,8 +285,7 @@ describe('T17 history tools', () => {
     const created = await client.createAccount({ email: 't17-other@example.test', password: 'a-long-t17-other-password', birthYear: 1995 });
     const login = await fetch(`${environment.baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: created.email, password: 'a-long-t17-other-password' }) });
     const stranger = connect(login.headers.get('set-cookie')?.split(';', 1)[0] ?? '');
-    const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
-    await configure(stranger, credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId);
+    await acknowledgeDisclosures(stranger);
     const theirs = await plain(stranger, 'Di un altro');
     await say(stranger, theirs.projectId, theirs.sessionId, 'Qualcosa di privato');
     const crossAccount = await say(stranger, theirs.projectId, theirs.sessionId, 'Cerca', [
