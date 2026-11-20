@@ -48,9 +48,15 @@ export async function POST(request: Request, context: { params: Promise<{ projec
       return jsonResponse({ error: 'conflict', message: 'This patch can no longer be confirmed.', conflictType: 'roadmap_patch_not_confirmable', factId: patch.workId }, 409);
     }
     // Rebuild and revalidate the whole resulting structure on the current roadmap: a blocking issue applies nothing.
-    const codeRefFacts = await createRepositoryReader(state.database.pool, session.accountId, projectId).referenceFacts(roadmap.proposal.concepts);
-    const rebuilt = calculateRoadmapPatch({ roadmap: roadmap.proposal as RoadmapProposal, operations: patch.operations as RoadmapPatchOperation[], now: new Date(patch.createdAt), codeRefFacts });
-    if (!rebuilt.committable || !rebuilt.proposal) {
+    const operations = patch.operations as RoadmapPatchOperation[];
+    const concepts = [...roadmap.proposal.concepts, ...operations.flatMap((operation) => operation.type === 'add_concept' || operation.type === 'merge_concepts' ? [operation.concept] : operation.type === 'split_concept' ? operation.concepts : [])];
+    const codeRefFacts = await createRepositoryReader(state.database.pool, session.accountId, projectId).referenceFacts(concepts);
+    const rebuilt = calculateRoadmapPatch({ roadmap: roadmap.proposal as RoadmapProposal, operations, now: new Date(patch.createdAt), codeRefFacts });
+    // A performance change requested by the learner must end with exactly the requested performances.
+    const requested = await client.query<{ performances: { id: string; statement: string }[] | null }>("SELECT context->'performanceChange' AS performances FROM roadmap_generation_runs WHERE work_id = $1", [patch.workId]);
+    const expected = requested.rows[0]?.performances;
+    const mismatch = expected && rebuilt.proposal && (rebuilt.proposal.performances.length !== expected.length || expected.some((p) => !rebuilt.proposal!.performances.some((q) => q.id === p.id && q.description === p.statement)));
+    if (!rebuilt.committable || !rebuilt.proposal || mismatch) {
       await client.query('ROLLBACK');
       return jsonResponse({ error: 'conflict', message: 'The resulting roadmap has blocking issues.', conflictType: 'roadmap_patch_blocked', factId: patch.workId, issues: rebuilt.validation.issues.filter(({ severity }) => severity === 'blocking') }, 409);
     }

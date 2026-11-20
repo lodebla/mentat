@@ -410,15 +410,23 @@ it('requires a voluntary request for an unrecommended node and preserves its rea
   expect(outcomes.filter((outcome) => outcome.status === 'rejected')).toEqual([expect.objectContaining({ reason: expect.objectContaining({ status: 409, code: 'stale' }) })]);
   expect((await client.getProject(project.projectId)).focus.activationVersion).toBe(2);
 }, 120_000);
-it('rejects direct performance changes after roadmap approval', async () => {
+// R10: after approval a performance change no longer edits the approved performances; it becomes a roadmap patch proposal.
+it('turns direct performance changes after roadmap approval into a patch proposal, changing nothing now', async () => {
   const client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
   const before = await client.getProject(projectId);
   const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/commands/confirm_performances`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ commandId: newCommandId(), expectedVersion: before.performances!.version, performances: [{ id: performanceId, statement: 'Modificata' }] }),
   });
-  expect(response.status).toBe(409);
-  const after = await client.getProject(projectId);
+  expect(response.status).toBe(202);
+  const accepted = await client.getProject(projectId);
+  expect(accepted.roadmapPatch).toMatchObject({ baseVersion: before.roadmap!.version, request: expect.stringContaining('«Modificata»') });
+  expect(accepted.performances?.confirmed).toEqual(before.performances?.confirmed);
+  expect(accepted.roadmap).toEqual(before.roadmap);
+  // Let the patch work finish so it does not share the provider with the next test.
+  let after = accepted;
+  for (const deadline = Date.now() + 30_000; Date.now() < deadline && after.roadmapPatch?.status === 'pending'; after = await client.getProject(projectId)) await delay(100);
+  expect(after.roadmapPatch?.status).not.toBe('pending');
   expect(after.performances?.confirmed).toEqual(before.performances?.confirmed);
   expect(after.roadmap).toEqual(before.roadmap);
 });

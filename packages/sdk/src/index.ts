@@ -1,5 +1,5 @@
 import { Value } from '@sinclair/typebox/value';
-import type { Static, TSchema } from '@sinclair/typebox';
+import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import {
   InstanceCapabilitiesSchema,
   type InstanceCapabilities,
@@ -170,6 +170,8 @@ import {
   type SubmitExerciseAnswerRequest,
 } from '@mentat/contract';
 import { v7 as uuidv7 } from 'uuid';
+
+const PerformanceReceiptSchema = Type.Union([CompletedReceiptSchema, AcceptedReceiptSchema]);
 
 export class MentatApiError extends Error {
   constructor(
@@ -425,10 +427,11 @@ export class MentatClient {
     return this.request('/api/projects', { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
   }
 
-  async confirmPerformances(projectId: string, input: ConfirmPerformancesRequest): Promise<CompletedReceipt> {
+  /** Completed before roadmap approval; after it, the change is accepted as a roadmap patch proposal (`workId`). */
+  async confirmPerformances(projectId: string, input: ConfirmPerformancesRequest): Promise<CompletedReceipt | AcceptedReceipt> {
     if (!Value.Check(ConfirmPerformancesRequestSchema, input)) throw new TypeError('Invalid performance selection.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/confirm_performances`,
-      { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+      { method: 'POST', body: JSON.stringify(input) }, PerformanceReceiptSchema);
   }
 
   async proposePerformances(projectId: string, input: ProposePerformancesRequest): Promise<AcceptedReceipt> {
