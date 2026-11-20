@@ -20,7 +20,7 @@ const openItem = {
   level: 2,
   type: 'open_short',
   prompt: 'Un utente modifica il proprio profilo e subito dopo lo rilegge da una replica. Quale comportamento potrebbe osservare e perché?',
-  artifacts: [{ type: 'diagram', goal: 'Mostrare un primary e tre replica con replication lag su una replica' }],
+  artifacts: [{ type: 'diagram', goal: 'Mostrare un primary e tre replica con replication lag su una replica', source: 'flowchart LR\n  Primary --> Replica1\n  Primary --> Replica2\n  Primary --> Replica3', semanticSummary: 'Un primary scrive su tre replica; la terza ha un replication lag.' }],
   estimatedDurationSeconds: 90,
   referenceAnswer: 'Potrebbe rivedere il profilo vecchio: la replica non ha ancora ricevuto la modifica dal primary (replication lag).',
   evaluation: {

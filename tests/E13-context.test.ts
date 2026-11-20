@@ -50,6 +50,7 @@ let nextDraft: Draft = (itemId, level) => openItem(itemId, level, [diagram]);
 async function approvedProject(topic: string): Promise<string> {
   const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
   const id = project.projectId;
+  await expect.poll(async () => (await client.getProject(id)).status, { timeout: 60_000 }).toBe('ready');
   await client.confirmPerformances(id, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await client.generateRoadmap(id, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(id)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
