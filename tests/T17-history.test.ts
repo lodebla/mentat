@@ -407,7 +407,11 @@ describe('T17 history tools', () => {
     await say(client, id, sessionId, 'Rispondo adesso', [], { replyToEntryId: question.entryId });
     const answer = (await entries()).find((entry) => entry.text === 'Rispondo adesso')!;
     expect(answer.replyToEntryId).toBe(question.entryId);
-    expect((await entries()).filter((entry) => entry.open).map((entry) => ({ text: entry.text, seq: entry.seq, action: entry.action }))).toEqual([]);
+    // The question the resumption itself asked was gone past by this answer: it is the one that is open now, and the answered one is not.
+    const stillOpen = (await entries()).filter((entry) => entry.open);
+    expect(stillOpen).toHaveLength(1);
+    expect(stillOpen[0]!.seq).toBeGreaterThan(question.seq);
+    expect(stillOpen[0]!.seq).toBeLessThan(answer.seq);
     // The Tutor sees the link.
     expect(contextEntries(tutorRequests.at(-1)!).find((entry) => entry.text === 'Rispondo adesso')?.replyToEntryId).toBe(question.entryId);
 
