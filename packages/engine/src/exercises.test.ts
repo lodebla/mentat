@@ -163,6 +163,15 @@ describe('validateExerciseItem', () => {
     expect(validateExerciseItem({ ...quoted, codeExcerpts: [{ ...reference, content: 'x', source: { ...source, derivation: 'original' } }] }, { repositoryReferences: results }).valid).toBe(false);
   });
 
+  it('accepts a text material and a fixed diagram or chart with its source and textual representation, and nothing else', () => {
+    const diagram = { type: 'diagram', goal: 'Schema', source: 'flowchart LR\n  A --> B', semanticSummary: 'A porta a B.' };
+    expect(validateExerciseItem({ ...multipleChoiceItem, artifacts: [{ type: 'text', goal: 'Tabella: 1 riga' }, diagram] }).valid).toBe(true);
+    expect(validateExerciseItem({ ...multipleChoiceItem, artifacts: [{ type: 'diagram', goal: 'Schema', semanticSummary: 'A porta a B.' }] }).valid).toBe(false);
+    expect(validateExerciseItem({ ...multipleChoiceItem, artifacts: [{ type: 'chart', goal: 'Grafico', source: '{}' }] }).valid).toBe(false);
+    expect(validateExerciseItem({ ...multipleChoiceItem, artifacts: [{ ...diagram, type: 'interactive_chart' }] }).valid).toBe(false);
+    expect(validateExerciseItem({ ...multipleChoiceItem, artifacts: [{ type: 'text', goal: 'Tabella', source: 'x' }] }).valid).toBe(false);
+  });
+
   it('requires a verified reference on every option of a «Dove succede?» item', () => {
     const partial = { ...whereItHappensItem, options: whereItHappensItem.options.map((option, index) => index === 3 ? { id: option.id, text: option.text, correct: false } : option) };
     const results = whereItHappensItem.options.slice(0, 3).map((option) => ({ status: 'valid' as const, reference: option.codeRef, kind: 'directory' as const }));

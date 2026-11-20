@@ -28,10 +28,15 @@ const CodeExcerptSchema = Type.Object(
   { path: NonEmptyStringSchema, startLine: Type.Integer({ minimum: 1 }), endLine: Type.Integer({ minimum: 1 }), content: Type.String(), source: Type.Optional(AttachmentPassageSourceSchema) },
   { additionalProperties: false },
 );
+/**
+ * A material of the item. `text` is plain material described by its goal; a `diagram` or `chart` is fixed: the generator supplies
+ * its source and a textual representation, the code checks and renders it with the item and keeps the drawing in `svg`.
+ */
 const ArtifactSchema = Type.Object(
-  { type: NonEmptyStringSchema, goal: NonEmptyStringSchema },
+  { type: NonEmptyStringSchema, goal: NonEmptyStringSchema, source: Type.Optional(NonEmptyStringSchema), semanticSummary: Type.Optional(NonEmptyStringSchema), svg: Type.Optional(NonEmptyStringSchema) },
   { additionalProperties: false },
 );
+const FIXED_ARTIFACT_TYPES: readonly string[] = ['diagram', 'chart'];
 const ExerciseOptionSchema = Type.Object(
   {
     id: NonEmptyStringSchema,
@@ -434,6 +439,9 @@ export function validateExerciseItem(
   }
   for (const artifact of item.artifacts ?? []) {
     if (!isNonEmpty(artifact.type) || !isNonEmpty(artifact.goal)) errors.push('artifact type and goal must not be blank');
+    if (artifact.type === 'interactive_chart') errors.push('an exercise uses only fixed diagrams and charts, never an interactive chart');
+    else if (FIXED_ARTIFACT_TYPES.includes(artifact.type) && (!isNonEmpty(artifact.source) || !isNonEmpty(artifact.semanticSummary))) errors.push(`a ${artifact.type} needs its source and a textual representation, checked together with the item`);
+    else if (!FIXED_ARTIFACT_TYPES.includes(artifact.type) && (artifact.source !== undefined || artifact.semanticSummary !== undefined || artifact.svg !== undefined)) errors.push('only a diagram or a chart carries a source, a textual representation and a drawing');
   }
 
   switch (item.type) {

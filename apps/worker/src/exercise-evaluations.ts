@@ -144,7 +144,7 @@ function deterministicResult(job: EvaluationJob): EvaluationResult | EvaluationF
 interface OpenExerciseItem {
   readonly type: 'open_short';
   readonly prompt: string;
-  readonly artifacts?: readonly { readonly type: string; readonly goal: string }[];
+  readonly artifacts?: readonly { readonly type: string; readonly goal: string; readonly source?: string; readonly semanticSummary?: string }[];
   readonly codeExcerpts?: readonly { readonly path: string; readonly startLine: number; readonly endLine: number; readonly content: string }[];
   readonly referenceAnswer: string;
   readonly evaluation: { readonly criteria: readonly { readonly id: string; readonly text: string }[] };
@@ -206,7 +206,7 @@ async function runReviewerCycle(
 
   const userMessage = reviewerUserMessage({
     target: job.targetStatement,
-    prompt: [item.prompt, ...(item.codeExcerpts ?? []).map(({ path, startLine, endLine, content }) => `${path}:${startLine}-${endLine}\n${content}`), ...(item.artifacts ?? []).map(({ type, goal }) => `${type}: ${goal}`)].join('\n\n'),
+    prompt: [item.prompt, ...(item.codeExcerpts ?? []).map(({ path, startLine, endLine, content }) => `${path}:${startLine}-${endLine}\n${content}`), ...(item.artifacts ?? []).map(({ type, goal, source, semanticSummary }) => `${type}: ${goal}${semanticSummary ? `\nTextual representation: ${semanticSummary}` : ''}${source ? `\nSource:\n${source}` : ''}`)].join('\n\n'),
     referenceAnswer: item.referenceAnswer,
     criteria: item.evaluation.criteria.map(({ id, text }) => ({ id, text })),
     learnerAnswer,

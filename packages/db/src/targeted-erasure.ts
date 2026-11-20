@@ -129,6 +129,28 @@ async function exercisesQuotingAttachments(client: PoolClient, attachments: read
   return result.rows.map((row) => row.id);
 }
 
+/**
+ * Pool items made from what a session erasure removes go with it: their provenance names the exercises and evidences whose errors shaped
+ * them and the chat summary built from the session. The administered copies of those items go too (an administered item is immutable).
+ */
+async function preparationsDerivedFromSession(client: PoolClient, sessionId: string, exerciseIds: readonly string[]): Promise<{ workIds: string[]; administrationIds: string[] }> {
+  const derived = await client.query<{ work_id: string; project_id: string; item_id: string | null }>(
+    `SELECT p.work_id, p.project_id, p.item_id FROM exercise_preparations p
+     WHERE p.provenance IS NOT NULL AND (
+       p.provenance->'seenExerciseIds' ?| $1::text[]
+       OR p.provenance->'evidenceIds' ?| ARRAY(SELECT id::text FROM exercise_evidences WHERE exercise_id = ANY($2::uuid[]))
+       OR p.provenance->>'chatSummaryId' IN (SELECT id::text FROM context_summaries
+            WHERE session_id = $3 OR source_entry_ids && COALESCE((SELECT array_agg(id) FROM tutor_entries WHERE session_id = $3), '{}'::uuid[])))`,
+    [exerciseIds, exerciseIds, sessionId],
+  );
+  const administered = await client.query<{ id: string }>(
+    `SELECT a.id FROM exercise_administrations a JOIN exercise_preparations p ON p.project_id = a.project_id AND p.item_id = a.item->>'itemId'
+     WHERE p.work_id = ANY($1::uuid[])`,
+    [derived.rows.map((row) => row.work_id)],
+  );
+  return { workIds: derived.rows.map((row) => row.work_id), administrationIds: administered.rows.map((row) => row.id) };
+}
+
 /** Removes the entries of a projection that carry the identity or the text of a deleted attachment, keeping the rest. */
 function dropAttachmentCopies(value: unknown, attachmentIds: ReadonlySet<string>): { value: unknown; changed: boolean } {
   if (Array.isArray(value)) {
@@ -188,7 +210,7 @@ async function eraseAttachmentCopies(client: PoolClient, attachments: readonly E
     `SELECT p.work_id FROM exercise_preparations p
      WHERE p.project_id = ANY($1::uuid[])
        AND EXISTS (SELECT 1 FROM unnest($2::text[] || $3::text[]) needle
-                   WHERE strpos(concat_ws(' ', p.draft::text, p.solver_input::text, p.solver_feedback::text, p.decision::text, p.final_item::text,
+                   WHERE strpos(concat_ws(' ', p.draft::text, p.solver_input::text, p.solver_feedback::text, p.decision::text, p.final_item::text, p.provenance::text,
                                           (SELECT string_agg(a.raw_output::text, ' ') FROM provider_attempts a WHERE a.exercise_preparation_work_id = p.work_id)), needle) > 0)`,
     [projectIds, quotedPaths, ids],
   );
@@ -592,13 +614,15 @@ async function eraseSession(
     'SELECT id FROM exercise_administrations WHERE session_id = $1',
     [sessionId],
   );
-  const exerciseIds = [...new Set([
+  const baseExerciseIds = [...new Set([
     ...idsForReference(affected, 'exerciseId'),
     ...sessionExercises.rows.map((row) => row.id),
     ...await exercisesQuotingAttachments(client, erasedAttachments),
   ])];
+  const derivedPreparations = await preparationsDerivedFromSession(client, sessionId, baseExerciseIds);
+  const exerciseIds = [...new Set([...baseExerciseIds, ...derivedPreparations.administrationIds])];
   const requestedPreparations = await client.query<{ work_id: string }>('SELECT work_id FROM exercise_preparations WHERE administration_request->>\'sessionId\'=$1', [sessionId]);
-  const workIds = [...new Set([...idsForReference(affected, 'workId'), ...requestedPreparations.rows.map((row) => row.work_id)])];
+  const workIds = [...new Set([...idsForReference(affected, 'workId'), ...requestedPreparations.rows.map((row) => row.work_id), ...derivedPreparations.workIds])];
   const evaluationRunIds = idsForReference(affected, 'evaluationRunId');
   const affectedCommandIds = [...new Set(affected.flatMap((row) => row.caused_by ? [row.caused_by] : []))];
   const erasedEvidence = await client.query<{ id: string }>(
