@@ -75,7 +75,9 @@ test('a pass contested after a later review stays visible, is excluded from the 
         await page.reload();
         await page.getByRole('button', { name: 'Apri conversazione' }).click();
       }
-      const panel = page.getByTestId('exercise-panel').filter({ hasText: `Domanda ${ids[round]}` });
+      // The current exercise is the last panel; earlier outcomes sit in the collapsed history before it.
+      const panel = page.getByTestId('exercise-panel').last();
+      await expect(panel.getByText(`Domanda ${ids[round]}`)).toBeVisible();
       await panel.getByLabel('LEFT JOIN', { exact: true }).check();
       await panel.getByRole('button', { name: 'Invia', exact: true }).click();
       await panel.getByRole('button', { name: 'Non so dirlo', exact: true }).click();
@@ -84,8 +86,9 @@ test('a pass contested after a later review stays visible, is excluded from the 
     const learnedBefore = JSON.stringify((await client.getProject(projectId)).learning?.concessions);
     const accessBefore = JSON.stringify((await client.getProject(projectId)).focus.access);
 
-    const firstPanel = page.getByTestId('exercise-panel').filter({ hasText: `Domanda ${ids[0]}` });
-    const secondPanel = page.getByTestId('exercise-panel').filter({ hasText: `Domanda ${ids[1]}` });
+    await page.getByTestId('exercise-history').getByText('Esiti precedenti').click();
+    const firstPanel = page.getByTestId('exercise-history').getByTestId('exercise-panel');
+    const secondPanel = page.getByTestId('exercise-panel').last();
     await firstPanel.getByRole('button', { name: 'Contesta il voto' }).click();
     await firstPanel.getByLabel('Perché? (facoltativo)').fill('La domanda era ambigua');
     await firstPanel.getByRole('button', { name: 'Invia contestazione' }).click();
@@ -105,7 +108,8 @@ test('a pass contested after a later review stays visible, is excluded from the 
     // A reload shows the contestation from the persisted facts.
     await page.reload();
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
-    await expect(page.getByTestId('exercise-panel').filter({ hasText: `Domanda ${ids[0]}` }).getByText('Contestato: non conta nelle stime')).toBeVisible();
+    await page.getByTestId('exercise-history').getByText('Esiti precedenti').click();
+    await expect(page.getByTestId('exercise-history').getByText('Contestato: non conta nelle stime')).toBeVisible();
   } finally {
     const closed = once(provider, 'close'); provider.close(); await closed;
   }

@@ -56,6 +56,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const latest = conversation.at(-1);
   const responding = waitingAfter !== null || (shown?.sessionId === sessionId && shown.status === 'responding');
   const exercise = away ? undefined : snapshot.exercises?.filter((entry) => !entry.sessionId || entry.sessionId === sessionId).at(-1);
+  // Earlier outcomes of the same conversation stay reachable, and contestable like the current one.
+  const earlier = away ? [] : (snapshot.exercises ?? []).filter((entry) => (!entry.sessionId || entry.sessionId === sessionId) && entry.phase === 'evaluated' && entry.exerciseId !== exercise?.exerciseId);
   const exerciseBlocking = exercise !== undefined && exercise.phase !== 'evaluated' && exercise.phase !== 'error';
   const latestTutorEntry = conversation.findLast((entry) => entry.author === 'tutor' && !entry.interrupted);
   useEffect(() => {
@@ -219,6 +221,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         : provisional.text ? <p key={provisional.turnId} aria-hidden="true"><strong>Tutor:</strong> {provisional.text}</p> : null)}
       {!away && !exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && latest.options && <div aria-label="Opzioni di risposta">{latest.options.map((option) => <button key={option} type="button" onClick={() => void send(option)}>{option}</button>)}</div>}
       {responding && <p role="status">Il Tutor sta rispondendo…</p>}
+      {earlier.length > 0 && <details data-testid="exercise-history"><summary>Esiti precedenti ({earlier.length})</summary>
+        {earlier.map((entry) => <ExercisePanel key={entry.exerciseId} exercise={entry} client={client} />)}
+      </details>}
       {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client}
         providerBusy={providerBusyNotice(provisionals, 'workId' in exercise ? exercise.workId : undefined)} />}
       {!exerciseBlocking && <form onSubmit={submit}><fieldset disabled={away !== null} style={{ border: 0, padding: 0, margin: 0 }}>
