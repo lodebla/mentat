@@ -1,6 +1,6 @@
 import { Value } from '@sinclair/typebox/value';
 import { ConfirmRoadmapPatchSchema, type CompletedReceipt } from '@mentat/contract';
-import { appendProjectEvent, calculateProjectLearning, canonicalJson, createRepositoryReader, retireItemsForRevisionChange } from '@mentat/db';
+import { appendProjectEvent, calculateProjectLearning, canonicalJson, createRepositoryReader, persistProjectLearning, retireItemsForRevisionChange } from '@mentat/db';
 import { calculateRoadmapPatch, type RoadmapPatchOperation, type RoadmapProposal } from '@mentat/engine';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
@@ -84,9 +84,11 @@ export async function POST(request: Request, context: { params: Promise<{ projec
     );
     // Esercizi owns the consequences on its pool: same transaction, from the shared revision facts.
     queued = await retireItemsForRevisionChange(client, { accountId: session.accountId, projectId, effects: rebuilt.effects, now, causedBy: input.commandId });
-    // The learning read model follows the new structure (counts, needed nodes, «da riconfermare»); stored concessions and milestones are untouched.
+    // The learning read model follows the new structure (counts, needed nodes, «da riconfermare»). Milestones the new structure derives
+    // from the stored concessions (a split node whose targets are all learned) are persisted with it: they are no new evidence.
     const learning = await calculateProjectLearning(client, projectId, now);
     if (learning) {
+      await persistProjectLearning(client, projectId, learning);
       await client.query(`UPDATE project_learning_cache SET learning = $2::jsonb, last_event_seq = (SELECT COALESCE(max(seq), 0) + 1 FROM project_events WHERE project_id = $1) WHERE project_id = $1`, [projectId, JSON.stringify(learning)]);
     }
     const next = await readProjectSnapshot(client, session.accountId, projectId);

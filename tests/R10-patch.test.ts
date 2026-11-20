@@ -224,5 +224,17 @@ describe('R10: confirming a roadmap patch', () => {
     const refused = await post(projectId, 'confirm_roadmap_patch', confirmation(proposed));
     expect(refused.status).toBe(409);
     expect((await client.getProject(projectId)).performances).toEqual(before.performances);
+
+    // An ordinary revision of the same proposal keeps the selection the learner asked for: the mismatch stays blocking.
+    const revised = await propose(projectId, [{ type: 'upsert_performance', performance: { id: added, description: 'Un’altra prestazione', conceptIds: ['joins', 'windows'] } }], 'Collega anche le finestre');
+    expect(revised.roadmapPatch!.issues).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'performance_mismatch', severity: 'blocking' })]));
+    expect((await post(projectId, 'confirm_roadmap_patch', confirmation(revised))).status).toBe(409);
+    expect((await client.getProject(projectId)).performances).toEqual(before.performances);
+
+    // A revision that respects the selection can be confirmed and applies exactly the requested performances.
+    const fixed = await propose(projectId, [{ type: 'upsert_performance', performance: { id: added, description: 'Ottimizzare query lente', conceptIds: ['joins'] } }], 'Usa il testo che ho scelto');
+    expect(fixed.roadmapPatch!.issues.filter(({ severity }) => severity === 'blocking')).toEqual([]);
+    await client.confirmRoadmapPatch(projectId, confirmation(fixed));
+    expect((await client.getProject(projectId)).performances!.confirmed).toEqual([...before.performances!.confirmed, { id: added, statement: 'Ottimizzare query lente' }]);
   }, 180_000);
 });
