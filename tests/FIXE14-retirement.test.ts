@@ -30,9 +30,15 @@ const authenticatedFetch: typeof fetch = async (input, init = {}) => {
 
 const poolItem = (itemId: string, request: { level: number; targetRevision: string; difficultyBand?: string }): object => ({
   itemId, knowledgeTarget: 't1', targetRevision: request.targetRevision, memoryMeasurement: 'none', difficultyBand: request.difficultyBand ?? 'intermediate',
-  level: request.level, type: 'multiple_choice', prompt: `Domanda ${itemId}: quale join conserva le righe senza corrispondenza a sinistra?`,
-  options: [{ id: 'o1', text: 'LEFT JOIN', correct: true }, { id: 'o2', text: 'INNER JOIN', correct: false }],
-  estimatedDurationSeconds: 45, version: 1, status: 'draft',
+  level: request.level, estimatedDurationSeconds: 45, version: 1, status: 'draft',
+  // Level 3 is an open question; the others are multiple choice.
+  ...(request.level === 3 ? {
+    type: 'open_short', prompt: `Scenario ${itemId}: spiega perché un ordine ha un solo cliente.`, referenceAnswer: `Soluzione ${itemId}: la chiave del cliente.`,
+    evaluation: { criteria: [{ id: 'c1', text: 'Parla della chiave del cliente' }, { id: 'c2', text: 'Dice che il cliente è uno solo' }] },
+  } : {
+    type: 'multiple_choice', prompt: `Domanda ${itemId}: quale join conserva le righe senza corrispondenza a sinistra?`,
+    options: [{ id: 'o1', text: 'LEFT JOIN', correct: true }, { id: 'o2', text: 'INNER JOIN', correct: false }],
+  }),
 });
 
 type Preparation = NonNullable<ProjectSnapshot['exercisePreparations']>[number];
@@ -87,6 +93,7 @@ describe('FIXE14: retirement and replacement', () => {
           output = { item: poolItem(generated.itemId!, { level: generated.level!, targetRevision: generated.targetRevision!, ...(generated.difficultyBand ? { difficultyBand: generated.difficultyBand } : {}) }) };
         }
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
+        else if (name === 'submit_verdict') output = { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
         else if (reviewerHolds) output = { decision: 'hold', rationale: 'Ambiguo.', unresolvedSubstantialIssue: true, item: generated.draft };
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: generated.draft };
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -171,7 +178,9 @@ describe('FIXE14: retirement and replacement', () => {
     // nothing was answered yet and no chat summary exists, so the replacement names the session only through A.
     const request = await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', level: 3 });
     expect(request.status, 'level 3 was in the pool').toBe('accepted');
-    await expect.poll(async () => ((await client.getProject(id)).exercises?.length ?? 0) > 0, { timeout: 90_000 }).toBe(true);
+    const asked = (await settled(id)).find((entry) => entry.workId === request.workId);
+    expect(asked?.status, `the preparation requested by the session ended as ${asked?.status}: ${asked?.failure}`).toBe('admitted');
+    await expect.poll(async () => ((await client.getProject(id)).exercises?.length ?? 0) > 0, { timeout: 30_000 }).toBe(true);
     const shown = (await client.getProject(id)).exercises!.at(-1)!;
     const a = { exerciseId: shown.exerciseId, itemId: (await database.pool.query<{ item_id: string }>(`SELECT item->>'itemId' AS item_id FROM exercise_administrations WHERE id = $1`, [shown.exerciseId])).rows[0]!.item_id };
     const requested = await database.pool.query<{ work_id: string; session: string }>(`SELECT work_id, administration_request->>'sessionId' AS session FROM exercise_preparations WHERE item_id = $1`, [a.itemId]);
