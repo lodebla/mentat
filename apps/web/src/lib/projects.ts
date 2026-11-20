@@ -134,7 +134,8 @@ export async function readProjectSnapshot(
                 'workId', patch.work_id, 'version', patch.version, 'baseVersion', patch.base_version,
                 'previousWorkId', patch.previous_work_id, 'request', patch.request, 'status', patch.status,
                 'operations', patch.operations, 'effects', patch.effects, 'preview', patch.preview,
-                'issues', patch.issues, 'failure', patch.failure, 'createdAt', patch.created_at, 'completedAt', patch.completed_at
+                'issues', patch.issues, 'failure', patch.failure, 'createdAt', patch.created_at, 'completedAt', patch.completed_at,
+                'appliedAt', patch.applied_at, 'appliedRoadmapVersion', patch.applied_roadmap_version
               ) END AS roadmap_patch,
               COALESCE((SELECT jsonb_agg(jsonb_build_object(
                 'workId', ep.work_id, 'targetId', ep.target_id, 'targetRevision', ep.target_revision,
