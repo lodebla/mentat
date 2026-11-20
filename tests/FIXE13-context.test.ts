@@ -88,7 +88,7 @@ async function answered(projectId: string, exerciseId: string, response: Respons
 }
 
 async function prepare(projectId: string, level: 1 | 2 | 3): Promise<string> {
-  return (await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level })).workId;
+  return (await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level })).workId!;
 }
 async function admittedPreparation(projectId: string, workId: string): Promise<void> {
   await expect.poll(async () => (await projectView(projectId)).exercisePreparations?.find((entry) => entry.workId === workId)?.status, { timeout: 90_000 }).toBe('admitted');
