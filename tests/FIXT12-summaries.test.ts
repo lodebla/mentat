@@ -251,9 +251,11 @@ describe('FIXT12: review findings on the context summaries', () => {
   it('P2-7: the attempts of the summarizer count in the cost measurements', async () => {
     const { projectId, sessionId } = await conversation('Costi', 2);
     const costs = async () => (JSON.parse(await environment.runCli(['measurements', 'costs'])) as { invocations: number }).invocations;
-    const before = await costs();
-    const result = await ensure(database.pool, projectId, sessionId);
-    expect(result.outcome).toBe('generated');
-    expect(await costs()).toBe(before + 1);
+    expect((await ensure(database.pool, projectId, sessionId)).outcome).toBe('generated');
+    // The background pool of exercises may still be adding its own attempts: the total must equal every attempt actually sent.
+    const recorded = async () => Number((await database.pool.query<{ total: string }>(
+      `SELECT (SELECT count(*) FROM provider_attempts) + (SELECT count(*) FROM context_summary_attempts WHERE outcome <> 'unavailable') AS total`)).rows[0]!.total);
+    expect((await database.pool.query("SELECT 1 FROM context_summary_attempts WHERE project_id=$1 AND outcome='stored'", [projectId])).rowCount).toBe(1);
+    await expect.poll(async () => (await costs()) - (await recorded()), { timeout: 20_000 }).toBe(0);
   }, 120_000);
 });

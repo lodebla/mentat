@@ -1,8 +1,26 @@
 import { randomUUID } from 'node:crypto';
-import type { Pool, PoolClient } from 'pg';
+import { Client, type Pool, type PoolClient } from 'pg';
 import type { CompactionEntry, SummaryAttachment, SummaryAttachmentStatus, SummaryKind } from '@mentat/engine';
 
 type Queryable = Pool | PoolClient;
+
+/**
+ * Takes an advisory lock on a connection of its own, outside the pool, and returns what releases it (closing the connection frees
+ * the lock even if the release is never reached). Whoever holds it keeps working with the pool, and whoever waits for it holds
+ * no pooled connection.
+ */
+export async function lockOutsidePool(pool: Pool, key: string): Promise<() => Promise<void>> {
+  const client = new Client(pool.options);
+  client.on('error', () => undefined);
+  await client.connect();
+  try {
+    await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [key]);
+  } catch (error) {
+    await client.end().catch(() => undefined);
+    throw error;
+  }
+  return () => client.end().catch(() => undefined);
+}
 
 export interface SummarySourceEntry extends CompactionEntry {
   readonly text: string;
