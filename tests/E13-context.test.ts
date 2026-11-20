@@ -216,7 +216,7 @@ describe('E13: provenance is pedagogical data and goes with its sources', () => 
     for (const { provenance: left } of remaining.rows) expect(left).toMatchObject({ chatSummaryId: null, citedAttachmentIds: [], seenExerciseIds: [], evidenceIds: [], offeredPassages: [] });
     expect((await database.pool.query('SELECT 1 FROM exercise_administrations WHERE project_id=$1', [projectId])).rowCount).toBe(0);
     expect((await database.pool.query('SELECT 1 FROM project_attachments WHERE project_id=$1', [projectId])).rowCount).toBe(0);
-
+    nextDraft = (itemId, level) => choiceItem(itemId, level);
     const second = await approvedProject('Provenienza e progetto', 1);
     expect((await database.pool.query('SELECT 1 FROM exercise_preparations WHERE project_id=$1 AND provenance IS NOT NULL', [second])).rowCount).toBeGreaterThan(0);
     await environment.runCli(['erase', '--project', second]);
