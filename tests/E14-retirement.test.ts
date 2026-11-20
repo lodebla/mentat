@@ -37,14 +37,7 @@ const poolItem = (itemId: string, request: { level: number; targetRevision: stri
 });
 
 type Preparation = NonNullable<ProjectSnapshot['exercisePreparations']>[number];
-const preparationsOf = async (id: string): Promise<Preparation[]> => {
-  try { return (await client.getProject(id)).exercisePreparations ?? []; } catch (error) {
-    const raw = await (await authenticatedFetch(`${environment.baseUrl}/api/projects/${id}`)).json();
-    const { Value } = await import('@sinclair/typebox/value'); const { ProjectSnapshotSchema } = await import('../packages/contract/src/index');
-    console.log('DEBUGSCHEMA', JSON.stringify([...Value.Errors(ProjectSnapshotSchema, raw)].slice(0, 5)));
-    throw error;
-  }
-};
+const preparationsOf = async (id: string): Promise<Preparation[]> => (await client.getProject(id)).exercisePreparations ?? [];
 const replacementsOf = (entries: Preparation[], itemId: string) => entries.filter((entry) => entry.replacesItemId === itemId);
 
 async function settled(id: string): Promise<Preparation[]> {
@@ -77,12 +70,15 @@ async function administered(id: string, sessionId: string, text: string, level: 
   return { exerciseId: exercise.exerciseId, itemId: row.rows[0]!.item_id, targetRevision: exercise.targetRevision };
 }
 
+/** Answers, waits for the evidence and for the Tutor's return turn, so the next scripted action is not consumed by it. */
 async function answered(id: string, exerciseId: string): Promise<string> {
+  const entries = (await client.getProject(id)).conversation?.entries.length ?? 0;
   await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o2'] } } });
   await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
   await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
   const view = await client.getExercise(id, exerciseId);
   if (view.phase !== 'evaluated') throw new Error('not evaluated');
+  await expect.poll(async () => { const { conversation } = await client.getProject(id); return (conversation?.entries.length ?? 0) > entries && conversation?.status === 'idle'; }, { timeout: 60_000 }).toBe(true);
   return view.evidence.evidenceId;
 }
 
