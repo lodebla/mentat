@@ -67,6 +67,9 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
     else if (currentRoadmap) void send({ kind, commandId: newCommandId(), expectedVersion: currentRoadmap.version });
   }
 
+  const applied = snapshot.roadmapPatch?.status === 'applied' && snapshot.roadmapPatch.appliedRoadmapVersion === roadmap?.version ? snapshot.roadmapPatch : null;
+  const addedConcepts = new Set(applied?.effects.flatMap((effect) => effect.type === 'concept_added' ? [effect.conceptId] : effect.type === 'concepts_split' ? effect.newConceptIds : []) ?? []);
+  const addedPerformances = new Set(applied?.effects.flatMap((effect) => effect.type === 'performance_changed' && effect.action === 'added' ? [effect.performanceId] : []) ?? []);
   return <section aria-label={`Roadmap per ${snapshot.topic}`}>
     <h3>Roadmap</h3>
     {!roadmap && <p>Genera il percorso sulla base dei risultati scelti.</p>}
@@ -85,10 +88,11 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
       <ul>{roadmap.proposal.performances.map((performance) => {
         const conceptIds = performanceConcepts(roadmap.proposal!, performance);
         return <li key={performance.id}>
-          {performance.description}: {conceptIds.length ? `${conceptIds.length} nodi necessari` : 'prestazione non coperta'}
-          {conceptIds.length > 0 && <ol>{conceptIds.map((id) => <li key={id}>{roadmap.proposal!.concepts.find((concept) => concept.id === id)?.title}</li>)}</ol>}
+          {performance.description}: {conceptIds.length ? `${conceptIds.length} nodi necessari` : 'prestazione non coperta'}{addedPerformances.has(performance.id) ? ' — nuova copertura' : ''}
+          {conceptIds.length > 0 && <ol>{conceptIds.map((id) => <li key={id}>{roadmap.proposal!.concepts.find((concept) => concept.id === id)?.title}{addedConcepts.has(id) ? ' (nuovo nodo)' : ''}</li>)}</ol>}
         </li>;
       })}</ul>
+      {applied && <p>Copertura aggiornata dalla patch confermata (roadmap versione {applied.appliedRoadmapVersion}). Milestone e accessi già ottenuti restano invariati; i nuovi nodi partono senza evidenze ereditate.</p>}
     </>}
     {roadmap?.status !== 'approved' && <>
       {roadmap?.status === 'proposed' && <><label htmlFor={`roadmap-modification-${snapshot.projectId}`}>Chiedi una modifica</label><textarea id={`roadmap-modification-${snapshot.projectId}`} maxLength={5000} value={modification} onChange={(event) => setModification(event.target.value)} /></>}

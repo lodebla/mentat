@@ -3,7 +3,8 @@ import { ConfirmPerformancesRequestSchema, type CompletedReceipt } from '@mentat
 import { appendProjectEvent, canonicalJson } from '@mentat/db';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
-import { getRuntime } from '../../../../../../src/lib/runtime';
+import { enqueueWork, getRuntime } from '../../../../../../src/lib/runtime';
+import { acceptRoadmapPatchRequest } from '../../../../../../src/lib/roadmap-patch-request';
 import { readProjectSnapshot } from '../../../../../../src/lib/projects';
 
 export const runtime = 'nodejs';
@@ -51,8 +52,18 @@ export async function POST(request: Request, context: { params: Promise<{ projec
       return jsonResponse({ error: 'conflict', message: 'Project is not ready.', conflictType: 'project_not_ready', factId: projectId }, 409);
     }
     if (snapshotBefore.roadmap?.status === 'approved') {
-      await client.query('ROLLBACK');
-      return jsonResponse({ error: 'conflict', message: 'Approved roadmaps require a confirmed patch to change performances.', conflictType: 'roadmap_approved', factId: projectId }, 409);
+      // An approved roadmap changes only through a confirmed patch: the new list becomes a patch proposal, nothing changes now.
+      if (!snapshotBefore.roadmap.proposal || snapshotBefore.roadmapPatch?.status === 'pending') {
+        await client.query('ROLLBACK');
+        return jsonResponse({ error: 'conflict', message: 'Wait for the patch being prepared before changing performances.', conflictType: 'roadmap_patch_pending', factId: projectId }, 409);
+      }
+      const { receipt, workId } = await acceptRoadmapPatchRequest(client, {
+        accountId: session.accountId, projectId, commandId: input.commandId, commandType: 'confirm_performances', payload, now, snapshot: snapshotBefore,
+        request: performanceChangeRequest(snapshotBefore.performances?.confirmed ?? [], input.performances), performances: input.performances,
+      });
+      await client.query('COMMIT');
+      try { await enqueueWork(state, workId); } catch { return errorResponse('queue_unavailable', 'Retry this command with the same commandId.', 503); }
+      return jsonResponse(receipt, 202);
     }
     await client.query(`INSERT INTO project_performance_selections (project_id, version, confirmed) VALUES ($1, $2, $3::jsonb)
       ON CONFLICT (project_id) DO UPDATE SET version = EXCLUDED.version, confirmed = EXCLUDED.confirmed`, [projectId, version + 1, JSON.stringify(input.performances)]);
@@ -68,4 +79,14 @@ export async function POST(request: Request, context: { params: Promise<{ projec
     console.error('Performance confirmation failed:', error);
     return errorResponse('command_not_accepted', 'The selection could not be confirmed.', 503);
   } finally { client.release(); }
+}
+
+/** The patch request text: which approved performances are added, changed or removed (with their IDs). */
+function performanceChangeRequest(before: readonly { id: string; statement: string }[], after: readonly { id: string; statement: string }[]): string {
+  const lines = [
+    ...after.filter(({ id }) => !before.some((entry) => entry.id === id)).map(({ id, statement }) => `Aggiungi la prestazione ${id}: «${statement}». Collega i nodi necessari e aggiungi nodi e prerequisiti mancanti.`),
+    ...after.filter(({ id, statement }) => before.some((entry) => entry.id === id && entry.statement !== statement)).map(({ id, statement }) => `Modifica la prestazione ${id} in «${statement}» e aggiorna i nodi collegati.`),
+    ...before.filter(({ id }) => !after.some((entry) => entry.id === id)).map(({ id, statement }) => `Togli la prestazione ${id} («${statement}»). Mantieni i nodi utili ad altre prestazioni; proponi di archiviare quelli rimasti inutili.`),
+  ];
+  return (lines.length ? lines : ['Conferma le prestazioni approvate senza cambiamenti.']).join('\n');
 }
