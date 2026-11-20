@@ -23,7 +23,6 @@ type ScriptedCall = { name: string; args: object };
 const NOTE_MARKER = 'appuntoRitardo_77e1';
 const NOTE_TEXT = `# Appunti\nil ritardo vale ms * 3 (${NOTE_MARKER})\nterza riga\n`;
 const OLD_MARKER = 'versioneVecchia_aa11';
-const NEW_MARKER = 'versioneNuova_cc33';
 const SHARED_MARKER = 'marcatoreComune_dd44';
 const DEMO_MARKER = 'demoEsempio_bb22';
 const REPO_MARKER = 'applyReplicaLag_b6d0';
