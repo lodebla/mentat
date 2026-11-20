@@ -29,7 +29,7 @@ export function RephraseControl({ latest, onChoose }: { latest: boolean; onChoos
   return <div className={latest ? 'tutor-rephrase tutor-rephrase-latest' : 'tutor-rephrase'} onKeyDown={keyDown}>
     <button ref={toggle} type="button" aria-label="Riformula" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen((value) => !value)}><span aria-hidden="true">↻</span></button>
     {open && <div role="group" aria-label="Forma della riformulazione">
-      {CHOICES.map(({ choice, label }) => <button key={choice} type="button" onClick={() => { setOpen(false); onChoose(choice); }}>{label}</button>)}
+      {CHOICES.map(({ choice, label }) => <button key={choice} type="button" onClick={() => { setOpen(false); toggle.current?.focus(); onChoose(choice); }}>{label}</button>)}
     </div>}
   </div>;
 }
