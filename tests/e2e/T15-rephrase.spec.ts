@@ -227,7 +227,7 @@ test('during an exercise ↻ is hidden and refused, and it comes back with the r
   const buttons = page.getByRole('button', { name: 'Riformula', exact: true });
   await expect(buttons.first()).toBeAttached();
   await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-  await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.[0]?.status, { timeout: 60_000 }).toBe('admitted');
+  await expect.poll(async () => ((await client.getProject(projectId)).exercisePreparations ?? [])[0], { timeout: 60_000 }).toMatchObject({ status: 'admitted' });
   await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
   const panel = page.getByTestId('exercise-panel');
   await expect(panel).toBeVisible();
