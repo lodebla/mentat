@@ -1069,6 +1069,8 @@ export const ConversationSchema = Type.Object({
   unavailability: Type.Optional(Type.Union([Type.Literal('provider_busy'), Type.Literal('quota_exhausted'), Type.Literal('reconnect_required')])),
   message: Type.Optional(Type.String()),
   reads: Type.Optional(Type.Array(Type.Object({ turnId: UuidSchema, sources: Type.Array(Type.String()) }, { additionalProperties: false }))),
+  // Where a suspended session was resumed: the separator sits after the entries with a smaller `seq`.
+  resumptions: Type.Optional(Type.Array(Type.Object({ seq: Type.Integer({ minimum: 1 }), suspendedAt: Type.String(), label: Type.String() }, { additionalProperties: false }))),
   entries: Type.Array(ConversationEntrySchema),
 }, { additionalProperties: false });
 export type SendTutorMessageRequest = Static<typeof SendTutorMessageRequestSchema>;

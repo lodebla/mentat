@@ -12,6 +12,7 @@ import {
 } from './assessment';
 import { calculateProjectLearning, persistProjectLearning, readPretestOrientations } from './learning-progress';
 import { recordAssessmentNodeChoice } from './assessment-runs';
+import { resumeTutorSession } from './tutor-conversation';
 
 type Queryable = Pool | PoolClient;
 type JsonObject = Record<string, unknown>;
@@ -134,6 +135,7 @@ export async function activateLearningSession(
       await recordAssessmentNodeChoice(scope.client, input.projectId, input.nodeId, input.now);
 
       let destinationId = input.sessionId;
+      let resumedFrom: Date | null | undefined;
       if (destinationId) {
         const destination = await scope.client.query<LearningSessionRow>(
           `SELECT id, node_id, status, activation_version, started_at, activated_at, suspended_at
@@ -142,6 +144,7 @@ export async function activateLearningSession(
         );
         const session = destination.rows[0];
         if (!session) return { kind: 'not_found' };
+        resumedFrom = session.suspended_at;
         if (session.node_id !== input.nodeId || session.status !== 'suspended') {
           return {
             kind: 'conflict',
@@ -245,6 +248,9 @@ export async function activateLearningSession(
         );
       }
       await scope.client.query('UPDATE projects SET activation_version = $2 WHERE id = $1', [input.projectId, nextVersion]);
+      if (resumedFrom !== undefined) {
+        await resumeTutorSession(scope.client, { projectId: input.projectId, accountId: input.accountId, sessionId: destinationId, suspendedAt: resumedFrom, activationVersion: nextVersion, now: input.now });
+      }
 
       const focus = await readProjectSessionFocus(scope.client, input.projectId);
       const event = await appendProjectEvent(scope.client, {
