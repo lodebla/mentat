@@ -162,10 +162,14 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const concept = roadmap?.concepts.find((item) => item.id === turn.node_id);
     const connected = roadmap?.concepts.filter((item) => concept?.prerequisiteIds.includes(item.id) || item.prerequisiteIds.includes(turn.node_id)) ?? [];
     const returnFact = turn.exercise_id ? await readExerciseReturnFact(pool, turn.exercise_id, exerciseReturnKind(turn.trigger_key)) : null;
+    // The learner just resumed this node: the first message is short and picks the thread up where it was left.
+    const resumed = await pool.query<{ suspended_at: Date }>(
+      `SELECT suspended_at FROM tutor_resumptions WHERE session_id=$1
+         AND seq > COALESCE((SELECT max(seq) FROM tutor_entries WHERE session_id=$1 AND author='tutor' AND NOT interrupted), 0) ORDER BY seq DESC LIMIT 1`, [turn.session_id]);
     const repository = createRepositoryReader(pool, turn.account_id, turn.project_id);
     const hasRepository = project.rows[0]?.has_repository ?? false;
     const attachments = await repository.activeAttachments();
-    const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, ...(attachments.length > 0 ? { attachments } : {}), ...(returnFact ? { evento: returnFact } : {}),
+    const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, ...(attachments.length > 0 ? { attachments } : {}), ...(returnFact ? { evento: returnFact } : {}), ...(resumed.rows[0] ? { ripresa: { sospesaIl: resumed.rows[0].suspended_at.toISOString() } } : {}),
       ...await tutorConversationContext(pool, { conversation, compaction: compaction.summary, continuity, projectId: turn.project_id, now: runtime.clock.now() }) };
     const confirmedReads = turn.confirmed_reads;
     let internalReads = confirmedReads.length;

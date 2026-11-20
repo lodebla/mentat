@@ -24,6 +24,8 @@ export async function readExplainAgainIntent(client: Queryable, sessionId: strin
   return answered.rowCount ? null : intent;
 }
 
+const resumptionDate = new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' });
+
 export async function readConversation(client: Queryable, projectId: string, requestedSessionId?: string): Promise<Record<string, unknown>> {
   const active = requestedSessionId ? null : await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [projectId]);
   const sessionId = requestedSessionId ?? active?.rows[0]?.id ?? null;
@@ -110,10 +112,12 @@ export async function readConversation(client: Queryable, projectId: string, req
           ? 'La configurazione del Tutor non è valida: contatta l’amministratore'
           : 'Il Tutor non è riuscito a rispondere';
   const behindExercise = sessionId ? await exerciseInFlight(client, projectId, sessionId) : false;
+  const resumptions = sessionId ? await client.query<{ seq: number; suspended_at: Date }>('SELECT seq, suspended_at FROM tutor_resumptions WHERE session_id=$1 ORDER BY seq', [sessionId]) : { rows: [] };
   return { sessionId, ...(latest.rows[0] ? { turnId: latest.rows[0].id } : {}),
     status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle',
     ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message } : {}),
     ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}),
+    ...(resumptions.rows.length ? { resumptions: resumptions.rows.map((row) => ({ seq: Number(row.seq), suspendedAt: row.suspended_at.toISOString(), label: `Ripresa · sospesa il ${resumptionDate.format(row.suspended_at)}` })) } : {}),
     entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text,
       ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.stopped_by_learner ? { interruptionReason: 'fermata da te' } : {}),
       ...(entry.author === 'learner' ? { delivery: entry.delivery_status } : {}), ...(entry.author === 'learner' && entry.delivery_status === 'queued' && behindExercise ? { deliveryNote: 'arriverà dopo l’esercizio' } : {}), ...(entry.reply_to_entry_id ? { replyToEntryId: entry.reply_to_entry_id } : {}),
@@ -318,7 +322,7 @@ async function findReturnTarget(client: PoolClient, exerciseId: string): Promise
   return found.rows[0] ?? null;
 }
 
-async function insertReturnTurn(client: PoolClient, row: ReturnTarget, exerciseId: string, key: string, now: Date): Promise<string | null> {
+async function insertReturnTurn(client: PoolClient, row: ReturnTarget, exerciseId: string | null, key: string, now: Date): Promise<string | null> {
   const turnId = randomUUID();
   const inserted = await client.query(
     `INSERT INTO tutor_turns (id,session_id,project_id,account_id,activation_version,status,started_at,exercise_id,trigger_key)
@@ -368,6 +372,41 @@ export async function startDeferredExerciseReturn(client: PoolClient, sessionId:
   await client.query('DELETE FROM tutor_deferred_returns WHERE trigger_key=$1', [next.trigger_key]);
   const row = await findReturnTarget(client, next.exercise_id);
   return row ? insertReturnTurn(client, row, next.exercise_id, next.trigger_key, now) : null;
+}
+
+/**
+ * A suspended session is resumed (caller holds the project lock, the session is already active): the conversation gets the
+ * «Ripresa · sospesa il …» point at its end and the Tutor's first short turn, which also takes the queued messages.
+ * What the learner left half done comes first: an exercise still open, or whose difficulty question is still open, holds the
+ * turn until its outcome. Otherwise the oldest outcome that arrived while the learner was elsewhere is commented (the others
+ * wait their turn) or, with none, the turn is a plain resumption. Without an acknowledged Tutor model no turn starts.
+ */
+export async function resumeTutorSession(client: PoolClient, input: { projectId: string; accountId: string; sessionId: string; suspendedAt: Date | null; activationVersion: number; now: Date }): Promise<string | null> {
+  const { projectId, accountId, sessionId, now } = input;
+  const resumptionId = randomUUID();
+  await client.query(
+    `INSERT INTO tutor_resumptions (id, project_id, session_id, seq, suspended_at, resumed_at)
+     VALUES ($1,$2,$3,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$2),$4,$5)`,
+    [resumptionId, projectId, sessionId, input.suspendedAt ?? now, now]);
+  const disclosure = await getCurrentProviderDisclosure(client, 'tutor', true);
+  if (!disclosure || !await isProviderDisclosureAcknowledged(client, accountId, 'tutor', disclosure.disclosureId)) return null;
+  const open = await client.query(
+    `SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR session_id IS NULL)
+       AND (evaluation_status IN ('awaiting_answer','pending') OR (evaluation_status='evaluated' AND difficulty_status='pending'))`, [projectId, sessionId]);
+  if (open.rowCount || await exerciseInFlight(client, projectId, sessionId)) return null;
+  const row: ReturnTarget = { project_id: projectId, account_id: accountId, session_id: sessionId, activation_version: input.activationVersion };
+  const late = await client.query<{ id: string }>(
+    `SELECT a.id FROM exercise_administrations a
+     WHERE a.session_id=$1 AND a.tutor_turn_id IS NOT NULL AND a.evaluation_status='evaluated' AND a.difficulty_status<>'pending'
+       AND NOT EXISTS (SELECT 1 FROM tutor_turns t WHERE t.trigger_key='outcome:'||a.id::text)
+     ORDER BY a.shown_at, a.id`, [sessionId]);
+  const [first, ...rest] = late.rows;
+  for (const other of rest) {
+    await client.query(
+      'INSERT INTO tutor_deferred_returns (trigger_key, session_id, exercise_id, created_at) VALUES ($1,$2,$3,$4) ON CONFLICT (trigger_key) DO NOTHING',
+      [`outcome:${other.id}`, sessionId, other.id, now]);
+  }
+  return first ? insertReturnTurn(client, row, first.id, `outcome:${first.id}`, now) : insertReturnTurn(client, row, null, `resume:${resumptionId}`, now);
 }
 
 /** The exercise could not be administered (no suitable item and no generation): the held messages go to a normal turn. */
