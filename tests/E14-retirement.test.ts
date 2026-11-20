@@ -254,12 +254,14 @@ describe('E14: retirement and replacement', () => {
     expect(patch.committable).toBe(true);
     const revisionEffect = patch.effects.find((effect) => effect.type === 'target_revision_created')!;
     if (revisionEffect.type !== 'target_revision_created') throw new Error('no revision effect');
+    // The approved roadmap keeps the proposal fields only: the superseded-revision history belongs to the patch preview.
+    const { targetRevisionHistory: _history, archivedConcepts: _concepts, archivedTargets: _targets, ...approved } = patch.proposal as RoadmapProposal & Record<string, unknown>;
     const queued = await (async () => {
       const connection = await database.pool.connect();
       try {
         await connection.query('BEGIN');
         await connection.query('SELECT id FROM projects WHERE id = $1 FOR UPDATE', [id]);
-        await connection.query('UPDATE project_roadmaps SET proposal = $2::jsonb, version = version + 1 WHERE project_id = $1', [id, JSON.stringify(patch.proposal)]);
+        await connection.query('UPDATE project_roadmaps SET proposal = $2::jsonb, version = version + 1 WHERE project_id = $1', [id, JSON.stringify(approved)]);
         const accountId = (await connection.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id = $1', [id])).rows[0]!.account_id;
         const work = await retireItemsForRevisionChange(connection, { accountId, projectId: id, effects: patch.effects, now: new Date(), causedBy: newCommandId() });
         // Delivered twice (a redelivery): nothing more is queued.
