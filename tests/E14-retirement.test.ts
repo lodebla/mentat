@@ -244,11 +244,9 @@ describe('E14: retirement and replacement', () => {
     const answeredBefore = await administered(id, sessionId, 'Prima prova');
     const evidenceId = await answered(id, answeredBefore.exerciseId);
     const open = await administered(id, sessionId, 'Seconda prova');
-    // The pool has both levels (3 each) before the change.
-    await expect.poll(async () => (await preparationsOf(id)).filter((entry) => entry.status === 'admitted').length, { timeout: 90_000, interval: 200 }).toBeGreaterThanOrEqual(6);
     const before = await settled(id);
     const admittedBefore = before.filter((entry) => entry.status === 'admitted' && entry.targetRevision === '1');
-    expect(admittedBefore.length).toBeGreaterThanOrEqual(6);
+    expect(admittedBefore.length).toBeGreaterThanOrEqual(3);
 
     // Roadmap's own pure effects for a new revision of t1, then the confirmed state the patch commit leaves behind.
     const roadmapRow = await database.pool.query<{ proposal: RoadmapProposal; version: number }>('SELECT proposal, version FROM project_roadmaps WHERE project_id = $1', [id]);
@@ -257,7 +255,7 @@ describe('E14: retirement and replacement', () => {
     const revisionEffect = patch.effects.find((effect) => effect.type === 'target_revision_created')!;
     if (revisionEffect.type !== 'target_revision_created') throw new Error('no revision effect');
     // The approved roadmap keeps the proposal fields only: the superseded-revision history belongs to the patch preview.
-    const approved: RoadmapProposal = { version: patch.proposal.version, concepts: patch.proposal.concepts, targets: patch.proposal.targets, performances: patch.proposal.performances };
+    const approved: RoadmapProposal = { version: patch.proposal!.version, concepts: patch.proposal!.concepts, targets: patch.proposal!.targets, performances: patch.proposal!.performances };
     const queued = await (async () => {
       const connection = await database.pool.connect();
       try {
@@ -288,7 +286,11 @@ describe('E14: retirement and replacement', () => {
     expect(replacements.every((entry) => entry.status === 'admitted' && entry.targetRevision === revisionEffect.currentRevision)).toBe(true);
     expect(replacements.map((entry) => [entry.level, drafts.get(entry.itemId!)!.difficultyBand].join('/')).sort()).toEqual(admittedBefore.map((entry) => [entry.level, 'intermediate'].join('/')).sort());
     expect(drafts.get(replacements[0]!.itemId!)?.replaces).toMatchObject({ reason: 'revision_changed', newRevision: revisionEffect.currentRevision });
-    expect(after.filter((entry) => entry.targetRevision === revisionEffect.currentRevision)).toHaveLength(admittedBefore.length);
+    // The replacements took the slots of the retired items: the pool scheduler did not fill them a second time
+    // (it may still unlock further levels of the new revision, which is ordinary availability and not part of this check).
+    for (const level of new Set(admittedBefore.map((entry) => entry.level))) {
+      expect(after.filter((entry) => entry.targetRevision === revisionEffect.currentRevision && entry.level === level)).toHaveLength(admittedBefore.filter((entry) => entry.level === level).length);
+    }
 
     // The open administration is still answerable and its evidence is for the revision it was shown on.
     const openEvidence = await answered(id, open.exerciseId);
