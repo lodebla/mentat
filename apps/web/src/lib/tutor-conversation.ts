@@ -11,7 +11,7 @@ import { configurationUnavailability, observationForError, readProviderSecrets }
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { enqueueWork, type WebRuntime } from './runtime';
 import { publishTutorBlock, requestStaticArtifacts } from '@mentat/db';
-import { continuitySummary, ensureSummary } from '../../../worker/src/context-summaries';
+import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
 import { tutorConversationContext } from './tutor-context';
 import { summarizeArtifactSpec } from '@mentat/llm';
 
@@ -124,7 +124,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     configurationPending = false;
     // Outside any transaction: a failure leaves the log and the pending activity as they are and the context uncompacted.
     const compaction = await ensureSummary({ pool, vault: runtime.vault, now: () => runtime.clock.now(), signal: cancellation.signal, kind: 'compaction', accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id });
-    const continuity = await continuitySummary({ pool, projectId: turn.project_id, sessionId: turn.session_id, now: () => runtime.clock.now() });
+    const continuity = await settleContinuity({ pool, vault: runtime.vault, now: () => runtime.clock.now(), signal: cancellation.signal, accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id });
     const conversation = await readConversation(pool, turn.project_id, turn.session_id);
     const project = await pool.query<{ goal: unknown; proposal: RoadmapProposal | null; has_repository: boolean }>(
       `SELECT p.goal, r.proposal, EXISTS (SELECT 1 FROM repository_sources s WHERE s.project_id=p.id AND s.current_snapshot_id IS NOT NULL) AS has_repository
