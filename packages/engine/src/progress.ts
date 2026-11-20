@@ -189,6 +189,10 @@ export interface PretestSupportResponse {
   readonly response: string;
   readonly verdict: EvidenceVerdict;
   readonly occurredAt: string;
+  /** The exercise that produced the observation, when known: the origin stays readable. */
+  readonly administrationId?: string;
+  /** `pretest` for the orientation run, `exercise` for a later direct check. */
+  readonly source?: 'pretest' | 'exercise';
 }
 
 export interface PretestOrientation {
@@ -201,6 +205,8 @@ export interface PretestOrientation {
   readonly supportEvidenceIds: readonly string[];
   readonly supportOrientationIds: readonly string[];
   readonly supportResponses: readonly PretestSupportResponse[];
+  /** Earlier observations of the same targets and revisions that a newer direct observation superseded: kept readable, no longer support. */
+  readonly supersededResponses?: readonly PretestSupportResponse[];
   readonly occurredAt: string;
 }
 
