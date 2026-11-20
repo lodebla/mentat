@@ -58,6 +58,11 @@ function restoredDraft(exercise: ExerciseView): { selected: string[]; values: Re
   } catch { return { selected: [], values: {}, text: '' }; }
 }
 
+/** Same content whatever the order of the keys: the server keeps one answer per administration and compares them this way. */
+const stable = (value: unknown): string => JSON.stringify(value, (_key, entry: unknown) =>
+  entry && typeof entry === 'object' && !Array.isArray(entry) ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a.localeCompare(b))) : entry);
+const draftDiscarded = 'La tua bozza è stata scartata: un’altra scheda ha già confermato una risposta diversa, che resta quella valida.';
+
 export function ExercisePanel({ exercise, client, providerBusy }: { exercise: ExerciseView; client: MentatClient; providerBusy?: string | undefined }) {
   const item = exercise.item;
   const [initial] = useState(() => restoredDraft(exercise));
@@ -74,6 +79,7 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
   const difficultyGroup = useRef<HTMLDivElement>(null);
   const headingId = useId();
   const answerCommand = useRef<{ commandId: string; exerciseId: string; answer: ExerciseAnswer } | null>(null);
+  const submittedHere = useRef(false);
   const difficultyCommand = useRef<{ commandId: string; exerciseId: string; choice: PerceivedDifficultyChoice } | null>(null);
   const clarificationCommand = useRef<{ commandId: string; exerciseId: string; question: string; draft: string } | null>(null);
   useEffect(() => { (exercise.phase === 'difficulty_pending' ? difficultyGroup : heading).current?.focus(); }, [exercise.phase]);
@@ -96,10 +102,12 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
     setBusy(true); setMessage('');
     const command = answerCommand.current ?? { commandId: newCommandId(), exerciseId: exercise.exerciseId, answer };
     answerCommand.current = command;
+    submittedHere.current = true;
     try { await client.submitExerciseAnswer(exercise.projectId, command); answerCommand.current = null; }
     catch (error) {
+      submittedHere.current = false;
       if (error instanceof MentatApiError && error.status < 500) answerCommand.current = null;
-      setMessage(error instanceof MentatApiError && error.status === 409 ? 'Una risposta è già stata confermata. La bozza non può sostituirla: ricarica per riallinearti.' : 'Risposta non inviata. Riprova.');
+      setMessage(error instanceof MentatApiError && error.status === 409 ? draftDiscarded : 'Risposta non inviata. Riprova.');
     } finally { setBusy(false); }
   }
   async function difficulty(choice: PerceivedDifficultyChoice) {
@@ -143,6 +151,9 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
     if (command || prepared) void submit({ kind: 'answer', response });
     else setPrepared(true);
   }
+  // Another tab confirmed a different answer while this one still held a draft: the draft cannot replace it and is dropped, with a notice.
+  const discarded = exercise.phase !== 'awaiting_answer' && !submittedHere.current && hasAnswer
+    && stable(exercise.answer) !== stable({ kind: 'answer', response });
   const resultTitle = exercise.phase === 'evaluated' ? exercise.evidence.label ?? (exercise.answer.kind === 'dont_know' ? 'Non risposta: hai scelto «Non lo so»' : { pass: 'Corretta', partial: 'In parte', fail: 'Errata' }[exercise.evidence.outcome]) : '';
   const solution = exercise.phase === 'evaluated' && exercise.solution ? exercise.solution as unknown as ExerciseItem : null;
   const elements = exercise.phase === 'evaluated' && solution ? elementResults(solution, exercise.answer) : [];
@@ -217,6 +228,6 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
       </>}
     </div>}
     {exercise.phase === 'error' && <div role="alert"><p>{exercise.failure.message}</p><button data-testid="exercise-retry" type="button" disabled={busy} onClick={() => { setBusy(true); void client.retryExerciseEvaluation(exercise.projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId }).catch(() => setMessage('Valutazione non riavviata. Riprova.')).finally(() => setBusy(false)); }}>{exercise.failure.retryLabel}</button></div>}
-    {message && <p role="alert">{message}</p>}
+    {message ? <p role="alert">{message}</p> : discarded && <p role="alert">{draftDiscarded}</p>}
   </section>;
 }
