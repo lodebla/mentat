@@ -54,8 +54,10 @@ async function decideAdministration(client: CommandScope['client'], input: Decis
     const session = await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [input.projectId]);
     const sessionId = input.testOut ? null : input.sessionId === undefined ? session.rows[0]?.id ?? null : input.sessionId;
     const level = input.testOut ? target.requiredLevel : input.level;
-    const poolItems = await client.query<{ final_item: ExerciseItem }>(
-      `SELECT final_item FROM exercise_preparations WHERE project_id = $1 AND status = 'admitted' AND final_item IS NOT NULL`, [input.projectId],
+    // A retired item stays in the list as retired (its version may be referenced by evidence) and is never a candidate.
+    const poolItems = await client.query<{ final_item: ExerciseItem; retired: boolean }>(
+      `SELECT p.final_item, EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id) AS retired
+       FROM exercise_preparations p WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL`, [input.projectId],
     );
     const evidence = await readProjectEvidence(client, input.projectId);
     const previous = await client.query<{ item: ExerciseItem }>(
@@ -63,7 +65,7 @@ async function decideAdministration(client: CommandScope['client'], input: Decis
     );
     const ratingState = await readCurrentEloState(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level });
     const decision = selectProductiveExercise({ targetId: target.id, targetRevision: target.revision, level, source: input.conceptId ? 'tutor_study' : 'code_selected', now: input.now,
-      items: poolItems.rows.map(({ final_item }) => ({ item: final_item, poolItemVersion: String(final_item.version) })), evidence, validityEvents: [], learnerMessages: [], learnerRequest: null,
+      items: poolItems.rows.map(({ final_item, retired }) => ({ item: retired ? { ...final_item, status: 'retired' as const } : final_item, poolItemVersion: String(final_item.version) })), evidence, validityEvents: [], learnerMessages: [], learnerRequest: null,
       lastExercise: previous.rows[0] ? { itemId: previous.rows[0].item.itemId, sequence: 0 } : null, helpSinceEvidence: [], memory: null, eloRating: ratingState?.rating ?? null });
     return { roadmapVersion: roadmap.rows[0]!.version, target, sessionId, level, ratingState, decision };
 }

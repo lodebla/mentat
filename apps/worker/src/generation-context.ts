@@ -112,15 +112,19 @@ export async function readGenerationHistory(pool: Pick<Pool, 'query'>, input: { 
 
 interface OfferedPassage { readonly attachmentId: string; readonly path: string; readonly startLine: number; readonly endLine: number }
 
-/** What an item was made from, as identifiers and ranges only (never the text of the sources): the pedagogical provenance kept with the preparation. */
+/**
+ * What an item was made from, as identifiers and ranges only (never the text of the sources): the pedagogical provenance kept with the preparation.
+ * A replacement (E14) stays private like the item it replaces, for the same reasons.
+ */
 export function generationProvenance(input: {
   accountId: string; history: GenerationHistory; chatSummaryId: string | null; passages: readonly OfferedPassage[];
   citedAttachmentIds?: readonly string[]; privateRepository?: boolean; repositorySnapshotId?: string | null;
+  replacesItemId?: string | null; inheritedPrivateReasons?: readonly string[];
 }) {
   const cited = input.citedAttachmentIds ?? [];
-  const privateReasons = [...(input.chatSummaryId ? ['chat_summary'] : []), ...(input.passages.length > 0 || cited.length > 0 ? ['attachments'] : []), ...(input.privateRepository ? ['private_repository'] : [])];
+  const privateReasons = [...new Set([...(input.inheritedPrivateReasons ?? []), ...(input.chatSummaryId ? ['chat_summary'] : []), ...(input.passages.length > 0 || cited.length > 0 ? ['attachments'] : []), ...(input.privateRepository ? ['private_repository'] : [])])];
   return {
-    version: 1, ownerAccountId: input.accountId, private: privateReasons.length > 0, privateReasons,
+    version: 1, ownerAccountId: input.accountId, private: privateReasons.length > 0, privateReasons, replacesItemId: input.replacesItemId ?? null,
     seenExerciseIds: input.history.exerciseIds, evidenceIds: input.history.evidenceIds, chatSummaryId: input.chatSummaryId,
     offeredPassages: input.passages.map(({ attachmentId, path, startLine, endLine }) => ({ attachmentId, path, startLine, endLine })),
     citedAttachmentIds: cited, repositorySnapshotId: input.repositorySnapshotId ?? null,
