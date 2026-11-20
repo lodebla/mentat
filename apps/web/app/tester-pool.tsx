@@ -4,7 +4,6 @@ import { useState } from 'react';
 import type { ProjectSnapshot } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 
-type Preparation = NonNullable<ProjectSnapshot['exercisePreparations']>[number];
 
 const reasonText = { revision_changed: 'cambio di revisione del target', contested: 'contestazione del voto', manual: 'ritiro a mano', source_archived: 'fonte archiviata' } as const;
 

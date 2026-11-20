@@ -37,7 +37,14 @@ const poolItem = (itemId: string, request: { level: number; targetRevision: stri
 });
 
 type Preparation = NonNullable<ProjectSnapshot['exercisePreparations']>[number];
-const preparationsOf = async (id: string): Promise<Preparation[]> => (await client.getProject(id)).exercisePreparations ?? [];
+const preparationsOf = async (id: string): Promise<Preparation[]> => {
+  try { return (await client.getProject(id)).exercisePreparations ?? []; } catch (error) {
+    const raw = await (await authenticatedFetch(`${environment.baseUrl}/api/projects/${id}`)).json();
+    const { Value } = await import('@sinclair/typebox/value'); const { ProjectSnapshotSchema } = await import('../packages/contract/src/index');
+    console.log('DEBUGSCHEMA', JSON.stringify([...Value.Errors(ProjectSnapshotSchema, raw)].slice(0, 5)));
+    throw error;
+  }
+};
 const replacementsOf = (entries: Preparation[], itemId: string) => entries.filter((entry) => entry.replacesItemId === itemId);
 
 async function settled(id: string): Promise<Preparation[]> {
