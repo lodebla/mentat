@@ -1,3 +1,4 @@
+import type { ExerciseItem } from '@mentat/engine';
 import type { Pool } from 'pg';
 
 interface RoadmapShape {
@@ -131,6 +132,9 @@ export function generationProvenance(input: {
   };
 }
 
+/** The retired item a replacement is made from, as the generator is told about it, and the privacy reasons the replacement inherits. */
+export interface ReplacedItem { reason: string; note: string | null; new_revision: string | null; final_item: ExerciseItem; provenance: { private?: boolean; privateReasons?: string[] } | null }
+
 /**
  * Reads what the generator will be told about the learner's exercises and, in the same transaction on the project, records the provenance
  * of the item before any provider is invoked. An erasure takes the same lock: either it ran first (the erased exercises are not read) or
@@ -140,7 +144,9 @@ export function generationProvenance(input: {
  */
 export async function registerGenerationContext(pool: Pool, input: {
   accountId: string; projectId: string; workId: string; roadmap: RoadmapShape | null; targetId: string; chatSummaryId: string | null; passages: readonly OfferedPassage[];
-}): Promise<GenerationHistory> {
+  /** The item the preparation replaces, when it is a replacement: read here, with the history, so that what the generator is told of it is as consistent with an erasure as the rest. */
+  replacesItemId: string | null;
+}): Promise<{ history: GenerationHistory; replaced: ReplacedItem | null }> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -152,9 +158,14 @@ export async function registerGenerationContext(pool: Pool, input: {
       [input.chatSummaryId, attachmentIds, input.projectId]);
     if ((input.chatSummaryId !== null && sources.rows[0]?.summaries !== 1) || sources.rows[0]?.attachments !== attachmentIds.length) throw new Error('context_changed');
     const history = await readGenerationHistory(client, input);
-    await client.query('UPDATE exercise_preparations SET provenance = $2::jsonb WHERE work_id = $1', [input.workId, JSON.stringify(generationProvenance({ accountId: input.accountId, history, chatSummaryId: input.chatSummaryId, passages: input.passages }))]);
+    const replaced = input.replacesItemId === null ? null : (await client.query<ReplacedItem>(
+      `SELECT r.reason, r.note, r.new_revision, p.final_item, p.provenance FROM exercise_item_retirements r JOIN exercise_preparations p ON p.work_id = r.work_id WHERE r.project_id = $1 AND r.item_id = $2`, [input.projectId, input.replacesItemId])).rows[0] ?? null;
+    const provenance = generationProvenance({ accountId: input.accountId, history, chatSummaryId: input.chatSummaryId, passages: input.passages, replacesItemId: input.replacesItemId, inheritedPrivateReasons: replaced?.provenance?.privateReasons ?? [] });
+    const registered = await client.query('UPDATE exercise_preparations SET provenance = $2::jsonb WHERE work_id = $1', [input.workId, JSON.stringify(provenance)]);
+    // An erasure that removed this preparation (it came from what was erased) has already deleted the row: nothing is sent.
+    if (registered.rowCount !== 1) throw new Error('preparation_erased');
     await client.query('COMMIT');
-    return history;
+    return { history, replaced };
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
     throw error;
