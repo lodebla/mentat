@@ -388,6 +388,8 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
     `INSERT INTO tutor_resumptions (id, project_id, session_id, seq, suspended_at, resumed_at)
      VALUES ($1,$2,$3,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$2),$4,$5)`,
     [resumptionId, projectId, sessionId, input.suspendedAt ?? now, now]);
+  // A turn still running from before the break can no longer commit (the focus moved): it is closed so the first turn of the resumption can start.
+  await supersedeActiveTutorTurns(client, projectId, now);
   const disclosure = await getCurrentProviderDisclosure(client, 'tutor', true);
   if (!disclosure || !await isProviderDisclosureAcknowledged(client, accountId, 'tutor', disclosure.disclosureId)) return null;
   const open = await client.query(
