@@ -189,6 +189,8 @@ describe('FIXE14: retirement and replacement', () => {
     const replacement = replacementsOf(await settled(id), a.itemId).find((entry) => entry.status === 'admitted')!;
     const premise = await database.pool.query<{ provenance: { seenExerciseIds: string[]; evidenceIds: string[]; chatSummaryId: string | null; replacesItemId: string } }>('SELECT provenance FROM exercise_preparations WHERE work_id = $1', [replacement.workId]);
     expect(premise.rows[0]!.provenance).toMatchObject({ seenExerciseIds: [], evidenceIds: [], chatSummaryId: null, replacesItemId: a.itemId });
+    // Only now the learner answers A (the session cannot change while it is open): the replacement was made without it in the history.
+    await answeredAlone(id, a.exerciseId);
 
     // The replacement is shown and answered in a second session.
     const version = (await client.getProject(id)).focus!.activationVersion;
