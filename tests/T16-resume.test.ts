@@ -198,5 +198,6 @@ describe('T16: resuming a node', () => {
     expect(tutorRequests[resumedAt]).toContain('ripresa');
     await expect.poll(async () => (await database.pool.query("SELECT 1 FROM tutor_turns WHERE session_id=$1 AND trigger_key=$2 AND status='completed'", [sessionId, `outcome:${exercise.exerciseId}`])).rowCount, { timeout: 30_000 }).toBe(1);
     expect((await client.getProject(id)).exercises).toHaveLength(1);
+    expect(await client.getExercise(id, exercise.exerciseId)).toMatchObject({ arrivedWhileAway: true });
   }, 400_000);
 });
