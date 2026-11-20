@@ -1,6 +1,7 @@
 import { ActivateSessionRequestSchema } from '@mentat/contract';
 import { activateLearningSession } from '@mentat/db';
 import { handleAssessmentCommand } from '../../../../../../src/lib/assessment-commands';
+import { ensureSummary } from '../../../../../../../worker/src/context-summaries';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -9,8 +10,8 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ projectId: string }> },
 ): Promise<Response> {
-  return handleAssessmentCommand(request, context, ActivateSessionRequestSchema, ({ runtime: state, accountId, projectId, input, now }) =>
-    activateLearningSession(state.database.pool, {
+  return handleAssessmentCommand(request, context, ActivateSessionRequestSchema, async ({ runtime: state, accountId, projectId, input, now }) => {
+    const outcome = await activateLearningSession(state.database.pool, {
       accountId,
       projectId,
       commandId: input.commandId,
@@ -20,6 +21,14 @@ export async function POST(
       ...(input.access ? { access: input.access } : {}),
       ...(input.dontKnowExerciseId ? { dontKnowExerciseId: input.dontKnowExerciseId } : {}),
       now,
-    }),
-  );
+    });
+    // The continuity summary of the session just suspended is written after the commit, outside any transaction: the change neither
+    // waits for it nor fails with it, and a failed attempt is only recorded.
+    const suspendedSessionId = outcome.kind === 'completed' ? outcome.receipt.refs.previousSessionId : undefined;
+    if (suspendedSessionId) {
+      ensureSummary({ pool: state.database.pool, vault: state.vault, now: () => state.clock.now(), kind: 'continuity', accountId, projectId, sessionId: suspendedSessionId })
+        .catch((error: unknown) => console.error('Could not write the continuity summary:', error));
+    }
+    return outcome;
+  });
 }

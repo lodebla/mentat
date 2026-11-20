@@ -80,7 +80,7 @@ export async function ensureSummary(input: EnsureSummaryInput): Promise<SummaryR
   if (early.fold.length === 0) return { summary: await confirmSummary(input.pool, early.previous), outcome: 'current' };
   // The lock lives on a connection of its own, outside the pool: the generation that holds it needs pooled connections, and a lock
   // holder waiting for one while others hold theirs waiting for the lock would never finish.
-  const release = await lockOutsidePool(input.pool, `context-summary:${input.projectId}:${input.kind}:${input.kind === 'chat' ? '' : input.sessionId}`);
+  const release = await lockOutsidePool(input.pool, summaryLockKey(input.projectId, input.kind, input.kind === 'chat' ? null : input.sessionId));
   try {
     return await refreshSummary(input);
   } finally {
@@ -176,4 +176,19 @@ async function refreshSummary(input: EnsureSummaryInput): Promise<SummaryResult>
 export async function chatSummaryForGenerators(input: SummaryRuntime & { accountId: string; projectId: string }): Promise<string | null> {
   const result = await ensureSummary({ ...input, kind: 'chat', sessionId: null });
   return result.summary?.text ?? null;
+}
+
+const summaryLockKey = (projectId: string, kind: EnsureSummaryInput['kind'], sessionId: string | null): string => `context-summary:${projectId}:${kind}:${sessionId ?? ''}`;
+
+/**
+ * The continuity summary written when the session was suspended, for the Tutor that resumes it. A summary still being written
+ * holds the lock of its scope, so reading under the same lock waits for it instead of missing it.
+ */
+export async function continuitySummary(input: { pool: Pool; projectId: string; sessionId: string; now: () => Date }): Promise<StoredSummary | null> {
+  const release = await lockOutsidePool(input.pool, summaryLockKey(input.projectId, 'continuity', input.sessionId));
+  try {
+    return await latestUsableSummary(input.pool, { projectId: input.projectId, kind: 'continuity', sessionId: input.sessionId, now: input.now() });
+  } finally {
+    await release();
+  }
 }
