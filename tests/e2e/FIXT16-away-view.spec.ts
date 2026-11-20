@@ -55,6 +55,8 @@ test.beforeAll(async ({ baseURL }) => {
   const { credentialId } = await credential.json() as { credentialId: string };
   for (const role of ['roadmap_generator', 'tutor', 'artifact_generator'] as const) await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'browser-model', endpointCredentialId: credentialId, apiKeyCredentialId: null, parameters: {} });
   for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+});
+
 test.afterAll(async () => { provider.closeAllConnections(); const closed = once(provider, 'close'); provider.close(); await closed; });
 
 /** A project on node «a» with a conversation: the Tutor has said `message` (a predict block when `predict`), a server fact before the browser is asked to show it. */
@@ -81,19 +83,20 @@ async function movedElsewhere(projectId: string): Promise<void> {
   await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: focus.activationVersion, nodeId: 'b' });
 }
 
-async function openChat(page: Page): Promise<Locator> {
+/** Earlier tests leave their projects on the dashboard: the conversation opened is the one of the project with this topic. */
+async function openChat(page: Page, topic: string): Promise<Locator> {
   const [name, ...value] = cookie.split('=');
   await page.context().addCookies([{ name: name!, value: value.join('='), url: new URL(origin).origin }]);
   await page.goto('/');
   const telemetry = page.getByTestId('telemetry-choice-submit');
   if (await telemetry.isVisible()) await telemetry.click();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  await page.getByRole('listitem').filter({ hasText: topic }).getByRole('button', { name: 'Apri conversazione' }).click();
   return page.getByRole('region', { name: 'Conversazione di studio' });
 }
 
 test('the notice leaves the interactions of the node left unusable: a prediction cannot be chosen from the read-only view', async ({ page }) => {
   const { projectId } = await newStudy('Interazioni sospese', 'Prima prova a prevedere.', true);
-  const chat = await openChat(page);
+  const chat = await openChat(page, 'Interazioni sospese');
   const block = chat.getByRole('group', { name: 'Quanto ritardo vedrà la replica?' });
   await expect(block.getByRole('radio').first()).toBeEnabled();
   await movedElsewhere(projectId);
@@ -104,7 +107,7 @@ test('the notice leaves the interactions of the node left unusable: a prediction
 
 test('the streaming of the active node is not shown under the conversation of the node left', async ({ page }) => {
   const { projectId } = await newStudy('Streaming altrove', 'Messaggio del nodo Alfa.');
-  const chat = await openChat(page);
+  const chat = await openChat(page, 'Streaming altrove');
   await movedElsewhere(projectId);
   await expect(page.getByRole('alert').filter({ hasText: 'in un’altra scheda' })).toBeVisible();
   // Another tab opens Beta, whose first turn stops in the middle of its message.
@@ -112,7 +115,7 @@ test('the streaming of the active node is not shown under the conversation of th
   tutorActions.push({ name: 'explain', args: { conceptId: 'b', intent: 'Spiegare', presentation: { message: 'Parte iniziale di Beta e il resto.' } }, hold: release.promise });
   const other = await page.context().newPage();
   try {
-    const otherChat = await openChat(other);
+    const otherChat = await openChat(other, 'Streaming altrove');
     await expect(otherChat.getByText('Parte iniziale', { exact: false })).toBeVisible();
     await expect(chat.getByText('Parte iniziale', { exact: false })).toHaveCount(0);
     await expect(chat.getByText('Sto leggendo', { exact: false })).toHaveCount(0);
@@ -126,7 +129,7 @@ test('the streaming of the active node is not shown under the conversation of th
 test('a session erased while a tab shows it read-only disappears from that tab too', async ({ page }) => {
   const message = 'Messaggio da cancellare.';
   const { projectId, sessionId } = await newStudy('Cancellazione con scheda indietro', message);
-  const chat = await openChat(page);
+  const chat = await openChat(page, 'Cancellazione con scheda indietro');
   await expect(chat.getByText(message)).toBeVisible();
   await movedElsewhere(projectId);
   await expect(page.getByRole('alert').filter({ hasText: 'in un’altra scheda' })).toBeVisible();
@@ -135,6 +138,10 @@ test('a session erased while a tab shows it read-only disappears from that tab t
   expect(execFileSync('pnpm', ['exec', 'tsx', 'apps/cli/src/index.ts', 'erase', '--session', sessionId], { encoding: 'utf8' }).trim()).toBe('Session erased.');
   await expect.poll(async () => (await client.getProject(projectId)).focus.sessions.some((session) => session.sessionId === sessionId)).toBe(false);
   await expect(page.getByText('Il supporto è stato cancellato su richiesta.')).toBeVisible();
+  // The tab reopens the conversation: it is the one of the active session, and nothing of the erased one is left.
+  const reopen = page.getByRole('listitem').filter({ hasText: 'Cancellazione con scheda indietro' }).getByRole('button', { name: 'Apri conversazione' });
+  if (await reopen.isVisible()) await reopen.click();
+  await expect(chat.getByText('Spiegazione.')).toBeVisible();
   await expect(page.getByText(message)).toHaveCount(0);
   await expect(page.getByRole('alert').filter({ hasText: 'in un’altra scheda' })).toHaveCount(0);
 });
