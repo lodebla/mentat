@@ -24,7 +24,8 @@ export async function POST(
     });
     // The continuity summary of the session just suspended is written after the commit, outside any transaction: the change neither
     // waits for it nor fails with it, and a failed attempt is only recorded.
-    const suspendedSessionId = outcome.kind === 'completed' ? outcome.receipt.refs.previousSessionId : undefined;
+    const refs = outcome.kind === 'completed' ? outcome.receipt.refs : null;
+    const suspendedSessionId = typeof refs === 'object' && refs !== null && 'previousSessionId' in refs && typeof refs.previousSessionId === 'string' ? refs.previousSessionId : undefined;
     if (suspendedSessionId) {
       ensureSummary({ pool: state.database.pool, vault: state.vault, now: () => state.clock.now(), kind: 'continuity', accountId, projectId, sessionId: suspendedSessionId })
         .catch((error: unknown) => console.error('Could not write the continuity summary:', error));

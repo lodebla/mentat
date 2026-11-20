@@ -11,6 +11,7 @@ import { RoadmapMap } from './roadmap-map';
 import { PretestPanel } from './assessment-panels';
 import { SearchExclusion } from './search-exclusion';
 import { LearnMentat } from './learn-mentat';
+import { LeaveExerciseDialog } from './leave-exercise-dialog';
 import { providerRecipients } from './attachments-view';
 
 interface PendingCommand {
@@ -102,6 +103,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [projectSnapshots, setProjectSnapshots] = useState<ReadonlyMap<string, ProjectSnapshot>>(() => new Map());
   const [provisionalTurns, setProvisionalTurns] = useState<ReadonlyMap<string, ProvisionalDisplay>>(() => new Map());
   const [resumeRequest, setResumeRequest] = useState<{ projectId: string; exerciseId: string; nonce: number } | null>(null);
+  const [leaving, setLeaving] = useState<{ projectId: string; nodeId: string; sessionId?: string; access?: 'recommendation' | 'learner_request'; exerciseId: string } | null>(null);
   const [topic, setTopic] = useState('');
   const [expectedKnowledge, setExpectedKnowledge] = useState('');
   const [expectedCapabilities, setExpectedCapabilities] = useState('');
@@ -507,7 +509,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }
 
   /** Requests a node change and resolves with the last outcome shown to the learner. */
-  async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request'): Promise<string> {
+  async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request', dontKnowExerciseId?: string): Promise<string> {
     const snapshot = projectSnapshots.get(projectId);
     const destinationNodeId = nodeId.trim();
     if (!snapshot || !destinationNodeId) return '';
@@ -516,7 +518,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     const report = (text: string) => { outcome = text; setMessage(text); };
 
     const previous = pendingFocusCommands.current.get(projectId);
-    const command = previous && previous.nodeId === destinationNodeId && previous.sessionId === sessionId && previous.access === access
+    const command = previous && previous.nodeId === destinationNodeId && previous.sessionId === sessionId && previous.access === access && previous.dontKnowExerciseId === dontKnowExerciseId
       ? previous
       : {
           commandId: newCommandId(),
@@ -524,6 +526,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           nodeId: destinationNodeId,
           ...(sessionId ? { sessionId } : {}),
           ...(access ? { access } : {}),
+          ...(dontKnowExerciseId ? { dontKnowExerciseId } : {}),
         };
     pendingFocusCommands.current.set(projectId, command);
     setBusy(true);
@@ -531,7 +534,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     try {
       await client.activateSession(projectId, command);
       pendingFocusCommands.current.delete(projectId);
-      report('Cambio richiesto; la sessione attiva si aggiorna dal flusso del progetto.');
+      const left = snapshot.focus.sessions.find((session) => session.status === 'active');
+      const leftTitle = left ? snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === left.nodeId)?.title ?? left.nodeId : null;
+      report(leftTitle ? `Sessione su ${leftTitle} sospesa: la ritrovi dal suo nodo.` : 'Cambio richiesto; la sessione attiva si aggiorna dal flusso del progetto.');
     } catch (error) {
       if (error instanceof MentatApiError && error.code === 'stale') {
         pendingFocusCommands.current.delete(projectId);
@@ -545,7 +550,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       } else if (error instanceof MentatApiError && error.code === 'conflict') {
         pendingFocusCommands.current.delete(projectId);
         const conflictType = error.details && 'conflictType' in error.details ? error.details.conflictType : null;
-        report(conflictType === 'exercise_answer_required'
+        const exerciseId = error.details && 'factId' in error.details ? error.details.factId : null;
+        if (conflictType === 'exercise_answer_required' && typeof exerciseId === 'string') {
+          // Opening the window records nothing: the learner decides there.
+          setLeaving({ projectId, nodeId: destinationNodeId, ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), exerciseId });
+          report('Hai un esercizio senza risposta: scegli se tornare all’esercizio o rispondere «Non lo so».');
+        } else report(conflictType === 'exercise_answer_required'
           ? 'Rispondi all’esercizio aperto o scegli «Non lo so» prima di cambiare nodo.'
           : error.message);
       } else {
@@ -723,6 +733,13 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
 
   return (
     <main>
+      {leaving && (
+        <LeaveExerciseDialog
+          busy={busy}
+          onBack={() => { setResumeRequest({ projectId: leaving.projectId, exerciseId: leaving.exerciseId, nonce: Date.now() }); setLeaving(null); }}
+          onDontKnow={() => { const choice = leaving; setLeaving(null); void changeFocus(choice.projectId, choice.nodeId, choice.sessionId, choice.access, choice.exerciseId); }}
+        />
+      )}
       <h1>Mentat</h1>
       <p>Accesso effettuato come {account.email}.</p>
       {account.isTestAccount && <p>Account di prova: resta escluso da Qualità, Contenuti e metriche di prodotto.</p>}
