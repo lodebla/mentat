@@ -555,8 +555,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         if (conflictType === 'exercise_answer_required' && typeof exerciseId === 'string') {
           // Opening the window records nothing: the learner decides there.
           setLeaving({ projectId, nodeId: destinationNodeId, ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), exerciseId });
-          report('Hai un esercizio senza risposta: scegli se tornare all’esercizio o rispondere «Non lo so».');
-        } else report(conflictType === 'exercise_answer_required'
+        }
+        report(conflictType === 'exercise_answer_required'
           ? 'Rispondi all’esercizio aperto o scegli «Non lo so» prima di cambiare nodo.'
           : error.message);
       } else {
