@@ -180,7 +180,14 @@ describe('T16 acceptance: resuming a node brings back what was left half done, a
     ]);
     const settled = await client.getProject(id);
     expect(settled.focus.sessions.filter((session) => session.status === 'active')).toHaveLength(1);
-    if (results[0].status === 'fulfilled') {
+    const sent = (entries: unknown) => JSON.stringify(entries).split('Scritto dalla scheda vecchia').length - 1;
+    if (results[0].status === 'fulfilled' && results[1].status === 'fulfilled') {
+      // The message committed on «joins» first (it does not change the activation version), then the change passed: the message is
+      // on «joins», not on the node moved to, and the resumption of «joins» takes it as one message without a second copy.
+      expect(sent(settled.conversation?.entries)).toBe(0);
+      await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'joins', sessionId });
+      expect(sent((await client.getProject(id)).conversation?.entries)).toBe(1);
+    } else if (results[0].status === 'fulfilled') {
       // The node changed first: the stale message is refused for its activation version and leaves nothing behind.
       expect(results[1]).toMatchObject({ status: 'rejected', reason: { status: 409 } });
       expect(JSON.stringify(results[1].status === 'rejected' ? results[1].reason : null)).toMatch(/activation/i);

@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { StaticArtifact } from '@mentat/contract';
 import { MentatClient, newCommandId } from '@mentat/sdk';
 import { useArtifactState } from './artifact-state';
+import { ArtifactsReadOnly } from './artifact-read-only';
 
 type Values = Record<string, number | string | boolean>;
 type Handle = { svg(): Promise<string>; set(values: Values): Promise<string>; close(): void };
@@ -18,6 +19,7 @@ const SAVE_DELAY_MS = 300;
  */
 export function InteractiveChartDisplay({ artifact, projectId }: { artifact: StaticArtifact; projectId: string }) {
   const client = useMemo(() => new MentatClient(), []);
+  const readOnly = useContext(ArtifactsReadOnly);
   const controls = artifact.controls ?? [];
   const initial = useMemo<Values>(() => Object.fromEntries(controls.map((control) => [control.name, control.initial])), [controls]);
   const state = useArtifactState<Values>({
@@ -57,7 +59,7 @@ export function InteractiveChartDisplay({ artifact, projectId }: { artifact: Sta
   }, [ready, values]);
 
   // A change waits for its delay, is saved in order, is saved even if the chart goes away first, and the saved state of any tab is adopted when nothing local is pending.
-  const change = (name: string, value: number | string | boolean) => state.change((current) => ({ ...current, [name]: value }));
+  const change = (name: string, value: number | string | boolean) => readOnly ? undefined : state.change((current) => ({ ...current, [name]: value }));
 
   const safe = svg && !/<(?:a|image|script|foreignObject)\b|\bon\w+\s*=/i.test(svg) ? svg : null;
   const description = `${artifact.semanticSummary ?? ''} ${controls.map((control) => `${control.name}: ${String(values[control.name])}`).join(', ')}`.trim();
@@ -67,11 +69,11 @@ export function InteractiveChartDisplay({ artifact, projectId }: { artifact: Sta
       {controls.map((control) => control.kind === 'slider'
         ? <label key={control.name} style={{ display: 'grid', gap: '0.25rem' }}>
           <span>{control.name}: {String(values[control.name])}</span>
-          <input type="range" min={control.min} max={control.max} step={control.step} value={Number(values[control.name])} onChange={(event) => change(control.name, Number(event.target.value))} />
+          <input type="range" disabled={readOnly} min={control.min} max={control.max} step={control.step} value={Number(values[control.name])} onChange={(event) => change(control.name, Number(event.target.value))} />
         </label>
         : <label key={control.name} style={{ display: 'grid', gap: '0.25rem' }}>
           <span>{control.name}</span>
-          <select value={String(control.options.findIndex((option) => option === values[control.name]))} onChange={(event) => { const option = control.options[Number(event.target.value)]; if (option !== undefined) change(control.name, option); }}>
+          <select disabled={readOnly} value={String(control.options.findIndex((option) => option === values[control.name]))} onChange={(event) => { const option = control.options[Number(event.target.value)]; if (option !== undefined) change(control.name, option); }}>
             {control.options.map((option, index) => <option key={String(option)} value={String(index)}>{String(option)}</option>)}
           </select>
         </label>)}
