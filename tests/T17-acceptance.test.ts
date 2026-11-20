@@ -3,7 +3,7 @@
 // The implementer may change it, but every change is compared against the saved original and must be justified
 // under «Modifiche ai test di acceptance» in decisions/T17.md. The behaviour asserted below must not change.
 // Assumptions to adapt (and log): the tools are named `list_sessions`, `search_history` and `read_history` as in the ticket;
-// a cross-project search is asked with `scope: 'all_projects'` and `read_history` takes `{ sessionId }`. Harness from G14.
+// a cross-project search is asked with `scope: 'all'` and `read_history` takes `{ sessionId }`. Harness from G14.
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -16,6 +16,9 @@ const ask: ScriptedCall = {
   args: { conceptId: 'node-a', intent: 'Check understanding', presentation: { message: 'Cosa ricordi?' }, response: { kind: 'free_text' } },
 };
 const MEMORY_MARKER = 'ricordoCondiviso_41b7';
+// The part of the marker a search can use: the provider request repeats a call's arguments, so a query with the whole marker would put it in the
+// request the exclusion check inspects (adaptation logged in decisions/T17.md).
+const MEMORY_WORD = 'ricordoCondiviso';
 
 let environment: TestEnvironment;
 let client: MentatClient;
@@ -93,8 +96,8 @@ describe('T17 acceptance: the Tutor finds authorized history across projects, ne
 
     const other = await study('Altro progetto');
     const found = await say(other.projectId, other.sessionId, 'Ti ricordi cosa ti avevo detto?', [
-      [{ name: 'list_sessions', args: { scope: 'all_projects' } }],
-      [{ name: 'search_history', args: { query: MEMORY_MARKER, scope: 'all_projects' } }],
+      [{ name: 'list_sessions', args: { scope: 'all' } }],
+      [{ name: 'search_history', args: { query: MEMORY_WORD, scope: 'all' } }],
       [{ name: 'read_history', args: { sessionId: source.sessionId } }],
       [ask],
     ]);
@@ -105,8 +108,8 @@ describe('T17 acceptance: the Tutor finds authorized history across projects, ne
 
     await client.setSearchExclusion(source.projectId, { commandId: newCommandId(), excludeFromOtherProjectsSearch: true });
     const refused = await say(other.projectId, other.sessionId, 'E adesso?', [
-      [{ name: 'list_sessions', args: { scope: 'all_projects' } }],
-      [{ name: 'search_history', args: { query: MEMORY_MARKER, scope: 'all_projects' } }],
+      [{ name: 'list_sessions', args: { scope: 'all' } }],
+      [{ name: 'search_history', args: { query: MEMORY_WORD, scope: 'all' } }],
       [{ name: 'read_history', args: { sessionId: source.sessionId } }],
       [ask],
     ]);

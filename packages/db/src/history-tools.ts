@@ -1,0 +1,253 @@
+import type { Pool, PoolClient } from 'pg';
+import { attachmentPlaceholder, historyExcerpt, searchTerms, summaryProse, type SummaryAttachment } from '@mentat/engine';
+import { readEntryAttachments } from './context-summaries';
+
+type Queryable = Pool | PoolClient;
+
+/**
+ * The Tutor's history tools (`list_sessions`, `search_history`, `read_history`): read-only views of the conversation log of the
+ * learner's own projects. They answer with what the model already sees in a conversation context: delivered entries that were not
+ * interrupted, the outcome the learner was shown for an exercise and the attachments by placeholder. They never carry a solution,
+ * a reserved criterion, an interface-only or statistics entry, or the content of an attachment or source. A project the learner
+ * excluded from the search of other projects, or archived, cannot be reached from another project, by scope or by ID.
+ */
+export interface HistoryLimits {
+  readonly listSessionsDefault: number;
+  readonly listSessionsMax: number;
+  readonly searchDefault: number;
+  readonly searchMax: number;
+  readonly excerptCharacters: number;
+  readonly readDefault: number;
+  readonly readMax: number;
+}
+
+export interface HistoryCaller { readonly accountId: string; readonly projectId: string; readonly limits: HistoryLimits }
+
+export interface HistoryError { readonly error: string }
+
+interface ProjectRef { readonly id: string; readonly topic: string }
+
+const NOT_ARCHIVED = `COALESCE((SELECT transition FROM object_lifecycle_events WHERE project_id = p.id AND object_type = 'project' AND object_id = p.id::text
+  ORDER BY transition_order DESC LIMIT 1), 'restored') <> 'archived'`;
+const VISIBLE_ENTRY = "e.delivery_status = 'delivered' AND NOT e.interrupted";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UNAVAILABLE_SESSION: HistoryError = { error: 'Sessione non disponibile.' };
+
+/** The projects a scope reaches: the current one always, the others of the same account only when neither archived nor excluded. */
+async function reachableProjects(client: Queryable, caller: HistoryCaller, scope: string | undefined): Promise<ProjectRef[] | HistoryError> {
+  const requested = (scope ?? 'project').toLowerCase();
+  if (requested !== 'project' && requested !== 'all' && !UUID.test(requested)) return { error: 'Ambito non valido: usa «project», «all» o l’ID di un progetto.' };
+  const result = await client.query<ProjectRef>(
+    `SELECT p.id, p.topic FROM projects p
+     WHERE p.account_id = $1 AND ($2 = 'all' OR p.id::text = CASE WHEN $2 = 'project' THEN $3 ELSE $2 END)
+       AND (p.id = $4 OR (NOT p.exclude_from_other_projects_search AND ${NOT_ARCHIVED}))
+     ORDER BY (p.id = $4) DESC, p.created_at, p.id`,
+    [caller.accountId, requested, caller.projectId, caller.projectId],
+  );
+  if (UUID.test(requested) && result.rows.length === 0) return { error: 'Progetto non disponibile.' };
+  return result.rows;
+}
+
+const isError = (value: ProjectRef[] | HistoryError): value is HistoryError => !Array.isArray(value);
+
+const clamp = (requested: number | undefined, fallback: number, ceiling: number): number => Math.min(Math.max(requested ?? fallback, 1), ceiling);
+
+/** A date filter: a plain day starts at 00:00 UTC, and as an upper bound it includes the whole day. */
+function dayBound(value: string | undefined, upper: boolean): Date | null | HistoryError {
+  if (value === undefined) return null;
+  const date = new Date(value.length === 10 ? `${value}T00:00:00.000Z` : value);
+  if (Number.isNaN(date.getTime())) return { error: `Data non valida: ${value}.` };
+  if (upper && value.length === 10) date.setUTCDate(date.getUTCDate() + 1);
+  return date;
+}
+
+const iso = (value: Date | null): string | null => (value ? value.toISOString() : null);
+
+export interface ListedSession {
+  readonly sessionId: string;
+  readonly projectId: string;
+  readonly project: string;
+  readonly nodeId: string;
+  readonly startedAt: string;
+  readonly endedAt: string | null;
+  readonly active: boolean;
+  readonly messages: number;
+  readonly recap: string | null;
+}
+
+/** The learner's recent sessions, newest first, with the continuity recap of each. */
+export async function listSessions(client: Queryable, caller: HistoryCaller, input: { scope?: string; limit?: number }): Promise<{ sessions: ListedSession[] } | HistoryError> {
+  const projects = await reachableProjects(client, caller, input.scope);
+  if (isError(projects)) return projects;
+  const limit = clamp(input.limit, caller.limits.listSessionsDefault, caller.limits.listSessionsMax);
+  const rows = await client.query<{ id: string; project_id: string; topic: string; node_id: string; status: string; started_at: Date; suspended_at: Date | null; messages: string; recap: string | null }>(
+    `SELECT s.id, s.project_id, p.topic, s.node_id, s.status, s.started_at, s.suspended_at,
+            (SELECT count(*) FROM tutor_entries e WHERE e.session_id = s.id AND ${VISIBLE_ENTRY}) AS messages,
+            (SELECT c.text FROM context_summaries c
+             WHERE c.session_id = s.id AND c.kind = 'continuity' AND c.invalidated_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM unnest(c.attachment_ids) dependency WHERE NOT EXISTS (SELECT 1 FROM project_attachments a WHERE a.id = dependency AND a.status = 'active'))
+             ORDER BY c.covered_seq DESC, c.created_at DESC LIMIT 1) AS recap
+     FROM learning_sessions s JOIN projects p ON p.id = s.project_id
+     WHERE s.project_id = ANY($1::uuid[])
+     ORDER BY s.started_at DESC, (s.status = 'active') DESC, s.id LIMIT $2`,
+    [projects.map((project) => project.id), limit],
+  );
+  return {
+    sessions: rows.rows.map((row) => ({
+      sessionId: row.id, projectId: row.project_id, project: row.topic, nodeId: row.node_id, startedAt: row.started_at.toISOString(), endedAt: iso(row.suspended_at),
+      active: row.status === 'active', messages: Number(row.messages), recap: row.recap === null ? null : summaryProse(row.recap),
+    })),
+  };
+}
+
+export interface SearchHit {
+  readonly entryId: string;
+  readonly seq: number;
+  readonly projectId: string;
+  readonly project: string;
+  readonly sessionId: string;
+  readonly nodeId: string;
+  readonly at: string | null;
+  readonly author: 'learner' | 'tutor';
+  readonly excerpt: string;
+}
+
+/** Postgres full-text search (Italian) over the delivered messages, by relevance, then recency. */
+export async function searchHistory(client: Queryable, caller: HistoryCaller, input: { query: string; scope?: string; from?: string; to?: string; limit?: number }): Promise<{ results: SearchHit[] } | HistoryError> {
+  const projects = await reachableProjects(client, caller, input.scope);
+  if (isError(projects)) return projects;
+  const from = dayBound(input.from, false);
+  if (from && 'error' in from) return from;
+  const to = dayBound(input.to, true);
+  if (to && 'error' in to) return to;
+  const limit = clamp(input.limit, caller.limits.searchDefault, caller.limits.searchMax);
+  const rows = await client.query<{ id: string; seq: number; author: 'learner' | 'tutor'; text: string; session_id: string; project_id: string; node_id: string; topic: string; at: Date | null }>(
+    `SELECT e.id, e.seq, e.author, e.text, e.session_id, e.project_id, s.node_id, p.topic, ev.occurred_at AS at
+     FROM tutor_entries e
+     JOIN learning_sessions s ON s.id = e.session_id
+     JOIN projects p ON p.id = e.project_id
+     LEFT JOIN project_events ev ON ev.project_id = e.project_id AND ev.seq = e.seq
+     CROSS JOIN (SELECT websearch_to_tsquery('italian', $2) AS query) q
+     WHERE e.project_id = ANY($1::uuid[]) AND ${VISIBLE_ENTRY} AND to_tsvector('italian', e.text) @@ q.query
+       AND ($3::timestamptz IS NULL OR ev.occurred_at >= $3) AND ($4::timestamptz IS NULL OR ev.occurred_at < $4)
+     ORDER BY ts_rank(to_tsvector('italian', e.text), q.query) DESC, ev.occurred_at DESC NULLS LAST, e.seq DESC
+     LIMIT $5`,
+    [projects.map((project) => project.id), input.query, from, to, limit],
+  );
+  const terms = searchTerms(input.query);
+  return {
+    results: rows.rows.map((row) => ({
+      entryId: row.id, seq: Number(row.seq), projectId: row.project_id, project: row.topic, sessionId: row.session_id, nodeId: row.node_id,
+      at: iso(row.at), author: row.author, excerpt: historyExcerpt(row.text, terms, caller.limits.excerptCharacters),
+    })),
+  };
+}
+
+export interface HistoryItem {
+  readonly kind: 'message' | 'outcome';
+  readonly seq: number;
+  readonly at: string | null;
+  readonly [field: string]: unknown;
+}
+
+export interface HistoryRead {
+  readonly session: { readonly sessionId: string; readonly projectId: string; readonly project: string; readonly nodeId: string; readonly startedAt: string; readonly endedAt: string | null };
+  readonly items: HistoryItem[];
+  /** Pass as `before` to read the entries preceding these; absent when these start the session. */
+  readonly earlier?: number;
+  /** Pass as `after` to read the entries following these; absent when these end the session. */
+  readonly later?: number;
+}
+
+/** Placeholder of a source another project holds: its content never leaves that project, only where it is. */
+const foreignSource = (project: string, nodeId: string, kind: string): string => `[fonte del progetto «${project}» (nodo ${nodeId}): ${kind}]`;
+const sourceKind = (source: string): 'repository' | 'allegato' | null =>
+  source.startsWith('repository:allegati/') ? 'allegato' : source.startsWith('repository:') ? 'repository' : null;
+
+/**
+ * Reads the log of a session: the latest `limit` entries, or those just before (`before`) or after (`after`) the sequence of an
+ * entry. Within the current project attachments keep their name (or their archived/deleted placeholder) and sources their path;
+ * in another project both are placeholders naming the project and the node.
+ */
+export async function readHistory(client: Queryable, caller: HistoryCaller, input: { sessionId: string; before?: number; after?: number; limit?: number }): Promise<HistoryRead | HistoryError> {
+  if (!UUID.test(input.sessionId)) return UNAVAILABLE_SESSION;
+  const session = await client.query<{ id: string; project_id: string; topic: string; node_id: string; started_at: Date; suspended_at: Date | null }>(
+    `SELECT s.id, s.project_id, p.topic, s.node_id, s.started_at, s.suspended_at
+     FROM learning_sessions s JOIN projects p ON p.id = s.project_id
+     WHERE s.id = $1 AND p.account_id = $2 AND (p.id = $3 OR (NOT p.exclude_from_other_projects_search AND ${NOT_ARCHIVED}))`,
+    [input.sessionId, caller.accountId, caller.projectId],
+  );
+  const found = session.rows[0];
+  if (!found) return UNAVAILABLE_SESSION;
+  const own = found.project_id === caller.projectId;
+  const limit = clamp(input.limit, caller.limits.readDefault, caller.limits.readMax);
+  const backwards = input.after === undefined;
+  const page = await client.query<{ id: string; seq: number; author: 'learner' | 'tutor'; text: string; action: string | null; turn_id: string | null; reply_to_entry_id: string | null; at: Date | null }>(
+    `SELECT * FROM (
+       SELECT e.id, e.seq, e.author, e.text, e.action, e.turn_id, e.reply_to_entry_id, ev.occurred_at AS at
+       FROM tutor_entries e LEFT JOIN project_events ev ON ev.project_id = e.project_id AND ev.seq = e.seq
+       WHERE e.session_id = $1 AND ${VISIBLE_ENTRY} AND ($2::int IS NULL OR e.seq < $2) AND ($3::int IS NULL OR e.seq > $3)
+       ORDER BY CASE WHEN $4 THEN e.seq END DESC, e.seq ASC LIMIT $5
+     ) page ORDER BY seq`,
+    [found.id, input.before ?? null, input.after ?? null, backwards, limit + 1],
+  );
+  const more = page.rows.length > limit;
+  // One extra row says whether another page exists; it is dropped from the end the reader is moving away from.
+  const rows = more ? (backwards ? page.rows.slice(1) : page.rows.slice(0, limit)) : page.rows;
+  const attachments = await readEntryAttachments(client, rows.map((row) => row.id));
+  const turns = rows.some((row) => row.turn_id) ? await client.query<{ id: string; read_sources: string[] }>(
+    'SELECT id, read_sources FROM tutor_turns WHERE id = ANY($1::uuid[])', [rows.flatMap((row) => (row.turn_id ? [row.turn_id] : []))]) : { rows: [] };
+  const reads = new Map(turns.rows.map((turn) => [turn.id, turn.read_sources]));
+  const placeholder = (attachment: SummaryAttachment): string => attachmentPlaceholder(attachment) ?? `[allegato: ${attachment.name}]`;
+  const items: HistoryItem[] = rows.map((row) => {
+    const sent = attachments.get(row.id) ?? [];
+    const sources = row.turn_id && row.author === 'tutor' ? reads.get(row.turn_id) ?? [] : [];
+    const foreignReads = sources.flatMap((source) => { const kind = sourceKind(source); return kind ? [foreignSource(found.topic, found.node_id, kind)] : []; });
+    return {
+      kind: 'message', seq: Number(row.seq), at: iso(row.at), entryId: row.id, author: row.author, text: row.text,
+      ...(row.action ? { action: row.action } : {}),
+      ...(row.reply_to_entry_id ? { replyTo: row.reply_to_entry_id } : {}),
+      ...(sent.length ? { attachments: own ? sent.map(placeholder) : sent.map(() => foreignSource(found.topic, found.node_id, 'allegato')) } : {}),
+      ...(own ? (sources.length ? { sourcesRead: sources } : {}) : (foreignReads.length ? { sourcesRead: [...new Set(foreignReads)] } : {})),
+    };
+  });
+  const first = rows[0];
+  const last = rows.at(-1);
+  if (first && last) {
+    const outcomes = await client.query<{ seq: number; at: Date; target_id: string; level: number; outcome: string; dont_know: boolean }>(
+      `SELECT ev.seq, a.answered_at AS at, a.target_id, (a.item->>'level')::int AS level, x.outcome, (a.answer->>'kind' = 'dont_know') AS dont_know
+       FROM exercise_administrations a
+       JOIN exercise_evidences x ON x.exercise_id = a.id
+       JOIN project_events ev ON ev.event_id = a.answer_event_id
+       WHERE a.session_id = $1 AND a.evaluation_status = 'evaluated' AND ev.seq BETWEEN $2 AND $3`,
+      [found.id, first.seq, last.seq],
+    );
+    const labels: Record<string, string> = { pass: 'Corretta', partial: 'In parte', fail: 'Errata' };
+    for (const row of outcomes.rows) {
+      items.push({ kind: 'outcome', seq: Number(row.seq), at: iso(row.at), targetId: row.target_id, level: row.level, result: row.dont_know ? 'Non lo so' : labels[row.outcome] ?? row.outcome });
+    }
+    items.sort((left, right) => left.seq - right.seq);
+  }
+  const hasEarlier = backwards ? more : (first ? (await client.query(`SELECT 1 FROM tutor_entries e WHERE e.session_id = $1 AND ${VISIBLE_ENTRY} AND e.seq < $2 LIMIT 1`, [found.id, first.seq])).rowCount === 1 : false);
+  const hasLater = !backwards ? more : (last ? (await client.query(`SELECT 1 FROM tutor_entries e WHERE e.session_id = $1 AND ${VISIBLE_ENTRY} AND e.seq > $2 LIMIT 1`, [found.id, last.seq])).rowCount === 1 : false);
+  return {
+    session: { sessionId: found.id, projectId: found.project_id, project: found.topic, nodeId: found.node_id, startedAt: found.started_at.toISOString(), endedAt: iso(found.suspended_at) },
+    items,
+    ...(first && hasEarlier ? { earlier: Number(first.seq) } : {}),
+    ...(last && hasLater ? { later: Number(last.seq) } : {}),
+  };
+}
+
+/** What a history call shows the learner while the Tutor reads: «il progetto "X"», «la sessione del 3 novembre», «lo storico». */
+export async function describeHistoryRead(client: Queryable, caller: HistoryCaller, tool: 'list_sessions' | 'search_history' | 'read_history', args: { scope?: string; query?: string; sessionId?: string }): Promise<string> {
+  if (tool === 'read_history' && args.sessionId && UUID.test(args.sessionId)) {
+    const session = await client.query<{ started_at: Date; topic: string; project_id: string }>(
+      'SELECT s.started_at, p.topic, s.project_id FROM learning_sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = $1 AND p.account_id = $2', [args.sessionId, caller.accountId]);
+    const row = session.rows[0];
+    if (!row) return 'storico:una sessione passata';
+    const day = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(row.started_at);
+    return row.project_id === caller.projectId ? `storico:la sessione del ${day}` : `storico:il progetto «${row.topic}»`;
+  }
+  if (tool === 'list_sessions') return 'storico:l’elenco delle sessioni';
+  return 'storico:i messaggi passati';
+}

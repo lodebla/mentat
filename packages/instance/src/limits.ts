@@ -14,6 +14,10 @@ export interface InstanceLimits {
   compactionThresholdEntries: number;
   /** Days back from now in which the «Riformula» choices are counted and passed to the Tutor. */
   rephraseWindowDays: number;
+  /** Entries of the conversation log a snapshot (or an event) carries; older ones are read page by page with a cursor. */
+  conversationPageEntries: number;
+  /** The Tutor's history tools: results per call (default and ceiling), characters of a search excerpt and entries per read. */
+  history: { listSessionsDefault: number; listSessionsMax: number; searchDefault: number; searchMax: number; excerptCharacters: number; readDefault: number; readMax: number };
   workerConcurrency: number;
   workerInteractiveReserved: number;
   diagram: { maxCharacters: number; maxNodes: number; maxEdges: number; maxLabelCharacters: number; maxMessages: number };
@@ -32,6 +36,12 @@ export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE |
   limits.tutorPartialSaveMs ??= 1000;
   limits.compactionThresholdEntries ??= 60;
   limits.rephraseWindowDays ??= 30;
+  limits.conversationPageEntries ??= 50;
+  limits.history = { listSessionsDefault: 10, listSessionsMax: 50, searchDefault: 10, searchMax: 50, excerptCharacters: 300, readDefault: 20, readMax: 100, ...(limits.history && typeof limits.history === 'object' ? limits.history : {}) };
+  if (Object.values(limits.history as object).some((value) => !Number.isSafeInteger(value) || value < 1)) throw new Error('Invalid history limits.');
+  const history = limits.history as InstanceLimits['history'];
+  if (history.listSessionsDefault > history.listSessionsMax || history.searchDefault > history.searchMax || history.readDefault > history.readMax) throw new Error('Invalid history limits: a default exceeds its ceiling.');
+  if (!Number.isSafeInteger(limits.conversationPageEntries) || (limits.conversationPageEntries as number) < 1) throw new Error('Invalid resource limit: conversationPageEntries.');
   limits.diagram ??= { maxCharacters: 5000, maxNodes: 40, maxEdges: 60, maxLabelCharacters: 80, maxMessages: 30 };
   if (!limits.diagram || typeof limits.diagram !== 'object' || Object.values(limits.diagram).some((value) => !Number.isSafeInteger(value) || (value as number) < 1)) throw new Error('Invalid diagram limits.');
   limits.chart = { ...DEFAULT_CHART_LIMITS, ...(limits.chart && typeof limits.chart === 'object' ? limits.chart : {}) };

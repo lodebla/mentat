@@ -3,10 +3,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
-import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
+import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listSessions, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, readHistory, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
-import { createPiModelSession, createTutorToolRegistry, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs, type TutorAgentAction } from '@mentat/llm';
+import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
 import { configurationUnavailability, observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { enqueueWork, type WebRuntime } from './runtime';
@@ -17,7 +17,7 @@ import { ensureSummary, settleContinuity } from '../../../worker/src/context-sum
 import { tutorConversationContext } from './tutor-context';
 import { summarizeArtifactSpec } from '@mentat/llm';
 
-type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; exercise_id: string | null; trigger_key: string | null; confirmed_reads: { conceptId: string; result: unknown }[] };
+type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; exercise_id: string | null; trigger_key: string | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
 
 export async function processTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> {
   runtime.diagnostics.enterTurn();
@@ -180,7 +180,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       ...await tutorConversationContext(pool, { conversation, compaction: compaction.summary, continuity, projectId: turn.project_id, now: runtime.clock.now() }) };
     const confirmedReads = turn.confirmed_reads;
     let internalReads = confirmedReads.length;
-    const recordRead = async (source: string, read: () => Promise<unknown>): Promise<unknown> => {
+    const recordRead = async (source: string, read: () => Promise<unknown>, history?: true): Promise<unknown> => {
       const recorded = await pool.query(
         `UPDATE tutor_turns t SET read_sources = t.read_sources || jsonb_build_array($2::text)
          FROM projects p, learning_sessions s WHERE t.id=$1 AND t.status='running'
@@ -191,18 +191,26 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       internalReads++;
       await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
       const result = await read();
-      confirmedReads.push({ conceptId: source, result });
+      confirmedReads.push({ conceptId: source, result, ...(history ? { history } : {}) });
       await pool.query("UPDATE tutor_turns SET confirmed_reads=$2::jsonb WHERE id=$1 AND status='running'", [turnId, JSON.stringify(confirmedReads)]);
       return result;
     };
     const readNodeForTurn = (conceptId: string) => recordRead(conceptId, () => readNode(conceptId));
     const hasSources = hasRepository || attachments.length > 0;
-    const registry = hasSources ? createTutorToolRegistry().with(REPOSITORY_TUTOR_TOOLS) : createTutorToolRegistry();
+    // The history tools are the Tutor's alone: no generator registry carries them. A copy of a result is marked, so an erasure reaches it in another project's turn.
+    const registry = createTutorToolRegistry().with(hasSources ? [...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS] : HISTORY_TUTOR_TOOLS);
+    const history = { accountId: turn.account_id, projectId: turn.project_id, limits: readLimits().history };
+    const historyTools = {
+      list_sessions: async (args: unknown) => recordRead(await describeHistoryRead(pool, history, 'list_sessions', args as ListSessionsArgs), () => listSessions(pool, history, args as ListSessionsArgs), true),
+      search_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, history, 'search_history', args as SearchHistoryArgs), () => searchHistory(pool, history, args as SearchHistoryArgs), true),
+      read_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, history, 'read_history', args as ReadHistoryArgs), () => readHistory(pool, history, args as ReadHistoryArgs), true),
+    };
     const internalTools = hasSources ? {
+      ...historyTools,
       list_files: (args: unknown) => recordRead(`repository:Elenco ${(args as ListFilesArgs).path || '/'}`, () => repository.listFiles(args as ListFilesArgs)),
       read_file: (args: unknown) => recordRead(`repository:${(args as ReadFileArgs).path}`, () => repository.readFile(args as ReadFileArgs)),
       search_code: (args: unknown) => recordRead(`repository:Ricerca ${(args as SearchCodeArgs).query}`, () => repository.searchCode(args as SearchCodeArgs)),
-    } : undefined;
+    } : historyTools;
     const validateAction = async (args: TutorAgentAction['args']) => {
       const referenceError = (await repository.resolveReferences(args)).error;
       if (referenceError) return referenceError;

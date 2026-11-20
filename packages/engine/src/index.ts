@@ -91,6 +91,8 @@ export { ATTACHMENTS_FOLDER, decideAttachments, DEFAULT_ATTACHMENT_LIMITS } from
 export type { AcceptedAttachment, AttachmentDecision, AttachmentLimits, AttachmentRefusal, AttachmentRefusalReason } from './attachments';
 export { attachmentPlaceholder, planCompaction, renderSummaryText, summaryProse } from './context-summary';
 export type { CompactionEntry, RelevanceNote, SummaryAttachment, SummaryAttachmentStatus, SummaryKind } from './context-summary';
+export { historyExcerpt, openAsks, searchTerms } from './history-search';
+export type { OpenAskEntry } from './history-search';
 export { compareRepositoryCodeRef, validateRepositoryCodeRef } from './repository-references';
 export type { CodeRef, CodeRefComparison, CodeRefValidation } from './repository-references';
 export { calculateRoadmapPatch, performanceConcepts, validateRoadmap } from './roadmap';
