@@ -94,6 +94,7 @@ test('a node change meets an unanswered exercise: the window opens without recor
     };
 
     // Opening the window records nothing; «Torna all’esercizio» holds the focus and Esc leads to it.
+    await page.getByRole('button', { name: 'Indietro al progetto' }).click();
     await askToChange();
     await expect(leave).toBeVisible();
     await expect(leave.getByRole('button', { name: 'Torna all’esercizio' })).toBeFocused();
@@ -101,7 +102,9 @@ test('a node change meets an unanswered exercise: the window opens without recor
     await page.keyboard.press('Escape');
     await expect(leave).toHaveCount(0);
     expect(await state()).toEqual({ phase: 'awaiting_answer', active: ['joins'] });
-    await expect(panel.getByText(prompt)).toBeVisible();
+    const screen = page.getByRole('dialog', { name: 'Vista del percorso' });
+    await expect(screen.getByText(prompt)).toBeVisible();
+    await screen.getByRole('button', { name: 'Indietro', exact: true }).click();
 
     // The explicit choice: only «Non lo so» is recorded, the change completes and the suspended session is announced.
     await askToChange();
