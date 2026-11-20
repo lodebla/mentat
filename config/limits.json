@@ -9,7 +9,6 @@
   "tutorPartialSaveMs": 1000,
   "compactionThresholdEntries": 60,
   "rephraseWindowDays": 30,
-  "conversationPageEntries": 50,
   "history": { "listSessionsDefault": 10, "listSessionsMax": 50, "searchDefault": 10, "searchMax": 50, "excerptCharacters": 300, "readDefault": 20, "readMax": 100 },
   "workerConcurrency": 4,
   "workerInteractiveReserved": 1,

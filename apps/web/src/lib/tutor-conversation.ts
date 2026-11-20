@@ -127,7 +127,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     // Outside any transaction: a failure leaves the log and the pending activity as they are and the context uncompacted.
     const compaction = await ensureSummary({ pool, vault: runtime.vault, now: () => runtime.clock.now(), signal: cancellation.signal, kind: 'compaction', accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id });
     const continuity = await settleContinuity({ pool, vault: runtime.vault, now: () => runtime.clock.now(), signal: cancellation.signal, accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id });
-    const conversation = await readConversation(pool, turn.project_id, turn.session_id);
+    const conversation = await readConversation(pool, turn.project_id, turn.session_id, 'all');
     const project = await pool.query<{ goal: unknown; proposal: RoadmapProposal | null; has_repository: boolean }>(
       `SELECT p.goal, r.proposal, EXISTS (SELECT 1 FROM repository_sources s WHERE s.project_id=p.id AND s.current_snapshot_id IS NOT NULL) AS has_repository
        FROM projects p LEFT JOIN project_roadmaps r ON r.project_id=p.id AND r.status='approved'
@@ -199,11 +199,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const hasSources = hasRepository || attachments.length > 0;
     // The history tools are the Tutor's alone: no generator registry carries them. A copy of a result is marked, so an erasure reaches it in another project's turn.
     const registry = createTutorToolRegistry().with(hasSources ? [...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS] : HISTORY_TUTOR_TOOLS);
-    const history = { accountId: turn.account_id, projectId: turn.project_id, limits: readLimits().history };
+    const historyCaller = { accountId: turn.account_id, projectId: turn.project_id, limits: readLimits().history };
     const historyTools = {
-      list_sessions: async (args: unknown) => recordRead(await describeHistoryRead(pool, history, 'list_sessions', args as ListSessionsArgs), () => listSessions(pool, history, args as ListSessionsArgs), true),
-      search_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, history, 'search_history', args as SearchHistoryArgs), () => searchHistory(pool, history, args as SearchHistoryArgs), true),
-      read_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, history, 'read_history', args as ReadHistoryArgs), () => readHistory(pool, history, args as ReadHistoryArgs), true),
+      list_sessions: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'list_sessions', args as ListSessionsArgs), () => listSessions(pool, historyCaller, args as ListSessionsArgs), true),
+      search_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'search_history', args as SearchHistoryArgs), () => searchHistory(pool, historyCaller, args as SearchHistoryArgs), true),
+      read_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'read_history', args as ReadHistoryArgs), () => readHistory(pool, historyCaller, args as ReadHistoryArgs), true),
     };
     const internalTools = hasSources ? {
       ...historyTools,

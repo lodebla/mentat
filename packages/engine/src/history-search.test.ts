@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { historyExcerpt, openAsks, searchTerms, type OpenAskEntry } from './history-search';
+import { historyExcerpt, searchTerms } from './history-search';
 
 describe('searchTerms', () => {
   it('splits a query into lowercase words and digits, dropping operators and punctuation', () => {
@@ -30,29 +30,5 @@ describe('historyExcerpt', () => {
 
   it('falls back to the start of the text when no term appears (stemmed matches)', () => {
     expect(historyExcerpt('y'.repeat(500), ['assente'], 300)).toBe(`${'y'.repeat(300)}…`);
-  });
-});
-
-describe('openAsks', () => {
-  const ask = (entryId: string, seq: number, answered = false): OpenAskEntry => ({ entryId, seq, author: 'tutor', action: 'ask', answered });
-  const tutor = (entryId: string, seq: number): OpenAskEntry => ({ entryId, seq, author: 'tutor', action: 'explain', answered: false });
-  const learner = (entryId: string, seq: number): OpenAskEntry => ({ entryId, seq, author: 'learner', action: null, answered: false });
-
-  it('does not call open the question the learner is still expected to answer', () => {
-    expect(openAsks([learner('l', 1), ask('a', 2)], [], true)).toEqual([]);
-  });
-
-  it('keeps open a question a later Tutor entry went past without an answer', () => {
-    expect(openAsks([ask('a', 2), tutor('t', 3)], [], true)).toEqual(['a']);
-  });
-
-  it('keeps open a question the session was resumed after, and one left in a suspended session', () => {
-    expect(openAsks([ask('a', 2)], [5], true)).toEqual(['a']);
-    expect(openAsks([ask('a', 2)], [], false)).toEqual(['a']);
-    expect(openAsks([ask('a', 6)], [5], true)).toEqual([]);
-  });
-
-  it('never calls open an answered question', () => {
-    expect(openAsks([ask('a', 2, true), learner('l', 3), tutor('t', 4)], [], true)).toEqual([]);
   });
 });
