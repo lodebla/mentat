@@ -227,7 +227,7 @@ async function clarificationViews(client: Queryable, exerciseId: string): Promis
   }));
 }
 
-async function lockAdministration(
+export async function lockAdministration(
   client: PoolClient,
   exerciseId: string,
   projectId: string,
@@ -371,6 +371,58 @@ async function eventSeq(client: Queryable, eventId: string): Promise<number> {
   return Number(row.seq);
 }
 
+/**
+ * Records an answer on a locked administration inside the caller's transaction: the evaluation work and run, the answer fields and
+ * the event. An explicit «Non lo so» skips the perceived difficulty and its work is ready at once; any other answer waits for it.
+ */
+export async function recordExerciseAnswer(
+  client: PoolClient,
+  input: { readonly exercise: AdministrationRow; readonly projectId: string; readonly accountId: string; readonly commandId: string; readonly answer: JsonObject; readonly now: Date },
+): Promise<{ workId: string; runId: string; seq: number }> {
+  const { exercise } = input;
+  const dontKnow = input.answer.kind === 'dont_know';
+  const workId = randomUUID();
+  const runId = randomUUID();
+  const eventId = randomUUID();
+  const seq = Number((await client.query<{ seq: number }>(
+    'SELECT COALESCE(max(seq), 0) + 1 AS seq FROM project_events WHERE project_id = $1',
+    [input.projectId],
+  )).rows[0]?.seq);
+  await client.query(
+    `INSERT INTO work_items
+       (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at, exercise_id, cycle_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+    [workId, input.accountId, input.commandId, input.projectId, evaluateExerciseWorkType,
+      dontKnow ? 'accepted' : 'blocked', seq, input.now, exercise.id, runId],
+  );
+  await client.query(
+    `INSERT INTO exercise_evaluation_runs (id, exercise_id, work_id, cycle_number, status, created_at)
+     VALUES ($1, $2, $3, 1, 'active', $4)`,
+    [runId, exercise.id, workId, input.now],
+  );
+  await client.query(
+    `UPDATE exercise_administrations SET answer = $2::jsonb, answered_at = $3, answer_event_id = $4,
+       evaluation_status = 'pending', version = version + 1,
+       difficulty_status = $5, difficulty_skip_reason = $6, difficulty_reported_at = $7
+     WHERE id = $1`,
+    [exercise.id, JSON.stringify(input.answer), input.now, eventId,
+      dontKnow ? 'skipped' : 'pending', dontKnow ? 'dont_know' : null, dontKnow ? input.now : null],
+  );
+  const view = await buildExerciseView(client, exercise.id);
+  if (!view) throw new Error('The exercise view could not be built.');
+  await appendProjectEvent(client, {
+    projectId: input.projectId,
+    sessionId: exercise.session_id,
+    eventId,
+    type: 'exercise_answer_submitted',
+    now: input.now,
+    causedBy: input.commandId,
+    refs: { exerciseId: exercise.id, workId, evaluationRunId: runId },
+    data: view,
+  });
+  return { workId, runId, seq };
+}
+
 export async function submitExerciseAnswer(
   pool: Pool,
   input: {
@@ -451,46 +503,8 @@ export async function submitExerciseAnswer(
         }
       }
 
+      const { workId, runId, seq } = await recordExerciseAnswer(client, { exercise, projectId: input.projectId, accountId: input.accountId, commandId: input.commandId, answer: input.answer, now: input.now });
       const dontKnow = input.answer.kind === 'dont_know';
-      const workId = randomUUID();
-      const runId = randomUUID();
-      const eventId = randomUUID();
-      const seq = Number((await client.query<{ seq: number }>(
-        'SELECT COALESCE(max(seq), 0) + 1 AS seq FROM project_events WHERE project_id = $1',
-        [input.projectId],
-      )).rows[0]?.seq);
-      await client.query(
-        `INSERT INTO work_items
-           (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at, exercise_id, cycle_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [workId, input.accountId, input.commandId, input.projectId, evaluateExerciseWorkType,
-          dontKnow ? 'accepted' : 'blocked', seq, input.now, exercise.id, runId],
-      );
-      await client.query(
-        `INSERT INTO exercise_evaluation_runs (id, exercise_id, work_id, cycle_number, status, created_at)
-         VALUES ($1, $2, $3, 1, 'active', $4)`,
-        [runId, exercise.id, workId, input.now],
-      );
-      await client.query(
-        `UPDATE exercise_administrations SET answer = $2::jsonb, answered_at = $3, answer_event_id = $4,
-           evaluation_status = 'pending', version = version + 1,
-           difficulty_status = $5, difficulty_skip_reason = $6, difficulty_reported_at = $7
-         WHERE id = $1`,
-        [exercise.id, JSON.stringify(input.answer), input.now, eventId,
-          dontKnow ? 'skipped' : 'pending', dontKnow ? 'dont_know' : null, dontKnow ? input.now : null],
-      );
-      const view = await buildExerciseView(client, exercise.id);
-      if (!view) throw new Error('The exercise view could not be built.');
-      await appendProjectEvent(client, {
-        projectId: input.projectId,
-        sessionId: exercise.session_id,
-        eventId,
-        type: 'exercise_answer_submitted',
-        now: input.now,
-        causedBy: input.commandId,
-        refs: { exerciseId: exercise.id, workId, evaluationRunId: runId },
-        data: view,
-      });
       const receipt = {
         status: 'accepted',
         commandId: input.commandId,

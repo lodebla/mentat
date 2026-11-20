@@ -11,7 +11,7 @@ import { configurationUnavailability, observationForError, readProviderSecrets }
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { enqueueWork, type WebRuntime } from './runtime';
 import { publishTutorBlock, requestStaticArtifacts } from '@mentat/db';
-import { ensureSummary } from '../../../worker/src/context-summaries';
+import { continuitySummary, ensureSummary } from '../../../worker/src/context-summaries';
 import { tutorConversationContext } from './tutor-context';
 import { summarizeArtifactSpec } from '@mentat/llm';
 
@@ -124,6 +124,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     configurationPending = false;
     // Outside any transaction: a failure leaves the log and the pending activity as they are and the context uncompacted.
     const compaction = await ensureSummary({ pool, vault: runtime.vault, now: () => runtime.clock.now(), signal: cancellation.signal, kind: 'compaction', accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id });
+    const continuity = await continuitySummary({ pool, projectId: turn.project_id, sessionId: turn.session_id, now: () => runtime.clock.now() });
     const conversation = await readConversation(pool, turn.project_id, turn.session_id);
     const project = await pool.query<{ goal: unknown; proposal: RoadmapProposal | null; has_repository: boolean }>(
       `SELECT p.goal, r.proposal, EXISTS (SELECT 1 FROM repository_sources s WHERE s.project_id=p.id AND s.current_snapshot_id IS NOT NULL) AS has_repository
@@ -165,7 +166,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const hasRepository = project.rows[0]?.has_repository ?? false;
     const attachments = await repository.activeAttachments();
     const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, ...(attachments.length > 0 ? { attachments } : {}), ...(returnFact ? { evento: returnFact } : {}),
-      ...await tutorConversationContext(pool, { conversation, compaction: compaction.summary, projectId: turn.project_id, now: runtime.clock.now() }) };
+      ...await tutorConversationContext(pool, { conversation, compaction: compaction.summary, continuity, projectId: turn.project_id, now: runtime.clock.now() }) };
     const confirmedReads = turn.confirmed_reads;
     let internalReads = confirmedReads.length;
     const recordRead = async (source: string, read: () => Promise<unknown>): Promise<unknown> => {
