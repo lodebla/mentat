@@ -69,8 +69,12 @@ test('a pass contested after a later review stays visible, is excluded from the 
     for (let round = 0; round < 2; round += 1) {
       await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
       await expect.poll(async () => ((await client.getProject(projectId)).exercisePreparations ?? []).filter((entry) => entry.status === 'admitted' && !ids.includes(entry.itemId)).length).toBeGreaterThan(0);
-      ids.push(((await client.getProject(projectId)).exercisePreparations ?? []).find((entry) => entry.status === 'admitted' && !ids.includes(entry.itemId))!.itemId);
       await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+      // The pool decides which ready item is administered: the item is read from the exercise itself.
+      await expect.poll(async () => (await client.getProject(projectId)).exercises?.length).toBe(round + 1);
+      const administered = (await client.getProject(projectId)).exercises![round]!;
+      if (!('item' in administered) || !administered.item) throw new Error('The administered exercise carries no item.');
+      ids.push(administered.item.itemId);
       if (round === 0) {
         await page.reload();
         await page.getByRole('button', { name: 'Apri conversazione' }).click();
