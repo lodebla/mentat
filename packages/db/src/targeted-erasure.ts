@@ -140,7 +140,7 @@ interface DerivedFromSession { workIds: string[]; administrationIds: string[]; e
  * A chat summary is built incrementally: a later one stores only the entries it adds and reaches the earlier ones through `based_on_id`,
  * so every summary that extends an affected one is affected too.
  */
-async function derivedFromSession(client: PoolClient, sessionId: string, baseExerciseIds: readonly string[]): Promise<DerivedFromSession> {
+async function derivedFromSession(client: PoolClient, sessionId: string, baseExerciseIds: readonly string[], referencedWorkIds: readonly string[]): Promise<DerivedFromSession> {
   const lineage = await client.query<{ id: string }>(
     `WITH RECURSIVE lineage AS (
        SELECT id FROM context_summaries
@@ -151,6 +151,9 @@ async function derivedFromSession(client: PoolClient, sessionId: string, baseExe
     [sessionId],
   );
   const summaryIds = lineage.rows.map((row) => row.id);
+  const requested = await client.query<{ work_id: string }>(`SELECT work_id FROM exercise_preparations WHERE administration_request->>'sessionId' = $1`, [sessionId]);
+  // The preparations the erasure removes anyway: those the session asked for and those its events refer to. Whatever replaces one of their items goes too.
+  const erasedWorkIds = new Set([...requested.rows.map((row) => row.work_id), ...referencedWorkIds]);
   const administrations = new Set(baseExerciseIds);
   const derivedAdministrations = new Set<string>();
   const workIds = new Set<string>();
@@ -159,14 +162,17 @@ async function derivedFromSession(client: PoolClient, sessionId: string, baseExe
     grown = false;
     const evidences = await client.query<{ id: string }>('SELECT id FROM exercise_evidences WHERE exercise_id = ANY($1::uuid[])', [[...administrations]]);
     for (const { id } of evidences.rows) evidenceIds.add(id);
+    // A replacement is made from the whole retired item, so it comes from whatever the retired item came from: `replaces_item_id` is set when
+    // the replacement is requested, which also covers a replacement still being prepared.
     const derived = await client.query<{ work_id: string; administration_id: string | null }>(
       `SELECT p.work_id, a.id AS administration_id FROM exercise_preparations p
        LEFT JOIN exercise_administrations a ON a.project_id = p.project_id AND a.item->>'itemId' = p.item_id
-       WHERE p.provenance IS NOT NULL AND (
+       WHERE (p.provenance IS NOT NULL AND (
          p.provenance->'seenExerciseIds' ?| $1::text[]
          OR p.provenance->'evidenceIds' ?| $2::text[]
-         OR p.provenance->>'chatSummaryId' = ANY($3::text[]))`,
-      [[...administrations], [...evidenceIds], summaryIds],
+         OR p.provenance->>'chatSummaryId' = ANY($3::text[])))
+         OR p.replaces_item_id IN (SELECT item_id FROM exercise_preparations WHERE work_id = ANY($4::uuid[]) AND item_id IS NOT NULL)`,
+      [[...administrations], [...evidenceIds], summaryIds, [...erasedWorkIds, ...workIds]],
     );
     for (const row of derived.rows) {
       if (!workIds.has(row.work_id)) { workIds.add(row.work_id); grown = true; }
@@ -491,7 +497,7 @@ async function sessionReferenceIds(
 ): Promise<string[]> {
   const quoting = await exercisesQuotingAttachments(client, await sessionAttachments(client, sessionId));
   const own = await client.query<{ id: string }>('SELECT id FROM exercise_administrations WHERE session_id = $1', [sessionId]);
-  const derived = await derivedFromSession(client, sessionId, [...new Set([...idsForReference(rows, 'exerciseId'), ...own.rows.map((row) => row.id), ...quoting])]);
+  const derived = await derivedFromSession(client, sessionId, [...new Set([...idsForReference(rows, 'exerciseId'), ...own.rows.map((row) => row.id), ...quoting])], idsForReference(rows, 'workId'));
   return [...new Set([
     ...referenceIds(rows, sessionId),
     ...await evidenceIdsForExercises(client, rows),
@@ -655,7 +661,7 @@ async function eraseSession(
     ...sessionExercises.rows.map((row) => row.id),
     ...await exercisesQuotingAttachments(client, erasedAttachments),
   ])];
-  const derivedPreparations = await derivedFromSession(client, sessionId, baseExerciseIds);
+  const derivedPreparations = await derivedFromSession(client, sessionId, baseExerciseIds, idsForReference(affected, 'workId'));
   const exerciseIds = [...new Set([...baseExerciseIds, ...derivedPreparations.administrationIds])];
   const requestedPreparations = await client.query<{ work_id: string }>('SELECT work_id FROM exercise_preparations WHERE administration_request->>\'sessionId\'=$1', [sessionId]);
   const workIds = [...new Set([...idsForReference(affected, 'workId'), ...requestedPreparations.rows.map((row) => row.work_id), ...derivedPreparations.workIds])];

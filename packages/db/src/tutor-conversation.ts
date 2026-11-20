@@ -11,38 +11,39 @@ type Queryable = Pool | PoolClient;
 /** Identity of the target a learner asked to hear again; persisted with the learner message, never content. */
 export interface ExplainAgainIntent { readonly targetId: string; readonly targetRevision: string; readonly level: 1 | 2 | 3 }
 
-/** The turn answering the latest learner message is explanation-only when that message chose «Spiegami di nuovo questo». */
-export async function readExplainAgainIntent(client: Queryable, sessionId: string): Promise<ExplainAgainIntent | null> {
-  const latest = await client.query<{ explain_again: ExplainAgainIntent | null }>(
-    `SELECT e.explain_again FROM tutor_entries e WHERE e.session_id=$1 AND e.author='learner' ORDER BY e.seq DESC LIMIT 1`, [sessionId]);
-  const intent = latest.rows[0]?.explain_again ?? null;
-  if (!intent) return null;
-  // Once the Tutor has answered that message the intent is spent; an interrupted attempt does not answer it.
-  const answered = await client.query(
-    `SELECT 1 FROM tutor_entries t WHERE t.session_id=$1 AND t.author='tutor' AND NOT t.interrupted
-       AND t.seq > (SELECT max(e.seq) FROM tutor_entries e WHERE e.session_id=$1 AND e.author='learner') LIMIT 1`, [sessionId]);
-  return answered.rowCount ? null : intent;
-}
+const resumptionDate = new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' });
 
 /** A «Riformula» choice: the Tutor entry to redo and the form asked for. */
 export interface RephraseRequest { readonly entryId: string; readonly choice: RephraseChoice }
 
+interface LearnerMessageIntents { explain_again: ExplainAgainIntent | null; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; original: string | null }
+
 /**
- * The turn answering the latest learner message is a rephrasing when that message is a «Riformula» choice. Like «Spiegami di nuovo
- * questo», the intent is spent once the Tutor has answered: an interrupted attempt does not answer it, so a retry is still a rephrasing.
- * A choice queued behind an active turn is written before that turn's answer: only an answer of the turn that took the choice over
- * (or of a later one, a retry) answers it, not the answer of the turn it waited for.
+ * The latest message the Tutor has taken in hand, when no Tutor answer has followed it yet. A message queued behind an active turn is
+ * not in hand until a turn takes it over, and it is written before the answer of the turn it waited for: it is answered only by an
+ * answer of the turn that took it over (or of a later one, a retry), never by that preceding answer. An interrupted attempt answers nothing.
  */
+async function readUnansweredLearnerMessage(client: Queryable, sessionId: string): Promise<LearnerMessageIntents | null> {
+  const latest = await client.query<LearnerMessageIntents & { answered: boolean }>(
+    `SELECT message.explain_again, message.rephrase_of, message.rephrase_choice, message.original, EXISTS (
+       SELECT 1 FROM tutor_entries t JOIN tutor_turns answering ON answering.id=t.turn_id JOIN tutor_turns taking ON taking.id=message.turn_id
+       WHERE t.session_id=$1 AND t.author='tutor' AND NOT t.interrupted AND answering.ordinal >= taking.ordinal) AS answered
+     FROM (SELECT e.explain_again, e.rephrase_of, e.rephrase_choice, e.turn_id, o.text AS original FROM tutor_entries e LEFT JOIN tutor_entries o ON o.id=e.rephrase_of
+       WHERE e.session_id=$1 AND e.author='learner' AND e.delivery_status='delivered' ORDER BY e.seq DESC LIMIT 1) message`, [sessionId]);
+  const row = latest.rows[0];
+  if (!row || row.answered) return null;
+  return { explain_again: row.explain_again, rephrase_of: row.rephrase_of, rephrase_choice: row.rephrase_choice, original: row.original };
+}
+
+/** The turn answering the latest learner message is explanation-only when that message chose «Spiegami di nuovo questo». */
+export async function readExplainAgainIntent(client: Queryable, sessionId: string): Promise<ExplainAgainIntent | null> {
+  return (await readUnansweredLearnerMessage(client, sessionId))?.explain_again ?? null;
+}
+
+/** The turn answering the latest learner message is a rephrasing when that message is a «Riformula» choice; a retry is still one. */
 export async function readRephraseIntent(client: Queryable, sessionId: string): Promise<(RephraseRequest & { originalText: string }) | null> {
-  const latest = await client.query<{ rephrase_of: string | null; rephrase_choice: RephraseChoice | null; original: string | null; turn_id: string }>(
-    `SELECT e.rephrase_of, e.rephrase_choice, o.text AS original, e.turn_id FROM tutor_entries e LEFT JOIN tutor_entries o ON o.id=e.rephrase_of
-     WHERE e.session_id=$1 AND e.author='learner' AND e.delivery_status='delivered' ORDER BY e.seq DESC LIMIT 1`, [sessionId]);
-  const choice = latest.rows[0];
-  if (!choice?.rephrase_of || !choice.rephrase_choice) return null;
-  const answered = await client.query(
-    `SELECT 1 FROM tutor_entries t JOIN tutor_turns answering ON answering.id=t.turn_id, tutor_turns taking
-     WHERE t.session_id=$1 AND t.author='tutor' AND NOT t.interrupted AND taking.id=$2 AND answering.ordinal >= taking.ordinal LIMIT 1`, [sessionId, choice.turn_id]);
-  return answered.rowCount ? null : { entryId: choice.rephrase_of, choice: choice.rephrase_choice, originalText: choice.original ?? '' };
+  const message = await readUnansweredLearnerMessage(client, sessionId);
+  return message?.rephrase_of && message.rephrase_choice ? { entryId: message.rephrase_of, choice: message.rephrase_choice, originalText: message.original ?? '' } : null;
 }
 
 /**
@@ -143,10 +144,12 @@ export async function readConversation(client: Queryable, projectId: string, req
           ? 'La configurazione del Tutor non è valida: contatta l’amministratore'
           : 'Il Tutor non è riuscito a rispondere';
   const behindExercise = sessionId ? await exerciseInFlight(client, projectId, sessionId) : false;
+  const resumptions = sessionId ? await client.query<{ seq: number; suspended_at: Date }>('SELECT seq, suspended_at FROM tutor_resumptions WHERE session_id=$1 ORDER BY seq', [sessionId]) : { rows: [] };
   return { sessionId, ...(latest.rows[0] ? { turnId: latest.rows[0].id } : {}),
     status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle',
     ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message } : {}),
     ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}),
+    ...(resumptions.rows.length ? { resumptions: resumptions.rows.map((row) => ({ seq: Number(row.seq), suspendedAt: row.suspended_at.toISOString(), label: `Ripresa · sospesa il ${resumptionDate.format(row.suspended_at)}` })) } : {}),
     entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text,
       ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.stopped_by_learner ? { interruptionReason: 'fermata da te' } : {}),
       ...(entry.author === 'learner' ? { delivery: entry.delivery_status } : {}), ...(entry.author === 'learner' && entry.delivery_status === 'queued' && behindExercise ? { deliveryNote: 'arriverà dopo l’esercizio' } : {}), ...(entry.reply_to_entry_id ? { replyToEntryId: entry.reply_to_entry_id } : {}),
@@ -361,7 +364,7 @@ async function findReturnTarget(client: PoolClient, exerciseId: string): Promise
   return found.rows[0] ?? null;
 }
 
-async function insertReturnTurn(client: PoolClient, row: ReturnTarget, exerciseId: string, key: string, now: Date): Promise<string | null> {
+async function insertReturnTurn(client: PoolClient, row: ReturnTarget, exerciseId: string | null, key: string, now: Date): Promise<string | null> {
   const turnId = randomUUID();
   const inserted = await client.query(
     `INSERT INTO tutor_turns (id,session_id,project_id,account_id,activation_version,status,started_at,exercise_id,trigger_key)
@@ -411,6 +414,43 @@ export async function startDeferredExerciseReturn(client: PoolClient, sessionId:
   await client.query('DELETE FROM tutor_deferred_returns WHERE trigger_key=$1', [next.trigger_key]);
   const row = await findReturnTarget(client, next.exercise_id);
   return row ? insertReturnTurn(client, row, next.exercise_id, next.trigger_key, now) : null;
+}
+
+/**
+ * A suspended session is resumed (caller holds the project lock, the session is already active): the conversation gets the
+ * «Ripresa · sospesa il …» point at its end and the Tutor's first short turn, which also takes the queued messages.
+ * What the learner left half done comes first: an exercise still open, or whose difficulty question is still open, holds the
+ * turn until its outcome. Otherwise the oldest outcome that arrived while the learner was elsewhere is commented (the others
+ * wait their turn) or, with none, the turn is a plain resumption. Without an acknowledged Tutor model no turn starts.
+ */
+export async function resumeTutorSession(client: PoolClient, input: { projectId: string; accountId: string; sessionId: string; suspendedAt: Date | null; activationVersion: number; now: Date }): Promise<string | null> {
+  const { projectId, accountId, sessionId, now } = input;
+  const resumptionId = randomUUID();
+  await client.query(
+    `INSERT INTO tutor_resumptions (id, project_id, session_id, seq, suspended_at, resumed_at)
+     VALUES ($1,$2,$3,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$2),$4,$5)`,
+    [resumptionId, projectId, sessionId, input.suspendedAt ?? now, now]);
+  // A turn still running from before the break can no longer commit (the focus moved): it is closed so the first turn of the resumption can start.
+  await supersedeActiveTutorTurns(client, projectId, now);
+  const disclosure = await getCurrentProviderDisclosure(client, 'tutor', true);
+  if (!disclosure || !await isProviderDisclosureAcknowledged(client, accountId, 'tutor', disclosure.disclosureId)) return null;
+  const open = await client.query(
+    `SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR session_id IS NULL)
+       AND (evaluation_status IN ('awaiting_answer','pending') OR (evaluation_status='evaluated' AND difficulty_status='pending'))`, [projectId, sessionId]);
+  if (open.rowCount || await exerciseInFlight(client, projectId, sessionId)) return null;
+  const row: ReturnTarget = { project_id: projectId, account_id: accountId, session_id: sessionId, activation_version: input.activationVersion };
+  const late = await client.query<{ id: string }>(
+    `SELECT a.id FROM exercise_administrations a
+     WHERE a.session_id=$1 AND a.tutor_turn_id IS NOT NULL AND a.evaluation_status='evaluated' AND a.difficulty_status<>'pending'
+       AND NOT EXISTS (SELECT 1 FROM tutor_turns t WHERE t.trigger_key='outcome:'||a.id::text)
+     ORDER BY a.shown_at, a.id`, [sessionId]);
+  const [first, ...rest] = late.rows;
+  for (const other of rest) {
+    await client.query(
+      'INSERT INTO tutor_deferred_returns (trigger_key, session_id, exercise_id, created_at) VALUES ($1,$2,$3,$4) ON CONFLICT (trigger_key) DO NOTHING',
+      [`outcome:${other.id}`, sessionId, other.id, now]);
+  }
+  return first ? insertReturnTurn(client, row, first.id, `outcome:${first.id}`, now) : insertReturnTurn(client, row, null, `resume:${resumptionId}`, now);
 }
 
 /** The exercise could not be administered (no suitable item and no generation): the held messages go to a normal turn. */

@@ -195,6 +195,8 @@ export const ExerciseViewSchema = Type.Union([
       ...submitted,
       phase: Type.Literal('evaluated'),
       difficulty: ClosedDifficultySchema,
+      // The outcome came in while the learner was on another node: it is shown as such when the node is resumed.
+      arrivedWhileAway: Type.Optional(Type.Literal(true)),
       solution: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
       memory: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
       memorySnapshot: Type.Optional(Type.Record(Type.String(), Type.Unknown())),

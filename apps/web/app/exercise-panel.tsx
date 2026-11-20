@@ -149,6 +149,7 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
   const clarifying = exercise.phase === 'awaiting_answer' && exercise.subphase === 'clarification';
   return <section className="exercise-panel" aria-label="Esercizio" data-testid="exercise-panel" data-exercise-id={exercise.exerciseId}>
     <h3 id={headingId} ref={heading} tabIndex={-1}>{exercise.phase === 'difficulty_pending' ? 'Quanto ti è sembrato difficile?' : exercise.phase === 'evaluated' ? resultTitle : item.prompt}</h3>
+    {exercise.phase === 'evaluated' && exercise.arrivedWhileAway && <p>Esito arrivato mentre eri altrove.</p>}
     <p role="status" className="visually-hidden" data-testid="exercise-announcement">{exercise.phase === 'evaluating' ? 'Valutazione in corso.' : exercise.phase === 'evaluated' ? 'Esito pronto.' : ''}</p>
     {exercise.difficultyNotice === 'band_unavailable' && <p>Fascia richiesta non disponibile: viene usata quella idonea più vicina.</p>}
     {exercise.phase === 'awaiting_answer' && <>
