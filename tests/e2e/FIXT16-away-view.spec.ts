@@ -141,7 +141,11 @@ test('a session erased while a tab shows it read-only disappears from that tab t
   // The tab reopens the conversation: it is the one of the active session, and nothing of the erased one is left.
   const reopen = page.getByRole('listitem').filter({ hasText: 'Cancellazione con scheda indietro' }).getByRole('button', { name: 'Apri conversazione' });
   if (await reopen.isVisible()) await reopen.click();
-  await expect(chat.getByText('Spiegazione.')).toBeVisible();
+  // Beta, the active node, speaks: the tab shows it, not the copy it kept of Alfa.
+  tutorActions.push({ name: 'explain', args: { conceptId: 'b', intent: 'Spiegare', presentation: { message: 'Risposta su Beta.' } } });
+  const focus = (await client.getProject(projectId)).focus;
+  await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion, text: 'Parliamo di Beta' });
+  await expect(chat.getByText('Risposta su Beta.')).toBeVisible();
   await expect(page.getByText(message)).toHaveCount(0);
   await expect(page.getByRole('alert').filter({ hasText: 'in un’altra scheda' })).toHaveCount(0);
 });
