@@ -230,9 +230,8 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
     expect(await effects(exerciseId)).toEqual({ evidences: 1, snapshots: 1, eloApplied: 1, completedWorks: 1 });
 
     // Back on the node, the outcome is marked as arrived while the learner was elsewhere.
-    const resumed = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: after.focus.activationVersion, nodeId: 'joins' });
-    const diagnostic = await database.pool.query('SELECT r.session_id, r.suspended_at, r.resumed_at, (SELECT created_at FROM exercise_evidences WHERE exercise_id = $2) AS evidence_at, (SELECT session_id FROM exercise_administrations WHERE id = $2) AS exercise_session FROM tutor_resumptions r WHERE r.project_id = $1', [id, exerciseId]);
-    expect(await client.getExercise(id, exerciseId), JSON.stringify({ resumed, sessionId, rows: diagnostic.rows })).toMatchObject({ phase: 'evaluated', arrivedWhileAway: true });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: after.focus.activationVersion, nodeId: 'joins', sessionId });
+    expect(await client.getExercise(id, exerciseId)).toMatchObject({ phase: 'evaluated', arrivedWhileAway: true });
   }, 400_000);
 
   it('a worker that stops before the commit leaves one evidence: the interrupted call is uncertain, one repetition is left, and the result is applied once', async () => {

@@ -535,11 +535,15 @@ export async function markEvaluationAttemptsUncertain(pool: Pool, runId: string,
 /**
  * On worker start, works left `running` by a dead worker go back to `accepted` so the dispatcher
  * delivers them again. Attempts caught mid-call become `uncertain` (they consume the role budget);
- * stored `received` outputs stay and are validated without a new call.
+ * stored `received` outputs stay and are validated without a new call. A work that another live worker is executing (an
+ * execution not yet completed: the caller has already closed those of dead workers) is not recovered: taking it over would
+ * mark its call uncertain and repeat it while the first result is still on its way.
  */
 export async function recoverRunningEvaluations(pool: Pool, now: Date): Promise<number> {
   const running = await pool.query<{ id: string; cycle_id: string }>(
-    `SELECT id, cycle_id FROM work_items WHERE work_type = $1 AND status = 'running'`,
+    `SELECT w.id, w.cycle_id FROM work_items w
+     WHERE w.work_type = $1 AND w.status = 'running'
+       AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id = w.id AND e.completed_at IS NULL)`,
     [evaluateExerciseWorkType],
   );
   for (const work of running.rows) {
