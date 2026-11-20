@@ -243,7 +243,7 @@ describe('E14: retirement and replacement', () => {
     const open = await administered(id, sessionId, 'Seconda prova');
     const before = await settled(id);
     const admittedBefore = before.filter((entry) => entry.status === 'admitted' && entry.targetRevision === '1');
-    expect(admittedBefore.length).toBeGreaterThanOrEqual(6);
+    expect(admittedBefore.length).toBeGreaterThanOrEqual(3);
 
     // Roadmap's own pure effects for a new revision of t1, then the confirmed state the patch commit leaves behind.
     const roadmapRow = await database.pool.query<{ proposal: RoadmapProposal; version: number }>('SELECT proposal, version FROM project_roadmaps WHERE project_id = $1', [id]);

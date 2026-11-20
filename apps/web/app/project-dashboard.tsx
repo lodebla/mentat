@@ -11,6 +11,7 @@ import { RoadmapMap } from './roadmap-map';
 import { PretestPanel } from './assessment-panels';
 import { SearchExclusion } from './search-exclusion';
 import { LearnMentat } from './learn-mentat';
+import { TesterPool } from './tester-pool';
 import { providerRecipients } from './attachments-view';
 
 interface PendingCommand {
@@ -765,6 +766,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                   ))}
                 </ul>
               )}
+              {testerView.panel.projects.map((project) => {
+                const loaded = projectSnapshots.get(project.projectId);
+                return loaded ? <TesterPool key={project.projectId} snapshot={loaded} client={client} onReload={applySnapshot} /> : null;
+              })}
             </div>
           )}
         </section>
