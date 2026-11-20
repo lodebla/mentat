@@ -35,7 +35,7 @@ const openItem = (itemId: string, level: number, artifacts: object[]): object =>
   itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'recall', difficultyBand: 'intermediate', level, type: 'open_short',
   prompt: 'Guarda lo schema: perché un ordine ha un solo cliente?', artifacts,
   referenceAnswer: 'Perché ogni ordine porta la chiave del cliente che lo ha fatto.',
-  evaluation: { criteria: [{ id: 'c1', text: 'Parla della chiave del cliente', measurement: 'recall' }] },
+  evaluation: { criteria: [{ id: 'c1', text: 'Parla della chiave del cliente', measurement: 'recall' }, { id: 'c2', text: 'Dice che il cliente è uno solo', measurement: 'recall' }] },
   estimatedDurationSeconds: 60, version: 1, status: 'draft',
 });
 const choiceItem = (itemId: string, level: number, extra: object = {}): object => ({
@@ -99,7 +99,7 @@ beforeAll(async () => {
       }
       else if (name === 'submit_exercise_draft') output = { item: nextDraft(request_.itemId!, request_.level!) };
       else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
-      else if (name === 'submit_verdict') { reviewerRequests.push(body); output = { criteria: [{ id: 'c1', met: false, quote: null }], misconceptions: [], flags: [] }; }
+      else if (name === 'submit_verdict') { reviewerRequests.push(body); output = { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] }; }
       else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: request_.draft };
       response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
       response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
@@ -186,9 +186,13 @@ describe('E13: provenance is pedagogical data and goes with its sources', () => 
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
 
+    const poolBefore = await database.pool.query<{ work_id: string; final_item: unknown }>(`SELECT work_id, final_item FROM exercise_preparations WHERE project_id=$1 AND status='admitted' ORDER BY work_id`, [projectId]);
     nextDraft = (itemId, level) => choiceItem(itemId, level, { prompt: `Nel tuo negozio: ${PASSAGE}. Quale join usi?`, codeRefs: [{ path: attachment.logicalPath, startLine: 2, endLine: 2 }] });
     const contextual = await prepared(projectId, 1);
     expect(contextual).toMatchObject({ status: 'admitted' });
+    // New information never rewrites an item already in the pool.
+    const poolAfter = await database.pool.query<{ work_id: string; final_item: unknown }>(`SELECT work_id, final_item FROM exercise_preparations WHERE project_id=$1 AND work_id = ANY($2::uuid[]) ORDER BY work_id`, [projectId, poolBefore.rows.map((row) => row.work_id)]);
+    expect(poolAfter.rows).toEqual(poolBefore.rows);
     const rows = await database.pool.query<{ provenance: Record<string, unknown>; account_id: string }>(
       `SELECT p.provenance, r.account_id FROM exercise_preparations p JOIN projects r ON r.id=p.project_id WHERE p.project_id=$1 AND p.status='admitted' AND p.provenance->'citedAttachmentIds' <> '[]'::jsonb`, [projectId]);
     expect(rows.rows).toHaveLength(1);
@@ -206,7 +210,9 @@ describe('E13: provenance is pedagogical data and goes with its sources', () => 
     expect(JSON.stringify(provenance)).not.toContain('Lavora in un negozio');
 
     await environment.runCli(['erase', '--session', sessionId]);
-    expect((await database.pool.query('SELECT 1 FROM exercise_preparations WHERE project_id=$1 AND provenance IS NOT NULL', [projectId])).rowCount).toBe(0);
+    // What was made before the session, from nothing of it, stays; everything that names the erased session's data is gone.
+    const remaining = await database.pool.query<{ provenance: Record<string, unknown> }>('SELECT provenance FROM exercise_preparations WHERE project_id=$1 AND provenance IS NOT NULL', [projectId]);
+    for (const { provenance: left } of remaining.rows) expect(left).toMatchObject({ chatSummaryId: null, citedAttachmentIds: [], seenExerciseIds: [], evidenceIds: [], offeredPassages: [] });
     expect((await database.pool.query('SELECT 1 FROM exercise_administrations WHERE project_id=$1', [projectId])).rowCount).toBe(0);
     expect((await database.pool.query('SELECT 1 FROM project_attachments WHERE project_id=$1', [projectId])).rowCount).toBe(0);
 
