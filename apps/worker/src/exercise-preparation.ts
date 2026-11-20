@@ -278,6 +278,11 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     const snapshot = account.rowCount ? await readProjectSnapshot(client, work.account_id, work.project_id) : null;
     if (!snapshot || current.rows[0]?.status !== 'running' || current.rows[0].lease_token !== token) { await client.query('ROLLBACK'); return; }
     if (snapshot.roadmap?.status !== 'approved' || snapshot.roadmap.version !== work.roadmap_version) { status = 'failed'; failure = 'roadmap_changed'; admitted = null; }
+    // A source archived while this item was being prepared: it is never admitted, so no new administration can cite it (the pool refills without the file).
+    const cited = [...new Set((admitted?.codeExcerpts ?? []).flatMap((excerpt) => excerpt.source ? [excerpt.source.attachmentId] : []))];
+    if (admitted && cited.length > 0 && (await client.query<{ active: number }>(`SELECT count(*)::int AS active FROM project_attachments WHERE id = ANY($1::uuid[]) AND project_id = $2 AND status = 'active'`, [cited, work.project_id])).rows[0]?.active !== cited.length) {
+      status = 'failed'; failure = 'source_archived'; admitted = null;
+    }
     if (admitted) {
       const duplicate = await client.query(`SELECT 1 FROM exercise_preparations WHERE project_id = $1 AND item_id = $2 AND status = 'admitted'`, [work.project_id, admitted.itemId]);
       if (duplicate.rowCount) { status = 'failed'; failure = 'duplicate_item_id'; admitted = null; }

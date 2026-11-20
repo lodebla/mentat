@@ -156,6 +156,8 @@ import {
   ExerciseViewSchema,
   ReserveReviewBudgetRequestSchema,
   RetryExerciseEvaluationRequestSchema,
+  ArchiveAttachmentRequestSchema,
+  AttachmentArchiveImpactSchema,
   RetireExerciseItemRequestSchema,
   RetryItemReplacementRequestSchema,
   SubmitExerciseAnswerRequestSchema,
@@ -167,6 +169,8 @@ import {
   type ExerciseView,
   type ReserveReviewBudgetRequest,
   type RetryExerciseEvaluationRequest,
+  type ArchiveAttachmentRequest,
+  type AttachmentArchiveImpact,
   type RetireExerciseItemRequest,
   type RetryItemReplacementRequest,
   type SubmitExerciseAnswerRequest,
@@ -670,6 +674,17 @@ export class MentatClient {
   async retryExerciseEvaluation(projectId: string, input: RetryExerciseEvaluationRequest): Promise<CommandReceipt> {
     if (!Value.Check(RetryExerciseEvaluationRequestSchema, input)) throw new TypeError('Invalid retry-exercise-evaluation command.');
     return this.projectCommand(projectId, 'retry_exercise_evaluation', input);
+  }
+
+  /** What archiving an attachment would replace, to show before the confirmation. */
+  async getAttachmentArchiveImpact(projectId: string, attachmentId: string): Promise<AttachmentArchiveImpact> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}/archive-impact`, { method: 'GET' }, AttachmentArchiveImpactSchema);
+  }
+
+  /** Archives an attachment: the items citing it are retired as `source_archived` and replaced without it; history stays. */
+  async archiveAttachment(projectId: string, input: ArchiveAttachmentRequest): Promise<CommandReceipt> {
+    if (!Value.Check(ArchiveAttachmentRequestSchema, input)) throw new TypeError('Invalid archive-attachment command.');
+    return this.projectCommand(projectId, 'archive_attachment', input);
   }
 
   /** Tester action: retires a pool item for good, with a note. Queues one replacement; the item and its evidences stay in the history. */

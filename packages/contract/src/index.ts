@@ -756,6 +756,28 @@ export const RetireExerciseItemRequestSchema = Type.Object({
 export type RetireExerciseItemRequest = Static<typeof RetireExerciseItemRequestSchema>;
 export const RetryItemReplacementRequestSchema = Type.Object({ commandId: UuidV7Schema, workId: UuidSchema }, { additionalProperties: false });
 export type RetryItemReplacementRequest = Static<typeof RetryItemReplacementRequestSchema>;
+export const ArchiveAttachmentRequestSchema = Type.Object({ commandId: UuidV7Schema, attachmentId: UuidSchema }, { additionalProperties: false });
+export type ArchiveAttachmentRequest = Static<typeof ArchiveAttachmentRequestSchema>;
+/** What archiving an attachment will do, shown before the confirmation: the pool items that cite it are replaced, the exercise already open is completed on the passages it shows. */
+export const AttachmentArchiveImpactSchema = Type.Object({
+  attachmentId: UuidSchema,
+  name: Type.String({ minLength: 1 }),
+  status: Type.Union([Type.Literal('active'), Type.Literal('archived')]),
+  /** Pool items citing the file: each is retired as `source_archived` and gets one replacement that never sees the file. */
+  replacedExercises: Type.Integer({ minimum: 0 }),
+  /** Exercises shown and not yet evaluated that cite the file: they keep the passages they already show, and are evaluated on them. */
+  openExercises: Type.Array(UuidSchema),
+  /** The warning the confirmation shows, in the interface language. */
+  notice: Type.String({ minLength: 1 }),
+}, { additionalProperties: false });
+export type AttachmentArchiveImpact = Static<typeof AttachmentArchiveImpactSchema>;
+export const AttachmentArchivedSchema = Type.Object({
+  attachmentId: UuidSchema,
+  name: Type.String({ minLength: 1 }),
+  replacedExercises: Type.Integer({ minimum: 0 }),
+  openExercises: Type.Array(UuidSchema),
+  archivedAt: IsoDateTimeSchema,
+}, { additionalProperties: false });
 export const ItemRetirementReasonSchema = Type.Union([Type.Literal('revision_changed'), Type.Literal('contested'), Type.Literal('manual'), Type.Literal('source_archived')]);
 /** Shown on the preparation that produced a retired item: the item and its evidences stay in the history, the evidences stay active. */
 export const ExerciseItemRetirementViewSchema = Type.Object({
@@ -1221,6 +1243,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('exercise_preparation_requested', ExercisePreparationRequestedSchema),
   confirmedProjectEventSchema('exercise_preparation_completed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_preparation_failed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('attachment_archived', AttachmentArchivedSchema),
   confirmedProjectEventSchema('exercise_item_retired', ExerciseItemRetiredSchema),
   confirmedProjectEventSchema('exercise_administered', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_answer_submitted', ExerciseViewSchema),

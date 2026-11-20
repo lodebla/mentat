@@ -81,3 +81,4 @@ export async function deliveryForClaimedWork(client: Pick<PoolClient, 'query'>, 
   const queue = queueForWorkType(workType);
   return { queue, priority: queue === repositoryImportQueue ? -1 : 1 };
 }
+export * from './attachment-archive';
