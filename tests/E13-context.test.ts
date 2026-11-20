@@ -56,7 +56,8 @@ async function approvedProject(topic: string, level: 1 | 2): Promise<string> {
   await expect.poll(async () => (await client.getProject(id)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
   await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: (await client.getProject(id)).roadmap!.version });
   await expect.poll(async () => { const entries = (await client.getProject(id)).exercisePreparations ?? []; return entries.length > 0 && entries.every((entry) => entry.status !== 'pending'); }, { timeout: 90_000 }).toBe(true);
-  expect((await client.getProject(id)).exercisePreparations, 'the background pool admitted nothing at this level').toContainEqual(expect.objectContaining({ status: 'admitted', level }));
+  const failedChecks = await database.pool.query('SELECT level, initial_checks FROM exercise_preparations WHERE project_id=$1 AND status=\'failed\' LIMIT 2', [id]);
+  expect((await client.getProject(id)).exercisePreparations, `the background pool admitted nothing at this level: ${JSON.stringify(failedChecks.rows)}`).toContainEqual(expect.objectContaining({ status: 'admitted', level }));
   return id;
 }
 
