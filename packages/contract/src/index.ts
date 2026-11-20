@@ -645,7 +645,13 @@ export const RoadmapIssueSchema = Type.Object({
 export const RoadmapViewSchema = Type.Object({
   version: Type.Integer({ minimum: 0 }),
   status: Type.Union([Type.Literal('pending'), Type.Literal('proposed'), Type.Literal('failed'), Type.Literal('approved')]),
-  proposal: Type.Union([RoadmapProposalSchema, Type.Null()]),
+  // An approved roadmap that went through patches keeps its archive («Archiviati») and earlier target revisions.
+  proposal: Type.Union([Type.Object({
+    ...RoadmapProposalSchema.properties,
+    archivedConcepts: Type.Optional(Type.Array(Type.Object({ concept: RoadmapProposalSchema.properties.concepts.items, targetIds: Type.Array(Type.String()), archivedAt: IsoDateTimeSchema }, { additionalProperties: false }))),
+    archivedTargets: Type.Optional(Type.Array(Type.Object({ target: RoadmapProposalSchema.properties.targets.items, archivedAt: IsoDateTimeSchema }, { additionalProperties: false }))),
+    targetRevisionHistory: Type.Optional(Type.Array(Type.Object({ target: RoadmapProposalSchema.properties.targets.items, supersededAt: IsoDateTimeSchema, supersededByRevision: Type.String() }, { additionalProperties: false }))),
+  }, { additionalProperties: false }), Type.Null()]),
   issues: Type.Array(RoadmapIssueSchema),
   performanceVersion: Type.Integer({ minimum: 0 }),
   failure: Type.Union([Type.String(), Type.Null()]),
@@ -691,12 +697,7 @@ const PatchEffectSchema = Type.Union([
   Type.Object({ type: Type.Literal('target_replaced'), oldTargetId: Type.String(), newTargetId: Type.String(), archivedAt: IsoDateTimeSchema, inheritedEvidence: Type.Literal(false) }, { additionalProperties: false }),
   Type.Object({ type: Type.Literal('performance_changed'), action: Type.Union([Type.Literal('added'), Type.Literal('updated'), Type.Literal('removed')]), performanceId: Type.String(), previous: Type.Optional(PatchPerformanceSchema), current: Type.Optional(PatchPerformanceSchema) }, { additionalProperties: false }),
 ]);
-const PatchPreviewSchema = Type.Object({
-  ...RoadmapProposalSchema.properties,
-  archivedConcepts: Type.Optional(Type.Array(Type.Object({ concept: PatchConceptSchema, targetIds: Type.Array(Type.String()), archivedAt: IsoDateTimeSchema }, { additionalProperties: false }))),
-  archivedTargets: Type.Optional(Type.Array(Type.Object({ target: RoadmapProposalSchema.properties.targets.items, archivedAt: IsoDateTimeSchema }, { additionalProperties: false }))),
-  targetRevisionHistory: Type.Optional(Type.Array(Type.Object({ target: RoadmapProposalSchema.properties.targets.items, supersededAt: IsoDateTimeSchema, supersededByRevision: Type.String() }, { additionalProperties: false }))),
-}, { additionalProperties: false });
+const PatchPreviewSchema = RoadmapViewSchema.properties.proposal.anyOf[0];
 export const RequestRoadmapPatchSchema = Type.Object({
   commandId: UuidV7Schema,
   expectedRoadmapVersion: Type.Integer({ minimum: 1 }),
@@ -710,7 +711,7 @@ export const RoadmapPatchViewSchema = Type.Object({
   baseVersion: Type.Integer({ minimum: 1 }),
   previousWorkId: Type.Union([UuidSchema, Type.Null()]),
   request: Type.String(),
-  status: Type.Union([Type.Literal('pending'), Type.Literal('proposed'), Type.Literal('failed')]),
+  status: Type.Union([Type.Literal('pending'), Type.Literal('proposed'), Type.Literal('failed'), Type.Literal('applied')]),
   operations: Type.Array(RoadmapPatchOperationSchema),
   effects: Type.Array(PatchEffectSchema),
   preview: Type.Union([PatchPreviewSchema, Type.Null()]),
@@ -718,7 +719,18 @@ export const RoadmapPatchViewSchema = Type.Object({
   failure: Type.Union([Type.String(), Type.Null()]),
   createdAt: IsoDateTimeSchema,
   completedAt: Type.Union([IsoDateTimeSchema, Type.Null()]),
+  /** Set once the learner confirmed the whole proposal: the roadmap version it produced and when. */
+  appliedAt: Type.Union([IsoDateTimeSchema, Type.Null()]),
+  appliedRoadmapVersion: Type.Union([Type.Integer({ minimum: 2 }), Type.Null()]),
 }, { additionalProperties: false });
+/** The single confirmation of a whole patch proposal: identity (workId + version) and the expected roadmap version. */
+export const ConfirmRoadmapPatchSchema = Type.Object({
+  commandId: UuidV7Schema,
+  workId: UuidSchema,
+  expectedRoadmapVersion: Type.Integer({ minimum: 1 }),
+  expectedPatchVersion: Type.Integer({ minimum: 1 }),
+}, { additionalProperties: false });
+export type ConfirmRoadmapPatch = Static<typeof ConfirmRoadmapPatchSchema>;
 export const SetSearchExclusionRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   excludeFromOtherProjectsSearch: Type.Boolean(),
@@ -1190,6 +1202,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('roadmap_patch_requested', ProjectSnapshotSchema),
   confirmedProjectEventSchema('roadmap_patch_proposed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('roadmap_patch_failed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('roadmap_patch_applied', ProjectSnapshotSchema),
   confirmedProjectEventSchema('project_search_exclusion_changed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_preparation_accepted', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_preparation_requested', ExercisePreparationRequestedSchema),
