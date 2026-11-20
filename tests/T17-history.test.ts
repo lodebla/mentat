@@ -40,8 +40,8 @@ const tutorRequests: string[] = [];
 /** A barrier in the provider: the answer to the request with this index waits until released. */
 let hold: { at: number; arrived: () => void; released: Promise<void> } | null = null;
 function holdAt(at: number): { arrived: Promise<void>; release: () => void } {
-  let release = () => undefined;
-  let arrive = () => undefined;
+  let release: () => void = () => undefined;
+  let arrive: () => void = () => undefined;
   const arrived = new Promise<void>((resolve) => { arrive = resolve; });
   hold = { at, arrived: arrive, released: new Promise<void>((resolve) => { release = resolve; }) };
   return { arrived, release };
@@ -469,7 +469,7 @@ describe('T17 history tools', () => {
     expect(turn.rows[0]!.read_sources).toHaveLength(5);
   }, 300_000);
 
-  it('leaves no copy of an erased session: not searchable, and gone from the results other turns kept', async () => {
+  it('leaves no copy of an erased session: not searchable, and the results other turns received are not kept', async () => {
     const source = await plain(client, 'Da cancellare');
     await say(client, source.projectId, source.sessionId, `Dato personale ${MARKER}`);
     const reader = await plain(client, 'Lettore');
@@ -478,8 +478,9 @@ describe('T17 history tools', () => {
       { name: 'read_history', args: { sessionId: source.sessionId } },
     ]);
     expect(found!.results!.some((hit) => hit.sessionId === source.sessionId)).toBe(true);
-    const kept = await database.pool.query<{ confirmed_reads: { history?: boolean; result: unknown }[] }>('SELECT confirmed_reads FROM tutor_turns WHERE session_id=$1', [reader.sessionId]);
-    expect(JSON.stringify(kept.rows)).toContain(MARKER);
+    // What the tools returned is not kept for reuse: no retry or later attempt of the turn can bring it back.
+    const kept = await database.pool.query<{ confirmed_reads: unknown[] }>('SELECT confirmed_reads FROM tutor_turns WHERE session_id=$1', [reader.sessionId]);
+    expect(JSON.stringify(kept.rows)).not.toContain(MARKER);
 
     expect(await environment.runCli(['erase', '--session', source.sessionId])).toBe('Session erased.');
     const again = await consult(client, reader.projectId, reader.sessionId, { name: 'search_history', args: { query: 'ricordoCondiviso', scope: 'all', limit: 10 } });

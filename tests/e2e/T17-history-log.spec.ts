@@ -49,6 +49,10 @@ test('pages the log by cursor: the latest entries first, the older ones on reque
   expect(older.entries.every((entry) => entry.seq < snapshot.olderCursor!)).toBe(true);
   expect(older.olderCursor).toBeUndefined();
 
+  // A conversation opened afresh shows the latest page only.
+  await page.reload();
+  await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  await expect(chat.getByText(`Risposta ${MESSAGES}`, { exact: true })).toBeVisible();
   await expect(chat.getByText(FIRST_QUESTION, { exact: true })).toHaveCount(0);
   await chat.getByRole('button', { name: 'Mostra messaggi precedenti' }).click();
   await expect(chat.getByText(FIRST_QUESTION, { exact: true })).toBeVisible();
