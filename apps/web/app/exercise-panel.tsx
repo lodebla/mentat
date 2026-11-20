@@ -160,6 +160,14 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
           <NumberedCode content={excerpt.content} startLine={excerpt.startLine} />
         </figure>)}
       </section>}
+      {item.artifacts && <section aria-label="Materiale dell'esercizio" data-testid="exercise-artifacts">
+        {item.artifacts.map((artifact, index) => artifact.svg && !/<(?:a|image|script|foreignObject)\b|\bon\w+\s*=/i.test(artifact.svg)
+          ? <figure key={index} className="static-artifact" style={{ marginInline: 0, maxWidth: '100%' }}>
+            <div role="img" aria-label={artifact.semanticSummary ?? artifact.goal} style={{ maxWidth: '100%', overflowX: 'auto' }} dangerouslySetInnerHTML={{ __html: artifact.svg }} />
+            <figcaption>{artifact.semanticSummary ?? artifact.goal}</figcaption>
+          </figure>
+          : <p key={index}>{artifact.semanticSummary ?? artifact.goal}</p>)}
+      </section>}
       {exercise.clarifications && <ol className="exercise-clarifications" aria-label="Chiarimenti sulla domanda" data-testid="exercise-clarifications">
         {exercise.clarifications.map((round) => <li key={round.clarificationId} data-testid={`exercise-clarification-${round.round}`}>
           <p>La tua domanda: {round.question}</p>

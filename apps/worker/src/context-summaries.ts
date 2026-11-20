@@ -172,10 +172,10 @@ async function refreshSummary(input: EnsureSummaryInput): Promise<SummaryResult>
   }
 }
 
-/** The text a generator receives in place of the conversation, or null when there is nothing to summarize or no summary could be made. */
-export async function chatSummaryForGenerators(input: SummaryRuntime & { accountId: string; projectId: string }): Promise<string | null> {
+/** The summary a generator receives in place of the conversation (its identity is kept as provenance), or null when there is nothing to summarize or no summary could be made. */
+export async function chatSummaryForGenerators(input: SummaryRuntime & { accountId: string; projectId: string }): Promise<{ id: string; text: string } | null> {
   const result = await ensureSummary({ ...input, kind: 'chat', sessionId: null });
-  return result.summary?.text ?? null;
+  return result.summary ? { id: result.summary.id, text: result.summary.text } : null;
 }
 
 const summaryLockKey = (projectId: string, kind: EnsureSummaryInput['kind'], sessionId: string | null): string => `context-summary:${projectId}:${kind}:${sessionId ?? ''}`;
