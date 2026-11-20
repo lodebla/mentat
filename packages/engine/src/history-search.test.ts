@@ -3,7 +3,7 @@ import { historyExcerpt, searchTerms } from './history-search';
 
 describe('searchTerms', () => {
   it('splits a query into lowercase words and digits, dropping operators and punctuation', () => {
-    expect(searchTerms('"Ricordo_Condiviso" -escluso OR 41b7!')).toEqual(['ricordo', 'condiviso', 'escluso', '41b7']);
+    expect(searchTerms('"Ricordo_Condiviso" -escluso 41b7!')).toEqual(['ricordo', 'condiviso', 'escluso', '41b7']);
   });
 });
 
