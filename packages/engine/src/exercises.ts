@@ -440,7 +440,7 @@ export function validateExerciseItem(
   for (const artifact of item.artifacts ?? []) {
     if (!isNonEmpty(artifact.type) || !isNonEmpty(artifact.goal)) errors.push('artifact type and goal must not be blank');
     if (artifact.type === 'interactive_chart') errors.push('an exercise uses only fixed diagrams and charts, never an interactive chart');
-    else if (FIXED_ARTIFACT_TYPES.includes(artifact.type) && (!isNonEmpty(artifact.source) || !isNonEmpty(artifact.semanticSummary))) errors.push(`a ${artifact.type} needs its source and a textual representation, checked together with the item`);
+    else if (FIXED_ARTIFACT_TYPES.includes(artifact.type) && (!isNonEmpty(artifact.source ?? '') || !isNonEmpty(artifact.semanticSummary ?? ''))) errors.push(`a ${artifact.type} needs its source and a textual representation, checked together with the item`);
     else if (!FIXED_ARTIFACT_TYPES.includes(artifact.type) && (artifact.source !== undefined || artifact.semanticSummary !== undefined || artifact.svg !== undefined)) errors.push('only a diagram or a chart carries a source, a textual representation and a drawing');
   }
 
