@@ -55,6 +55,15 @@ describe('judgeTutorResponse', () => {
     expect(judgeTutorResponse(rephrase, [action('explain')])).toMatchObject({ decision: 'confirm_action', consecutiveOrdinaryExplains: 3 });
   });
 
+  it('answers «Riformula» only with an explain: another action is not a rephrasing and goes back to the Tutor', () => {
+    const rephrase = { ...study, rephrase: true };
+    for (const name of ['ask', 'artifact', 'exercise'] as const) {
+      expect(judgeTutorResponse(rephrase, [action(name)])).toMatchObject({ decision: 'reject', reason: 'blocked_in_rephrase' });
+    }
+    expect(judgeTutorResponse(rephrase, [{ kind: 'pedagogical', action: 'next', reason: 'objective_met' }])).toMatchObject({ decision: 'reject', reason: 'blocked_in_rephrase' });
+    expect(judgeTutorResponse({ ...rephrase, internalReads: 0 }, [read])).toMatchObject({ decision: 'run_internal_tool' });
+  });
+
   it('admits only explain during a clarification, without the ordinary limit', () => {
     const clarification = { ...study, mode: 'clarification' as const, consecutiveOrdinaryExplains: 3 };
     expect(judgeTutorResponse(clarification, [action('explain')])).toMatchObject({ decision: 'confirm_action', consecutiveOrdinaryExplains: 3 });
