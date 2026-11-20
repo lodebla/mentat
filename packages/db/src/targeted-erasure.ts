@@ -301,19 +301,53 @@ async function recordDeletion(
   return replay;
 }
 
+/** Removes the `storico:` labels of the history readings from a projection, wherever they sit in it (a conversation's `reads` included). */
+function dropHistoryLabels(value: unknown): { value: unknown; changed: boolean } {
+  if (Array.isArray(value)) {
+    let changed = false;
+    const kept: unknown[] = [];
+    for (const entry of value) {
+      if (typeof entry === 'string' && entry.startsWith(HISTORY_LABEL)) { changed = true; continue; }
+      const next = dropHistoryLabels(entry);
+      changed ||= next.changed;
+      kept.push(next.value);
+    }
+    return { value: kept, changed };
+  }
+  if (value && typeof value === 'object') {
+    let changed = false;
+    const entries = Object.entries(value).map(([key, entry]) => {
+      const next = dropHistoryLabels(entry);
+      changed ||= next.changed;
+      return [key, next.value];
+    });
+    return { value: Object.fromEntries(entries), changed };
+  }
+  return { value, changed: false };
+}
+
+const HISTORY_LABEL = 'storico:';
+
 /**
- * The Tutor's history tools copy learner content across the projects of an account: a result kept in `confirmed_reads` (marked
- * `history`) and the `storico:` label of a reading, which can name another project. After an erasure no turn of the account keeps one.
+ * The Tutor's history tools announce a reading with a `storico:` label that can name another project: it is kept in the turn and copied into the
+ * events that carry the conversation. After an erasure no turn and no event of the account keeps one. (The results the tools return are never stored.)
  */
 async function eraseHistoryCopies(client: PoolClient, projectId: string): Promise<void> {
   await client.query(
     `UPDATE tutor_turns t
-     SET read_sources = COALESCE((SELECT jsonb_agg(source) FROM jsonb_array_elements(t.read_sources) source WHERE source #>> '{}' NOT LIKE 'storico:%'), '[]'::jsonb),
-         confirmed_reads = COALESCE((SELECT jsonb_agg(read) FROM jsonb_array_elements(t.confirmed_reads) read WHERE NOT (read ? 'history')), '[]'::jsonb)
-     WHERE t.account_id = (SELECT account_id FROM projects WHERE id = $1)
-       AND (t.read_sources::text LIKE '%storico:%' OR t.confirmed_reads::text LIKE '%"history"%')`,
+     SET read_sources = COALESCE((SELECT jsonb_agg(source) FROM jsonb_array_elements(t.read_sources) source WHERE source #>> '{}' NOT LIKE 'storico:%'), '[]'::jsonb)
+     WHERE t.account_id = (SELECT account_id FROM projects WHERE id = $1) AND t.read_sources::text LIKE '%storico:%'`,
     [projectId],
   );
+  const events = await client.query<{ event_id: string; data: unknown }>(
+    `SELECT event.event_id, event.data FROM project_events event JOIN projects p ON p.id = event.project_id
+     WHERE p.account_id = (SELECT account_id FROM projects WHERE id = $1) AND event.data::text LIKE '%storico:%'`,
+    [projectId],
+  );
+  for (const row of events.rows) {
+    const cleaned = dropHistoryLabels(row.data);
+    if (cleaned.changed) await client.query('UPDATE project_events SET data = $2::jsonb WHERE event_id = $1', [row.event_id, JSON.stringify(cleaned.value)]);
+  }
 }
 
 async function eraseProject(
