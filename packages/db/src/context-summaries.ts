@@ -1,8 +1,26 @@
 import { randomUUID } from 'node:crypto';
-import type { Pool, PoolClient } from 'pg';
+import { Client, type Pool, type PoolClient } from 'pg';
 import type { CompactionEntry, SummaryAttachment, SummaryAttachmentStatus, SummaryKind } from '@mentat/engine';
 
 type Queryable = Pool | PoolClient;
+
+/**
+ * Takes an advisory lock on a connection of its own, outside the pool, and returns what releases it (closing the connection frees
+ * the lock even if the release is never reached). Whoever holds it keeps working with the pool, and whoever waits for it holds
+ * no pooled connection.
+ */
+export async function lockOutsidePool(pool: Pool, key: string): Promise<() => Promise<void>> {
+  const client = new Client(pool.options);
+  client.on('error', () => undefined);
+  await client.connect();
+  try {
+    await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [key]);
+  } catch (error) {
+    await client.end().catch(() => undefined);
+    throw error;
+  }
+  return () => client.end().catch(() => undefined);
+}
 
 export interface SummarySourceEntry extends CompactionEntry {
   readonly text: string;
@@ -69,21 +87,64 @@ export async function latestUsableSummary(client: Queryable, input: { projectId:
   return result.rows[0] ? toSummary(result.rows[0]) : null;
 }
 
-/** The delivered, uninterrupted entries after `afterSeq` (of one session, or of the whole project when `sessionId` is null). */
+/** The summary again when it is still stored and usable, null when an erasure or an invalidation removed it after it was read. */
+export async function confirmSummary(client: Queryable, summary: StoredSummary | null): Promise<StoredSummary | null> {
+  if (!summary) return null;
+  const result = await client.query(`SELECT 1 FROM context_summaries s WHERE s.id = $1 AND s.invalidated_at IS NULL AND NOT ${STALE_DEPENDENCY}`, [summary.id]);
+  return result.rowCount ? summary : null;
+}
+
+/** What the Tutor wrote in a block, as the learner can read it: a prediction's result only once a choice was made. */
+function blockText(block: { type: string; content: Record<string, unknown>; semantic_summary: string; value: { choice?: number } | null }): string {
+  const { content } = block;
+  const list = (items: unknown): string => (Array.isArray(items) ? items.map(String).join('; ') : '');
+  const details = block.type === 'steps'
+    ? (Array.isArray(content.steps) ? content.steps.map((step: { text: string }, index: number) => `${index + 1}. ${step.text}`).join(' ') : '')
+    : block.type === 'compare'
+      ? `alternative: ${list(content.alternatives)}. criteri: ${list(content.criteria)}. celle: ${Array.isArray(content.cells) ? content.cells.map(list).join(' | ') : ''}`
+      : (() => {
+        const options = Array.isArray(content.options) ? content.options.map(String) : [];
+        const choice = block.value?.choice;
+        const reveal = content.reveal as { text?: string } | undefined;
+        return `domanda: ${String(content.question)}. opzioni: ${options.join('; ')}${choice === undefined ? '' : `. scelta: ${options[choice - 1] ?? choice}. risultato: ${reveal?.text ?? ''}`}`;
+      })();
+  return `[blocco ${block.type}: ${block.semantic_summary} ${details}]`;
+}
+
+const citedAttachmentIds = (citations: unknown): string[] => (Array.isArray(citations)
+  ? citations.flatMap((citation: { source?: { sourceKind?: string; attachmentId?: string } }) => (citation?.source?.sourceKind === 'attachment' && typeof citation.source.attachmentId === 'string' ? [citation.source.attachmentId] : []))
+  : []);
+
+/**
+ * The delivered, uninterrupted entries after `afterSeq` (of one session, or of the whole project when `sessionId` is null).
+ * The run stops before the first learner message still queued: it is delivered later without changing its sequence, so a
+ * summary covering entries beyond it would never fold it in. Each entry carries the content of its blocks and the attachments it
+ * sent or cites.
+ */
 export async function readSummarySources(client: Queryable, input: { projectId: string; sessionId: string | null; afterSeq: number }): Promise<SummarySourceEntry[]> {
-  const entries = await client.query<{ id: string; seq: number; author: 'learner' | 'tutor'; text: string; action: string | null; answered: boolean }>(
-    `SELECT e.id, e.seq, e.author, e.text, e.action,
+  const entries = await client.query<{ id: string; seq: number; author: 'learner' | 'tutor'; text: string; action: string | null; citations: unknown; answered: boolean }>(
+    `SELECT e.id, e.seq, e.author, e.text, e.action, e.citations,
             EXISTS (SELECT 1 FROM tutor_entries reply WHERE reply.reply_to_entry_id = e.id AND reply.delivery_status = 'delivered') AS answered
      FROM tutor_entries e
      WHERE e.project_id = $1 AND ($2::uuid IS NULL OR e.session_id = $2) AND e.seq > $3 AND NOT e.interrupted AND e.delivery_status = 'delivered'
+       AND NOT EXISTS (SELECT 1 FROM tutor_entries queued WHERE queued.project_id = $1 AND ($2::uuid IS NULL OR queued.session_id = $2)
+                       AND queued.seq > $3 AND queued.seq < e.seq AND queued.delivery_status = 'queued')
      ORDER BY e.seq`,
     [input.projectId, input.sessionId, input.afterSeq],
   );
-  const attachments = await readEntryAttachments(client, entries.rows.map((row) => row.id));
-  return entries.rows.map((row) => ({
-    entryId: row.id, seq: Number(row.seq), author: row.author, text: row.text, action: row.action, answeredBy: row.answered,
-    attachments: attachments.get(row.id) ?? [],
-  }));
+  const ids = entries.rows.map((row) => row.id);
+  const attachments = await readEntryAttachments(client, ids);
+  const cited = await readAttachmentsById(client, input.projectId, [...new Set(entries.rows.flatMap((row) => citedAttachmentIds(row.citations)))]);
+  const blocks = ids.length === 0 ? [] : (await client.query<{ entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { choice?: number } | null }>(
+    `SELECT b.entry_id, b.type, b.content, b.semantic_summary, e.value FROM tutor_blocks b
+     LEFT JOIN LATERAL (SELECT value FROM artifact_events WHERE artifact_id = b.id ORDER BY version DESC LIMIT 1) e ON true
+     WHERE b.entry_id = ANY($1::uuid[]) ORDER BY b.id`, [ids])).rows;
+  return entries.rows.map((row) => {
+    const own = attachments.get(row.id) ?? [];
+    const reached = cited.filter((attachment) => citedAttachmentIds(row.citations).includes(attachment.attachmentId) && !own.some((item) => item.attachmentId === attachment.attachmentId));
+    const text = [row.text, ...blocks.filter((block) => block.entry_id === row.id).map(blockText)].join('\n');
+    return { entryId: row.id, seq: Number(row.seq), author: row.author, text, action: row.action, answeredBy: row.answered, attachments: [...own, ...reached] };
+  });
 }
 
 /** Attachments sent with the given messages, by message entry; archived and deleted ones keep their name for the placeholder. */

@@ -16,6 +16,8 @@ export interface RepositoryReader {
   hasSources(): Promise<boolean>;
   /** Active attachments of this project only, by logical path. */
   activeAttachments(): Promise<ActiveAttachment[]>;
+  /** Line ranges of the active attachments that mention the terms, best first: the passages a generator is shown (verified later through `resolveReferences`). */
+  pertinentAttachmentRanges(terms: readonly string[], limit: number): Promise<CodeRef[]>;
   listFiles(args: { path: string; pattern?: string }): Promise<unknown>;
   readFile(args: { path: string; startLine?: number; endLine?: number }): Promise<unknown>;
   searchCode(args: { query: string; regex?: boolean; path?: string }): Promise<unknown>;
@@ -89,6 +91,18 @@ export function createRepositoryReader(pool: Pool | PoolClient, accountId: strin
     available: async () => (await excluded()) !== null,
     hasSources: async () => (await excluded()) !== null || (await activeAttachments()).length > 0,
     activeAttachments,
+    pertinentAttachmentRanges: async (terms: readonly string[], limit: number) => {
+      const needles = [...new Set(terms.map((term) => term.toLowerCase()))];
+      if (needles.length === 0) return [];
+      const result = await pool.query<{ logical_path: string; text: string }>(`SELECT a.logical_path, c.search_text AS text ${attachmentScope} ORDER BY a.logical_path`, [accountId, projectId]);
+      const scored = result.rows.flatMap((row) => row.text.split(/\r?\n/).flatMap((line, index) => {
+        const lower = line.toLowerCase();
+        const hits = needles.filter((needle) => lower.includes(needle)).length;
+        return hits > 0 ? [{ path: row.logical_path, line: index + 1, hits }] : [];
+      }));
+      return scored.sort((a, b) => b.hits - a.hits || a.path.localeCompare(b.path) || a.line - b.line).slice(0, limit)
+        .sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line).map(({ path, line }) => ({ path, startLine: line, endLine: line }));
+    },
     listFiles: async (args: { path: string; pattern?: string }) => {
       const entries = await excluded();
       const attached = await activeAttachments();
