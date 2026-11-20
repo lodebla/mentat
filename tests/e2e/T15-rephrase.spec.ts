@@ -41,7 +41,8 @@ test.beforeAll(async ({ baseURL }) => {
         const next = tutorScript.shift() ?? explain('Spiegazione di riserva.');
         name = next.name;
         output = next.args;
-      } else if (name === 'propose_roadmap') output = { version: '1', concepts: [
+      } else if (name === 'submit_summary') output = { summary: 'La conversazione ha spiegato la replica.', attachments: [] };
+      else if (name === 'propose_roadmap') output = { version: '1', concepts: [
         { id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] },
       ], targets: [
         { id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 },
@@ -72,7 +73,7 @@ test.beforeAll(async ({ baseURL }) => {
   await client.bootstrap({ code: process.env.MENTAT_E2E_BOOTSTRAP_TOKEN!, email: 't15-rephrase@example.test', password: 'a-t15-browser-password', birthYear: 1990 });
   await client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: true, quality: false, content: false } });
   const credential = await client.saveInstanceCredential({ kind: 'provider_endpoint', provider: 'openai-compatible', value: `http://127.0.0.1:${address.port}/v1` });
-  for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['tutor', 'tutor'], ['artifact_generator', 'artifact']] as const) {
+  for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['tutor', 'tutor'], ['artifact_generator', 'artifact'], ['continuity_summary', 'summary']] as const) {
     await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId: credential.credentialId, apiKeyCredentialId: null, parameters: {} });
   }
   for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
