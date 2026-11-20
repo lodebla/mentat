@@ -32,6 +32,23 @@ interface Retirement {
   reason: ItemRetirementReason; note: string | null; newRevision: string | null; item: PoolRow;
 }
 
+/**
+ * The pool slot an item stands for: its own ordinal, or the one of the nearest item it replaces. A manual replacement takes no ordinal of its
+ * own (the retired item still holds the slot on the same revision), but it fills that slot: a revision change must hand the slot on, or the
+ * pool scheduler sees it free and prepares one item more than the slots need.
+ */
+async function poolSlot(client: PoolClient, projectId: string, item: PoolRow): Promise<number | null> {
+  if (item.unlock_ordinal !== null) return item.unlock_ordinal;
+  const chain = await client.query<{ unlock_ordinal: number }>(
+    `WITH RECURSIVE chain AS (
+       SELECT item_id, unlock_ordinal, replaces_item_id, 0 AS depth FROM exercise_preparations WHERE project_id = $1 AND item_id = $2
+       UNION ALL
+       SELECT p.item_id, p.unlock_ordinal, p.replaces_item_id, chain.depth + 1 FROM exercise_preparations p JOIN chain ON p.project_id = $1 AND p.item_id = chain.replaces_item_id)
+     SELECT unlock_ordinal FROM chain WHERE unlock_ordinal IS NOT NULL ORDER BY depth LIMIT 1`,
+    [projectId, item.item_id]);
+  return chain.rows[0]?.unlock_ordinal ?? null;
+}
+
 /** Caller holds the project lock. Returns null when the item was already retired (nothing happens, nothing is queued). */
 async function retireItem(client: PoolClient, input: Retirement): Promise<{ replacementWorkId: string | null } | null> {
   const { item } = input;
@@ -48,7 +65,7 @@ async function retireItem(client: PoolClient, input: Retirement): Promise<{ repl
     replacementWorkId = await requestItemReplacement(client, {
       accountId: input.accountId, projectId: input.projectId, commandId: input.replacementCommandId, now: input.now,
       target: current.target, level: item.level, roadmapVersion: current.version, difficultyBand: item.band, replacesItemId: item.item_id,
-      unlockOrdinal: input.reason === 'revision_changed' ? item.unlock_ordinal : null,
+      unlockOrdinal: input.reason === 'revision_changed' ? await poolSlot(client, input.projectId, item) : null,
     });
   }
   await appendProjectEvent(client, {

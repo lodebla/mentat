@@ -11,40 +11,39 @@ type Queryable = Pool | PoolClient;
 /** Identity of the target a learner asked to hear again; persisted with the learner message, never content. */
 export interface ExplainAgainIntent { readonly targetId: string; readonly targetRevision: string; readonly level: 1 | 2 | 3 }
 
-/** The turn answering the latest learner message is explanation-only when that message chose «Spiegami di nuovo questo». */
-export async function readExplainAgainIntent(client: Queryable, sessionId: string): Promise<ExplainAgainIntent | null> {
-  const latest = await client.query<{ explain_again: ExplainAgainIntent | null }>(
-    `SELECT e.explain_again FROM tutor_entries e WHERE e.session_id=$1 AND e.author='learner' ORDER BY e.seq DESC LIMIT 1`, [sessionId]);
-  const intent = latest.rows[0]?.explain_again ?? null;
-  if (!intent) return null;
-  // Once the Tutor has answered that message the intent is spent; an interrupted attempt does not answer it.
-  const answered = await client.query(
-    `SELECT 1 FROM tutor_entries t WHERE t.session_id=$1 AND t.author='tutor' AND NOT t.interrupted
-       AND t.seq > (SELECT max(e.seq) FROM tutor_entries e WHERE e.session_id=$1 AND e.author='learner') LIMIT 1`, [sessionId]);
-  return answered.rowCount ? null : intent;
-}
-
 const resumptionDate = new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeStyle: 'short', timeZone: 'UTC' });
 
 /** A «Riformula» choice: the Tutor entry to redo and the form asked for. */
 export interface RephraseRequest { readonly entryId: string; readonly choice: RephraseChoice }
 
+interface LearnerMessageIntents { explain_again: ExplainAgainIntent | null; rephrase_of: string | null; rephrase_choice: RephraseChoice | null; original: string | null }
+
 /**
- * The turn answering the latest learner message is a rephrasing when that message is a «Riformula» choice. Like «Spiegami di nuovo
- * questo», the intent is spent once the Tutor has answered: an interrupted attempt does not answer it, so a retry is still a rephrasing.
- * A choice queued behind an active turn is written before that turn's answer: only an answer of the turn that took the choice over
- * (or of a later one, a retry) answers it, not the answer of the turn it waited for.
+ * The latest message the Tutor has taken in hand, when no Tutor answer has followed it yet. A message queued behind an active turn is
+ * not in hand until a turn takes it over, and it is written before the answer of the turn it waited for: it is answered only by an
+ * answer of the turn that took it over (or of a later one, a retry), never by that preceding answer. An interrupted attempt answers nothing.
  */
+async function readUnansweredLearnerMessage(client: Queryable, sessionId: string): Promise<LearnerMessageIntents | null> {
+  const latest = await client.query<LearnerMessageIntents & { answered: boolean }>(
+    `SELECT message.explain_again, message.rephrase_of, message.rephrase_choice, message.original, EXISTS (
+       SELECT 1 FROM tutor_entries t JOIN tutor_turns answering ON answering.id=t.turn_id JOIN tutor_turns taking ON taking.id=message.turn_id
+       WHERE t.session_id=$1 AND t.author='tutor' AND NOT t.interrupted AND answering.ordinal >= taking.ordinal) AS answered
+     FROM (SELECT e.explain_again, e.rephrase_of, e.rephrase_choice, e.turn_id, o.text AS original FROM tutor_entries e LEFT JOIN tutor_entries o ON o.id=e.rephrase_of
+       WHERE e.session_id=$1 AND e.author='learner' AND e.delivery_status='delivered' ORDER BY e.seq DESC LIMIT 1) message`, [sessionId]);
+  const row = latest.rows[0];
+  if (!row || row.answered) return null;
+  return { explain_again: row.explain_again, rephrase_of: row.rephrase_of, rephrase_choice: row.rephrase_choice, original: row.original };
+}
+
+/** The turn answering the latest learner message is explanation-only when that message chose «Spiegami di nuovo questo». */
+export async function readExplainAgainIntent(client: Queryable, sessionId: string): Promise<ExplainAgainIntent | null> {
+  return (await readUnansweredLearnerMessage(client, sessionId))?.explain_again ?? null;
+}
+
+/** The turn answering the latest learner message is a rephrasing when that message is a «Riformula» choice; a retry is still one. */
 export async function readRephraseIntent(client: Queryable, sessionId: string): Promise<(RephraseRequest & { originalText: string }) | null> {
-  const latest = await client.query<{ rephrase_of: string | null; rephrase_choice: RephraseChoice | null; original: string | null; turn_id: string }>(
-    `SELECT e.rephrase_of, e.rephrase_choice, o.text AS original, e.turn_id FROM tutor_entries e LEFT JOIN tutor_entries o ON o.id=e.rephrase_of
-     WHERE e.session_id=$1 AND e.author='learner' AND e.delivery_status='delivered' ORDER BY e.seq DESC LIMIT 1`, [sessionId]);
-  const choice = latest.rows[0];
-  if (!choice?.rephrase_of || !choice.rephrase_choice) return null;
-  const answered = await client.query(
-    `SELECT 1 FROM tutor_entries t JOIN tutor_turns answering ON answering.id=t.turn_id, tutor_turns taking
-     WHERE t.session_id=$1 AND t.author='tutor' AND NOT t.interrupted AND taking.id=$2 AND answering.ordinal >= taking.ordinal LIMIT 1`, [sessionId, choice.turn_id]);
-  return answered.rowCount ? null : { entryId: choice.rephrase_of, choice: choice.rephrase_choice, originalText: choice.original ?? '' };
+  const message = await readUnansweredLearnerMessage(client, sessionId);
+  return message?.rephrase_of && message.rephrase_choice ? { entryId: message.rephrase_of, choice: message.rephrase_choice, originalText: message.original ?? '' } : null;
 }
 
 /**
