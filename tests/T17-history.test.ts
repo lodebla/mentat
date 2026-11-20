@@ -20,7 +20,8 @@ const ATTACHMENT_TEXT = 'contenutoAllegato_9d2e';
 const CONTINUITY_MARKER = 'CONTINUITA-T17';
 const performanceId = crypto.randomUUID();
 const DAY = 24 * 60 * 60 * 1000;
-const ask: Call = { name: 'ask', args: { conceptId: 'node-a', intent: 'Verificare', presentation: { message: 'Cosa ricordi?' }, response: { kind: 'free_text' } } };
+/** When the script is empty the Tutor asks, about the node the request says is active. */
+const ask = (conceptId: string): Call => ({ name: 'ask', args: { conceptId, intent: 'Verificare', presentation: { message: 'Cosa ricordi?' }, response: { kind: 'free_text' } } });
 const poolItem = {
   itemId: 't17-item', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
   level: 1, type: 'multiple_choice', prompt: 'Quale join conserva le righe senza corrispondenza a sinistra?',
@@ -36,6 +37,14 @@ let now = new Date('2026-01-02T03:04:05.000Z');
 const cookies = new Map<MentatClient, string>();
 const tutorScript: Call[] = [];
 const tutorRequests: string[] = [];
+
+/** The node of the context a Tutor request carries; a project without a roadmap has «node-a». */
+function activeNode(messages: { role: string; content: string | { text?: string }[] }[]): string {
+  const user = messages.find((message) => message.role === 'user')!;
+  const text = typeof user.content === 'string' ? user.content : user.content.map((part) => part.text ?? '').join('');
+  const context = JSON.parse(text.slice(text.indexOf('\n') + 1, text.lastIndexOf('\n'))) as { node?: { concept?: { id?: string } } };
+  return context.node?.concept?.id ?? 'node-a';
+}
 
 function connect(cookie: string): MentatClient {
   const connected = new MentatClient({ baseUrl: environment.baseUrl!, fetch: (input, init = {}) => { const headers = new Headers(init.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
@@ -82,7 +91,7 @@ async function say(learner: MentatClient, projectId: string, sessionId: string, 
   const first = tutorRequests.length;
   const snapshot = await learner.getProject(projectId);
   const before = snapshot.conversation!.entries.length;
-  tutorScript.push(...calls, ask);
+  tutorScript.push(...calls);
   await learner.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text, ...(extra.attachments ? { attachments: extra.attachments } : {}) });
   await expect.poll(() => tutorRequests.length - first, { timeout: 60_000 }).toBe(calls.length + 1);
   await expect.poll(async () => (await learner.getProject(projectId)).conversation!.entries.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(before + 2);
@@ -116,7 +125,7 @@ describe('T17 history tools', () => {
         else if (input.model === 'summary') output = { summary: `${CONTINUITY_MARKER}: stavamo confrontando LEFT e INNER JOIN.` };
         else if (input.model === 'tutor') {
           tutorRequests.push(body);
-          const next = tutorScript.shift() ?? ask;
+          const next = tutorScript.shift() ?? ask(activeNode(input.messages));
           name = next.name;
           output = next.args;
         }
@@ -265,7 +274,7 @@ describe('T17 history tools', () => {
     // The excluded project reads itself, by scope and by ID.
     const own = await consult(client, excluded.projectId, excluded.sessionId, { name: 'search_history', args: { query: 'ricordoCondiviso', scope: excluded.projectId } });
     expect(own.results).toHaveLength(1);
-    expect((await consult(client, excluded.projectId, excluded.sessionId, { name: 'read_history', args: { sessionId: excluded.sessionId } })).items!.some((item) => item.text?.includes(MARKER))).toBe(true);
+    expect((await consult(client, excluded.projectId, excluded.sessionId, { name: 'read_history', args: { sessionId: excluded.sessionId, limit: 100 } })).items!.some((item) => item.text?.includes(MARKER))).toBe(true);
 
     // Another account never reaches this account's history, with the very IDs, even with «all».
     const created = await client.createAccount({ email: 't17-other@example.test', password: 'a-long-t17-other-password', birthYear: 1995 });
@@ -333,7 +342,7 @@ describe('T17 history tools', () => {
     const { projectId, sessionId } = await plain(client, 'Tetto');
     const first = tutorRequests.length;
     const calls: Call[] = Array.from({ length: 6 }, () => ({ name: 'list_sessions', args: {} }));
-    tutorScript.push(...calls, ask);
+    tutorScript.push(...calls);
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Leggi molto' });
     await expect.poll(() => tutorRequests.length - first, { timeout: 60_000 }).toBe(calls.length + 1);
     expect(tutorRequests[first + 6]).toContain('Hai già fatto 5 letture');
