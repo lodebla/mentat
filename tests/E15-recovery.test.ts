@@ -263,6 +263,38 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
     expect(await eventsOf(id, 'exercise_evaluation_completed', exerciseId)).toHaveLength(1);
   }, 400_000);
 
+  it('a received output stored before the commit is reused after a stop without a new call, and the result is applied once', async () => {
+    const { id, exerciseId } = await administered('Output ricevuto', 2);
+    const gate = newGate();
+    verdictGates = [gate];
+    const calls = verdictRequests.length;
+    await answeredWithDifficulty(id, exerciseId, openAnswer);
+    await gate.entered.promise;
+    // The commit is held at its first insert by a lock taken from the outside; the stored output is already there when the worker dies.
+    const holder = await database.pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('LOCK TABLE exercise_evidences IN SHARE ROW EXCLUSIVE MODE');
+      gate.release.resolve();
+      const stored = () => database.pool.query<{ status: string }>(
+        `SELECT a.status FROM provider_attempts a JOIN exercise_evaluation_runs r ON r.id = a.evaluation_run_id WHERE r.exercise_id = $1`, [exerciseId]);
+      await eventually(async () => (await stored()).rows.map((row) => row.status), (statuses) => statuses.join() === 'received', 'The output was not stored.');
+      expect(await effects(exerciseId)).toEqual({ evidences: 0, snapshots: 0, eloApplied: 0, completedWorks: 0 });
+      await environment.killWorkers();
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+    }
+    await environment.startWorker();
+    await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
+    expect(verdictRequests.length - calls).toBe(1);
+    const attempts = await database.pool.query<{ status: string }>(
+      `SELECT a.status FROM provider_attempts a JOIN exercise_evaluation_runs r ON r.id = a.evaluation_run_id WHERE r.exercise_id = $1 ORDER BY a.attempt_number`, [exerciseId]);
+    expect(attempts.rows.map((row) => row.status)).toEqual(['received']);
+    expect(await effects(exerciseId)).toEqual({ evidences: 1, snapshots: 1, eloApplied: 1, completedWorks: 1 });
+    expect(await eventsOf(id, 'exercise_evaluation_completed', exerciseId)).toHaveLength(1);
+  }, 400_000);
+
   it('two uncertain calls exhaust the budget: no third call, no grade, no evidence', async () => {
     const { id, exerciseId } = await administered('Due arresti', 2);
     const gates = [newGate(), newGate()];
