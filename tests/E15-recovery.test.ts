@@ -24,7 +24,7 @@ let verdictGates: Gate[] = [];
 const verdictRequests: string[] = [];
 /** Every call of the preparation roles (draft, solver, decision), and the decision calls held for one preparation. */
 const generatorCalls: { name: string; text: string }[] = [];
-let decisionHold: { workId: string; gates: Gate[] } | null = null;
+let decisionHold: { gates: Gate[] } | null = null;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -144,7 +144,7 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
           output = { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
         }
         else {
-          const gate = decisionHold && text.includes(decisionHold.workId) ? decisionHold.gates.shift() : undefined;
+          const gate = decisionHold?.gates.shift();
           if (gate) { gate.entered.resolve(); await gate.release.promise; }
           output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
         }
@@ -325,10 +325,11 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
     expect(snapshots.rows).toEqual([{ target_revision: '1' }]);
   }, 400_000);
 
-  it('a worker that stops while the Reviewer decides on a preparation reuses the stored draft and solver output and repeats only the decision', async () => {
+  it('a worker that stops during the decision of a preparation reuses the stored draft and solver output; the interrupted decision is uncertain, consumes the budget and is not relaunched', async () => {
     const { id } = await administered('Preparazione interrotta', 1);
     // The next decision call is the one of this preparation (the pool has settled and nothing else is being prepared).
-    const hold = { workId: '', gates: [newGate()] };
+    const hold = { gates: [newGate()] };
+    const before = generatorCalls.length;
     decisionHold = hold;
     const receipt = await client.prepareExercise(id, { commandId: newCommandId(), targetId: 't1', level: 1 });
     const workId = receipt.workId;
@@ -337,12 +338,12 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
     await environment.killWorkers();
     await environment.startWorker();
     const preparation = await eventually(async () => (await client.getProject(id)).exercisePreparations?.find((entry) => entry.workId === workId), (entry) => entry?.status !== 'pending', 'The preparation did not end.');
-    const diagnostic = await database.pool.query('SELECT role, status, attempt_class, error_message FROM provider_attempts WHERE exercise_preparation_work_id = $1 ORDER BY attempt_number', [workId]);
-    expect(preparation, JSON.stringify({ preparation, attempts: diagnostic.rows })).toMatchObject({ status: 'admitted' });
-    const calls = (name: string) => generatorCalls.filter((call) => call.name === name && call.text.includes(workId)).length;
-    expect({ draft: calls('submit_exercise_draft'), solver: calls('submit_solver_feedback'), decision: calls('submit_exercise_decision') }).toEqual({ draft: 1, solver: 1, decision: 2 });
+    expect(preparation).toMatchObject({ status: 'failed', failure: 'invocation_uncertain', itemId: null });
+    hold.gates[0]!.release.resolve();
+    await delay(1_000);
+    const calls = (name: string) => generatorCalls.slice(before).filter((call) => call.name === name).length;
+    expect({ draft: calls('submit_exercise_draft'), solver: calls('submit_solver_feedback'), decision: calls('submit_exercise_decision') }).toEqual({ draft: 1, solver: 1, decision: 1 });
     const attempts = await database.pool.query<{ role: string; status: string }>('SELECT role, status FROM provider_attempts WHERE exercise_preparation_work_id = $1 ORDER BY attempt_number', [workId]);
-    expect(attempts.rows.map((row) => `${row.role}:${row.status}`)).toEqual(['exercise_generator:received', 'solver:received', 'reviewer:uncertain', 'reviewer:received']);
-    expect(Number((await database.pool.query<{ n: string }>('SELECT count(*) AS n FROM exercise_preparations WHERE project_id = $1 AND item_id IS NOT NULL AND work_id = $2', [id, workId])).rows[0]!.n)).toBe(1);
+    expect(attempts.rows.map((row) => `${row.role}:${row.status}`)).toEqual(['exercise_generator:received', 'solver:received', 'exercise_generator:uncertain']);
   }, 400_000);
 });
