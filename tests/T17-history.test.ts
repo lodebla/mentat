@@ -37,6 +37,15 @@ let now = new Date('2026-01-02T03:04:05.000Z');
 const cookies = new Map<MentatClient, string>();
 const tutorScript: Call[] = [];
 const tutorRequests: string[] = [];
+/** A barrier in the provider: the answer to the request with this index waits until released. */
+let hold: { at: number; arrived: () => void; released: Promise<void> } | null = null;
+function holdAt(at: number): { arrived: Promise<void>; release: () => void } {
+  let release = () => undefined;
+  let arrive = () => undefined;
+  const arrived = new Promise<void>((resolve) => { arrive = resolve; });
+  hold = { at, arrived: arrive, released: new Promise<void>((resolve) => { release = resolve; }) };
+  return { arrived, release };
+}
 
 /** The node of the context a Tutor request carries; a project without a roadmap has «node-a». */
 function activeNode(messages: { role: string; content: string | { text?: string }[] }[]): string {
@@ -120,7 +129,7 @@ describe('T17 history tools', () => {
     server = createServer((request, response) => {
       let body = '';
       request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
-      request.on('end', () => {
+      request.on('end', async () => {
         const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
         let name = input.tools[0]!.function.name;
         const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
@@ -139,6 +148,7 @@ describe('T17 history tools', () => {
         else if (input.model === 'summary') output = { summary: `${CONTINUITY_MARKER}: stavamo confrontando LEFT e INNER JOIN.` };
         else if (input.model === 'tutor') {
           tutorRequests.push(body);
+          if (hold && tutorRequests.length === hold.at) { const barrier = hold; hold = null; barrier.arrived(); await barrier.released; }
           const next = tutorScript.shift() ?? ask(activeNode(input.messages));
           name = next.name;
           output = next.args;
@@ -349,6 +359,27 @@ describe('T17 history tools', () => {
     expect(outcome).toMatchObject({ targetId: 't1', level: 1, result: 'Corretta' });
     const serialized = JSON.stringify(read);
     for (const secret of ['LEFT JOIN', 'INNER JOIN', 'Quale join conserva', 'criteri', 'correct', 'solution', 'rispostaDiRiferimento']) expect(serialized).not.toContain(secret);
+
+    // The outcome is part of the log being paged: pages of one entry, in either direction, show it exactly once, in its place.
+    const whole = read.items!.map((item) => `${item.kind}:${item.seq}`);
+    const pageOf = (call: object) => consult(client, other.projectId, other.sessionId, { name: 'read_history', args: { sessionId, limit: 1, ...call } });
+    const backwards: string[] = [];
+    let page = await pageOf({});
+    for (;;) {
+      backwards.unshift(...page.items!.map((item) => `${item.kind}:${item.seq}`));
+      if (page.earlier === undefined) break;
+      page = await pageOf({ before: page.earlier });
+    }
+    expect(backwards).toEqual(whole);
+    const forwards: string[] = [];
+    page = await pageOf({ after: 0 });
+    for (;;) {
+      forwards.push(...page.items!.map((item) => `${item.kind}:${item.seq}`));
+      if (page.later === undefined) break;
+      page = await pageOf({ after: page.later });
+    }
+    expect(forwards).toEqual(whole);
+    expect(forwards.filter((item) => item.startsWith('outcome:'))).toHaveLength(1);
   }, 400_000);
 
   it('pages the log of a long session by cursor, and the Tutor still receives all of it', async () => {
@@ -459,6 +490,74 @@ describe('T17 history tools', () => {
     // The reading was announced by the project it read; that label goes too.
     const labels = await database.pool.query("SELECT 1 FROM tutor_turns WHERE project_id=$1 AND read_sources::text LIKE '%Da cancellare%'", [reader.projectId]);
     expect(labels.rowCount).toBe(0);
+  }, 300_000);
+
+  const invalidAsk: Call = { name: 'ask', args: { conceptId: 'inesistente', intent: 'Verificare', presentation: { message: 'Quale?' }, response: { kind: 'free_text' } } };
+
+  it('does not bring back a copy an erasure removed while the turn that made it is still running', async () => {
+    const source = await plain(client, 'Sorgente corsa');
+    await say(client, source.projectId, source.sessionId, `Appunto di corsa ${MARKER}`);
+    const reader = await plain(client, 'Lettore corsa');
+    const held = holdAt(tutorRequests.length + 2);
+    const sending = say(client, reader.projectId, reader.sessionId, 'Leggi due volte', [{ name: 'read_history', args: { sessionId: source.sessionId } }, { name: 'list_sessions', args: {} }]);
+    await held.arrived;
+    expect(await environment.runCli(['erase', '--session', source.sessionId])).toBe('Session erased.');
+    held.release();
+    await sending;
+    // The turn went on to read again: its next write must not carry the erased result back.
+    const kept = await database.pool.query('SELECT 1 FROM tutor_turns WHERE project_id=$1 AND confirmed_reads::text LIKE $2', [reader.projectId, `%${MARKER}%`]);
+    expect(kept.rowCount).toBe(0);
+  }, 300_000);
+
+  it('does not reuse, on a retry, what a history read showed from a project that has since been excluded or archived', async () => {
+    const excluded = await plain(client, 'Sorgente da escludere');
+    const archived = await plain(client, 'Sorgente da archiviare');
+    await say(client, excluded.projectId, excluded.sessionId, 'Appunto escluso retryEsclusoMarker');
+    await say(client, archived.projectId, archived.sessionId, 'Appunto archiviato retryArchiviatoMarker');
+    const reader = await plain(client, 'Lettore riprova');
+    const failing = tutorRequests.length;
+    tutorScript.push({ name: 'read_history', args: { sessionId: excluded.sessionId } }, { name: 'read_history', args: { sessionId: archived.sessionId } }, ...Array.from({ length: 8 }, () => invalidAsk));
+    const snapshot = await client.getProject(reader.projectId);
+    await client.sendTutorMessage(reader.projectId, { commandId: newCommandId(), sessionId: reader.sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: 'Leggi e sbaglia' });
+    await expect.poll(async () => (await client.getProject(reader.projectId)).conversation!.status, { timeout: 90_000 }).toBe('failed');
+    tutorScript.length = 0;
+    expect(tutorRequests.slice(failing).some((body) => body.includes('retryEsclusoMarker'))).toBe(true);
+    await client.setSearchExclusion(excluded.projectId, { commandId: newCommandId(), excludeFromOtherProjectsSearch: true });
+    await client.archiveProject(archived.projectId, { commandId: newCommandId() });
+    const retried = tutorRequests.length;
+    await client.retryTutor(reader.projectId, { commandId: newCommandId(), sessionId: reader.sessionId, expectedActivationVersion: (await client.getProject(reader.projectId)).focus.activationVersion });
+    await expect.poll(async () => (await client.getProject(reader.projectId)).conversation!.status, { timeout: 60_000 }).toBe('idle');
+    const after = tutorRequests.slice(retried);
+    expect(after.length).toBeGreaterThan(0);
+    for (const request of after) { expect(request).not.toContain('retryEsclusoMarker'); expect(request).not.toContain('retryArchiviatoMarker'); }
+  }, 400_000);
+
+  it('removes the name of an erased project from the events that announced its reading', async () => {
+    const source = await plain(client, 'Titolo univoco etichetta');
+    await say(client, source.projectId, source.sessionId, 'Qualcosa da leggere');
+    const reader = await plain(client, 'Lettore etichetta');
+    await say(client, reader.projectId, reader.sessionId, 'Leggi', [{ name: 'read_history', args: { sessionId: source.sessionId } }]);
+    const before = await database.pool.query('SELECT 1 FROM project_events WHERE project_id=$1 AND data::text LIKE $2', [reader.projectId, '%Titolo univoco etichetta%']);
+    expect(before.rowCount).toBeGreaterThan(0);
+    expect(await environment.runCli(['erase', '--project', source.projectId])).toBe('Project erased.');
+    const events = await database.pool.query('SELECT 1 FROM project_events WHERE project_id=$1 AND data::text LIKE $2', [reader.projectId, '%Titolo univoco etichetta%']);
+    expect(events.rowCount).toBe(0);
+  }, 300_000);
+
+  it('does not name a project the learner cannot reach, not even in the label of a refused reading', async () => {
+    const excluded = await plain(client, 'Titolo escluso univoco');
+    const archived = await plain(client, 'Titolo archiviato univoco');
+    await say(client, excluded.projectId, excluded.sessionId, 'Appunto');
+    await say(client, archived.projectId, archived.sessionId, 'Appunto');
+    await client.setSearchExclusion(excluded.projectId, { commandId: newCommandId(), excludeFromOtherProjectsSearch: true });
+    await client.archiveProject(archived.projectId, { commandId: newCommandId() });
+    const reader = await plain(client, 'Lettore rifiuti');
+    const results = await say(client, reader.projectId, reader.sessionId, 'Prova', [{ name: 'read_history', args: { sessionId: excluded.sessionId } }, { name: 'read_history', args: { sessionId: archived.sessionId } }]);
+    expect(results.map((result) => result.error)).toEqual(['Sessione non disponibile.', 'Sessione non disponibile.']);
+    const sources = await database.pool.query<{ read_sources: string[] }>('SELECT read_sources FROM tutor_turns WHERE project_id=$1', [reader.projectId]);
+    expect(JSON.stringify(sources.rows)).not.toContain('univoco');
+    const events = await database.pool.query('SELECT 1 FROM project_events WHERE project_id=$1 AND data::text LIKE $2', [reader.projectId, '%univoco%']);
+    expect(events.rowCount).toBe(0);
   }, 300_000);
 });
 

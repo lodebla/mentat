@@ -60,6 +60,15 @@ test('pages the log by cursor: the latest entries first, the older ones on reque
   await expect(chat.getByText('domanda aperta')).toHaveCount(0);
   await expect(chat.getByRole('button', { name: /^Rispondi/ })).toHaveCount(0);
   await expect(chat.getByText(/domande aperte|promemoria|da rispondere/i)).toHaveCount(0);
+
+  // A new message pushes entries out of the latest page: everything already shown stays, in order, with no duplicate and no hole.
+  await box.fill(`Messaggio ${MESSAGES + 1}`);
+  await chat.getByRole('button', { name: 'Invia', exact: true }).click();
+  await expect(chat.getByText(`Risposta ${MESSAGES + 1}`, { exact: true })).toBeVisible();
+  const expected = [FIRST_QUESTION];
+  for (let number = 1; number <= MESSAGES + 1; number += 1) expected.push(`Messaggio ${number}`, `Risposta ${number}`);
+  await expect(chat.locator('.tutor-entry')).toContainText(expected);
+  await expect(chat.getByRole('button', { name: 'Mostra messaggi precedenti' })).toHaveCount(0);
 });
 
 test('an open question offers «Rispondi», which cites it in the composer, and the answer is linked to it', async ({ browser }) => {
@@ -96,6 +105,58 @@ test('an open question offers «Rispondi», which cites it in the composer, and 
     expect(stillOpen.map((entry) => entry.entryId)).not.toContain(open.entryId);
     await expect(chat.getByText('domanda aperta')).toHaveCount(stillOpen.length);
     await expect(chat.getByRole('button', { name: `Rispondi alla domanda: ${open.text}`, exact: true })).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
+test('an open question loaded from an older page closes when it is answered elsewhere', async ({ browser }) => {
+  if (!signedIn) throw new Error('The first test did not leave a signed-in session.');
+  const api = learnerApi(signedIn);
+  const snapshot = (await api.getProject(projectId)).conversation!;
+  const forgotten = snapshot.entries.find((entry) => entry.open)!;
+  const focus = (await api.getProject(projectId)).focus;
+  // More than a page of conversation goes by: the question is out of the latest page, and still open.
+  for (let number = 1; number <= 26; number += 1) {
+    const last = (await api.getProject(projectId)).conversation!.entries.at(-1)!.seq;
+    await api.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: snapshot.sessionId!, expectedActivationVersion: focus.activationVersion, text: `Altro ${number}` });
+    await expect.poll(async () => { const entry = (await api.getProject(projectId)).conversation!.entries.at(-1)!; return entry.author === 'tutor' && entry.seq > last; }).toBe(true);
+  }
+  await expect.poll(async () => (await api.getProject(projectId)).conversation!.entries.some((entry) => entry.entryId === forgotten.entryId)).toBe(false);
+  // Pages needed to reach it.
+  let pages = 0;
+  for (let cursor = (await api.getProject(projectId)).conversation!.olderCursor; cursor !== undefined;) {
+    const page = await api.getConversationPage(projectId, { sessionId: snapshot.sessionId!, before: cursor });
+    pages += 1;
+    if (page.entries.some((entry) => entry.entryId === forgotten.entryId)) break;
+    cursor = page.olderCursor;
+  }
+
+  const context = await browser.newContext({ baseURL: process.env.MENTAT_BASE_URL });
+  try {
+    await context.addCookies(signedIn);
+    const page = await context.newPage();
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    const chat = page.getByRole('region', { name: 'Conversazione di studio' });
+    const entries = chat.locator('.tutor-entry');
+    await expect(entries.last()).toContainText('Risposta');
+    for (let step = 0; step < pages; step += 1) {
+      const shown = await entries.count();
+      await chat.getByRole('button', { name: 'Mostra messaggi precedenti' }).click();
+      await expect.poll(() => entries.count()).toBeGreaterThan(shown);
+    }
+    const reply = chat.getByRole('button', { name: `Rispondi alla domanda: ${forgotten.text}`, exact: true });
+    await expect(reply).toBeVisible();
+    await reply.click();
+    const citation = chat.getByLabel('Domanda a cui rispondi');
+    await expect(citation).toContainText(`Rispondi a: «${forgotten.text}»`);
+
+    // Another tab answers it: this one, with no reload, no longer offers it.
+    await api.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: snapshot.sessionId!, expectedActivationVersion: focus.activationVersion, text: 'Rispondo da un altro schermo', replyToEntryId: forgotten.entryId });
+    await expect.poll(async () => (await api.getProject(projectId)).conversation!.entries.find((entry) => entry.text === 'Rispondo da un altro schermo')?.replyToEntryId).toBe(forgotten.entryId);
+    await expect(reply).toHaveCount(0);
+    await expect(citation).toHaveCount(0);
   } finally {
     await context.close();
   }
