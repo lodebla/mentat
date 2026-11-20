@@ -9,7 +9,7 @@ import { createPiModelSession, createTutorToolRegistry, invokePiAi, PiAiInvocati
 import { readLimits } from '../../../packages/instance/src/limits';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
 import { chatSummaryForGenerators } from './context-summaries';
-import { readGenerationHistory } from './generation-context';
+import { generationProvenance, registerGenerationContext, relevantTargets } from './generation-context';
 import { validateStaticArtifactInChild } from './artifact-process';
 import { failureMessage, observationForError, readProviderSecrets, storedUsage, usageForCost, type WorkerCredentialVault } from './provider-verifications';
 
@@ -161,11 +161,12 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     const chatSummary = summary?.text ?? null;
     // What the learner already met on the relevant targets and the pertinent passages of the active attachments: read by the code, offered as data.
     const roadmap = (await readProjectSnapshot(database.pool, work.account_id, work.project_id))?.roadmap?.proposal ?? null;
-    const history = await readGenerationHistory(database.pool, { accountId: work.account_id, projectId: work.project_id, roadmap, targetId: work.target_id });
-    const passageRefs = attachments.length > 0 ? await repository.pertinentAttachmentRanges(history.terms, MAX_PASSAGES) : [];
+    const passageRefs = attachments.length > 0 ? await repository.pertinentAttachmentRanges(roadmap ? relevantTargets(roadmap, work.target_id).terms : [], MAX_PASSAGES) : [];
     const passages = passageRefs.length > 0 ? await repository.resolveReferences({ codeRefs: passageRefs }) : { citations: [] };
     const attachmentPassages = passages.error ? [] : passages.citations.flatMap((citation) => citation.content !== undefined && citation.startLine !== undefined && citation.endLine !== undefined && citation.source
       ? [{ attachmentId: citation.source.attachmentId, path: citation.path, startLine: citation.startLine, endLine: citation.endLine, content: citation.content }] : []);
+    // Read the history and record the provenance before the first provider call, atomically with respect to an erasure (see registerGenerationContext).
+    const history = await registerGenerationContext(database.pool, { accountId: work.account_id, projectId: work.project_id, workId, roadmap, targetId: work.target_id, chatSummaryId: summary?.id ?? null, passages: attachmentPassages });
     const context = { ...(history.seenExercises.length > 0 ? { seenExercises: history.seenExercises } : {}), ...(chatSummary ? { chatSummary } : {}), ...(attachmentPassages.length > 0 ? { attachmentPassages: attachmentPassages.map(({ path, startLine, endLine, content }) => ({ path, startLine, endLine, content })) } : {}) };
     const contextPrompt = (history.seenExercises.length > 0 ? HISTORY_PROMPT : '') + (chatSummary ? CHAT_SUMMARY_PROMPT : '') + (attachmentPassages.length > 0 ? PASSAGES_PROMPT : '');
     let attemptNumber = 0;
@@ -256,13 +257,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     const matchesDraft = finalItem.knowledgeTarget === initialItem.knowledgeTarget && String(finalItem.targetRevision) === String(initialItem.targetRevision) && finalItem.level === initialItem.level && finalItem.itemId === initialItem.itemId && (!work.difficulty_band || finalItem.difficultyBand === work.difficulty_band) && !(initialItem.memoryMeasurement === 'recall' && finalItem.memoryMeasurement !== 'recall');
     const citedAttachmentIds = [...new Set((finalItem.codeExcerpts ?? []).flatMap((excerpt) => excerpt.source ? [excerpt.source.attachmentId] : []))];
     const privateRepository = finalItem.snapshotId !== undefined && (await database.pool.query<{ private: boolean }>('SELECT private FROM repository_sources WHERE account_id = $1 AND project_id = $2', [work.account_id, work.project_id])).rows[0]?.private === true;
-    const privateReasons = [...(chatSummary ? ['chat_summary'] : []), ...(attachmentPassages.length > 0 || citedAttachmentIds.length > 0 ? ['attachments'] : []), ...(privateRepository ? ['private_repository'] : [])];
-    const provenance = {
-      version: 1, ownerAccountId: work.account_id, private: privateReasons.length > 0, privateReasons,
-      seenExerciseIds: history.exerciseIds, evidenceIds: history.evidenceIds, chatSummaryId: summary?.id ?? null,
-      offeredPassages: attachmentPassages.map(({ attachmentId, path, startLine, endLine }) => ({ attachmentId, path, startLine, endLine })),
-      citedAttachmentIds, repositorySnapshotId: finalItem.snapshotId ?? null,
-    };
+    const provenance = generationProvenance({ accountId: work.account_id, history, chatSummaryId: summary?.id ?? null, passages: attachmentPassages, citedAttachmentIds, privateRepository, repositorySnapshotId: finalItem.snapshotId ?? null });
     await database.pool.query('UPDATE exercise_preparations SET final_item = $2::jsonb, final_checks = $3::jsonb, provenance = $4::jsonb WHERE work_id = $1', [workId, JSON.stringify(decision.item), JSON.stringify({ ...checks, matchesDraft }), JSON.stringify(provenance)]);
     if (decision.decision === 'hold' || decision.unresolvedSubstantialIssue) status = 'hold';
     else {
