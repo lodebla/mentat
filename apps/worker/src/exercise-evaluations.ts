@@ -431,6 +431,8 @@ export async function processExerciseEvaluation(input: ExerciseEvaluationWorkerI
 }
 
 export async function dispatchPendingEvaluations(input: ExerciseEvaluationWorkerInput): Promise<void> {
+  // A worker can die at any time, also after another one finished its own recovery: the owner's death is rechecked on every pass.
+  await recoverRunningEvaluations(input.database.pool, input.now(), 'dead_owner');
   for (const workId of await pendingEvaluationWorks(input.database.pool)) {
     await claimWorkForQueue(input.database.pool, workId, input.now(), (client) =>
       input.boss.send(exerciseEvaluationQueue, { workId }, {

@@ -518,7 +518,7 @@ export async function listEvaluationProviderWaits(pool: Pool, projectId: string,
   return result.rows.map((row) => ({ workId: row.work_id, afterSeq: Number(row.after_seq), retryAt: row.retry_at }));
 }
 
-export async function markEvaluationAttemptsUncertain(pool: Pool, runId: string, now: Date): Promise<void> {
+export async function markEvaluationAttemptsUncertain(pool: Pool | PoolClient, runId: string, now: Date): Promise<void> {
   await pool.query(
     `UPDATE provider_attempts SET status = 'uncertain', attempt_class = 'uncertain',
        error_message = 'Worker restarted before a complete provider response was stored.', completed_at = $2,
@@ -529,25 +529,50 @@ export async function markEvaluationAttemptsUncertain(pool: Pool, runId: string,
 }
 
 /**
- * On worker start, works left `running` by a dead worker go back to `accepted` so the dispatcher
- * delivers them again. Attempts caught mid-call become `uncertain` (they consume the role budget);
- * stored `received` outputs stay and are validated without a new call. A work that another live worker is executing (an
- * execution not yet completed: the caller has already closed those of dead workers) is not recovered: taking it over would
- * mark its call uncertain and repeat it while the first result is still on its way.
+ * An execution is alive while the backend connection it recorded is: a row with `completed_at` NULL proves nothing by itself, because a
+ * worker that dies leaves it open. This is the test `WorkerSlots.recover` applies, so the two never disagree.
  */
-export async function recoverRunningEvaluations(pool: Pool, now: Date): Promise<number> {
-  const running = await pool.query<{ id: string; cycle_id: string }>(
-    `SELECT w.id, w.cycle_id FROM work_items w
-     WHERE w.work_type = $1 AND w.status = 'running'
-       AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id = w.id AND e.completed_at IS NULL)`,
-    [evaluateExerciseWorkType],
+const liveExecution = `EXISTS (SELECT 1 FROM worker_executions e JOIN pg_stat_activity a ON a.pid = e.backend_pid AND a.backend_start = e.backend_started_at
+  WHERE e.work_id = w.id AND e.completed_at IS NULL)`;
+
+/**
+ * Works left `running` whose owner is gone go back to `accepted`, so the dispatcher delivers them again. Attempts caught mid-call become
+ * `uncertain` (they consume the role budget); stored `received` outputs stay and are validated without a new call. A work that a live
+ * worker is executing is never touched: taking it over would mark its call uncertain and repeat it while the first result is on its way.
+ *
+ * `startup` (a worker starting) recovers every work without a live execution. `dead_owner` (the periodic reconciliation) recovers only
+ * those whose latest execution died or was interrupted, so a work that stopped on an error of its own is not retried every few seconds.
+ * Each work is re-checked under its row lock, the one `acquireEvaluationLease` takes, so a recovery never races a fresh acquisition.
+ */
+export async function recoverRunningEvaluations(pool: Pool, now: Date, scope: 'startup' | 'dead_owner' = 'startup'): Promise<number> {
+  const candidates = await pool.query<{ id: string }>(
+    `SELECT w.id FROM work_items w WHERE w.work_type = $1 AND w.status = 'running' AND NOT ${liveExecution}
+       AND ($2 = 'startup' OR COALESCE((SELECT e.completed_at IS NULL OR e.outcome = 'interrupted' FROM worker_executions e
+         WHERE e.work_id = w.id ORDER BY e.claimed_at DESC, e.id DESC LIMIT 1), true))`,
+    [evaluateExerciseWorkType, scope],
   );
-  for (const work of running.rows) {
-    await markEvaluationAttemptsUncertain(pool, work.cycle_id, now);
-    await pool.query(
-      `UPDATE work_items SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE id = $1 AND status = 'running'`,
-      [work.id],
-    );
+  let recovered = 0;
+  for (const candidate of candidates.rows) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const work = (await client.query<{ id: string; cycle_id: string }>(
+        `SELECT w.id, w.cycle_id FROM work_items w WHERE w.id = $1 AND w.status = 'running' AND NOT ${liveExecution} FOR UPDATE OF w`,
+        [candidate.id],
+      )).rows[0];
+      if (work) {
+        await client.query(`UPDATE worker_executions SET completed_at = $2, outcome = 'interrupted' WHERE work_id = $1 AND completed_at IS NULL`, [work.id, now]);
+        await markEvaluationAttemptsUncertain(client, work.cycle_id, now);
+        await client.query(`UPDATE work_items SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE id = $1`, [work.id]);
+        recovered += 1;
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
-  return running.rows.length;
+  return recovered;
 }
