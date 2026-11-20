@@ -46,6 +46,14 @@ function activeNode(messages: { role: string; content: string | { text?: string 
   return context.node?.concept?.id ?? 'node-a';
 }
 
+/** The entries of the conversation as the Tutor received them in a request. */
+function contextEntries(body: string): { text: string; entryId: string; replyToEntryId?: string }[] {
+  const messages = (JSON.parse(body) as { messages: { role: string; content: string | { text?: string }[] }[] }).messages;
+  const user = messages.find((message) => message.role === 'user')!;
+  const text = typeof user.content === 'string' ? user.content : user.content.map((part) => part.text ?? '').join('');
+  return (JSON.parse(text.slice(text.indexOf('\n') + 1, text.lastIndexOf('\n'))) as { conversation: { entries: { text: string; entryId: string; replyToEntryId?: string }[] } }).conversation.entries;
+}
+
 function connect(cookie: string): MentatClient {
   const connected = new MentatClient({ baseUrl: environment.baseUrl!, fetch: (input, init = {}) => { const headers = new Headers(init.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
   cookies.set(connected, cookie);
@@ -92,12 +100,12 @@ function resultOf(body: string): Result {
 }
 
 /** Sends a message; the Tutor makes each call in turn and then asks. Returns the results the model received, one per call. */
-async function say(learner: MentatClient, projectId: string, sessionId: string, text: string, calls: Call[] = [], extra: { attachments?: { name: string; contentBase64: string }[] } = {}): Promise<Result[]> {
+async function say(learner: MentatClient, projectId: string, sessionId: string, text: string, calls: Call[] = [], extra: { attachments?: { name: string; contentBase64: string }[]; replyToEntryId?: string } = {}): Promise<Result[]> {
   const first = tutorRequests.length;
   const snapshot = await learner.getProject(projectId);
   const before = snapshot.conversation!.entries.length;
   tutorScript.push(...calls);
-  await learner.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text, ...(extra.attachments ? { attachments: extra.attachments } : {}) });
+  await learner.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text, ...(extra.attachments ? { attachments: extra.attachments } : {}), ...(extra.replyToEntryId ? { replyToEntryId: extra.replyToEntryId } : {}) });
   await expect.poll(() => tutorRequests.length - first, { timeout: 60_000 }).toBe(calls.length + 1);
   await expect.poll(async () => (await learner.getProject(projectId)).conversation!.entries.length, { timeout: 30_000 }).toBeGreaterThanOrEqual(before + 2);
   await expect.poll(async () => (await learner.getProject(projectId)).conversation!.status, { timeout: 30_000 }).toBe('idle');
@@ -340,6 +348,76 @@ describe('T17 history tools', () => {
     expect(outcome).toMatchObject({ targetId: 't1', level: 1, result: 'Corretta' });
     const serialized = JSON.stringify(read);
     for (const secret of ['LEFT JOIN', 'INNER JOIN', 'Quale join conserva', 'criteri', 'correct', 'solution', 'rispostaDiRiferimento']) expect(serialized).not.toContain(secret);
+  }, 400_000);
+
+  it('pages the log of a long session by cursor, and the Tutor still receives all of it', async () => {
+    const { projectId, sessionId } = await plain(client, 'Sessione lunga');
+    await say(client, projectId, sessionId, 'Messaggio iniziale-unico');
+    for (let number = 1; number < 26; number += 1) await say(client, projectId, sessionId, `Messaggio ${number}`);
+    // 26 messages and 26 answers: 52 entries, 50 in the snapshot.
+    const snapshot = (await client.getProject(projectId)).conversation!;
+    expect(snapshot.entries).toHaveLength(50);
+    expect(snapshot.entries.at(-1)!.text).toBe('Cosa ricordi?');
+    expect(snapshot.olderCursor).toBe(snapshot.entries[0]!.seq);
+    expect(snapshot.entries.map((entry) => entry.seq)).toEqual([...snapshot.entries.map((entry) => entry.seq)].sort((first, second) => first - second));
+    // The event stream carries the same latest page.
+    const events = (await client.getProjectEventHistory(projectId, undefined, 100)).events.filter((event) => event.type === 'conversation_updated');
+    expect(events.length).toBeGreaterThan(0);
+    for (const event of events) expect((event.data as { entries: unknown[] }).entries.length).toBeLessThanOrEqual(50);
+
+    const first = await client.getConversationPage(projectId, { sessionId, before: snapshot.olderCursor!, limit: 1 });
+    expect(first.entries).toHaveLength(1);
+    expect(first.entries[0]!.seq).toBeLessThan(snapshot.olderCursor!);
+    expect(first.olderCursor).toBe(first.entries[0]!.seq);
+    const last = await client.getConversationPage(projectId, { sessionId, before: first.olderCursor!, limit: 5 });
+    expect(last.entries).toHaveLength(1);
+    expect(last.entries[0]!.text).toBe('Messaggio iniziale-unico');
+    expect(last.olderCursor).toBeUndefined();
+    const everything = [...last.entries, ...first.entries, ...snapshot.entries];
+    expect(everything).toHaveLength(52);
+    expect(new Set(everything.map((entry) => entry.entryId)).size).toBe(52);
+
+    // The Tutor's context is built from the whole log, not from the page the learner sees.
+    expect(contextEntries(tutorRequests.at(-1)!).some((entry) => entry.text === 'Messaggio iniziale-unico')).toBe(true);
+
+    // Only the owner reads it, and the cursor must be a number.
+    const created = await client.createAccount({ email: 't17-pages@example.test', password: 'a-long-t17-pages-password', birthYear: 1993 });
+    const login = await fetch(`${environment.baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: created.email, password: 'a-long-t17-pages-password' }) });
+    const route = `${environment.baseUrl}/api/projects/${projectId}/conversation?sessionId=${sessionId}&before=${snapshot.olderCursor}`;
+    expect((await fetch(route, { headers: { cookie: login.headers.get('set-cookie')?.split(';', 1)[0] ?? '' } })).status).toBe(404);
+    expect((await fetch(route)).status).toBe(401);
+    expect((await fetch(`${environment.baseUrl}/api/projects/${projectId}/conversation?sessionId=${sessionId}&before=abc`, { headers: { cookie: cookies.get(client)! } })).status).toBe(400);
+  }, 400_000);
+
+  it('marks a question open once the conversation goes past it, and «Rispondi» links the answer to it only while it is open', async () => {
+    const { id, sessionId } = await roadmapProject('Domande aperte');
+    await say(client, id, sessionId, 'Parliamo di join');
+    const entries = async () => (await client.getProject(id)).conversation!.entries;
+    const question = (await entries()).find((entry) => entry.action === 'ask')!;
+    // The question the learner is expected to answer next is the current turn, not an open question.
+    expect(question.open).toBeUndefined();
+
+    // Leaving the node and coming back resumes the session: the question was never answered.
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'subquery' });
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'joins', sessionId });
+    await expect.poll(async () => (await entries()).find((entry) => entry.entryId === question.entryId)?.open).toBe(true);
+    expect((await entries()).filter((entry) => entry.open)).toHaveLength(1);
+
+    await say(client, id, sessionId, 'Rispondo adesso', [], { replyToEntryId: question.entryId });
+    const answer = (await entries()).find((entry) => entry.text === 'Rispondo adesso')!;
+    expect(answer.replyToEntryId).toBe(question.entryId);
+    expect((await entries()).some((entry) => entry.open)).toBe(false);
+    // The Tutor sees the link.
+    expect(contextEntries(tutorRequests.at(-1)!).find((entry) => entry.text === 'Rispondo adesso')?.replyToEntryId).toBe(question.entryId);
+
+    // The same question cannot be answered twice, and neither can the one still being asked, a learner message or a stranger.
+    const rejected = async (replyToEntryId: string) => client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 3, text: 'Ancora', replyToEntryId }).then(() => 'accepted', (error: unknown) => (error as { code?: string }).code);
+    const current = (await entries()).filter((entry) => entry.action === 'ask').at(-1)!;
+    expect(current.entryId).not.toBe(question.entryId);
+    expect(await rejected(question.entryId)).toBe('conflict');
+    expect(await rejected(current.entryId)).toBe('conflict');
+    expect(await rejected(answer.entryId)).toBe('conflict');
+    expect(await rejected(crypto.randomUUID())).toBe('conflict');
   }, 400_000);
 
   it('counts every history read in the turn cap, and a refused call is not executed', async () => {
