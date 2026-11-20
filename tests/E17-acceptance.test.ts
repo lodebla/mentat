@@ -244,7 +244,7 @@ describe('E17 acceptance: archiving an attachment retires and replaces the items
   const impact = async (projectId: string, attachmentId: string) => {
     const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/attachments/${attachmentId}/archive-impact`);
     expect(response.status).toBe(200);
-    return await response.json() as { replacedExercises: number };
+    return await response.json() as { replacedExercises: number; openExercises: string[] };
   };
   const archive = (projectId: string, attachmentId: string) => authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/commands/archive_attachment`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ commandId: newCommandId(), attachmentId }),
@@ -295,6 +295,24 @@ describe('E17 acceptance: archiving an attachment retires and replaces the items
     expect(evaluated).toMatchObject({ phase: 'evaluated', evidence: { outcome: 'pass' } });
     expect(evaluated.item?.codeExcerpts).toEqual(shown);
     expect(JSON.stringify(evaluated.item?.codeExcerpts)).toContain(NOTE_MARKER);
+    for (const request of roleRequests.slice(mark)) expect(request.body).not.toContain(NOTE_MARKER);
+  }, 600_000);
+
+  it('evaluates on the passages already shown an answer given before the archive and not yet evaluated, without losing it', async () => {
+    const { projectId, attachment, opened } = await citedAttachment('Archiviazione con valutazione in attesa');
+    const shown = (await client.getExercise(projectId, opened)).item?.codeExcerpts;
+    // The answer is in; its evaluation starts when the difficulty is closed, so the archive lands in between.
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: opened, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+    expect((await client.getExercise(projectId, opened)).phase).toBe('difficulty_pending');
+    expect(await impact(projectId, attachment.attachmentId)).toMatchObject({ openExercises: [opened] });
+    const mark = roleRequests.length;
+    expect((await archive(projectId, attachment.attachmentId)).status).toBeLessThan(300);
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: opened, choice: 'easy' });
+    await expect.poll(async () => (await client.getExercise(projectId, opened)).phase, { timeout: 30_000 }).toBe('evaluated');
+    const evaluated = await client.getExercise(projectId, opened);
+    expect(evaluated).toMatchObject({ evidence: { outcome: 'pass' }, answer: { kind: 'answer', response: { selectedOptionIds: ['o1'] } } });
+    expect(evaluated.item?.codeExcerpts).toEqual(shown);
+    expect(await wholeHistory(projectId)).not.toContain('exercise_evaluation_failed');
     for (const request of roleRequests.slice(mark)) expect(request.body).not.toContain(NOTE_MARKER);
   }, 600_000);
 
