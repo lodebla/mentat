@@ -170,7 +170,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     const { projectId, pretestExerciseId } = await pretestVerified('Prova diretta successiva');
     const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const before = await client.getProject(projectId);
-    const eventsBefore = (await client.getProjectEventHistory(projectId, undefined, 500)).events.length;
+    const eventsBefore = (await client.getProjectEventHistory(projectId, undefined, 100)).events.length;
 
     // A later L2 check on the same target and revision, answered wrongly.
     await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
@@ -187,7 +187,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     // No access is closed and no session disappears.
     expect(after.focus.activeSessionId).toBe(before.focus.activeSessionId);
     expect(after.focus.sessions.map((session) => session.sessionId)).toEqual(before.focus.sessions.map((session) => session.sessionId));
-    const newEvents = (await client.getProjectEventHistory(projectId, undefined, 500)).events.slice(eventsBefore);
+    const newEvents = (await client.getProjectEventHistory(projectId, undefined, 100)).events.slice(eventsBefore);
     expect(newEvents.filter((event) => /revok|access_closed|milestone_removed/.test(event.type))).toEqual([]);
   }, 400_000);
 

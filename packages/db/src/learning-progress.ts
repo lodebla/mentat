@@ -82,13 +82,20 @@ export async function readPretestOrientations(client: Queryable, projectId: stri
   const queriedConceptIds = [...new Set(administrations.rows
     .map(({ target_id }) => proposal.targets.find((target) => target.id === target_id)?.conceptId)
     .filter((conceptId): conceptId is string => Boolean(conceptId)))];
-  const evidence = (await readProjectEvidence(client, projectId)).filter(({ administrationId }) => pretestIds.has(administrationId));
+  // Direct checks evaluated after the pretest began correct the orientation: on the same target and revision the newest prevails
+  // (the order of the evaluation facts decides, not the clock).
+  const allEvidence = await readProjectEvidence(client, projectId);
+  const pretestEvidence = allEvidence.filter(({ administrationId }) => pretestIds.has(administrationId));
+  const startedSeq = pretestEvidence.length ? Math.min(...pretestEvidence.map(({ sequence }) => sequence)) : undefined;
+  const evidence = startedSeq === undefined ? pretestEvidence
+    : allEvidence.filter(({ administrationId, sequence }) => pretestIds.has(administrationId) || sequence > startedSeq);
   return classifyPretest({
     roadmap: proposal, runId: run.rows[0].id, queriedConceptIds, now,
     responses: evidence.map((entry) => ({
       evidenceId: entry.id, targetId: entry.targetId, targetRevision: entry.targetRevision, level: entry.level,
       verdict: entry.verdict, response: entry.response, observedAt: entry.answeredAt, validity: 'active' as const,
-      afterClarification: entry.afterClarification,
+      afterClarification: entry.afterClarification, administrationId: entry.administrationId, sequence: entry.sequence,
+      source: pretestIds.has(entry.administrationId) ? 'pretest' as const : 'exercise' as const,
     })),
   });
 }
