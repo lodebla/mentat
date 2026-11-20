@@ -4,7 +4,6 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { ProjectSnapshot } from '../packages/contract/src/index';
 import { activateLearningSession, createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -61,8 +60,6 @@ async function studying(topic: string): Promise<{ id: string; sessionId: string 
   const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
   return { id, sessionId: activation.refs.sessionId! };
 }
-
-const active = (snapshot: ProjectSnapshot) => snapshot.focus.sessions.filter((session) => session.status === 'active');
 
 describe('FIXT14: node change findings', () => {
   beforeAll(async () => {
