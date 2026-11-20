@@ -1,11 +1,12 @@
 'use client';
 
-import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useContext, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { StaticArtifact, TutorBlock } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { StaticArtifactDisplay } from './static-artifact';
 import { useArtifactState } from './artifact-state';
 import { CodeCitations } from './code-citations';
+import { ArtifactsReadOnly } from './artifact-read-only';
 
 const BLOCK_LABELS = { steps: 'Spiegazione a passi', compare: 'Confronto', predict: 'Previsione' } as const;
 
@@ -39,6 +40,7 @@ export function EntryArtifacts({ artifacts, projectId }: { artifacts: readonly (
 function PredictBlock({ block, projectId }: { block: Extract<TutorBlock, { type: 'predict' }>; projectId: string }) {
   const client = useMemo(() => new MentatClient(), []);
   const group = useId();
+  const readOnly = useContext(ArtifactsReadOnly);
   const [selected, setSelected] = useState<number | null>(null);
   const [state, setState] = useState<{ kind: 'idle' } | { kind: 'saving' } | { kind: 'saved'; choice: number } | { kind: 'error'; message: string }>({ kind: 'idle' });
   // A repeated attempt for the same option is the same command, so it can never record two choices.
@@ -46,7 +48,7 @@ function PredictBlock({ block, projectId }: { block: Extract<TutorBlock, { type:
   const choice = block.choice ?? (state.kind === 'saved' ? state.choice : undefined);
   const locked = choice !== undefined;
   const confirm = () => {
-    if (selected === null || locked) return;
+    if (selected === null || locked || readOnly) return;
     if (command.current?.choice !== selected) command.current = { choice: selected, commandId: newCommandId() };
     setState({ kind: 'saving' });
     client.recordArtifactInteraction(projectId, { commandId: command.current.commandId, artifactId: block.artifactId, choice: selected }).then(
@@ -56,7 +58,7 @@ function PredictBlock({ block, projectId }: { block: Extract<TutorBlock, { type:
   };
   return <div role="group" aria-labelledby={`${group}-question`}>
     <p id={`${group}-question`}><strong>{block.question}</strong></p>
-    <fieldset disabled={locked || state.kind === 'saving'} style={{ minWidth: 0 }}>
+    <fieldset disabled={locked || readOnly || state.kind === 'saving'} style={{ minWidth: 0 }}>
       <legend>Scegli la tua previsione</legend>
       {block.options.map((option, index) => <label key={`${index}:${option}`} style={{ display: 'block', overflowWrap: 'anywhere' }}>
         <input type="radio" name={group} value={index + 1} checked={locked ? choice === index + 1 : selected === index + 1} onChange={() => setSelected(index + 1)} /> {option}
@@ -64,7 +66,7 @@ function PredictBlock({ block, projectId }: { block: Extract<TutorBlock, { type:
     </fieldset>
     {locked
       ? <p role="status">Previsione bloccata: hai scelto «{block.options[choice - 1]}».</p>
-      : <button type="button" onClick={confirm} disabled={selected === null || state.kind === 'saving'}>Conferma la previsione</button>}
+      : <button type="button" onClick={confirm} disabled={selected === null || readOnly || state.kind === 'saving'}>Conferma la previsione</button>}
     {state.kind === 'saving' && <p role="status">Sto salvando la previsione…</p>}
     {state.kind === 'error' && <p role="alert">{state.message}</p>}
     {block.reveal && <section aria-label="Risultato" style={{ maxWidth: '100%' }}>
@@ -76,6 +78,7 @@ function PredictBlock({ block, projectId }: { block: Extract<TutorBlock, { type:
 
 function StepsBlock({ block, projectId }: { block: Extract<TutorBlock, { type: 'steps' }>; projectId: string }) {
   const client = useMemo(() => new MentatClient(), []);
+  const readOnly = useContext(ArtifactsReadOnly);
   // The step the learner reached is the latest ArtifactEvent, also from other tabs: it is shown at once and an older confirmation never moves it back.
   const state = useArtifactState<number>({
     confirmed: block.step === undefined ? undefined : { value: block.step, version: block.version ?? 0 },
@@ -88,7 +91,7 @@ function StepsBlock({ block, projectId }: { block: Extract<TutorBlock, { type: '
   const total = block.steps.length;
   const current = block.steps[step - 1]!;
   const go = (next: number) => {
-    if (next < 1 || next > total || next === state.current()) return;
+    if (readOnly || next < 1 || next > total || next === state.current()) return;
     state.change(() => next);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -101,8 +104,8 @@ function StepsBlock({ block, projectId }: { block: Extract<TutorBlock, { type: '
     {current.citations && <CodeCitations citations={current.citations} projectId={projectId} />}
     {current.artifacts?.map((artifact) => <StaticArtifactDisplay key={artifact.artifactId} artifact={artifact} />)}
     <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-      <button type="button" onClick={() => go(state.current() - 1)} disabled={step === 1}>Indietro</button>
-      <button type="button" onClick={() => go(state.current() + 1)} disabled={step === total}>Avanti</button>
+      <button type="button" onClick={() => go(state.current() - 1)} disabled={readOnly || step === 1}>Indietro</button>
+      <button type="button" onClick={() => go(state.current() + 1)} disabled={readOnly || step === total}>Avanti</button>
     </div>
     {state.unsaved && <p role="status">Il passo raggiunto non è stato salvato: lo ritroverai dall’ultimo salvato.</p>}
   </div>;

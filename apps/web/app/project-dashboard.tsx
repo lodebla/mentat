@@ -207,6 +207,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         minimumSnapshotSeq.current.get(event.projectId) ?? 0, event.seq,
       ));
       pendingFocusCommands.current.delete(event.projectId);
+      // The conversation a tab kept showing read-only is a copy of what was just erased: it goes with it.
+      setAway((current) => { if (!current.has(event.projectId)) return current; const next = new Map(current); next.delete(event.projectId); return next; });
       setProjectSnapshots((current) => {
         const next = new Map(current);
         next.delete(event.projectId);
