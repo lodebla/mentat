@@ -22,6 +22,9 @@ const newGate = (): Gate => ({ entered: Promise.withResolvers<void>(), release: 
 /** One entry per Reviewer call, in order: the call waits until the gate is released (no entry: it answers at once). */
 let verdictGates: Gate[] = [];
 const verdictRequests: string[] = [];
+/** Every call of the preparation roles (draft, solver, decision), and the decision calls held for one preparation. */
+const generatorCalls: { name: string; text: string }[] = [];
+let decisionHold: { workId: string; gates: Gate[] } | null = null;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -116,6 +119,7 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
         const text = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
           ? JSON.parse(text) as { itemId?: string; level?: number; draft?: object } : {} as { itemId?: string; level?: number; draft?: object };
+        if (name === 'submit_exercise_draft' || name === 'submit_solver_feedback' || name === 'submit_exercise_decision') generatorCalls.push({ name, text });
         let output: unknown;
         if (name === 'propose_roadmap') output = {
           version: '1',
@@ -139,7 +143,11 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
           if (gate) { gate.entered.resolve(); await gate.release.promise; }
           output = { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
         }
-        else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
+        else {
+          const gate = decisionHold && text.includes(decisionHold.workId) ? decisionHold.gates.shift() : undefined;
+          if (gate) { gate.entered.resolve(); await gate.release.promise; }
+          output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
+        }
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
         response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
         response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
@@ -315,5 +323,25 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
     expect(memory.rows.map((row) => row.target_revision)).toEqual(['1']);
     const snapshots = await database.pool.query<{ target_revision: string }>('SELECT target_revision FROM memory_snapshots WHERE exercise_id = $1', [exerciseId]);
     expect(snapshots.rows).toEqual([{ target_revision: '1' }]);
+  }, 400_000);
+
+  it('a worker that stops while the Reviewer decides on a preparation reuses the stored draft and solver output and repeats only the decision', async () => {
+    const { id } = await administered('Preparazione interrotta', 1);
+    // The next decision call is the one of this preparation (the pool has settled and nothing else is being prepared).
+    const hold = { workId: '', gates: [newGate()] };
+    decisionHold = hold;
+    const receipt = await client.prepareExercise(id, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const workId = receipt.workId;
+    await hold.gates[0]!.entered.promise;
+    decisionHold = null;
+    await environment.killWorkers();
+    await environment.startWorker();
+    const preparation = await eventually(async () => (await client.getProject(id)).exercisePreparations?.find((entry) => entry.workId === workId), (entry) => entry?.status !== 'pending', 'The preparation did not end.');
+    expect(preparation).toMatchObject({ status: 'admitted' });
+    const calls = (name: string) => generatorCalls.filter((call) => call.name === name && call.text.includes(workId)).length;
+    expect({ draft: calls('submit_exercise_draft'), solver: calls('submit_solver_feedback'), decision: calls('submit_exercise_decision') }).toEqual({ draft: 1, solver: 1, decision: 2 });
+    const attempts = await database.pool.query<{ role: string; status: string }>('SELECT role, status FROM provider_attempts WHERE exercise_preparation_work_id = $1 ORDER BY attempt_number', [workId]);
+    expect(attempts.rows.map((row) => `${row.role}:${row.status}`)).toEqual(['exercise_generator:received', 'solver:received', 'reviewer:uncertain', 'reviewer:received']);
+    expect(Number((await database.pool.query<{ n: string }>('SELECT count(*) AS n FROM exercise_preparations WHERE project_id = $1 AND item_id IS NOT NULL AND work_id = $2', [id, workId])).rows[0]!.n)).toBe(1);
   }, 400_000);
 });
