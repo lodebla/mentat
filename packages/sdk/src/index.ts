@@ -682,6 +682,8 @@ export class MentatClient {
   async contestEvaluation(projectId: string, input: ContestEvaluationRequest): Promise<CommandReceipt> {
     if (!Value.Check(ContestEvaluationRequestSchema, input)) throw new TypeError('Invalid contest-evaluation command.');
     return this.projectCommand(projectId, 'contest_evaluation', input);
+  }
+
   /** What archiving an attachment would replace, to show before the confirmation. */
   async getAttachmentArchiveImpact(projectId: string, attachmentId: string): Promise<AttachmentArchiveImpact> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}/archive-impact`, { method: 'GET' }, AttachmentArchiveImpactSchema);
