@@ -87,6 +87,8 @@ export interface TestEnvironmentOptions {
   readonly compactionThresholdEntries?: number;
   /** Days in which the «Riformula» choices are counted (the installation default otherwise). */
   readonly rephraseWindowDays?: number;
+  /** Further limits of the installation to override, merged over `config/limits.json`. */
+  readonly limits?: Readonly<Record<string, unknown>>;
   readonly smtp?: {
     readonly url: string;
     readonly from: string;
@@ -154,6 +156,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   const limitOverrides = {
     ...(options.compactionThresholdEntries === undefined ? {} : { compactionThresholdEntries: options.compactionThresholdEntries }),
     ...(options.rephraseWindowDays === undefined ? {} : { rephraseWindowDays: options.rephraseWindowDays }),
+    ...options.limits,
   };
   if (Object.keys(limitOverrides).length > 0) {
     const base = JSON.parse(readFileSync(process.env.MENTAT_LIMITS_FILE || resolve(repositoryRoot, 'config/limits.json'), 'utf8')) as Record<string, unknown>;

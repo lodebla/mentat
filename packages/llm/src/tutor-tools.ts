@@ -116,6 +116,29 @@ export const REPOSITORY_TUTOR_TOOLS: readonly TutorToolDefinition[] = [
   { name: 'search_code', kind: 'internal', description: 'Cerca nella copia corrente e negli allegati attivi: massimo 50 risultati, senza esclusi o duplicati alias.', parameters: SearchCodeArgsSchema },
 ];
 
+const HistoryScope = Type.String({ minLength: 1, maxLength: 64, description: '«project» (default: questo progetto), «all» (tutti i tuoi progetti raggiungibili) o l’ID di un progetto.' });
+const HistoryDate = Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}(T[0-9:.+Z-]+)?$', description: 'Data ISO, per esempio 2026-03-01.' });
+const HistoryLimit = Type.Integer({ minimum: 1 });
+export const ListSessionsArgsSchema = Type.Object({ scope: Type.Optional(HistoryScope), limit: Type.Optional(HistoryLimit) }, { additionalProperties: false });
+export const SearchHistoryArgsSchema = Type.Object({
+  query: Type.String({ minLength: 1, maxLength: 512 }), scope: Type.Optional(HistoryScope), from: Type.Optional(HistoryDate), to: Type.Optional(HistoryDate), limit: Type.Optional(HistoryLimit),
+}, { additionalProperties: false });
+export const ReadHistoryArgsSchema = Type.Object({
+  sessionId: Type.String({ minLength: 1, maxLength: 64 }), before: Type.Optional(Type.Integer({ minimum: 1 })), after: Type.Optional(Type.Integer({ minimum: 0 })), limit: Type.Optional(HistoryLimit),
+}, { additionalProperties: false });
+export type ListSessionsArgs = Static<typeof ListSessionsArgsSchema>;
+export type SearchHistoryArgs = Static<typeof SearchHistoryArgsSchema>;
+export type ReadHistoryArgs = Static<typeof ReadHistoryArgsSchema>;
+
+/** The history tools: only the Tutor receives them, never a generator. Each call counts against the turn's read cap. */
+export const HISTORY_TUTOR_TOOLS: readonly TutorToolDefinition[] = [
+  { name: 'list_sessions', kind: 'internal', description: 'Elenca le sessioni di studio recenti (la più recente per prima) con progetto, nodo, date, numero di messaggi e riassunto di continuità, nel progetto corrente o in tutti i tuoi progetti raggiungibili.', parameters: ListSessionsArgsSchema },
+  { name: 'search_history', kind: 'internal', description: 'Cerca nel testo dei messaggi passati (rilevanza, filtri per progetto e date, estratto di circa 300 caratteri). Restituisce voce, sessione, nodo, data e autore: per leggere intorno a un risultato usa read_history con il suo seq.', parameters: SearchHistoryArgsSchema,
+    refine: (args: SearchHistoryArgs) => args.from !== undefined && args.to !== undefined && args.from > args.to ? 'from non può essere successivo a to' : undefined },
+  { name: 'read_history', kind: 'internal', description: 'Leggi le voci di una sessione passata, in ordine, senza cursore le più recenti: «before» o «after» (seq di una voce) leggono prima o dopo quella voce. Allegati e fonti di altri progetti compaiono solo come segnaposto.', parameters: ReadHistoryArgsSchema,
+    refine: (args: ReadHistoryArgs) => args.before !== undefined && args.after !== undefined ? 'usa before oppure after, non entrambi' : undefined },
+];
+
 export type CodeRefArgs = Static<typeof CodeRefSchema>;
 export type Presentation = Static<typeof PresentationSchema>;
 export type StaticArtifactRequest = Static<typeof StaticArtifactRequestSchema>;

@@ -908,6 +908,8 @@ export const SendTutorMessageRequestSchema = Type.Object({
   attachments: Type.Optional(Type.Array(AttachmentUploadSchema)),
   /** The offer chosen with «Spiegami di nuovo questo»: the Tutor answers this message with an explanation only. */
   explainAgain: Type.Optional(ExplainAgainOfferSchema),
+  /** The open question this message answers («Rispondi»): an `ask` of this session that nobody answered and the conversation went past. */
+  replyToEntryId: Type.Optional(UuidSchema),
 }, { additionalProperties: false });
 /**
  * Identity of anything that comes from an attachment. The original file has `derivation: 'original'`;
@@ -1087,6 +1089,8 @@ export const ConversationEntrySchema = Type.Object({
   /** A learner message held behind an exercise the Tutor started. */
   deliveryNote: Type.Optional(Type.Literal('arriverà dopo l’esercizio')),
   replyToEntryId: Type.Optional(UuidSchema),
+  /** A Tutor question nobody answered, which the conversation went past: «Rispondi» answers it. Shown plainly, never counted or repeated. */
+  open: Type.Optional(Type.Literal(true)),
   /** The entry a «Riformula» choice (learner) or its new explanation (Tutor) refers to; the original itself is never changed. */
   rephraseOf: Type.Optional(UuidSchema),
   /** On the learner entry of a «Riformula» choice. */
@@ -1105,6 +1109,8 @@ export const ConversationSchema = Type.Object({
   reads: Type.Optional(Type.Array(Type.Object({ turnId: UuidSchema, sources: Type.Array(Type.String()) }, { additionalProperties: false }))),
   // Where a suspended session was resumed: the separator sits after the entries with a smaller `seq`.
   resumptions: Type.Optional(Type.Array(Type.Object({ seq: Type.Integer({ minimum: 1 }), suspendedAt: Type.String(), label: Type.String() }, { additionalProperties: false }))),
+  /** The log is paginated: `entries` are the latest ones, and this is the `before` cursor of the page of older entries (absent when there are none). */
+  olderCursor: Type.Optional(Type.Integer({ minimum: 1 })),
   entries: Type.Array(ConversationEntrySchema),
 }, { additionalProperties: false });
 export type SendTutorMessageRequest = Static<typeof SendTutorMessageRequestSchema>;
@@ -1450,6 +1456,7 @@ export type AcceptedReceipt = Static<typeof AcceptedReceiptSchema>;
 export type ProjectState = Static<typeof ProjectStateSchema>;
 export type ProjectList = Static<typeof ProjectListSchema>;
 export type ProjectSnapshot = Static<typeof ProjectSnapshotSchema>;
+export type Conversation = Static<typeof ConversationSchema>;
 export type { ActivateSessionRequest, LearningSession, LearningSessionStatus, ProjectSessionFocus } from './session-focus';
 export type ProjectSummary = Static<typeof ProjectSummarySchema>;
 export type ProjectEvent = Static<typeof ProjectEventSchema>;

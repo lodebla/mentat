@@ -1,6 +1,7 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import { Type } from '@sinclair/typebox';
 import { describe, expect, it } from 'vitest';
-import { createTutorToolRegistry, summarizeArtifactSpec, type ArtifactSpec } from './tutor-tools';
+import { createTutorToolRegistry, HISTORY_TUTOR_TOOLS, summarizeArtifactSpec, type ArtifactSpec } from './tutor-tools';
 
 const registry = createTutorToolRegistry();
 const presentation = { message: 'Vediamo.' };
@@ -145,5 +146,34 @@ describe('summarizeArtifactSpec', () => {
     const summary = summarizeArtifactSpec({ type: 'predict', question: 'Cosa vede?', options: ['Nuovo', 'Vecchio'], reveal: { text: 'SEGRETO' } });
     expect(summary).toBe('Previsione: Cosa vede? Opzioni: Nuovo; Vecchio.');
     expect(summary).not.toContain('SEGRETO');
+  });
+});
+
+describe('history tools (T17)', () => {
+  const withHistory = createTutorToolRegistry().with(HISTORY_TUTOR_TOOLS);
+
+  it('are internal read-only tools, absent from the ordinary registry', () => {
+    expect(HISTORY_TUTOR_TOOLS.map((tool) => [tool.name, tool.kind])).toEqual([['list_sessions', 'internal'], ['search_history', 'internal'], ['read_history', 'internal']]);
+    for (const tool of HISTORY_TUTOR_TOOLS) expect(registry.parse(tool.name, {}).call).toEqual({ kind: 'unknown', name: tool.name });
+  });
+
+  it('accept the documented arguments and refuse the rest', () => {
+    expect(withHistory.parse('list_sessions', {}).call).toEqual({ kind: 'internal', name: 'list_sessions' });
+    expect(withHistory.parse('list_sessions', { scope: 'all', limit: 3 }).call).toEqual({ kind: 'internal', name: 'list_sessions' });
+    expect(withHistory.parse('search_history', { query: 'repliche', scope: 'all', from: '2026-03-01', to: '2026-03-31T10:00:00Z', limit: 5 }).call).toEqual({ kind: 'internal', name: 'search_history' });
+    expect(withHistory.parse('read_history', { sessionId: 'x', before: 10, limit: 20 }).call).toEqual({ kind: 'internal', name: 'read_history' });
+    expect(withHistory.parse('search_history', { query: '' }).call).toMatchObject({ argumentError: expect.any(String) });
+    expect(withHistory.parse('search_history', { query: 'a', from: 'ieri' }).call).toMatchObject({ argumentError: expect.any(String) });
+    expect(withHistory.parse('search_history', { query: 'a', from: '2026-04-02', to: '2026-04-01' }).call).toMatchObject({ argumentError: 'from non può essere successivo a to' });
+    expect(withHistory.parse('read_history', { sessionId: 'x', before: 3, after: 1 }).call).toMatchObject({ argumentError: 'usa before oppure after, non entrambi' });
+    expect(withHistory.parse('read_history', {}).call).toMatchObject({ argumentError: expect.any(String) });
+    expect(withHistory.parse('list_sessions', { limit: 0 }).call).toMatchObject({ argumentError: expect.any(String) });
+  });
+
+  it('are never wired into a generator: only the Tutor of the web app names them', () => {
+    const worker = new URL('../../../apps/worker/src/', import.meta.url);
+    const sources = readdirSync(worker).filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts'));
+    for (const name of sources) expect(readFileSync(new URL(name, worker), 'utf8')).not.toMatch(/HISTORY_TUTOR_TOOLS|search_history|read_history|list_sessions/);
+    expect(readFileSync(new URL('../../../apps/web/src/lib/tutor-conversation.ts', import.meta.url), 'utf8')).toContain('HISTORY_TUTOR_TOOLS');
   });
 });
