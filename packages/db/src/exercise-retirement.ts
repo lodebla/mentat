@@ -148,10 +148,9 @@ export async function retireItemsForRevisionChange(client: PoolClient, input: { 
   for (const { itemId, currentRevision } of retirements) {
     const item = pool.rows.find((row) => row.item_id === itemId)!;
     const retired = await retireItem(client, { accountId: input.accountId, projectId: input.projectId, now: input.now, causedBy: input.causedBy, replacementCommandId: randomUUID(), reason: 'revision_changed', note: null, newRevision: currentRevision, item });
-    if (retired) retiredItems += 1;
     if (retired?.replacementWorkId) queued.push(retired.replacementWorkId);
   }
-  return { retired: retiredItems, queued };
+  return queued;
 }
 
 /** Admitted pool items that cite the attachment (their embedded excerpts name it) and are not retired yet. */
