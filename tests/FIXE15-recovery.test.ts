@@ -21,9 +21,6 @@ const newGate = (): Gate => ({ entered: Promise.withResolvers<void>(), release: 
 /** One entry per Reviewer call, in order: the call waits until the gate is released (no entry: it answers at once). */
 let verdictGates: Gate[] = [];
 const verdictRequests: string[] = [];
-/** Every call of the preparation roles (draft, solver, decision), and the decision calls held for one preparation. */
-const generatorCalls: { name: string; text: string }[] = [];
-let decisionHold: { gates: Gate[] } | null = null;
 /** When set, the Reviewer finds both criteria met, quoting the learner's open answer. */
 let verdictPass = false;
 let nextPatch: unknown = null;
@@ -80,12 +77,6 @@ async function administered(topic: string, level: 1 | 2): Promise<{ id: string; 
 }
 
 const openAnswer = { kind: 'answer', response: { type: 'open_short', text: 'Ogni ordine ha una sola chiave del cliente.' } } as const;
-const closedAnswer = { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o2'] } } as const;
-
-async function eventsOf(id: string, type: string, exerciseId: string) {
-  const history = await client.getProjectEventHistory(id, undefined, 100);
-  return history.events.filter((event) => event.type === type && JSON.stringify(event.refs).includes(exerciseId));
-}
 
 /** What an evaluation leaves behind: every count must be one after it, never more. */
 async function effects(exerciseId: string) {
@@ -98,16 +89,12 @@ async function effects(exerciseId: string) {
   };
 }
 
-const answeredWithDifficulty = async (id: string, exerciseId: string, answer: typeof openAnswer | typeof closedAnswer) => {
+const answeredWithDifficulty = async (id: string, exerciseId: string, answer: typeof openAnswer) => {
   await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer });
   await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'difficulty_pending', 'Difficulty phase missing.');
   await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
 };
 
-const restarted = async () => {
-  await environment.restart();
-  client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
-};
 
 describe('FIXE15: dead owners and revisions', () => {
   beforeAll(async () => {
@@ -121,7 +108,6 @@ describe('FIXE15: dead owners and revisions', () => {
         const text = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
           ? JSON.parse(text) as { itemId?: string; level?: number; draft?: object } : {} as { itemId?: string; level?: number; draft?: object };
-        if (name === 'submit_exercise_draft' || name === 'submit_solver_feedback' || name === 'submit_exercise_decision') generatorCalls.push({ name, text });
         let output: unknown;
         if (name === 'propose_roadmap') output = {
           version: '1',
@@ -149,11 +135,7 @@ describe('FIXE15: dead owners and revisions', () => {
             ? { criteria: [{ id: 'c1', met: true, quote: 'chiave del cliente' }, { id: 'c2', met: true, quote: 'una sola' }], misconceptions: [], flags: [] }
             : { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
         }
-        else {
-          const gate = decisionHold?.gates.shift();
-          if (gate) { gate.entered.resolve(); await gate.release.promise; }
-          output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
-        }
+        else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
         response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
         response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"controlled","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
