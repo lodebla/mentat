@@ -151,18 +151,6 @@ async function poolItems(projectId: string): Promise<Map<string, unknown>> {
   return new Map(rows.rows.map((row) => [row.work_id, row.final_item]));
 }
 
-/** Every public event of the project, all pages of the history. */
-async function wholeHistory(projectId: string): Promise<string> {
-  const pages: string[] = [];
-  for (let before: number | undefined; ;) {
-    const page = await client.getProjectEventHistory(projectId, before, 100);
-    pages.push(JSON.stringify(page.events));
-    if (page.nextBefore === null) break;
-    before = page.nextBefore;
-  }
-  return pages.join('\n');
-}
-
 describe('FIXE17: an archived source never reaches the Tutor or a generator again', () => {
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), 'mentat-g14-'));
@@ -259,7 +247,9 @@ describe('FIXE17: an archived source never reaches the Tutor or a generator agai
   }, 600_000);
 
   it('finding 1: after the archive, no new Tutor request carries a passage the Tutor had cited or an excerpt of a recent evidence', async () => {
-    const { projectId, attachment } = await citedAttachment('Estratti nel contesto del Tutor');
+    const { projectId, attachment, opened } = await citedAttachment('Estratti nel contesto del Tutor');
+    // The Tutor does not talk while an exercise is open: this one is answered first (it cites the attachment, so it is also a recent evidence).
+    await closeEasy(projectId, opened);
     const sessionId = (await client.getProject(projectId)).focus.activeSessionId!;
     scripts.push([explain('replica', { message: 'Guarda la nota.', codeRefs: [{ path: 'allegati/appunti.md', startLine: 2, endLine: 2 }] })]);
     await say(projectId, sessionId, 1, 'Mostrami la nota');
