@@ -917,6 +917,16 @@ export const StopTutorReceiptSchema = Type.Object({
 }, { additionalProperties: false });
 export type StopTutorRequest = Static<typeof StopTutorRequestSchema>;
 export type StopTutorReceipt = Static<typeof StopTutorReceiptSchema>;
+/** The four forms of «Riformula». «Mostrami il codice» is added with the Repository spec on the same contract. */
+export const RephraseChoiceSchema = Type.Union([Type.Literal('shorter'), Type.Literal('example'), Type.Literal('diagram'), Type.Literal('detailed')]);
+export type RephraseChoice = Static<typeof RephraseChoiceSchema>;
+/** ↻ under a Tutor message: the choice is a learner message linked to `entryId`; the answer is appended at the end. */
+export const RephraseTutorEntryRequestSchema = Type.Object({
+  ...StartTutorRequestSchema.properties,
+  entryId: UuidSchema,
+  choice: RephraseChoiceSchema,
+}, { additionalProperties: false });
+export type RephraseTutorEntryRequest = Static<typeof RephraseTutorEntryRequestSchema>;
 /** Control values of an interactive chart: the learner's slider positions and menu choices. */
 export const ChartControlValuesSchema = Type.Record(Type.String({ minLength: 1, maxLength: 100 }), Type.Union([Type.Number(), Type.String({ maxLength: 200 }), Type.Boolean()]), { minProperties: 1, maxProperties: 3 });
 export const RecordArtifactInteractionRequestSchema = Type.Union([
@@ -1043,6 +1053,10 @@ export const ConversationEntrySchema = Type.Object({
   /** A learner message held behind an exercise the Tutor started. */
   deliveryNote: Type.Optional(Type.Literal('arriverà dopo l’esercizio')),
   replyToEntryId: Type.Optional(UuidSchema),
+  /** The entry a «Riformula» choice (learner) or its new explanation (Tutor) refers to; the original itself is never changed. */
+  rephraseOf: Type.Optional(UuidSchema),
+  /** On the learner entry of a «Riformula» choice. */
+  choice: Type.Optional(RephraseChoiceSchema),
   options: Type.Optional(Type.Array(Type.String())),
   attachmentIds: Type.Optional(Type.Array(UuidSchema)),
   artifacts: Type.Optional(Type.Array(Type.Union([TutorBlockSchema, StaticArtifactSchema]))),

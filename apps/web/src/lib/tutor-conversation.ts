@@ -11,7 +11,9 @@ import { configurationUnavailability, observationForError, readProviderSecrets }
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { enqueueWork, type WebRuntime } from './runtime';
 import { publishTutorBlock, requestStaticArtifacts } from '@mentat/db';
-import { ensureSummary } from '../../../worker/src/context-summaries';
+import { readRephraseCounts, readRephraseIntent } from '@mentat/db';
+import { REPHRASE_LABELS, type RephraseChoice } from '@mentat/engine';
+import { continuitySummary, ensureSummary } from '../../../worker/src/context-summaries';
 import { tutorConversationContext } from './tutor-context';
 import { summarizeArtifactSpec } from '@mentat/llm';
 
@@ -124,6 +126,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     configurationPending = false;
     // Outside any transaction: a failure leaves the log and the pending activity as they are and the context uncompacted.
     const compaction = await ensureSummary({ pool, vault: runtime.vault, now: () => runtime.clock.now(), signal: cancellation.signal, kind: 'compaction', accountId: turn.account_id, projectId: turn.project_id, sessionId: turn.session_id });
+    const continuity = await continuitySummary({ pool, projectId: turn.project_id, sessionId: turn.session_id, now: () => runtime.clock.now() });
     const conversation = await readConversation(pool, turn.project_id, turn.session_id);
     const project = await pool.query<{ goal: unknown; proposal: RoadmapProposal | null; has_repository: boolean }>(
       `SELECT p.goal, r.proposal, EXISTS (SELECT 1 FROM repository_sources s WHERE s.project_id=p.id AND s.current_snapshot_id IS NOT NULL) AS has_repository
@@ -164,8 +167,13 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const repository = createRepositoryReader(pool, turn.account_id, turn.project_id);
     const hasRepository = project.rows[0]?.has_repository ?? false;
     const attachments = await repository.activeAttachments();
+    const rephrase = await readRephraseIntent(pool, turn.session_id);
+    const rephraseDays = readLimits().rephraseWindowDays;
+    const rephraseCounts = Object.entries(await readRephraseCounts(pool, turn.account_id, runtime.clock.now(), rephraseDays)).map(([choice, count]) => [REPHRASE_LABELS[choice as RephraseChoice], count]);
     const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, ...(attachments.length > 0 ? { attachments } : {}), ...(returnFact ? { evento: returnFact } : {}),
-      ...await tutorConversationContext(pool, { conversation, compaction: compaction.summary, projectId: turn.project_id, now: runtime.clock.now() }) };
+      ...(rephrase ? { richiesta_riformulazione: { scelta: REPHRASE_LABELS[rephrase.choice], messaggioOriginale: rephrase.originalText } } : {}),
+      ...(rephraseCounts.length ? { riformulazioni_recenti: { giorni: rephraseDays, scelte: Object.fromEntries(rephraseCounts) } } : {}),
+      ...await tutorConversationContext(pool, { conversation, compaction: compaction.summary, continuity, projectId: turn.project_id, now: runtime.clock.now() }) };
     const confirmedReads = turn.confirmed_reads;
     let internalReads = confirmedReads.length;
     const recordRead = async (source: string, read: () => Promise<unknown>): Promise<unknown> => {
@@ -202,10 +210,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       }
       return undefined;
     };
-    const prior = await pool.query<{ action: string }>("SELECT action FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted ORDER BY seq DESC", [turn.session_id]);
+    const prior = await pool.query<{ action: string; rephrase_of: string | null }>("SELECT action, rephrase_of FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' AND NOT interrupted ORDER BY seq DESC", [turn.session_id]);
     let consecutiveExplains = 0;
     for (const entry of prior.rows) {
-      if (entry.action === 'next') continue;
+      // A rephrasing is not an ordinary explain: it neither counts nor interrupts the series.
+      if (entry.action === 'next' || entry.rephrase_of) continue;
       if (entry.action !== 'explain') break;
       consecutiveExplains++;
     }
@@ -237,7 +246,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       }).catch((error: unknown) => { partialSaveError = error; });
       return partialSave;
     };
-    const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, mode: explainAgain ? 'explain_again' : 'study', consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(), onInvocationStart: async () => {
+    const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, mode: explainAgain ? 'explain_again' : 'study', rephrase: rephrase !== null, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(), onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
         JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
         WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);
@@ -355,7 +364,9 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       // Step references are shown inside their step; the message cites only its own references.
       const resolved = await createRepositoryReader(client, turn.account_id, turn.project_id).resolveReferences(action.action === 'artifact' ? action.args.presentation : action.args);
       if (resolved.error) throw new Error(resolved.error);
-      await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb)", [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.presentation.message, action.action, options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations)]);
+      // A rephrasing is linked to the entry it redoes; a message queued during the turn is not the one this turn answers.
+      const rephrase = action.action === 'explain' ? await readRephraseIntent(client, turn.session_id) : null;
+      await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations, rephrase_of) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10)", [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.presentation.message, action.action, options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null]);
       await requestStaticArtifacts(client, { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: seq.rows[0]!.seq, now: runtime.clock.now(), requests: action.args.presentation.artifacts ?? [] });
       // An interactive chart is written by the generator from the goal: the request commits with the message, the worker publishes it.
       if (action.action === 'artifact' && action.args.artifact.type === 'interactive_chart') {

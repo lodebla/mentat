@@ -75,6 +75,8 @@ export const ActivateSessionRequestSchema = Type.Object(
     nodeId: Type.String({ minLength: 1, maxLength: 128, pattern: '\\S' }),
     sessionId: Type.Optional(Uuid),
     access: Type.Optional(Type.Union([Type.Literal('recommendation'), Type.Literal('learner_request')])),
+    /** «Rispondo “Non lo so” e cambio nodo»: the open exercise of the session being left, answered with that explicit choice only. */
+    dontKnowExerciseId: Type.Optional(Uuid),
   },
   { additionalProperties: false },
 );
