@@ -369,8 +369,8 @@ async function insertLearnerMessage(client: PoolClient, input: { projectId: stri
   await client.query(
     `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, delivery_status, reply_to_entry_id, explain_again, rephrase_of, rephrase_choice, rephrase_at)
      VALUES ($1,$2,$3,$4,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$3),'learner',$5,$6,
-       COALESCE($11::uuid, (SELECT a.id FROM (SELECT id, action, seq FROM tutor_entries WHERE session_id=$2 AND author='tutor' AND NOT interrupted ORDER BY seq DESC LIMIT 1) a
-        WHERE a.action='ask' AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id=$2 AND r.author='learner' AND r.seq>a.seq))),$7::jsonb,$8,$9,$10)`,
+       COALESCE($11::uuid, (SELECT a.id FROM tutor_entries a WHERE a.session_id=$2 AND a.action='ask'
+        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id=a.session_id AND r.author='learner' AND r.seq>a.seq) ORDER BY a.seq DESC LIMIT 1)),$7::jsonb,$8,$9,$10)`,
     [entryId, input.sessionId, input.projectId, input.turnId, input.text, input.delivery, input.explainAgain ? JSON.stringify(input.explainAgain) : null,
       input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null, input.replyToEntryId ?? null]);
   return entryId;
