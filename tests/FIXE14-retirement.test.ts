@@ -177,7 +177,7 @@ describe('FIXE14: retirement and replacement', () => {
     // A is prepared on request of the first session (no pool at level 3), shown there and retired before it is answered:
     // nothing was answered yet and no chat summary exists, so the replacement names the session only through A.
     const request = await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', level: 3 });
-    expect(request.status, 'level 3 was in the pool').toBe('accepted');
+    if (request.status !== 'accepted') throw new Error('Level 3 was in the pool: the exercise was shown at once.');
     const asked = (await settled(id)).find((entry) => entry.workId === request.workId);
     expect(asked?.status, `the preparation requested by the session ended as ${asked?.status}: ${asked?.failure}`).toBe('admitted');
     await expect.poll(async () => ((await client.getProject(id)).exercises?.length ?? 0) > 0, { timeout: 30_000 }).toBe(true);
