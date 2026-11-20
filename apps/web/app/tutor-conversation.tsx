@@ -176,7 +176,7 @@ export function TutorConversation({ snapshot, provisionals, away, onFollow }: { 
   }
   return <section aria-label="Conversazione di studio">
     <h2>Conversazione</h2>
-    <div role="status">{away && <><p>La sessione è passata a {activeTitle} in un’altra scheda.</p> <button type="button" onClick={() => onFollow(false)}>Vai alla sessione attiva</button></>}</div>
+    {away && <div role="alert"><p>La sessione è passata a {activeTitle} in un’altra scheda.</p> <button type="button" onClick={() => onFollow(false)}>Vai alla sessione attiva</button></div>}
       {!away && snapshot.conversation?.status === 'failed' && <div role="alert"><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account">Account</a></>}</p><button type="button" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
     {!sessionId ? <p>Scegli un nodo dalla mappa per iniziare.</p> : <>
       <div aria-live="polite" aria-relevant="additions text">
