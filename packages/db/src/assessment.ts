@@ -323,7 +323,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
   const evidence = await client.query<{
     id: string; outcome: string; criteria: unknown; detail: unknown; recall_outcome: string | null; fsrs_rating: number | null;
     recall_rule_version: string | null; scheduler_policy_version: string | null; engine_version: string;
-    closed_scorer_version: string | null; reviewer_version: string | null; after_clarification: boolean;
+    closed_scorer_version: string | null; reviewer_version: string | null; after_clarification: boolean; created_at: Date;
   }>('SELECT * FROM exercise_evidences WHERE exercise_id = $1', [row.id]);
   const stored = evidence.rows[0];
   if (!stored) throw new Error('An evaluated exercise has no evidence.');
@@ -331,7 +331,9 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
     `SELECT memory, policy - 'configuration' AS policy, learning, event_id, event_seq FROM memory_snapshots WHERE exercise_id = $1 ORDER BY event_seq DESC LIMIT 1`, [row.id],
   );
   const memory = snapshot.rows[0];
-  return { ...submitted, phase: 'evaluated', solution: row.item,
+  const away = row.session_id ? await client.query(
+    'SELECT 1 FROM tutor_resumptions WHERE session_id = $1 AND suspended_at <= $2 AND $2 <= resumed_at', [row.session_id, stored.created_at]) : { rowCount: 0 };
+  return { ...submitted, phase: 'evaluated', solution: row.item, ...(away.rowCount ? { arrivedWhileAway: true } : {}),
     ...(memory?.learning ? { learning: memory.learning } : {}),
     ...(memory ? { memory: memory.memory, memorySnapshot: { eventId: memory.event_id, seq: memory.event_seq, memory: memory.memory, policy: memory.policy } } : {}),
     evidence: { evidenceId: stored.id, outcome: stored.outcome, criteria: stored.criteria, detail: stored.detail,

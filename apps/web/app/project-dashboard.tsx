@@ -8,6 +8,7 @@ import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, 
 import { RoadmapReview } from './roadmap-review';
 import { learnerError } from './learner-error';
 import { RoadmapMap } from './roadmap-map';
+import type { AwayView } from './tutor-conversation';
 import { PretestPanel } from './assessment-panels';
 import { SearchExclusion } from './search-exclusion';
 import { LearnMentat } from './learn-mentat';
@@ -103,6 +104,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
   const [testerView, setTesterView] = useState<TesterViewState | null>(null);
   const [projectSnapshots, setProjectSnapshots] = useState<ReadonlyMap<string, ProjectSnapshot>>(() => new Map());
+  const snapshotsRef = useRef(projectSnapshots);
+  snapshotsRef.current = projectSnapshots;
+  // The session this tab keeps showing, read-only, after another tab moved the project to a different node.
+  const [away, setAway] = useState<ReadonlyMap<string, AwayView>>(() => new Map());
+  const ownFocusCommands = useRef(new Set<string>());
   const [provisionalTurns, setProvisionalTurns] = useState<ReadonlyMap<string, ProvisionalDisplay>>(() => new Map());
   const [resumeRequest, setResumeRequest] = useState<{ projectId: string; exerciseId: string; nonce: number } | null>(null);
   const [leaving, setLeaving] = useState<{ projectId: string; nodeId: string; sessionId?: string; access?: 'recommendation' | 'learner_request'; exerciseId: string } | null>(null);
@@ -304,6 +310,13 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       return;
     }
     if (event.type === 'conversation_updated') {
+      if (event.data.sessionId !== null) {
+        const sessionId = event.data.sessionId;
+        setAway((current) => {
+          const shown = current.get(event.projectId);
+          return shown?.sessionId === sessionId ? new Map(current).set(event.projectId, { ...shown, conversation: event.data }) : current;
+        });
+      }
       // A confirmed upload adds attachments the event's conversation only names by id: the project snapshot carries the list.
       const unknown = event.data.entries.flatMap((entry) => entry.attachmentIds ?? []).filter((attachmentId) => !knownAttachments.current.has(attachmentId));
       if (unknown.length > 0) {
@@ -339,6 +352,20 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       return;
     }
     if (event.type === 'session_switched') {
+      const shown = snapshotsRef.current.get(event.projectId);
+      const shownSession = shown?.focus.sessions.find((session) => session.sessionId === shown.focus.activeSessionId);
+      if (shown?.conversation && shownSession && shown.conversation.sessionId === shownSession.sessionId && event.data.activeSessionId !== shownSession.sessionId
+          && !(event.causedBy && ownFocusCommands.current.has(event.causedBy))) {
+        const left = { sessionId: shownSession.sessionId, nodeId: shownSession.nodeId, conversation: shown.conversation };
+        setAway((current) => current.has(event.projectId) ? current : new Map(current).set(event.projectId, left));
+      } else {
+        setAway((current) => {
+          if (current.get(event.projectId)?.sessionId !== event.data.activeSessionId) return current;
+          const next = new Map(current);
+          next.delete(event.projectId);
+          return next;
+        });
+      }
       setProvisionalTurns((current) => new Map([...current].filter(([key]) => !key.startsWith(`${event.projectId}:turn:`))));
       setProjects((current) => current.map((project) => project.projectId === event.projectId
         ? { ...project, asOfSeq: Math.max(project.asOfSeq, event.seq) }
@@ -510,6 +537,13 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     }
   }
 
+  /** The tab leaves the session it kept showing read-only: from now on it follows the active one (after a refused stale command it says so). */
+  function followActiveSession(projectId: string, stale: boolean) {
+    setAway((current) => { if (!current.has(projectId)) return current; const next = new Map(current); next.delete(projectId); return next; });
+    if (stale) setMessage('Questa scheda non era aggiornata. La vista passa alla sessione attiva.');
+    void client.getProject(projectId).then(applySnapshot).catch(() => setMessage('Ricarica il progetto per ritrovare la sessione attiva.'));
+  }
+
   /** Requests a node change and resolves with the last outcome shown to the learner. */
   async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request', dontKnowExerciseId?: string): Promise<string> {
     const snapshot = projectSnapshots.get(projectId);
@@ -531,6 +565,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           ...(dontKnowExerciseId ? { dontKnowExerciseId } : {}),
         };
     pendingFocusCommands.current.set(projectId, command);
+    ownFocusCommands.current.add(command.commandId);
+    setAway((current) => { if (!current.has(projectId)) return current; const next = new Map(current); next.delete(projectId); return next; });
     setBusy(true);
     report(`Attivazione del nodo ${destinationNodeId}…`);
     try {
@@ -869,7 +905,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
                       return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
                     }} />
-                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null} onChoose={(nodeId, access) => {
+                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null} onChoose={(nodeId, access) => {
                       const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
                       return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
                     }} />

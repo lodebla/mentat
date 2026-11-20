@@ -288,28 +288,30 @@ describe('persistent tutor conversation', () => {
   }, 60_000);
 
 
-  it('publishes the failed state when a delayed response is superseded by A to B to A', async () => {
+  it('closes a turn left running by A to B to A: its delayed response commits nothing and the resumption answers once', async () => {
     const creation = await client.createProject({ commandId: newCommandId(), topic: 'Superseded response', goal: { expectedKnowledge: 'Focus', expectedCapabilities: 'Resume sending' } });
     await waitForEvent(creation.projectId, creation.seq, 'project_created');
     const a = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
     const sent = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     streaming = { sent: sent.resolve, release: release.promise };
+    const database = createDatabase(environment.databaseUrl);
     try {
       await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: a.refs.sessionId!, expectedActivationVersion: 1, text: 'Before focus switch' });
       await sent.promise;
       await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b' });
-      const resumed = await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'node-a', sessionId: a.refs.sessionId! });
-      expect((await client.getProject(creation.projectId)).conversation?.status).toBe('responding');
+      await client.activateSession(creation.projectId, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'node-a', sessionId: a.refs.sessionId! });
+      // The break closed the old turn; the resumption starts its own, which answers while the old response is still held.
+      const turns = () => database.pool.query<{ status: string }>("SELECT status FROM tutor_turns WHERE session_id=$1 ORDER BY started_at", [a.refs.sessionId]);
+      await expect.poll(async () => (await turns()).rows.map((row) => row.status), { timeout: 30_000 }).toEqual(['failed', 'completed']);
       release.resolve();
-      await waitForEvent(creation.projectId, resumed.seq, 'conversation_updated');
       const snapshot = await client.getProject(creation.projectId);
-      expect(snapshot.conversation?.status).toBe('failed');
-      expect(snapshot.conversation?.entries.map((entry) => entry.text)).toEqual(['Before focus switch']);
+      expect(snapshot.conversation?.status).toBe('idle');
+      expect(snapshot.conversation?.entries.map((entry) => entry.author)).toEqual(['learner', 'tutor']);
       const next = await client.sendTutorMessage(creation.projectId, { commandId: newCommandId(), sessionId: a.refs.sessionId!, expectedActivationVersion: 3, text: 'After focus switch' });
       await waitForEvent(creation.projectId, next.seq, 'conversation_updated');
       expect((await client.getProject(creation.projectId)).conversation?.status).toBe('idle');
-    } finally { release.resolve(); }
+    } finally { release.resolve(); await database.pool.end(); }
   }, 60_000);
 
   it('erases durable tutor output with its project', async () => {
