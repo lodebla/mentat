@@ -168,7 +168,7 @@ export async function retireItemsForRevisionChange(client: PoolClient, input: { 
 
 /** Admitted pool items that cite the attachment (their embedded excerpts name it) and are not retired yet. */
 const citingRows = (client: Pool | PoolClient, projectId: string, attachmentId: string) => poolRows(client, projectId,
-  `position($2 in final_item::text) > 0 AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = exercise_preparations.project_id AND r.item_id = exercise_preparations.item_id)`, [attachmentId]);
+  `position($2 in final_item::text) > 0 AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = exercise_preparations.project_id AND r.item_id = exercise_preparations.item_id)`, [attachmentId.toLowerCase()]);
 
 export async function countItemsCitingAttachment(client: Pool | PoolClient, projectId: string, attachmentId: string): Promise<number> {
   return (await citingRows(client, projectId, attachmentId)).rowCount ?? 0;

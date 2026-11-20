@@ -9,10 +9,10 @@ import { countItemsCitingAttachment, retireItemsForArchivedSource } from './exer
  * already shows and is evaluated on them. Answers, embedded excerpts and evidences are never touched, and a restore does not reinstate items.
  */
 
-/** The administrations shown and not yet evaluated that hold an excerpt of the attachment. */
+/** The administrations shown and not yet evaluated that hold an excerpt of the attachment. Items embed canonical (lowercase) ids: the id given is an UUID, not a string. */
 async function openExercisesCiting(client: Pool | PoolClient, projectId: string, attachmentId: string): Promise<string[]> {
   const rows = await client.query<{ id: string }>(
-    `SELECT id FROM exercise_administrations WHERE project_id = $1 AND evaluation_status IN ('awaiting_answer', 'pending') AND position($2 in item::text) > 0 ORDER BY shown_at, id`, [projectId, attachmentId]);
+    `SELECT id FROM exercise_administrations WHERE project_id = $1 AND evaluation_status IN ('awaiting_answer', 'pending') AND position($2 in item::text) > 0 ORDER BY shown_at, id`, [projectId, attachmentId.toLowerCase()]);
   return rows.rows.map((row) => row.id);
 }
 
