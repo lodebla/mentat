@@ -47,6 +47,8 @@ export async function handleAssessmentCommand<S extends TSchema>(
   switch (outcome.kind) {
     case 'not_found':
       return errorResponse('not_found', 'The project or exercise was not found.', 404);
+    case 'forbidden':
+      return errorResponse('forbidden', outcome.message, 403);
     case 'account_blocked':
       return errorResponse(
         outcome.error,

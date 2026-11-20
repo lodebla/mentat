@@ -735,6 +735,35 @@ export const AdministerExerciseRequestSchema = Type.Object({
   testOut: Type.Optional(Type.Boolean()),
 }, { additionalProperties: false });
 export type AdministerExerciseRequest = Static<typeof AdministerExerciseRequestSchema>;
+export const RetireExerciseItemRequestSchema = Type.Object({
+  commandId: UuidV7Schema,
+  itemId: Type.String({ minLength: 1, maxLength: 200 }),
+  /** Required for a manual retirement; the server rejects a blank note with 400. */
+  note: Type.String({ maxLength: 2000 }),
+}, { additionalProperties: false });
+export type RetireExerciseItemRequest = Static<typeof RetireExerciseItemRequestSchema>;
+export const RetryItemReplacementRequestSchema = Type.Object({ commandId: UuidV7Schema, workId: UuidSchema }, { additionalProperties: false });
+export type RetryItemReplacementRequest = Static<typeof RetryItemReplacementRequestSchema>;
+export const ItemRetirementReasonSchema = Type.Union([Type.Literal('revision_changed'), Type.Literal('contested'), Type.Literal('manual'), Type.Literal('source_archived')]);
+/** Shown on the preparation that produced a retired item: the item and its evidences stay in the history, the evidences stay active. */
+export const ExerciseItemRetirementViewSchema = Type.Object({
+  reason: ItemRetirementReasonSchema,
+  note: Type.Union([Type.String(), Type.Null()]),
+  retiredAt: IsoDateTimeSchema,
+  newRevision: Type.Union([Type.String(), Type.Null()]),
+  evidenceIds: Type.Array(UuidSchema),
+}, { additionalProperties: false });
+export const ExerciseItemRetiredSchema = Type.Object({
+  itemId: Type.String({ minLength: 1 }),
+  workId: UuidSchema,
+  reason: ItemRetirementReasonSchema,
+  note: Type.Optional(Type.String()),
+  targetId: Type.String({ minLength: 1 }),
+  targetRevision: Type.String({ minLength: 1 }),
+  level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
+  retiredAt: IsoDateTimeSchema,
+  replacementWorkId: Type.Union([UuidSchema, Type.Null()]),
+}, { additionalProperties: false });
 export const ExercisePreparationViewSchema = Type.Object({
   workId: UuidSchema,
   targetId: Type.String({ minLength: 1 }),
@@ -743,12 +772,19 @@ export const ExercisePreparationViewSchema = Type.Object({
   status: Type.Union([Type.Literal('pending'), Type.Literal('admitted'), Type.Literal('hold'), Type.Literal('failed')]),
   itemId: Type.Union([Type.String(), Type.Null()]),
   failure: Type.Union([Type.String(), Type.Null()]),
+  /** Present when this preparation replaces a retired item; a held or failed one is a «sostituzione non riuscita» with `failure` as the reason. */
+  replacesItemId: Type.Optional(Type.String()),
+  /** Present when this is «Riprova generazione» of the failed replacement with this work id. */
+  retryOfWorkId: Type.Optional(UuidSchema),
+  /** Present when the item this preparation produced was retired. */
+  retirement: Type.Optional(ExerciseItemRetirementViewSchema),
 }, { additionalProperties: false });
 export const ExercisePreparationRequestedSchema = Type.Object({
   workId: UuidSchema,
   targetId: Type.String(),
   level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
   status: Type.Literal('pending'),
+  replacesItemId: Type.Optional(Type.String()),
 }, { additionalProperties: false });
 
 export const ChoosePretestRequestSchema = Type.Object({
@@ -1159,6 +1195,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('exercise_preparation_requested', ExercisePreparationRequestedSchema),
   confirmedProjectEventSchema('exercise_preparation_completed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_preparation_failed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('exercise_item_retired', ExerciseItemRetiredSchema),
   confirmedProjectEventSchema('exercise_administered', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_answer_submitted', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_difficulty_closed', ExerciseViewSchema),
