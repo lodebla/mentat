@@ -48,7 +48,7 @@ export function TutorConversation({ snapshot, provisionals, away, onFollow }: { 
     ...(shown?.sessionId === sessionId ? shown.resumptions ?? [] : []).map((resumption) => ({ seq: resumption.seq, entry: undefined, resumption })),
   ].sort((first, second) => first.seq - second.seq);
   const activeNodeId = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId;
-  const activeTitle = (snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal.concepts.find((concept) => concept.id === activeNodeId)?.title : undefined) ?? activeNodeId;
+  const activeTitle = (snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal?.concepts.find((concept) => concept.id === activeNodeId)?.title : undefined) ?? activeNodeId;
   const latest = conversation.at(-1);
   const responding = waitingAfter !== null || (shown?.sessionId === sessionId && shown.status === 'responding');
   const exercise = away ? undefined : snapshot.exercises?.filter((entry) => !entry.sessionId || entry.sessionId === sessionId).at(-1);

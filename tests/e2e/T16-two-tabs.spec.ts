@@ -93,7 +93,9 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     await second.goto('/');
     const tabs = [page, second];
     for (const tab of tabs) await tab.getByRole('button', { name: 'Apri conversazione' }).click();
-    const chats = tabs.map((tab) => tab.getByRole('region', { name: 'Conversazione di studio' }));
+    const chat1 = page.getByRole('region', { name: 'Conversazione di studio' });
+    const chat2 = second.getByRole('region', { name: 'Conversazione di studio' });
+    const chats = [chat1, chat2];
     const composer = (tab: typeof page) => tab.getByLabel('Messaggio al Tutor');
     const send = (tab: typeof page) => tab.getByRole('button', { name: 'Invia', exact: true });
 
@@ -110,8 +112,8 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     await composer(page).fill('Seconda in coda');
     await send(page).click();
     await expect.poll(async () => ((await client.getProject(projectId)).conversation?.entries ?? []).find((entry) => entry.text === 'Seconda in coda')?.delivery).toBe('queued');
-    await expect(chats[1].getByText('Seconda in coda')).toBeVisible();
-    await expect(chats[1].getByText('in coda', { exact: true })).toBeVisible();
+    await expect(chat2.getByText('Seconda in coda')).toBeVisible();
+    await expect(chat2.getByText('in coda', { exact: true })).toBeVisible();
 
     // The second tab changes node: the first one says where the session went and stays on the node left, read-only.
     await second.getByRole('button', { name: 'Indietro al progetto' }).click();
@@ -121,10 +123,10 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     await expect(page.getByRole('alert').filter({ hasText: 'La sessione è passata a Subquery in un’altra scheda.' })).toBeVisible();
     await expect(composer(page)).toBeDisabled();
     await expect(send(page)).toBeDisabled();
-    await expect(chats[0].getByText('Una domanda')).toBeVisible();
-    await expect(chats[0].getByText('Seconda in coda')).toBeVisible();
+    await expect(chat1.getByText('Una domanda')).toBeVisible();
+    await expect(chat1.getByText('Seconda in coda')).toBeVisible();
     await second.getByRole('button', { name: 'Apri conversazione' }).click();
-    await expect(chats[1].getByText('Benvenuto sulle subquery.', { exact: true })).toBeVisible();
+    await expect(chat2.getByText('Benvenuto sulle subquery.', { exact: true })).toBeVisible();
 
     // The turn still waiting at the provider answers after the change: nothing reaches the old session.
     gates.message.resolve();
@@ -132,7 +134,7 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     // «Vai alla sessione attiva» leaves the read-only view.
     await page.getByRole('button', { name: 'Vai alla sessione attiva' }).click();
     await expect(page.getByRole('alert').filter({ hasText: 'in un’altra scheda' })).toHaveCount(0);
-    await expect(chats[0].getByText('Benvenuto sulle subquery.', { exact: true })).toBeVisible();
+    await expect(chat1.getByText('Benvenuto sulle subquery.', { exact: true })).toBeVisible();
     await expect(composer(page)).toBeEnabled();
 
     // Resuming the node from the first tab: separator, one short Tutor turn that takes the queued message, and the other tab is told.
@@ -142,10 +144,10 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     await expect.poll(activeNodes).toEqual(['joins']);
     await expect.poll(async () => (await client.getProject(projectId)).focus.activeSessionId).toBe(first.refs.sessionId);
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
-    await expect(chats[0].getByRole('separator')).toContainText(/^Ripresa · sospesa il /);
-    await expect(chats[0].getByText('Riprendiamo da dove eravamo.', { exact: true })).toBeVisible();
-    await expect(chats[0].getByText('in coda', { exact: true })).toHaveCount(0);
-    await expect(chats[0].getByText('Risposta alla domanda.')).toHaveCount(0);
+    await expect(chat1.getByRole('separator')).toContainText(/^Ripresa · sospesa il /);
+    await expect(chat1.getByText('Riprendiamo da dove eravamo.', { exact: true })).toBeVisible();
+    await expect(chat1.getByText('in coda', { exact: true })).toHaveCount(0);
+    await expect(chat1.getByText('Risposta alla domanda.')).toHaveCount(0);
     expect(((await client.getProject(projectId)).conversation?.entries ?? []).find((entry) => entry.text === 'Seconda in coda')?.delivery).toBe('delivered');
     await expect(second.getByRole('alert').filter({ hasText: 'La sessione è passata a Join in un’altra scheda.' })).toBeVisible();
 
