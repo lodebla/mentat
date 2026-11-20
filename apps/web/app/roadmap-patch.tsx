@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { ProjectSnapshot, RequestRoadmapPatch } from '@mentat/contract';
+import type { ConfirmRoadmapPatch, ProjectSnapshot, RequestRoadmapPatch } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 
 type Patch = NonNullable<ProjectSnapshot['roadmapPatch']>;
@@ -68,6 +68,33 @@ export function RoadmapPatchCard({ snapshot, client, onReload }: { snapshot: Pro
     if (!snapshot.roadmap || !text.trim()) return;
     void send({ commandId: newCommandId(), expectedRoadmapVersion: snapshot.roadmap.version, ...(patch ? { expectedPatchVersion: patch.version } : {}), request: text.trim() });
   }
+  // The only confirmation: one command for the whole proposal, kept locally until a confirmed answer so a retry reuses its commandId.
+  const confirmKey = `mentat.patch-confirm.${snapshot.projectId}`;
+  const [pendingConfirm, setPendingConfirm] = useState<ConfirmRoadmapPatch | null>(null);
+  useEffect(() => {
+    const saved = localStorage.getItem(confirmKey);
+    if (saved) { try { setPendingConfirm(JSON.parse(saved) as ConfirmRoadmapPatch); } catch { localStorage.removeItem(confirmKey); } }
+  }, [confirmKey]);
+  async function confirm(command: ConfirmRoadmapPatch) {
+    setBusy(true);
+    setPendingConfirm(command);
+    localStorage.setItem(confirmKey, JSON.stringify(command));
+    try {
+      await client.confirmRoadmapPatch(snapshot.projectId, command);
+      localStorage.removeItem(confirmKey);
+      setPendingConfirm(null);
+      setMessage('Patch confermata: la roadmap è aggiornata.');
+      onReload(await client.getProject(snapshot.projectId));
+    } catch (error) {
+      if (error instanceof MentatApiError && error.status === 409) {
+        localStorage.removeItem(confirmKey);
+        setPendingConfirm(null);
+        onReload(await client.getProject(snapshot.projectId));
+        setMessage('La proposta non può più essere confermata: la roadmap o la proposta sono cambiate, oppure la struttura ha un impedimento.');
+      } else setMessage('Conferma non ricevuta. Puoi riprovare: la stessa conferma non viene applicata due volte.');
+    } finally { setBusy(false); }
+  }
+  const blocking = patch?.issues.some(({ severity }) => severity === 'blocking') ?? true;
   const names = new Map<string, string>();
   for (const structure of [snapshot.roadmap?.proposal, patch?.preview]) {
     if (!structure) continue;
@@ -87,7 +114,12 @@ export function RoadmapPatchCard({ snapshot, client, onReload }: { snapshot: Pro
         <h4>Operazioni</h4><ol>{patch.operations.map((operation, index) => <li key={index}>{describeOperation(operation, name)}</li>)}</ol>
         <h4>Effetti su target, progresso ed evidenze</h4><ul>{patch.effects.map((effect, index) => <li key={index}>{describeEffect(effect)}</li>)}</ul>
         {patch.issues.length > 0 && <><h4>Controlli della struttura</h4><ul>{patch.issues.map((issue, index) => <li key={index}><strong>{issue.severity === 'blocking' ? 'Impedimento' : 'Avviso'}:</strong> {issue.message}</li>)}</ul></>}
+        {blocking
+          ? <p>La conferma sarà possibile quando la proposta non avrà impedimenti: chiedi una modifica.</p>
+          : <button type="button" disabled={busy || !!pendingConfirm} onClick={() => void confirm({ commandId: newCommandId(), workId: patch.workId, expectedRoadmapVersion: patch.baseVersion, expectedPatchVersion: patch.version })}>Conferma</button>}
+        {pendingConfirm && <button type="button" disabled={busy} onClick={() => void confirm(pendingConfirm)}>Riprova la conferma</button>}
       </>}
+      {patch.status === 'applied' && <p>Patch applicata: roadmap alla versione {patch.appliedRoadmapVersion}. Le milestone e gli accessi precedenti restano invariati.</p>}
     </>}
     <label htmlFor={`patch-request-${snapshot.projectId}`}>{patch ? 'Chiedi una modifica' : 'Modifica del percorso'}</label>
     <textarea id={`patch-request-${snapshot.projectId}`} value={text} onChange={(event) => setText(event.target.value)} maxLength={5000} />
