@@ -35,6 +35,11 @@ li { margin-block: 0.5rem; }
 .tutor-reads summary::-webkit-details-marker { display: none; }
 .tutor-reads summary span { display: inline-block; transition: transform 0.15s; }
 .tutor-reads[open] summary span { transform: rotate(90deg); }
+/* ↻ is always shown under the latest Tutor message; under the earlier ones it emerges with the mouse or the keyboard focus (never display:none, so it stays reachable by Tab). */
+.tutor-rephrase { display: flex; flex-wrap: wrap; gap: 0.5rem; opacity: 0; }
+.tutor-rephrase button { min-width: 44px; min-height: 44px; }
+.tutor-rephrase-latest, .tutor-rephrase:has([aria-expanded="true"]), .tutor-entry:hover .tutor-rephrase, .tutor-entry:focus-within .tutor-rephrase { opacity: 1; }
+.tutor-rephrase [role="group"] { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 
 .roadmap-screen { position: fixed; inset: 0; z-index: 10; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; overflow: auto; background: #fff; padding: 1.5rem; }
 .roadmap-study { display: grid; grid-template-columns: 2fr 1fr; gap: 1.5rem; min-height: 80vh; }

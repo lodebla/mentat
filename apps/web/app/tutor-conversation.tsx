@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { ProjectSnapshot, ProviderDisclosure, SendTutorMessageRequest, StartTutorRequest, StopTutorRequest } from '@mentat/contract';
+import type { ProjectSnapshot, ProviderDisclosure, RephraseChoice, SendTutorMessageRequest, StartTutorRequest, StopTutorRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePanel } from './exercise-panel';
 import { EntryArtifacts } from './tutor-block';
 import { CodeCitations } from './code-citations';
+import { RephraseControl, RephrasedFrom } from './rephrase-control';
 import { AttachmentsView, providerRecipients } from './attachments-view';
 
 function toBase64(bytes: Uint8Array): string {
@@ -33,6 +34,7 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
   const failedMessages = useRef<SendTutorMessageRequest[]>([]);
   const retryTurnCommand = useRef<StartTutorRequest | null>(null);
   const stopCommand = useRef<StopTutorRequest | null>(null);
+  const rephraseCommand = useRef<{ key: string; commandId: string } | null>(null);
   const [stopping, setStopping] = useState(false);
   const [waitingAfter, setWaitingAfter] = useState<number | null>(null);
   const sessionId = snapshot.focus.activeSessionId;
@@ -41,6 +43,7 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
   const responding = waitingAfter !== null || (snapshot.conversation?.sessionId === sessionId && snapshot.conversation.status === 'responding');
   const exercise = snapshot.exercises?.filter((entry) => !entry.sessionId || entry.sessionId === sessionId).at(-1);
   const exerciseBlocking = exercise !== undefined && exercise.phase !== 'evaluated' && exercise.phase !== 'error';
+  const latestTutorEntry = conversation.findLast((entry) => entry.author === 'tutor' && !entry.interrupted);
   useEffect(() => {
     if (waitingAfter !== null && (snapshot.conversation?.status === 'failed' || conversation.some((entry) => entry.author === 'tutor' && entry.seq > waitingAfter))) setWaitingAfter(null);
   }, [conversation, snapshot.conversation?.status, waitingAfter]);
@@ -152,6 +155,23 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
       setMessage('Non è stato possibile fermare il Tutor. Riprova.');
     } finally { setStopping(false); }
   }
+  async function rephrase(entryId: string, choice: RephraseChoice) {
+    if (!sessionId || exerciseBlocking) return;
+    setMessage('');
+    // A failed choice is repeated with the same command until the server has taken it.
+    const key = `${sessionId}:${snapshot.focus.activationVersion}:${entryId}:${choice}`;
+    const previous = rephraseCommand.current;
+    const command = previous?.key === key ? previous : { key, commandId: newCommandId() };
+    rephraseCommand.current = command;
+    try {
+      const receipt = await client.rephraseTutorEntry(snapshot.projectId, { commandId: command.commandId, sessionId, expectedActivationVersion: snapshot.focus.activationVersion, entryId, choice });
+      rephraseCommand.current = null;
+      setWaitingAfter(receipt.seq);
+    } catch (error) {
+      if (error instanceof MentatApiError && error.status < 500) rephraseCommand.current = null;
+      setMessage('La riformulazione non è stata inviata. Riprova.');
+    }
+  }
   function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); void send(text); }
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.altKey && event.key === '.' && !event.nativeEvent.isComposing) {
@@ -168,7 +188,7 @@ export function TutorConversation({ snapshot, provisionals }: { snapshot: Projec
       {snapshot.conversation?.status === 'failed' && <div role="alert"><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account">Account</a></>}</p><button type="button" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
     {!sessionId ? <p>Scegli un nodo dalla mappa per iniziare.</p> : <>
       <div aria-live="polite" aria-relevant="additions text">
-        {conversation.map((entry) => <div key={entry.entryId} style={entry.interrupted ? { opacity: 0.65 } : undefined}><p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>{entry.interrupted && <p>risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}{entry.delivery === 'queued' && <p>{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}{entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} />}{entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />}</div>)}
+        {conversation.map((entry) => <div key={entry.entryId} className="tutor-entry" style={entry.interrupted ? { opacity: 0.65 } : undefined}>{entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={conversation.find((other) => other.entryId === entry.rephraseOf)?.text} />}<p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>{entry.interrupted && <p>risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}{entry.delivery === 'queued' && <p>{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}{entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} />}{entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />}{entry.author === 'tutor' && !entry.interrupted && !exerciseBlocking && <RephraseControl latest={entry.entryId === latestTutorEntry?.entryId} onChoose={(choice) => void rephrase(entry.entryId, choice)} />}</div>)}
       </div>
       {snapshot.conversation?.reads?.filter((read) => !provisionals.some((provisional) => provisional.state === 'reading' && provisional.turnId === read.turnId)).map((read) => <details key={read.turnId} className="tutor-reads">
         <summary>Ha letto {read.sources.length} {read.sources.length === 1 ? 'fonte' : 'fonti'} <span aria-hidden="true">▸</span></summary>

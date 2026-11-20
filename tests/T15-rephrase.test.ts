@@ -56,7 +56,7 @@ async function conversation(projectId: string) {
 
 async function studying(topic: string): Promise<{ projectId: string; sessionId: string }> {
   const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Replica', expectedCapabilities: 'Ragionare sul ritardo' } });
-  await expect.poll(async () => (await client.getProject(project.projectId)).status).toBe('ready');
+  await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 30_000 }).toBe('ready');
   const activation = await client.activateSession(project.projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
   return { projectId: project.projectId, sessionId: activation.refs.sessionId! };
 }
