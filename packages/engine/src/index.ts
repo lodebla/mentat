@@ -235,10 +235,12 @@ export type {
 export {
   DEFAULT_TUTOR_TURN_LIMITS,
   explainCountAfter,
+  REPHRASE_LABELS,
   judgeTutorResponse,
 } from './tutor-turn';
 export type {
   PedagogicalAction,
+  RephraseChoice,
   TutorRejectionReason,
   TutorToolCall,
   TutorTurnDecision,

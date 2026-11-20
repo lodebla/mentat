@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { appendProjectEvent, buildExerciseView, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import type { CodeCitation } from '@mentat/contract';
-import { DEFAULT_ATTACHMENT_LIMITS, type AcceptedAttachment, type AttachmentLimits } from '@mentat/engine';
+import { DEFAULT_ATTACHMENT_LIMITS, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
 
 type Queryable = Pool | PoolClient;
@@ -24,11 +24,40 @@ export async function readExplainAgainIntent(client: Queryable, sessionId: strin
   return answered.rowCount ? null : intent;
 }
 
+/** A «Riformula» choice: the Tutor entry to redo and the form asked for. */
+export interface RephraseRequest { readonly entryId: string; readonly choice: RephraseChoice }
+
+/**
+ * The turn answering the latest learner message is a rephrasing when that message is a «Riformula» choice. Like «Spiegami di nuovo
+ * questo», the intent is spent once the Tutor has answered: an interrupted attempt does not answer it, so a retry is still a rephrasing.
+ */
+export async function readRephraseIntent(client: Queryable, sessionId: string): Promise<(RephraseRequest & { originalText: string }) | null> {
+  const latest = await client.query<{ rephrase_of: string | null; rephrase_choice: RephraseChoice | null; original: string | null; seq: number }>(
+    `SELECT e.rephrase_of, e.rephrase_choice, o.text AS original, e.seq FROM tutor_entries e LEFT JOIN tutor_entries o ON o.id=e.rephrase_of
+     WHERE e.session_id=$1 AND e.author='learner' AND e.delivery_status='delivered' ORDER BY e.seq DESC LIMIT 1`, [sessionId]);
+  const choice = latest.rows[0];
+  if (!choice?.rephrase_of || !choice.rephrase_choice) return null;
+  const answered = await client.query("SELECT 1 FROM tutor_entries t WHERE t.session_id=$1 AND t.author='tutor' AND NOT t.interrupted AND t.seq > $2 LIMIT 1", [sessionId, choice.seq]);
+  return answered.rowCount ? null : { entryId: choice.rephrase_of, choice: choice.rephrase_choice, originalText: choice.original ?? '' };
+}
+
+/**
+ * The «Riformula» choices of the learner in the last `windowDays` days before `now` (all the learner's projects), counted by the code
+ * and passed to the Tutor. A choice stays counted for as long as its entry exists: erasing a session or project removes it.
+ */
+export async function readRephraseCounts(client: Queryable, accountId: string, now: Date, windowDays: number): Promise<Partial<Record<RephraseChoice, number>>> {
+  const since = new Date(now.getTime() - windowDays * 86_400_000);
+  const counted = await client.query<{ choice: RephraseChoice; count: string }>(
+    `SELECT e.rephrase_choice AS choice, count(*) AS count FROM tutor_entries e JOIN learning_sessions s ON s.id=e.session_id
+     WHERE s.account_id=$1 AND e.rephrase_choice IS NOT NULL AND e.rephrase_at > $2 AND e.rephrase_at <= $3 GROUP BY e.rephrase_choice`, [accountId, since, now]);
+  return Object.fromEntries(counted.rows.map((row) => [row.choice, Number(row.count)]));
+}
+
 export async function readConversation(client: Queryable, projectId: string, requestedSessionId?: string): Promise<Record<string, unknown>> {
   const active = requestedSessionId ? null : await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [projectId]);
   const sessionId = requestedSessionId ?? active?.rows[0]?.id ?? null;
-  const entries = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[] }>(
-    'SELECT id, session_id, seq, author, text, action, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations FROM tutor_entries WHERE session_id = $1 ORDER BY seq', [sessionId],
+  const entries = sessionId ? await client.query<{ id: string; session_id: string; seq: number; author: string; text: string; action: string | null; options: string[] | null; interrupted: boolean; delivery_status: string; reply_to_entry_id: string | null; stopped_by_learner: boolean; citations: CodeCitation[]; rephrase_of: string | null; rephrase_choice: RephraseChoice | null }>(
+    'SELECT id, session_id, seq, author, text, action, options, interrupted, delivery_status, reply_to_entry_id, stopped_by_learner, citations, rephrase_of, rephrase_choice FROM tutor_entries WHERE session_id = $1 ORDER BY seq', [sessionId],
   ) : { rows: [] };
   const latest = sessionId ? await client.query<{ id: string; status: string; stopped_by_learner: boolean; unavailability: string | null; retry_after_ms: number | null; completed_at: Date | null }>(
     `SELECT t.id, t.status, t.stopped_by_learner, COALESCE(t.failure_unavailability, attempt.unavailability) AS unavailability, attempt.retry_after_ms, attempt.completed_at
@@ -117,6 +146,7 @@ export async function readConversation(client: Queryable, projectId: string, req
     entries: entries.rows.map((entry) => ({ entryId: entry.id, sessionId: entry.session_id, seq: Number(entry.seq), author: entry.author, text: entry.text,
       ...(entry.interrupted ? { interrupted: true } : {}), ...(entry.stopped_by_learner ? { interruptionReason: 'fermata da te' } : {}),
       ...(entry.author === 'learner' ? { delivery: entry.delivery_status } : {}), ...(entry.author === 'learner' && entry.delivery_status === 'queued' && behindExercise ? { deliveryNote: 'arriverà dopo l’esercizio' } : {}), ...(entry.reply_to_entry_id ? { replyToEntryId: entry.reply_to_entry_id } : {}),
+      ...(entry.rephrase_of ? { rephraseOf: entry.rephrase_of } : {}), ...(entry.rephrase_choice ? { choice: entry.rephrase_choice } : {}),
       ...(entry.action ? { action: entry.action } : {}), ...(entry.options ? { options: entry.options } : {}),
       ...(attachmentIds.has(entry.id) ? { attachmentIds: attachmentIds.get(entry.id) } : {}),
       ...(entry.citations.length ? { citations: entry.citations } : {}),
@@ -183,12 +213,14 @@ export async function supersedeActiveTutorTurns(client: PoolClient, projectId: s
  * Message and attachments are one command: they are accepted together in one transaction, also when the
  * message is queued behind a running turn, or refused together before anything is saved.
  */
-export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId: string; expectedActivationVersion: number; text?: string; explainAgain?: ExplainAgainIntent; attachments?: readonly AttachmentFile[]; attachmentLimits?: AttachmentLimits; retry?: boolean; now: Date }): Promise<CommandOutcome> {
-  const { accountId, projectId, commandId, sessionId, expectedActivationVersion, text, explainAgain, attachments = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, retry = false, now } = input;
+export async function sendTutorMessage(pool: Pool, input: { accountId: string; projectId: string; commandId: string; sessionId: string; expectedActivationVersion: number; text?: string; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; attachments?: readonly AttachmentFile[]; attachmentLimits?: AttachmentLimits; retry?: boolean; now: Date }): Promise<CommandOutcome> {
+  const { accountId, projectId, commandId, sessionId, expectedActivationVersion, explainAgain, rephrase, attachments = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, retry = false, now } = input;
+  // A «Riformula» choice is a learner message in the words of the button.
+  const text = rephrase ? `↻ ${REPHRASE_LABELS[rephrase.choice]}` : input.text;
   // The command identity covers the files through their digests, not their contents.
-  const payload = { sessionId, expectedActivationVersion, ...(text === undefined ? {} : { text }), ...(explainAgain ? { explainAgain } : {}),
+  const payload = { sessionId, expectedActivationVersion, ...(text === undefined ? {} : { text }), ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}),
     ...(attachments.length ? { attachments: attachments.map((file) => ({ name: file.name, byteSize: file.bytes.byteLength, sha256: createHash('sha256').update(file.bytes).digest('hex') })) } : {}) };
-  return runCommand(pool, { accountId, projectId, commandId, commandType: retry ? 'retry_tutor' : text === undefined ? 'start_tutor' : 'send_tutor_message', payload, now }, async (scope) => {
+  return runCommand(pool, { accountId, projectId, commandId, commandType: retry ? 'retry_tutor' : rephrase ? 'rephrase_tutor_entry' : text === undefined ? 'start_tutor' : 'send_tutor_message', payload, now }, async (scope) => {
     const exercise = await scope.client.query<{ id: string }>(
       `SELECT id FROM exercise_administrations WHERE project_id = $1 AND (session_id = $2 OR session_id IS NULL)
        AND evaluation_status IN ('awaiting_answer', 'pending') ORDER BY shown_at DESC LIMIT 1`, [projectId, sessionId],
@@ -208,6 +240,12 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (version !== expectedActivationVersion) return { kind: 'stale', currentVersion: version };
     const session = await scope.client.query("SELECT id FROM learning_sessions WHERE id = $1 AND project_id = $2 AND account_id = $3 AND status = 'active'", [sessionId, projectId, accountId]);
     if (!session.rowCount) return { kind: 'not_found' };
+    if (rephrase) {
+      const target = await scope.client.query("SELECT 1 FROM tutor_entries WHERE id=$1 AND session_id=$2 AND author='tutor' AND NOT interrupted", [rephrase.entryId, sessionId]);
+      if (!target.rowCount) return { kind: 'not_found' };
+      // ↻ is no path of help during a trial, nor while the Tutor prepares one: it is refused, never held like a message.
+      if (await exerciseInFlight(scope.client, projectId, sessionId)) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: sessionId, message: 'The tutor cannot provide help during an exercise.' };
+    }
     let accepted: readonly AcceptedAttachment[] = [];
     if (attachments.length) {
       const decision = await decideProjectAttachments(scope.client, projectId, attachments, attachmentLimits);
@@ -221,7 +259,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (holdingTurn) {
       if (!retry && text === undefined) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: holdingTurn.id, message: 'The tutor is responding.' };
       if (text !== undefined) {
-        const entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId: holdingTurn.id, text, delivery: 'queued', ...(explainAgain ? { explainAgain } : {}) });
+        const entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId: holdingTurn.id, text, delivery: 'queued', now, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}) });
         await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
         const refs = { projectId, sessionId, turnId: holdingTurn.id, entryId };
         const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
@@ -257,7 +295,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     await scope.client.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at, confirmed_reads, exercise_id, trigger_key) VALUES ($1,$2,$3,$4,$5,'accepted',$6,$7::jsonb,$8,$9)", [turnId, sessionId, projectId, accountId, version, now, JSON.stringify(confirmedReads), retriedReturn?.exerciseId ?? null, retriedReturn ? `${retriedReturn.kind}:retry:${turnId}` : null]);
     await scope.client.query("UPDATE tutor_entries SET turn_id=$2, delivery_status='delivered' WHERE session_id=$1 AND delivery_status='queued'", [sessionId, turnId]);
     if (text !== undefined) {
-      entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: 'delivered', ...(explainAgain ? { explainAgain } : {}) });
+      entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: 'delivered', now, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}) });
       await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
     }
     const refs = { projectId, sessionId, turnId, ...(entryId ? { entryId } : {}) };
@@ -270,14 +308,15 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
   });
 }
 
-async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explainAgain?: ExplainAgainIntent }): Promise<string> {
+async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; now: Date }): Promise<string> {
   const entryId = randomUUID();
   await client.query(
-    `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, delivery_status, reply_to_entry_id, explain_again)
+    `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, delivery_status, reply_to_entry_id, explain_again, rephrase_of, rephrase_choice, rephrase_at)
      VALUES ($1,$2,$3,$4,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$3),'learner',$5,$6,
        (SELECT a.id FROM tutor_entries a WHERE a.session_id=$2 AND a.action='ask'
-        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id=a.session_id AND r.author='learner' AND r.seq>a.seq) ORDER BY a.seq DESC LIMIT 1),$7::jsonb)`,
-    [entryId, input.sessionId, input.projectId, input.turnId, input.text, input.delivery, input.explainAgain ? JSON.stringify(input.explainAgain) : null]);
+        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id=a.session_id AND r.author='learner' AND r.seq>a.seq) ORDER BY a.seq DESC LIMIT 1),$7::jsonb,$8,$9,$10)`,
+    [entryId, input.sessionId, input.projectId, input.turnId, input.text, input.delivery, input.explainAgain ? JSON.stringify(input.explainAgain) : null,
+      input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null]);
   return entryId;
 }
 
