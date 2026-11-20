@@ -151,6 +151,8 @@ import {
   ExerciseViewSchema,
   ReserveReviewBudgetRequestSchema,
   RetryExerciseEvaluationRequestSchema,
+  RetireExerciseItemRequestSchema,
+  RetryItemReplacementRequestSchema,
   SubmitExerciseAnswerRequestSchema,
   type AskExerciseClarificationRequest,
   type CloseExerciseDifficultyRequest,
@@ -159,6 +161,8 @@ import {
   type ExerciseView,
   type ReserveReviewBudgetRequest,
   type RetryExerciseEvaluationRequest,
+  type RetireExerciseItemRequest,
+  type RetryItemReplacementRequest,
   type SubmitExerciseAnswerRequest,
 } from '@mentat/contract';
 import { v7 as uuidv7 } from 'uuid';
@@ -636,6 +640,18 @@ export class MentatClient {
   async retryExerciseEvaluation(projectId: string, input: RetryExerciseEvaluationRequest): Promise<CommandReceipt> {
     if (!Value.Check(RetryExerciseEvaluationRequestSchema, input)) throw new TypeError('Invalid retry-exercise-evaluation command.');
     return this.projectCommand(projectId, 'retry_exercise_evaluation', input);
+  }
+
+  /** Tester action: retires a pool item for good, with a note. Queues one replacement; the item and its evidences stay in the history. */
+  async retireExerciseItem(projectId: string, input: RetireExerciseItemRequest): Promise<CommandReceipt> {
+    if (!Value.Check(RetireExerciseItemRequestSchema, input)) throw new TypeError('Invalid retire-exercise-item command.');
+    return this.projectCommand(projectId, 'retire_exercise_item', input);
+  }
+
+  /** Tester action: «Riprova generazione» for a replacement that was held or failed, as a separate tracked work. */
+  async retryItemReplacement(projectId: string, input: RetryItemReplacementRequest): Promise<CommandReceipt> {
+    if (!Value.Check(RetryItemReplacementRequestSchema, input)) throw new TypeError('Invalid retry-item-replacement command.');
+    return this.projectCommand(projectId, 'retry_item_replacement', input);
   }
 
   /** «La domanda non è chiara»: opens a clarification round on the same administration. */

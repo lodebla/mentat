@@ -145,6 +145,8 @@ export type {
   ReviewerFlag,
   ReviewerVerdict,
 } from './exercises';
+export { retirementsForRoadmapEffects } from './item-retirement';
+export type { ItemRetirementReason, RetirablePoolItem, RevisionRetirement } from './item-retirement';
 export { PRODUCTIVE_DIFFICULTY_POLICY_VERSION, selectProductiveExercise } from './selection';
 export type {
   ExerciseSelectionDecision,
