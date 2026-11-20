@@ -215,7 +215,11 @@ describe('E16: contesting a grade in depth', () => {
     expect(after.projections.targets.find((target) => target.targetId === 't1')).toMatchObject({ needsVerification: true, support: { evidenceIds: [evidenceId], qualifyingEvidenceIds: [] } });
     const focus = (await client.getProject(id)).focus;
     expect(focus.access).toEqual(before.focus.access);
-    expect(focus.availability).toEqual(before.focus.availability);
+    // Availability and progress are as they were; the only change is that the target now appears among those to be reconfirmed.
+    const withoutReconfirm = (availability: typeof focus.availability) => availability.map((node) => ({ ...node, reconfirmTargetIds: [] }));
+    expect(withoutReconfirm(focus.availability)).toEqual(withoutReconfirm(before.focus.availability));
+    expect(before.focus.availability.find((node) => node.conceptId === 'joins')?.reconfirmTargetIds).toEqual([]);
+    expect(focus.availability.find((node) => node.conceptId === 'joins')).toMatchObject({ progress: 'learned', learnedTargetCount: 1, reconfirmTargetIds: ['t1'] });
 
     // Elo is recalculated as a fact of its own, over what is still valid (nothing); the memory snapshot is written in the event's commit.
     const recalculations = await rows<{ caused_by_evidence_id: string; event_id: string; state: { observations: number } }>('SELECT * FROM elo_recalculations WHERE project_id = $1', [id]);
