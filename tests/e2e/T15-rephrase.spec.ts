@@ -17,7 +17,7 @@ let client: MentatClient;
 let projectId = '';
 let sessionId = '';
 let cookie = '';
-let generated = 0;
+const item = { itemId: 'browser-t15', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: 'Quale join conserva tutte le righe a sinistra?', options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 45, version: 1, status: 'draft' };
 const tutorScript: Call[] = [];
 let releaseArtifact: () => void = () => undefined;
 let artifactGate: Promise<void> = Promise.resolve();
@@ -28,11 +28,8 @@ test.beforeAll(async ({ baseURL }) => {
     let body = '';
     request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
     request.on('end', () => {
-      const input = JSON.parse(body) as { tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
+      const input = JSON.parse(body) as { tools: { function: { name: string } }[] };
       const names = input.tools.map((tool) => tool.function.name);
-      const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
-      const preparation = names[0] === 'submit_exercise_draft' || names[0] === 'submit_exercise_decision'
-        ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; level?: number; draft?: object } : {};
       let name = names[0]!;
       let output: unknown;
       let wait: Promise<void> = Promise.resolve();
@@ -49,13 +46,9 @@ test.beforeAll(async ({ baseURL }) => {
       ], targets: [
         { id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 },
       ], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] };
-      else if (name === 'submit_exercise_draft') {
-        generated += 1;
-        output = { item: { itemId: `t15-${preparation.targetId}-${generated}`, knowledgeTarget: preparation.targetId, targetRevision: '1', difficultyBand: 'intermediate', level: preparation.level,
-          prompt: `Completa il nome della join (${preparation.targetId} ${generated}).`, estimatedDurationSeconds: 45, version: 1, status: 'draft',
-          memoryMeasurement: 'recall', type: 'completion', ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }] } };
-      } else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
-      else output = { decision: 'keep', rationale: 'Esercizio determinabile.', unresolvedSubstantialIssue: false, item: preparation.draft };
+      else if (name === 'submit_exercise_draft') output = { item };
+      else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
+      else output = { decision: 'keep', rationale: 'Esercizio determinabile.', unresolvedSubstantialIssue: false, item };
       void wait.then(() => {
         response.writeHead(200, { 'content-type': 'text/event-stream' });
         response.write(`data: ${JSON.stringify({ id: 't15', object: 'chat.completion.chunk', created: 1, model: 't15', choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
@@ -243,7 +236,7 @@ test('during an exercise ↻ is hidden and refused, and it comes back with the r
   const focus = (await client.getProject(projectId)).focus;
   await expect(client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: focus.activationVersion, entryId: before.findLast((entry) => entry.author === 'tutor')!.entryId, choice: 'shorter' })).rejects.toMatchObject({ status: 409 });
   expect(await entries()).toEqual(before);
-  await panel.getByLabel('Spazio s1').fill('LEFT JOIN');
+  await panel.getByLabel('LEFT JOIN', { exact: true }).check();
   await panel.getByTestId('exercise-submit').click();
   await panel.getByTestId('exercise-difficulty-easy').click();
   await expect.poll(async () => ((await client.getProject(projectId)).exercises ?? []).filter((exercise) => exercise.phase === 'evaluated').length, { timeout: 30_000 }).toBe(1);
