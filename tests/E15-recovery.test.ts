@@ -337,7 +337,8 @@ describe('E15: resumption, concurrency and stops without double effects', () => 
     await environment.killWorkers();
     await environment.startWorker();
     const preparation = await eventually(async () => (await client.getProject(id)).exercisePreparations?.find((entry) => entry.workId === workId), (entry) => entry?.status !== 'pending', 'The preparation did not end.');
-    expect(preparation).toMatchObject({ status: 'admitted' });
+    const diagnostic = await database.pool.query('SELECT role, status, attempt_class, error_message FROM provider_attempts WHERE exercise_preparation_work_id = $1 ORDER BY attempt_number', [workId]);
+    expect(preparation, JSON.stringify({ preparation, attempts: diagnostic.rows })).toMatchObject({ status: 'admitted' });
     const calls = (name: string) => generatorCalls.filter((call) => call.name === name && call.text.includes(workId)).length;
     expect({ draft: calls('submit_exercise_draft'), solver: calls('submit_solver_feedback'), decision: calls('submit_exercise_decision') }).toEqual({ draft: 1, solver: 1, decision: 2 });
     const attempts = await database.pool.query<{ role: string; status: string }>('SELECT role, status FROM provider_attempts WHERE exercise_preparation_work_id = $1 ORDER BY attempt_number', [workId]);
