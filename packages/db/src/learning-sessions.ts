@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import {
   appendProjectEvent,
@@ -210,7 +210,10 @@ export async function activateLearningSession(
         if (round.rows[0]) {
           return { kind: 'conflict', conflictType: 'clarification_in_progress', factId: round.rows[0].id, message: 'A clarification of this exercise is still being answered.' };
         }
-        dontKnowWorkId = (await recordExerciseAnswer(scope.client, { exercise, projectId: input.projectId, accountId: input.accountId, commandId: input.commandId, answer: { kind: 'dont_know' }, now: input.now })).workId;
+        // The answer belongs to the node left, the change to the node reached: they carry different causes, or erasing one would
+        // take the facts of the other along (the cause is how an erasure finds the facts of a command).
+        const answerCause = createHash('sha256').update(`dont-know:${input.commandId}`).digest('hex').replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, '$1-$2-4$3-8$4-$5');
+        dontKnowWorkId = (await recordExerciseAnswer(scope.client, { exercise, projectId: input.projectId, accountId: input.accountId, commandId: answerCause, answer: { kind: 'dont_know' }, now: input.now })).workId;
       }
       const nextVersion = currentVersion + 1;
       if (previousSessionId) {
@@ -218,6 +221,10 @@ export async function activateLearningSession(
           `UPDATE learning_sessions SET status = 'suspended', suspended_at = $2
            WHERE id = $1 AND status = 'active'`,
           [previousSessionId, input.now],
+        );
+        await scope.client.query(
+          'INSERT INTO continuity_summary_requests (session_id, project_id, requested_at) VALUES ($1, $2, $3) ON CONFLICT (session_id) DO NOTHING',
+          [previousSessionId, input.projectId, input.now],
         );
       }
 
