@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type { ProjectSnapshot, ProviderDisclosure, RephraseChoice, SendTutorMessageRequest, StartTutorRequest, StopTutorRequest } from '@mentat/contract';
+import type { Conversation, ProjectSnapshot, ProviderDisclosure, RephraseChoice, SendTutorMessageRequest, StartTutorRequest, StopTutorRequest } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePanel } from './exercise-panel';
@@ -15,6 +15,16 @@ function toBase64(bytes: Uint8Array): string {
   let binary = '';
   for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
   return btoa(binary);
+}
+
+/** What a reading is shown as once done: a repository path, a past conversation or a node. */
+function readSourceLabel(source: string): string {
+  return source.startsWith('repository:') ? source.slice(11) : source.startsWith('storico:') ? `Storico: ${source.slice(8)}` : `Nodo ${source}`;
+}
+
+/** The same, while the Tutor is still reading it. */
+function sourceBeingRead(source: string): string {
+  return source.startsWith('repository:') ? source.slice(11) : source.startsWith('storico:') ? source.slice(8) : `il nodo ${source}`;
 }
 
 /** A message that was not delivered, with the very command that failed. */
@@ -44,11 +54,20 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const rephraseCommands = useRef(new Map<string, string>());
   const [stopping, setStopping] = useState(false);
   const [waitingAfter, setWaitingAfter] = useState<number | null>(null);
+  // Older pages of the log the learner asked for, and the cursor of the next one; the snapshot always carries only the latest page.
+  const [older, setOlder] = useState<{ sessionId: string | null; entries: Conversation['entries']; cursor: number | undefined } | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  // The open question the next message answers, cited above the composer.
+  const [replyTo, setReplyTo] = useState<{ entryId: string; text: string } | null>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const sessionId = away?.sessionId ?? snapshot.focus.activeSessionId;
   const shown = away ? away.conversation : snapshot.conversation;
   const conversation = shown?.sessionId === sessionId ? shown.entries : [];
+  const loadedOlder = older?.sessionId === sessionId ? older.entries : [];
+  const olderCursor = older?.sessionId === sessionId ? older.cursor : shown?.sessionId === sessionId ? shown.olderCursor : undefined;
+  const everyEntry = [...loadedOlder.filter((entry) => !conversation.some((current) => current.entryId === entry.entryId)), ...conversation];
   const items = [
-    ...conversation.map((entry) => ({ seq: entry.seq, entry, resumption: undefined })),
+    ...everyEntry.map((entry) => ({ seq: entry.seq, entry, resumption: undefined })),
     ...(shown?.sessionId === sessionId ? shown.resumptions ?? [] : []).map((resumption) => ({ seq: resumption.seq, entry: undefined, resumption })),
   ].sort((first, second) => first.seq - second.seq);
   const activeNodeId = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId;
@@ -75,7 +94,11 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       })
       .finally(() => setPending(false));
   }, [client, exerciseBlocking, sessionId, snapshot.conversation, snapshot.focus.activationVersion, snapshot.projectId]);
-  useEffect(() => { setWaitingAfter(null); setMessage(''); setUnsent([]); }, [sessionId]);
+  useEffect(() => { setWaitingAfter(null); setMessage(''); setUnsent([]); setReplyTo(null); }, [sessionId]);
+  // The question stops being open when it is answered (here or in another tab): it is no longer cited.
+  useEffect(() => {
+    if (replyTo && everyEntry.some((entry) => entry.entryId === replyTo.entryId && !entry.open)) setReplyTo(null);
+  }, [everyEntry, replyTo]);
   const firstAttachment = !snapshot.hadAttachments;
   useEffect(() => {
     if (!firstAttachment) return;
@@ -84,6 +107,17 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     return () => { mounted = false; };
   }, [client, firstAttachment]);
 
+  async function showOlder() {
+    if (!sessionId || olderCursor === undefined || loadingOlder) return;
+    setLoadingOlder(true);
+    setMessage('');
+    try {
+      const page = await client.getConversationPage(snapshot.projectId, { sessionId, before: olderCursor });
+      setOlder((current) => ({ sessionId, entries: [...page.entries, ...(current?.sessionId === sessionId ? current.entries : [])], cursor: page.olderCursor }));
+    } catch {
+      setMessage('Non è stato possibile caricare i messaggi precedenti. Riprova.');
+    } finally { setLoadingOlder(false); }
+  }
   async function send(value: string) {
     if (exerciseBlocking || !sessionId || !value.trim()) return;
     setPending(true);
@@ -94,8 +128,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       const attachments = await Promise.all(selected.map(async (file) => ({ name: file.name, contentBase64: toBase64(new Uint8Array(await file.arrayBuffer())) })));
       // A failed command is reused (same commandId) only for the very same request: same text and the same files, by name and by content.
       const previous = failedMessages.current.find((entry) => entry.sessionId === sessionId && entry.expectedActivationVersion === snapshot.focus.activationVersion && entry.text === value
-        && JSON.stringify(entry.attachments ?? []) === JSON.stringify(attachments));
-      command = previous ?? { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value, ...(attachments.length ? { attachments } : {}) };
+        && JSON.stringify(entry.attachments ?? []) === JSON.stringify(attachments) && entry.replyToEntryId === replyTo?.entryId);
+      command = previous ?? { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value, ...(attachments.length ? { attachments } : {}), ...(replyTo ? { replyToEntryId: replyTo.entryId } : {}) };
     } catch {
       setMessage('Non è stato possibile leggere i file allegati.');
       setPending(false);
@@ -119,6 +153,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     if (fromComposer) setText((current) => current === value ? '' : current);
     try {
       await client.sendTutorMessage(snapshot.projectId, command);
+      if (command.replyToEntryId) setReplyTo((current) => current?.entryId === command.replyToEntryId ? null : current);
       failedMessages.current = failedMessages.current.filter((entry) => entry.commandId !== command.commandId);
       if (withFiles) {
         setFiles([]);
@@ -126,6 +161,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       }
     } catch (error) {
       if (error instanceof MentatApiError && error.code === 'stale') onFollow(true);
+      if (error instanceof MentatApiError && error.code === 'conflict' && command.replyToEntryId) setReplyTo((current) => current?.entryId === command.replyToEntryId ? null : current);
       const retryable = !(error instanceof MentatApiError) || error.status >= 500;
       if (retryable && !failedMessages.current.some((entry) => entry.commandId === command.commandId)) failedMessages.current.push(command);
       if (fromComposer && (composerText.current === '' || composerText.current === value)) {
@@ -202,15 +238,16 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     {away && <div role="alert"><p>La sessione è passata a {activeTitle} in un’altra scheda.</p> <button type="button" onClick={() => onFollow(false)}>Vai alla sessione attiva</button></div>}
       {!away && snapshot.conversation?.status === 'failed' && <div role="alert"><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account">Account</a></>}</p><button type="button" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
     {!sessionId ? <p>Scegli un nodo dalla mappa per iniziare.</p> : <>
+      {olderCursor !== undefined && <button type="button" disabled={loadingOlder} onClick={() => void showOlder()}>Mostra messaggi precedenti</button>}
       <ArtifactsReadOnly.Provider value={away !== null}><div aria-live="polite" aria-relevant="additions text">
-        {items.map(({ seq, entry, resumption }) => resumption ? <p key={`resumption:${seq}`} role="separator"><em>Ripresa · sospesa il {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} className="tutor-entry" style={entry.interrupted ? { opacity: 0.65 } : undefined}>{entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={conversation.find((other) => other.entryId === entry.rephraseOf)?.text} />}<p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>{entry.interrupted && <p>risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}{entry.delivery === 'queued' && <p>{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}{entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} />}{entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />}{entry.author === 'tutor' && !entry.interrupted && !exerciseBlocking && !away && <RephraseControl latest={entry.entryId === latestTutorEntry?.entryId} onChoose={(choice) => void rephrase(entry.entryId, choice)} />}</div>)}
+        {items.map(({ seq, entry, resumption }) => resumption ? <p key={`resumption:${seq}`} role="separator"><em>Ripresa · sospesa il {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} className="tutor-entry" style={entry.interrupted ? { opacity: 0.65 } : undefined}>{entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={everyEntry.find((other) => other.entryId === entry.rephraseOf)?.text} />}<p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>{entry.interrupted && <p>risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}{entry.delivery === 'queued' && <p>{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}{entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} />}{entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />}{entry.open && <p className="open-question"><em>domanda aperta</em>{!exerciseBlocking && !away && <> <button type="button" aria-label={`Rispondi alla domanda: ${entry.text}`} onClick={() => { setReplyTo({ entryId: entry.entryId, text: entry.text }); composer.current?.focus(); }}>Rispondi</button></>}</p>}{entry.author === 'tutor' && !entry.interrupted && !exerciseBlocking && !away && <RephraseControl latest={entry.entryId === latestTutorEntry?.entryId} onChoose={(choice) => void rephrase(entry.entryId, choice)} />}</div>)}
       </div></ArtifactsReadOnly.Provider>
       {snapshot.conversation?.reads?.filter((read) => !provisionals.some((provisional) => provisional.state === 'reading' && provisional.turnId === read.turnId)).map((read) => <details key={read.turnId} className="tutor-reads">
         <summary>Ha letto {read.sources.length} {read.sources.length === 1 ? 'fonte' : 'fonti'} <span aria-hidden="true">▸</span></summary>
-        <ul>{read.sources.map((source, index) => <li key={`${index}:${source}`}>{source.startsWith('repository:') ? source.slice(11) : `Nodo ${source}`}</li>)}</ul>
+        <ul>{read.sources.map((source, index) => <li key={`${index}:${source}`}>{readSourceLabel(source)}</li>)}</ul>
       </details>)}
       {provisionals.filter((provisional) => provisional.state === 'reading').map((provisional) => <div key={`${provisional.turnId}:reads`} role="status">
-        {provisional.sources?.map((source, index) => <p key={`${index}:${source}`}>Sto leggendo {source.startsWith('repository:') ? source.slice(11) : `il nodo ${source}`}…</p>)}
+        {provisional.sources?.map((source, index) => <p key={`${index}:${source}`}>Sto leggendo {sourceBeingRead(source)}…</p>)}
       </div>)}
       {provisionals.filter((provisional) => provisional.turnId !== null).map((provisional) => provisional.state === 'provider_busy'
         ? <p key={`${provisional.turnId}:busy`} role="status">{provisional.text}</p>
@@ -222,8 +259,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client}
         providerBusy={providerBusyNotice(provisionals, 'workId' in exercise ? exercise.workId : undefined)} />}
       {!exerciseBlocking && <form onSubmit={submit}><fieldset disabled={away !== null} style={{ border: 0, padding: 0, margin: 0 }}>
+        {replyTo && <p aria-label="Domanda a cui rispondi">Rispondi a: «{replyTo.text}» <button type="button" onClick={() => setReplyTo(null)}>Annulla</button></p>}
         <label htmlFor={`tutor-message-${snapshot.projectId}`}>Messaggio al Tutor</label>
-        <textarea id={`tutor-message-${snapshot.projectId}`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
+        <textarea ref={composer} id={`tutor-message-${snapshot.projectId}`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
         <p>Invio per inviare; Maiusc+Invio per andare a capo; Ctrl/⌘+Invio per inviare sempre. Alt+. per fermare il Tutor.</p>
         <button type="submit" disabled={!text.trim()}>Invia</button>
         {unsent.length > 0 && <ul aria-label="Messaggi non inviati">{unsent.map((entry) => <li key={entry.command.commandId}>

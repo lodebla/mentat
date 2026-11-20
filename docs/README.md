@@ -20,5 +20,6 @@ Indice per persone e agenti. F01–F02 aggiungono i primi percorsi eseguibili; `
 - [Panoramica dell'architettura](architecture/overview.md): stack, struttura prevista, ordine di costruzione e seam di test.
 - [Orientamento del pretest](architecture/pretest.md): selezione della frontiera, classificazioni e validità dei supporti.
 - [Selezione degli esercizi](architecture/exercises.md): policy pura e versionata per difficoltà e candidato.
+- [Storico ricercabile e domande aperte](architecture/history.md): strumenti di storico del Tutor, log paginato, domande aperte.
 - [Sviluppo](development.md): avvio, seam di test e procedure per estendere API, worker e migrazioni.
 - [Decisione: FSRS riceve solo `Good`/`Again`](decisions/fsrs-solo-good-again.md).
