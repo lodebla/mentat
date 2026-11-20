@@ -1,5 +1,5 @@
-import { calculateLearningState, classifyPretest } from '@mentat/engine';
-import type { AccessRequest, Evidence, LearningConcession, LearningResult, LearningState, MemorySnapshot, PretestOrientation, ReconstructedMemoryState, RoadmapStructure } from '@mentat/engine';
+import { calculateLearningState, classifyPretest, projectEvidenceValidity } from '@mentat/engine';
+import type { AccessRequest, Evidence, EvidenceValidity, EvidenceValidityEvent, LearningConcession, LearningResult, LearningState, MemoryObservation, MemorySnapshot, PretestOrientation, ReconstructedMemoryState, RoadmapStructure } from '@mentat/engine';
 import type { Pool, PoolClient } from 'pg';
 
 type Queryable = Pool | PoolClient;
@@ -49,7 +49,7 @@ export async function calculateProjectLearning(
     : { targetId: memory.targetId, targetRevision: memory.targetRevision, status: 'unknown', dueAt: null });
   const evidence = await readProjectEvidence(client, projectId);
   return calculateLearningState({ roadmap: roadmap.rows[0].proposal, state: mutable,
-    facts: { evidence, validityEvents: [], pretestOrientations: await readPretestOrientations(client, projectId, now), ...(accessRequest ? { accessRequest } : {}) }, parameters, now });
+    facts: { evidence, validityEvents: await readEvidenceValidityEvents(client, projectId), pretestOrientations: await readPretestOrientations(client, projectId, now), ...(accessRequest ? { accessRequest } : {}) }, parameters, now });
 }
 
 /**
@@ -73,15 +73,40 @@ export async function readPretestOrientations(client: Queryable, projectId: stri
   const queriedConceptIds = [...new Set(administrations.rows
     .map(({ target_id }) => proposal.targets.find((target) => target.id === target_id)?.conceptId)
     .filter((conceptId): conceptId is string => Boolean(conceptId)))];
-  const evidence = (await readProjectEvidence(client, projectId)).filter(({ administrationId }) => pretestIds.has(administrationId));
+  const allEvidence = await readProjectEvidence(client, projectId);
+  const validity = await readEvidenceValidity(client, projectId, allEvidence);
+  const evidence = allEvidence.filter(({ administrationId }) => pretestIds.has(administrationId));
   return classifyPretest({
     roadmap: proposal, runId: run.rows[0].id, queriedConceptIds, now,
     responses: evidence.map((entry) => ({
       evidenceId: entry.id, targetId: entry.targetId, targetRevision: entry.targetRevision, level: entry.level,
-      verdict: entry.verdict, response: entry.response, observedAt: entry.answeredAt, validity: 'active' as const,
+      verdict: entry.verdict, response: entry.response, observedAt: entry.answeredAt, validity: validity.get(entry.id) ?? 'active',
       afterClarification: entry.afterClarification,
     })),
   });
+}
+
+/** The contestations of a project as validity events: validity is a projection of these, never a rewrite of the evidence. */
+export async function readEvidenceValidityEvents(client: Queryable, projectId: string): Promise<EvidenceValidityEvent[]> {
+  const rows = await client.query<{ event_id: string; evidence_id: string; seq: number; contested_at: Date; reason: string | null }>(
+    'SELECT event_id, evidence_id, seq, contested_at, reason FROM evidence_contestations WHERE project_id = $1 ORDER BY seq', [projectId],
+  );
+  return rows.rows.map((row) => ({ eventId: row.event_id, evidenceId: row.evidence_id, sequence: Number(row.seq),
+    occurredAt: row.contested_at.toISOString(), type: 'contested' as const, reason: row.reason ?? 'contested_by_learner' }));
+}
+
+export async function readEvidenceValidity(client: Queryable, projectId: string, evidence?: readonly Evidence[]): Promise<Map<string, EvidenceValidity>> {
+  const projected = projectEvidenceValidity(evidence ?? await readProjectEvidence(client, projectId), await readEvidenceValidityEvents(client, projectId));
+  return new Map(projected.map(({ evidenceId, validity }) => [evidenceId, validity]));
+}
+
+/** The observations FSRS reconstructs memory from: every evidence with its immutable rating and its current validity. */
+export async function readMemoryObservations(client: Queryable, projectId: string): Promise<MemoryObservation[]> {
+  const evidence = await readProjectEvidence(client, projectId);
+  const validity = await readEvidenceValidity(client, projectId, evidence);
+  const ratings = await client.query<{ id: string; fsrs_rating: MemoryObservation['rating'] }>('SELECT id, fsrs_rating FROM exercise_evidences WHERE project_id = $1', [projectId]);
+  const ratingById = new Map(ratings.rows.map((row) => [row.id, row.fsrs_rating]));
+  return evidence.map((entry) => ({ ...entry, validity: validity.get(entry.id) ?? 'active', rating: ratingById.get(entry.id) ?? null }));
 }
 
 export async function readProjectEvidence(client: Queryable, projectId: string): Promise<Evidence[]> {

@@ -1213,6 +1213,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('exercise_item_retired', ExerciseItemRetiredSchema),
   confirmedProjectEventSchema('exercise_administered', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_answer_submitted', ExerciseViewSchema),
+  confirmedProjectEventSchema('exercise_evaluation_contested', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_difficulty_closed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_completed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_failed', ExerciseViewSchema),
