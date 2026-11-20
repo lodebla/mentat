@@ -142,9 +142,10 @@ describe('FIXE15: dead owners and revisions', () => {
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
         else if (name === 'submit_verdict') {
           verdictRequests.push(text);
+          const pass = verdictPass;
           const gate = verdictGates.shift();
           if (gate) { gate.entered.resolve(); await gate.release.promise; }
-          output = verdictPass
+          output = pass
             ? { criteria: [{ id: 'c1', met: true, quote: 'chiave del cliente' }, { id: 'c2', met: true, quote: 'una sola' }], misconceptions: [], flags: [] }
             : { criteria: [{ id: 'c1', met: false, quote: null }, { id: 'c2', met: false, quote: null }], misconceptions: [], flags: [] };
         }
