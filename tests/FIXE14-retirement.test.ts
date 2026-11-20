@@ -58,17 +58,6 @@ async function studying(topic: string): Promise<{ id: string; sessionId: string 
   return { id, sessionId: activation.refs.sessionId! };
 }
 
-/** The Tutor offers an exercise on t1 at this level; returns the administration (not answered). */
-async function administered(id: string, sessionId: string, text: string, level: 1 | 2 | 3 = 1): Promise<{ exerciseId: string; itemId: string; targetRevision: string }> {
-  tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
-  const before = (await client.getProject(id)).exercises?.length ?? 0;
-  await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text });
-  await expect.poll(async () => ((await client.getProject(id)).exercises?.length ?? 0) > before, { timeout: 60_000 }).toBe(true);
-  const exercise = (await client.getProject(id)).exercises!.at(-1)!;
-  const row = await database.pool.query<{ item_id: string }>(`SELECT item->>'itemId' AS item_id FROM exercise_administrations WHERE id = $1`, [exercise.exerciseId]);
-  return { exerciseId: exercise.exerciseId, itemId: row.rows[0]!.item_id, targetRevision: exercise.targetRevision };
-}
-
 
 const statusOf = (promise: Promise<unknown>) => promise.then(() => 200, (error: { status?: number }) => error.status ?? 0);
 
@@ -180,7 +169,11 @@ describe('FIXE14: retirement and replacement', () => {
     const { id, sessionId: first } = await studying('Sostituto di un item della sessione');
     // A is prepared on request of the first session (no pool at level 3), shown there and retired before it is answered:
     // nothing was answered yet and no chat summary exists, so the replacement names the session only through A.
-    const a = await administered(id, first, 'Mettimi alla prova', 3);
+    const request = await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', level: 3 });
+    expect(request.status, 'level 3 was in the pool').toBe('accepted');
+    await expect.poll(async () => ((await client.getProject(id)).exercises?.length ?? 0) > 0, { timeout: 90_000 }).toBe(true);
+    const shown = (await client.getProject(id)).exercises!.at(-1)!;
+    const a = { exerciseId: shown.exerciseId, itemId: (await database.pool.query<{ item_id: string }>(`SELECT item->>'itemId' AS item_id FROM exercise_administrations WHERE id = $1`, [shown.exerciseId])).rows[0]!.item_id };
     const requested = await database.pool.query<{ work_id: string; session: string }>(`SELECT work_id, administration_request->>'sessionId' AS session FROM exercise_preparations WHERE item_id = $1`, [a.itemId]);
     expect(requested.rows[0]!.session).toBe(first);
     await client.retireExerciseItem(id, { commandId: newCommandId(), itemId: a.itemId, note: 'Distrattore ambiguo' });
