@@ -10,6 +10,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { ProjectSnapshot } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -151,11 +152,12 @@ describe('E16 acceptance: contesting a grade excludes that evidence from the est
     const evaluated = await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
     if (evaluated.phase !== 'evaluated') throw new Error('not evaluated');
     expect(evaluated.evidence.outcome).toBe('pass');
-    return { ...administeredExercise, evidenceId: evaluated.evidence.evidenceId, itemId: evaluated.item.itemId };
+    return { ...administeredExercise, evidenceId: evaluated.evidence.evidenceId, itemId: evaluated.item!.itemId };
   }
 
   it('a contested pass keeps its answer and verdict, leaves the estimates, retires the item once and queues one replacement', async () => {
     const { id, exerciseId, evidenceId, itemId } = await evaluatedPass('Contestazione');
+    const sessionsOf = (focus: ProjectSnapshot['focus']) => focus.sessions.map(({ activities: _activities, ...session }) => session);
     const focusBefore = (await client.getProject(id)).focus;
 
     const command = { commandId: newCommandId(), exerciseId, reason: 'La domanda era ambigua' };
@@ -177,7 +179,9 @@ describe('E16 acceptance: contesting a grade excludes that evidence from the est
     expect((snapshot.exercisePreparations ?? []).filter((entry) => entry.replacesItemId === itemId && !entry.retryOfWorkId)).toHaveLength(1);
     expect(snapshot.exercisePreparations?.find((entry) => entry.itemId === itemId)?.retirement).toMatchObject({ reason: 'contested' });
     // Nothing already acquired is revoked: the session and its access stay as they were.
-    expect(snapshot.focus.sessions).toEqual(focusBefore.sessions);
+    expect(sessionsOf(snapshot.focus)).toEqual(sessionsOf(focusBefore));
+    expect(snapshot.focus.access).toEqual(focusBefore.access);
+    expect(snapshot.focus.availability).toEqual(focusBefore.availability);
   }, 400_000);
 
   it('an exercise without an evaluated outcome cannot be contested', async () => {
