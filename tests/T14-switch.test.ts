@@ -15,11 +15,9 @@ let database: DatabaseConnection;
 let cookie = '';
 const performanceId = crypto.randomUUID();
 const CONTINUITY_MARKER = 'CONTINUITA-T14';
-const OPEN_QUESTION = 'Quale tabella sta a sinistra nella tua query?';
 const tutorScript: object[] = [];
 const tutorRequests: string[] = [];
 let summaryFailures = 0;
-let summaryCalls = 0;
 let tutorGate: PromiseWithResolvers<void> | null = null;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
@@ -77,7 +75,6 @@ describe('T14: node change against concurrent Tutor work and answers', () => {
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
           ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId?: string; draft?: object } : {};
         if (input.model === 'summary') {
-          summaryCalls += 1;
           if (summaryFailures > 0) {
             summaryFailures -= 1;
             response.writeHead(500, { 'content-type': 'application/json' });
@@ -174,7 +171,7 @@ describe('T14: node change against concurrent Tutor work and answers', () => {
     ]);
     const settled = await client.getProject(id);
     expect(active(settled).length).toBeLessThanOrEqual(1);
-    const answers = await database.pool.query("SELECT 1 FROM project_events WHERE project_id=$1 AND type='exercise_answer_submitted' AND refs->>'exerciseId'=$2", [id, exercise.exerciseId]);
+    const answers = await database.pool.query("SELECT 1 FROM project_events WHERE project_id=$1 AND event_type='exercise_answer_submitted' AND data->>'exerciseId'=$2", [id, exercise.exerciseId]);
     expect(answers.rowCount).toBe(1);
     const evaluations = await database.pool.query("SELECT 1 FROM work_items WHERE exercise_id=$1 AND work_type='evaluate_exercise'", [exercise.exerciseId]);
     expect(evaluations.rowCount).toBe(1);
