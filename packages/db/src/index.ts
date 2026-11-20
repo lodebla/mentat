@@ -42,7 +42,7 @@ export * from './exercise-retirement';
 export * from './evaluation-contestation';
 export * from './assessment-runs';
 export * from './learning-sessions';
-export { calculateProjectLearning } from './learning-progress';
+export { calculateProjectLearning, persistProjectLearning } from './learning-progress';
 export * from './tutor-conversation';
 export * from './attachments';
 export * from './static-artifacts';
@@ -56,6 +56,7 @@ export * from './targeted-erasure';
 export * from './technical-retention';
 export * from './repository-imports';
 export * from './repository-tools';
+export * from './history-tools';
 
 /** Queue that delivers a work item of this type; one place decides it for the web and the worker. */
 export function queueForWorkType(workType: string): string {

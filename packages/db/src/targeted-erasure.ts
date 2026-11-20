@@ -299,6 +299,21 @@ async function recordDeletion(
   return replay;
 }
 
+/**
+ * The Tutor's history tools copy learner content across the projects of an account: a result kept in `confirmed_reads` (marked
+ * `history`) and the `storico:` label of a reading, which can name another project. After an erasure no turn of the account keeps one.
+ */
+async function eraseHistoryCopies(client: PoolClient, projectId: string): Promise<void> {
+  await client.query(
+    `UPDATE tutor_turns t
+     SET read_sources = COALESCE((SELECT jsonb_agg(source) FROM jsonb_array_elements(t.read_sources) source WHERE source #>> '{}' NOT LIKE 'storico:%'), '[]'::jsonb),
+         confirmed_reads = COALESCE((SELECT jsonb_agg(read) FROM jsonb_array_elements(t.confirmed_reads) read WHERE NOT (read ? 'history')), '[]'::jsonb)
+     WHERE t.account_id = (SELECT account_id FROM projects WHERE id = $1)
+       AND (t.read_sources::text LIKE '%storico:%' OR t.confirmed_reads::text LIKE '%"history"%')`,
+    [projectId],
+  );
+}
+
 async function eraseProject(
   client: PoolClient,
   projectId: string,
@@ -399,6 +414,7 @@ async function eraseProject(
   }
 
   await client.query("UPDATE tutor_turns SET read_sources='[]'::jsonb, confirmed_reads='[]'::jsonb WHERE project_id=$1", [projectId]);
+  await eraseHistoryCopies(client, projectId);
   await client.query('DELETE FROM context_summaries WHERE project_id=$1', [projectId]);
   await client.query('DELETE FROM context_summary_attempts WHERE project_id=$1', [projectId]);
   await client.query('DELETE FROM tutor_entries WHERE project_id=$1', [projectId]);
@@ -744,6 +760,7 @@ async function eraseSession(
   await client.query('DELETE FROM tutor_entries WHERE session_id=$1', [sessionId]);
   // Confirmed node reads can copy evidence from the erased session into another turn.
   await client.query("UPDATE tutor_turns SET confirmed_reads='[]'::jsonb WHERE project_id=ANY($1::uuid[])", [projectIds]);
+  await eraseHistoryCopies(client, projectIds[0]!);
   // The session cascade deletes provider outputs and tutor/artifact citations; session facts erase their public copies.
   const removedSessions = await client.query<{ project_id: string }>(
     'DELETE FROM learning_sessions WHERE id = $1 RETURNING project_id',

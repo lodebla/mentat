@@ -153,6 +153,7 @@ import {
   CommandReceiptSchema,
   ContestEvaluationRequestSchema,
   CompletedReceiptSchema,
+  ConversationSchema,
   ExerciseViewSchema,
   ReserveReviewBudgetRequestSchema,
   RetryExerciseEvaluationRequestSchema,
@@ -164,6 +165,7 @@ import {
   type CommandReceipt,
   type CompletedReceipt,
   type ContestEvaluationRequest,
+  type Conversation,
   type ExerciseView,
   type ReserveReviewBudgetRequest,
   type RetryExerciseEvaluationRequest,
@@ -649,6 +651,12 @@ export class MentatClient {
       { method: 'GET' },
       ExerciseViewSchema,
     );
+  }
+
+  /** The page of older entries of a session's log, from the `olderCursor` of the page already held. */
+  async getConversationPage(projectId: string, input: { readonly sessionId: string; readonly before: number; readonly limit?: number }): Promise<Conversation> {
+    const query = new URLSearchParams({ sessionId: input.sessionId, before: String(input.before), ...(input.limit === undefined ? {} : { limit: String(input.limit) }) });
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/conversation?${query}`, { method: 'GET' }, ConversationSchema);
   }
 
   async submitExerciseAnswer(projectId: string, input: SubmitExerciseAnswerRequest): Promise<CommandReceipt> {

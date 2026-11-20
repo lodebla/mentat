@@ -79,12 +79,23 @@ test('confirms the whole patch once from the main card and shows the removed nod
   await expect(card.getByText('Archivia il nodo Vecchio nodo.', { exact: true })).toBeVisible();
   // Nothing changes before the confirmation.
   expect((await roadmap()).roadmap.version).toBe(approvedVersion);
+  // A second tab on the same project, kept open without reloads, follows the confirmed facts over SSE.
+  const other = await page.context().newPage();
+  await other.goto('/');
+  const otherNodes = other.getByRole('list', { name: 'Nodi del percorso' });
+  await expect(otherNodes.getByRole('button', { name: /^Vecchio nodo:/ })).toBeVisible();
+  // Only the confirmed fact may realign it: snapshot reads from this tab are refused from now on.
+  await other.route(/\/api\/projects\/[0-9a-f-]+(\?.*)?$/, (route) => route.abort());
 
   await card.getByRole('button', { name: 'Conferma', exact: true }).click();
   await expect.poll(async () => (await roadmap()).roadmap.version).toBe(approvedVersion + 1);
   expect((await roadmap()).roadmap.proposal.concepts.map(({ id }) => id).sort()).toEqual(['join', 'subquery']);
   await expect(card.getByText(`Patch applicata: roadmap alla versione ${approvedVersion + 1}.`, { exact: false })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Conferma', exact: true })).toHaveCount(0);
+  await expect(otherNodes.getByRole('button', { name: /^Sottoquery:/ })).toBeVisible();
+  await expect(otherNodes.getByRole('button', { name: /^Vecchio nodo:/ })).toHaveCount(0);
+  await expect(other.getByRole('region', { name: 'Archiviati' }).getByText('Vecchio nodo', { exact: true })).toBeVisible();
+  await other.close();
 
   await page.getByRole('button', { name: 'Indietro al progetto' }).click();
   const nodes = page.getByRole('list', { name: 'Nodi del percorso' });
