@@ -72,7 +72,7 @@ export async function inactiveSourcePlaceholders(client: Pool | PoolClient, proj
   if (ids.length === 0) return new Map();
   const rows = await client.query<{ id: string; name: string; status: 'archived' | 'deleted' }>(
     `SELECT id, name, status FROM project_attachments WHERE project_id = $1 AND id = ANY($2::uuid[]) AND status <> 'active'`, [projectId, ids]);
-  return new Map(rows.rows.flatMap((row) => { const placeholder = attachmentPlaceholder({ status: row.status, name: row.name }); return placeholder ? [[row.id, placeholder] as const] : []; }));
+  return new Map(rows.rows.flatMap((row) => { const placeholder = attachmentPlaceholder({ attachmentId: row.id, status: row.status, name: row.name }); return placeholder ? [[row.id, placeholder] as const] : []; }));
 }
 
 /** The same value with the text of every excerpt or citation of an inactive source replaced by its placeholder; nothing else changes. */
