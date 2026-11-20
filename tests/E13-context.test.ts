@@ -47,7 +47,7 @@ const choiceItem = (itemId: string, level: number, extra: object = {}): object =
 const diagram = { type: 'diagram', goal: 'Schema cliente-ordine', source: DIAGRAM_SOURCE, semanticSummary: DIAGRAM_TEXT };
 let nextDraft: Draft = (itemId, level) => openItem(itemId, level, [diagram]);
 
-async function approvedProject(topic: string): Promise<string> {
+async function approvedProject(topic: string, level: 1 | 2): Promise<string> {
   const project = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
   const id = project.projectId;
   await expect.poll(async () => (await client.getProject(id)).status, { timeout: 60_000 }).toBe('ready');
@@ -56,6 +56,7 @@ async function approvedProject(topic: string): Promise<string> {
   await expect.poll(async () => (await client.getProject(id)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
   await client.approveRoadmap(id, { commandId: newCommandId(), expectedVersion: (await client.getProject(id)).roadmap!.version });
   await expect.poll(async () => { const entries = (await client.getProject(id)).exercisePreparations ?? []; return entries.length > 0 && entries.every((entry) => entry.status !== 'pending'); }, { timeout: 90_000 }).toBe(true);
+  expect((await client.getProject(id)).exercisePreparations, 'the background pool admitted nothing at this level').toContainEqual(expect.objectContaining({ status: 'admitted', level }));
   return id;
 }
 
@@ -132,7 +133,7 @@ afterAll(async () => {
 
 describe('E13: fixed diagrams are checked and drawn with the item, and the Reviewer reads their text', () => {
   it('admits a checked diagram, shows the learner the drawing and sends the Reviewer only its textual representation; a broken, missing or interactive one is refused', async () => {
-    const projectId = await approvedProject('Diagrammi degli esercizi');
+    const projectId = await approvedProject('Diagrammi degli esercizi', 2);
     const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const sessionId = activation.refs.sessionId!;
 
@@ -170,7 +171,7 @@ describe('E13: fixed diagrams are checked and drawn with the item, and the Revie
 describe('E13: provenance is pedagogical data and goes with its sources', () => {
   it('records what the item was made from, and erasing the session removes the items made from its summary, errors and attachments', async () => {
     nextDraft = (itemId, level) => choiceItem(itemId, level);
-    const projectId = await approvedProject('Provenienza');
+    const projectId = await approvedProject('Provenienza', 1);
     const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const sessionId = activation.refs.sessionId!;
     await client.sendTutorMessage(projectId, {
@@ -189,7 +190,7 @@ describe('E13: provenance is pedagogical data and goes with its sources', () => 
     const contextual = await prepared(projectId, 1);
     expect(contextual).toMatchObject({ status: 'admitted' });
     const rows = await database.pool.query<{ provenance: Record<string, unknown>; account_id: string }>(
-      `SELECT provenance, account_id FROM exercise_preparations WHERE project_id=$1 AND status='admitted' AND provenance->'citedAttachmentIds' <> '[]'::jsonb`, [projectId]);
+      `SELECT p.provenance, r.account_id FROM exercise_preparations p JOIN projects r ON r.id=p.project_id WHERE p.project_id=$1 AND p.status='admitted' AND p.provenance->'citedAttachmentIds' <> '[]'::jsonb`, [projectId]);
     expect(rows.rows).toHaveLength(1);
     const { provenance } = rows.rows[0]!;
     expect(provenance).toMatchObject({
@@ -209,7 +210,7 @@ describe('E13: provenance is pedagogical data and goes with its sources', () => 
     expect((await database.pool.query('SELECT 1 FROM exercise_administrations WHERE project_id=$1', [projectId])).rowCount).toBe(0);
     expect((await database.pool.query('SELECT 1 FROM project_attachments WHERE project_id=$1', [projectId])).rowCount).toBe(0);
 
-    const second = await approvedProject('Provenienza e progetto');
+    const second = await approvedProject('Provenienza e progetto', 1);
     expect((await database.pool.query('SELECT 1 FROM exercise_preparations WHERE project_id=$1 AND provenance IS NOT NULL', [second])).rowCount).toBeGreaterThan(0);
     await environment.runCli(['erase', '--project', second]);
     expect((await database.pool.query('SELECT 1 FROM exercise_preparations WHERE project_id=$1', [second])).rowCount).toBe(0);
