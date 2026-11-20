@@ -488,18 +488,21 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
        AND (evaluation_status IN ('awaiting_answer','pending') OR (evaluation_status='evaluated' AND difficulty_status='pending'))`, [projectId, sessionId]);
   if (open.rowCount || await exerciseInFlight(client, projectId, sessionId)) return null;
   const row: ReturnTarget = { project_id: projectId, account_id: accountId, session_id: sessionId, activation_version: input.activationVersion };
-  const late = await client.query<{ id: string }>(
-    `SELECT a.id FROM exercise_administrations a
+  // An outcome is commented once: a turn that was closed by a break before it answered did not comment it, so it is due again under a new key.
+  const late = await client.query<{ id: string; attempted: boolean }>(
+    `SELECT a.id, EXISTS (SELECT 1 FROM tutor_turns t WHERE t.trigger_key LIKE 'outcome:'||a.id::text||'%') AS attempted
+     FROM exercise_administrations a
      WHERE a.session_id=$1 AND a.tutor_turn_id IS NOT NULL AND a.evaluation_status='evaluated' AND a.difficulty_status<>'pending'
-       AND NOT EXISTS (SELECT 1 FROM tutor_turns t WHERE t.trigger_key='outcome:'||a.id::text)
+       AND NOT EXISTS (SELECT 1 FROM tutor_turns t WHERE t.trigger_key LIKE 'outcome:'||a.id::text||'%' AND (t.status='completed' OR t.stopped_by_learner))
      ORDER BY a.shown_at, a.id`, [sessionId]);
+  const keyOf = (outcome: { id: string; attempted: boolean }) => outcome.attempted ? `outcome:${outcome.id}:resumed:${resumptionId}` : `outcome:${outcome.id}`;
   const [first, ...rest] = late.rows;
   for (const other of rest) {
     await client.query(
       'INSERT INTO tutor_deferred_returns (trigger_key, session_id, exercise_id, created_at) VALUES ($1,$2,$3,$4) ON CONFLICT (trigger_key) DO NOTHING',
-      [`outcome:${other.id}`, sessionId, other.id, now]);
+      [keyOf(other), sessionId, other.id, now]);
   }
-  return first ? insertReturnTurn(client, row, first.id, `outcome:${first.id}`, now) : insertReturnTurn(client, row, null, `resume:${resumptionId}`, now);
+  return first ? insertReturnTurn(client, row, first.id, keyOf(first), now) : insertReturnTurn(client, row, null, `resume:${resumptionId}`, now);
 }
 
 /** The exercise could not be administered (no suitable item and no generation): the held messages go to a normal turn. */

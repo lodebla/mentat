@@ -11,7 +11,7 @@ import { failureMessage, observationForError, readProviderSecrets, storedUsage, 
 
 const proposalTool: Tool = { name: 'propose_roadmap', description: 'Submit the complete roadmap and its targets.', parameters: RoadmapProposalSchema };
 const patchTool: Tool = { name: 'propose_roadmap_patch', description: 'Submit explicit roadmap patch operations.', parameters: RoadmapPatchOutputSchema };
-interface Work { id: string; account_id: string; project_id: string; command_id: string; context: { kind?: 'patch'; roadmap?: RoadmapProposal; createdAt?: string; performances: { id: string; statement: string }[] }; performance_version: number; roadmap_version: number; max_restarts: number; cycle: number; cycle_id: string; model_config_id: string | null }
+interface Work { id: string; account_id: string; project_id: string; command_id: string; context: { kind?: 'patch'; roadmap?: RoadmapProposal; createdAt?: string; performances: { id: string; statement: string }[]; performanceChange?: { id: string; statement: string }[] }; performance_version: number; roadmap_version: number; max_restarts: number; cycle: number; cycle_id: string; model_config_id: string | null }
 interface Attempt { id: string; attempt_class: 'rejected' | 'configuration_error' | 'failed' | 'uncertain' | 'received' | null; cause: 'provider_fault' | 'invalid_output' | 'stopped' | null; validation: 'pending' | 'accepted' | 'refused' | null; unavailability: 'provider_busy' | 'quota_exhausted' | 'reconnect_required' | 'misconfigured' | null; retry_after_ms: number | null; raw_output: unknown; cycle_id: string }
 type Checked = RoadmapValidationResult & { patch?: { operations: readonly RoadmapPatchOperation[]; result: RoadmapPatchResult } };
 
@@ -40,6 +40,12 @@ async function check(message: unknown, work: Work, repository: RepositoryReader)
       return { status: 'blocked', usable: false, proposal: null, issues: [{ code: 'invalid_patch_output', control: 'patch', severity: 'blocking', message: 'The patch operations are missing or malformed.', affected: [{ kind: 'roadmap' }] }] };
     }
     const patch = calculateRoadmapPatch({ roadmap: work.context.roadmap, operations: input.operations, now: new Date(work.context.createdAt), codeRefFacts: facts });
+    // A performance change requested by the learner must end with exactly the requested approved performances.
+    const expected = work.context.performanceChange;
+    if (expected && patch.proposal && (patch.proposal.performances.length !== expected.length || expected.some((p) => !patch.proposal!.performances.some((q) => q.id === p.id && q.description === p.statement)))) {
+      const issues = [...patch.validation.issues, { code: 'performance_mismatch', control: 'performances', severity: 'blocking' as const, message: 'The patch must end with exactly the requested performances and their descriptions.', affected: [{ kind: 'roadmap' as const }] }];
+      return { ...patch.validation, status: 'blocked', usable: false, issues, patch: { operations: input.operations, result: { ...patch, committable: false, validation: { ...patch.validation, status: 'blocked', usable: false, issues } } } };
+    }
     return { ...patch.validation, patch: { operations: input.operations, result: patch } };
   }
   const result = validateRoadmap(input, { codeRefFacts: facts });
