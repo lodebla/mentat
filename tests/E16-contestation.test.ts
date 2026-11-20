@@ -195,7 +195,7 @@ describe('E16: contesting a grade in depth', () => {
     expect(before.learning.projections.targets.find((target) => target.targetId === 't1')).toMatchObject({ needsVerification: false, support: { qualifyingEvidenceIds: [evidenceId] } });
 
     // Two concurrent commands with different ids: the evidence is excluded once, with one event and one replacement.
-    const responses = await Promise.all([contest(id, { commandId: newCommandId(), exerciseId, reason: 'Ho risposto bene ma il voto non lo dice' }), contest(id, { commandId: newCommandId(), exerciseId })]);
+    const responses = await Promise.all([contest(id, { commandId: newCommandId(), exerciseId, reason: 'Ho risposto bene ma il voto non lo dice' }), contest(id, { commandId: newCommandId(), exerciseId, reason: 'Ho risposto bene ma il voto non lo dice' })]);
     for (const response of responses) expect(response.status).toBeLessThan(300);
     await eventually(() => client.getProject(id), (project) => (project.exercisePreparations ?? []).some((entry) => entry.replacesItemId === evaluated.item!.itemId), 'No replacement was queued.');
 
