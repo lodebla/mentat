@@ -257,20 +257,21 @@ test('two overlapping choices keep a command each: the retry of the one whose an
   const tutorEntries = all.filter((entry) => entry.author === 'tutor');
   const first = tutorEntries.at(-2)!;
   const second = tutorEntries.at(-1)!;
-  const buttons = page.getByRole('button', { name: 'Riformula', exact: true });
+  // ↻ of a message, found by its text: the latest message changes while the choices are answered. A rephrasing quotes the start of its original, so the first match is the original itself.
+  const controlOf = (entry: { text: string }) => page.locator('.tutor-entry').filter({ hasText: entry.text }).first().getByRole('button', { name: 'Riformula', exact: true });
   const sent: { commandId: string; entryId: string; choice: string; route: Route }[] = [];
   await page.route('**/commands/rephrase_tutor_entry', (route) => {
     const body = JSON.parse(route.request().postData()!) as { commandId: string; entryId: string; choice: string };
     sent.push({ ...body, route });
   });
-  const choose = async (index: number, label: string) => {
-    await buttons.nth(index).click();
+  const choose = async (entry: { text: string }, label: string) => {
+    await controlOf(entry).click();
     await page.getByRole('group', { name: 'Forma della riformulazione' }).getByRole('button', { name: label }).click();
   };
   tutorScript.push(explain('Prima riformulata.'), explain('Seconda riformulata.'));
   // A (on the earlier message) and B (on the latest) are both in flight when the first answer arrives.
-  await choose(-2, 'più breve');
-  await choose(-1, 'con un esempio');
+  await choose(first, 'più breve');
+  await choose(second, 'con un esempio');
   await expect.poll(() => sent.length, { timeout: 30_000 }).toBe(2);
   const a = sent.find((request) => request.entryId === first.entryId)!;
   const b = sent.find((request) => request.entryId === second.entryId)!;
@@ -286,7 +287,7 @@ test('two overlapping choices keep a command each: the retry of the one whose an
   // The retry of the same choice repeats the command: the server answers with the stored receipt and records nothing more.
   await page.unroute('**/commands/rephrase_tutor_entry');
   const retried = page.waitForRequest((request) => request.url().includes('/commands/rephrase_tutor_entry'));
-  await choose(-1, 'con un esempio');
+  await choose(second, 'con un esempio');
   expect((JSON.parse((await retried).postData()!) as { commandId: string }).commandId).toBe(b.commandId);
   await expect.poll(async () => (await entries()).filter((entry) => entry.author === 'tutor').length, { timeout: 30_000 }).toBeGreaterThanOrEqual(tutorEntries.length + 2);
   expect(await choicesOfB()).toHaveLength(1);
