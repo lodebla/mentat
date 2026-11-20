@@ -11,6 +11,7 @@ import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 let environment: TestEnvironment;
@@ -21,6 +22,10 @@ const providerCalls: string[] = [];
 let endpointCredentialId = '';
 const performanceId = crypto.randomUUID();
 let nextPatch: unknown = null;
+let chainRoadmap = false;
+let database: DatabaseConnection;
+/** Iterazione reads the pairings straight from the database: there is no dashboard for them yet. */
+const rows = async <T extends object>(sql: string, values: unknown[]): Promise<T[]> => (await database.pool.query<T>(sql, values)).rows;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -82,7 +87,19 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
           ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; targetRevision?: string; level?: number; difficultyBand?: string; draft?: object } : {};
         providerCalls.push(name);
         let output: unknown;
-        if (name === 'propose_roadmap') output = {
+        // The chain variant makes the pretest ask the dependent node first (equal scores go to the smaller ID): its ancestor is inferred.
+        if (name === 'propose_roadmap' && chainRoadmap) output = {
+          version: '1', concepts: [
+            { id: 'advanced', title: 'Join avanzate', estimatedMinutes: 30, prerequisiteIds: ['basics'] },
+            { id: 'basics', title: 'Basi delle join', estimatedMinutes: 30, prerequisiteIds: [] },
+          ],
+          targets: [
+            { id: 'a1', conceptId: 'advanced', revision: '1', statement: 'Scegliere la join adatta', requiredLevel: 3 },
+            { id: 'b1', conceptId: 'basics', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 },
+          ],
+          performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['advanced', 'basics'] }],
+        };
+        else if (name === 'propose_roadmap') output = {
           version: '1', concepts: [
             { id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] },
             { id: 'subqueries', title: 'Sottoquery', estimatedMinutes: 30, prerequisiteIds: ['joins'] },
@@ -121,6 +138,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
 
     environment = await createTestEnvironment({ startWeb: true, startWorker: true });
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+    database = createDatabase(environment.databaseUrl);
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 'r11@example.test', password: 'a-long-r11-password', birthYear: 1990 });
     await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);
     const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
@@ -135,6 +153,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
   }, 180_000);
 
   afterAll(async () => {
+    await database?.pool.end();
     await environment?.close();
     if (server) { const closed = once(server, 'close'); server.close(); await closed; }
   }, 60_000);
@@ -170,7 +189,7 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     const { projectId, pretestExerciseId } = await pretestVerified('Prova diretta successiva');
     const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     const before = await client.getProject(projectId);
-    const eventsBefore = (await client.getProjectEventHistory(projectId, undefined, 100)).events.length;
+    const seqBefore = Math.max(0, ...(await client.getProjectEventHistory(projectId, undefined, 100)).events.map((event) => event.seq));
 
     // A later L2 check on the same target and revision, answered wrongly.
     await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
@@ -187,7 +206,10 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     // No access is closed and no session disappears.
     expect(after.focus.activeSessionId).toBe(before.focus.activeSessionId);
     expect(after.focus.sessions.map((session) => session.sessionId)).toEqual(before.focus.sessions.map((session) => session.sessionId));
-    const newEvents = (await client.getProjectEventHistory(projectId, undefined, 100)).events.slice(eventsBefore);
+    const newEvents = (await client.getProjectEventHistory(projectId, undefined, 100)).events.filter((event) => event.seq > seqBefore);
+    // The SSE facts of the check carry it to every tab: an evaluation fact for the later exercise, then the snapshot.
+    expect(newEvents.some((event) => event.type === 'exercise_evaluation_completed' && event.refs.exerciseId === later.exerciseId)).toBe(true);
+    expect(after.focus.access).toEqual(before.focus.access);
     expect(newEvents.filter((event) => /revok|access_closed|milestone_removed/.test(event.type))).toEqual([]);
   }, 400_000);
 
@@ -209,9 +231,109 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     expect(revised.revision).not.toBe('1');
     // The old L2 observation is not proof of the new revision: the orientation of t1 is re-examined, not verified.
     expect(after.pretest?.classifications?.t1).not.toBe('verified_l2');
+    // Re-examination, not a negative verdict: t1 is unassessed for its new revision (no block), and the same backend signal
+    // the map shows as «da riconfermare» names it (one notion, from the learning projection).
+    expect(after.pretest?.classifications?.t1).toBe('unassessed');
+    expect(after.focus.availability.find((entry) => entry.conceptId === 'joins')!.reconfirmTargetIds).toEqual(['t1']);
+    // The SSE fact of the commit already carries the re-examined orientation.
+    const applied = (await client.getProjectEventHistory(projectId, undefined, 100)).events.find((event) => event.type === 'roadmap_patch_applied')!;
+    expect((applied.data as { pretest?: { classifications?: Record<string, string> } }).pretest?.classifications?.t1).toBe('unassessed');
     // The old observation stays in the history, tied to revision 1.
     expect(await client.getExercise(projectId, pretestExerciseId)).toMatchObject({ targetId: 't1', targetRevision: '1', phase: 'evaluated' });
-    // Re-examination adds no block on the dependent node: focus and sessions are unchanged.
+    // Re-examination adds no block and closes nothing: focus, sessions, accesses and milestones are unchanged.
     expect(after.focus.sessions).toEqual(before.focus.sessions);
+    expect(after.focus.access).toEqual(before.focus.access);
+    expect(after.focus.availability.find((entry) => entry.conceptId === 'joins')!.learnedTargetCount)
+      .toBe(before.focus.availability.find((entry) => entry.conceptId === 'joins')!.learnedTargetCount);
+    expect(after.focus.availability.find((entry) => entry.conceptId === 'subqueries')!.availability)
+      .toBe(before.focus.availability.find((entry) => entry.conceptId === 'subqueries')!.availability);
+  }, 400_000);
+
+  /** One direct check outside the pretest, in the active session, answered right or wrong. */
+  async function check(projectId: string, sessionId: string, targetId: string, right: boolean): Promise<string> {
+    const known = new Set(((await client.getProject(projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId));
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
+    const shown = await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercises ?? []).some((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId), 'The check was not administered.', 60_000);
+    const exerciseId = shown.exercises!.find((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionId)!.exerciseId;
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: right ? 'LEFT JOIN' : 'INNER JOIN' }] } } });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: right ? 'easy' : 'effortful' });
+    await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'The check was not evaluated.');
+    return exerciseId;
+  }
+
+  it('a lost support re-examines the dependent inference and a new direct support rebuilds it, keeping accesses; every pairing is kept for Iterazione', async () => {
+    chainRoadmap = true;
+    let projectId = '';
+    let pretestExerciseId = '';
+    try {
+      projectId = await approvedProject('Inferenze ricostruite');
+      await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
+      await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
+      const running = await eventually(() => client.getProject(projectId), (snapshot) => Boolean(snapshot.pretest?.currentExerciseId), 'Pretest asked nothing.', 60_000);
+      expect(running.pretest!.currentTargetId).toBe('a1');
+      pretestExerciseId = running.pretest!.currentExerciseId!;
+      await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: pretestExerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } } });
+      await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: pretestExerciseId, choice: 'easy' });
+      await eventually(() => client.getExercise(projectId, pretestExerciseId), (view) => view.phase === 'evaluated', 'Pretest answer was not evaluated.');
+      await client.stopPretest(projectId, { commandId: newCommandId() });
+    } finally { chainRoadmap = false; }
+    const oriented = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.classifications?.b1 === 'presumed_known', 'The ancestor was not inferred.');
+    expect(oriented.pretest!.classifications.a1).toBe('verified_l2');
+    // Studying the dependent node: its access stays whatever the orientation becomes.
+    const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'advanced', access: 'learner_request' })).refs.sessionId!;
+    const before = await client.getProject(projectId);
+
+    // A later wrong check on a1 prevails: the descendant needs a check and the inference on «basics» loses its support.
+    await check(projectId, sessionId, 'a1', false);
+    const lost = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.classifications?.a1 === 'needs_check', 'The newer check did not prevail.');
+    expect(lost.pretest!.classifications.b1).not.toBe('presumed_known');
+    expect(lost.pretest!.orientations.some((orientation) => orientation.origin === 'inferred')).toBe(false);
+    const direct = lost.pretest!.orientations.find((orientation) => orientation.conceptId === 'advanced')!;
+    expect(direct.supersededResponses?.map(({ administrationId, source }) => [administrationId, source])).toEqual([[pretestExerciseId, 'pretest']]);
+    expect(lost.focus.access).toEqual(before.focus.access);
+    expect(lost.focus.activeSessionId).toBe(sessionId);
+    // needs_check adds no block: what was available stays available.
+    expect(lost.focus.availability.map(({ conceptId, availability }) => [conceptId, availability])).toEqual(before.focus.availability.map(({ conceptId, availability }) => [conceptId, availability]));
+
+    // A still later right check rebuilds the inference on the new direct support; presumption creates no evidence and no learned.
+    await check(projectId, sessionId, 'a1', true);
+    const rebuilt = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.classifications?.b1 === 'presumed_known', 'The inference was not rebuilt.');
+    expect(rebuilt.pretest!.classifications.a1).toBe('verified_l2');
+    const inferred = rebuilt.pretest!.orientations.find((orientation) => orientation.conceptId === 'basics' && orientation.origin === 'inferred')!;
+    expect(inferred.supportEvidenceIds).not.toEqual(oriented.pretest!.orientations.find((orientation) => orientation.conceptId === 'basics')!.supportEvidenceIds);
+    expect(rebuilt.focus.availability.find((entry) => entry.conceptId === 'basics')).toMatchObject({ progress: 'unseen', learnedTargetCount: 0 });
+
+    // Every check is paired with the orientation it met, on the same target and revision: direct observations and inferences apart.
+    const versionNow = rebuilt.focus.activationVersion;
+    const basicsSession = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: versionNow, nodeId: 'basics' })).refs.sessionId!;
+    const basicsCheck = await check(projectId, basicsSession, 'b1', false);
+    const pairings = await rows<{ target_id: string; target_revision: string; kind: string; orientation_status: string | null; observed_verdict: string; exercise_id: string }>(
+      `SELECT c.target_id, c.target_revision, c.kind, c.orientation_status, c.observed_verdict, e.exercise_id FROM orientation_comparisons c
+       JOIN exercise_evidences e ON e.id = c.evidence_id JOIN exercise_evaluation_runs r ON r.id = e.evaluation_run_id JOIN work_items w ON w.id = r.work_id
+       WHERE c.project_id = $1 ORDER BY w.completed_seq`, [projectId]);
+    expect(pairings.map(({ target_id, target_revision, kind, orientation_status, observed_verdict }) => [target_id, target_revision, kind, orientation_status, observed_verdict])).toEqual([
+      ['a1', '1', 'direct', 'verified_l2', 'fail'],
+      ['a1', '1', 'direct', 'needs_check', 'pass'],
+      ['b1', '1', 'inferred', 'presumed_known', 'fail'],
+    ]);
+    expect(pairings.at(-1)!.exercise_id).toBe(basicsCheck);
+    // The pretest answer itself is the orientation, not a pairing.
+    expect(pairings.some(({ exercise_id }) => exercise_id === pretestExerciseId)).toBe(false);
+  }, 600_000);
+
+  it('a skipped pretest and an ignored advice are no discrepancy: later checks are kept as unverified cases, with telemetry off', async () => {
+    const projectId = await approvedProject('Pretest saltato');
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.status === 'offered', 'Pretest was not offered.');
+    await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'skip' });
+    const telemetry = await client.getTelemetryPreferences();
+    expect(telemetry.authorized).toEqual({ diagnostics: false, quality: false, content: false });
+    const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+    await check(projectId, sessionId, 't1', false);
+    const pairings = await rows<{ kind: string; orientation_status: string | null; observed_verdict: string }>(
+      'SELECT kind, orientation_status, observed_verdict FROM orientation_comparisons WHERE project_id = $1', [projectId]);
+    expect(pairings).toEqual([{ kind: 'unverified', orientation_status: null, observed_verdict: 'fail' }]);
+    const snapshot = await client.getProject(projectId);
+    expect(snapshot.pretest?.status).toBe('skipped');
+    expect(snapshot.pretest?.classifications).toEqual({});
   }, 400_000);
 });
