@@ -68,7 +68,7 @@ test('a pass contested after a later review stays visible, is excluded from the 
     const ids: string[] = [];
     for (let round = 0; round < 2; round += 1) {
       await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-      await expect.poll(async () => ((await client.getProject(projectId)).exercisePreparations ?? []).filter((entry) => entry.status === 'admitted' && !ids.includes(entry.itemId)).length).toBeGreaterThan(0);
+      await expect.poll(async () => ((await client.getProject(projectId)).exercisePreparations ?? []).filter((entry) => entry.status === 'admitted' && !ids.includes(entry.itemId ?? '')).length).toBeGreaterThan(0);
       await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
       // The pool decides which ready item is administered: the item is read from the exercise itself.
       await expect.poll(async () => (await client.getProject(projectId)).exercises?.length).toBe(round + 1);
@@ -90,7 +90,7 @@ test('a pass contested after a later review stays visible, is excluded from the 
     const learnedBefore = JSON.stringify((await client.getProject(projectId)).learning?.concessions);
     const accessBefore = JSON.stringify((await client.getProject(projectId)).focus.access);
 
-    await page.getByTestId('exercise-history').getByText('Esiti precedenti').click();
+    await page.getByTestId('exercise-history').getByRole('button', { name: /Esiti precedenti/ }).click();
     const firstPanel = page.getByTestId('exercise-history').getByTestId('exercise-panel');
     const secondPanel = page.getByTestId('exercise-panel').last();
     await firstPanel.getByRole('button', { name: 'Contesta il voto' }).click();
@@ -112,7 +112,7 @@ test('a pass contested after a later review stays visible, is excluded from the 
     // A reload shows the contestation from the persisted facts.
     await page.reload();
     await page.getByRole('button', { name: 'Apri conversazione' }).click();
-    await page.getByTestId('exercise-history').getByText('Esiti precedenti').click();
+    await page.getByTestId('exercise-history').getByRole('button', { name: /Esiti precedenti/ }).click();
     await expect(page.getByTestId('exercise-history').getByText('Contestato: non conta nelle stime')).toBeVisible();
   } finally {
     const closed = once(provider, 'close'); provider.close(); await closed;

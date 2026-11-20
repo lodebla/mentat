@@ -33,6 +33,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const [unsent, setUnsent] = useState<readonly UnsentMessage[]>([]);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
+  const [showEarlier, setShowEarlier] = useState(false);
   const [files, setFiles] = useState<readonly File[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
   const [disclosures, setDisclosures] = useState<readonly ProviderDisclosure[] | null>(null);
@@ -221,9 +222,10 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         : provisional.text ? <p key={provisional.turnId} aria-hidden="true"><strong>Tutor:</strong> {provisional.text}</p> : null)}
       {!away && !exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && latest.options && <div aria-label="Opzioni di risposta">{latest.options.map((option) => <button key={option} type="button" onClick={() => void send(option)}>{option}</button>)}</div>}
       {responding && <p role="status">Il Tutor sta rispondendo…</p>}
-      {earlier.length > 0 && <details data-testid="exercise-history"><summary>Esiti precedenti ({earlier.length})</summary>
-        {earlier.map((entry) => <ExercisePanel key={entry.exerciseId} exercise={entry} client={client} />)}
-      </details>}
+      {earlier.length > 0 && <section data-testid="exercise-history" aria-label="Esiti precedenti">
+        <button type="button" aria-expanded={showEarlier} onClick={() => setShowEarlier(!showEarlier)}>Esiti precedenti ({earlier.length})</button>
+        {showEarlier && earlier.map((entry) => <ExercisePanel key={entry.exerciseId} exercise={entry} client={client} />)}
+      </section>}
       {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client}
         providerBusy={providerBusyNotice(provisionals, 'workId' in exercise ? exercise.workId : undefined)} />}
       {!exerciseBlocking && <form onSubmit={submit}><fieldset disabled={away !== null} style={{ border: 0, padding: 0, margin: 0 }}>

@@ -66,11 +66,6 @@ async function administered(topic: string): Promise<{ id: string; sessionId: str
   return { id, sessionId, exerciseId: view.exercises![0]!.exerciseId };
 }
 
-async function eventsOf(id: string, type: string, exerciseId: string) {
-  const history = await client.getProjectEventHistory(id);
-  return history.events.filter((event) => event.type === type && JSON.stringify(event.refs).includes(exerciseId));
-}
-
 /** Every event of the public history: one page holds at most 100 (the original called `getProjectEventHistory(id, undefined, 500)`). */
 async function allEvents(id: string) {
   const events = [];
@@ -157,7 +152,7 @@ describe('E16 acceptance: contesting a grade excludes that evidence from the est
 
   it('a contested pass keeps its answer and verdict, leaves the estimates, retires the item once and queues one replacement', async () => {
     const { id, exerciseId, evidenceId, itemId } = await evaluatedPass('Contestazione');
-    const sessionsOf = (focus: ProjectSnapshot['focus']) => focus.sessions.map(({ activities: _activities, ...session }) => session);
+    const sessionsOf = (focus: ProjectSnapshot['focus']) => focus.sessions.map((session) => ({ ...session, activities: session.activities.length }));
     const focusBefore = (await client.getProject(id)).focus;
 
     const command = { commandId: newCommandId(), exerciseId, reason: 'La domanda era ambigua' };
