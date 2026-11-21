@@ -288,6 +288,10 @@ describe('G15 acceptance: archive warns, restore brings back the same attachment
     // The restored attachment is offered again to later generations. Administering an item does not generate anything while the pool holds the requested
     // band (the original awaited a generation that never starts, and swallowed the error), so a generation is asked the public way: retiring a pool item queues its replacement.
     const mark = roleRequests.length;
+    // Retiring is a tester action on the owner's own data (I01).
+    const self = (await client.listAccounts()).find((account) => account.email === 'g15@example.test')!;
+    await client.updateAccount(self.accountId, { testerViewEnabled: true });
+    await client.setTesterView({ active: true });
     const poolItem = (await client.getProject(projectId)).exercisePreparations!.find((entry) => entry.status === 'admitted' && !entry.retirement)!;
     await client.retireExerciseItem(projectId, { commandId: newCommandId(), itemId: poolItem.itemId!, note: 'Verifica della fonte ripristinata' });
     await expect.poll(() => roleRequests.slice(mark).some((request) => request.role === 'generator'

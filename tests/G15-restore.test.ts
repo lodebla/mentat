@@ -12,7 +12,6 @@ import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type ScriptedCall = { name: string; args: object };
-const NOTE_MARKER = 'appuntoRitardo_77e1';
 const OLD_MARKER = 'versioneVecchia_aa11';
 const DAY = 86_400_000;
 /** The instant every process reads at its start: moving it needs `environment.restart()`. */
