@@ -197,7 +197,8 @@ describe('I10 Elo comparison: original predictions, exclusions, configurations',
     const facts = (await database.pool.query<{ evidence_id: string; elo_update: { state: object; prediction: { predictedValue: number } }; saved: number }>(
       `SELECT e.id AS evidence_id, a.elo_update, (a.elo_prediction->>'predictedValue')::float AS saved FROM exercise_administrations a JOIN exercise_evidences e ON e.exercise_id = a.id WHERE a.id = $1`, [exerciseId])).rows[0]!;
     // The update claims another prediction was used; recalculations list the evidence again under other figures and other predictions.
-    await database.pool.query(`UPDATE exercise_administrations SET elo_update = jsonb_set(elo_update, '{predictionUsedForUpdate,predictedValue}', '0.99') WHERE id = $1`, [exerciseId]);
+    await database.pool.query(`UPDATE exercise_administrations SET elo_update = elo_update || $2::jsonb WHERE id = $1`,
+      [exerciseId, JSON.stringify({ predictionUsedForUpdate: { sourcePredictionId: 'other', predictedAt: '2026-01-01T00:00:00.000Z', predictionKind: 'pass_probability', predictedValue: 0.99, guessingProbability: 0.25, learnerRatingAtPrediction: 1000, itemDifficultyAtPrediction: 1000 } })]);
     const top = (await database.pool.query<{ seq: number }>('SELECT max(seq)::int AS seq FROM project_events WHERE project_id = $1', [id])).rows[0]!.seq;
     for (let index = 1; index <= 5; index += 1) {
       const recalculationId = crypto.randomUUID();
