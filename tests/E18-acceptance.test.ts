@@ -126,6 +126,10 @@ describe('E18 acceptance: two contests in one lineage stop automatic replacement
       await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
     }
     for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+    // The manual retirement is a tester action (E14): the owner turns the tester view on, as in E14-acceptance.
+    const self = (await client.listAccounts()).find((account) => account.email === 'e18@example.test')!;
+    await client.updateAccount(self.accountId, { testerViewEnabled: true });
+    await client.setTesterView({ active: true });
   }, 180_000);
 
   afterAll(async () => {
@@ -215,5 +219,19 @@ describe('E18 acceptance: two contests in one lineage stop automatic replacement
     // Only one contest in the lineage: below the threshold of two, the replacement is queued as usual.
     await replacementOf(id, second);
     expect((await allEvents(id)).filter((event) => /chain|target_review/.test(event.type))).toEqual([]);
+  }, 900_000);
+
+  it('a manual retirement between two contests breaks the chain: only consecutive contests count (E18 implementer)', async () => {
+    const { id, exerciseId, itemId: first } = await evaluatedPass('Catena interrotta');
+    expect((await contest(id, { commandId: newCommandId(), exerciseId, reason: 'Ambigua' })).status).toBeLessThan(300);
+    const second = await replacementOf(id, first);
+    await client.retireExerciseItem(id, { commandId: newCommandId(), itemId: second, note: 'Ritiro manuale' });
+    const third = await replacementOf(id, second);
+    const thirdExercise = await administerItem(id, third);
+    expect((await contest(id, { commandId: newCommandId(), exerciseId: thirdExercise, reason: 'Ancora ambigua' })).status).toBeLessThan(300);
+    // Two contests in the lineage, but not consecutive: the replacement is queued and no stop is published.
+    await replacementOf(id, third);
+    expect((await allEvents(id)).filter((event) => /chain|target_review/.test(event.type))).toEqual([]);
+    expect((await client.getProject(id)).targetReviews).toBeUndefined();
   }, 900_000);
 });
