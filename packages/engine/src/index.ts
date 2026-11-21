@@ -257,6 +257,8 @@ export { aggregateCosts, costOfInvocation } from './invocation-cost';
 export type { CatalogPrice, CostAggregate, CostProvenance, InvocationCost, InvocationCostInput, TokenUsage } from './invocation-cost';
 export { measureRetention, RETENTION_METRIC_VERSION, RETENTION_WINDOWS } from './retention';
 export type { RetentionRecall, RetentionReport, RetentionWindow, RetentionWindowName } from './retention';
+export { calculateProgressReading, MEASURE_DEFINITIONS } from './progress-reading';
+export type { Measure, MeasureContext, MeasureDefinition, ProgressReading, ProgressReadingInput, ReadingObservation, RecallObservation } from './progress-reading';
 export { compareEloPredictions, DEFAULT_MIN_CALIBRATION_SAMPLE, ELO_CALIBRATION_VERSION } from './elo-calibration';
 export type { CalibrationBand, CalibrationCase, CalibrationGroup, CalibrationReport } from './elo-calibration';
 export { measureNeedCoverage, measurePlanAdherence, measureReturn, REVIEW_ADHERENCE_VERSION } from './review-adherence';

@@ -1,0 +1,92 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import type { PersonalProgressReading } from '@mentat/db';
+
+const measureNames: Record<string, string> = {
+  learned_targets: 'Target appresi per la prima volta',
+  learned_concepts: 'Concetti appresi per la prima volta',
+  reconfirmations: 'Riconferme su revisioni nuove',
+  observed_recall: 'Ricordo osservato',
+};
+const masteryWords = { mastered: 'padroneggiato', to_reconfirm: 'da riconfermare', learning: 'in corso', unseen: 'non iniziato' } as const;
+const day = (iso: string) => new Date(iso).toLocaleDateString('it-IT', { timeZone: 'UTC' });
+
+/**
+ * The learner's first personal reading (I03): history, current mastery, observed recall and the FSRS estimate apart, every quantity with
+ * its denominator in words. `version` is the snapshot sequence: a new evidence or a contest refreshes the snapshot and so the reading.
+ * The two presentations are the cheap prototype the author picks from on real data; they show the same measures.
+ */
+export function ProgressReadingPanel({ projectId, topic, version }: { projectId: string; topic: string; version: number }) {
+  const [reading, setReading] = useState<PersonalProgressReading | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [presentation, setPresentation] = useState<'words' | 'table'>('words');
+  useEffect(() => {
+    let current = true;
+    void fetch(`/api/projects/${projectId}/progress-reading`, { credentials: 'same-origin' })
+      .then(async (response) => { if (!response.ok) throw new Error(String(response.status)); return await response.json() as PersonalProgressReading; })
+      .then((value) => { if (current) { setReading(value); setFailed(false); } }, () => { if (current) setFailed(true); });
+    return () => { current = false; };
+  }, [projectId, version]);
+
+  return (
+    <section aria-label={`Lettura personale per ${topic}`} data-testid={`progress-reading-${projectId}`}>
+      <h3>Lettura personale</h3>
+      {failed && <p role="alert">La lettura personale non è disponibile ora.</p>}
+      {!reading && !failed && <p>Lettura personale in caricamento.</p>}
+      {reading && (
+        <>
+          <p>Periodo: dal {day(reading.period.from)} al {day(reading.period.to)}. {reading.realSample ? '' : 'Account di prova: questi dati non entrano nel campione reale.'}</p>
+          <fieldset>
+            <legend>Presentazione</legend>
+            <label><input type="radio" name={`presentation-${projectId}`} checked={presentation === 'words'} onChange={() => setPresentation('words')} /> In parole</label>
+            <label><input type="radio" name={`presentation-${projectId}`} checked={presentation === 'table'} onChange={() => setPresentation('table')} /> In tabella</label>
+          </fieldset>
+          {presentation === 'words' ? (
+            <ul aria-label="Misure">
+              {reading.measures.map((measure) => (
+                <li key={measure.id} data-testid={`measure-${measure.id}`}>
+                  {measureNames[measure.id] ?? measure.id}: {measure.value} su {measure.denominator.value} ({measure.denominator.description.replace(/\.$/, '').toLowerCase()}).
+                  {' '}Casi non misurati: {measure.unmeasured.count} ({measure.unmeasured.description.replace(/\.$/, '').toLowerCase()}).
+                  {' '}Numerosità: {measure.sampleSize}. Definizione {measure.version}, introdotta il {day(measure.introducedAt)}: {measure.definition}
+                  {measure.period.neverCollectedBefore && ` Prima del ${day(measure.period.measurableFrom)} questi dati non venivano raccolti.`}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <table aria-label="Misure">
+              <thead><tr><th scope="col">Misura</th><th scope="col">Valore</th><th scope="col">Denominatore</th><th scope="col">Non misurati</th><th scope="col">Numerosità</th><th scope="col">Versione</th></tr></thead>
+              <tbody>
+                {reading.measures.map((measure) => (
+                  <tr key={measure.id}>
+                    <th scope="row">{measureNames[measure.id] ?? measure.id}</th><td>{measure.value}</td><td>{measure.denominator.value}</td>
+                    <td>{measure.unmeasured.count}</td><td>{measure.sampleSize}</td><td>{measure.version}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <h4>Padronanza corrente</h4>
+          <ul aria-label="Padronanza corrente">
+            {reading.currentMastery.map((target) => <li key={target.targetId}>Target {target.targetId}, revisione {target.revision}: {masteryWords[target.state]}.</li>)}
+          </ul>
+          <h4>Ricordo osservato</h4>
+          <ul aria-label="Ricordo osservato per concetto">
+            {reading.observedRecall.byConcept.map((concept) => (
+              <li key={concept.conceptId}>
+                Concetto {concept.conceptId}: {concept.verifiedTargets.length} target verificati su {concept.learnedTargets} appresi{concept.partial ? ' (copertura parziale)' : ''}.
+                {concept.verifiedTargets.map((target) => ` ${target.targetId}: ${target.success ? 'ricordato' : 'non ricordato'} il ${day(target.at)}.`).join('')}
+              </li>
+            ))}
+          </ul>
+          <h4>Stima FSRS</h4>
+          <p>È una stima del modello di memoria, non un ricordo osservato.</p>
+          <ul aria-label="Stima FSRS">
+            {reading.fsrs.length === 0 && <li>Nessuna stima: memoria sconosciuta.</li>}
+            {reading.fsrs.map((memory) => <li key={`${memory.targetId}-${memory.targetRevision}`}>Target {memory.targetId}, revisione {memory.targetRevision}: {memory.dueAt ? `prossimo ripasso stimato il ${day(memory.dueAt)}` : 'memoria sconosciuta'}.</li>)}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}
