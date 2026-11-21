@@ -81,7 +81,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
   const initial = proposal?.concepts.find((node) => node.id === active)?.id ?? proposal?.concepts.find((node) => node.prerequisiteIds.length === 0)?.id ?? proposal?.concepts[0]?.id ?? '';
   const [selected, setSelected] = useState(initial);
   const [view, setView] = useState<'project' | 'study' | 'map' | 'detail' | 'resume'>('project');
-  const [resuming, setResuming] = useState<{ exerciseId: string; back: 'project' | 'detail' } | null>(null);
+  const [resuming, setResuming] = useState<{ exerciseId: string; back: 'project' | 'detail'; archived?: boolean } | null>(null);
   const [origin, setOrigin] = useState<'project' | 'study'>('project');
   const [detailBack, setDetailBack] = useState<'map' | 'project'>('map');
   // The modal makes the dashboard status unreachable, so node-change outcomes are shown here.
@@ -125,13 +125,16 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
     {view === 'project' && <div>{snapshot.roadmapPatch && <button type="button" onClick={() => setView('study')}>Patch in attesa — apri la proposta {snapshot.roadmapPatch.version}</button>} <button type="button" onClick={() => setView('study')}>Apri conversazione</button> <button type="button" onClick={() => openMap('project')}>Apri mappa</button>
       <ul aria-label="Nodi del percorso">{proposal.concepts.map((item) => <li key={item.id}><button type="button" onClick={() => { setSelected(item.id); setDetailBack('project'); setView('detail'); }}>{item.title}: {states[item.id]!.availability}</button></li>)}</ul>
       {(snapshot.roadmap?.proposal?.archivedConcepts?.length ?? 0) > 0 && <section aria-label="Archiviati"><h3>Archiviati</h3><p>Nodi tolti dal percorso attivo: restano consultabili con i loro obiettivi e le prove già fatte, ma non entrano nelle nuove attività.</p><ul>{snapshot.roadmap!.proposal!.archivedConcepts!.map((entry) => <li key={entry.concept.id}><strong>{entry.concept.title}</strong> (archiviato il {new Date(entry.archivedAt).toLocaleDateString('it-IT')})<ul>{entry.targetIds.map((targetId) => {
-        const trials = (snapshot.exercises ?? []).filter((exercise) => exercise.targetId === targetId && exercise.phase === 'evaluated').length;
-        return <li key={targetId}>{archivedTargetStatement(snapshot.roadmap!.proposal!, targetId)}: {trials === 1 ? '1 prova valutata' : `${trials} prove valutate`}</li>;
+        // Outcomes of archived nodes stay consultable and contestable through the same panel; no new activity starts here.
+        const trials = (snapshot.exercises ?? []).filter((exercise) => exercise.targetId === targetId && exercise.phase === 'evaluated');
+        return <li key={targetId}>{archivedTargetStatement(snapshot.roadmap!.proposal!, targetId)}: {trials.length === 1 ? '1 prova valutata' : `${trials.length} prove valutate`}{trials.length > 0 && <ul>{trials.map((exercise) => <li key={exercise.exerciseId}>
+          <button type="button" data-testid={`archived-outcome-${exercise.exerciseId}`} onClick={() => { setResuming({ exerciseId: exercise.exerciseId, back: 'project', archived: true }); setView('resume'); }}>Apri l’esito: {exercise.item?.prompt ?? exercise.exerciseId}</button>
+        </li>)}</ul>}</li>;
       })}</ul></li>)}</ul></section>}
       {resumable.length > 0 && <section aria-label="Valutazioni da riprendere" data-testid="evaluations-to-resume"><h3>{resumable.length} {resumable.length === 1 ? 'valutazione' : 'valutazioni'} da riprendere</h3>{resumeList(resumable, 'project')}</section>}
     </div>}
     {view !== 'project' && <dialog ref={dialog} className="roadmap-screen" aria-label="Vista del percorso" onCancel={(event) => { event.preventDefault(); setView(view === 'detail' ? detailBack : view === 'map' ? origin : view === 'resume' ? resuming?.back ?? 'project' : 'project'); }}>
-      {view === 'resume' && <><button type="button" onClick={() => setView(resuming?.back ?? 'project')}>Indietro</button><h2>Valutazione da riprendere</h2>{resumed
+      {view === 'resume' && <><button type="button" onClick={() => setView(resuming?.back ?? 'project')}>Indietro</button><h2>{resuming?.archived ? 'Esito di un nodo archiviato' : 'Valutazione da riprendere'}</h2>{resumed
         ? <ExercisePanel key={resumed.exerciseId} exercise={resumed} client={client} providerBusy={providerBusyNotice(provisionals, 'workId' in resumed ? resumed.workId : undefined)} />
         : <p>Questa valutazione non è più disponibile.</p>}</>}
       {view === 'study' && <><button type="button" onClick={() => setView('project')}>Indietro al progetto</button><div className="roadmap-study"><section><TutorConversation snapshot={snapshot} provisionals={provisionals} away={away} onFollow={onFollow} />{proposal.targets.filter((target) => target.conceptId === active).map((target) => <div key={target.id}>{([1, 2, 3] as const).map((level) => <ExercisePreparationStatus key={level} snapshot={snapshot} targetId={target.id} level={level} client={client} onReload={onReload} />)}</div>)}<RoadmapPatchCard snapshot={snapshot} client={client} onReload={onReload} /><button type="button" onClick={() => openMap('study')}>Percorso</button></section><aside className="roadmap-mini"><Graph proposal={displayed} selected={selected} onSelect={(id) => { setSelected(id); openMap('study'); }} states={states} changes={changes} compact /></aside></div></>}

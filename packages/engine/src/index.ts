@@ -87,8 +87,8 @@ export type {
   RepositoryExclusionReason,
   RepositoryTreeEntry,
 } from './repository-content';
-export { ATTACHMENTS_FOLDER, decideAttachments, DEFAULT_ATTACHMENT_LIMITS } from './attachments';
-export type { AcceptedAttachment, AttachmentDecision, AttachmentLimits, AttachmentRefusal, AttachmentRefusalReason } from './attachments';
+export { ATTACHMENTS_FOLDER, decideAttachmentRestore, decideAttachments, DEFAULT_ATTACHMENT_LIMITS, DEFAULT_RESTORE_WINDOW_DAYS } from './attachments';
+export type { AcceptedAttachment, AttachmentDecision, AttachmentLimits, AttachmentRestoreDecision, AttachmentRestoreLimits, AttachmentRefusal, AttachmentRefusalReason } from './attachments';
 export { attachmentPlaceholder, planCompaction, renderSummaryText, summaryProse } from './context-summary';
 export type { CompactionEntry, RelevanceNote, SummaryAttachment, SummaryAttachmentStatus, SummaryKind } from './context-summary';
 export { historyExcerpt, searchTerms } from './history-search';

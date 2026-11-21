@@ -19,7 +19,7 @@ knowledge:
 
 Visibilità: soltanto voci consegnate e non interrotte (quelle che il Tutor vede nel contesto); esiti mostrati come etichetta, target e livello, mai soluzione, criteri o risposta di riferimento; nessuna voce solo-interfaccia o statistica. Gli allegati compaiono per nome (o segnaposto «archiviato/cancellato») nel progetto corrente e come `[fonte del progetto «X» (nodo N): allegato|repository]` negli altri, così come le letture di fonti dei turni.
 
-Le letture non toccano evidenze, progresso, padronanza, memoria o disponibilità. Registrano solo `tutor_turns.read_sources` (etichetta `storico:…`, mostrata come «Sto leggendo…») e il risultato in `confirmed_reads` con il marcatore `history`: la cancellazione mirata (sessione o progetto) li rimuove da tutti i turni dell'account (`eraseHistoryCopies`).
+Le letture non toccano evidenze, progresso, padronanza, memoria o disponibilità. Registrano solo `tutor_turns.read_sources` (etichetta `storico:…`, mostrata come «Sto leggendo…»). Il risultato non viene conservato in `confirmed_reads` né altrove: vive solo nel ciclo dell'agente che l'ha chiesto, così una riprova o un nuovo tentativo del turno rifà la chiamata con le regole di allora (esclusione, archiviazione, cancellazione). L'etichetta di una sessione non raggiungibile è generica. La cancellazione mirata (sessione o progetto) toglie le etichette `storico:` dai turni e dagli eventi di tutti i progetti dell'account (`eraseHistoryCopies`). `read_history` impagina un unico flusso ordinato di messaggi ed esiti: limite e cursori valgono per entrambi.
 
 ## Log paginato e domande aperte
 

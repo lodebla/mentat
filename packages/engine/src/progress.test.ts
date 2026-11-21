@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculateLearningState } from './index.js';
+import { calculateLearningState, classifyPretest } from './index.js';
 import type {
   Evidence,
   EvidenceVerdict,
@@ -753,6 +753,48 @@ describe('calculateLearningState availability', () => {
     ]);
   });
 
+  it('does not let a contested attempt support a new first-pass access, until an active attempt follows; history and granted accesses stay (FIXE16)', () => {
+    const targets = [
+      { id: 'p1', conceptId: 'pre', revision: 'r1', requiredLevel: 2 as const },
+      { id: 'p2', conceptId: 'pre', revision: 'r1', requiredLevel: 2 as const },
+      { id: 'p3', conceptId: 'pre', revision: 'r1', requiredLevel: 2 as const },
+      { id: 'next-target', conceptId: 'c', revision: 'r1', requiredLevel: 2 as const },
+    ];
+    const roadmapInput = roadmap(targets, ['pre']);
+    const request = { id: 'open-recommended', conceptId: 'c', kind: 'recommendation' } as const;
+    const contest = { eventId: 'contest-fail-2', evidenceId: 'fail-2', sequence: 3, occurredAt: '2026-01-03T00:00:00.000Z', type: 'contested' as const, reason: 'Ambiguous.' };
+    const contested = [
+      exercise({ id: 'pass-1', targetId: 'p1', outcome: 'pass' }),
+      exercise({ id: 'fail-2', targetId: 'p2', outcome: 'fail', sequence: 2 }),
+      exercise({ id: 'pass-3', targetId: 'p3', outcome: 'pass', sequence: 4 }),
+    ];
+    const blocked = evaluate(roadmapInput, { evidence: contested, validityEvents: [contest], pretestOrientations: [], accessRequest: request });
+
+    // The contested answer stays the first real attempt of p2 in history ...
+    expect(blocked.concessions.targetAttempted.map(({ targetId }) => targetId)).toEqual(['p1', 'p2', 'p3']);
+    // ... but it supports no new recommendation nor access.
+    expect(blocked.projections.availability.find(({ conceptId }) => conceptId === 'c')?.availability).not.toBe('available_relaxed');
+    expect(blocked.accessRequest).toMatchObject({ granted: false, reason: 'not_recommended' });
+    expect(blocked.concessions.accessGranted).toEqual([]);
+    expect(blocked.concessions.relaxedUnlocks).toEqual([]);
+
+    const state: LearningState = { ...emptyState, targetAttempted: blocked.concessions.targetAttempted, targetStarted: blocked.concessions.targetStarted, targetLearned: blocked.concessions.targetLearned };
+    const active = [...contested, exercise({ id: 'fail-2b', targetId: 'p2', outcome: 'fail', sequence: 5 })];
+    const opened = evaluate(roadmapInput, { evidence: active, validityEvents: [contest], pretestOrientations: [], accessRequest: request }, state);
+    expect(opened.accessRequest).toMatchObject({ granted: true });
+    expect(opened.concessions.relaxedUnlocks).toEqual([
+      expect.objectContaining({ prerequisiteId: 'pre', reason: 'first_pass', support: expect.objectContaining({ attemptedEvidenceIds: ['pass-1', 'fail-2b', 'pass-3'] }) }),
+    ]);
+
+    // An access granted before a later contestation of its supporting attempt is kept.
+    const grantedState: LearningState = { ...state, accessGranted: opened.concessions.accessGranted, relaxedUnlocks: opened.concessions.relaxedUnlocks };
+    const later = evaluate(roadmapInput, { evidence: active, validityEvents: [contest, { ...contest, eventId: 'contest-fail-2b', evidenceId: 'fail-2b', sequence: 6 }], pretestOrientations: [], accessRequest: request }, grantedState);
+    // Concessions are cumulative: the recorded ones stay, none is added.
+    expect(later.concessions.relaxedUnlocks).toEqual(opened.concessions.relaxedUnlocks);
+    expect(later.concessions.accessGranted).toEqual(opened.concessions.accessGranted);
+    expect(later.projections.availability.find(({ conceptId }) => conceptId === 'c')?.availability).not.toBe('locked');
+  });
+
   it('checks prerequisites separately and never lets repeated attempts replace missing targets', () => {
     const targets = [
       ...['a1', 'a2', 'a3', 'a4'].map((id) => ({
@@ -1165,5 +1207,40 @@ describe('calculateLearningState availability', () => {
     expect(result.projections.targets.every(({ progress }) => progress === 'unseen')).toBe(true);
     expect(result.concessions.targetAttempted).toEqual([]);
     expect(result.concessions.targetLearned).toEqual([]);
+  });
+});
+
+describe('pretest support from later direct checks', () => {
+  it('keeps an inference supported by a newer L3 pass usable for availability, like the L2 pass it replaced', () => {
+    const graph: RoadmapStructure = {
+      version: 'roadmap-v1',
+      concepts: [
+        { id: 'b', prerequisiteIds: [] },
+        { id: 'a', prerequisiteIds: ['b'] },
+        { id: 'c', prerequisiteIds: ['b'] },
+      ],
+      targets: [
+        { id: 'a1', conceptId: 'a', revision: 'r1', requiredLevel: 3 },
+        { id: 'b1', conceptId: 'b', revision: 'r1', requiredLevel: 2 },
+        { id: 'c1', conceptId: 'c', revision: 'r1', requiredLevel: 2 },
+      ],
+    };
+    const pretestPass = exercise({ id: 'pretest-pass', targetId: 'a1', outcome: 'pass', level: 2, sequence: 1 });
+    const laterPass = exercise({ id: 'later-pass', targetId: 'a1', outcome: 'pass', level: 3, sequence: 2 });
+    const observe = (evidence: Evidence, source: 'pretest' | 'exercise') => ({
+      evidenceId: evidence.id, administrationId: evidence.administrationId, sequence: evidence.sequence, source, targetId: evidence.targetId,
+      targetRevision: evidence.targetRevision, level: evidence.level, verdict: evidence.verdict, response: evidence.response,
+      observedAt: evidence.answeredAt, validity: 'active' as const, afterClarification: false,
+    });
+    const now = new Date('2026-02-03T04:05:06.000Z');
+    const availabilityOfC = (evidence: Evidence[], responses: ReturnType<typeof observe>[]) => {
+      const orientations = classifyPretest({ roadmap: graph, runId: 'run', queriedConceptIds: ['a'], responses, now });
+      expect(orientations.find(({ conceptId }) => conceptId === 'b')).toMatchObject({ origin: 'inferred', status: 'presumed_known' });
+      return evaluate(graph, { evidence, validityEvents: [], pretestOrientations: orientations })
+        .projections.availability.find(({ conceptId }) => conceptId === 'c')!.availability;
+    };
+    const withL2 = availabilityOfC([pretestPass], [observe(pretestPass, 'pretest')]);
+    expect(withL2).toBe('available_relaxed');
+    expect(availabilityOfC([pretestPass, laterPass], [observe(pretestPass, 'pretest'), observe(laterPass, 'exercise')])).toBe(withL2);
   });
 });
