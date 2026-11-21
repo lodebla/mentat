@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import { calculateProgressReading, type ProgressReading, type RoadmapStructure } from '@mentat/engine';
+import { calculateProgressReading, type ProgressReading, type RecallOutcome, type RoadmapStructure } from '@mentat/engine';
 import { calculateProjectLearning, readMemoryObservations } from './learning-progress';
 
 type Queryable = Pool | PoolClient;
@@ -28,9 +28,11 @@ export async function readProgressReading(client: Queryable, input: { accountId:
   const proposal = roadmap.rows[0]?.proposal ?? { version: '0', concepts: [], targets: [] };
   const replacedRoadmaps = replaced.rows.map((entry) => ({ roadmap: entry.previous_roadmap, replacedAt: entry.applied_at.toISOString() }));
   const conceptOf = new Map([...replacedRoadmaps.map(({ roadmap: version }) => version), proposal].flatMap(({ targets }) => targets.map((target) => [target.id, target.conceptId] as const)));
-  // A pretest or test-out answer, in a run or in a direct `testOut` administration, shows knowledge the learner already had.
-  const administrations = await client.query<{ id: string; assessment: boolean; type: string | null; level: 1 | 2 | 3; model_config_id: string | null }>(
-    `SELECT e.id, (a.assessment_run_id IS NOT NULL OR a.test_out) AS assessment, a.item->>'type' AS type, (a.item->>'level')::int AS level, r.reviewer_model_config_id AS model_config_id
+  // A pretest or test-out answer, in a run or in a direct `testOut` administration, shows knowledge the learner already had. The recall
+  // outcome is the one persisted with the FSRS rating when the evidence was born, never derived again from the verdict.
+  const administrations = await client.query<{ id: string; assessment: boolean; type: string | null; level: 1 | 2 | 3; model_config_id: string | null; recall_outcome: RecallOutcome | null }>(
+    `SELECT e.id, (a.assessment_run_id IS NOT NULL OR a.test_out) AS assessment, a.item->>'type' AS type, (a.item->>'level')::int AS level, r.reviewer_model_config_id AS model_config_id,
+       e.recall_outcome
      FROM exercise_evidences e JOIN exercise_administrations a ON a.id = e.exercise_id LEFT JOIN exercise_evaluation_runs r ON r.id = e.evaluation_run_id
      WHERE e.project_id = $1`, [input.projectId]);
   const byEvidence = new Map(administrations.rows.map((entry) => [entry.id, entry]));
@@ -39,7 +41,7 @@ export async function readProgressReading(client: Queryable, input: { accountId:
     return {
       ...observation, conceptId: conceptOf.get(observation.targetId) ?? null, level: administration?.level ?? observation.level,
       verdict: observation.verdict, assessment: administration?.assessment ?? false, exerciseType: administration?.type ?? null,
-      reviewerVersion: observation.reviewerVersion, modelConfigId: administration?.model_config_id ?? null,
+      reviewerVersion: observation.reviewerVersion, modelConfigId: administration?.model_config_id ?? null, recallOutcome: administration?.recall_outcome ?? null,
       policyVersion: observation.policyVersion, engineVersion: observation.engineVersion,
     };
   });
