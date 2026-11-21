@@ -46,6 +46,12 @@ export const RetryExerciseEvaluationRequestSchema = Type.Object(
   { additionalProperties: false },
 );
 
+/** «Contesta il voto»: the reason is optional. The grade is never rewritten; the evidence leaves the estimates. */
+export const ContestEvaluationRequestSchema = Type.Object(
+  { commandId: UuidV7, exerciseId: Uuid, reason: Type.Optional(Type.String({ maxLength: 2_000 })) },
+  { additionalProperties: false },
+);
+
 /** «La domanda non è chiara»: the learner's question is required; the draft is kept as it is. */
 export const AskExerciseClarificationRequestSchema = Type.Object(
   {
@@ -161,6 +167,7 @@ export const ExerciseFailureReasonSchema = Type.Union([
 /** Learner-facing wording of every technical failure: never a grade, always retryable on the same answer. */
 export const EXERCISE_FAILURE_MESSAGE = 'Valutazione non disponibile: non è un tuo errore';
 export const EXERCISE_RETRY_LABEL = 'Riprova valutazione';
+export const EXERCISE_CONTESTED_MESSAGE = 'Contestato: non conta nelle stime; riceverai un altro esercizio su questo punto';
 
 /** Per-phase view of one administration. Solution, criteria and outcome exist only in `evaluated`. */
 export const ExerciseViewSchema = Type.Union([
@@ -197,6 +204,13 @@ export const ExerciseViewSchema = Type.Union([
       difficulty: ClosedDifficultySchema,
       // The outcome came in while the learner was on another node: it is shown as such when the node is resumed.
       arrivedWhileAway: Type.Optional(Type.Literal(true)),
+      /** The learner contested this grade: it stays as it was, outside the estimates (§4.8). */
+      contestation: Type.Optional(Type.Object({
+        eventId: Uuid,
+        contestedAt: IsoDateTime,
+        reason: Type.Union([Type.String(), Type.Null()]),
+        message: Type.Literal(EXERCISE_CONTESTED_MESSAGE),
+      }, { additionalProperties: false })),
       solution: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
       memory: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
       memorySnapshot: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
@@ -259,6 +273,7 @@ export type PerceivedDifficultyChoice = Static<typeof PerceivedDifficultyChoiceS
 export type SubmitExerciseAnswerRequest = Static<typeof SubmitExerciseAnswerRequestSchema>;
 export type CloseExerciseDifficultyRequest = Static<typeof CloseExerciseDifficultyRequestSchema>;
 export type RetryExerciseEvaluationRequest = Static<typeof RetryExerciseEvaluationRequestSchema>;
+export type ContestEvaluationRequest = Static<typeof ContestEvaluationRequestSchema>;
 export type ReserveReviewBudgetRequest = Static<typeof ReserveReviewBudgetRequestSchema>;
 export type ExerciseView = Static<typeof ExerciseViewSchema>;
 export type AskExerciseClarificationRequest = Static<typeof AskExerciseClarificationRequestSchema>;

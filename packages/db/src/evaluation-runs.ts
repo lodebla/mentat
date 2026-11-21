@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { applyEloUpdate, deriveRecallRating, reconstructMemory, type EloPrediction, type ExerciseItem, type MemoryObservation } from '@mentat/engine';
+import { applyEloUpdate, deriveRecallRating, reconstructMemory, type EloPrediction, type ExerciseItem } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, evaluateExerciseWorkType } from './assessment';
 import { mapAttempt, type ProviderAttemptRecord, type ProviderAttemptRow } from './provider-verifications';
 import { startExerciseReturnTurn } from './tutor-conversation';
-import { calculateProjectLearning, orientationMetByCheck, persistProjectLearning, readProjectEvidence, recordOrientationComparison } from './learning-progress';
+import { calculateProjectLearning, orientationMetByCheck, persistProjectLearning, readMemoryObservations, readProjectEvidence, recordOrientationComparison } from './learning-progress';
 import { readCurrentEloState } from './elo-state';
 import { settleAssessmentRunAfterEvaluation } from './assessment-runs';
 
@@ -361,12 +361,8 @@ export async function commitEvaluation(
         ...(state ? { ratingState: state } : {}) });
       await client.query('UPDATE exercise_administrations SET elo_update = $2::jsonb, elo_applied_seq = $3 WHERE id = $1', [lease.exerciseId, JSON.stringify(elo), seq]);
     }
-    const observations = await client.query<{ id: string; fsrs_rating: MemoryObservation['rating'] }>(
-      'SELECT id, fsrs_rating FROM exercise_evidences WHERE project_id = $1', [lease.projectId],
-    );
-    const ratings = new Map(observations.rows.map((row) => [row.id, row.fsrs_rating]));
     const reconstructed = await reconstructMemory({ targetId: target.target_id, targetRevision: target.target_revision,
-      observations: evidence.map((entry) => ({ ...entry, validity: 'active' as const, rating: ratings.get(entry.id) ?? null })) });
+      observations: await readMemoryObservations(client, lease.projectId) });
     await client.query(
       `INSERT INTO target_memory_states (project_id, target_id, target_revision, last_event_seq, memory, policy)
        VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb) ON CONFLICT (project_id, target_id, target_revision)
