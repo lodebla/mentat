@@ -11,6 +11,12 @@ const measureNames: Record<string, string> = {
 };
 const masteryWords = { mastered: 'padroneggiato', to_reconfirm: 'da riconfermare', learning: 'in corso', unseen: 'non iniziato' } as const;
 const day = (iso: string) => new Date(iso).toLocaleDateString('it-IT', { timeZone: 'UTC' });
+/** The parts of a measure in words: first-time learning along the path apart from knowledge already demonstrated (pretest or test-out). */
+const breakdownWords: Record<string, (breakdown: Readonly<Record<string, number>>) => string> = {
+  learned_targets: (breakdown) => `Di cui ${breakdown.path} nel percorso e ${breakdown.demonstrated} già dimostrati (pretest o test-out); in totale ${breakdown.total} alla fine del periodo.`,
+  learned_concepts: (breakdown) => `In totale ${breakdown.total} alla fine del periodo.`,
+  observed_recall: (breakdown) => `Richiami non riusciti: ${breakdown.failed}. Target non ancora appresi con un richiamo, fuori dal conteggio: ${breakdown.notLearned}.`,
+};
 
 /**
  * The learner's first personal reading (I03): history, current mastery, observed recall and the FSRS estimate apart, every quantity with
@@ -47,6 +53,7 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
               {reading.measures.map((measure) => (
                 <li key={measure.id} data-testid={`measure-${measure.id}`}>
                   {measureNames[measure.id] ?? measure.id}: {measure.value} su {measure.denominator.value} ({measure.denominator.description.replace(/\.$/, '').toLowerCase()}).
+                  {measure.breakdown && breakdownWords[measure.id] && ` ${breakdownWords[measure.id]!(measure.breakdown)}`}
                   {' '}Casi non misurati: {measure.unmeasured.count} ({measure.unmeasured.description.replace(/\.$/, '').toLowerCase()}).
                   {' '}Numerosità: {measure.sampleSize}. Definizione {measure.version}, introdotta il {day(measure.introducedAt)}: {measure.definition}
                   {measure.period.neverCollectedBefore && ` Prima del ${day(measure.period.measurableFrom)} questi dati non venivano raccolti.`}
@@ -55,12 +62,13 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
             </ul>
           ) : (
             <table aria-label="Misure">
-              <thead><tr><th scope="col">Misura</th><th scope="col">Valore</th><th scope="col">Denominatore</th><th scope="col">Non misurati</th><th scope="col">Numerosità</th><th scope="col">Versione</th></tr></thead>
+              <thead><tr><th scope="col">Misura</th><th scope="col">Valore</th><th scope="col">Denominatore</th><th scope="col">Non misurati</th><th scope="col">Numerosità</th><th scope="col">Versione</th><th scope="col">Nel percorso</th><th scope="col">Già dimostrati</th></tr></thead>
               <tbody>
                 {reading.measures.map((measure) => (
                   <tr key={measure.id}>
                     <th scope="row">{measureNames[measure.id] ?? measure.id}</th><td>{measure.value}</td><td>{measure.denominator.value}</td>
                     <td>{measure.unmeasured.count}</td><td>{measure.sampleSize}</td><td>{measure.version}</td>
+                    <td>{measure.id === 'learned_targets' ? measure.breakdown?.path : '—'}</td><td>{measure.id === 'learned_targets' ? measure.breakdown?.demonstrated : '—'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -79,6 +87,9 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
               </li>
             ))}
           </ul>
+          {reading.observedRecall.notLearned.length > 0 && (
+            <p>Richiami su target non ancora appresi, fuori dal conteggio:{reading.observedRecall.notLearned.map((target) => ` ${target.targetId} ${target.success ? 'ricordato' : 'non ricordato'} il ${day(target.at)}.`).join('')}</p>
+          )}
           <h4>Stima FSRS</h4>
           <p>È una stima del modello di memoria, non un ricordo osservato.</p>
           <ul aria-label="Stima FSRS">
