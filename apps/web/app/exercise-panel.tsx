@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import type { ExerciseAnswer, ExerciseView, LearnerExerciseItem, PerceivedDifficultyChoice } from '@mentat/contract';
+import type { ContestEvaluationRequest, ExerciseAnswer, ExerciseView, LearnerExerciseItem, PerceivedDifficultyChoice } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import type { ExerciseItem } from '@mentat/engine';
 import { NumberedCode } from './code-citations';
@@ -80,6 +80,9 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
   const headingId = useId();
   const answerCommand = useRef<{ commandId: string; exerciseId: string; answer: ExerciseAnswer } | null>(null);
   const submittedHere = useRef(false);
+  const contestCommand = useRef<ContestEvaluationRequest | null>(null);
+  const [contesting, setContesting] = useState(false);
+  const [reason, setReason] = useState('');
   const difficultyCommand = useRef<{ commandId: string; exerciseId: string; choice: PerceivedDifficultyChoice } | null>(null);
   const clarificationCommand = useRef<{ commandId: string; exerciseId: string; question: string; draft: string } | null>(null);
   useEffect(() => { (exercise.phase === 'difficulty_pending' ? difficultyGroup : heading).current?.focus(); }, [exercise.phase]);
@@ -108,6 +111,18 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
       submittedHere.current = false;
       if (error instanceof MentatApiError && error.status < 500) answerCommand.current = null;
       setMessage(error instanceof MentatApiError && error.status === 409 ? draftDiscarded : 'Risposta non inviata. Riprova.');
+    } finally { setBusy(false); }
+  }
+  async function contest() {
+    if (busy) return;
+    setBusy(true); setMessage('');
+    // A retry after an uncertain outcome reuses the same command, so the contestation is applied once.
+    const command = contestCommand.current ?? { commandId: newCommandId(), exerciseId: exercise.exerciseId, ...(reason.trim() ? { reason: reason.trim() } : {}) };
+    contestCommand.current = command;
+    try { await client.contestEvaluation(exercise.projectId, command); contestCommand.current = null; setContesting(false); }
+    catch (error) {
+      if (error instanceof MentatApiError && error.status < 500) contestCommand.current = null;
+      setMessage('Contestazione non inviata. Riprova.');
     } finally { setBusy(false); }
   }
   async function difficulty(choice: PerceivedDifficultyChoice) {
@@ -226,6 +241,15 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
         <p>La tua risposta: {exercise.answer.kind === 'dont_know' ? 'Non lo so' : answerText(item, exercise.answer.response)}</p>
         {solution && solutionLines(solution).map((line, index) => <p key={index}>Soluzione: {line}</p>)}
       </>}
+      {exercise.contestation
+        ? <p data-testid="exercise-contested">{exercise.contestation.message}</p>
+        : contesting
+          ? <form data-testid="exercise-contest-form" onSubmit={(event) => { event.preventDefault(); void contest(); }}>
+            <label>Perché? (facoltativo)<textarea data-testid="exercise-contest-reason" value={reason} maxLength={2000} onChange={(event) => setReason(event.target.value)} /></label>
+            <button data-testid="exercise-contest-submit" type="submit" disabled={busy}>Invia contestazione</button>
+            <button type="button" disabled={busy} onClick={() => setContesting(false)}>Annulla</button>
+          </form>
+          : <button data-testid="exercise-contest" type="button" onClick={() => setContesting(true)}>Contesta il voto</button>}
     </div>}
     {exercise.phase === 'error' && <div role="alert"><p>{exercise.failure.message}</p><button data-testid="exercise-retry" type="button" disabled={busy} onClick={() => { setBusy(true); void client.retryExerciseEvaluation(exercise.projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId }).catch(() => setMessage('Valutazione non riavviata. Riprova.')).finally(() => setBusy(false)); }}>{exercise.failure.retryLabel}</button></div>}
     {message ? <p role="alert">{message}</p> : discarded && <p role="alert">{draftDiscarded}</p>}
