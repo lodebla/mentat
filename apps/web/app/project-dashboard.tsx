@@ -919,7 +919,6 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       <h3>Informazioni sul percorso</h3>
                       <p>Proposta di partenza: {snapshot.pretest?.proposal ? `${snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === snapshot.pretest!.proposal!.conceptId)?.title ?? snapshot.pretest.proposal.conceptId}. ${snapshot.pretest.proposal.reason}` : 'non ancora disponibile.'}</p>
                       {!snapshot.roadmapPatch && <p>Patch pendenti: nessuna.</p>}
-                      <p>Progresso storico e padronanza corrente: non ancora disponibili.</p>
                       <p>Memoria e piano di review: non ancora disponibili.</p>
                     </section>
                     <ProgressReadingPanel projectId={snapshot.projectId} topic={snapshot.topic} version={snapshot.asOfSeq} />
