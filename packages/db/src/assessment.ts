@@ -279,7 +279,7 @@ export function learnerItem(item: ExerciseItem): JsonObject {
 }
 
 /** The per-phase view of one administration; the same object is published in project events. */
-const SELECTION_FIELDS = ['policyVersion', 'targetId', 'targetRevision', 'level', 'recentEvidenceIds', 'learnerRequest', 'observedEloRating', 'requestedBand', 'availability', 'ruleApplied', 'notes', 'candidateItemId', 'candidatePoolItemVersion', 'selectedBand'] as const;
+const SELECTION_FIELDS = ['policyVersion', 'targetId', 'targetRevision', 'level', 'recentEvidenceIds', 'learnerRequest', 'requestedBand', 'availability', 'ruleApplied', 'notes', 'candidateItemId', 'candidatePoolItemVersion', 'selectedBand'] as const;
 /** The stored decision as the public view shows it: its audit fields only (a decision of an older policy version may carry the chosen item itself). */
 function selectionRecordView(decision: Record<string, unknown>): ExerciseSelectionRecord {
   return Object.fromEntries(SELECTION_FIELDS.filter((field) => decision[field] !== undefined).map((field) => [field, decision[field]])) as ExerciseSelectionRecord;

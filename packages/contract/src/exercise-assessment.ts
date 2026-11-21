@@ -128,7 +128,7 @@ export const LearnerExerciseItemSchema = Type.Object({
 }, { additionalProperties: false });
 export type LearnerExerciseItem = Static<typeof LearnerExerciseItemSchema>;
 
-/** Why the code chose this exercise: stored with the administration, before the answer, and never rebuilt from the outcome. No item content or solution. */
+/** Why the code chose this exercise: stored with the administration, before the answer, and never rebuilt from the outcome. No item content, solution or rating (Elo stays private). */
 export const ExerciseSelectionRecordSchema = Type.Object({
   policyVersion: Type.String({ minLength: 1 }),
   targetId: Type.String({ minLength: 1 }),
@@ -140,7 +140,6 @@ export const ExerciseSelectionRecordSchema = Type.Object({
     Type.Object({ status: Type.Literal('verified'), kind: Type.String(), quote: Type.String() }, { additionalProperties: false }),
     Type.Object({ status: Type.Literal('ignored'), kind: Type.String(), quote: Type.String(), reason: Type.Literal('quote_not_found') }, { additionalProperties: false }),
   ]),
-  observedEloRating: Type.Union([Type.Number(), Type.Null()]),
   requestedBand: Type.Union([Type.Literal('easy'), Type.Literal('intermediate'), Type.Literal('hard'), Type.Null()]),
   /** Absent in decisions stored by the first policy version. */
   availability: Type.Optional(Type.Union([Type.Literal('requested_band'), Type.Literal('band_unavailable'), Type.Literal('no_new_item'), Type.Literal('no_eligible_item'), Type.Literal('verification_unavailable'), Type.Null()])),
