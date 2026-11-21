@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
-import { calculateEloPrediction, recordSelection, selectProductiveExercise, type Evidence, type ExerciseItem, type SelectionHelp } from '@mentat/engine';
+import { calculateEloPrediction, recordSelection, recordSelectionBlock, selectProductiveExercise, type Evidence, type ExerciseItem, type SelectionHelp } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { readCurrentEloState } from './elo-state';
 import { calculateProjectLearning, readEvidenceValidityEvents, readProjectEvidence, readTargetMemory } from './learning-progress';
@@ -138,6 +138,8 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
           await scope.client.query(`UPDATE exercise_preparations SET administration_request=${takeOver ? '$2::jsonb' : 'COALESCE(administration_request,$2::jsonb)'} WHERE work_id=$1`, [preparationWorkId, JSON.stringify({ accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, targetId: target.id, level, sessionId, ...(input.assessmentRunId ? { assessmentRunId: input.assessmentRunId } : {}),
             // A test-out stays one when the worker administers the prepared item: the reading counts its pass as demonstrated knowledge.
             ...(input.testOut ? { testOut: true } : {}),
+            // The quoted request travels with the continuation: the worker selects again when the item is ready, and the code checks the quote again then.
+            ...(input.learnerRequest ? { learnerRequest: input.learnerRequest } : {}),
             ...(input.tutorTurnId ? { tutorTurnId: input.tutorTurnId, conceptId: input.conceptId, causedBy } : {}) })]);
           const receipt = { status: 'accepted', commandId: input.commandId, projectId: input.projectId, workId: preparationWorkId, refs: { workId: preparationWorkId }, seq: event.seq, acceptedAt: input.now.toISOString() };
           if (storeReceipt) await storeCommand(scope, receipt, event.seq, preparationWorkId);
@@ -169,9 +171,10 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
 
 /**
  * Whether an `exercise` action on this target and level would administer an item (now or after the interactive preparation it
- * starts). Runs the real selection without taking locks or writing anything: no item, work or event is left behind.
+ * starts). Runs the real selection without taking locks: no item, work or event is left behind. A block is the one thing it keeps, as the
+ * decision it took (`exercise_selection_blocks`): the refused exercise has no administration to hold it.
  */
-export async function probeExerciseAdministration(pool: Pool, input: Omit<AdministrationInput, 'commandId'> & { conceptId: string; sessionId: string }): Promise<{ available: true } | { available: false; reason: string }> {
+export async function probeExerciseAdministration(pool: Pool, input: Omit<AdministrationInput, 'commandId'> & { conceptId: string; sessionId: string; tutorTurnId?: string }): Promise<{ available: true } | { available: false; reason: string }> {
   const client = await pool.connect();
   try {
     const commandId = randomUUID();
@@ -181,7 +184,16 @@ export async function probeExerciseAdministration(pool: Pool, input: Omit<Admini
     if (decision.status === 'selected') return { available: true };
     if (decision.status === 'preparation_required' && decision.preparation
       && await requestExercisePreparation(client, { ...input, commandId, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand, dryRun: true })) return { available: true };
-    return { available: false, reason: decision.status === 'blocked' ? decision.reason : 'verification_unavailable' };
+    if (decision.status === 'blocked') {
+      // No administration exists to hold the decision: it is kept as a fact of its own, once per turn and reason.
+      await client.query(
+        `INSERT INTO exercise_selection_blocks (id, project_id, session_id, tutor_turn_id, target_id, target_revision, level, reason, decision, decided_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10) ON CONFLICT (tutor_turn_id, target_id, target_revision, level, reason) WHERE tutor_turn_id IS NOT NULL DO NOTHING`,
+        [randomUUID(), input.projectId, input.sessionId, input.tutorTurnId ?? null, target.id, target.revision, level, decision.reason, JSON.stringify(recordSelectionBlock(decision)), input.now],
+      );
+      return { available: false, reason: decision.reason };
+    }
+    return { available: false, reason: 'verification_unavailable' };
   } finally {
     client.release();
   }
