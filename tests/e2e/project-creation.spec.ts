@@ -148,9 +148,10 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await projectEventsContinued;
     await page.unroute('**/api/projects/*/events*');
     await expect(page.getByRole('status').filter({ hasText: 'Progetto creato: Progetto Playwright.' })).toContainText('Progetto creato: Progetto Playwright.');
-    await expect(page.getByRole('listitem')).toContainText('Pronto');
-    await expect(page.getByRole('listitem')).toContainText('Come un log replicato resta coerente.');
-    await expect(page.getByRole('listitem')).toContainText('Diagnosticare uno split brain.');
+    // The project item holds nested lists of its own (the progress reading, I03): the checks read the item of this project.
+    await expect(page.getByRole('listitem').filter({ hasText: 'Progetto Playwright' })).toContainText('Pronto');
+    await expect(page.getByRole('listitem').filter({ hasText: 'Progetto Playwright' })).toContainText('Come un log replicato resta coerente.');
+    await expect(page.getByRole('listitem').filter({ hasText: 'Progetto Playwright' })).toContainText('Diagnosticare uno split brain.');
     const movedRepositoryUrl = 'https://new-host.example.test/group/repository.git';
     const importCommands: Array<{ commandId: string; url: string; reference?: string }> = [];
     await page.route(`**/api/projects/${receipt.projectId}`, async (route) => {
@@ -203,9 +204,9 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await page.unroute(`**/api/projects/${receipt.projectId}/commands/import_repository`);
     await mirrorPage.bringToFront();
     await mirrorPage.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-    await expect(mirrorPage.getByRole('listitem')).toContainText('Pronto');
-    await expect(mirrorPage.getByRole('listitem')).toContainText('Come un log replicato resta coerente.');
-    await expect(mirrorPage.getByRole('listitem')).toContainText('Diagnosticare uno split brain.');
+    await expect(mirrorPage.getByRole('listitem').filter({ hasText: 'Progetto Playwright' })).toContainText('Pronto');
+    await expect(mirrorPage.getByRole('listitem').filter({ hasText: 'Progetto Playwright' })).toContainText('Come un log replicato resta coerente.');
+    await expect(mirrorPage.getByRole('listitem').filter({ hasText: 'Progetto Playwright' })).toContainText('Diagnosticare uno split brain.');
 
     const focusVersionTestId = `activation-version-${receipt.projectId}`;
     const activeFocusTestId = `active-session-${receipt.projectId}`;
