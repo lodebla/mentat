@@ -160,6 +160,7 @@ import {
   ArchiveAttachmentRequestSchema,
   AttachmentArchiveImpactSchema,
   RetireExerciseItemRequestSchema,
+  RestoreAttachmentRequestSchema,
   RetryItemReplacementRequestSchema,
   SubmitExerciseAnswerRequestSchema,
   type AskExerciseClarificationRequest,
@@ -174,6 +175,7 @@ import {
   type ArchiveAttachmentRequest,
   type AttachmentArchiveImpact,
   type RetireExerciseItemRequest,
+  type RestoreAttachmentRequest,
   type RetryItemReplacementRequest,
   type SubmitExerciseAnswerRequest,
 } from '@mentat/contract';
@@ -687,6 +689,12 @@ export class MentatClient {
   /** What archiving an attachment would replace, to show before the confirmation. */
   async getAttachmentArchiveImpact(projectId: string, attachmentId: string): Promise<AttachmentArchiveImpact> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}/archive-impact`, { method: 'GET' }, AttachmentArchiveImpactSchema);
+  }
+
+  /** «Ripristina»: the same attachment (identity, copy, stable path) becomes active again within the window, if the project has room. */
+  async restoreAttachment(projectId: string, input: RestoreAttachmentRequest): Promise<CommandReceipt> {
+    if (!Value.Check(RestoreAttachmentRequestSchema, input)) throw new TypeError('Invalid restore-attachment command.');
+    return this.projectCommand(projectId, 'restore_attachment', input);
   }
 
   /** Archives an attachment: the items citing it are retired as `source_archived` and replaced without it; history stays. */
