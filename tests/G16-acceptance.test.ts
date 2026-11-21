@@ -284,6 +284,9 @@ describe('G16 acceptance: thirty days after archiving, the attachment content is
     const retiredAfter = (await client.getProject(projectId)).exercisePreparations!.filter((entry) => entry.retirement).map((entry) => [entry.itemId, entry.retirement]);
     expect(retiredAfter).toEqual(expect.arrayContaining(retiredBefore));
 
+    // The Tutor does not talk while an exercise is open: the exercise shown is answered first, on the excerpts it embeds, and keeps them (the original did not close it).
+    await closeEasy(projectId, opened);
+    expect((await client.getExercise(projectId, opened)).item?.codeExcerpts?.length).toBeGreaterThan(0);
     // The next Tutor turn sees a placeholder for the erased attachment, never its content.
     const session = (await client.getProject(projectId)).focus.activeSessionId!;
     const mark = tutorRequests.length;

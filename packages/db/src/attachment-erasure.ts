@@ -36,6 +36,9 @@ async function eraseAttachment(pool: Pool, input: { projectId: string; attachmen
          SELECT id FROM lineage)`, [input.projectId, input.attachmentId]);
     // Reads a Tutor turn kept for a retry may carry passages of the file.
     await client.query("UPDATE tutor_turns SET confirmed_reads = '[]'::jsonb WHERE project_id = $1 AND confirmed_reads::text LIKE $2", [input.projectId, `%${input.attachmentId}%`]);
+    // The model outputs kept for diagnosis that carry passages of the file (the id is unique: it names the file wherever an excerpt of it was copied).
+    await client.query(
+      "UPDATE provider_attempts SET raw_output = NULL, partial_text = NULL, partial_text_at = NULL WHERE raw_output::text LIKE $1 OR partial_text LIKE $1", [`%${input.attachmentId}%`]);
     // The event comes before the register: the register rejects new events that name the erased object.
     await appendProjectEvent(client, {
       projectId: input.projectId, type: 'attachment_deleted', now: input.now, causedBy: null, refs: { attachmentId: input.attachmentId },
