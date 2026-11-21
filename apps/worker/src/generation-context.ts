@@ -133,6 +133,33 @@ export function generationProvenance(input: {
   };
 }
 
+/** What the preparation recorded of the attachments its generator and solver read on demand (ids only): any later write of the provenance appends it, so it is never lost. */
+export const KEPT_READS = "CASE WHEN provenance ? 'readAttachmentIds' THEN jsonb_build_object('readAttachmentIds', provenance->'readAttachmentIds') ELSE '{}'::jsonb END";
+
+/** The attachments a result of a read names (a file read, each hit of a search), wherever the result puts its `source`. */
+export function attachmentIdsIn(value: unknown): string[] {
+  const found = new Set<string>();
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) { for (const entry of node) visit(entry); return; }
+    if (node === null || typeof node !== 'object') return;
+    for (const [key, entry] of Object.entries(node)) {
+      if (key === 'attachmentId' && typeof entry === 'string') found.add(entry);
+      else visit(entry);
+    }
+  };
+  visit(value);
+  return [...found];
+}
+
+/** Adds the attachments a read reached to the preparation's provenance: ids only, no text. The row may be gone (an erasure took the preparation): nothing is recorded then. */
+export async function recordReadAttachments(pool: Pool, workId: string, attachmentIds: readonly string[]): Promise<void> {
+  await pool.query(
+    `UPDATE exercise_preparations SET provenance = jsonb_set(COALESCE(provenance, '{}'::jsonb), '{readAttachmentIds}',
+       (SELECT COALESCE(jsonb_agg(DISTINCT id ORDER BY id), '[]'::jsonb) FROM jsonb_array_elements_text(COALESCE(provenance->'readAttachmentIds', '[]'::jsonb) || $2::jsonb) id), true)
+     WHERE work_id = $1`,
+    [workId, JSON.stringify(attachmentIds)]);
+}
+
 /** The retired item a replacement is made from, as the generator is told about it, and the privacy reasons the replacement inherits. */
 export interface ReplacedItem { reason: string; note: string | null; new_revision: string | null; final_item: ExerciseItem; provenance: { private?: boolean; privateReasons?: string[] } | null }
 
@@ -162,7 +189,7 @@ export async function registerGenerationContext(pool: Pool, input: {
     const replaced = input.replacesItemId === null ? null : (await client.query<ReplacedItem>(
       `SELECT r.reason, r.note, r.new_revision, p.final_item, p.provenance FROM exercise_item_retirements r JOIN exercise_preparations p ON p.work_id = r.work_id WHERE r.project_id = $1 AND r.item_id = $2`, [input.projectId, input.replacesItemId])).rows[0] ?? null;
     const provenance = generationProvenance({ accountId: input.accountId, history, chatSummaryId: input.chatSummaryId, passages: input.passages, replacesItemId: input.replacesItemId, inheritedPrivateReasons: replaced?.provenance?.privateReasons ?? [] });
-    const registered = await client.query('UPDATE exercise_preparations SET provenance = $2::jsonb WHERE work_id = $1', [input.workId, JSON.stringify(provenance)]);
+    const registered = await client.query(`UPDATE exercise_preparations SET provenance = $2::jsonb || ${KEPT_READS} WHERE work_id = $1`, [input.workId, JSON.stringify(provenance)]);
     // An erasure that removed this preparation (it came from what was erased) has already deleted the row: nothing is sent.
     if (registered.rowCount !== 1) throw new Error('preparation_erased');
     await client.query('COMMIT');

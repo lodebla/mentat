@@ -194,17 +194,20 @@ describe('FIX3G16: the attachments a preparation read on demand are kept in its 
   }, 900_000);
 
   it('the sweep finds the preparation although retention already cleared the attempt that read the file, and clears the later attempts that hold a passage', async () => {
-    const { projectId, workId, a } = await projectWithTwoReads('Retention prima dello sweep');
-    // The attempt that read the first attachment is past the 90 days and the others are not: retention, which the worker runs first, clears only that one.
+    const { projectId, workId, b } = await projectWithTwoReads('Retention prima dello sweep');
+    // The second attachment was only read on demand, never offered with the context: nothing but the read tells the preparation came from it.
+    const provenance = (await database.pool.query<{ provenance: { offeredPassages: { attachmentId: string }[] } }>('SELECT provenance FROM exercise_preparations WHERE work_id = $1', [workId])).rows[0]!.provenance;
+    expect(provenance.offeredPassages.map((passage) => passage.attachmentId)).not.toContain(b.attachmentId);
+    // The attempt that read it is past the 90 days and the others are not: retention, which the worker runs first, clears only that one.
     await database.pool.query(
       `UPDATE provider_attempts SET completed_at = $2
        WHERE exercise_preparation_work_id = $1 AND jsonb_path_exists(raw_output, '$.repositoryRead.result.** ? (@.attachmentId == $id)', jsonb_build_object('id', $3::text))`,
-      [workId, new Date(now.getTime() - 100 * DAY), a.attachmentId]);
+      [workId, new Date(now.getTime() - 100 * DAY), b.attachmentId]);
     expect((await applyTechnicalRetention(database.pool, now)).expiredAttempts).toBeGreaterThan(0);
     const later = async () => (await database.pool.query<{ raw_output: unknown }>('SELECT raw_output FROM provider_attempts WHERE exercise_preparation_work_id = $1 AND raw_output IS NOT NULL', [workId])).rows;
-    expect(JSON.stringify(await later())).toContain(A_PASSAGE);
-    await archive(projectId, a.attachmentId);
-    expect((await sweepOn()).erased).toEqual([a.attachmentId]);
+    expect(JSON.stringify(await later())).toContain(B_PASSAGE);
+    await archive(projectId, b.attachmentId);
+    expect((await sweepOn()).erased).toEqual([b.attachmentId]);
     expect(await later()).toEqual([]);
   }, 900_000);
 });
