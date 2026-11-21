@@ -96,13 +96,15 @@ export type TesterEloAdministration = Static<typeof TesterEloAdministrationSchem
 
 const Excluded = Type.Object({ invalid: Type.Integer({ minimum: 0 }), missingUpdate: Type.Integer({ minimum: 0 }), unmeasurable: Type.Integer({ minimum: 0 }) }, { additionalProperties: false });
 
-/** One probability range of one level, domain and policy version: the mean saved prediction against the pass rate observed, with the sample it rests on. */
+/** One probability range of one level, domain, policy version and Reviewer configuration: the mean saved prediction against the pass rate observed, with the sample it rests on. */
 export const TesterEloCalibrationBucketSchema = Type.Object(
   {
     range: Type.Tuple([Type.Number(), Type.Number()]),
     level: Level,
     domain: Type.String(),
     policyVersion: Type.String(),
+    /** The Reviewer configuration that judged the cases; null when none did (closed items, or cases with no evidence). */
+    reviewerVersion: Type.Union([Type.String(), Type.Null()]),
     /** Mean of the predictions saved before the answers; null when the range has no case. */
     prediction: NullableNumber,
     /** Share of `pass` among the measured cases; null when the range has no case. */
@@ -115,12 +117,12 @@ export const TesterEloCalibrationBucketSchema = Type.Object(
 );
 
 export const TesterEloCalibrationGroupSchema = Type.Object(
-  { level: Level, domain: Type.String(), policyVersion: Type.String(), measured: Type.Integer({ minimum: 0 }), excluded: Excluded },
+  { level: Level, domain: Type.String(), policyVersion: Type.String(), reviewerVersion: Type.Union([Type.String(), Type.Null()]), measured: Type.Integer({ minimum: 0 }), excluded: Excluded },
   { additionalProperties: false },
 );
 
 /**
- * Saved Elo predictions against the pass rates observed (tester view). Never mixes levels, domains or policy versions without saying so, never counts a
+ * Saved Elo predictions against the pass rates observed (tester view). Never mixes levels, domains, policy versions or Reviewer configurations without saying so, never counts a
  * recalculation as a trial, and judges nothing: it declares empty or thin samples and leaves the reading to the tester.
  */
 export const TesterEloCalibrationViewSchema = Type.Object(
@@ -134,6 +136,8 @@ export const TesterEloCalibrationViewSchema = Type.Object(
     excluded: Excluded,
     /** More than one policy version is present: the groups are not comparable with each other. */
     mixedPolicyVersions: Type.Boolean(),
+    /** More than one Reviewer configuration judged the cases: the groups are not comparable with each other. */
+    mixedReviewerVersions: Type.Boolean(),
   },
   { additionalProperties: false },
 );

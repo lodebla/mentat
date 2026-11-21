@@ -142,7 +142,7 @@ describe('calibrationCaseOf', () => {
   });
 
   it('reads a recalculation as the same trial: its figures decide the outcome, an excluded evidence leaves the sample as invalid and not as a failure', () => {
-    expect(calibrationCaseOf(administration({ state: 'recalculated', recalculationOutcome: 'recalculated', recalculationId: 'r1', eloScore: 1 }), context)?.outcome).toBe('pass');
+    expect(calibrationCaseOf(administration({ state: 'recalculated', recalculationOutcome: 'recalculated', recalculationId: 'r1', eloScore: 1, original: { state: 'applied', eloScore: 1, predictionUsedForUpdate: null, ratingBefore: 1000, ratingAfter: 1010, delta: 10 } }), context)?.outcome).toBe('pass');
     expect(calibrationCaseOf(administration({ state: 'recalculated', recalculationOutcome: 'excluded', excludedBecause: 'contested', recalculationId: 'r1', eloScore: null }), context)?.outcome).toBe('invalid_evidence');
     expect(calibrationCaseOf(administration({ state: 'recalculated', recalculationOutcome: 'excluded', excludedBecause: 'technical_failure', recalculationId: 'r1', eloScore: null }), context)?.outcome).toBe('not_measurable');
   });
