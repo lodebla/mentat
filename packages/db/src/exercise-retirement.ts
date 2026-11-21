@@ -94,6 +94,18 @@ async function retireItem(client: PoolClient, input: Retirement): Promise<{ repl
   return { replacementWorkId };
 }
 
+/**
+ * Contestation (E16): the contested exercise's item leaves the pool for good and one replacement is queued, exactly as for a manual
+ * retirement. Caller holds the project lock. `retired` is false when the item is not in the pool (or was already retired: by hand, by a
+ * revision change or by another contestation) and then nothing is queued.
+ */
+export async function retireContestedItem(client: PoolClient, input: { accountId: string; projectId: string; commandId: string; itemId: string; reason: string | null; now: Date; causedBy: string }): Promise<{ retired: boolean; replacementWorkId: string | null }> {
+  const item = (await poolRows(client, input.projectId, 'item_id = $2', [input.itemId])).rows[0];
+  if (!item) return { retired: false, replacementWorkId: null };
+  const retired = await retireItem(client, { accountId: input.accountId, projectId: input.projectId, now: input.now, causedBy: input.causedBy, replacementCommandId: input.commandId, reason: 'contested', note: input.reason, newRevision: null, item });
+  return { retired: retired !== null, replacementWorkId: retired?.replacementWorkId ?? null };
+}
+
 /** The retirement commands are tester actions on the owner's own project (the tester view is on). */
 async function testerPermission(client: PoolClient, accountId: string): Promise<CommandOutcome | null> {
   const account = await client.query<{ tester_view_enabled: boolean; tester_view_active: boolean }>('SELECT tester_view_enabled, tester_view_active FROM accounts WHERE id = $1', [accountId]);
@@ -168,7 +180,7 @@ export async function retireItemsForRevisionChange(client: PoolClient, input: { 
 
 /** Admitted pool items that cite the attachment (their embedded excerpts name it) and are not retired yet. */
 const citingRows = (client: Pool | PoolClient, projectId: string, attachmentId: string) => poolRows(client, projectId,
-  `position($2 in final_item::text) > 0 AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = exercise_preparations.project_id AND r.item_id = exercise_preparations.item_id)`, [attachmentId]);
+  `position($2 in final_item::text) > 0 AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = exercise_preparations.project_id AND r.item_id = exercise_preparations.item_id)`, [attachmentId.toLowerCase()]);
 
 export async function countItemsCitingAttachment(client: Pool | PoolClient, projectId: string, attachmentId: string): Promise<number> {
   return (await citingRows(client, projectId, attachmentId)).rowCount ?? 0;

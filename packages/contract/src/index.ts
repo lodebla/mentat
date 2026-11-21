@@ -842,6 +842,12 @@ const ExplainAgainOfferSchema = Type.Object({
   targetRevision: Type.String(),
   level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
 }, { additionalProperties: false });
+const PretestSupportResponseSchema = Type.Object({
+  evidenceId: Type.String(), targetId: Type.String(), targetRevision: Type.String(), response: Type.String(),
+  verdict: Type.String(), occurredAt: IsoDateTimeSchema,
+  /** The exercise that produced the observation and whether it was the pretest or a later direct check. */
+  administrationId: Type.Optional(Type.String()), source: Type.Optional(Type.Union([Type.Literal('pretest'), Type.Literal('exercise')])),
+}, { additionalProperties: false });
 export const PretestOrientationSchema = Type.Object({
   id: Type.String(),
   conceptId: Type.String(),
@@ -851,10 +857,9 @@ export const PretestOrientationSchema = Type.Object({
   targetRevisions: Type.Array(Type.Object({ targetId: Type.String(), revision: Type.String() }, { additionalProperties: false })),
   supportEvidenceIds: Type.Array(Type.String()),
   supportOrientationIds: Type.Array(Type.String()),
-  supportResponses: Type.Array(Type.Object({
-    evidenceId: Type.String(), targetId: Type.String(), targetRevision: Type.String(), response: Type.String(),
-    verdict: Type.String(), occurredAt: IsoDateTimeSchema,
-  }, { additionalProperties: false })),
+  supportResponses: Type.Array(PretestSupportResponseSchema),
+  /** Earlier observations a newer direct check of the same target and revision superseded: still readable, no longer support. */
+  supersededResponses: Type.Optional(Type.Array(PretestSupportResponseSchema)),
   occurredAt: IsoDateTimeSchema,
 }, { additionalProperties: false });
 export const PretestViewSchema = Type.Object({
@@ -1242,6 +1247,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('exercise_item_retired', ExerciseItemRetiredSchema),
   confirmedProjectEventSchema('exercise_administered', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_answer_submitted', ExerciseViewSchema),
+  confirmedProjectEventSchema('exercise_evaluation_contested', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_difficulty_closed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_completed', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_failed', ExerciseViewSchema),

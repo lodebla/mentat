@@ -15,6 +15,7 @@ import { LearnMentat } from './learn-mentat';
 import { TesterPool } from './tester-pool';
 import { LeaveExerciseDialog } from './leave-exercise-dialog';
 import { providerRecipients } from './attachments-view';
+import { refreshesSnapshot } from './dashboard-events';
 
 interface PendingCommand {
   readonly commandId: string;
@@ -390,7 +391,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       return;
     }
     if (event.type === 'exercise_administered' || event.type === 'exercise_answer_submitted' || event.type === 'exercise_difficulty_closed' ||
-        event.type === 'exercise_evaluation_completed' || event.type === 'exercise_evaluation_failed' || event.type === 'exercise_evaluation_retried' ||
+        event.type === 'exercise_evaluation_completed' || event.type === 'exercise_evaluation_failed' || event.type === 'exercise_evaluation_retried' || event.type === 'exercise_evaluation_contested' ||
         event.type === 'exercise_clarification_requested' || event.type === 'exercise_clarification_answered') {
       setProjectSnapshots((current) => {
         const existing = current.get(event.projectId);
@@ -406,8 +407,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       const workId = event.refs.workId;
       if (workId) setProvisionalTurns((current) => clearWorkProvisional(current, event.projectId, workId));
     }
-    // Pretest and test-out facts carry no exercise: the snapshot is the way another tab follows an offer, a choice or a conclusion.
-    if (event.type.startsWith('exercise_') || event.type.startsWith('pretest_') || event.type.startsWith('test_out_')) {
+    if (refreshesSnapshot(event.type)) {
       void client.getProject(event.projectId).then((snapshot) => {
         if (active.current) applySnapshot(snapshot);
       }).catch(() => {
