@@ -320,7 +320,7 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(ceiling.candidateItemId).not.toBe(hardOne);
     expect(made.get(ceiling.candidateItemId!)).toMatchObject({ band: 'intermediate' });
     const hardPool = (await eventually(() => admittedItems(id, 'hard'), (rows) => rows.length === 2, 'A new hard item was not prepared.'));
-    const [, hardTwo] = hardPool;
+    const hardTwo = hardPool.find((itemId) => itemId !== hardOne)!;
     await answer(id, fourth, { correct: true, difficulty: 'easy' });
 
     // The generator is unavailable for the hard band: that last preparation failed, nothing is queued again, and no seen item comes back.
