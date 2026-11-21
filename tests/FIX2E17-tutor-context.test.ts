@@ -27,8 +27,6 @@ let root = '';
 let cookie = '';
 const previousRepositoryRoot = process.env.MENTAT_REPOSITORY_ROOT;
 const scripts: ScriptedCall[][] = [];
-/** While set, the exercise generator's decision is «hold»: a replacement ends held, waiting for a retry. */
-let holdDecisions = false;
 /** Every provider request body that reached the Tutor, in order. */
 const tutorRequests: string[] = [];
 /** While positive and no scripted call is left, the Tutor endpoint answers 503 (a provider outage), one per request. */
@@ -97,7 +95,7 @@ const provider = createServer((request, response) => {
         : { name: 'submit_solver_feedback', args: { answer: 'o1', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false } };
     } else if (offered.includes('submit_exercise_decision')) {
       roleRequests.push({ role: 'decision', readTools, body });
-      call = { name: 'submit_exercise_decision', args: holdDecisions ? { decision: 'hold', rationale: 'Ambiguo.', unresolvedSubstantialIssue: true, item: data.draft ?? {} } : { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: data.draft ?? {} } };
+      call = { name: 'submit_exercise_decision', args: { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: data.draft ?? {} } };
     } else {
       tutorRequests.push(body);
       if (scripts.length === 0 && tutorOutages > 0) {
@@ -154,11 +152,6 @@ async function closeEasy(projectId: string, exerciseId: string): Promise<void> {
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 30_000 }).toBe('evaluated');
 }
 
-async function poolItems(projectId: string): Promise<Map<string, unknown>> {
-  const rows = await database.pool.query<{ work_id: string; final_item: unknown }>("SELECT work_id, final_item FROM exercise_preparations WHERE project_id=$1 AND status='admitted' ORDER BY work_id", [projectId]);
-  return new Map(rows.rows.map((row) => [row.work_id, row.final_item]));
-}
-
 describe('FIX2E17: an archived source reaches the Tutor through no structured entry of the context', () => {
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), 'mentat-g14-'));
@@ -213,25 +206,6 @@ describe('FIX2E17: an archived source reaches the Tutor through no structured en
     else process.env.MENTAT_REPOSITORY_ROOT = previousRepositoryRoot;
     if (root) rmSync(root, { recursive: true, force: true });
   }, 60_000);
-
-  /** A project whose pool holds items citing an attachment; `opened` is an administered, unanswered exercise citing it. */
-  async function citedAttachment(topic: string) {
-    const projectId = await approvedProject(topic);
-    const initial = await settledPreparations(projectId);
-    const first = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    await closeEasy(projectId, first.refs.exerciseId!);
-    const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' });
-    await say(projectId, session.refs.sessionId!, 1, 'Ecco i miei appunti', [file('appunti.md', NOTE_TEXT)]);
-    const attachment = (await client.getProject(projectId)).attachments![0]!;
-    const second = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    await settledPreparations(projectId, initial.length + 1);
-    await closeEasy(projectId, second.refs.exerciseId!);
-    const opened = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 })).refs.exerciseId!;
-    expect((await client.getExercise(projectId, opened)).item?.codeExcerpts).toMatchObject([{ source: { attachmentId: attachment.attachmentId } }]);
-    await settledPreparations(projectId);
-    const citing = [...(await poolItems(projectId)).values()].filter((item) => JSON.stringify(item).includes(attachment.attachmentId)).map((item) => (item as { itemId: string }).itemId);
-    return { projectId, attachment, opened, citing, answeredBefore: first.refs.exerciseId! };
-  }
 
   const archive = (projectId: string, attachmentId: string) => authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/commands/archive_attachment`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ commandId: newCommandId(), attachmentId }),
