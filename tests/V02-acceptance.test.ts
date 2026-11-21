@@ -21,7 +21,7 @@ const providerCalls: string[] = [];
 let endpointCredentialId = '';
 const performanceId = crypto.randomUUID();
 let nextPatch: unknown = null;
-let chainRoadmap = false;
+const chainRoadmap = false;
 let database: DatabaseConnection;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
