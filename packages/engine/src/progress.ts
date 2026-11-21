@@ -623,13 +623,15 @@ export function calculateLearningState(input: LearningInput): LearningResult {
       }
     }
 
+    // New accesses need an unaided, uncontested attempt; TargetAttempted stays as recorded history.
+    const supportsAccess = (evidence: Evidence) => !evidence.afterClarification && validityById.get(evidence.id) === 'active';
     const recordedAttempt = attemptedByTarget.get(target.id);
     const recordedEvidence = recordedAttempt ? evidenceById.get(recordedAttempt.firstEvidenceId) : undefined;
-    if (recordedAttempt && !recordedEvidence?.afterClarification) {
+    if (recordedAttempt && (!recordedEvidence || supportsAccess(recordedEvidence))) {
       accessAttemptEvidenceIdByTarget.set(target.id, recordedAttempt.firstEvidenceId);
     } else {
       const unaidedAttempt = earliestEvidence(
-        targetEvidence.filter((evidence) => REAL_ATTEMPT_VERDICTS[evidence.verdict] && !evidence.afterClarification),
+        targetEvidence.filter((evidence) => REAL_ATTEMPT_VERDICTS[evidence.verdict] && supportsAccess(evidence)),
       );
       if (unaidedAttempt) accessAttemptEvidenceIdByTarget.set(target.id, unaidedAttempt.id);
     }
