@@ -4,6 +4,8 @@
  * never read as proof of efficacy and a single miss never judges the model.
  */
 
+import type { EloAdministrationRow } from './elo-explanation';
+
 export const ELO_CALIBRATION_VERSION = 'elo-calibration-v1';
 
 /** Initial, uncalibrated: below this a band is declared insufficient. */
@@ -59,6 +61,28 @@ export interface CalibrationReport {
 }
 
 const BAND_COUNT = 5;
+
+/** Why an update was skipped, as the cases tell it apart. */
+const INVALID_REASONS = new Set(['contested', 'invalidated']);
+const UNMEASURABLE_REASONS = new Set(['technical_failure', 'empty', 'off_topic']);
+const excludedOutcome = (reason: string | undefined): CalibrationCase['outcome'] =>
+  reason !== undefined && INVALID_REASONS.has(reason) ? 'invalid_evidence' : reason !== undefined && UNMEASURABLE_REASONS.has(reason) ? 'not_measurable' : 'missing_update';
+
+/**
+ * The case an administration makes for the comparison, from what the tester view explains of it: the prediction saved before the answer (never the one
+ * an update used, nor a recalculated one) and the outcome Elo took from the evidence. A recalculation is the same case, read by its figures: it is never
+ * a second trial. Null while there is nothing to compare yet (not answered or not evaluated).
+ */
+export function calibrationCaseOf(row: EloAdministrationRow, context: { readonly domain: string }): CalibrationCase | null {
+  const base = { predictionId: row.prediction.predictionId, originalPrediction: row.originalPrediction, level: row.level, domain: context.domain, policyVersion: row.prediction.policyVersion };
+  const outcome = ((): CalibrationCase['outcome'] | null => {
+    if (row.state === 'pending') return row.grade === null ? null : 'missing_update';
+    if (row.state === 'skipped') return excludedOutcome(row.reason);
+    if (row.state === 'recalculated' && row.recalculationOutcome === 'excluded') return excludedOutcome(row.excludedBecause);
+    return row.eloScore === 1 ? 'pass' : row.eloScore === 0 ? 'not_pass' : 'missing_update';
+  })();
+  return outcome === null ? null : { ...base, outcome };
+}
 
 export function compareEloPredictions(cases: readonly CalibrationCase[], minSample: number = DEFAULT_MIN_CALIBRATION_SAMPLE): CalibrationReport {
   if (!Number.isInteger(minSample) || minSample < 1) throw new RangeError('minSample must be a positive integer.');

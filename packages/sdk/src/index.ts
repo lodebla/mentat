@@ -123,6 +123,7 @@ import {
   type Session,
   type AdminAccount,
   type SetTesterViewStateRequest,
+  type TesterEloCalibrationView,
   type TesterEloView,
   type TesterViewState,
   type AuthMessage,
@@ -156,6 +157,7 @@ import {
   CompletedReceiptSchema,
   ConversationSchema,
   ExerciseViewSchema,
+  TesterEloCalibrationViewSchema,
   TesterEloViewSchema,
   ReserveReviewBudgetRequestSchema,
   RetryExerciseEvaluationRequestSchema,
@@ -653,6 +655,11 @@ export class MentatClient {
       AcceptedReceiptSchema,
     );
   }
+  /** Tester view of the owner (enabled and on): saved Elo predictions against observed pass rates. Refused otherwise. */
+  async getTesterEloCalibration(projectId: string): Promise<TesterEloCalibrationView> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/elo-calibration`, { method: 'GET' }, TesterEloCalibrationViewSchema);
+  }
+
   /** Tester view of the owner (enabled and on): Elo per target and administration. Refused otherwise. */
   async getTesterElo(projectId: string): Promise<TesterEloView> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/elo`, { method: 'GET' }, TesterEloViewSchema);

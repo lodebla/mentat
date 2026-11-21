@@ -262,7 +262,7 @@ export { calculateProgressReading, MEASURE_DEFINITIONS } from './progress-readin
 export type { Measure, MeasureContext, MeasureDefinition, ProgressReading, ProgressReadingInput, ReadingObservation, RecallObservation } from './progress-reading';
 export { eloRatingStatus, explainEloAdministration } from './elo-explanation';
 export type { EloAdministrationFact, EloAdministrationRow, EloAdministrationState, EloRatingStatus, EloUpdateView } from './elo-explanation';
-export { compareEloPredictions, DEFAULT_MIN_CALIBRATION_SAMPLE, ELO_CALIBRATION_VERSION } from './elo-calibration';
+export { calibrationCaseOf, compareEloPredictions, DEFAULT_MIN_CALIBRATION_SAMPLE, ELO_CALIBRATION_VERSION } from './elo-calibration';
 export type { CalibrationBand, CalibrationCase, CalibrationGroup, CalibrationReport } from './elo-calibration';
 export { measureNeedCoverage, measurePlanAdherence, measureReturn, REVIEW_ADHERENCE_VERSION } from './review-adherence';
 export type { AdherenceReading, CoverageReading, HistoricalPlanDay, Rate, ReturnReading, ReviewNeed } from './review-adherence';

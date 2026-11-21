@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { compareEloPredictions, type CalibrationCase } from './elo-calibration';
+import { calibrationCaseOf, compareEloPredictions, type CalibrationCase } from './elo-calibration';
+import type { EloAdministrationRow } from './elo-explanation';
 
 let next = 0;
 function made(originalPrediction: number, outcome: CalibrationCase['outcome'], extra: Partial<CalibrationCase> = {}): CalibrationCase {
@@ -64,5 +65,44 @@ describe('compareEloPredictions', () => {
     expect(compareEloPredictions([])).toMatchObject({ groups: [], mixedPolicyVersions: false });
     expect(() => compareEloPredictions([made(1.2, 'pass')])).toThrow(RangeError);
     expect(() => compareEloPredictions([made(Number.NaN, 'pass')])).toThrow(RangeError);
+  });
+});
+
+function administration(extra: Partial<EloAdministrationRow> = {}): EloAdministrationRow {
+  return {
+    exerciseId: 'x1', targetId: 't1', targetRevision: '1', level: 2, itemId: 'i1', itemVersion: 1, shownAt: '2026-01-01T00:00:00.000Z', difficultyBand: 'intermediate',
+    itemDifficulty: { estimate: 1000, calibrated: false, itemAfter: null, itemDelta: null }, originalPrediction: 0.62,
+    prediction: { predictionId: 'pred-1', predictedAt: '2026-01-01T00:00:00.000Z', learnerRating: 1000, observations: 0, guessingProbability: 0.25, policyVersion: 'elo-v1' },
+    grade: 'pass', eloScore: 1, state: 'applied', predictionUsedForUpdate: null, ratingBefore: 1000, ratingAfter: 1010, delta: 10, ...extra,
+  };
+}
+
+describe('calibrationCaseOf', () => {
+  const context = { domain: 'databases' };
+
+  it('takes the prediction saved before the answer, never the one an update used, and the score Elo used as the outcome', () => {
+    expect(calibrationCaseOf(administration({ predictionUsedForUpdate: 0.9 }), context)).toEqual({
+      predictionId: 'pred-1', originalPrediction: 0.62, level: 2, domain: 'databases', policyVersion: 'elo-v1', outcome: 'pass',
+    });
+    expect(calibrationCaseOf(administration({ eloScore: 0, grade: 'fail', delta: -10 }), context)?.outcome).toBe('not_pass');
+  });
+
+  it('is no case at all while the answer is not evaluated, and a missing update once there is an evidence without one', () => {
+    expect(calibrationCaseOf(administration({ state: 'pending', grade: null, eloScore: null }), context)).toBeNull();
+    expect(calibrationCaseOf(administration({ state: 'pending', grade: 'pass', eloScore: null }), context)?.outcome).toBe('missing_update');
+  });
+
+  it('keeps a contested or invalidated evidence invalid, a failure of the system or an empty answer unmeasurable, and an update that did not happen missing', () => {
+    const skipped = (reason: string) => calibrationCaseOf(administration({ state: 'skipped', reason, eloScore: null }), context)?.outcome;
+    expect(skipped('contested')).toBe('invalid_evidence');
+    expect(skipped('invalidated')).toBe('invalid_evidence');
+    for (const reason of ['technical_failure', 'empty', 'off_topic']) expect(skipped(reason)).toBe('not_measurable');
+    for (const reason of ['duplicate', 'after_clarification', 'revision_mismatch', 'prediction_mismatch']) expect(skipped(reason)).toBe('missing_update');
+  });
+
+  it('reads a recalculation as the same trial: its figures decide the outcome, an excluded evidence leaves the sample as invalid and not as a failure', () => {
+    expect(calibrationCaseOf(administration({ state: 'recalculated', recalculationOutcome: 'recalculated', recalculationId: 'r1', eloScore: 1 }), context)?.outcome).toBe('pass');
+    expect(calibrationCaseOf(administration({ state: 'recalculated', recalculationOutcome: 'excluded', excludedBecause: 'contested', recalculationId: 'r1', eloScore: null }), context)?.outcome).toBe('invalid_evidence');
+    expect(calibrationCaseOf(administration({ state: 'recalculated', recalculationOutcome: 'excluded', excludedBecause: 'technical_failure', recalculationId: 'r1', eloScore: null }), context)?.outcome).toBe('not_measurable');
   });
 });
