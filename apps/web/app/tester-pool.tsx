@@ -30,6 +30,9 @@ export function TesterPool({ snapshot, client, onReload }: { snapshot: ProjectSn
 
   return <section aria-label={`Esercizi del pool del progetto ${snapshot.topic}`} data-testid={`tester-pool-${snapshot.projectId}`}>
     <h4>Esercizi del pool: {snapshot.topic}</h4>
+    {(snapshot.targetReviews ?? []).map((review) => <p key={`${review.targetId}:${review.targetRevision}:${review.level}`} role="status" data-testid={`target-review-${review.targetId}-${review.level}`}>
+      Target da rivedere: {review.targetId}, revisione {review.targetRevision}, livello {review.level} — {review.chain.length} contestazioni consecutive ({review.chain.map(({ itemId, reason }) => reason ? `${itemId}: ${reason}` : itemId).join('; ')}). Non verranno generati altri esercizi automaticamente: correggi il target con una patch della roadmap, che ne crea una revisione nuova.
+    </p>)}
     <ul>
       {items.map((entry) => {
         const itemId = entry.itemId!;

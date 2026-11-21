@@ -22,7 +22,7 @@ export interface InstanceLimits {
   chart: ChartLimits;
   chartMaxCalculatedRows: number;
   /** Text attachments, separate from the repository limits. */
-  attachments: { maxFileBytes: number; maxFilesPerMessage: number; maxActiveProjectBytes: number };
+  attachments: { maxFileBytes: number; maxFilesPerMessage: number; maxActiveProjectBytes: number; restoreWindowDays: number };
 }
 
 export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE || new URL('../../../config/limits.json', import.meta.url)): InstanceLimits {
@@ -43,7 +43,7 @@ export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE |
   limits.chart = { ...DEFAULT_CHART_LIMITS, ...(limits.chart && typeof limits.chart === 'object' ? limits.chart : {}) };
   limits.chartMaxCalculatedRows ??= 50_000;
   if (Object.values(limits.chart as object).some((value) => !Number.isFinite(value) || value <= 0) || !Number.isSafeInteger(limits.chartMaxCalculatedRows) || (limits.chartMaxCalculatedRows as number) < 1) throw new Error('Invalid chart limits.');
-  limits.attachments = { maxFileBytes: 1_000_000, maxFilesPerMessage: 10, maxActiveProjectBytes: 20_000_000, ...(limits.attachments && typeof limits.attachments === 'object' ? limits.attachments : {}) };
+  limits.attachments = { maxFileBytes: 1_000_000, maxFilesPerMessage: 10, maxActiveProjectBytes: 20_000_000, restoreWindowDays: 30, ...(limits.attachments && typeof limits.attachments === 'object' ? limits.attachments : {}) };
   if (Object.values(limits.attachments as object).some((value) => !Number.isSafeInteger(value) || value < 1)) throw new Error('Invalid attachment limits.');
   if (!Number.isSafeInteger(limits.compactionThresholdEntries) || (limits.compactionThresholdEntries as number) < 2) throw new Error('Invalid resource limit: compactionThresholdEntries.');
   if (!Number.isSafeInteger(limits.rephraseWindowDays) || (limits.rephraseWindowDays as number) < 1) throw new Error('Invalid resource limit: rephraseWindowDays.');

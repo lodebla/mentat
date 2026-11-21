@@ -7,6 +7,7 @@ import type {
   RepositoryReference,
 } from '@mentat/contract';
 import { buildExerciseView, readConversation, readPretestView, readProjectAttachments, readProjectSessionFocus, readTestOutView, type DatabaseConnection } from '@mentat/db';
+import { readLimits } from '../../../../packages/instance/src/limits';
 
 interface ProjectSnapshotRow {
   id: string;
@@ -49,6 +50,7 @@ interface ProjectSnapshotRow {
   roadmap: ProjectSnapshot['roadmap'] | null;
   roadmap_patch: ProjectSnapshot['roadmapPatch'] | null;
   exercise_preparations: NonNullable<ProjectSnapshot['exercisePreparations']>;
+  target_reviews: NonNullable<ProjectSnapshot['targetReviews']>;
 }
 
 type ProjectSnapshotExecutor = Parameters<typeof readProjectSessionFocus>[0];
@@ -147,7 +149,10 @@ export async function readProjectSnapshot(
                   WHERE ad.project_id = ep.project_id AND ad.item->>'itemId' = ep.item_id), '[]'::jsonb)))
                 FROM exercise_item_retirements r WHERE r.project_id = ep.project_id AND r.item_id = ep.item_id AND ep.status = 'admitted'), '{}'::jsonb)
               ORDER BY w.accepted_seq) FROM exercise_preparations ep
-              JOIN work_items w ON w.id = ep.work_id WHERE ep.project_id = p.id), '[]'::jsonb) AS exercise_preparations
+              JOIN work_items w ON w.id = ep.work_id WHERE ep.project_id = p.id), '[]'::jsonb) AS exercise_preparations,
+              COALESCE((SELECT jsonb_agg(jsonb_build_object('targetId', tr.target_id, 'targetRevision', tr.target_revision, 'level', tr.level,
+                'threshold', jsonb_array_length(tr.chain), 'chain', tr.chain, 'markedAt', to_char(tr.marked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+                ORDER BY tr.marked_at, tr.target_id) FROM target_reviews tr WHERE tr.project_id = p.id), '[]'::jsonb) AS target_reviews
        FROM projects p
        LEFT JOIN project_performance_selections performances ON performances.project_id = p.id
        LEFT JOIN learn_mentat_projects learn ON learn.project_id = p.id
@@ -240,7 +245,7 @@ export async function readProjectSnapshot(
       excludeFromOtherProjectsSearch: project.exclude_from_other_projects_search,
       focus: focus as ProjectSnapshot['focus'],
       conversation: await readConversation(client, projectId) as NonNullable<ProjectSnapshot['conversation']>,
-      ...await readProjectAttachments(client, projectId),
+      ...await readProjectAttachments(client, projectId, readLimits().attachments.restoreWindowDays),
       asOfSeq: project.as_of_seq,
       createdAt: project.created_at.toISOString(),
       updatedAt: project.updated_at.toISOString(),
@@ -251,6 +256,7 @@ export async function readProjectSnapshot(
       ...(project.roadmap ? { roadmap: project.roadmap } : {}),
       ...(project.roadmap_patch ? { roadmapPatch: project.roadmap_patch } : {}),
       exercisePreparations: project.exercise_preparations,
+      ...(project.target_reviews.length > 0 ? { targetReviews: project.target_reviews } : {}),
       exercises: exercises.filter((view) => view !== null) as NonNullable<ProjectSnapshot['exercises']>,
       ...(learning.rows[0] ? { learning: learning.rows[0].learning } : {}),
       memory: memory.rows.map(({ view }) => view),
