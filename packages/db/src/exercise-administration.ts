@@ -145,6 +145,8 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
         }
       }
     }
+    // The continuation of a preparation selects again; a block it meets is a decision of its own, kept as the Tutor's probe keeps it.
+    if (decision.status === 'blocked' && input.preparationCompleted && input.tutorTurnId && sessionId) await storeSelectionBlock(scope.client, { projectId: input.projectId, sessionId, tutorTurnId: input.tutorTurnId, now: input.now }, target, level, decision, false);
     if (decision.status !== 'selected') {
       return { kind: 'conflict', conflictType: 'exercise_unavailable', factId: input.projectId, message: decision.status === 'blocked' && decision.reason === 'no_new_item'
         ? 'Nessun nuovo esercizio: il target ha già le evidenze richieste a questo livello. Si passa ad altro.'
@@ -167,31 +169,57 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     return { kind: 'completed', receipt, queueWorkId: null };
 }
 
+type BlockedDecision = Extract<Awaited<ReturnType<typeof decideAdministration>>['decision'], { status: 'blocked' }>;
+
+/**
+ * Keeps the decision of a block as a fact of its own (no administration holds it), once per turn and reason. Caller holds the project lock:
+ * an erase that ran before the lock was taken has already changed what the decision was computed from, one that comes after redacts the row.
+ * With `requireCurrentTurn` the row is kept only if the Tutor turn that asked is still the one the project waits for.
+ */
+async function storeSelectionBlock(client: CommandScope['client'], input: { projectId: string; sessionId: string; tutorTurnId?: string | undefined; now: Date }, target: { id: string; revision: string }, level: 1 | 2 | 3, decision: BlockedDecision, requireCurrentTurn: boolean): Promise<void> {
+  if (requireCurrentTurn && input.tutorTurnId) {
+    const current = await client.query(
+      `SELECT 1 FROM tutor_turns t JOIN projects p ON p.id = t.project_id JOIN learning_sessions s ON s.id = t.session_id
+       WHERE t.id = $1 AND t.status IN ('accepted', 'running') AND p.activation_version = t.activation_version AND s.status = 'active'`, [input.tutorTurnId]);
+    if (!current.rowCount) return;
+  }
+  await client.query(
+    `INSERT INTO exercise_selection_blocks (id, project_id, session_id, tutor_turn_id, target_id, target_revision, level, reason, decision, decided_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10) ON CONFLICT (tutor_turn_id, target_id, target_revision, level, reason) WHERE tutor_turn_id IS NOT NULL DO NOTHING`,
+    [randomUUID(), input.projectId, input.sessionId, input.tutorTurnId ?? null, target.id, target.revision, level, decision.reason, JSON.stringify(recordSelectionBlock(decision)), input.now],
+  );
+}
+
 /**
  * Whether an `exercise` action on this target and level would administer an item (now or after the interactive preparation it
- * starts). Runs the real selection without taking locks: no item, work or event is left behind. A block is the one thing it keeps, as the
- * decision it took (`exercise_selection_blocks`): the refused exercise has no administration to hold it.
+ * starts). Runs the real selection: no item, work or event is left behind. A block is the one thing it keeps, as the decision it took
+ * (`exercise_selection_blocks`): the refused exercise has no administration to hold it. The decision is computed and kept under the lock
+ * of the project, the one an erase takes, and only while the Tutor turn that asked is still current.
  */
 export async function probeExerciseAdministration(pool: Pool, input: Omit<AdministrationInput, 'commandId'> & { conceptId: string; sessionId: string; tutorTurnId?: string }): Promise<{ available: true } | { available: false; reason: string }> {
   const client = await pool.connect();
   try {
+    await client.query('BEGIN');
+    await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [input.projectId]);
     const commandId = randomUUID();
     const decided = await decideAdministration(client, { ...input, commandId });
-    if (decided.conflict) return { available: false, reason: decided.conflict.conflictType };
-    const { decision, target, level, roadmapVersion } = decided;
-    if (decision.status === 'selected') return { available: true };
-    if (decision.status === 'preparation_required' && decision.preparation
-      && await requestExercisePreparation(client, { ...input, commandId, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand, dryRun: true })) return { available: true };
-    if (decision.status === 'blocked') {
-      // No administration exists to hold the decision: it is kept as a fact of its own, once per turn and reason.
-      await client.query(
-        `INSERT INTO exercise_selection_blocks (id, project_id, session_id, tutor_turn_id, target_id, target_revision, level, reason, decision, decided_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10) ON CONFLICT (tutor_turn_id, target_id, target_revision, level, reason) WHERE tutor_turn_id IS NOT NULL DO NOTHING`,
-        [randomUUID(), input.projectId, input.sessionId, input.tutorTurnId ?? null, target.id, target.revision, level, decision.reason, JSON.stringify(recordSelectionBlock(decision)), input.now],
-      );
-      return { available: false, reason: decision.reason };
+    let outcome: { available: true } | { available: false; reason: string };
+    if (decided.conflict) outcome = { available: false, reason: decided.conflict.conflictType };
+    else {
+      const { decision, target, level, roadmapVersion } = decided;
+      if (decision.status === 'selected') outcome = { available: true };
+      else if (decision.status === 'preparation_required' && decision.preparation
+        && await requestExercisePreparation(client, { ...input, commandId, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand, dryRun: true })) outcome = { available: true };
+      else if (decision.status === 'blocked') {
+        await storeSelectionBlock(client, input, target, level, decision, true);
+        outcome = { available: false, reason: decision.reason };
+      } else outcome = { available: false, reason: 'verification_unavailable' };
     }
-    return { available: false, reason: 'verification_unavailable' };
+    await client.query('COMMIT');
+    return outcome;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
   } finally {
     client.release();
   }
