@@ -134,11 +134,6 @@ describe('FIXI10 Elo comparison: Reviewer configurations, evaluation failures, r
     return administeredExercise;
   }
 
-  async function login(email: string, password: string): Promise<string> {
-    const response = await fetch(`${environment.baseUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: email, password }) });
-    expect(response.status).toBe(200);
-    return response.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
-  }
   /**
    * Another administration of the same project built from the evaluated one (the harness serves a single item): the same facts under another prediction id,
    * with the changes a case asks for. Its update is the one of the original, so it counts exactly as that one would.
