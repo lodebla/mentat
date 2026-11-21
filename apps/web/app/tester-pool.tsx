@@ -17,12 +17,14 @@ export function TesterPool({ snapshot, client, onReload }: { snapshot: ProjectSn
   const replacements = preparations.filter((entry) => entry.replacesItemId);
   if (items.length === 0 && replacements.length === 0) return null;
 
-  async function run(action: () => Promise<unknown>, done: string) {
+  /** `done` is the confirmation, read from the reloaded project when it depends on what the command actually did. */
+  async function run(action: () => Promise<unknown>, done: string | ((reloaded: ProjectSnapshot) => string)) {
     setBusy(true); setMessage('');
     try {
       await action();
-      onReload(await client.getProject(snapshot.projectId));
-      setMessage(done);
+      const reloaded = await client.getProject(snapshot.projectId);
+      onReload(reloaded);
+      setMessage(typeof done === 'string' ? done : done(reloaded));
     } catch (error) {
       setMessage(error instanceof MentatApiError && error.status === 409 ? 'Operazione già eseguita o non più possibile.' : error instanceof MentatApiError && error.status === 400 ? 'Scrivi una nota per ritirare l’esercizio.' : 'Operazione non riuscita. Riprova.');
     } finally { setBusy(false); }
@@ -42,7 +44,9 @@ export function TesterPool({ snapshot, client, onReload }: { snapshot: ProjectSn
             ? `Ritirato per sempre (${reasonText[retirement.reason]}${retirement.newRevision ? `, nuova revisione ${retirement.newRevision}` : ''})${retirement.note ? `: ${retirement.note}` : ''}. ${retirement.evidenceIds.length} ${retirement.evidenceIds.length === 1 ? 'evidenza resta attiva' : 'evidenze restano attive'} e contestabili una per una.`
             : 'Attivo'}
           {entry.replacesItemId && <> — sostituisce <code>{entry.replacesItemId}</code></>}
-          {!retirement && <form onSubmit={(event) => { event.preventDefault(); void run(() => client.retireExerciseItem(snapshot.projectId, { commandId: newCommandId(), itemId, note: notes[itemId] ?? '' }), 'Esercizio ritirato: la sostituzione è in preparazione.'); }}>
+          {!retirement && <form onSubmit={(event) => { event.preventDefault(); void run(() => client.retireExerciseItem(snapshot.projectId, { commandId: newCommandId(), itemId, note: notes[itemId] ?? '' }),
+            // A key under review (E18) gets no replacement: the confirmation announces one only when the retirement queued it.
+            (reloaded) => (reloaded.exercisePreparations ?? []).some((other) => other.replacesItemId === itemId) ? 'Esercizio ritirato: la sostituzione è in preparazione.' : 'Esercizio ritirato: nessuna sostituzione in preparazione.'); }}>
             <label htmlFor={`tester-note-${itemId}`}>Nota del ritiro per {itemId}</label>
             <input id={`tester-note-${itemId}`} data-testid={`tester-note-${itemId}`} value={notes[itemId] ?? ''} maxLength={2000} onChange={(event) => setNotes({ ...notes, [itemId]: event.target.value })} />
             <button type="submit" data-testid={`tester-retire-${itemId}`} aria-label={`Ritira l’esercizio ${itemId}`} disabled={busy || !(notes[itemId] ?? '').trim()}>Ritira</button>

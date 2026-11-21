@@ -313,7 +313,7 @@ describe('G14 attachments across the project', () => {
       path: 'allegati/appunti.md', kind: 'file', startLine: 2, endLine: 2, content: `il ritardo vale ms * 3 (${NOTE_MARKER})`,
       source: { sourceKind: 'attachment', attachmentId: attachment.attachmentId, digest: createHash('sha256').update(`\uFEFF${NOTE_TEXT.replaceAll('\n', '\r\n')}`).digest('hex'), derivation: 'quoted_passage' },
     }]);
-    expect(attachment.source.digest).toBe(published[0]!.citations![0]!.source!.digest);
+    expect(attachment.source!.digest).toBe(published[0]!.citations![0]!.source!.digest);
   }, 240_000);
 
   it('confines attachments to their own project: tools, history and content endpoint', async () => {
@@ -470,7 +470,7 @@ describe('G14 attachments across the project', () => {
 
     await environment.runCli(['erase', '--session', source.refs.sessionId!]);
 
-    const leaks = [NOTE_MARKER, attachment.attachmentId, attachment.source.digest, 'allegati/appunti.md'];
+    const leaks = [NOTE_MARKER, attachment.attachmentId, attachment.source!.digest, 'allegati/appunti.md'];
     const current = await client.getProject(projectId);
     const published = JSON.stringify(current) + await wholeHistory(projectId);
     for (const forbidden of leaks) expect(published).not.toContain(forbidden);
@@ -520,7 +520,7 @@ describe('G14 attachments across the project', () => {
 
     await environment.runCli(['erase', '--session', source.refs.sessionId!]);
 
-    const leaks = [NOTE_MARKER, attachment.attachmentId, attachment.source.digest, 'allegati/appunti.md'];
+    const leaks = [NOTE_MARKER, attachment.attachmentId, attachment.source!.digest, 'allegati/appunti.md'];
     for (const text of [attachment.attachmentId, NOTE_MARKER, 'allegati/appunti.md']) expect((await derived(text)).filter((row) => row.found > 0)).toEqual([]);
     const published = JSON.stringify(await client.getProject(projectId)) + await wholeHistory(projectId);
     for (const forbidden of leaks) expect(published).not.toContain(forbidden);
@@ -540,12 +540,14 @@ describe('G14 attachments across the project', () => {
     scripts.push([read('allegati/appunti.md')], [{ name: 'list_files', args: { path: 'allegati' } }], [search(OLD_MARKER)], [search('versione(Vecchia|Nuova)_', true)], [search(SHARED_MARKER)], [ask('node-a')]);
     await say(projectId, session.refs.sessionId!, 1, 'Cerca nei miei file');
     const results = toolResults(tutorRequests.at(-1)!);
-    expect(results[0]).toMatchObject({ path: 'allegati/appunti.md', content: expect.stringContaining(NEW_MARKER) });
+    // Reads and search hits of an attachment say where they came from (FIX3E17: a read kept for a retry is recognised by it).
+    const ATTACHMENT_SOURCE = { sourceKind: 'attachment', attachmentId: expect.any(String), digest: expect.any(String), derivation: 'original' };
+    expect(results[0]).toMatchObject({ path: 'allegati/appunti.md', content: expect.stringContaining(NEW_MARKER), source: ATTACHMENT_SOURCE });
     expect(results[1]).toEqual({ entries: ['allegati/appunti.md', 'allegati/esempi/demo.ts'] });
     // The shadowed repository text is not offered as if it were at that path.
     expect(results[2]).toEqual({ results: [] });
-    expect(results[3]).toEqual({ results: [{ path: 'allegati/appunti.md', line: NEW_MARKER, lineNumber: 2 }] });
-    expect(results[4]).toEqual({ results: [{ path: 'allegati/appunti.md', line: `${SHARED_MARKER} nell’allegato`, lineNumber: 3 }] });
+    expect(results[3]).toEqual({ results: [{ path: 'allegati/appunti.md', line: NEW_MARKER, lineNumber: 2, source: ATTACHMENT_SOURCE }] });
+    expect(results[4]).toEqual({ results: [{ path: 'allegati/appunti.md', line: `${SHARED_MARKER} nell’allegato`, lineNumber: 3, source: ATTACHMENT_SOURCE }] });
   }, 240_000);
 
   it('keeps a repository folder under allegati/ a repository folder when it is cited: its own path and snapshot', async () => {

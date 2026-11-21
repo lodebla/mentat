@@ -128,7 +128,7 @@ export async function readEvidenceValidity(client: Queryable, projectId: string,
 }
 
 /** The observations FSRS reconstructs memory from: every evidence with its immutable rating and its current validity. */
-export async function readMemoryObservations(client: Queryable, projectId: string): Promise<MemoryObservation[]> {
+export async function readMemoryObservations(client: Queryable, projectId: string): Promise<(Evidence & MemoryObservation)[]> {
   const evidence = await readProjectEvidence(client, projectId);
   const validity = await readEvidenceValidity(client, projectId, evidence);
   const ratings = await client.query<{ id: string; fsrs_rating: MemoryObservation['rating'] }>('SELECT id, fsrs_rating FROM exercise_evidences WHERE project_id = $1', [projectId]);
