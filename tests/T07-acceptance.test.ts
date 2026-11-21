@@ -340,6 +340,8 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
     // The pool refills in background after the approval: its jobs wait, at their first request, while the explicit preparation runs and the Tutor turn is observed.
     backgroundGate.on = true;
+    // The refill has been registered before the explicit command: it comes first in the snapshot, which is why the explicit preparation is followed by its workId.
+    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.length ?? 0, { timeout: 30_000 }).toBeGreaterThan(0);
     const prepared = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
     backgroundGate.explicit.resolve(prepared.refs.workId!);
     const explicitStatus = async () => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === prepared.refs.workId)?.status;
