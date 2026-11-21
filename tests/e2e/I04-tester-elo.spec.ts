@@ -85,7 +85,7 @@ test('the tester reads Elo per target and administration: priors first, the pred
     const saved = (await client.getTesterElo(projectId)).administrations[0]!.originalPrediction;
 
     // The answer is applied: the same prediction, now with the grade, the score and the signed delta.
-    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['left'] } } });
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('difficulty_pending');
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
