@@ -278,9 +278,18 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
       await connection.query('BEGIN');
       const accountId = (await connection.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id = $1 FOR UPDATE', [id])).rows[0]!.account_id;
       const request = { accountId, projectId: id, commandId: newCommandId(), now: new Date(), target, level: 1 as const, roadmapVersion: project.roadmap!.version };
-      // The missing-band refill the selection asks for is background work: refused on the stopped key.
-      expect(await requestExercisePreparation(connection, { ...request, priority: 'background', difficultyBand: 'hard' })).toBeNull();
-      expect(await requestExercisePreparation(connection, { ...request, priority: 'interactive' })).not.toBeNull();
+      // Selection refills (E19) of other bands may still be running or failing on this key: the test compares each request with and
+      // without the review mark, in one rolled-back transaction, so only the review decides the difference.
+      const background = { ...request, priority: 'background' as const, difficultyBand: 'easy' as const, dryRun: true };
+      const interactive = { ...request, priority: 'interactive' as const, dryRun: true };
+      const underReview = { background: await requestExercisePreparation(connection, background), interactive: await requestExercisePreparation(connection, interactive) };
+      await connection.query('DELETE FROM target_reviews WHERE project_id = $1', [id]);
+      const free = { background: await requestExercisePreparation(connection, background), interactive: await requestExercisePreparation(connection, interactive) };
+      // The missing-band refill the selection asks for is background work: refused on the stopped key only because of the stop.
+      expect(underReview.background).toBeNull();
+      expect(free.background).not.toBeNull();
+      // An interactive request is decided exactly as without the stop.
+      expect(underReview.interactive).toEqual(free.interactive);
     } finally { await connection.query('ROLLBACK'); connection.release(); }
   }, 900_000);
 
