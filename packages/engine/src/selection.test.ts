@@ -483,7 +483,7 @@ describe('selectProductiveExercise', () => {
 
     it('prefers a hard item never shown over one shown without an outcome, whatever their identifiers', () => {
       const result = selectProductiveExercise(input({
-        items: [item('a-shown', 'hard'), item('z-new', 'hard')],
+        items: [item('hard-old', 'hard'), item('a-shown', 'hard'), item('z-new', 'hard')],
         evidence: [easyPassOnHard],
         seenItemIds: ['hard-old', 'a-shown'],
       }));
