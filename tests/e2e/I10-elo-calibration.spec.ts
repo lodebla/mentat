@@ -116,11 +116,34 @@ test('the tester compares saved Elo predictions with observed pass rates: empty 
     await page.waitForTimeout(1_500);
     expect(calibrationReads.length).toBe(before);
 
+    // The contest happens while the stream is down and is not announced by a fact: the page recovers by a resynchronisation, which delivers a newer snapshot and
+    // restarts the stream from its cursor. The first connection of the reloaded page is cut; the second is held until the contest is made, and answered with a resync.
+    const eventsUrl = new RegExp(`/api/projects/${projectId}/events`);
+    let connections = 0;
+    const contestMade = Promise.withResolvers<void>();
+    await page.route(eventsUrl, async (route) => {
+      connections += 1;
+      if (connections === 1) { await route.abort(); return; }
+      if (connections === 2) {
+        await contestMade.promise;
+        await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' }, body: 'event: resync\ndata: {"v":1,"reason":"cursor_expired"}\n\n' });
+        return;
+      }
+      await route.continue();
+    });
+    await page.reload();
+    const toggle = page.getByTestId('tester-view-toggle');
+    if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click();
+    await expect(group).toContainText('1 caso misurato');
+    await expect.poll(() => connections, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
+
     // A contest takes the evidence out of the sample as invalid, not as a failure.
     const contested = await fetch(`${new URL(page.url()).origin}/api/projects/${projectId}/commands/contest_evaluation`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ commandId: newCommandId(), exerciseId }) });
     expect(contested.status).toBeLessThan(300);
+    contestMade.resolve();
     await expect(page.getByTestId('tester-elo-calibration-excluded')).toContainText('prove non valide 1');
     expect(calibrationReads.length).toBeGreaterThan(before);
+    await page.unroute(eventsUrl);
     await expect(group).toContainText('0 casi misurati');
     await expect(row).toContainText('nessun caso');
 
