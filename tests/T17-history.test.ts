@@ -150,6 +150,8 @@ describe('T17 history tools', () => {
           tutorRequests.push(body);
           if (hold && tutorRequests.length === hold.at) { const barrier = hold; hold = null; barrier.arrived(); await barrier.released; }
           const next = tutorScript.shift() ?? ask(activeNode(input.messages));
+          // A provider failure in the middle of the script.
+          if (next.name === 'provider_error') { response.writeHead(503); response.end('provider unavailable'); return; }
           name = next.name;
           output = next.args;
         }
@@ -543,6 +545,56 @@ describe('T17 history tools', () => {
     expect(await environment.runCli(['erase', '--project', source.projectId])).toBe('Project erased.');
     const events = await database.pool.query('SELECT 1 FROM project_events WHERE project_id=$1 AND data::text LIKE $2', [reader.projectId, '%Titolo univoco etichetta%']);
     expect(events.rowCount).toBe(0);
+  }, 300_000);
+
+  it('keeps in another project a legitimate option that starts with «storico:» when a project is erased', async () => {
+    const source = await plain(client, 'Sorgente opzione');
+    await say(client, source.projectId, source.sessionId, 'Qualcosa da leggere');
+    const other = await plain(client, 'Progetto opzione');
+    const option = 'storico: prima versione';
+    tutorScript.push({ name: 'ask', args: { conceptId: 'node-a', intent: 'Verificare', presentation: { message: 'Quale versione?' }, response: { kind: 'choice', options: [option, 'versione corrente'] } } });
+    await say(client, other.projectId, other.sessionId, 'Che versione uso?');
+    const carrying = () => database.pool.query('SELECT 1 FROM project_events WHERE project_id=$1 AND data::text LIKE $2', [other.projectId, `%${option}%`]);
+    expect((await carrying()).rowCount).toBeGreaterThan(0);
+    expect(await environment.runCli(['erase', '--project', source.projectId])).toBe('Project erased.');
+    const events = await database.pool.query<{ data: unknown }>('SELECT data FROM project_events WHERE project_id=$1 AND data::text LIKE $2', [other.projectId, `%${option}%`]);
+    expect(events.rowCount).toBeGreaterThan(0);
+    for (const row of events.rows) expect(JSON.stringify(row.data)).toContain(`"${option}","versione corrente"`);
+  }, 300_000);
+
+  it('cleans from the turns of the account the history results that an earlier version kept in confirmed_reads', async () => {
+    const copied = 'risultatoCopiatoVecchio_7c1d';
+    const source = await plain(client, 'Sorgente copie vecchie');
+    await say(client, source.projectId, source.sessionId, `Appunto ${copied}`);
+    const reader = await plain(client, 'Lettore copie vecchie');
+    await say(client, reader.projectId, reader.sessionId, 'Ciao');
+    const turn = await database.pool.query<{ id: string }>('SELECT id FROM tutor_turns WHERE project_id=$1 ORDER BY started_at DESC LIMIT 1', [reader.projectId]);
+    // The shape the first version wrote: the result of a history reading, marked `history`, next to an ordinary read of a node.
+    await database.pool.query('UPDATE tutor_turns SET confirmed_reads=$2::jsonb WHERE id=$1', [turn.rows[0]!.id, JSON.stringify([
+      { history: true, conceptId: 'storico:i messaggi passati', result: { items: [{ text: `Appunto ${copied}` }] } },
+      { conceptId: 'node-a', result: { note: 'letturaDelNodo' } },
+    ])]);
+    expect(await environment.runCli(['erase', '--session', source.sessionId])).toBe('Session erased.');
+    const kept = await database.pool.query<{ confirmed_reads: unknown[] }>('SELECT confirmed_reads FROM tutor_turns WHERE id=$1', [turn.rows[0]!.id]);
+    expect(JSON.stringify(kept.rows[0]!.confirmed_reads)).not.toContain(copied);
+    expect(JSON.stringify(kept.rows[0]!.confirmed_reads)).toContain('letturaDelNodo');
+  }, 300_000);
+
+  it('keeps the cumulative cap of reads across the automatic retry after a provider error', async () => {
+    const source = await plain(client, 'Sorgente tetto');
+    await say(client, source.projectId, source.sessionId, 'Qualcosa');
+    const reader = await plain(client, 'Lettore tetto');
+    const list: Call = { name: 'list_sessions', args: {} };
+    const first = tutorRequests.length;
+    // Four readings, a provider failure, then two more attempts to read: the cap is five readings for the whole turn.
+    tutorScript.push(list, list, list, list, { name: 'provider_error', args: {} }, list, list);
+    const snapshot = await client.getProject(reader.projectId);
+    await client.sendTutorMessage(reader.projectId, { commandId: newCommandId(), sessionId: reader.sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: 'Leggi molto' });
+    await expect.poll(async () => (await client.getProject(reader.projectId)).conversation!.status, { timeout: 120_000 }).toBe('idle');
+    await expect.poll(async () => (await client.getProject(reader.projectId)).conversation!.entries.at(-1)?.author, { timeout: 30_000 }).toBe('tutor');
+    expect(tutorRequests.length - first).toBe(8);
+    const reads = await database.pool.query<{ count: number }>('SELECT jsonb_array_length(read_sources) AS count FROM tutor_turns WHERE project_id=$1', [reader.projectId]);
+    expect(reads.rows.map((row) => row.count)).toEqual([5]);
   }, 300_000);
 
   it('does not name a project the learner cannot reach, not even in the label of a refused reading', async () => {
