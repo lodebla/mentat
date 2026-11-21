@@ -1,6 +1,6 @@
 import { Value } from '@sinclair/typebox/value';
 import { ConfirmRoadmapPatchSchema, type CompletedReceipt } from '@mentat/contract';
-import { appendProjectEvent, calculateProjectLearning, canonicalJson, createRepositoryReader, persistProjectLearning, retireItemsForRevisionChange } from '@mentat/db';
+import { appendProjectEvent, calculateProjectLearning, canonicalJson, createRepositoryReader, persistProjectLearning, recordRevisionMemory, retireItemsForRevisionChange } from '@mentat/db';
 import { calculateRoadmapPatch, type RoadmapPatchOperation, type RoadmapProposal } from '@mentat/engine';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
@@ -94,6 +94,8 @@ export async function POST(request: Request, context: { params: Promise<{ projec
     const next = await readProjectSnapshot(client, session.accountId, projectId);
     if (!next) throw new Error('Project unavailable');
     const event = await appendProjectEvent(client, { projectId, type: 'roadmap_patch_applied', now, causedBy: input.commandId, refs: { projectId, workId: patch.workId }, data: { ...next, asOfSeq: next.asOfSeq + 1 } });
+    // Every new target revision starts its own memory at this event; the earlier revisions' history is untouched (V02).
+    await recordRevisionMemory(client, { projectId, effects: rebuilt.effects, eventId: event.eventId, seq: event.seq });
     receipt = { status: 'completed', commandId: input.commandId, projectId, refs: { projectId, workId: patch.workId }, seq: event.seq, completedAt: now.toISOString() };
     await client.query(`INSERT INTO commands (account_id, command_id, command_type, payload, project_id, work_id, seq, receipt, accepted_at) VALUES ($1, $2, 'confirm_roadmap_patch', $3::jsonb, $4, NULL, $5, $6::jsonb, $7)`, [session.accountId, input.commandId, JSON.stringify(payload), projectId, event.seq, JSON.stringify(receipt), now]);
     await client.query('COMMIT');
