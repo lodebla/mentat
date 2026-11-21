@@ -263,6 +263,8 @@ export type { RetentionRecall, RetentionReport, RetentionWindow, RetentionWindow
 export { calculateProgressReading, MEASURE_DEFINITIONS } from './progress-reading';
 export type { Measure, MeasureContext, MeasureDefinition, ProgressReading, ProgressReadingInput, ReadingObservation, RecallObservation } from './progress-reading';
 export { eloRatingStatus, explainEloAdministration } from './elo-explanation';
+export { explainSelection } from './selection-explanation';
+export type { SelectionExplainable, SelectionExplanation, SelectionStep, SelectionStepKind } from './selection-explanation';
 export type { EloAdministrationFact, EloAdministrationRow, EloAdministrationState, EloRatingStatus, EloUpdateView } from './elo-explanation';
 export { calibrationCaseOf, compareEloPredictions, DEFAULT_MIN_CALIBRATION_SAMPLE, ELO_CALIBRATION_VERSION } from './elo-calibration';
 export type { CalibrationBand, CalibrationCase, CalibrationGroup, CalibrationReport } from './elo-calibration';
