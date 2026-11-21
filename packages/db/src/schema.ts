@@ -294,7 +294,7 @@ export const deletionEvents = pgTable(
     occurredAt: timestamp('occurred_at', { withTimezone: true, mode: 'date' }).notNull(),
   },
   (table) => [
-    check('deletion_events_type_check', sql`${table.objectType} in ('project', 'session')`),
+    check('deletion_events_type_check', sql`${table.objectType} in ('project', 'session', 'attachment')`),
     uniqueIndex('deletion_events_object_unique').on(table.objectType, table.objectId),
   ],
 );
