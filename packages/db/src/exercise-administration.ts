@@ -3,7 +3,7 @@ import type { Pool } from 'pg';
 import { calculateEloPrediction, selectProductiveExercise, type ExerciseItem } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { readCurrentEloState } from './elo-state';
-import { readProjectEvidence } from './learning-progress';
+import { readEvidenceValidityEvents, readProjectEvidence } from './learning-progress';
 import { requestExercisePreparation } from './exercise-preparations';
 
 function shuffled<T>(values: readonly T[]): T[] {
@@ -65,7 +65,7 @@ async function decideAdministration(client: CommandScope['client'], input: Decis
     );
     const ratingState = await readCurrentEloState(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level });
     const decision = selectProductiveExercise({ targetId: target.id, targetRevision: target.revision, level, source: input.conceptId ? 'tutor_study' : 'code_selected', now: input.now,
-      items: poolItems.rows.map(({ final_item, retired }) => ({ item: retired ? { ...final_item, status: 'retired' as const } : final_item, poolItemVersion: String(final_item.version) })), evidence, validityEvents: [], learnerMessages: [], learnerRequest: null,
+      items: poolItems.rows.map(({ final_item, retired }) => ({ item: retired ? { ...final_item, status: 'retired' as const } : final_item, poolItemVersion: String(final_item.version) })), evidence, validityEvents: await readEvidenceValidityEvents(client, input.projectId), learnerMessages: [], learnerRequest: null,
       lastExercise: previous.rows[0] ? { itemId: previous.rows[0].item.itemId, sequence: 0 } : null, helpSinceEvidence: [], memory: null, eloRating: ratingState?.rating ?? null });
     return { roadmapVersion: roadmap.rows[0]!.version, target, sessionId, level, ratingState, decision };
 }

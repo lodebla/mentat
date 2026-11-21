@@ -425,4 +425,43 @@ describe('classifyPretest', () => {
     expect(staleSource.find(({ conceptId }) => conceptId === 'advanced')?.status).toBe('unassessed');
     expect(staleSource.some(({ conceptId, origin }) => conceptId === 'base' && origin === 'inferred')).toBe(false);
   });
+  it('lets the newest direct observation of a target and revision prevail, keeps the earlier ones readable and rebuilds the inferences', () => {
+    const chain: RoadmapStructure = {
+      version: 'roadmap-v1',
+      concepts: [{ id: 'base', prerequisiteIds: [] }, { id: 'advanced', prerequisiteIds: ['base'] }],
+      targets: [
+        { id: 'base-target', conceptId: 'base', revision: 'r1', requiredLevel: 2 },
+        { id: 'advanced-target', conceptId: 'advanced', revision: 'r1', requiredLevel: 3 },
+      ],
+    };
+    const observation = (evidenceId: string, verdict: 'pass' | 'fail', observedAt: string, source: 'pretest' | 'exercise', level: 2 | 3 = 2) => ({
+      evidenceId, administrationId: `${evidenceId}-exercise`, source, targetId: 'advanced-target', targetRevision: 'r1', level, verdict,
+      response: verdict, observedAt, validity: 'active' as const, afterClarification: false,
+    });
+    const pretestPass = observation('pretest-pass', 'pass', '2026-11-12T12:00:00.000Z', 'pretest');
+    const now = new Date('2026-11-12T13:00:00.000Z');
+    const before = classifyPretest({ roadmap: chain, runId: 'run-5', queriedConceptIds: ['advanced'], responses: [pretestPass], now });
+    expect(before.find(({ conceptId }) => conceptId === 'base')).toMatchObject({ origin: 'inferred', status: 'presumed_known' });
+
+    // A later failed check on the same target and revision prevails: the descendant needs a check and the inference loses its support.
+    const laterFail = observation('later-fail', 'fail', '2026-11-12T12:30:00.000Z', 'exercise');
+    const failed = classifyPretest({ roadmap: chain, runId: 'run-5', queriedConceptIds: ['advanced'], responses: [laterFail, pretestPass], now });
+    const advanced = failed.find(({ conceptId }) => conceptId === 'advanced')!;
+    expect(advanced).toMatchObject({ origin: 'direct', status: 'needs_check', supportEvidenceIds: ['later-fail'] });
+    // The origin stays readable: the pretest observation is kept as superseded, with its source and exercise.
+    expect(advanced.supportResponses.map(({ evidenceId, source }) => [evidenceId, source])).toEqual([['later-fail', 'exercise']]);
+    expect(advanced.supersededResponses?.map(({ evidenceId, source, administrationId }) => [evidenceId, source, administrationId])).toEqual([['pretest-pass', 'pretest', 'pretest-pass-exercise']]);
+    expect(failed.some(({ conceptId }) => conceptId === 'base')).toBe(false);
+
+    // A still later pass prevails again, and the inference is rebuilt on it.
+    const laterPass = observation('later-pass', 'pass', '2026-11-12T12:45:00.000Z', 'exercise', 3);
+    const passed = classifyPretest({ roadmap: chain, runId: 'run-5', queriedConceptIds: ['advanced'], responses: [pretestPass, laterFail, laterPass], now });
+    expect(passed.find(({ conceptId }) => conceptId === 'advanced')).toMatchObject({ status: 'verified_l2', supportEvidenceIds: ['later-pass'] });
+    expect(passed.find(({ conceptId }) => conceptId === 'base')).toMatchObject({ origin: 'inferred', status: 'presumed_known', supportEvidenceIds: ['later-pass'] });
+
+    // A direct observation on the ancestor always prevails over the inference.
+    const baseFail = { ...observation('base-fail', 'fail', '2026-11-12T12:50:00.000Z', 'exercise'), targetId: 'base-target' };
+    const direct = classifyPretest({ roadmap: chain, runId: 'run-5', queriedConceptIds: ['advanced'], responses: [pretestPass, baseFail], now });
+    expect(direct.filter(({ conceptId }) => conceptId === 'base')).toEqual([expect.objectContaining({ origin: 'direct', status: 'needs_check' })]);
+  });
 });

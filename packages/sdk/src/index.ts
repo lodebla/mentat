@@ -151,6 +151,7 @@ import {
   AskExerciseClarificationRequestSchema,
   CloseExerciseDifficultyRequestSchema,
   CommandReceiptSchema,
+  ContestEvaluationRequestSchema,
   CompletedReceiptSchema,
   ConversationSchema,
   ExerciseViewSchema,
@@ -165,6 +166,7 @@ import {
   type CloseExerciseDifficultyRequest,
   type CommandReceipt,
   type CompletedReceipt,
+  type ContestEvaluationRequest,
   type Conversation,
   type ExerciseView,
   type ReserveReviewBudgetRequest,
@@ -674,6 +676,12 @@ export class MentatClient {
   async retryExerciseEvaluation(projectId: string, input: RetryExerciseEvaluationRequest): Promise<CommandReceipt> {
     if (!Value.Check(RetryExerciseEvaluationRequestSchema, input)) throw new TypeError('Invalid retry-exercise-evaluation command.');
     return this.projectCommand(projectId, 'retry_exercise_evaluation', input);
+  }
+
+  /** «Contesta il voto»: the evidence leaves the estimates, the item is retired and replaced; the grade itself is never rewritten. */
+  async contestEvaluation(projectId: string, input: ContestEvaluationRequest): Promise<CommandReceipt> {
+    if (!Value.Check(ContestEvaluationRequestSchema, input)) throw new TypeError('Invalid contest-evaluation command.');
+    return this.projectCommand(projectId, 'contest_evaluation', input);
   }
 
   /** What archiving an attachment would replace, to show before the confirmation. */

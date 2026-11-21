@@ -39,6 +39,7 @@ export * from './exercise-administration';
 export * from './exercise-clarifications';
 export * from './exercise-preparations';
 export * from './exercise-retirement';
+export * from './evaluation-contestation';
 export * from './assessment-runs';
 export * from './learning-sessions';
 export { calculateProjectLearning, persistProjectLearning } from './learning-progress';
