@@ -300,7 +300,6 @@ describe('G16 acceptance: thirty days after archiving, the attachment content is
 
     expect((await sweep(30)).erased).toEqual([attachment.attachmentId]);
     // What remains is the learner's history: the messages and their citations, the items shown or retired, the answers and evidences, the public events.
-    console.log('DEBUG-RAW', JSON.stringify((await database.pool.query("SELECT substr(raw_output::text, greatest(position($1 in raw_output::text) - 400, 1), 800) AS around, (SELECT role FROM model_configurations m WHERE m.model_config_id = a.model_config_id) AS role FROM provider_attempts a WHERE raw_output::text LIKE $2", [NOTE_MARKER, `%${NOTE_MARKER}%`])).rows));
     expect((await tablesHolding(NOTE_MARKER)).sort()).toEqual(HISTORY_TABLES);
     expect((await database.pool.query('SELECT 1 FROM tutor_turns WHERE project_id = $1 AND confirmed_reads::text LIKE $2', [projectId, `%${NOTE_MARKER}%`])).rowCount).toBe(0);
     expect((await database.pool.query("SELECT status, digest, byte_size, deleted_at FROM project_attachments WHERE id = $1", [attachment.attachmentId])).rows[0]).toMatchObject({ status: 'deleted', digest: null, byte_size: 0, deleted_at: new Date(now.getTime() + 30 * DAY + 1000) });
