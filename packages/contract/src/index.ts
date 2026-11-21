@@ -767,10 +767,19 @@ export const AttachmentArchiveImpactSchema = Type.Object({
   replacedExercises: Type.Integer({ minimum: 0 }),
   /** Exercises shown and not yet evaluated that cite the file: they keep the passages they already show, and are evaluated on them. */
   openExercises: Type.Array(UuidSchema),
+  /** Days after the archiving in which the file can still be restored; after that it is deleted for good. */
+  restoreWindowDays: Type.Integer({ minimum: 1 }),
   /** The warning the confirmation shows, in the interface language. */
   notice: Type.String({ minLength: 1 }),
 }, { additionalProperties: false });
 export type AttachmentArchiveImpact = Static<typeof AttachmentArchiveImpactSchema>;
+export const RestoreAttachmentRequestSchema = Type.Object({ commandId: UuidV7Schema, attachmentId: UuidSchema }, { additionalProperties: false });
+export type RestoreAttachmentRequest = Static<typeof RestoreAttachmentRequestSchema>;
+export const AttachmentRestoredSchema = Type.Object({
+  attachmentId: UuidSchema,
+  name: Type.String({ minLength: 1 }),
+  restoredAt: IsoDateTimeSchema,
+}, { additionalProperties: false });
 export const AttachmentArchivedSchema = Type.Object({
   attachmentId: UuidSchema,
   name: Type.String({ minLength: 1 }),
@@ -949,6 +958,9 @@ export const AttachmentViewSchema = Type.Object({
   source: AttachmentSourceRefSchema,
   /** Present while the original exists: `GET` returns the exact bytes, as exportable data. */
   contentUrl: Type.Optional(Type.String({ minLength: 1 })),
+  /** Archived attachments only: when it was archived and the last instant «Ripristina» is accepted. */
+  archivedAt: Type.Optional(IsoDateTimeSchema),
+  restorableUntil: Type.Optional(IsoDateTimeSchema),
 }, { additionalProperties: false });
 export type AttachmentUpload = Static<typeof AttachmentUploadSchema>;
 export type AttachmentSourceRef = Static<typeof AttachmentSourceRefSchema>;
@@ -1257,6 +1269,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('exercise_preparation_completed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_preparation_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('attachment_archived', AttachmentArchivedSchema),
+  confirmedProjectEventSchema('attachment_restored', AttachmentRestoredSchema),
   confirmedProjectEventSchema('exercise_item_retired', ExerciseItemRetiredSchema),
   confirmedProjectEventSchema('exercise_target_review_required', TargetReviewSchema),
   confirmedProjectEventSchema('exercise_administered', ExerciseViewSchema),

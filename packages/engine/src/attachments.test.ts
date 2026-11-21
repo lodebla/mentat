@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decideAttachments, DEFAULT_ATTACHMENT_LIMITS } from './attachments';
+import { decideAttachmentRestore, decideAttachments, DEFAULT_ATTACHMENT_LIMITS } from './attachments';
 
 const text = (value: string) => new TextEncoder().encode(value);
 const empty = { activeBytes: 0, takenPaths: [] as string[] };
@@ -44,5 +44,36 @@ describe('decideAttachments', () => {
     const refused = decideAttachments([file], { activeBytes: DEFAULT_ATTACHMENT_LIMITS.maxActiveProjectBytes - 1, takenPaths: [] });
     expect(refused).toMatchObject({ kind: 'refused', refusal: { name: 'ultimo.txt', reason: 'project_limit' } });
     if (refused.kind === 'refused') expect(refused.refusal.message).toContain('20 MB di allegati attivi del progetto');
+  });
+});
+
+describe('decideAttachmentRestore', () => {
+  const DAY = 86_400_000;
+  const archivedAt = new Date('2026-01-02T03:04:05.000Z');
+  const limits = { maxActiveProjectBytes: 300, restoreWindowDays: 30 };
+  const attachment = { status: 'archived' as const, byteSize: 160, archivedAt };
+  const at = (days: number) => new Date(archivedAt.getTime() + days * DAY);
+
+  it('restores within the window, the last instant included, and past it never', () => {
+    expect(decideAttachmentRestore({ attachment, activeBytes: 0, now: at(29) }, limits)).toEqual({ kind: 'restorable' });
+    expect(decideAttachmentRestore({ attachment, activeBytes: 0, now: at(30) }, limits)).toEqual({ kind: 'restorable' });
+    expect(decideAttachmentRestore({ attachment, activeBytes: 0, now: new Date(at(30).getTime() + 1) }, limits)).toMatchObject({ kind: 'refused', reason: 'expired' });
+    expect(decideAttachmentRestore({ attachment, activeBytes: 0, now: at(31) }, limits)).toMatchObject({ kind: 'refused', reason: 'expired' });
+  });
+
+  it('refuses when the active bytes plus the restored file exceed the project limit, accepts the exact limit', () => {
+    expect(decideAttachmentRestore({ attachment, activeBytes: 140, now: at(1) }, limits)).toEqual({ kind: 'restorable' });
+    expect(decideAttachmentRestore({ attachment, activeBytes: 141, now: at(1) }, limits)).toMatchObject({ kind: 'refused', reason: 'project_limit' });
+  });
+
+  it('only an archived attachment is restored, and the deadline is judged before the room', () => {
+    expect(decideAttachmentRestore({ attachment: { ...attachment, status: 'active' }, activeBytes: 0, now: at(1) }, limits)).toMatchObject({ kind: 'refused', reason: 'not_archived' });
+    expect(decideAttachmentRestore({ attachment: { ...attachment, status: 'deleted' }, activeBytes: 0, now: at(1) }, limits)).toMatchObject({ kind: 'refused', reason: 'not_archived' });
+    expect(decideAttachmentRestore({ attachment, activeBytes: 300, now: at(40) }, limits)).toMatchObject({ kind: 'refused', reason: 'expired' });
+  });
+
+  it('names the window in the refusal message', () => {
+    const refused = decideAttachmentRestore({ attachment, activeBytes: 0, now: at(31) }, limits);
+    if (refused.kind === 'refused') expect(refused.message).toContain('30 giorni');
   });
 });
