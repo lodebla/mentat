@@ -84,3 +84,4 @@ export async function deliveryForClaimedWork(client: Pick<PoolClient, 'query'>, 
   return { queue, priority: queue === repositoryImportQueue ? -1 : 1 };
 }
 export * from './attachment-archive';
+export * from './attachment-erasure';

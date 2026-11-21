@@ -5,6 +5,8 @@ import { reconstructMemory, type RoadmapStructure } from '@mentat/engine';
 import { calculateProjectLearning, persistProjectLearning, readMemoryObservations } from './learning-progress';
 
 export type ErasureObjectType = 'project' | 'session';
+/** What the deletion register records: besides the targeted objects, an attachment erased once its window ran out (G16). */
+export type DeletionRegisterType = ErasureObjectType | 'attachment';
 export type ErasureOutcome = 'erased' | 'already_erased' | 'not_found';
 
 interface DeletionRow {
@@ -318,7 +320,7 @@ async function lockTarget(client: PoolClient, type: ErasureObjectType, id: strin
 
 async function existingDeletion(
   client: PoolClient,
-  type: ErasureObjectType,
+  type: DeletionRegisterType,
   id: string,
 ): Promise<DeletionRow | null> {
   const result = await client.query<DeletionRow>(
@@ -328,9 +330,9 @@ async function existingDeletion(
   return result.rows[0] ?? null;
 }
 
-async function recordDeletion(
+export async function recordDeletion(
   client: PoolClient,
-  type: ErasureObjectType,
+  type: DeletionRegisterType,
   id: string,
   now: Date,
   existing: DeletionRow | null,
@@ -557,7 +559,7 @@ async function eraseProject(
 }
 
 /** Deleting the owned content also removes its UTF-8 search projection and trigram index entries. */
-async function deleteUnreferencedContents(client: PoolClient, accountId: string): Promise<void> {
+export async function deleteUnreferencedContents(client: PoolClient, accountId: string): Promise<void> {
   await client.query(
     `DELETE FROM repository_contents content
      WHERE content.account_id = $1
