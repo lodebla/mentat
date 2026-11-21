@@ -232,6 +232,12 @@ describe('E19 policy over the real signals of the trial', () => {
     const second = (await propose(id, 'Avanti con la prossima.', 1))!;
     expect(await selectionOf(id, second)).toMatchObject({ ruleApplied: 'easy_pass_increases_band', requestedBand: 'hard', selectedBand: 'intermediate', availability: 'band_unavailable', notes: ['difficulty_band_unavailable'] });
     expect((await selectionOf(id, second)).recentEvidenceIds).toHaveLength(1);
+    // I06: the fallback is told in words, and the explanation does not name the rating that was recorded.
+    await enableTesterView();
+    const fallback = await client.getTesterSelection(id, second);
+    expect(fallback.steps.find((step) => step.kind === 'availability')).toMatchObject({ rule: 'band_availability', applied: true, text: expect.stringMatching(/non disponibile/i) });
+    expect(fallback.steps.find((step) => step.kind === 'band')).toMatchObject({ rule: 'easy_pass_increases_band', applied: true });
+    expect(JSON.stringify(fallback)).not.toMatch(/\belo\b|rating/i);
     items.push(await itemOf(id, second));
     await eventually(() => preparations(id, 'hard'), (rows) => rows.length === 1, 'The hard preparation was not requested.');
 
@@ -408,6 +414,25 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(selection.notes).not.toContain('recall_not_measured');
     expect(made.get(selection.candidateItemId!)).toMatchObject({ level: 2, recall: true });
     expect(selection.candidateItemId).not.toBe(scheduled);
+    // I06: the due review and the request are both read as applied, in the stored order.
+    await enableTesterView();
+    const explained = await client.getTesterSelection(id, requested);
+    expect(explained.steps.find((step) => step.kind === 'recall')).toMatchObject({ rule: 'recall_due', applied: true });
+    expect(explained.steps.find((step) => step.kind === 'learner_request')).toMatchObject({ rule: 'learner_request', applied: true, text: expect.stringContaining('più sfida') });
+    await answer(id, requested, { correct: true, difficulty: 'effortful' });
+
+    // With no item left that measures recall, the review is declared not measured, and an ordinary item is administered.
+    const recallItems = (await database.pool.query<{ item_id: string; level: number }>("SELECT item_id, level FROM exercise_preparations WHERE project_id=$1 AND status='admitted' AND target_id='t1' AND level=2 AND item_id IS NOT NULL", [id])).rows.filter((row) => made.get(row.item_id)?.recall);
+    for (const row of recallItems) {
+      await database.pool.query(
+        `INSERT INTO exercise_item_retirements (project_id, item_id, work_id, reason, note, target_id, target_revision, level, retired_at)
+         SELECT project_id, item_id, work_id, 'manual', 'test', target_id, target_revision, level, now() FROM exercise_preparations WHERE project_id=$1 AND status='admitted' AND item_id=$2`, [id, row.item_id]);
+    }
+    const ordinary = await propose(id, 'Un altro ripasso, grazie.', 2);
+    expect(ordinary).not.toBeNull();
+    expect((await selectionOf(id, ordinary!)).notes).toContain('recall_not_measured');
+    const unmeasured = await client.getTesterSelection(id, ordinary!);
+    expect(unmeasured.steps.find((step) => step.kind === 'recall')).toMatchObject({ rule: 'recall_due', applied: false, text: expect.stringMatching(/richiamo non misurato/i) });
   }, 1_200_000);
   it('erases from the other sessions the evidence and the quoted words of an erased session, in the stored decision, its view and the events', async () => {
     const { id, sessionId: erased } = await newProject('Cancellazione mirata');
@@ -539,6 +564,13 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(selection).toMatchObject({ ruleApplied: 'learner_less_load', requestedBand: 'easy', learnerRequest: { status: 'verified', kind: 'less_load', quote: 'qualcosa di più leggero' } });
     expect(selection.notes).toContain('persistent_error_cleared_by_request');
   }, 900_000);
+
+  /** The tester view of the account, enabled and on: the reasons of the choices are read from it. */
+  async function enableTesterView(): Promise<void> {
+    const self = (await client.listAccounts()).find((account) => account.email === 'e19-policy@example.test')!;
+    await client.updateAccount(self.accountId, { testerViewEnabled: true });
+    await client.setTesterView({ active: true });
+  }
 
   /** The active session after leaving the node and coming back: a new session, with the earlier ones still on record. */
   async function newSession(id: string): Promise<string> {
@@ -691,6 +723,38 @@ describe('E19 policy over the real signals of the trial', () => {
     await eventually(async () => Number((await database.pool.query<{ count: string }>("SELECT count(*) FROM provider_attempts WHERE status='sending' AND tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id=$1)", [id])).rows[0]!.count), (sending) => sending === 0, 'The attempt did not end.');
     expect(await copiesOf(id, 'sfida davvero')).toBe(0);
     expect(await exerciseCount(id)).toBe(known);
+  }, 900_000);
+
+  it('I06: lists the choices and the refused ones with their reasons, equal to the single read, under the access rule of the tester view', async () => {
+    const { id } = await newProject('Motivi storici');
+    const first = (await propose(id, null, 1))!;
+    await answer(id, first, { correct: false, difficulty: 'very_hard' });
+    const second = (await propose(id, 'Un altro tentativo.', 1))!;
+    await answer(id, second, { correct: false, difficulty: 'very_hard' });
+    expect(await propose(id, 'Ci provo ancora.', 1)).toBeNull();
+    const path = (suffix: string) => `${environment.baseUrl}/api/projects/${id}/tester/${suffix}`;
+
+    // Nothing without a session, nothing with the view off, nothing for what does not exist.
+    expect((await fetch(path('selections'))).status).toBe(401);
+    expect((await fetch(path(`selections/${first}`))).status).toBe(401);
+    await client.setTesterView({ active: false }).catch(() => undefined);
+    expect((await authenticatedFetch(path('selections'))).status).toBe(403);
+    expect((await authenticatedFetch(path(`selections/${first}`))).status).toBe(403);
+    await enableTesterView();
+    expect((await authenticatedFetch(path(`selections/${crypto.randomUUID()}`))).status).toBe(404);
+    expect((await authenticatedFetch(`${environment.baseUrl}/api/projects/${crypto.randomUUID()}/tester/selections`)).status).toBe(404);
+
+    const view = await eventually(() => client.getTesterSelections(id), (read) => read.blocks.length >= 1, 'The block was not listed.');
+    expect(view.selections.map((choice) => choice.exerciseId)).toEqual([first, second]);
+    expect(view.selections[1]).toMatchObject({ ruleApplied: 'non_pass_keeps_band', learnerRequest: { status: 'none' } });
+    expect(await client.getTesterSelection(id, first)).toEqual(view.selections[0]);
+    const [block] = view.blocks;
+    expect(block).toMatchObject({ ruleApplied: 'persistent_error_blocked', blockedReason: 'persistent_error', learnerRequest: { status: 'none' } });
+    expect(block!.candidateItemId).toBeUndefined();
+    expect(block!.steps.find((step) => step.kind === 'persistent_error')).toMatchObject({ applied: true });
+    expect(block!.steps.map((step) => step.kind)).not.toContain('candidate');
+    expect(JSON.stringify(view)).not.toMatch(/\belo\b|rating/i);
+    for (const step of [...view.selections, ...view.blocks].flatMap((entry) => entry.steps)) expect(step.text.length).toBeGreaterThan(10);
   }, 900_000);
 
   it('stores the decision of every block (a persistent error, no new item) as a durable fact, without any administration', async () => {
