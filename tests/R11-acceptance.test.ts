@@ -261,6 +261,26 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     return exerciseId;
   }
 
+  it('a contested later check no longer prevails: the orientation returns to what the remaining observations say, the pairing stays as observed (FIXR11×E16)', async () => {
+    const { projectId } = await pretestVerified('Prova contestata');
+    const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+    const exerciseId = await check(projectId, sessionId, 't1', false);
+    await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.classifications?.t1 === 'needs_check', 'The later check did not prevail.');
+
+    const contested = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/commands/contest_evaluation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ commandId: newCommandId(), exerciseId, reason: 'Domanda ambigua' }) });
+    expect(contested.status).toBeLessThan(300);
+
+    // R03: only active observations count, so the pretest pass decides again; the contested answer is not support.
+    const after = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.classifications?.t1 === 'verified_l2', 'The contested check still prevails.');
+    const t1 = after.pretest!.orientations.find(({ targetRevisions }) => targetRevisions.some(({ targetId }) => targetId === 't1'))!;
+    expect(t1.supportResponses.map(({ source }) => source)).toEqual(['pretest']);
+    expect(JSON.stringify(t1)).not.toContain(exerciseId);
+    // The pairing records what was met when the check was evaluated; Iterazione reads validity from the contestation.
+    const pairings = await rows<{ kind: string; orientation_status: string; observed_verdict: string }>(
+      `SELECT c.kind, c.orientation_status, c.observed_verdict FROM orientation_comparisons c JOIN exercise_evidences e ON e.id = c.evidence_id WHERE c.project_id = $1 AND e.exercise_id = $2`, [projectId, exerciseId]);
+    expect(pairings).toEqual([{ kind: 'direct', orientation_status: 'verified_l2', observed_verdict: 'fail' }]);
+  }, 400_000);
+
   it('a lost support re-examines the dependent inference and a new direct support rebuilds it, keeping accesses; every pairing is kept for Iterazione', async () => {
     chainRoadmap = true;
     let projectId = '';
