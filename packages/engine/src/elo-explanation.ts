@@ -1,4 +1,4 @@
-import { DEFAULT_MIN_CALIBRATION_SAMPLE } from './elo-calibration.js';
+import { DEFAULT_MIN_CALIBRATION_SAMPLE } from './elo-calibration';
 import type { EloDifficultyBand, EloLevel, EloPrediction, EloUpdateResult } from './elo.js';
 
 /** A rating without observations is the prior; with fewer than the sample a band needs it is still thin. Neither is a measure of mastery. */
