@@ -86,3 +86,37 @@ export function decideAttachments(
   const taken = new Set(project.takenPaths);
   return { kind: 'accepted', attachments: files.map((file) => ({ name: file.name, logicalPath: logicalPath(file.name, taken), bytes: file.bytes })) };
 }
+
+export interface AttachmentRestoreLimits {
+  readonly maxActiveProjectBytes: number;
+  /** Days after the archiving in which the same attachment can still come back (the instant of the deadline included). */
+  readonly restoreWindowDays: number;
+}
+
+export const DEFAULT_RESTORE_WINDOW_DAYS = 30;
+
+export type AttachmentRestoreDecision =
+  | { readonly kind: 'restorable' }
+  | { readonly kind: 'refused'; readonly reason: 'not_archived' | 'deleted' | 'expired' | 'project_limit'; readonly message: string };
+
+const DAY_MS = 86_400_000;
+
+/**
+ * Whether an archived attachment may come back as an active source: only while archived, only within the window from the archiving, and only
+ * if the active bytes of the project plus its own stay within the limit. The deadline is judged before the room: past it, no space brings it back.
+ */
+export function decideAttachmentRestore(
+  input: { readonly attachment: { readonly status: 'active' | 'archived' | 'deleted'; readonly byteSize: number; readonly archivedAt: Date | null }; readonly activeBytes: number; readonly now: Date },
+  limits: AttachmentRestoreLimits,
+): AttachmentRestoreDecision {
+  const { attachment } = input;
+  if (attachment.status === 'deleted') return { kind: 'refused', reason: 'deleted', message: 'Il file è stato cancellato definitivamente: non può essere ripristinato.' };
+  if (attachment.status !== 'archived' || attachment.archivedAt === null) return { kind: 'refused', reason: 'not_archived', message: 'Solo un allegato archiviato può essere ripristinato.' };
+  if (input.now.getTime() > attachment.archivedAt.getTime() + limits.restoreWindowDays * DAY_MS) {
+    return { kind: 'refused', reason: 'expired', message: `Sono passati più di ${limits.restoreWindowDays} giorni dall’archiviazione: il file non può più essere ripristinato.` };
+  }
+  if (input.activeBytes + attachment.byteSize > limits.maxActiveProjectBytes) {
+    return { kind: 'refused', reason: 'project_limit', message: `Il ripristino supererebbe ${megabytes(limits.maxActiveProjectBytes)} di allegati attivi del progetto: archivia un altro file e riprova.` };
+  }
+  return { kind: 'restorable' };
+}

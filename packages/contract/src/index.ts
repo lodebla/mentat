@@ -767,10 +767,24 @@ export const AttachmentArchiveImpactSchema = Type.Object({
   replacedExercises: Type.Integer({ minimum: 0 }),
   /** Exercises shown and not yet evaluated that cite the file: they keep the passages they already show, and are evaluated on them. */
   openExercises: Type.Array(UuidSchema),
+  /** Days after the archiving in which the file can still be restored; after that it is deleted for good. */
+  restoreWindowDays: Type.Integer({ minimum: 1 }),
   /** The warning the confirmation shows, in the interface language. */
   notice: Type.String({ minLength: 1 }),
 }, { additionalProperties: false });
 export type AttachmentArchiveImpact = Static<typeof AttachmentArchiveImpactSchema>;
+export const RestoreAttachmentRequestSchema = Type.Object({ commandId: UuidV7Schema, attachmentId: UuidSchema }, { additionalProperties: false });
+export type RestoreAttachmentRequest = Static<typeof RestoreAttachmentRequestSchema>;
+export const AttachmentRestoredSchema = Type.Object({
+  attachmentId: UuidSchema,
+  name: Type.String({ minLength: 1 }),
+  restoredAt: IsoDateTimeSchema,
+}, { additionalProperties: false });
+export const AttachmentDeletedSchema = Type.Object({
+  attachmentId: UuidSchema,
+  name: Type.String({ minLength: 1 }),
+  deletedAt: IsoDateTimeSchema,
+}, { additionalProperties: false });
 export const AttachmentArchivedSchema = Type.Object({
   attachmentId: UuidSchema,
   name: Type.String({ minLength: 1 }),
@@ -826,8 +840,12 @@ export const TargetReviewSchema = Type.Object({
   targetRevision: Type.String({ minLength: 1 }),
   level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
   threshold: Type.Integer({ minimum: 1 }),
-  /** The contested items of the lineage, oldest first, with the learner's reason when given. */
-  chain: Type.Array(Type.Object({ itemId: Type.String({ minLength: 1 }), reason: Type.Union([Type.String(), Type.Null()]), retiredAt: IsoDateTimeSchema }, { additionalProperties: false })),
+  /** The contested items of the lineage, oldest first, with the learner's reason when given. Erasing the contested exercise removes its
+   * reason and its exercise reference and leaves `supportDeleted`: the stop sign stays. */
+  chain: Type.Array(Type.Object({
+    itemId: Type.String({ minLength: 1 }), exerciseId: Type.Optional(UuidSchema), reason: Type.Union([Type.String(), Type.Null()]), retiredAt: IsoDateTimeSchema,
+    supportDeleted: Type.Optional(Type.Literal(true)),
+  }, { additionalProperties: false })),
   markedAt: IsoDateTimeSchema,
 }, { additionalProperties: false });
 export type TargetReview = Static<typeof TargetReviewSchema>;
@@ -946,9 +964,15 @@ export const AttachmentViewSchema = Type.Object({
   byteSize: Type.Integer({ minimum: 0 }),
   sentAt: IsoDateTimeSchema,
   messageEntryId: UuidSchema,
-  source: AttachmentSourceRefSchema,
+  /** Absent once the attachment is deleted: nothing is left to point at. */
+  source: Type.Optional(AttachmentSourceRefSchema),
   /** Present while the original exists: `GET` returns the exact bytes, as exportable data. */
   contentUrl: Type.Optional(Type.String({ minLength: 1 })),
+  /** Archived attachments only: when it was archived and the last instant «Ripristina» is accepted. */
+  archivedAt: Type.Optional(IsoDateTimeSchema),
+  restorableUntil: Type.Optional(IsoDateTimeSchema),
+  /** Deleted attachments only: when the content was erased for good. Only id, name and dates are left. */
+  deletedAt: Type.Optional(IsoDateTimeSchema),
 }, { additionalProperties: false });
 export type AttachmentUpload = Static<typeof AttachmentUploadSchema>;
 export type AttachmentSourceRef = Static<typeof AttachmentSourceRefSchema>;
@@ -1257,6 +1281,8 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('exercise_preparation_completed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('exercise_preparation_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('attachment_archived', AttachmentArchivedSchema),
+  confirmedProjectEventSchema('attachment_restored', AttachmentRestoredSchema),
+  confirmedProjectEventSchema('attachment_deleted', AttachmentDeletedSchema),
   confirmedProjectEventSchema('exercise_item_retired', ExerciseItemRetiredSchema),
   confirmedProjectEventSchema('exercise_target_review_required', TargetReviewSchema),
   confirmedProjectEventSchema('exercise_administered', ExerciseViewSchema),
@@ -1419,6 +1445,7 @@ export * from './provider-verification';
 export * from './chatgpt-oauth';
 export * from './session-focus';
 export * from './exercise-assessment';
+export * from './tester-elo';
 export * from './provider-status';
 export * from './provider-disclosure';
 

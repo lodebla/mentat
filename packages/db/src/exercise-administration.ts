@@ -1,10 +1,10 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
-import { calculateEloPrediction, selectProductiveExercise, type ExerciseItem } from '@mentat/engine';
+import { calculateEloPrediction, recordSelection, recordSelectionBlock, selectProductiveExercise, type Evidence, type ExerciseItem, type SelectionHelp } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { readCurrentEloState } from './elo-state';
-import { readEvidenceValidityEvents, readProjectEvidence } from './learning-progress';
-import { requestExercisePreparation } from './exercise-preparations';
+import { calculateProjectLearning, readEvidenceValidityEvents, readProjectEvidence, readTargetMemory } from './learning-progress';
+import { blockedPreparations, requestExercisePreparation } from './exercise-preparations';
 
 function shuffled<T>(values: readonly T[]): T[] {
   const result = [...values];
@@ -26,6 +26,8 @@ interface AdministrationInput {
   accountId: string; projectId: string; commandId: string; targetId: string; level: 1 | 2 | 3; now: Date; testOut?: boolean;
   /** Pretest or test-out run that owns this administration; never a learning session. */
   assessmentRunId?: string;
+  /** What the Tutor's `exercise` action quoted from the learner; the code checks the quote, the Tutor's word is not a signal. */
+  learnerRequest?: { kind: 'more_challenge' | 'consolidate' | 'less_load'; quote: string };
 }
 
 export async function administerExercise(pool: Pool, input: AdministrationInput): Promise<CommandOutcome> {
@@ -44,6 +46,27 @@ export async function administerExercise(pool: Pool, input: AdministrationInput)
 
 interface DecisionInput extends AdministrationInput { conceptId?: string; sessionId?: string | null }
 
+/**
+ * The explanations and artifacts the Tutor gave on the node of the target after each of its evidence, in any session. Only these count as help:
+ * leaving, suspending or resuming a session says nothing about the learner's need.
+ */
+async function readHelpSinceEvidence(client: CommandScope['client'], projectId: string, target: { id: string; revision: string; conceptId: string }, evidence: readonly Evidence[]): Promise<SelectionHelp[]> {
+  const given = await client.query<{ seq: number; action: 'explain' | 'artifact'; at: Date | null }>(
+    `SELECT e.seq, e.action, ev.occurred_at AS at FROM tutor_entries e
+     JOIN learning_sessions s ON s.id = e.session_id
+     LEFT JOIN project_events ev ON ev.project_id = e.project_id AND ev.seq = e.seq
+     WHERE e.project_id = $1 AND s.node_id = $2 AND e.author = 'tutor' AND e.action IN ('explain', 'artifact') AND e.delivery_status = 'delivered' AND NOT e.interrupted
+     ORDER BY e.seq`, [projectId, target.conceptId],
+  );
+  const help: SelectionHelp[] = [];
+  for (const fact of evidence) {
+    if (fact.targetId !== target.id || fact.targetRevision !== target.revision) continue;
+    const after = given.rows.find((row) => fact.sequence > 0 ? Number(row.seq) > fact.sequence : row.at !== null && row.at.getTime() > Date.parse(fact.answeredAt));
+    if (after) help.push({ targetId: target.id, kind: after.action, afterEvidenceId: fact.id });
+  }
+  return help;
+}
+
 /** Reads only: target, session, level and the engine's selection for this request. */
 async function decideAdministration(client: CommandScope['client'], input: DecisionInput) {
     const roadmap = await client.query<{ version: number; proposal: { targets: { id: string; revision: string; conceptId: string; statement: string; requiredLevel: 1 | 2 | 3 }[] } }>(
@@ -60,13 +83,27 @@ async function decideAdministration(client: CommandScope['client'], input: Decis
        FROM exercise_preparations p WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL`, [input.projectId],
     );
     const evidence = await readProjectEvidence(client, input.projectId);
-    const previous = await client.query<{ item: ExerciseItem }>(
-      `SELECT item FROM exercise_administrations WHERE project_id = $1 ORDER BY shown_at DESC, id DESC LIMIT 1`, [input.projectId],
+    const previous = await client.query<{ item: ExerciseItem; seq: number | null }>(
+      `SELECT a.item, (SELECT e.seq FROM project_events e WHERE e.project_id = a.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = a.id::text ORDER BY e.seq LIMIT 1) AS seq
+       FROM exercise_administrations a WHERE a.project_id = $1 ORDER BY 2 DESC NULLS LAST, a.shown_at DESC LIMIT 1`, [input.projectId],
     );
+    const lastExercise = previous.rows[0] ? { itemId: previous.rows[0].item.itemId, sequence: Number(previous.rows[0].seq ?? 0) } : null;
+    const seen = await client.query<{ item_id: string }>('SELECT DISTINCT item->>\'itemId\' AS item_id FROM exercise_administrations WHERE project_id = $1', [input.projectId]);
+    // Only what the learner wrote after the last exercise can carry a request; the engine checks the quote against these.
+    const learnerMessages = input.learnerRequest
+      ? (await client.query<{ seq: number; text: string }>("SELECT seq, text FROM tutor_entries WHERE project_id = $1 AND author = 'learner' AND delivery_status = 'delivered' AND seq > $2 ORDER BY seq", [input.projectId, lastExercise?.sequence ?? 0]))
+        .rows.map((row) => ({ role: 'learner' as const, content: row.text, sequence: Number(row.seq) }))
+      : [];
     const ratingState = await readCurrentEloState(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level });
+    const memory = await readTargetMemory(client, input.projectId, target.id, target.revision);
+    const learning = await calculateProjectLearning(client, input.projectId, input.now);
+    const progress = learning?.projections.targets.find((entry) => entry.targetId === target.id);
+    const reviewDue = memory?.status === 'scheduled' && Date.parse(memory.dueAt) <= input.now.getTime();
     const decision = selectProductiveExercise({ targetId: target.id, targetRevision: target.revision, level, source: input.conceptId ? 'tutor_study' : 'code_selected', now: input.now,
-      items: poolItems.rows.map(({ final_item, retired }) => ({ item: retired ? { ...final_item, status: 'retired' as const } : final_item, poolItemVersion: String(final_item.version) })), evidence, validityEvents: await readEvidenceValidityEvents(client, input.projectId), learnerMessages: [], learnerRequest: null,
-      lastExercise: previous.rows[0] ? { itemId: previous.rows[0].item.itemId, sequence: 0 } : null, helpSinceEvidence: [], memory: null, eloRating: ratingState?.rating ?? null });
+      items: poolItems.rows.map(({ final_item, retired }) => ({ item: retired ? { ...final_item, status: 'retired' as const } : final_item, poolItemVersion: String(final_item.version) })), evidence, validityEvents: await readEvidenceValidityEvents(client, input.projectId), learnerMessages, learnerRequest: input.learnerRequest ?? null,
+      lastExercise, seenItemIds: seen.rows.map((row) => row.item_id), helpSinceEvidence: await readHelpSinceEvidence(client, input.projectId, target, evidence), memory, eloRating: ratingState?.rating ?? null,
+      targetNeedsEvidence: !progress || progress.progress !== 'learned' || progress.needsVerification || reviewDue,
+      blockedPreparations: await blockedPreparations(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level }) });
     return { roadmapVersion: roadmap.rows[0]!.version, target, sessionId, level, ratingState, decision };
 }
 
@@ -99,6 +136,10 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
         const event = await appendProjectEvent(scope.client, { projectId: input.projectId, sessionId, type: 'exercise_preparation_requested', now: input.now, causedBy, refs: { workId: preparationWorkId }, data: { workId: preparationWorkId, targetId: target.id, level, status: 'pending' } });
         if (decision.status === 'preparation_required') {
           await scope.client.query(`UPDATE exercise_preparations SET administration_request=${takeOver ? '$2::jsonb' : 'COALESCE(administration_request,$2::jsonb)'} WHERE work_id=$1`, [preparationWorkId, JSON.stringify({ accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, targetId: target.id, level, sessionId, ...(input.assessmentRunId ? { assessmentRunId: input.assessmentRunId } : {}),
+            // A test-out stays one when the worker administers the prepared item: the reading counts its pass as demonstrated knowledge.
+            ...(input.testOut ? { testOut: true } : {}),
+            // The quoted request travels with the continuation: the worker selects again when the item is ready, and the code checks the quote again then.
+            ...(input.learnerRequest ? { learnerRequest: input.learnerRequest } : {}),
             ...(input.tutorTurnId ? { tutorTurnId: input.tutorTurnId, conceptId: input.conceptId, causedBy } : {}) })]);
           const receipt = { status: 'accepted', commandId: input.commandId, projectId: input.projectId, workId: preparationWorkId, refs: { workId: preparationWorkId }, seq: event.seq, acceptedAt: input.now.toISOString() };
           if (storeReceipt) await storeCommand(scope, receipt, event.seq, preparationWorkId);
@@ -106,15 +147,19 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
         }
       }
     }
-    if (decision.status !== 'selected') return { kind: 'conflict', conflictType: 'exercise_unavailable', factId: input.projectId, message: 'Verifica non disponibile. Prepara un nuovo esercizio oppure continua con la chat.' };
+    if (decision.status !== 'selected') {
+      return { kind: 'conflict', conflictType: 'exercise_unavailable', factId: input.projectId, message: decision.status === 'blocked' && decision.reason === 'no_new_item'
+        ? 'Nessun nuovo esercizio: il target ha già le evidenze richieste a questo livello. Si passa ad altro.'
+        : 'Verifica non disponibile. Prepara un nuovo esercizio oppure continua con la chat.' };
+    }
     const item = shuffleItem(decision.candidate);
     const exerciseId = randomUUID();
     const prediction = calculateEloPrediction({ predictionId: randomUUID(), predictedAt: input.now.toISOString(), item,
       difficultyBand: item.difficultyBand === 'hard' ? 'difficult' : item.difficultyBand, ...(ratingState ? { ratingState } : {}) });
     await scope.client.query(
-      `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, snapshot_id, shown_at, selection_decision, elo_prediction, session_id, target_statement, assessment_run_id, tutor_turn_id)
-       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14)`,
-      [exerciseId, input.accountId, input.projectId, JSON.stringify(item), target.id, target.revision, item.snapshotId ?? null, input.now, JSON.stringify(decision), JSON.stringify(prediction), sessionId, target.statement, input.assessmentRunId ?? null, input.tutorTurnId ?? null],
+      `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, snapshot_id, shown_at, selection_decision, elo_prediction, session_id, target_statement, assessment_run_id, tutor_turn_id, test_out)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14, $15)`,
+      [exerciseId, input.accountId, input.projectId, JSON.stringify(item), target.id, target.revision, item.snapshotId ?? null, input.now, JSON.stringify(recordSelection(decision)), JSON.stringify(prediction), sessionId, target.statement, input.assessmentRunId ?? null, input.tutorTurnId ?? null, input.testOut === true],
     );
     const view = await buildExerciseView(scope.client, exerciseId);
     if (!view) throw new Error('Administration disappeared');
@@ -126,9 +171,10 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
 
 /**
  * Whether an `exercise` action on this target and level would administer an item (now or after the interactive preparation it
- * starts). Runs the real selection without taking locks or writing anything: no item, work or event is left behind.
+ * starts). Runs the real selection without taking locks: no item, work or event is left behind. A block is the one thing it keeps, as the
+ * decision it took (`exercise_selection_blocks`): the refused exercise has no administration to hold it.
  */
-export async function probeExerciseAdministration(pool: Pool, input: Omit<AdministrationInput, 'commandId'> & { conceptId: string; sessionId: string }): Promise<{ available: true } | { available: false; reason: string }> {
+export async function probeExerciseAdministration(pool: Pool, input: Omit<AdministrationInput, 'commandId'> & { conceptId: string; sessionId: string; tutorTurnId?: string }): Promise<{ available: true } | { available: false; reason: string }> {
   const client = await pool.connect();
   try {
     const commandId = randomUUID();
@@ -138,7 +184,16 @@ export async function probeExerciseAdministration(pool: Pool, input: Omit<Admini
     if (decision.status === 'selected') return { available: true };
     if (decision.status === 'preparation_required' && decision.preparation
       && await requestExercisePreparation(client, { ...input, commandId, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand, dryRun: true })) return { available: true };
-    return { available: false, reason: 'exercise_unavailable' };
+    if (decision.status === 'blocked') {
+      // No administration exists to hold the decision: it is kept as a fact of its own, once per turn and reason.
+      await client.query(
+        `INSERT INTO exercise_selection_blocks (id, project_id, session_id, tutor_turn_id, target_id, target_revision, level, reason, decision, decided_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10) ON CONFLICT (tutor_turn_id, target_id, target_revision, level, reason) WHERE tutor_turn_id IS NOT NULL DO NOTHING`,
+        [randomUUID(), input.projectId, input.sessionId, input.tutorTurnId ?? null, target.id, target.revision, level, decision.reason, JSON.stringify(recordSelectionBlock(decision)), input.now],
+      );
+      return { available: false, reason: decision.reason };
+    }
+    return { available: false, reason: 'verification_unavailable' };
   } finally {
     client.release();
   }

@@ -4,5 +4,5 @@
  * even when no pool item cites it, so no exercise fact follows.
  */
 export function refreshesSnapshot(type: string): boolean {
-  return type.startsWith('exercise_') || type.startsWith('pretest_') || type.startsWith('test_out_') || type === 'attachment_archived';
+  return type.startsWith('exercise_') || type.startsWith('pretest_') || type.startsWith('test_out_') || type === 'attachment_archived' || type === 'attachment_restored' || type === 'attachment_deleted';
 }

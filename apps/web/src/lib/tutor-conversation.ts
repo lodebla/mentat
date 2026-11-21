@@ -14,8 +14,16 @@ import { inactiveSourcePlaceholders, publishTutorBlock, requestStaticArtifacts, 
 import { readRephraseCounts, readRephraseIntent } from '@mentat/db';
 import { REPHRASE_LABELS, type RephraseChoice } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
-import { tutorConversationContext } from './tutor-context';
+import { tutorConversationContext, withoutInactiveSources } from './tutor-context';
 import { summarizeArtifactSpec } from '@mentat/llm';
+
+/** What the Tutor is told when the code refuses an `exercise` action: the reason, and what it may do instead. */
+const EXERCISE_REFUSALS: Record<string, string> = {
+  persistent_error: 'Due prove consecutive su questo target e livello non sono state superate: l’azione exercise è bloccata. Scegli explain o artifact; una nuova prova torna possibile dopo, oppure se il learner la chiede esplicitamente in un suo messaggio (learnerRequest con le sue parole esatte).',
+  no_new_item: 'Non ci sono item nuovi per questo target e livello e il target ha già le evidenze richieste: scegli un altro target, ask o explain.',
+  history_item_missing: 'Verifica non disponibile: l’item dell’ultima prova non è più nel pool. Scegli ask o explain.',
+  verification_unavailable: 'Verifica non disponibile per questo target e livello. Scegli ask o explain; solo il learner può richiedere esplicitamente un nuovo esercizio.',
+};
 
 type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; exercise_id: string | null; trigger_key: string | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
 
@@ -164,7 +172,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     };
     const concept = roadmap?.concepts.find((item) => item.id === turn.node_id);
     const connected = roadmap?.concepts.filter((item) => concept?.prerequisiteIds.includes(item.id) || item.prerequisiteIds.includes(turn.node_id)) ?? [];
-    const returnFact = turn.exercise_id ? await readExerciseReturnFact(pool, turn.exercise_id, exerciseReturnKind(turn.trigger_key)) : null;
+    // The exercise may have been opened before its source was archived: the fact carries the item, whose excerpts are not handed to the Tutor again.
+    const returnFact = turn.exercise_id ? await withoutInactiveSources(pool, turn.project_id, await readExerciseReturnFact(pool, turn.exercise_id, exerciseReturnKind(turn.trigger_key))) : null;
     // The learner just resumed this node: the first message is short and picks the thread up where it was left.
     const resumed = await pool.query<{ suspended_at: Date }>(
       `SELECT suspended_at FROM tutor_resumptions WHERE session_id=$1
@@ -179,7 +188,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       ...(rephrase ? { richiesta_riformulazione: { scelta: REPHRASE_LABELS[rephrase.choice], messaggioOriginale: rephrase.originalText } } : {}),
       ...(rephraseCounts.length ? { riformulazioni_recenti: { giorni: rephraseDays, scelte: Object.fromEntries(rephraseCounts) } } : {}),
       ...await tutorConversationContext(pool, { conversation, compaction: compaction.summary, continuity, projectId: turn.project_id, now: runtime.clock.now() }) };
-    const confirmedReads = turn.confirmed_reads;
+    // Reads kept by an earlier attempt are made again against the current rules: an archiving in between takes the text out of them.
+    const confirmedReads = await withoutInactiveSources(pool, turn.project_id, turn.confirmed_reads);
     let internalReads = confirmedReads.length;
     // What a history read returns is the learner's own words from another project: it lives only in the agent loop that asked for it, never in `confirmed_reads`,
     // which a retry or a later attempt reuses. A reused result would outlive an erasure, an exclusion or an archiving; a repeated call meets the current rules.
@@ -223,8 +233,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       if ('knowledgeTarget' in args && 'level' in args) {
         const targets = roadmap?.targets.filter((target) => target.conceptId === turn.node_id) ?? [];
         if (!targets.some((target) => target.id === args.knowledgeTarget)) return `Il target «${args.knowledgeTarget}» non esiste nel nodo attivo. Target disponibili: ${targets.map((target) => target.id).join(', ') || 'nessuno'}.`;
-        const availability = await probeExerciseAdministration(pool, { accountId: turn.account_id, projectId: turn.project_id, targetId: args.knowledgeTarget, level: args.level, conceptId: turn.node_id, sessionId: turn.session_id, now: runtime.clock.now() });
-        if (!availability.available) return 'Verifica non disponibile per questo target e livello. Scegli ask o explain; solo il learner può richiedere esplicitamente un nuovo esercizio.';
+        const availability = await probeExerciseAdministration(pool, { accountId: turn.account_id, projectId: turn.project_id, targetId: args.knowledgeTarget, level: args.level, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now: runtime.clock.now(), ...('learnerRequest' in args && args.learnerRequest ? { learnerRequest: args.learnerRequest } : {}) });
+        if (!availability.available) return EXERCISE_REFUSALS[availability.reason] ?? EXERCISE_REFUSALS.verification_unavailable!;
       }
       return undefined;
     };
@@ -407,7 +417,8 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         const commandId = causedBy ?? randomUUID();
         const now = runtime.clock.now();
         const input = { accountId: turn.account_id, projectId: turn.project_id, commandId, causedBy,
-          targetId: action.args.knowledgeTarget, level: action.args.level, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now };
+          targetId: action.args.knowledgeTarget, level: action.args.level, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now,
+          ...(action.args.learnerRequest ? { learnerRequest: action.args.learnerRequest } : {}) };
         const administration = await administerExerciseInTransaction({ client, accountId: turn.account_id, projectId: turn.project_id,
           commandId, commandType: 'administer_exercise', payload: { targetId: input.targetId, level: input.level }, now }, input, false);
         if (administration.kind !== 'completed' && administration.kind !== 'accepted') throw new Error('The requested exercise is unavailable.');

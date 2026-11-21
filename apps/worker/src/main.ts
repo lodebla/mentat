@@ -4,6 +4,7 @@ import { PgBoss } from 'pg-boss';
 import { fixedClock, systemClock, type Clock } from '@mentat/engine';
 import {
   applyTechnicalRetention,
+  eraseExpiredAttachments,
   createDatabase,
   exerciseEvaluationQueue,
   exercisePreparationQueue,
@@ -424,6 +425,7 @@ async function main(): Promise<void> {
   });
   if (vaultStatus.rotationInProgress) await enqueueCredentialRotation(boss);
   await applyTechnicalRetention(database.pool, clock.now());
+  await eraseExpiredAttachments(database.pool, { now: clock.now(), restoreWindowDays: readLimits().attachments.restoreWindowDays });
   await dispatchPending(database, boss, clock);
   let stopping = false;
   let dispatchRunning = false;
@@ -434,6 +436,8 @@ async function main(): Promise<void> {
     if (stopping || retentionRunning) return;
     retentionRunning = true;
     retentionInProgress = applyTechnicalRetention(database.pool, clock.now())
+      // Attachments archived for longer than the restore window are erased for good, once, whatever the number of restarts.
+      .then(() => eraseExpiredAttachments(database.pool, { now: clock.now(), restoreWindowDays: readLimits().attachments.restoreWindowDays }))
       .then(() => undefined)
       .catch((error: unknown) => { console.error('Technical retention failed:', error); })
       .finally(() => { retentionRunning = false; });

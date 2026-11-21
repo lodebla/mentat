@@ -67,8 +67,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const conversation = shown?.sessionId === sessionId ? shown.entries : [];
   const loadedBefore = loaded?.sessionId === sessionId ? loaded.entries.filter((entry) => !conversation.length || entry.seq < conversation[0]!.seq) : [];
   const olderCursor = loaded?.sessionId === sessionId ? loaded.cursor : shown?.sessionId === sessionId ? shown.olderCursor : undefined;
-  // An older question stays open in the page that was loaded: it closes when an entry answers it, here or in another tab.
-  const answered = new Set(conversation.flatMap((entry) => (entry.replyToEntryId ? [entry.replyToEntryId] : [])));
+  // An older question stays open in the page that was loaded: it closes when an entry answers it, here or in another tab, and stays closed
+  // when the answer scrolls out of the latest page: the answers are read from everything loaded, not from the latest page alone.
+  const answered = new Set([...(loaded?.sessionId === sessionId ? loaded.entries : []), ...conversation].flatMap((entry) => (entry.replyToEntryId ? [entry.replyToEntryId] : [])));
   const everyEntry = [...loadedBefore.map((entry) => (entry.open && answered.has(entry.entryId) ? { ...entry, open: false } : entry)), ...conversation];
   const items = [
     ...everyEntry.map((entry) => ({ seq: entry.seq, entry, resumption: undefined })),
@@ -293,7 +294,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         {responding && !away && <button type="button" aria-keyshortcuts="Alt+." disabled={stopping} onClick={() => void stopTurn()}>Ferma</button>}
       </fieldset></form>}
       {message && <p role="alert">{message} <a href="/account">Account</a></p>}
-      <AttachmentsView snapshot={snapshot} />
+      <AttachmentsView snapshot={snapshot} client={client} />
     </>}
   </section>;
 }

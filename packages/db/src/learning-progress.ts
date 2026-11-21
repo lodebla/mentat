@@ -22,6 +22,22 @@ function emptyState(): LearningState {
   return { targetStarted: [], targetAttempted: [], targetLearned: [], conceptLearned: [], accessGranted: [], relaxedUnlocks: [], mastery: [], memory: [] };
 }
 
+function memorySnapshot(memory: ReconstructedMemoryState): MemorySnapshot {
+  return memory.status === 'scheduled'
+    ? { targetId: memory.targetId, targetRevision: memory.targetRevision, status: 'scheduled',
+        dueAt: memory.dueAt, lastRecallAt: memory.lastMemoryReviewAt, supportEvidenceIds: memory.supportEvidenceIds,
+        schedulerVersion: memory.schedulerPolicyVersion }
+    : { targetId: memory.targetId, targetRevision: memory.targetRevision, status: 'unknown', dueAt: null };
+}
+
+/** The FSRS state of one target revision: the due date a review is judged by (never the date of a review plan). */
+export async function readTargetMemory(client: Queryable, projectId: string, targetId: string, targetRevision: string): Promise<MemorySnapshot | null> {
+  const row = await client.query<{ memory: ReconstructedMemoryState }>(
+    'SELECT memory FROM target_memory_states WHERE project_id = $1 AND target_id = $2 AND target_revision = $3', [projectId, targetId, targetRevision],
+  );
+  return row.rows[0] ? memorySnapshot(row.rows[0].memory) : null;
+}
+
 export async function calculateProjectLearning(
   client: Queryable, projectId: string, now: Date, accessRequest?: AccessRequest,
 ): Promise<LearningResult | null> {
@@ -51,11 +67,7 @@ export async function calculateProjectLearning(
   const memories = await client.query<{ memory: ReconstructedMemoryState }>(
     'SELECT memory FROM target_memory_states WHERE project_id = $1', [projectId],
   );
-  mutable.memory = memories.rows.map(({ memory }) => memory.status === 'scheduled'
-    ? { targetId: memory.targetId, targetRevision: memory.targetRevision, status: 'scheduled',
-        dueAt: memory.dueAt, lastRecallAt: memory.lastMemoryReviewAt, supportEvidenceIds: memory.supportEvidenceIds,
-        schedulerVersion: memory.schedulerPolicyVersion }
-    : { targetId: memory.targetId, targetRevision: memory.targetRevision, status: 'unknown', dueAt: null });
+  mutable.memory = memories.rows.map(({ memory }) => memorySnapshot(memory));
   const evidence = await readProjectEvidence(client, projectId);
   return calculateLearningState({ roadmap: roadmap.rows[0].proposal, state: mutable,
     facts: { evidence, validityEvents: await readEvidenceValidityEvents(client, projectId), pretestOrientations: await readPretestOrientations(client, projectId, now), ...(accessRequest ? { accessRequest } : {}) }, parameters, now });
@@ -116,7 +128,7 @@ export async function readEvidenceValidity(client: Queryable, projectId: string,
 }
 
 /** The observations FSRS reconstructs memory from: every evidence with its immutable rating and its current validity. */
-export async function readMemoryObservations(client: Queryable, projectId: string): Promise<MemoryObservation[]> {
+export async function readMemoryObservations(client: Queryable, projectId: string): Promise<(Evidence & MemoryObservation)[]> {
   const evidence = await readProjectEvidence(client, projectId);
   const validity = await readEvidenceValidity(client, projectId, evidence);
   const ratings = await client.query<{ id: string; fsrs_rating: MemoryObservation['rating'] }>('SELECT id, fsrs_rating FROM exercise_evidences WHERE project_id = $1', [projectId]);

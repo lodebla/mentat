@@ -10,6 +10,14 @@ describe('which facts reload the dashboard snapshot', () => {
     expect(refreshesSnapshot('attachment_archived')).toBe(true);
   });
 
+  it('reloads after an attachment is restored, which makes it an active source again', () => {
+    expect(refreshesSnapshot('attachment_restored')).toBe(true);
+  });
+
+  it('reloads after an attachment is erased for good', () => {
+    expect(refreshesSnapshot('attachment_deleted')).toBe(true);
+  });
+
   it('does not reload after unrelated facts', () => {
     expect(refreshesSnapshot('tutor_message_sent')).toBe(false);
   });

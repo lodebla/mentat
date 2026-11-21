@@ -123,6 +123,8 @@ import {
   type Session,
   type AdminAccount,
   type SetTesterViewStateRequest,
+  type TesterEloCalibrationView,
+  type TesterEloView,
   type TesterViewState,
   type AuthMessage,
   type BootstrapResponse,
@@ -155,11 +157,14 @@ import {
   CompletedReceiptSchema,
   ConversationSchema,
   ExerciseViewSchema,
+  TesterEloCalibrationViewSchema,
+  TesterEloViewSchema,
   ReserveReviewBudgetRequestSchema,
   RetryExerciseEvaluationRequestSchema,
   ArchiveAttachmentRequestSchema,
   AttachmentArchiveImpactSchema,
   RetireExerciseItemRequestSchema,
+  RestoreAttachmentRequestSchema,
   RetryItemReplacementRequestSchema,
   SubmitExerciseAnswerRequestSchema,
   type AskExerciseClarificationRequest,
@@ -174,6 +179,7 @@ import {
   type ArchiveAttachmentRequest,
   type AttachmentArchiveImpact,
   type RetireExerciseItemRequest,
+  type RestoreAttachmentRequest,
   type RetryItemReplacementRequest,
   type SubmitExerciseAnswerRequest,
 } from '@mentat/contract';
@@ -649,6 +655,15 @@ export class MentatClient {
       AcceptedReceiptSchema,
     );
   }
+  /** Tester view of the owner (enabled and on): saved Elo predictions against observed pass rates. Refused otherwise. */
+  async getTesterEloCalibration(projectId: string): Promise<TesterEloCalibrationView> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/elo-calibration`, { method: 'GET' }, TesterEloCalibrationViewSchema);
+  }
+
+  /** Tester view of the owner (enabled and on): Elo per target and administration. Refused otherwise. */
+  async getTesterElo(projectId: string): Promise<TesterEloView> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/elo`, { method: 'GET' }, TesterEloViewSchema);
+  }
   async getExercise(projectId: string, exerciseId: string): Promise<ExerciseView> {
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/exercises/${encodeURIComponent(exerciseId)}`,
@@ -687,6 +702,12 @@ export class MentatClient {
   /** What archiving an attachment would replace, to show before the confirmation. */
   async getAttachmentArchiveImpact(projectId: string, attachmentId: string): Promise<AttachmentArchiveImpact> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}/archive-impact`, { method: 'GET' }, AttachmentArchiveImpactSchema);
+  }
+
+  /** «Ripristina»: the same attachment (identity, copy, stable path) becomes active again within the window, if the project has room. */
+  async restoreAttachment(projectId: string, input: RestoreAttachmentRequest): Promise<CommandReceipt> {
+    if (!Value.Check(RestoreAttachmentRequestSchema, input)) throw new TypeError('Invalid restore-attachment command.');
+    return this.projectCommand(projectId, 'restore_attachment', input);
   }
 
   /** Archives an attachment: the items citing it are retired as `source_archived` and replaced without it; history stays. */

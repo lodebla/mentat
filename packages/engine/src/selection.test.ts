@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   PRODUCTIVE_DIFFICULTY_POLICY_VERSION,
+  recordSelectionBlock,
   selectProductiveExercise,
 } from './index.js';
 import type {
@@ -110,6 +111,8 @@ function input(overrides: Partial<ExerciseSelectionInput> = {}): ExerciseSelecti
     helpSinceEvidence: [],
     memory: null,
     eloRating: null,
+    targetNeedsEvidence: true,
+    blockedPreparations: { interactive: false, bands: [] },
     ...overrides,
   };
 }
@@ -472,5 +475,113 @@ describe('selectProductiveExercise', () => {
     expect(highElo.status === 'selected' && ordinary.status === 'selected'
       ? highElo.candidate.itemId
       : null).toBe(ordinary.status === 'selected' ? ordinary.candidate.itemId : null);
+  });
+
+  describe('at the hard ceiling', () => {
+    // The last pass was declared easy on a hard item: the policy wants a hard item the learner has not seen.
+    const easyPassOnHard = evidence({ id: 'hard-pass', poolItemId: 'hard-old', verdict: 'pass', perceivedDifficulty: 'easy' });
+
+    it('prefers a hard item never shown over one shown without an outcome, whatever their identifiers', () => {
+      const result = selectProductiveExercise(input({
+        items: [item('hard-old', 'hard'), item('a-shown', 'hard'), item('z-new', 'hard')],
+        evidence: [easyPassOnHard],
+        seenItemIds: ['hard-old', 'a-shown'],
+      }));
+      expect(result).toMatchObject({ status: 'selected', selectedBand: 'hard', candidate: { itemId: 'z-new' } });
+    });
+
+    it('prefers a hard item never seen over the ones already used', () => {
+      const result = selectProductiveExercise(input({
+        items: [item('hard-old', 'hard'), item('hard-new', 'hard'), item('middle', 'intermediate')],
+        evidence: [easyPassOnHard],
+      }));
+      expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'hard-new' }, requestedBand: 'hard', selectedBand: 'hard', availability: 'requested_band', preparation: null });
+    });
+
+    it('declares the empty-band fallback and asks for a new hard item while the target still lacks evidence, never reusing a seen one', () => {
+      const result = selectProductiveExercise(input({
+        items: [item('hard-old', 'hard'), item('middle', 'intermediate')],
+        evidence: [easyPassOnHard],
+      }));
+      expect(result).toMatchObject({
+        status: 'selected', candidate: { itemId: 'middle' }, requestedBand: 'hard', selectedBand: 'intermediate', availability: 'band_unavailable',
+        notes: ['difficulty_band_unavailable'], preparation: { difficultyBand: 'hard', priority: 'background' },
+      });
+    });
+
+    it('counts an item shown without an outcome as seen', () => {
+      const result = selectProductiveExercise(input({
+        items: [item('hard-shown', 'hard'), item('middle', 'intermediate')],
+        evidence: [evidence({ id: 'pass-middle', poolItemId: 'middle', verdict: 'pass', perceivedDifficulty: 'easy' })],
+        seenItemIds: ['middle', 'hard-shown'],
+      }));
+      expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'middle' }, availability: 'band_unavailable', preparation: { difficultyBand: 'hard' } });
+    });
+
+    it('asks for an interactive preparation when only seen hard items are left', () => {
+      expect(selectProductiveExercise(input({ items: [item('hard-old', 'hard')], evidence: [easyPassOnHard] }))).toMatchObject({
+        status: 'preparation_required', availability: 'no_eligible_item', preparation: { difficultyBand: 'hard', priority: 'interactive' },
+      });
+    });
+
+    it('generates nothing when the target already has the evidence it needs: the choice moves to another band, or to nothing', () => {
+      const satisfied = { targetNeedsEvidence: false, evidence: [easyPassOnHard] };
+      expect(selectProductiveExercise(input({ ...satisfied, items: [item('hard-old', 'hard'), item('middle', 'intermediate')] }))).toMatchObject({
+        status: 'selected', candidate: { itemId: 'middle' }, availability: 'no_new_item', notes: ['no_new_item'], preparation: null,
+      });
+      expect(selectProductiveExercise(input({ ...satisfied, items: [item('hard-old', 'hard')] }))).toMatchObject({
+        status: 'blocked', reason: 'no_new_item', availability: 'no_new_item',
+      });
+    });
+
+    it('records a block as it records a selection: the audit fields and the reason, with no item and no Elo', () => {
+      const blocked = selectProductiveExercise(input({ targetNeedsEvidence: false, evidence: [easyPassOnHard], items: [item('hard-old', 'hard')] }));
+      if (blocked.status !== 'blocked') throw new Error('The decision was expected to block.');
+      const record = recordSelectionBlock(blocked);
+      expect(record).toMatchObject({ policyVersion: PRODUCTIVE_DIFFICULTY_POLICY_VERSION, targetId: 'target-1', availability: 'no_new_item', ruleApplied: blocked.ruleApplied, notes: ['no_new_item'], blockedReason: 'no_new_item' });
+      expect(record).not.toHaveProperty('status');
+      expect(record).not.toHaveProperty('reason');
+      expect(record).not.toHaveProperty('observedEloRating');
+      expect(record.recentEvidenceIds).toEqual(blocked.recentEvidenceIds);
+    });
+
+    it('serves a direct request as before even when the target is satisfied: only the Tutor study stops at the ceiling', () => {
+      expect(selectProductiveExercise(input({ source: 'code_selected', targetNeedsEvidence: false, evidence: [easyPassOnHard], items: [item('hard-old', 'hard')] }))).toMatchObject({
+        status: 'preparation_required', availability: 'no_eligible_item', preparation: { difficultyBand: 'hard', priority: 'interactive' },
+      });
+    });
+
+    it('tells an unavailable preparation apart: the fallback is declared, nothing is queued and no seen item returns', () => {
+      const blocked = { blockedPreparations: { interactive: true, bands: ['hard' as const] }, evidence: [easyPassOnHard] };
+      expect(selectProductiveExercise(input({ ...blocked, items: [item('hard-old', 'hard'), item('middle', 'intermediate')] }))).toMatchObject({
+        status: 'selected', candidate: { itemId: 'middle' }, availability: 'band_unavailable', notes: ['difficulty_band_unavailable', 'verification_unavailable'], preparation: null,
+      });
+      expect(selectProductiveExercise(input({ ...blocked, items: [item('hard-old', 'hard')] }))).toMatchObject({
+        status: 'blocked', reason: 'verification_unavailable', availability: 'verification_unavailable',
+      });
+    });
+
+    it('applies the same ceiling to a verified request for more challenge', () => {
+      const result = selectProductiveExercise(input({
+        items: [item('hard-old', 'hard'), item('middle', 'intermediate')],
+        evidence: [evidence({ id: 'hard-fail', poolItemId: 'hard-old', verdict: 'partial' })],
+        learnerMessages: [{ role: 'learner', content: 'Voglio più sfida', sequence: 3 }],
+        learnerRequest: { kind: 'more_challenge', quote: 'più sfida' },
+        lastExercise: { itemId: 'other', sequence: 1 },
+      }));
+      expect(result).toMatchObject({ requestedBand: 'hard', ruleApplied: 'learner_more_challenge', selectedBand: 'intermediate', preparation: { difficultyBand: 'hard' } });
+    });
+  });
+
+  it('keeps an overdue L2 review a recall exercise whatever the request or the rating say', () => {
+    const memory = { targetId: 'target-1', targetRevision: '1', status: 'scheduled' as const, dueAt: '2026-11-12T11:00:00.000Z', lastRecallAt: '2026-11-01T11:00:00.000Z', supportEvidenceIds: [], schedulerVersion: 'fsrs-v1' };
+    const result = selectProductiveExercise(input({
+      memory, eloRating: 2400,
+      items: [item('recall-middle', 'intermediate', { memoryMeasurement: 'recall' }), item('plain-hard', 'hard'), item('plain-middle', 'intermediate')],
+      learnerMessages: [{ role: 'learner', content: 'Più sfida, per favore', sequence: 3 }],
+      learnerRequest: { kind: 'more_challenge', quote: 'Più sfida' },
+      lastExercise: { itemId: 'other', sequence: 1 },
+    }));
+    expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'recall-middle', memoryMeasurement: 'recall' }, ruleApplied: 'learner_more_challenge' });
   });
 });
