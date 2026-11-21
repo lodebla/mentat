@@ -321,7 +321,7 @@ describe('FIX2G16: the erasure of an expired attachment: lock order, reads on de
 
     const kept = await database.pool.query<{ raw_output: unknown; partial_text: string | null }>('SELECT raw_output, partial_text FROM provider_attempts WHERE tutor_turn_id = $1', [unrelated]);
     expect(kept.rows.length).toBeGreaterThan(0);
-    expect(kept.rows.every((row) => JSON.stringify(row.raw_output) === JSON.stringify(action) && row.partial_text === 'bozza del turno estraneo')).toBe(true);
+    expect(kept.rows).toEqual(kept.rows.map(() => ({ raw_output: action, partial_text: 'bozza del turno estraneo' })));
     expect((await database.pool.query<{ confirmed_reads: unknown[] }>('SELECT confirmed_reads FROM tutor_turns WHERE id = $1', [unrelated])).rows[0]!.confirmed_reads).toHaveLength(1);
     const erased = await database.pool.query<{ partial_text: string | null }>('SELECT partial_text FROM provider_attempts WHERE tutor_turn_id = $1', [searching[0]!.id]);
     expect(erased.rows.length).toBeGreaterThan(0);
