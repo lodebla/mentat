@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { ExerciseItem } from '@mentat/engine';
-import { EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL } from '@mentat/contract';
+import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL } from '@mentat/contract';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { readObjectLifecycleEvent } from './object-lifecycle';
 
@@ -331,9 +331,11 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
     `SELECT memory, policy - 'configuration' AS policy, learning, event_id, event_seq FROM memory_snapshots WHERE exercise_id = $1 ORDER BY event_seq DESC LIMIT 1`, [row.id],
   );
   const memory = snapshot.rows[0];
+  const contested = (await client.query<{ event_id: string; contested_at: Date; reason: string | null }>('SELECT event_id, contested_at, reason FROM evidence_contestations WHERE evidence_id = $1', [stored.id])).rows[0];
   const away = row.session_id ? await client.query(
     'SELECT 1 FROM tutor_resumptions WHERE session_id = $1 AND suspended_at <= $2 AND $2 <= resumed_at', [row.session_id, stored.created_at]) : { rowCount: 0 };
   return { ...submitted, phase: 'evaluated', solution: row.item, ...(away.rowCount ? { arrivedWhileAway: true } : {}),
+    ...(contested ? { contestation: { eventId: contested.event_id, contestedAt: contested.contested_at.toISOString(), reason: contested.reason, message: EXERCISE_CONTESTED_MESSAGE } } : {}),
     ...(memory?.learning ? { learning: memory.learning } : {}),
     ...(memory ? { memory: memory.memory, memorySnapshot: { eventId: memory.event_id, seq: memory.event_seq, memory: memory.memory, policy: memory.policy } } : {}),
     evidence: { evidenceId: stored.id, outcome: stored.outcome, criteria: stored.criteria, detail: stored.detail,

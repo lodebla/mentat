@@ -18,6 +18,11 @@ export interface PretestResponseObservation {
   readonly observedAt: string;
   readonly validity: EvidenceValidity;
   readonly afterClarification: boolean;
+  readonly administrationId?: string;
+  /** Order of the evaluation fact, when known: it breaks ties between observations made at the same instant. */
+  readonly sequence?: number;
+  /** `exercise` marks a direct check after the pretest: the newest observation of a target and revision prevails. */
+  readonly source?: 'pretest' | 'exercise';
 }
 
 export interface ClassifyPretestInput {
@@ -93,7 +98,9 @@ export function classifyPretest(input: ClassifyPretestInput): PretestOrientation
     if (seenEvidenceIds.has(response.evidenceId)) continue;
     seenEvidenceIds.add(response.evidenceId);
     const target = targetsById.get(response.targetId);
-    if (!target || target.revision !== response.targetRevision || response.level !== 2) continue;
+    // The pretest observes L2; a later check counts from L2 up (an L3 answer also shows the L2 ability).
+    const levelObserved = response.source === 'exercise' ? response.level >= 2 : response.level === 2;
+    if (!target || target.revision !== response.targetRevision || !levelObserved) continue;
     directlyObservedConceptIds.add(target.conceptId);
     if (response.validity !== 'active' || response.afterClarification) continue;
     const responses = responsesByConcept.get(target.conceptId) ?? [];
@@ -106,14 +113,20 @@ export function classifyPretest(input: ClassifyPretestInput): PretestOrientation
     if (!conceptById.has(conceptId)) continue;
     const hasTargets = (targetsByConcept.get(conceptId)?.length ?? 0) > 0;
     const responses = responsesByConcept.get(conceptId) ?? [];
-    responses.sort((left, right) => compareText(left.observedAt, right.observedAt) || compareText(left.evidenceId, right.evidenceId));
+    responses.sort((left, right) => compareText(left.observedAt, right.observedAt) || (left.sequence ?? 0) - (right.sequence ?? 0) || compareText(left.evidenceId, right.evidenceId));
     const observedTargetIds = [...new Set(responses.map(({ targetId }) => targetId))].sort(compareText);
-    const hasDifficulty = responses.some(({ verdict }) => verdict === 'partial' || verdict === 'fail');
+    // Within the pretest every answer on a target counts; once a later check observed the same target and revision,
+    // the newest observation prevails and the earlier ones stay readable as superseded support.
+    const deciding = responses.filter((response) => {
+      const sameTarget = responses.filter(({ targetId }) => targetId === response.targetId);
+      return sameTarget.some(({ source }) => source === 'exercise') ? sameTarget.at(-1) === response : true;
+    });
+    const hasDifficulty = deciding.some(({ verdict }) => verdict === 'partial' || verdict === 'fail');
     const allObservedTargetsPassed =
       hasTargets &&
       observedTargetIds.length > 0 &&
       observedTargetIds.every((targetId) =>
-        responses.some((response) => response.targetId === targetId && response.verdict === 'pass'),
+        deciding.some((response) => response.targetId === targetId && response.verdict === 'pass'),
       );
     const status: PretestOrientation['status'] = hasDifficulty
       ? 'needs_check'
@@ -121,23 +134,27 @@ export function classifyPretest(input: ClassifyPretestInput): PretestOrientation
         ? 'verified_l2'
         : 'unassessed';
     const supportingResponses = status === 'verified_l2'
-      ? responses.filter(({ verdict }) => verdict === 'pass')
-      : responses;
+      ? deciding.filter(({ verdict }) => verdict === 'pass')
+      : deciding;
+    const superseded = responses.filter((response) => !deciding.includes(response));
     const targetRevisions: TargetRevisionRef[] = [
       ...new Map(supportingResponses.map(({ targetId, targetRevision }) => [
         targetId,
         { targetId, revision: targetRevision },
       ])).values(),
     ].sort((left, right) => compareText(left.targetId, right.targetId));
-    const supportResponses = supportingResponses.map((response) => ({
+    const describe = (response: PretestResponseObservation): PretestSupportResponse => ({
       evidenceId: response.evidenceId,
       targetId: response.targetId,
       targetRevision: response.targetRevision,
       response: response.response,
       verdict: response.verdict,
       occurredAt: response.observedAt,
-    }));
-    const supportEvidenceIds = supportResponses.map(({ evidenceId }) => evidenceId);
+      ...(response.administrationId ? { administrationId: response.administrationId } : {}),
+      ...(response.source ? { source: response.source } : {}),
+    });
+    const supportEvidenceIds = supportingResponses.map(({ evidenceId }) => evidenceId);
+    const supportResponses = supportingResponses.map(describe);
     const supportOrientationIds: string[] = [];
     const orientationIdInput = {
       runId: input.runId,
@@ -159,6 +176,7 @@ export function classifyPretest(input: ClassifyPretestInput): PretestOrientation
       supportEvidenceIds,
       supportOrientationIds,
       supportResponses,
+      ...(superseded.length > 0 ? { supersededResponses: superseded.map(describe) } : {}),
       occurredAt,
     });
   }

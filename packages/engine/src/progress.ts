@@ -189,6 +189,10 @@ export interface PretestSupportResponse {
   readonly response: string;
   readonly verdict: EvidenceVerdict;
   readonly occurredAt: string;
+  /** The exercise that produced the observation, when known: the origin stays readable. */
+  readonly administrationId?: string;
+  /** `pretest` for the orientation run, `exercise` for a later direct check. */
+  readonly source?: 'pretest' | 'exercise';
 }
 
 export interface PretestOrientation {
@@ -201,6 +205,8 @@ export interface PretestOrientation {
   readonly supportEvidenceIds: readonly string[];
   readonly supportOrientationIds: readonly string[];
   readonly supportResponses: readonly PretestSupportResponse[];
+  /** Earlier observations of the same targets and revisions that a newer direct observation superseded: kept readable, no longer support. */
+  readonly supersededResponses?: readonly PretestSupportResponse[];
   readonly occurredAt: string;
 }
 
@@ -435,7 +441,8 @@ function hasCurrentPretestSupport(
       evidence.response === response.response &&
       evidence.verdict === response.verdict &&
       evidence.answeredAt === response.occurredAt &&
-      evidence.level === 2 &&
+      // The pretest observes L2; a later direct check supports from L2 up, as the classifier counts it.
+      (response.source === 'exercise' ? evidence.level >= 2 : evidence.level === 2) &&
       validityById.get(id) === 'active' &&
       !evidence.afterClarification,
     );
