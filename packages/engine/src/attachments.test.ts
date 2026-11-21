@@ -68,7 +68,7 @@ describe('decideAttachmentRestore', () => {
 
   it('only an archived attachment is restored, and the deadline is judged before the room', () => {
     expect(decideAttachmentRestore({ attachment: { ...attachment, status: 'active' }, activeBytes: 0, now: at(1) }, limits)).toMatchObject({ kind: 'refused', reason: 'not_archived' });
-    expect(decideAttachmentRestore({ attachment: { ...attachment, status: 'deleted' }, activeBytes: 0, now: at(1) }, limits)).toMatchObject({ kind: 'refused', reason: 'not_archived' });
+    expect(decideAttachmentRestore({ attachment: { ...attachment, status: 'deleted' }, activeBytes: 0, now: at(1) }, limits)).toMatchObject({ kind: 'refused', reason: 'deleted' });
     expect(decideAttachmentRestore({ attachment, activeBytes: 300, now: at(40) }, limits)).toMatchObject({ kind: 'refused', reason: 'expired' });
   });
 

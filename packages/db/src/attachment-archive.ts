@@ -93,6 +93,7 @@ export function withoutInactiveSourceContent<T>(value: T, inactive: ReadonlyMap<
 
 const restoreConflicts = {
   not_archived: 'attachment_not_archived',
+  deleted: 'attachment_deleted',
   expired: 'attachment_restore_expired',
   project_limit: 'attachment_restore_over_limit',
 } as const;
