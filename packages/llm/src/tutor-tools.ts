@@ -81,8 +81,13 @@ export const AskArgsSchema = Type.Object(
 );
 export const ExplainArgsSchema = Type.Object(base, { additionalProperties: false });
 export const ArtifactArgsSchema = Type.Object({ ...base, artifact: ArtifactSpecSchema }, { additionalProperties: false });
+/** A request of the learner the exercise answers: one kind and the exact words, which the code checks against the learner's messages. */
+export const LearnerRequestSchema = Type.Object(
+  { kind: Type.Union([Type.Literal('more_challenge'), Type.Literal('consolidate'), Type.Literal('less_load')]), quote: Text },
+  { additionalProperties: false },
+);
 export const ExerciseArgsSchema = Type.Object(
-  { ...base, knowledgeTarget: Text, level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]) },
+  { ...base, knowledgeTarget: Text, level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]), learnerRequest: Type.Optional(LearnerRequestSchema) },
   { additionalProperties: false },
 );
 export const NextArgsSchema = Type.Object(
@@ -196,7 +201,7 @@ export const CORE_TUTOR_TOOLS: readonly TutorToolDefinition[] = [
   { name: 'ask', kind: 'pedagogical', description: 'Fai una domanda non valutata al learner.', parameters: AskArgsSchema, refine: refinePresented },
   { name: 'explain', kind: 'pedagogical', description: 'Spiega; il learner prosegue scrivendo in chat.', parameters: ExplainArgsSchema, refine: refinePresented },
   { name: 'artifact', kind: 'pedagogical', description: 'Mostra un blocco interattivo: steps, compare, predict o interactive_chart.', parameters: ArtifactArgsSchema, refine: refinePresented },
-  { name: 'exercise', kind: 'pedagogical', description: 'Proponi un esercizio valutato su un target e un livello; l’esercizio lo sceglie il sistema.', parameters: ExerciseArgsSchema, refine: refinePresented },
+  { name: 'exercise', kind: 'pedagogical', description: 'Proponi un esercizio valutato su un target e un livello; l’esercizio lo sceglie il sistema. Se il learner ha chiesto più sfida, consolidamento o meno carico in un suo messaggio dopo l’ultimo esercizio, indica un solo learnerRequest con il tipo e le sue parole esatte.', parameters: ExerciseArgsSchema, refine: refinePresented },
   { name: 'next', kind: 'pedagogical', description: 'Segnala la fine dell’attività; il passo successivo lo decide il codice.', parameters: NextArgsSchema },
   { name: 'read_node', kind: 'internal', description: 'Leggi target, stato e prerequisiti di un nodo della roadmap.', parameters: ReadNodeArgsSchema },
   { name: 'list_artifacts', kind: 'internal', description: 'Elenca gli artefatti già validati di un nodo.', parameters: ListArtifactsArgsSchema },

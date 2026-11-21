@@ -4,7 +4,7 @@ import type { ExerciseDifficultyBand, ExerciseItem } from './exercises';
 import type { Evidence, EvidenceValidityEvent } from './evidence';
 import type { MemorySnapshot } from './progress';
 
-export const PRODUCTIVE_DIFFICULTY_POLICY_VERSION = 'productive-difficulty-v1';
+export const PRODUCTIVE_DIFFICULTY_POLICY_VERSION = 'productive-difficulty-v2';
 
 export type LearnerRequestKind = 'more_challenge' | 'consolidate' | 'less_load';
 
@@ -50,6 +50,12 @@ export interface ExerciseSelectionInput {
   readonly memory: MemorySnapshot | null;
   /** Retained for audit; Elo is deliberately not used to compute the requested band. */
   readonly eloRating: number | null;
+  /** Pool items the learner has been shown (any outcome). Defaults to the items of the evidence. */
+  readonly seenItemIds?: readonly string[];
+  /** The target lacks the evidence its level requires: it is not learned yet, or it has to be reconfirmed. Only the Tutor's study turns stop at a satisfied target. */
+  readonly targetNeedsEvidence: boolean;
+  /** Preparations the caller cannot queue (the last one for the combination ended in `hold` or failed). */
+  readonly blockedPreparations: { readonly interactive: boolean; readonly bands: readonly ExerciseDifficultyBand[] };
 }
 
 export type ExerciseSelectionNote =
@@ -59,7 +65,17 @@ export type ExerciseSelectionNote =
   | 'recall_not_measured'
   | 'recall_due_ignored_for_level'
   | 'difficulty_band_unavailable'
+  | 'no_new_item'
+  | 'verification_unavailable'
   | 'history_item_missing';
+
+/** How the pool answered the requested band: the three «not available» outcomes are told apart. */
+export type SelectionAvailability =
+  | 'requested_band'
+  | 'band_unavailable'
+  | 'no_new_item'
+  | 'no_eligible_item'
+  | 'verification_unavailable';
 
 export type SelectionRule =
   | 'initial_intermediate'
@@ -92,6 +108,8 @@ export interface ExerciseSelectionDecision {
   readonly learnerRequest: ExerciseSelectionRequestDecision;
   readonly observedEloRating: number | null;
   readonly requestedBand: ExerciseDifficultyBand | null;
+  /** Null while the policy stopped before looking at the pool (a blocked action). */
+  readonly availability: SelectionAvailability | null;
   readonly ruleApplied: SelectionRule;
   readonly notes: readonly ExerciseSelectionNote[];
 }
@@ -123,7 +141,7 @@ export type ExerciseSelectionResult = ExerciseSelectionDecision & (
     }
   | {
       readonly status: 'blocked';
-      readonly reason: 'persistent_error' | 'history_item_missing';
+      readonly reason: 'persistent_error' | 'history_item_missing' | 'no_new_item' | 'verification_unavailable';
     }
 );
 
@@ -255,6 +273,7 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
       learnerRequest: request,
       observedEloRating: input.eloRating,
       requestedBand: null,
+      availability: null,
       ruleApplied: 'history_item_missing',
       notes: [...notes, 'history_item_missing'],
     };
@@ -277,6 +296,7 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
       learnerRequest: request,
       observedEloRating: input.eloRating,
       requestedBand: baseBand,
+      availability: null,
       ruleApplied: 'persistent_error_blocked',
       notes,
     };
@@ -328,14 +348,20 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     else notes.push('recall_not_measured');
   }
 
-  const prepare = <Priority extends 'interactive' | 'background'>(priority: Priority) => ({
+  const seen = new Set(input.seenItemIds ?? input.evidence.map(({ poolItemId }) => poolItemId));
+  const isSeenHard = ({ item }: ExerciseSelectionItem) => item.difficultyBand === 'hard' && seen.has(item.itemId);
+  // The hard ceiling: no eligible hard item the learner has never seen. Seen hard items are never reused there.
+  const atCeiling = requestedBand === 'hard' && !candidates.some(({ item }) => item.difficultyBand === 'hard' && !seen.has(item.itemId));
+  if (atCeiling) candidates = candidates.filter((candidate) => !isSeenHard(candidate));
+
+  const prepare = <Priority extends 'interactive' | 'background'>(priority: Priority, difficultyBand: ExerciseDifficultyBand = requestedBand) => ({
     targetId: input.targetId,
     targetRevision: input.targetRevision,
     level: input.level,
-    difficultyBand: requestedBand,
+    difficultyBand,
     priority,
   });
-  const common: ExerciseSelectionDecision = {
+  const common = (availability: SelectionAvailability): ExerciseSelectionDecision => ({
     policyVersion: PRODUCTIVE_DIFFICULTY_POLICY_VERSION,
     targetId: input.targetId,
     targetRevision: input.targetRevision,
@@ -344,13 +370,25 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     learnerRequest: request,
     observedEloRating: input.eloRating,
     requestedBand,
+    availability,
     ruleApplied,
     notes,
-  };
+  });
+  const backgroundBlocked = input.blockedPreparations.bands.includes(requestedBand);
+  // A direct request (a check, a test-out) is not the Tutor's escalation: when nothing else is eligible it is served as before, with a new item.
+  const satisfied = atCeiling && !input.targetNeedsEvidence && input.source === 'tutor_study';
 
   if (candidates.length === 0) {
+    if (satisfied) {
+      notes.push('no_new_item');
+      return { ...common('no_new_item'), status: 'blocked', reason: 'no_new_item' };
+    }
+    if (input.blockedPreparations.interactive) {
+      notes.push('verification_unavailable');
+      return { ...common('verification_unavailable'), status: 'blocked', reason: 'verification_unavailable' };
+    }
     return {
-      ...common,
+      ...common('no_eligible_item'),
       status: 'preparation_required',
       reason: 'no_eligible_item',
       preparation: prepare('interactive'),
@@ -362,7 +400,10 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     ? requestedBand
     : nearestAvailableBand(requestedBand, [...new Set(candidates.map(({ item }) => item.difficultyBand))]);
   const fallback = selectedBand !== requestedBand;
-  if (fallback) notes.push('difficulty_band_unavailable');
+  // At the ceiling a satisfied target is not asked for more: the choice moves to another band without generating anything.
+  if (satisfied) notes.push('no_new_item');
+  else if (fallback) notes.push('difficulty_band_unavailable');
+  if (!satisfied && fallback && backgroundBlocked) notes.push('verification_unavailable');
 
   const candidate = chooseLeastRecent(
     candidates.filter(({ item }) => item.difficultyBand === selectedBand),
@@ -370,12 +411,21 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
   );
 
   return {
-    ...common,
+    ...common(satisfied ? 'no_new_item' : fallback ? 'band_unavailable' : 'requested_band'),
     notes,
     status: 'selected',
     candidate: candidate.item,
     candidatePoolItemVersion: candidate.poolItemVersion,
     selectedBand,
-    preparation: fallback ? prepare('background') : null,
+    preparation: fallback && !satisfied && !backgroundBlocked ? prepare('background') : null,
   };
+}
+
+/** The decision as it is stored with an administration: the audit fields and the chosen item by identity, never the item content. */
+export function recordSelection(result: Extract<ExerciseSelectionResult, { status: 'selected' }>): ExerciseSelectionDecision & { readonly candidateItemId: string; readonly candidatePoolItemVersion: string; readonly selectedBand: ExerciseDifficultyBand } {
+  const { candidate, candidatePoolItemVersion, selectedBand, ...rest } = result;
+  const decision: Record<string, unknown> = { ...rest };
+  delete decision.status;
+  delete decision.preparation;
+  return { ...(decision as unknown as ExerciseSelectionDecision), candidateItemId: candidate.itemId, candidatePoolItemVersion, selectedBand };
 }

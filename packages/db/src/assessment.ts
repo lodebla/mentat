@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { ExerciseItem } from '@mentat/engine';
-import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL } from '@mentat/contract';
+import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL, type ExerciseSelectionRecord } from '@mentat/contract';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { readObjectLifecycleEvent } from './object-lifecycle';
 
@@ -202,7 +202,7 @@ interface AdministrationRow {
   difficulty_skip_reason: string | null;
   difficulty_reported_at: Date | null;
   answer_draft: string | null;
-  selection_decision?: { notes?: string[] } | null;
+  selection_decision?: (Record<string, unknown> & { notes?: string[] }) | null;
 }
 
 export const afterClarificationNote = 'Dopo un chiarimento: vale come pratica, non come prova';
@@ -279,6 +279,12 @@ export function learnerItem(item: ExerciseItem): JsonObject {
 }
 
 /** The per-phase view of one administration; the same object is published in project events. */
+const SELECTION_FIELDS = ['policyVersion', 'targetId', 'targetRevision', 'level', 'recentEvidenceIds', 'learnerRequest', 'requestedBand', 'availability', 'ruleApplied', 'notes', 'candidateItemId', 'candidatePoolItemVersion', 'selectedBand'] as const;
+/** The stored decision as the public view shows it: its audit fields only (a decision of an older policy version may carry the chosen item itself). */
+function selectionRecordView(decision: Record<string, unknown>): ExerciseSelectionRecord {
+  return Object.fromEntries(SELECTION_FIELDS.filter((field) => decision[field] !== undefined).map((field) => [field, decision[field]])) as ExerciseSelectionRecord;
+}
+
 export async function buildExerciseView(client: Queryable, exerciseId: string): Promise<JsonObject | null> {
   const found = await client.query<AdministrationRow>('SELECT * FROM exercise_administrations WHERE id = $1', [exerciseId]);
   const row = found.rows[0];
@@ -294,6 +300,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
     item: learnerItem(row.item as ExerciseItem),
     ...(clarifications.length > 0 ? { clarifications } : {}),
     ...(row.selection_decision?.notes?.includes('difficulty_band_unavailable') ? { difficultyNotice: 'band_unavailable' } : {}),
+    ...(row.selection_decision ? { selection: selectionRecordView(row.selection_decision) } : {}),
   };
   if (row.evaluation_status === 'awaiting_answer' || !row.answer || !row.answered_at) {
     return { ...common, phase: 'awaiting_answer', shownAt: row.shown_at.toISOString(),

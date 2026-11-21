@@ -90,6 +90,11 @@ describe('Tutor tool registry', () => {
     ['level 4', 'exercise', { ...common, knowledgeTarget: 't', level: 4 }],
     ['a missing target', 'exercise', { ...common, level: 2 }],
     ['an item chosen by the Tutor', 'exercise', { ...common, knowledgeTarget: 't', level: 2, exerciseId: 'e1' }],
+    ['a purpose of the exercise', 'exercise', { ...common, knowledgeTarget: 't', level: 2, purpose: 'rendere più facile' }],
+    ['a free reason next to the request', 'exercise', { ...common, knowledgeTarget: 't', level: 2, learnerRequest: { kind: 'less_load', quote: 'più leggero', reason: 'è frustrato' } }],
+    ['a request of an unknown kind', 'exercise', { ...common, knowledgeTarget: 't', level: 2, learnerRequest: { kind: 'easier', quote: 'più leggero' } }],
+    ['a request without the learner’s words', 'exercise', { ...common, knowledgeTarget: 't', level: 2, learnerRequest: { kind: 'less_load', quote: '' } }],
+    ['two requests', 'exercise', { ...common, knowledgeTarget: 't', level: 2, learnerRequest: [{ kind: 'less_load', quote: 'più leggero' }, { kind: 'more_challenge', quote: 'più sfida' }] }],
     ['an invented reason', 'next', { reason: 'learned' }],
     ['a single step', 'artifact', { ...common, artifact: { type: 'steps', steps: [{ text: 'uno' }] } }],
     ['nine steps', 'artifact', { ...common, artifact: { type: 'steps', steps: Array.from({ length: 9 }, () => ({ text: 'p' })) } }],
@@ -112,6 +117,11 @@ describe('Tutor tool registry', () => {
     const parsed = registry.parse(tool, args);
     expect(parsed.call).toMatchObject({ kind: 'pedagogical', action: tool, argumentError: expect.stringMatching(/\S/) });
     expect(parsed.args).toBeUndefined();
+  });
+
+  it('accepts an exercise with a single verifiable request of the learner', () => {
+    const args = { ...common, knowledgeTarget: 't', level: 2, learnerRequest: { kind: 'less_load', quote: 'qualcosa di più leggero' } };
+    expect(registry.parse('exercise', args)).toMatchObject({ call: { kind: 'pedagogical', action: 'exercise' }, args });
   });
 
   it('accepts complete catalogue blocks at their bounds', () => {
