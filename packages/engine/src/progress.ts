@@ -441,7 +441,8 @@ function hasCurrentPretestSupport(
       evidence.response === response.response &&
       evidence.verdict === response.verdict &&
       evidence.answeredAt === response.occurredAt &&
-      evidence.level === 2 &&
+      // The pretest observes L2; a later direct check supports from L2 up, as the classifier counts it.
+      (response.source === 'exercise' ? evidence.level >= 2 : evidence.level === 2) &&
       validityById.get(id) === 'active' &&
       !evidence.afterClarification,
     );

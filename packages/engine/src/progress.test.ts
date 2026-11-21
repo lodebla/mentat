@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculateLearningState } from './index.js';
+import { calculateLearningState, classifyPretest } from './index.js';
 import type {
   Evidence,
   EvidenceVerdict,
@@ -1165,5 +1165,40 @@ describe('calculateLearningState availability', () => {
     expect(result.projections.targets.every(({ progress }) => progress === 'unseen')).toBe(true);
     expect(result.concessions.targetAttempted).toEqual([]);
     expect(result.concessions.targetLearned).toEqual([]);
+  });
+});
+
+describe('pretest support from later direct checks', () => {
+  it('keeps an inference supported by a newer L3 pass usable for availability, like the L2 pass it replaced', () => {
+    const graph: RoadmapStructure = {
+      version: 'roadmap-v1',
+      concepts: [
+        { id: 'b', prerequisiteIds: [] },
+        { id: 'a', prerequisiteIds: ['b'] },
+        { id: 'c', prerequisiteIds: ['b'] },
+      ],
+      targets: [
+        { id: 'a1', conceptId: 'a', revision: 'r1', requiredLevel: 3 },
+        { id: 'b1', conceptId: 'b', revision: 'r1', requiredLevel: 2 },
+        { id: 'c1', conceptId: 'c', revision: 'r1', requiredLevel: 2 },
+      ],
+    };
+    const pretestPass = exercise({ id: 'pretest-pass', targetId: 'a1', outcome: 'pass', level: 2, sequence: 1 });
+    const laterPass = exercise({ id: 'later-pass', targetId: 'a1', outcome: 'pass', level: 3, sequence: 2 });
+    const observe = (evidence: Evidence, source: 'pretest' | 'exercise') => ({
+      evidenceId: evidence.id, administrationId: evidence.administrationId, sequence: evidence.sequence, source, targetId: evidence.targetId,
+      targetRevision: evidence.targetRevision, level: evidence.level, verdict: evidence.verdict, response: evidence.response,
+      observedAt: evidence.answeredAt, validity: 'active' as const, afterClarification: false,
+    });
+    const now = new Date('2026-02-03T04:05:06.000Z');
+    const availabilityOfC = (evidence: Evidence[], responses: ReturnType<typeof observe>[]) => {
+      const orientations = classifyPretest({ roadmap: graph, runId: 'run', queriedConceptIds: ['a'], responses, now });
+      expect(orientations.find(({ conceptId }) => conceptId === 'b')).toMatchObject({ origin: 'inferred', status: 'presumed_known' });
+      return evaluate(graph, { evidence, validityEvents: [], pretestOrientations: orientations })
+        .projections.availability.find(({ conceptId }) => conceptId === 'c')!.availability;
+    };
+    const withL2 = availabilityOfC([pretestPass], [observe(pretestPass, 'pretest')]);
+    expect(withL2).toBe('available_relaxed');
+    expect(availabilityOfC([pretestPass, laterPass], [observe(pretestPass, 'pretest'), observe(laterPass, 'exercise')])).toBe(withL2);
   });
 });
