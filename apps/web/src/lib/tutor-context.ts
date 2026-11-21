@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
 import { attachmentPlaceholder } from '@mentat/engine';
-import { latestUsableSummary, readEntryAttachments, type StoredSummary } from '@mentat/db';
+import { inactiveSourcePlaceholders, latestUsableSummary, readEntryAttachments, withoutInactiveSourceContent, type StoredSummary } from '@mentat/db';
 
 interface ContextEntry {
   readonly seq: number;
@@ -8,6 +8,7 @@ interface ContextEntry {
   readonly interrupted?: boolean;
   readonly delivery?: string;
   readonly attachmentIds?: readonly string[];
+  readonly citations?: unknown;
 }
 
 export interface TutorConversationContext {
@@ -27,7 +28,10 @@ export async function tutorConversationContext(pool: Pool, input: { conversation
   const all: ContextEntry[] = Array.isArray(input.conversation.entries) ? input.conversation.entries : [];
   const kept = all.filter((entry) => !entry.interrupted && entry.delivery !== 'queued' && entry.seq > covered);
   const attachments = await readEntryAttachments(pool, kept.flatMap((entry) => entry.attachmentIds ? [entry.entryId] : []));
-  const entries = kept.map(({ attachmentIds, ...entry }) => {
+  // A passage cited before its source was archived stays readable in the chat, but is not handed to the model again.
+  const inactive = await inactiveSourcePlaceholders(pool, input.projectId, kept.flatMap((entry) => 'citations' in entry ? [entry.citations] : []));
+  const entries = kept.map(({ attachmentIds, ...rawEntry }) => {
+    const entry = 'citations' in rawEntry ? { ...rawEntry, citations: withoutInactiveSourceContent(rawEntry.citations, inactive) } : rawEntry;
     if (!attachmentIds) return entry;
     const known = attachments.get(entry.entryId) ?? [];
     const placeholders = known.flatMap((attachment) => attachmentPlaceholder(attachment) ?? []);
