@@ -10,13 +10,21 @@ knowledge:
 
 ## Difficoltà produttiva (E03)
 
-`selectProductiveExercise` è una funzione pura con policy `productive-difficulty-v1`. Riceve il pool del target, la cronologia cross-sessione del learner corrente, i messaggi pertinenti, il richiamo e l'istante esplicito; restituisce un candidato con la sua versione e la regola applicata, un blocco motivato o una richiesta di preparazione.
+`selectProductiveExercise` è una funzione pura con policy `productive-difficulty-v2`. Riceve il pool del target, la cronologia cross-sessione del learner corrente, i messaggi pertinenti, il richiamo e l'istante esplicito; restituisce un candidato con la sua versione e la regola applicata, un blocco motivato o una richiesta di preparazione.
 
 La finestra usa le ultime tre evidenze attive per target, revisione e livello, senza limite temporale, escludendo invalidazioni, contestazioni, prove dopo chiarimento e guasti tecnici. La fascia B deriva dalla versione esatta dell'item dell'ultima evidenza; con nessuna evidenza si parte da intermedia. Solo un `pass` dichiarato `easy` sale di una fascia; gli altri esiti mantengono B. Le richieste `more_challenge`, `consolidate` e `less_load` valgono soltanto se la citazione normalizzata appare in un messaggio del learner successivo all'ultimo esercizio; altrimenti sono ignorate con motivo.
 
 Durante `tutor_study`, due esiti non `pass` consecutivi bloccano un altro esercizio finché non interviene un `explain` o `artifact` sul target dopo l'ultima evidenza, oppure una richiesta verificata. Dopo l'aiuto si riparte in B. Un richiamo scaduto in L2 preferisce item `recall`; se non ce ne sono, seleziona un item ordinario e annota `recall_not_measured`. L1 e L3 restano al livello scelto dal Tutor.
 
 Sono candidati solo gli item con stato `validated` del target, revisione e livello richiesti, diversi dall'ultimo somministrato. Si sceglie il meno recente e poi per ID. Se la fascia richiesta è vuota, si usa la fascia disponibile più vicina (a pari distanza quella inferiore) e si richiede preparazione in background; senza candidati idonei la preparazione è interattiva. Elo è riportato come dato osservativo e non cambia la fascia.
+
+### Segnali reali e tetto difficile (E19)
+
+Il DB alimenta la policy con i fatti della prova: tutte le evidenze del target in ogni sessione, gli item già somministrati nel progetto (`seenItemIds`), i messaggi del learner scritti dopo l'ultimo esercizio, l'aiuto del Tutor (`explain`/`artifact` sul nodo del target, in qualsiasi sessione, dopo ogni evidenza; sospendere, riprendere o cambiare sessione non è aiuto), la memoria FSRS e lo stato dei lavori di preparazione (`blockedPreparations`). L'`exercise` del Tutor porta solo `learnerRequest { kind, quote }`: nessuna motivazione libera, nessun item.
+
+Quando la fascia richiesta è `hard` e non c'è un item difficile mai visto, gli item difficili già visti non tornano. Se il target ha ancora bisogno di evidenze (non appreso, da riconfermare o richiamo scaduto) si dichiara il ripiego alla fascia più vicina e si chiede in background un nuovo item `hard`; se il target ha già le evidenze richieste non si genera nulla e la scelta passa a un'altra fascia (`no_new_item`, oppure blocco se non c'è altro); se la preparazione è sospesa o fallita si usa il ripiego senza accodare nulla (`verification_unavailable`). La decisione registra `availability`, distinguendo fascia non disponibile, nessun item nuovo e verifica non disponibile.
+
+La decisione (`recordSelection`) è salvata con la somministrazione, prima della risposta, e non viene più ricostruita dall'esito. Contiene versione della policy, richiesta verificata o ignorata, evidenze della finestra, fascia richiesta e scelta, regola e note; nessun contenuto dell'item né Elo. È pubblica come `ExerciseView.selection`. La cancellazione mirata di una sessione toglie dalle decisioni delle altre sessioni (e dagli eventi che le mostrano) i riferimenti alle sue evidenze e le citazioni dei suoi messaggi.
 
 ## Associazioni e completamenti (E07)
 

@@ -128,6 +128,30 @@ export const LearnerExerciseItemSchema = Type.Object({
 }, { additionalProperties: false });
 export type LearnerExerciseItem = Static<typeof LearnerExerciseItemSchema>;
 
+/** Why the code chose this exercise: stored with the administration, before the answer, and never rebuilt from the outcome. No item content, solution or rating (Elo stays private). */
+export const ExerciseSelectionRecordSchema = Type.Object({
+  policyVersion: Type.String({ minLength: 1 }),
+  targetId: Type.String({ minLength: 1 }),
+  targetRevision: Type.String({ minLength: 1 }),
+  level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
+  recentEvidenceIds: Type.Array(Type.String({ minLength: 1 })),
+  learnerRequest: Type.Union([
+    Type.Object({ status: Type.Literal('none') }, { additionalProperties: false }),
+    Type.Object({ status: Type.Literal('verified'), kind: Type.String(), quote: Type.String() }, { additionalProperties: false }),
+    Type.Object({ status: Type.Literal('ignored'), kind: Type.String(), quote: Type.String(), reason: Type.Literal('quote_not_found') }, { additionalProperties: false }),
+  ]),
+  requestedBand: Type.Union([Type.Literal('easy'), Type.Literal('intermediate'), Type.Literal('hard'), Type.Null()]),
+  /** Absent in decisions stored by the first policy version. */
+  availability: Type.Optional(Type.Union([Type.Literal('requested_band'), Type.Literal('band_unavailable'), Type.Literal('no_new_item'), Type.Literal('no_eligible_item'), Type.Literal('verification_unavailable'), Type.Null()])),
+  ruleApplied: Type.String({ minLength: 1 }),
+  notes: Type.Array(Type.String()),
+  /** The item chosen, by identity and version. */
+  candidateItemId: Type.Optional(Type.String()),
+  candidatePoolItemVersion: Type.Optional(Type.String()),
+  selectedBand: Type.Optional(Type.Union([Type.Literal('easy'), Type.Literal('intermediate'), Type.Literal('hard')])),
+}, { additionalProperties: false });
+export type ExerciseSelectionRecord = Static<typeof ExerciseSelectionRecordSchema>;
+
 const exerciseCommon = {
   exerciseId: Uuid,
   projectId: Uuid,
@@ -136,6 +160,7 @@ const exerciseCommon = {
   targetRevision: Type.String({ minLength: 1 }),
   item: Type.Optional(LearnerExerciseItemSchema),
   difficultyNotice: Type.Optional(Type.Literal('band_unavailable')),
+  selection: Type.Optional(ExerciseSelectionRecordSchema),
   version: Type.Integer({ minimum: 1 }),
   /** Clarification rounds of this administration, oldest first; absent when there were none. */
   clarifications: Type.Optional(Type.Array(ExerciseClarificationViewSchema)),
