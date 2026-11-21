@@ -21,11 +21,13 @@ async function lastPreparation(client: PoolClient, key: { projectId: string; tar
   return client.query<{ work_id: string; status: string }>(`SELECT p.work_id, p.status FROM exercise_preparations p JOIN work_items w ON w.id=p.work_id WHERE p.project_id=$1 AND p.target_id=$2 AND p.target_revision=$3 AND p.level=$4 AND ($5::text IS NULL OR p.difficulty_band=$5 OR p.difficulty_band IS NULL) AND (NOT $6::boolean OR p.status='pending' OR p.unlock_ordinal IS NULL OR p.replaces_item_id IS NOT NULL) ORDER BY (p.status='pending') DESC, w.accepted_seq DESC, w.accepted_at DESC LIMIT 1`, [key.projectId, key.targetId, key.targetRevision, key.level, band, interactive]);
 }
 
-/** The preparations a request cannot queue: the last one ended in `hold` or failed (only the learner's explicit action repeats it). */
+/** The preparations a request cannot queue: the last one ended in `hold` or failed (only the learner's explicit action repeats it), or the key is under review (no background one). */
 export async function blockedPreparations(client: PoolClient, key: { projectId: string; targetId: string; targetRevision: string; level: number }): Promise<{ interactive: boolean; bands: ExerciseDifficultyBand[] }> {
   const blocked = (rows: { status: string }[]) => rows[0] !== undefined && (rows[0].status === 'hold' || rows[0].status === 'failed');
   const bands: ExerciseDifficultyBand[] = [];
-  for (const band of ['easy', 'intermediate', 'hard'] as const) if (blocked((await lastPreparation(client, key, band, false)).rows)) bands.push(band);
+  // On a key under review (E18) no background preparation starts for any band: the selection must say so, not declare one queued.
+  const underReview = await isTargetUnderReview(client, key);
+  for (const band of ['easy', 'intermediate', 'hard'] as const) if (underReview || blocked((await lastPreparation(client, key, band, false)).rows)) bands.push(band);
   return { interactive: blocked((await lastPreparation(client, key, null, true)).rows), bands };
 }
 

@@ -23,6 +23,9 @@ let cookie = '';
 let now = new Date('2026-03-02T09:00:00.000Z');
 const tutorScript: object[] = [];
 let tutorRequests = 0;
+/** While set, the controlled Tutor holds its answer: a message written meanwhile is queued behind the running turn. */
+let tutorGate: Promise<void> | null = null;
+let tutorHeld = 0;
 /** What the controlled generator made, by item: its level, band and recall measurement. */
 const made = new Map<string, ItemInfo>();
 let recallCounter = 0;
@@ -153,8 +156,9 @@ describe('E19 policy over the real signals of the trial', () => {
     server = createServer((request, response) => {
       let body = '';
       request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
-      request.on('end', () => {
+      request.on('end', async () => {
         const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
+        if (input.model === 'tutor' && tutorGate) { tutorHeld += 1; await tutorGate; }
         let name = input.tools[0]!.function.name;
         const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
         const preparation: Partial<PreparationRequest> = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
@@ -475,10 +479,20 @@ describe('E19 policy over the real signals of the trial', () => {
   it('erases a quote of a message the exercise return turn delivered (collected before the exercises of the session cascade away)', async () => {
     const { id, erased } = await (async () => {
       const project = await newProject('Cancellazione messaggio accodato');
-      const first = (await propose(project.id, null, 1))!;
-      // The exercise is open: the message waits behind it and the return turn takes it over once the outcome is in.
-      await client.sendTutorMessage(project.id, { commandId: newCommandId(), sessionId: (await focusOf(project.id)).activeSessionId!, expectedActivationVersion: (await focusOf(project.id)).activationVersion, text: 'Alla fine vorrei una sfida davvero più alta.' });
-      await answer(project.id, first, { correct: true, difficulty: 'easy' });
+      // The message is written while the turn that proposes the exercise runs: it waits, and the return turn takes it over with the outcome.
+      let release!: () => void;
+      tutorGate = new Promise<void>((resolve) => { release = resolve; });
+      tutorHeld = 0;
+      tutorScript.length = 0;
+      tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } }, ask);
+      const focus = await focusOf(project.id);
+      await client.startTutor(project.id, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion });
+      await eventually(async () => tutorHeld, (count) => count > 0, 'The Tutor was not asked.');
+      await client.sendTutorMessage(project.id, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion, text: 'Alla fine vorrei una sfida davvero più alta.' });
+      tutorGate = null;
+      release();
+      const [first] = await eventually(async () => ((await client.getProject(project.id)).exercises ?? []), (rows) => rows.length === 1, 'The exercise was not administered.');
+      await answer(project.id, first!.exerciseId, { correct: true, difficulty: 'easy' });
       return { id: project.id, erased: project.sessionId };
     })();
     const away = await focusOf(id);
