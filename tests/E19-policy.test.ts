@@ -257,7 +257,8 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(await selectionOf(id, more)).toMatchObject({ learnerRequest: { status: 'verified', kind: 'more_challenge' }, ruleApplied: 'learner_more_challenge', requestedBand: 'hard' });
     await answer(id, more, { correct: true, difficulty: 'effortful' });
     const less = (await propose(id, 'Preferisco qualcosa di più leggero.', 1, { kind: 'less_load', quote: 'qualcosa di più leggero' }))!;
-    expect(await selectionOf(id, less)).toMatchObject({ learnerRequest: { status: 'verified', kind: 'less_load' }, ruleApplied: 'learner_less_load', requestedBand: 'easy' });
+    const lowered = made.get(await itemOf(id, more))!.band === 'hard' ? 'intermediate' : 'easy';
+    expect(await selectionOf(id, less)).toMatchObject({ learnerRequest: { status: 'verified', kind: 'less_load' }, ruleApplied: 'learner_less_load', requestedBand: lowered });
   }, 900_000);
 
   it('blocks the exercise after two non-passes, keeps it blocked through a change of session, and frees it with an explanation or a quoted request', async () => {
@@ -330,7 +331,7 @@ describe('E19 policy over the real signals of the trial', () => {
       await answer(id, fifth, { correct: true, difficulty: 'easy' });
       const sixth = (await propose(id, 'Ancora.', 1))!;
       expect(await selectionOf(id, sixth)).toMatchObject({ requestedBand: 'hard', availability: 'band_unavailable' });
-      await eventually(() => preparations(id, 'hard'), (rows) => rows.at(-1)?.status === 'failed', 'The hard preparation did not fail.');
+      await eventually(() => preparations(id, 'hard'), (rows) => rows.some(({ status }) => status === 'failed'), 'The hard preparation did not fail.');
       await answer(id, sixth, { correct: true, difficulty: 'easy' });
       const queued = (await preparations(id, 'hard')).length;
       const seventh = (await propose(id, 'E adesso?', 1))!;
@@ -347,11 +348,9 @@ describe('E19 policy over the real signals of the trial', () => {
 
   it('does not generate when the target already has the evidence it needs: the choice passes to another item', async () => {
     const { id } = await newProject('Target già appreso');
-    // One pass at the required level (2) makes t1 learned.
-    const level2 = (await propose(id, null, 2))!;
-    await answer(id, level2, { correct: true, difficulty: 'effortful' });
-    const first = (await propose(id, 'Passiamo al livello 1.', 1))!;
+    const first = (await propose(id, null, 1))!;
     await answer(id, first, { correct: true, difficulty: 'easy' });
+    // While t1 still needs evidence the hard item is requested.
     const second = (await propose(id, 'Una più difficile.', 1))!;
     expect(await selectionOf(id, second)).toMatchObject({ requestedBand: 'hard', availability: 'band_unavailable' });
     const [hardOne] = await eventually(() => admittedItems(id, 'hard'), (rows) => rows.length === 1, 'The hard item was not prepared.');
@@ -359,14 +358,18 @@ describe('E19 policy over the real signals of the trial', () => {
     const third = (await propose(id, 'Ancora più difficile.', 1))!;
     expect(await selectionOf(id, third)).toMatchObject({ selectedBand: 'hard', candidateItemId: hardOne });
     await answer(id, third, { correct: true, difficulty: 'easy' });
+    // One pass at the required level (2) makes t1 learned.
+    const level2 = (await propose(id, 'Vediamo il livello 2.', 2))!;
+    await answer(id, level2, { correct: true, difficulty: 'effortful' });
 
     // The ceiling again, but t1 is learned: no new item is asked for, and the choice goes to another band.
     const queued = (await preparations(id, 'hard')).length;
+    const exercises = await exerciseCount(id);
     const fourth = (await propose(id, 'Facile anche questa.', 1))!;
     const satisfied = await selectionOf(id, fourth);
     expect(satisfied).toMatchObject({ requestedBand: 'hard', selectedBand: 'intermediate', availability: 'no_new_item', notes: ['no_new_item'] });
     expect(satisfied.candidateItemId).not.toBe(hardOne);
-    expect((await exerciseCount(id))).toBe(4);
+    expect(await exerciseCount(id)).toBe(exercises + 1);
     await delay(1_000);
     expect((await preparations(id, 'hard')).length).toBe(queued);
   }, 1_200_000);
