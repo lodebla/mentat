@@ -161,6 +161,19 @@ test('an open question loaded from an older page closes when it is answered else
     await expect.poll(async () => (await api.getProject(projectId)).conversation!.entries.find((entry) => entry.text === 'Rispondo da un altro schermo')?.replyToEntryId).toBe(forgotten.entryId);
     await expect(reply).toHaveCount(0);
     await expect(citation).toHaveCount(0);
+
+    // More than a page of conversation goes by: the answer leaves the latest page, and the question it closed stays closed.
+    const answer = (await api.getProject(projectId)).conversation!.entries.find((entry) => entry.text === 'Rispondo da un altro schermo')!;
+    for (let number = 1; number <= MESSAGES; number += 1) {
+      const last = (await api.getProject(projectId)).conversation!.entries.at(-1)!.seq;
+      await api.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: snapshot.sessionId!, expectedActivationVersion: focus.activationVersion, text: `Dopo ${number}` });
+      await expect.poll(async () => { const entry = (await api.getProject(projectId)).conversation!.entries.at(-1)!; return entry.author === 'tutor' && entry.seq > last; }).toBe(true);
+    }
+    await expect.poll(async () => (await api.getProject(projectId)).conversation!.entries.some((entry) => entry.entryId === answer.entryId)).toBe(false);
+    await expect(entries.last()).toContainText(`Risposta ${tutorCalls - 1}`);
+    await expect(chat.getByText(forgotten.text, { exact: true })).toBeVisible();
+    await expect(reply).toHaveCount(0);
+    await expect(citation).toHaveCount(0);
   } finally {
     await context.close();
   }
