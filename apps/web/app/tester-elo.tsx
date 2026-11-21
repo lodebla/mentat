@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { ProjectSnapshot, TesterEloAdministration, TesterEloTarget, TesterEloView } from '@mentat/contract';
+import type { ProjectSnapshot, TesterEloAdministration, TesterEloCalibrationView, TesterEloTarget, TesterEloView } from '@mentat/contract';
 import type { MentatClient } from '@mentat/sdk';
 
 const statusText: Record<TesterEloTarget['status'], string> = { initial_estimate: 'stima iniziale (prior)', poorly_observed: 'scarsamente osservata', observed: 'osservata' };
@@ -14,6 +14,46 @@ const reasonText: Record<string, string> = {
 const rating = (value: number) => value.toFixed(1);
 const signed = (value: number) => `${value > 0 ? '+' : value < 0 ? '−' : '±'}${Math.abs(value).toFixed(1)}`;
 const percent = (value: number) => `${Math.round(value * 100)}%`;
+
+const rangeStatusText: Record<TesterEloCalibrationView['buckets'][number]['status'], string> = { empty: 'nessun caso', insufficient: 'campione insufficiente', sufficient: 'campione sufficiente' };
+
+/**
+ * Saved predictions against the pass rates observed, per probability range, level, domain and policy version. Sizes and states are written out; nothing is
+ * judged: a thin or empty sample is declared as such, and a miss is a figure.
+ */
+export function TesterEloCalibration({ snapshot, client }: { snapshot: ProjectSnapshot; client: MentatClient }) {
+  const [view, setView] = useState<TesterEloCalibrationView | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let current = true;
+    setFailed(false);
+    client.getTesterEloCalibration(snapshot.projectId).then((loaded) => { if (current) setView(loaded); }).catch(() => { if (current) setFailed(true); });
+    return () => { current = false; };
+  }, [client, snapshot.projectId, snapshot.asOfSeq]);
+  if (failed) return <p role="status">Confronto delle previsioni Elo non disponibile per {snapshot.topic}.</p>;
+  if (!view) return null;
+  const { excluded } = view;
+  return <section aria-label={`Previsioni Elo e risultati osservati del progetto ${snapshot.topic}`} data-testid={`tester-elo-calibration-${snapshot.projectId}`}>
+    <h4>Previsioni e risultati osservati: {snapshot.topic}</h4>
+    <p>Confronto fra la previsione salvata prima della risposta e la frequenza di superamento osservata. Un intervallo con meno di {view.minSample} casi misurati è dichiarato insufficiente (soglia iniziale, non calibrata); un errore singolo non dice nulla sul modello e un rating che cresce non prova che l’esercizio funzioni.</p>
+    {view.mixedPolicyVersions ? <p role="status" data-testid="tester-elo-calibration-mixed">Sono presenti più versioni della politica: i gruppi non sono confrontabili fra loro.</p> : null}
+    <p data-testid="tester-elo-calibration-excluded">Esclusi dal campione, e non contati come fallimenti: prove non valide {excluded.invalid}, aggiornamenti mancanti {excluded.missingUpdate}, casi non misurabili {excluded.unmeasurable}.</p>
+    {view.groups.length === 0 ? <p data-testid="tester-elo-calibration-empty">Nessun caso da confrontare: non ci sono ancora somministrazioni con una previsione salvata.</p> : view.groups.map((group) => {
+      const buckets = view.buckets.filter((bucket) => bucket.level === group.level && bucket.domain === group.domain && bucket.policyVersion === group.policyVersion);
+      return <table key={`${group.domain}:${group.level}:${group.policyVersion}`} aria-label={`Livello ${group.level}, dominio ${group.domain}, politica ${group.policyVersion}`} data-testid={`tester-elo-calibration-group-${group.level}-${group.policyVersion}`}>
+        <caption>Livello {group.level}, dominio {group.domain}, politica <code>{group.policyVersion}</code>: {group.measured} casi misurati</caption>
+        <thead><tr><th>Intervallo di probabilità</th><th>Previsione media</th><th>Frequenza osservata</th><th>Numerosità</th><th>Stato</th></tr></thead>
+        <tbody>{buckets.map((bucket) => <tr key={bucket.range[0]} data-testid={`tester-elo-calibration-bucket-${group.level}-${bucket.range[0]}`}>
+          <td>da {percent(bucket.range[0])} a {percent(bucket.range[1])}</td>
+          <td>{bucket.prediction === null ? '—' : percent(bucket.prediction)}</td>
+          <td>{bucket.observedRate === null ? '—' : percent(bucket.observedRate)}</td>
+          <td>{bucket.sampleSize}</td>
+          <td>{rangeStatusText[bucket.status]}</td>
+        </tr>)}</tbody>
+      </table>;
+    })}
+  </section>;
+}
 
 /** Elo of a project as the tester reads it: the rating of each target and level, and each update rebuilt from its administration. */
 export function TesterElo({ snapshot, client }: { snapshot: ProjectSnapshot; client: MentatClient }) {
