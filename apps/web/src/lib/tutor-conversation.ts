@@ -14,7 +14,7 @@ import { inactiveSourcePlaceholders, publishTutorBlock, requestStaticArtifacts, 
 import { readRephraseCounts, readRephraseIntent } from '@mentat/db';
 import { REPHRASE_LABELS, type RephraseChoice } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
-import { tutorConversationContext } from './tutor-context';
+import { tutorConversationContext, withoutInactiveSources } from './tutor-context';
 import { summarizeArtifactSpec } from '@mentat/llm';
 
 /** What the Tutor is told when the code refuses an `exercise` action: the reason, and what it may do instead. */
@@ -172,7 +172,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     };
     const concept = roadmap?.concepts.find((item) => item.id === turn.node_id);
     const connected = roadmap?.concepts.filter((item) => concept?.prerequisiteIds.includes(item.id) || item.prerequisiteIds.includes(turn.node_id)) ?? [];
-    const returnFact = turn.exercise_id ? await readExerciseReturnFact(pool, turn.exercise_id, exerciseReturnKind(turn.trigger_key)) : null;
+    // The exercise may have been opened before its source was archived: the fact carries the item, whose excerpts are not handed to the Tutor again.
+    const returnFact = turn.exercise_id ? await withoutInactiveSources(pool, turn.project_id, await readExerciseReturnFact(pool, turn.exercise_id, exerciseReturnKind(turn.trigger_key))) : null;
     // The learner just resumed this node: the first message is short and picks the thread up where it was left.
     const resumed = await pool.query<{ suspended_at: Date }>(
       `SELECT suspended_at FROM tutor_resumptions WHERE session_id=$1
@@ -187,7 +188,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       ...(rephrase ? { richiesta_riformulazione: { scelta: REPHRASE_LABELS[rephrase.choice], messaggioOriginale: rephrase.originalText } } : {}),
       ...(rephraseCounts.length ? { riformulazioni_recenti: { giorni: rephraseDays, scelte: Object.fromEntries(rephraseCounts) } } : {}),
       ...await tutorConversationContext(pool, { conversation, compaction: compaction.summary, continuity, projectId: turn.project_id, now: runtime.clock.now() }) };
-    const confirmedReads = turn.confirmed_reads;
+    // Reads kept by an earlier attempt are made again against the current rules: an archiving in between takes the text out of them.
+    const confirmedReads = await withoutInactiveSources(pool, turn.project_id, turn.confirmed_reads);
     let internalReads = confirmedReads.length;
     // What a history read returns is the learner's own words from another project: it lives only in the agent loop that asked for it, never in `confirmed_reads`,
     // which a retry or a later attempt reuses. A reused result would outlive an erasure, an exclusion or an archiving; a repeated call meets the current rules.

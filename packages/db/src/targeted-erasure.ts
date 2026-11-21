@@ -350,22 +350,34 @@ async function recordDeletion(
   return replay;
 }
 
-/** Removes the `storico:` labels of the history readings from a projection, wherever they sit in it (a conversation's `reads` included). */
+/**
+ * Removes the `storico:` labels of the history readings from a projection: only the `sources` of a conversation's `reads` carry them.
+ * Any other array that happens to hold such a string (an option of a question, a cell, a prediction) is the learner's or the Tutor's content, and stays.
+ */
 function dropHistoryLabels(value: unknown): { value: unknown; changed: boolean } {
   if (Array.isArray(value)) {
     let changed = false;
-    const kept: unknown[] = [];
-    for (const entry of value) {
-      if (typeof entry === 'string' && entry.startsWith(HISTORY_LABEL)) { changed = true; continue; }
+    const entries = value.map((entry) => {
       const next = dropHistoryLabels(entry);
       changed ||= next.changed;
-      kept.push(next.value);
-    }
-    return { value: kept, changed };
+      return next.value;
+    });
+    return { value: entries, changed };
   }
   if (value && typeof value === 'object') {
     let changed = false;
     const entries = Object.entries(value).map(([key, entry]) => {
+      if (key === 'reads' && Array.isArray(entry)) {
+        const reads = entry.map((read) => {
+          const sources = (read as { sources?: unknown } | null)?.sources;
+          if (!read || typeof read !== 'object' || !Array.isArray(sources)) return read;
+          const kept = sources.filter((source) => !(typeof source === 'string' && source.startsWith(HISTORY_LABEL)));
+          if (kept.length === sources.length) return read;
+          changed = true;
+          return { ...read, sources: kept };
+        });
+        return [key, reads];
+      }
       const next = dropHistoryLabels(entry);
       changed ||= next.changed;
       return [key, next.value];
@@ -382,10 +394,13 @@ const HISTORY_LABEL = 'storico:';
  * events that carry the conversation. After an erasure no turn and no event of the account keeps one. (The results the tools return are never stored.)
  */
 async function eraseHistoryCopies(client: PoolClient, projectId: string): Promise<void> {
+  // A result marked `history` in `confirmed_reads` is what the first version kept: nothing writes it any more, and none survives an erasure.
   await client.query(
     `UPDATE tutor_turns t
-     SET read_sources = COALESCE((SELECT jsonb_agg(source) FROM jsonb_array_elements(t.read_sources) source WHERE source #>> '{}' NOT LIKE 'storico:%'), '[]'::jsonb)
-     WHERE t.account_id = (SELECT account_id FROM projects WHERE id = $1) AND t.read_sources::text LIKE '%storico:%'`,
+     SET read_sources = COALESCE((SELECT jsonb_agg(source) FROM jsonb_array_elements(t.read_sources) source WHERE source #>> '{}' NOT LIKE 'storico:%'), '[]'::jsonb),
+         confirmed_reads = COALESCE((SELECT jsonb_agg(read) FROM jsonb_array_elements(t.confirmed_reads) read WHERE NOT (read ? 'history')), '[]'::jsonb)
+     WHERE t.account_id = (SELECT account_id FROM projects WHERE id = $1)
+       AND (t.read_sources::text LIKE '%storico:%' OR t.confirmed_reads::text LIKE '%"history"%')`,
     [projectId],
   );
   const events = await client.query<{ event_id: string; data: unknown }>(
