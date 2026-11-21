@@ -124,6 +124,7 @@ import {
   type AdminAccount,
   type SetTesterViewStateRequest,
   type TesterEloCalibrationView,
+  type TesterPoolDiagnosticsView,
   type TesterEloView,
   type TesterViewState,
   type AuthMessage,
@@ -158,6 +159,7 @@ import {
   ConversationSchema,
   ExerciseViewSchema,
   TesterEloCalibrationViewSchema,
+  TesterPoolDiagnosticsViewSchema,
   TesterEloViewSchema,
   ReserveReviewBudgetRequestSchema,
   RetryExerciseEvaluationRequestSchema,
@@ -658,6 +660,11 @@ export class MentatClient {
   /** Tester view of the owner (enabled and on): saved Elo predictions against observed pass rates. Refused otherwise. */
   async getTesterEloCalibration(projectId: string): Promise<TesterEloCalibrationView> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/elo-calibration`, { method: 'GET' }, TesterEloCalibrationViewSchema);
+  }
+
+  /** Tester view of the owner (enabled and on): the pool's items with signals and sizes, retirements and lineage, failed replacements, targets under review. Starts nothing. Refused otherwise. */
+  async getTesterPoolDiagnostics(projectId: string): Promise<TesterPoolDiagnosticsView> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/pool-diagnostics`, { method: 'GET' }, TesterPoolDiagnosticsViewSchema);
   }
 
   /** Tester view of the owner (enabled and on): Elo per target and administration. Refused otherwise. */
