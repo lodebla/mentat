@@ -429,4 +429,64 @@ describe('E19 policy over the real signals of the trial', () => {
     );
     expect(Number(copies.rows[0]!.count)).toBe(0);
   }, 900_000);
+
+  /** The learner quotes, in a second session, words written in the first one; returns the second exercise and the erased session. */
+  async function quoteAcrossSessions(topic: string, say: (id: string) => Promise<void>, quote: string): Promise<{ id: string; erased: string; second: string }> {
+    const { id, sessionId: erased } = await newProject(topic);
+    await say(id);
+    const away = await focusOf(id);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'subquery' });
+    const back = await focusOf(id);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: back.activationVersion, nodeId: 'joins' });
+    const second = (await propose(id, 'Riprendiamo da qui.', 1, { kind: 'more_challenge', quote }))!;
+    expect(await selectionOf(id, second)).toMatchObject({ learnerRequest: { status: 'verified', quote } });
+    return { id, erased, second };
+  }
+  const copiesOf = async (id: string, needle: string): Promise<number> => Number((await database.pool.query<{ count: string }>(
+    `SELECT count(*) FROM (
+       SELECT data::text AS t FROM project_events WHERE project_id=$1
+       UNION ALL SELECT selection_decision::text FROM exercise_administrations WHERE project_id=$1
+       UNION ALL SELECT raw_output::text FROM provider_attempts WHERE tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id=$1)
+     ) copies WHERE t LIKE $2`, [id, `%${needle}%`])).rows[0]!.count);
+
+  it('erases a quote the verification accepted through its normalization (punctuation, spaces and case), not only a literal substring', async () => {
+    const { id, erased, second } = await quoteAcrossSessions('Cancellazione normalizzata', (project) => converse(project, 'Mi serve  PIÙ,   sfida davvero!', ask), 'più sfida davvero');
+    expect(await environment.runCli(['erase', '--session', erased])).toBe('Session erased.');
+    expect(JSON.stringify(await selectionOf(id, second))).not.toContain('sfida davvero');
+    expect(await copiesOf(id, 'sfida davvero')).toBe(0);
+  }, 900_000);
+
+  it('erases the quote from the Tutor outputs kept by the attempts of the surviving sessions, and keeps measures, costs and identity of the call', async () => {
+    const { id, erased } = await quoteAcrossSessions('Cancellazione output', (project) => converse(project, 'Vorrei una sfida davvero più alta.', ask), 'sfida davvero più alta');
+    const kept = async () => (await database.pool.query<{ model_config_id: string; status: string; raw_output: { action: string; args: { learnerRequest?: { quote: string } } } | null; token_usage: unknown }>(
+      "SELECT model_config_id, status, raw_output, token_usage FROM provider_attempts WHERE tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id=$1) AND raw_output->>'action'='exercise' AND raw_output->'args'->'learnerRequest' IS NOT NULL", [id])).rows;
+    const before = await kept();
+    expect(before.length).toBeGreaterThan(0);
+    expect(await environment.runCli(['erase', '--session', erased])).toBe('Session erased.');
+    expect(await copiesOf(id, 'sfida davvero')).toBe(0);
+    const after = await kept();
+    expect(after.map((row) => ({ model: row.model_config_id, status: row.status, tokens: row.token_usage, action: row.raw_output?.action, kind: (row.raw_output?.args.learnerRequest as { kind?: string } | undefined)?.kind })))
+      .toEqual(before.map((row) => ({ model: row.model_config_id, status: row.status, tokens: row.token_usage, action: row.raw_output?.action, kind: (row.raw_output?.args.learnerRequest as { kind?: string } | undefined)?.kind })));
+    expect(after.every((row) => row.raw_output?.args.learnerRequest?.quote === 'cancellato su richiesta')).toBe(true);
+  }, 900_000);
+
+  it('erases a quote of a message the exercise return turn delivered (collected before the exercises of the session cascade away)', async () => {
+    const { id, erased } = await (async () => {
+      const project = await newProject('Cancellazione messaggio accodato');
+      const first = (await propose(project.id, null, 1))!;
+      // The exercise is open: the message waits behind it and the return turn takes it over once the outcome is in.
+      await client.sendTutorMessage(project.id, { commandId: newCommandId(), sessionId: (await focusOf(project.id)).activeSessionId!, expectedActivationVersion: (await focusOf(project.id)).activationVersion, text: 'Alla fine vorrei una sfida davvero più alta.' });
+      await answer(project.id, first, { correct: true, difficulty: 'easy' });
+      return { id: project.id, erased: project.sessionId };
+    })();
+    const away = await focusOf(id);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'subquery' });
+    const back = await focusOf(id);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: back.activationVersion, nodeId: 'joins' });
+    const second = (await propose(id, 'Riprendiamo da qui.', 1, { kind: 'more_challenge', quote: 'sfida davvero più alta' }))!;
+    expect(await selectionOf(id, second)).toMatchObject({ learnerRequest: { status: 'verified' } });
+    expect(await environment.runCli(['erase', '--session', erased])).toBe('Session erased.');
+    expect(JSON.stringify(await selectionOf(id, second))).not.toContain('sfida davvero');
+    expect(await copiesOf(id, 'sfida davvero')).toBe(0);
+  }, 900_000);
 });
