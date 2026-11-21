@@ -159,11 +159,11 @@ describe('I10 Elo comparison: original predictions, exclusions, configurations',
     try {
       await connection.query('CREATE TEMP TABLE sibling AS SELECT * FROM exercise_administrations WHERE id = $1', [exerciseId]);
       await connection.query(
-        `UPDATE sibling SET id = $2::uuid,
-           elo_prediction = jsonb_set(jsonb_set(elo_prediction, '{predictionId}', to_jsonb($2::text)), '{policyVersion}', to_jsonb(COALESCE($4::text, elo_prediction->>'policyVersion'))),
-           item = CASE WHEN $3::int IS NULL THEN item ELSE jsonb_set(item, '{level}', to_jsonb($3::int)) END,
-           elo_update = COALESCE(elo_update || $5::jsonb, elo_update)`,
-        [exerciseId, copy, changes.level ?? null, changes.policyVersion ?? null, JSON.stringify(changes.update ?? {})]);
+        `UPDATE sibling SET id = $1::uuid,
+           elo_prediction = jsonb_set(jsonb_set(elo_prediction, '{predictionId}', to_jsonb($1::text)), '{policyVersion}', to_jsonb(COALESCE($3::text, elo_prediction->>'policyVersion'))),
+           item = CASE WHEN $2::int IS NULL THEN item ELSE jsonb_set(item, '{level}', to_jsonb($2::int)) END,
+           elo_update = COALESCE(elo_update || $4::jsonb, elo_update)`,
+        [copy, changes.level ?? null, changes.policyVersion ?? null, JSON.stringify(changes.update ?? {})]);
       await connection.query('INSERT INTO exercise_administrations SELECT * FROM sibling');
       await connection.query('DROP TABLE sibling');
     } finally {
