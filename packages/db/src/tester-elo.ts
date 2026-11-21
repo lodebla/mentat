@@ -16,14 +16,14 @@ interface AdministrationRow {
   elo_prediction: EloPrediction; elo_update: EloUpdateResult | null; evidence_id: string | null; outcome: string | null;
 }
 
-type SnapshotOutcome<T> = { kind: 'ok'; value: T } | { kind: 'forbidden' } | { kind: 'not_found' };
+export type SnapshotOutcome<T> = { kind: 'ok'; value: T } | { kind: 'forbidden' } | { kind: 'not_found' };
 
 /**
  * The owner's read of the tester view, in one snapshot: the account must have the view enabled and on, the project must be its own. One
  * REPEATABLE READ transaction for everything `read` asks for: the administrations, the recalculations and the ratings are facts of the same moment,
  * whatever an evaluation, a contestation or an erasure commits meanwhile (as readProjectSnapshot does).
  */
-async function inTesterSnapshot<T>(pool: Pool, accountId: string, projectId: string, read: (client: PoolClient, project: { topic: string }) => Promise<T>): Promise<SnapshotOutcome<T>> {
+export async function inTesterSnapshot<T>(pool: Pool, accountId: string, projectId: string, read: (client: PoolClient, project: { topic: string }) => Promise<T>): Promise<SnapshotOutcome<T>> {
   const client = await pool.connect();
   try {
     await client.query('ROLLBACK');
