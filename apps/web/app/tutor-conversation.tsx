@@ -55,8 +55,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const rephraseCommands = useRef(new Map<string, string>());
   const [stopping, setStopping] = useState(false);
   const [waitingAfter, setWaitingAfter] = useState<number | null>(null);
-  // Older pages of the log the learner asked for, and the cursor of the next one; the snapshot always carries only the latest page.
-  const [older, setOlder] = useState<{ sessionId: string | null; entries: Conversation['entries']; cursor: number | undefined } | null>(null);
+  // The log shown so far: the snapshot carries only the latest page, so what scrolled out of it and the older pages the learner asked for are kept here,
+  // with the cursor of the page before the oldest one kept.
+  const [loaded, setLoaded] = useState<{ sessionId: string | null; entries: Conversation['entries']; cursor: number | undefined } | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   // The open question the next message answers, cited above the composer.
   const [replyTo, setReplyTo] = useState<{ entryId: string; text: string } | null>(null);
@@ -64,9 +65,11 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const sessionId = away?.sessionId ?? snapshot.focus.activeSessionId;
   const shown = away ? away.conversation : snapshot.conversation;
   const conversation = shown?.sessionId === sessionId ? shown.entries : [];
-  const loadedOlder = older?.sessionId === sessionId ? older.entries : [];
-  const olderCursor = older?.sessionId === sessionId ? older.cursor : shown?.sessionId === sessionId ? shown.olderCursor : undefined;
-  const everyEntry = [...loadedOlder.filter((entry) => !conversation.some((current) => current.entryId === entry.entryId)), ...conversation];
+  const loadedBefore = loaded?.sessionId === sessionId ? loaded.entries.filter((entry) => !conversation.length || entry.seq < conversation[0]!.seq) : [];
+  const olderCursor = loaded?.sessionId === sessionId ? loaded.cursor : shown?.sessionId === sessionId ? shown.olderCursor : undefined;
+  // An older question stays open in the page that was loaded: it closes when an entry answers it, here or in another tab.
+  const answered = new Set(conversation.flatMap((entry) => (entry.replyToEntryId ? [entry.replyToEntryId] : [])));
+  const everyEntry = [...loadedBefore.map((entry) => (entry.open && answered.has(entry.entryId) ? { ...entry, open: false } : entry)), ...conversation];
   const items = [
     ...everyEntry.map((entry) => ({ seq: entry.seq, entry, resumption: undefined })),
     ...(shown?.sessionId === sessionId ? shown.resumptions ?? [] : []).map((resumption) => ({ seq: resumption.seq, entry: undefined, resumption })),
@@ -98,6 +101,15 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       .finally(() => setPending(false));
   }, [client, exerciseBlocking, sessionId, snapshot.conversation, snapshot.focus.activationVersion, snapshot.projectId]);
   useEffect(() => { setWaitingAfter(null); setMessage(''); setUnsent([]); setReplyTo(null); }, [sessionId]);
+  // Each snapshot replaces the latest page: what it pushed out is kept, as long as the pages touch (otherwise the log would have a hole).
+  useEffect(() => {
+    if (!sessionId || shown?.sessionId !== sessionId || !shown.entries.length) return;
+    setLoaded((current) => {
+      const first = shown.entries[0]!.seq;
+      if (current?.sessionId !== sessionId || (current.entries.at(-1)?.seq ?? first) < first) return { sessionId, entries: shown.entries, cursor: shown.olderCursor };
+      return { sessionId, entries: [...current.entries.filter((entry) => entry.seq < first), ...shown.entries], cursor: shown.olderCursor === undefined ? undefined : current.cursor };
+    });
+  }, [sessionId, shown]);
   // The question stops being open when it is answered (here or in another tab): it is no longer cited.
   useEffect(() => {
     if (replyTo && everyEntry.some((entry) => entry.entryId === replyTo.entryId && !entry.open)) setReplyTo(null);
@@ -116,7 +128,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
     setMessage('');
     try {
       const page = await client.getConversationPage(snapshot.projectId, { sessionId, before: olderCursor });
-      setOlder((current) => ({ sessionId, entries: [...page.entries, ...(current?.sessionId === sessionId ? current.entries : [])], cursor: page.olderCursor }));
+      setLoaded((current) => ({ sessionId, entries: [...page.entries, ...(current?.sessionId === sessionId ? current.entries : conversation)], cursor: page.olderCursor }));
     } catch {
       setMessage('Non è stato possibile caricare i messaggi precedenti. Riprova.');
     } finally { setLoadingOlder(false); }
