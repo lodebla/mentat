@@ -97,6 +97,21 @@ async function eraseSelectionCopies(client: PoolClient, projectIds: string[], ev
     const unquoted = redactLearnerQuotes(redacted.value, erasedTexts);
     if (redacted.changed || unquoted.changed) await client.query('UPDATE exercise_administrations SET selection_decision = $2::jsonb WHERE id = $1', [row.id, JSON.stringify(unquoted.value)]);
   }
+  // The decisions of the blocks (no administration holds them) name the same evidence and quote the same words.
+  const blocks = await client.query<{ id: string; decision: unknown }>('SELECT id, decision FROM exercise_selection_blocks WHERE project_id = ANY($1::uuid[])', [projectIds]);
+  for (const row of blocks.rows) {
+    const redacted = redactEvidenceReferences(row.decision, evidenceIds);
+    const unquoted = redactLearnerQuotes(redacted.value, erasedTexts);
+    if (redacted.changed || unquoted.changed) await client.query('UPDATE exercise_selection_blocks SET decision = $2::jsonb WHERE id = $1', [row.id, JSON.stringify(unquoted.value)]);
+  }
+  // A preparation that waits to administer an exercise keeps the quote of the request it will be selected with.
+  const continuations = await client.query<{ work_id: string; administration_request: unknown }>(
+    "SELECT work_id, administration_request FROM exercise_preparations WHERE project_id = ANY($1::uuid[]) AND administration_request::text LIKE '%learnerRequest%'", [projectIds],
+  );
+  for (const row of continuations.rows) {
+    const unquoted = redactLearnerQuotes(row.administration_request, erasedTexts);
+    if (unquoted.changed) await client.query('UPDATE exercise_preparations SET administration_request = $2::jsonb WHERE work_id = $1', [row.work_id, JSON.stringify(unquoted.value)]);
+  }
   // The Tutor's accepted action is kept as the attempt's output with every argument, the quote among them. Measures, costs and identity stay.
   const attempts = await client.query<{ id: string; raw_output: unknown }>(
     "SELECT id, raw_output FROM provider_attempts WHERE tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id = ANY($1::uuid[])) AND raw_output::text LIKE '%learnerRequest%'", [projectIds],

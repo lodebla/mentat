@@ -233,7 +233,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       if ('knowledgeTarget' in args && 'level' in args) {
         const targets = roadmap?.targets.filter((target) => target.conceptId === turn.node_id) ?? [];
         if (!targets.some((target) => target.id === args.knowledgeTarget)) return `Il target «${args.knowledgeTarget}» non esiste nel nodo attivo. Target disponibili: ${targets.map((target) => target.id).join(', ') || 'nessuno'}.`;
-        const availability = await probeExerciseAdministration(pool, { accountId: turn.account_id, projectId: turn.project_id, targetId: args.knowledgeTarget, level: args.level, conceptId: turn.node_id, sessionId: turn.session_id, now: runtime.clock.now(), ...('learnerRequest' in args && args.learnerRequest ? { learnerRequest: args.learnerRequest } : {}) });
+        const availability = await probeExerciseAdministration(pool, { accountId: turn.account_id, projectId: turn.project_id, targetId: args.knowledgeTarget, level: args.level, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now: runtime.clock.now(), ...('learnerRequest' in args && args.learnerRequest ? { learnerRequest: args.learnerRequest } : {}) });
         if (!availability.available) return EXERCISE_REFUSALS[availability.reason] ?? EXERCISE_REFUSALS.verification_unavailable!;
       }
       return undefined;

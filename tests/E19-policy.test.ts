@@ -447,6 +447,8 @@ describe('E19 policy over the real signals of the trial', () => {
        SELECT data::text AS t FROM project_events WHERE project_id=$1
        UNION ALL SELECT selection_decision::text FROM exercise_administrations WHERE project_id=$1
        UNION ALL SELECT raw_output::text FROM provider_attempts WHERE tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id=$1)
+       UNION ALL SELECT decision::text FROM exercise_selection_blocks WHERE project_id=$1
+       UNION ALL SELECT administration_request::text FROM exercise_preparations WHERE project_id=$1
      ) copies WHERE t LIKE $2`, [id, `%${needle}%`])).rows[0]!.count);
 
   it('erases a quote the verification accepted through its normalization (punctuation, spaces and case), not only a literal substring', async () => {

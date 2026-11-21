@@ -421,6 +421,17 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
   };
 }
 
+/**
+ * The decision of a block, as it is kept when no administration exists: the same audit fields as a selection, the reason of the block, and
+ * never an item or the observed Elo (which stays out of every view; a block has no administration to hold it).
+ */
+export type ExerciseSelectionBlockRecord = Omit<ExerciseSelectionDecision, 'observedEloRating'> & { readonly blockedReason: Extract<ExerciseSelectionResult, { status: 'blocked' }>['reason'] };
+export function recordSelectionBlock(result: Extract<ExerciseSelectionResult, { status: 'blocked' }>): ExerciseSelectionBlockRecord {
+  const record: Record<string, unknown> = { ...result, blockedReason: result.reason };
+  for (const field of ['status', 'reason', 'observedEloRating']) delete record[field];
+  return record as unknown as ExerciseSelectionBlockRecord;
+}
+
 /** The decision as it is stored with an administration: the audit fields and the chosen item by identity, never the item content. */
 export function recordSelection(result: Extract<ExerciseSelectionResult, { status: 'selected' }>): ExerciseSelectionDecision & { readonly candidateItemId: string; readonly candidatePoolItemVersion: string; readonly selectedBand: ExerciseDifficultyBand } {
   const { candidate, candidatePoolItemVersion, selectedBand, ...rest } = result;

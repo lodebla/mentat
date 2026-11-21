@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   PRODUCTIVE_DIFFICULTY_POLICY_VERSION,
+  recordSelectionBlock,
   selectProductiveExercise,
 } from './index.js';
 import type {
@@ -522,6 +523,17 @@ describe('selectProductiveExercise', () => {
       expect(selectProductiveExercise(input({ ...satisfied, items: [item('hard-old', 'hard')] }))).toMatchObject({
         status: 'blocked', reason: 'no_new_item', availability: 'no_new_item',
       });
+    });
+
+    it('records a block as it records a selection: the audit fields and the reason, with no item and no Elo', () => {
+      const blocked = selectProductiveExercise(input({ targetNeedsEvidence: false, evidence: [easyPassOnHard], items: [item('hard-old', 'hard')] }));
+      if (blocked.status !== 'blocked') throw new Error('The decision was expected to block.');
+      const record = recordSelectionBlock(blocked);
+      expect(record).toMatchObject({ policyVersion: PRODUCTIVE_DIFFICULTY_POLICY_VERSION, targetId: 'target-1', availability: 'no_new_item', ruleApplied: blocked.ruleApplied, notes: ['no_new_item'], blockedReason: 'no_new_item' });
+      expect(record).not.toHaveProperty('status');
+      expect(record).not.toHaveProperty('reason');
+      expect(record).not.toHaveProperty('observedEloRating');
+      expect(record.recentEvidenceIds).toEqual(blocked.recentEvidenceIds);
     });
 
     it('serves a direct request as before even when the target is satisfied: only the Tutor study stops at the ceiling', () => {
