@@ -753,6 +753,48 @@ describe('calculateLearningState availability', () => {
     ]);
   });
 
+  it('does not let a contested attempt support a new first-pass access, until an active attempt follows; history and granted accesses stay (FIXE16)', () => {
+    const targets = [
+      { id: 'p1', conceptId: 'pre', revision: 'r1', requiredLevel: 2 as const },
+      { id: 'p2', conceptId: 'pre', revision: 'r1', requiredLevel: 2 as const },
+      { id: 'p3', conceptId: 'pre', revision: 'r1', requiredLevel: 2 as const },
+      { id: 'next-target', conceptId: 'c', revision: 'r1', requiredLevel: 2 as const },
+    ];
+    const roadmapInput = roadmap(targets, ['pre']);
+    const request = { id: 'open-recommended', conceptId: 'c', kind: 'recommendation' } as const;
+    const contest = { eventId: 'contest-fail-2', evidenceId: 'fail-2', sequence: 3, occurredAt: '2026-01-03T00:00:00.000Z', type: 'contested' as const, reason: 'Ambiguous.' };
+    const contested = [
+      exercise({ id: 'pass-1', targetId: 'p1', outcome: 'pass' }),
+      exercise({ id: 'fail-2', targetId: 'p2', outcome: 'fail', sequence: 2 }),
+      exercise({ id: 'pass-3', targetId: 'p3', outcome: 'pass', sequence: 4 }),
+    ];
+    const blocked = evaluate(roadmapInput, { evidence: contested, validityEvents: [contest], pretestOrientations: [], accessRequest: request });
+
+    // The contested answer stays the first real attempt of p2 in history ...
+    expect(blocked.concessions.targetAttempted.map(({ targetId }) => targetId)).toEqual(['p1', 'p2', 'p3']);
+    // ... but it supports no new recommendation nor access.
+    expect(blocked.projections.availability.find(({ conceptId }) => conceptId === 'c')?.availability).not.toBe('available_relaxed');
+    expect(blocked.accessRequest).toMatchObject({ granted: false, reason: 'not_recommended' });
+    expect(blocked.concessions.accessGranted).toEqual([]);
+    expect(blocked.concessions.relaxedUnlocks).toEqual([]);
+
+    const state: LearningState = { ...emptyState, targetAttempted: blocked.concessions.targetAttempted, targetStarted: blocked.concessions.targetStarted, targetLearned: blocked.concessions.targetLearned };
+    const active = [...contested, exercise({ id: 'fail-2b', targetId: 'p2', outcome: 'fail', sequence: 5 })];
+    const opened = evaluate(roadmapInput, { evidence: active, validityEvents: [contest], pretestOrientations: [], accessRequest: request }, state);
+    expect(opened.accessRequest).toMatchObject({ granted: true });
+    expect(opened.concessions.relaxedUnlocks).toEqual([
+      expect.objectContaining({ prerequisiteId: 'pre', reason: 'first_pass', support: expect.objectContaining({ attemptedEvidenceIds: ['pass-1', 'fail-2b', 'pass-3'] }) }),
+    ]);
+
+    // An access granted before a later contestation of its supporting attempt is kept.
+    const grantedState: LearningState = { ...state, accessGranted: opened.concessions.accessGranted, relaxedUnlocks: opened.concessions.relaxedUnlocks };
+    const later = evaluate(roadmapInput, { evidence: active, validityEvents: [contest, { ...contest, eventId: 'contest-fail-2b', evidenceId: 'fail-2b', sequence: 6 }], pretestOrientations: [], accessRequest: request }, grantedState);
+    // Concessions are cumulative: the recorded ones stay, none is added.
+    expect(later.concessions.relaxedUnlocks).toEqual(opened.concessions.relaxedUnlocks);
+    expect(later.concessions.accessGranted).toEqual(opened.concessions.accessGranted);
+    expect(later.projections.availability.find(({ conceptId }) => conceptId === 'c')?.availability).not.toBe('locked');
+  });
+
   it('checks prerequisites separately and never lets repeated attempts replace missing targets', () => {
     const targets = [
       ...['a1', 'a2', 'a3', 'a4'].map((id) => ({

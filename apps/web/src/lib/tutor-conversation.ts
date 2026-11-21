@@ -181,7 +181,9 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       ...await tutorConversationContext(pool, { conversation, compaction: compaction.summary, continuity, projectId: turn.project_id, now: runtime.clock.now() }) };
     const confirmedReads = turn.confirmed_reads;
     let internalReads = confirmedReads.length;
-    const recordRead = async (source: string, read: () => Promise<unknown>, history?: true): Promise<unknown> => {
+    // What a history read returns is the learner's own words from another project: it lives only in the agent loop that asked for it, never in `confirmed_reads`,
+    // which a retry or a later attempt reuses. A reused result would outlive an erasure, an exclusion or an archiving; a repeated call meets the current rules.
+    const recordRead = async (source: string, read: () => Promise<unknown>, reusable = true): Promise<unknown> => {
       const recorded = await pool.query(
         `UPDATE tutor_turns t SET read_sources = t.read_sources || jsonb_build_array($2::text)
          FROM projects p, learning_sessions s WHERE t.id=$1 AND t.status='running'
@@ -192,19 +194,22 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       internalReads++;
       await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
       const result = await read();
-      confirmedReads.push({ conceptId: source, result, ...(history ? { history } : {}) });
-      await pool.query("UPDATE tutor_turns SET confirmed_reads=$2::jsonb WHERE id=$1 AND status='running'", [turnId, JSON.stringify(confirmedReads)]);
+      if (!reusable) return result;
+      const kept = { conceptId: source, result };
+      confirmedReads.push(kept);
+      // Appended in the database, never rewritten from the local copy: an erasure that ran meanwhile must not be undone by it.
+      await pool.query("UPDATE tutor_turns SET confirmed_reads = confirmed_reads || $2::jsonb WHERE id=$1 AND status='running'", [turnId, JSON.stringify([kept])]);
       return result;
     };
     const readNodeForTurn = (conceptId: string) => recordRead(conceptId, () => readNode(conceptId));
     const hasSources = hasRepository || attachments.length > 0;
-    // The history tools are the Tutor's alone: no generator registry carries them. A copy of a result is marked, so an erasure reaches it in another project's turn.
+    // The history tools are the Tutor's alone: no generator registry carries them.
     const registry = createTutorToolRegistry().with(hasSources ? [...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS] : HISTORY_TUTOR_TOOLS);
     const historyCaller = { accountId: turn.account_id, projectId: turn.project_id, limits: readLimits().history };
     const historyTools = {
-      list_sessions: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'list_sessions', args as ListSessionsArgs), () => listSessions(pool, historyCaller, args as ListSessionsArgs), true),
-      search_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'search_history', args as SearchHistoryArgs), () => searchHistory(pool, historyCaller, args as SearchHistoryArgs), true),
-      read_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'read_history', args as ReadHistoryArgs), () => readHistory(pool, historyCaller, args as ReadHistoryArgs), true),
+      list_sessions: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'list_sessions', args as ListSessionsArgs), () => listSessions(pool, historyCaller, args as ListSessionsArgs), false),
+      search_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'search_history', args as SearchHistoryArgs), () => searchHistory(pool, historyCaller, args as SearchHistoryArgs), false),
+      read_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'read_history', args as ReadHistoryArgs), () => readHistory(pool, historyCaller, args as ReadHistoryArgs), false),
     };
     const internalTools = hasSources ? {
       ...historyTools,
