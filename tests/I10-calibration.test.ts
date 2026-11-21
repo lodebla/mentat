@@ -155,16 +155,20 @@ describe('I10 Elo comparison: original predictions, exclusions, configurations',
    */
   async function sibling(exerciseId: string, changes: { level?: number; policyVersion?: string; update?: object }): Promise<string> {
     const copy = crypto.randomUUID();
-    await database.pool.query('CREATE TEMP TABLE IF NOT EXISTS sibling AS SELECT * FROM exercise_administrations WITH NO DATA');
-    await database.pool.query('DELETE FROM sibling');
-    await database.pool.query('INSERT INTO sibling SELECT * FROM exercise_administrations WHERE id = $1', [exerciseId]);
-    await database.pool.query(
-      `UPDATE sibling SET id = $2,
-         elo_prediction = jsonb_set(jsonb_set(elo_prediction, '{predictionId}', to_jsonb($2::text)), '{policyVersion}', to_jsonb(COALESCE($4::text, elo_prediction->>'policyVersion'))),
-         item = CASE WHEN $3::int IS NULL THEN item ELSE jsonb_set(item, '{level}', to_jsonb($3::int)) END,
-         elo_update = COALESCE(elo_update || $5::jsonb, elo_update)`,
-      [exerciseId, copy, changes.level ?? null, changes.policyVersion ?? null, JSON.stringify(changes.update ?? {})]);
-    await database.pool.query('INSERT INTO exercise_administrations SELECT * FROM sibling');
+    const connection = await database.pool.connect();
+    try {
+      await connection.query('CREATE TEMP TABLE sibling AS SELECT * FROM exercise_administrations WHERE id = $1', [exerciseId]);
+      await connection.query(
+        `UPDATE sibling SET id = $2::uuid,
+           elo_prediction = jsonb_set(jsonb_set(elo_prediction, '{predictionId}', to_jsonb($2::text)), '{policyVersion}', to_jsonb(COALESCE($4::text, elo_prediction->>'policyVersion'))),
+           item = CASE WHEN $3::int IS NULL THEN item ELSE jsonb_set(item, '{level}', to_jsonb($3::int)) END,
+           elo_update = COALESCE(elo_update || $5::jsonb, elo_update)`,
+        [exerciseId, copy, changes.level ?? null, changes.policyVersion ?? null, JSON.stringify(changes.update ?? {})]);
+      await connection.query('INSERT INTO exercise_administrations SELECT * FROM sibling');
+      await connection.query('DROP TABLE sibling');
+    } finally {
+      connection.release();
+    }
     return copy;
   }
 
