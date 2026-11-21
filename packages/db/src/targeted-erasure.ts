@@ -560,6 +560,11 @@ async function eraseProject(
 
 /** Deleting the owned content also removes its UTF-8 search projection and trigram index entries. */
 export async function deleteUnreferencedContents(client: PoolClient, accountId: string): Promise<void> {
+  // The collection is serialised per account, whichever transaction runs it (an erasure of a project or a session, the sweep of expired attachments): each
+  // one has already removed its own references but cannot see the ones another still uncommitted transaction removed, so two owners of the same bytes erased
+  // together would each keep the copy for the other. Taken in a statement of its own before the collection, so that, after waiting, the collection reads
+  // what the others committed.
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`mentat.contents.${accountId}`]);
   await client.query(
     `DELETE FROM repository_contents content
      WHERE content.account_id = $1
