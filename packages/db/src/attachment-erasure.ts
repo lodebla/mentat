@@ -41,8 +41,8 @@ async function eraseAttachment(pool: Pool, input: { projectId: string; attachmen
            UNION
            SELECT summary.id FROM context_summaries summary JOIN lineage ON summary.based_on_id = lineage.id)
          SELECT id FROM lineage)`, [input.projectId, input.attachmentId]);
-    // What the attachment reached, found by where it came from and not by what the model wrote: the Tutor turns that read it, the preparations whose recorded provenance
-    // offers or cites it and those whose generator or solver read it on demand. A read is told by the attachment its result names in a `source` (a file read, each hit of a
+    // What the attachment reached, found by where it came from and not by what the model wrote: the Tutor turns that read it and the preparations whose recorded provenance
+    // offers, cites or records the read on demand of it (the attempts that hold the read are not kept for as long: retention and the sweep of another attachment clear them). A read is told by the attachment its result names in a `source` (a file read, each hit of a
     // search), never by the id appearing in text: a search for that id in another file leaves a label with it and no source. Collected before the kept reads are cleared.
     const turns = (await client.query<{ id: string }>(
       `SELECT id FROM tutor_turns WHERE project_id = $1
@@ -50,9 +50,8 @@ async function eraseAttachment(pool: Pool, input: { projectId: string; attachmen
     const preparations = (await client.query<{ work_id: string }>(
       `SELECT p.work_id FROM exercise_preparations p WHERE p.project_id = $1 AND (
          (p.provenance IS NOT NULL
-           AND (p.provenance->'citedAttachmentIds' ? $2 OR p.provenance->'offeredPassages' @> jsonb_build_array(jsonb_build_object('attachmentId', $2::text))))
-         OR EXISTS (SELECT 1 FROM provider_attempts a WHERE a.exercise_preparation_work_id = p.work_id
-           AND jsonb_path_exists(a.raw_output, '$.repositoryRead.result.** ? (@.attachmentId == $id)', jsonb_build_object('id', $2::text))))`,
+           AND (p.provenance->'citedAttachmentIds' ? $2 OR p.provenance->'readAttachmentIds' ? $2
+                OR p.provenance->'offeredPassages' @> jsonb_build_array(jsonb_build_object('attachmentId', $2::text)))))`,
       [input.projectId, input.attachmentId])).rows.map((preparation) => preparation.work_id);
     // Reads a Tutor turn kept for a retry may carry passages of the file.
     await client.query("UPDATE tutor_turns SET confirmed_reads = '[]'::jsonb WHERE id = ANY($1::uuid[])", [turns]);

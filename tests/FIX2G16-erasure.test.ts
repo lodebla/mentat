@@ -288,6 +288,8 @@ describe('FIX2G16: the erasure of an expired attachment: lock order, reads on de
     // What the worker keeps when a generator reads the attachment: the read, in the output of the attempt that asked for it; then what the next attempt answered, with the passage.
     const result = { path: 'allegati/appunti.md', startLine: 1, endLine: 3, content: NOTE_TEXT, truncated: false, source: { sourceKind: 'attachment', attachmentId: attachment.attachmentId, digest: 'a'.repeat(64), derivation: 'original' } };
     await database.pool.query("UPDATE provider_attempts SET raw_output = COALESCE(raw_output, '{}'::jsonb) || $2::jsonb WHERE id = $1", [first!.id, JSON.stringify({ repositoryRead: { name: 'read_file', args: { path: 'allegati/appunti.md' }, result } })]);
+    // And the id of what it read, in the provenance (FIX3G16): the attempts do not last, the sweep of another file and retention clear them.
+    await database.pool.query("UPDATE exercise_preparations SET provenance = COALESCE(provenance, '{}'::jsonb) || jsonb_build_object('readAttachmentIds', jsonb_build_array($2::text)) WHERE work_id = $1", [reader, attachment.attachmentId]);
     await database.pool.query('UPDATE provider_attempts SET raw_output = to_jsonb($2::text), partial_text = $3 WHERE id = ANY($1::uuid[])', [later.map((entry) => entry.id), `Dal file allegati/appunti.md: ${PASSAGE}`, PASSAGE]);
     await database.pool.query('UPDATE provider_attempts SET raw_output = to_jsonb($2::text) WHERE exercise_preparation_work_id = $1', [control, `Un altro passaggio: ${PASSAGE}`]);
     await archive(projectId, attachment.attachmentId);
