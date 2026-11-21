@@ -82,15 +82,21 @@ export async function readPretestOrientations(client: Queryable, projectId: stri
   const queriedConceptIds = [...new Set(administrations.rows
     .map(({ target_id }) => proposal.targets.find((target) => target.id === target_id)?.conceptId)
     .filter((conceptId): conceptId is string => Boolean(conceptId)))];
+  // Direct checks evaluated after the pretest began correct the orientation: on the same target and revision the newest prevails
+  // (the order of the evaluation facts decides, not the clock).
   const allEvidence = await readProjectEvidence(client, projectId);
   const validity = await readEvidenceValidity(client, projectId, allEvidence);
-  const evidence = allEvidence.filter(({ administrationId }) => pretestIds.has(administrationId));
+  const pretestEvidence = allEvidence.filter(({ administrationId }) => pretestIds.has(administrationId));
+  const startedSeq = pretestEvidence.length ? Math.min(...pretestEvidence.map(({ sequence }) => sequence)) : undefined;
+  const evidence = startedSeq === undefined ? pretestEvidence
+    : allEvidence.filter(({ administrationId, sequence }) => pretestIds.has(administrationId) || sequence > startedSeq);
   return classifyPretest({
     roadmap: proposal, runId: run.rows[0].id, queriedConceptIds, now,
     responses: evidence.map((entry) => ({
       evidenceId: entry.id, targetId: entry.targetId, targetRevision: entry.targetRevision, level: entry.level,
       verdict: entry.verdict, response: entry.response, observedAt: entry.answeredAt, validity: validity.get(entry.id) ?? 'active',
-      afterClarification: entry.afterClarification,
+      afterClarification: entry.afterClarification, administrationId: entry.administrationId, sequence: entry.sequence,
+      source: pretestIds.has(entry.administrationId) ? 'pretest' as const : 'exercise' as const,
     })),
   });
 }
@@ -157,4 +163,30 @@ export async function persistProjectLearning(client: Queryable, projectId: strin
        ON CONFLICT (project_id, fact_type, fact_key) DO NOTHING`, [projectId, fact.type, key, JSON.stringify(fact)],
     );
   }
+}
+
+/** The orientation a direct check meets on its target and revision, before the check is counted. Pretest answers and L1 checks meet none. */
+export async function orientationMetByCheck(client: Queryable, input: { projectId: string; exerciseId: string; targetId: string; targetRevision: string; level: number; now: Date }): Promise<{ kind: 'direct' | 'inferred' | 'unverified'; status: PretestOrientation['status'] | null; orientationId: string | null } | null> {
+  if (input.level < 2) return null;
+  const pretest = await client.query(
+    `SELECT 1 FROM exercise_administrations a JOIN assessment_runs r ON r.id = a.assessment_run_id WHERE a.id = $1 AND r.kind = 'pretest'`, [input.exerciseId]);
+  if (pretest.rowCount) return null;
+  const orientations = await readPretestOrientations(client, input.projectId, input.now);
+  const covers = (orientation: PretestOrientation) => orientation.targetRevisions.some(({ targetId, revision }) => targetId === input.targetId && revision === input.targetRevision)
+    || orientation.supportResponses.some(({ targetId, targetRevision }) => targetId === input.targetId && targetRevision === input.targetRevision);
+  const direct = orientations.find((orientation) => orientation.origin === 'direct' && covers(orientation) && orientation.status !== 'unassessed');
+  if (direct) return { kind: 'direct', status: direct.status, orientationId: direct.id };
+  const inferred = orientations.find((orientation) => orientation.origin === 'inferred' && covers(orientation));
+  if (inferred) return { kind: 'inferred', status: inferred.status, orientationId: inferred.id };
+  const unassessed = orientations.find((orientation) => orientation.origin === 'direct' && orientation.status === 'unassessed' && covers(orientation));
+  return { kind: 'unverified', status: unassessed ? 'unassessed' : null, orientationId: unassessed?.id ?? null };
+}
+
+/** Keeps the pairing of a direct check with the orientation it met: a pedagogical fact for Iterazione, independent of telemetry. */
+export async function recordOrientationComparison(client: Queryable, input: { projectId: string; evidenceId: string; targetId: string; targetRevision: string; level: number; verdict: string; now: Date },
+  met: NonNullable<Awaited<ReturnType<typeof orientationMetByCheck>>>): Promise<void> {
+  await client.query(
+    `INSERT INTO orientation_comparisons (evidence_id, project_id, target_id, target_revision, level, kind, orientation_status, orientation_id, observed_verdict, recorded_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (evidence_id) DO NOTHING`,
+    [input.evidenceId, input.projectId, input.targetId, input.targetRevision, input.level, met.kind, met.status, met.orientationId, input.verdict, input.now]);
 }
