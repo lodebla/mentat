@@ -176,16 +176,22 @@ describe('FIXE18: the stop of a contest chain holds for erasure, pending, retrie
 
   /** Administers t1 L1 until `itemId` is shown, passing every exercise on the way; returns that exercise. */
   async function administerItem(id: string, itemId: string, choice: 'easy' | 'effortful' = 'easy'): Promise<string> {
-    for (let attempt = 0; attempt < 6; attempt += 1) {
+    const shown: string[] = [];
+    // The code picks by band, then the item never shown (lowest id first); band refills alternate hard items in between. Every admitted,
+    // not retired item of the pool can come first, with a refill between each: the bound follows the pool, not a fixed count.
+    const poolSize = ((await client.getProject(id)).exercisePreparations ?? []).filter((entry) => entry.status === 'admitted' && entry.itemId && !entry.retirement).length;
+    for (let attempt = 0; attempt < 2 * poolSize + 2; attempt += 1) {
       const before = new Set(((await client.getProject(id)).exercises ?? []).map((exercise) => exercise.exerciseId));
       await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', level: 1 });
       const snapshot = await eventually(() => client.getProject(id), (project) => (project.exercises ?? []).some((exercise) => !before.has(exercise.exerciseId)), 'No new exercise.', 120_000);
       const exerciseId = snapshot.exercises!.find((exercise) => !before.has(exercise.exerciseId))!.exerciseId;
       const view = await client.getExercise(id, exerciseId);
       await pass(id, exerciseId, choice);
+      shown.push(view.item!.itemId);
       if (view.item?.itemId === itemId) return exerciseId;
     }
-    throw new Error(`Item ${itemId} was never administered.`);
+    const pool = ((await client.getProject(id)).exercisePreparations ?? []).filter((entry) => entry.status === 'admitted' && entry.itemId).map((entry) => `${entry.itemId}${entry.retirement ? ' (retired)' : ''}`);
+    throw new Error(`Item ${itemId} was never administered. Shown: ${shown.join(', ')}. Pool: ${pool.join(', ')}.`);
   }
 
   const rows = async <T extends object>(sql: string, values: unknown[]): Promise<T[]> => (await database.pool.query<T>(sql, values)).rows;
