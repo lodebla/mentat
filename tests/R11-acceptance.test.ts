@@ -336,4 +336,50 @@ describe('R11 acceptance: newer direct observations and new revisions correct th
     expect(snapshot.pretest?.status).toBe('skipped');
     expect(snapshot.pretest?.classifications).toEqual({});
   }, 400_000);
+
+  it('erasing a session removes its answers also where the orientation copied them, as current or superseded support (FIXR11)', async () => {
+    const { projectId } = await pretestVerified('Cancellazione delle osservazioni');
+    const sentinel = 'SENTINELLA-FIXR11';
+    const historyText = async () => {
+      const pages: unknown[] = [];
+      for (let before: number | undefined; ;) {
+        const page = await client.getProjectEventHistory(projectId, before, 100);
+        pages.push(page);
+        if (page.nextBefore === undefined || page.nextBefore === null) break;
+        before = page.nextBefore;
+      }
+      return JSON.stringify(pages);
+    };
+    const askPatch = async (request: string) => {
+      const current = await client.getProject(projectId);
+      nextPatch = { operations: [{ type: 'remove_prerequisite', conceptId: 'subqueries', prerequisiteId: 'joins' }] };
+      await client.requestRoadmapPatch(projectId, { commandId: newCommandId(), expectedRoadmapVersion: current.roadmap!.version, ...(current.roadmapPatch ? { expectedPatchVersion: current.roadmapPatch.version } : {}), request });
+      await eventually(() => client.getProject(projectId), (snapshot) => snapshot.roadmapPatch?.version === (current.roadmapPatch?.version ?? 0) + 1 && snapshot.roadmapPatch.status !== 'pending', 'Patch was not proposed.', 60_000);
+    };
+    // Session A answers a later check with the sentinel: the orientation now rests on it, and a snapshot fact copies it.
+    const sessionA = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+    const known = new Set(((await client.getProject(projectId)).exercises ?? []).map(({ exerciseId }) => exerciseId));
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 });
+    const shown = await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercises ?? []).some((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionA), 'The check was not administered.', 60_000);
+    const exerciseId = shown.exercises!.find((entry) => !known.has(entry.exerciseId) && entry.sessionId === sessionA)!.exerciseId;
+    await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: sentinel }] } } });
+    await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'effortful' });
+    await eventually(() => client.getExercise(projectId, exerciseId), (view) => view.phase === 'evaluated', 'The check was not evaluated.');
+    const current = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.classifications?.t1 === 'needs_check', 'The check did not prevail.');
+    expect(JSON.stringify(current.pretest!.orientations.map(({ supportResponses }) => supportResponses))).toContain(sentinel);
+    await askPatch('Prima copia');
+    // Session B passes the same target: A's answer becomes superseded support, and another snapshot fact copies it.
+    const sessionB = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'joins' })).refs.sessionId!;
+    expect(sessionB).not.toBe(sessionA);
+    await check(projectId, sessionB, 't1', true);
+    const superseded = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.pretest?.classifications?.t1 === 'verified_l2', 'The later pass did not prevail.');
+    expect(JSON.stringify(superseded.pretest!.orientations.map(({ supersededResponses }) => supersededResponses))).toContain(sentinel);
+    await askPatch('Seconda copia');
+    expect(await historyText()).toContain(sentinel);
+
+    await environment.runCli(['erase', '--session', sessionA]);
+
+    expect(await historyText(), 'an answer of the erased session survives in the history').not.toContain(sentinel);
+    expect(JSON.stringify(await client.getProject(projectId))).not.toContain(sentinel);
+  }, 600_000);
 });

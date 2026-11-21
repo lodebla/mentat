@@ -69,7 +69,11 @@ async function redactLearningConcessions(client: PoolClient, projectIds: string[
 
 function eraseExerciseProjections(value: unknown, exerciseIds: ReadonlySet<string>, evidenceIds: ReadonlySet<string>): unknown {
   if (Array.isArray(value)) return value
-    .filter((entry) => !(entry && typeof entry === 'object' && 'exerciseId' in entry && exerciseIds.has(String(entry.exerciseId))))
+    // Orientation observations (supportResponses, supersededResponses) copy the answer under administrationId/evidenceId.
+    .filter((entry) => !(entry && typeof entry === 'object' && (
+      ('exerciseId' in entry && exerciseIds.has(String(entry.exerciseId))) ||
+      ('administrationId' in entry && exerciseIds.has(String(entry.administrationId))) ||
+      ('evidenceId' in entry && 'response' in entry && evidenceIds.has(String(entry.evidenceId))))))
     .map((entry) => eraseExerciseProjections(entry, exerciseIds, evidenceIds));
   if (!value || typeof value !== 'object') return value;
   return Object.fromEntries(Object.entries(value).flatMap(([key, entry]) => {
