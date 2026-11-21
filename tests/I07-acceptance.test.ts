@@ -171,7 +171,7 @@ describe('I07 acceptance: retention at about 7 and 30 days is read from observed
   const windowOf = (reading: Reading, days: number) => reading.retention.windows.find((entry) => entry.days === days)!;
 
   it('shows both windows with their fields, and without observed recalls they are not assessable, never zero, even after the calendar passes', async () => {
-    const { id } = await evaluatedPass('Ritenzione');
+    const { id, exerciseId } = await evaluatedPass('Ritenzione');
     for (const days of [7, 30]) {
       const window = windowOf(await readingOf(id), days);
       expect(window).toMatchObject({ status: 'not_assessable', sampleSize: 0 });
@@ -186,6 +186,11 @@ describe('I07 acceptance: retention at about 7 and 30 days is read from observed
     expect(windowOf(later, 7)).toMatchObject({ status: 'not_assessable', sampleSize: 0, observedDelaysDays: [] });
     await travel(25);
     expect(windowOf(await readingOf(id), 30)).toMatchObject({ status: 'not_assessable', sampleSize: 0, observedDelaysDays: [] });
+    // The days that passed evaluated nothing: the one answer is still the only evaluation.
+    expect((await allEvents(id)).filter((event) => event.type === 'exercise_evaluation_completed')).toHaveLength(1);
+    // A contested evidence is no observation either.
+    expect((await contest(id, { commandId: newCommandId(), exerciseId })).status).toBeLessThan(300);
+    expect(windowOf(await readingOf(id), 7)).toMatchObject({ status: 'not_assessable', sampleSize: 0, observedDelaysDays: [] });
   }, 400_000);
 
   it('is read only by the owner', async () => {
