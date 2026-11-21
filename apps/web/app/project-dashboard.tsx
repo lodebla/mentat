@@ -12,7 +12,7 @@ import type { AwayView } from './tutor-conversation';
 import { PretestPanel } from './assessment-panels';
 import { SearchExclusion } from './search-exclusion';
 import { LearnMentat } from './learn-mentat';
-import { TesterElo } from './tester-elo';
+import { TesterElo, TesterEloCalibration } from './tester-elo';
 import { TesterPool } from './tester-pool';
 import { ProgressReadingPanel } from './progress-reading';
 import { LeaveExerciseDialog } from './leave-exercise-dialog';
@@ -827,7 +827,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
               )}
               {testerView.panel.projects.map((project) => {
                 const loaded = projectSnapshots.get(project.projectId);
-                return loaded ? <div key={project.projectId}><TesterPool snapshot={loaded} client={client} onReload={applySnapshot} /><TesterElo snapshot={loaded} client={client} /></div> : null;
+                return loaded ? <div key={project.projectId}><TesterPool snapshot={loaded} client={client} onReload={applySnapshot} /><TesterElo snapshot={loaded} client={client} /><TesterEloCalibration snapshot={loaded} client={client} /></div> : null;
               })}
             </div>
           )}

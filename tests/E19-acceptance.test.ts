@@ -144,7 +144,13 @@ describe('E19 acceptance: the next exercise follows confirmed facts and verified
     const evaluated = await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
     if (evaluated.phase !== 'evaluated') throw new Error('not evaluated');
     expect(evaluated.evidence.outcome).toBe('pass');
+    await returnTurnDone(id);
     return { ...administeredExercise, evidenceId: evaluated.evidence.evidenceId, itemId: evaluated.item!.itemId };
+  }
+
+  /** The Tutor's turn on the outcome takes the next scripted action: the script and the next message wait until it is over. */
+  async function returnTurnDone(id: string) {
+    await eventually(async () => (await client.getProject(id)).conversation?.status, (status) => status === 'idle', 'The turn on the outcome did not finish.');
   }
 
   function findDecision(value: unknown): Decision | undefined {
@@ -174,6 +180,7 @@ describe('E19 acceptance: the next exercise follows confirmed facts and verified
     await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'difficulty_pending', 'Difficulty phase missing.');
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
+    await returnTurnDone(id);
   }
 
   it('stores the decision with policy version, signals and rule before the answer, and never rebuilds it from the outcome', async () => {
