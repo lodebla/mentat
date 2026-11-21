@@ -1,0 +1,34 @@
+import { authenticatedSession } from '../../../../../src/lib/auth';
+import { errorResponse, jsonResponse } from '../../../../../src/lib/http';
+import { getRuntime } from '../../../../../src/lib/runtime';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+/**
+ * V02: the authorized historical read of memory up to a sequence. For every target and revision it returns the `MemorySnapshot` persisted
+ * by the latest event at or before `atSeq`: the decisions of that time, read from persisted facts only (no LLM, no recalculation). A later
+ * contestation or revision writes snapshots of its own and never changes this result.
+ */
+export async function GET(request: Request, context: { params: Promise<{ projectId: string }> }): Promise<Response> {
+  const runtimeState = await getRuntime();
+  const session = await authenticatedSession(runtimeState, request);
+  if (!session) return errorResponse('unauthorized', 'Sign in to continue.', 401);
+  const { projectId } = await context.params;
+  const atSeqText = new URL(request.url).searchParams.get('atSeq');
+  const atSeq = atSeqText === null ? Number.NaN : Number(atSeqText);
+  if (!Number.isSafeInteger(atSeq) || atSeq < 0) return errorResponse('invalid_request', 'atSeq must be a non-negative sequence.', 400);
+  const owned = await runtimeState.database.pool.query('SELECT 1 FROM projects WHERE id::text = $1 AND account_id = $2', [projectId, session.accountId]);
+  if (owned.rowCount === 0) return errorResponse('not_found', 'Project not found.', 404);
+  const snapshots = await runtimeState.database.pool.query<{ target_id: string; target_revision: string; event_id: string; event_seq: number; memory: unknown; policy: unknown }>(
+    `SELECT DISTINCT ON (target_id, target_revision) target_id, target_revision, event_id, event_seq, memory, policy - 'configuration' AS policy
+     FROM memory_snapshots WHERE project_id = $1 AND event_seq <= $2
+     ORDER BY target_id, target_revision, event_seq DESC, id`,
+    [projectId, atSeq],
+  );
+  return jsonResponse({
+    projectId,
+    atSeq,
+    memory: snapshots.rows.map((row) => ({ targetId: row.target_id, targetRevision: row.target_revision, eventId: row.event_id, eventSeq: Number(row.event_seq), memory: row.memory, policy: row.policy })),
+  });
+}
