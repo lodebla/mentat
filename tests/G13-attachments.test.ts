@@ -122,7 +122,7 @@ describe('G13 text attachments through send_tutor_message', () => {
     const indexed = await database.pool.query<{ digest: string }>(
       "SELECT c.digest FROM repository_contents c JOIN project_attachments a ON a.account_id=c.account_id AND a.digest=c.digest WHERE a.id=$1 AND c.search_text LIKE '%' || $2 || '%'",
       [attachment!.attachmentId, CONTENT_MARKER]);
-    expect(indexed.rows).toEqual([{ digest: attachment!.source.digest }]);
+    expect(indexed.rows).toEqual([{ digest: attachment!.source!.digest }]);
     const connection = await database.pool.connect();
     try {
       await connection.query('SET enable_seqscan = off');
@@ -268,7 +268,7 @@ describe('G13 text attachments through send_tutor_message', () => {
       before = page.nextBefore;
     }
     const history = pages.join('\n');
-    for (const forbidden of ['diagnosi-riservata', erased.attachmentId, erased.source.digest, erased.logicalPath, bytes]) expect(history).not.toContain(forbidden);
+    for (const forbidden of ['diagnosi-riservata', erased.attachmentId, erased.source!.digest, erased.logicalPath, bytes]) expect(history).not.toContain(forbidden);
     const snapshot = JSON.stringify(await client.getProject(projectId));
     for (const forbidden of ['diagnosi-riservata', erased.attachmentId]) expect(snapshot).not.toContain(forbidden);
     // The permanent fact and the other session's file survive, in the current view and in the snapshots that listed it.

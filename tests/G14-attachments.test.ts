@@ -313,7 +313,7 @@ describe('G14 attachments across the project', () => {
       path: 'allegati/appunti.md', kind: 'file', startLine: 2, endLine: 2, content: `il ritardo vale ms * 3 (${NOTE_MARKER})`,
       source: { sourceKind: 'attachment', attachmentId: attachment.attachmentId, digest: createHash('sha256').update(`\uFEFF${NOTE_TEXT.replaceAll('\n', '\r\n')}`).digest('hex'), derivation: 'quoted_passage' },
     }]);
-    expect(attachment.source.digest).toBe(published[0]!.citations![0]!.source!.digest);
+    expect(attachment.source!.digest).toBe(published[0]!.citations![0]!.source!.digest);
   }, 240_000);
 
   it('confines attachments to their own project: tools, history and content endpoint', async () => {
@@ -470,7 +470,7 @@ describe('G14 attachments across the project', () => {
 
     await environment.runCli(['erase', '--session', source.refs.sessionId!]);
 
-    const leaks = [NOTE_MARKER, attachment.attachmentId, attachment.source.digest, 'allegati/appunti.md'];
+    const leaks = [NOTE_MARKER, attachment.attachmentId, attachment.source!.digest, 'allegati/appunti.md'];
     const current = await client.getProject(projectId);
     const published = JSON.stringify(current) + await wholeHistory(projectId);
     for (const forbidden of leaks) expect(published).not.toContain(forbidden);
@@ -520,7 +520,7 @@ describe('G14 attachments across the project', () => {
 
     await environment.runCli(['erase', '--session', source.refs.sessionId!]);
 
-    const leaks = [NOTE_MARKER, attachment.attachmentId, attachment.source.digest, 'allegati/appunti.md'];
+    const leaks = [NOTE_MARKER, attachment.attachmentId, attachment.source!.digest, 'allegati/appunti.md'];
     for (const text of [attachment.attachmentId, NOTE_MARKER, 'allegati/appunti.md']) expect((await derived(text)).filter((row) => row.found > 0)).toEqual([]);
     const published = JSON.stringify(await client.getProject(projectId)) + await wholeHistory(projectId);
     for (const forbidden of leaks) expect(published).not.toContain(forbidden);
