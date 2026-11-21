@@ -10,8 +10,9 @@ export interface PersonalProgressReading extends ProgressReading {
 }
 
 /**
- * The learner's own reading (I03), from the pedagogical facts the owning areas persisted: evidence, validity, concessions and memory
- * states. No technical log and no external telemetry is read. Returns null when the project is not this account's.
+ * The learner's own reading (I03), from the pedagogical facts the owning areas persisted: evidence, validity, concessions, memory states and
+ * the roadmap versions the applied patches replaced. No technical log and no external telemetry is read. Returns null when the project is
+ * not this account's.
  */
 export async function readProgressReading(client: Queryable, input: { accountId: string; projectId: string; now: Date; from?: string; to?: string }): Promise<PersonalProgressReading | null> {
   const project = await client.query<{ topic: string; created_at: Date; is_test: boolean }>(
@@ -20,30 +21,33 @@ export async function readProgressReading(client: Queryable, input: { accountId:
   if (!row) return null;
   const period = { from: input.from ?? row.created_at.toISOString(), to: input.to ?? input.now.toISOString() };
   const roadmap = await client.query<{ proposal: RoadmapStructure }>(`SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [input.projectId]);
+  // Each applied patch kept the structure it replaced: a closed period is read on the versions in force then.
+  const replaced = await client.query<{ previous_roadmap: RoadmapStructure; applied_at: Date }>(
+    `SELECT previous_roadmap, applied_at FROM roadmap_patch_proposals WHERE project_id = $1 AND status = 'applied' ORDER BY applied_at`, [input.projectId]);
   const learning = await calculateProjectLearning(client, input.projectId, input.now);
   const proposal = roadmap.rows[0]?.proposal ?? { version: '0', concepts: [], targets: [] };
-  const conceptOf = new Map(proposal.targets.map((target) => [target.id, target.conceptId]));
-  const administrations = await client.query<{ id: string; assessment: boolean; type: string | null; level: 1 | 2 | 3; outcome: string }>(
-    `SELECT e.id, a.assessment_run_id IS NOT NULL AS assessment, a.item->>'type' AS type, (a.item->>'level')::int AS level, e.outcome
-     FROM exercise_evidences e JOIN exercise_administrations a ON a.id = e.exercise_id WHERE e.project_id = $1`, [input.projectId]);
+  const replacedRoadmaps = replaced.rows.map((entry) => ({ roadmap: entry.previous_roadmap, replacedAt: entry.applied_at.toISOString() }));
+  const conceptOf = new Map([...replacedRoadmaps.map(({ roadmap: version }) => version), proposal].flatMap(({ targets }) => targets.map((target) => [target.id, target.conceptId] as const)));
+  // A pretest or test-out answer, in a run or in a direct `testOut` administration, shows knowledge the learner already had.
+  const administrations = await client.query<{ id: string; assessment: boolean; type: string | null; level: 1 | 2 | 3; model_config_id: string | null }>(
+    `SELECT e.id, (a.assessment_run_id IS NOT NULL OR a.test_out) AS assessment, a.item->>'type' AS type, (a.item->>'level')::int AS level, r.reviewer_model_config_id AS model_config_id
+     FROM exercise_evidences e JOIN exercise_administrations a ON a.id = e.exercise_id LEFT JOIN exercise_evaluation_runs r ON r.id = e.evaluation_run_id
+     WHERE e.project_id = $1`, [input.projectId]);
   const byEvidence = new Map(administrations.rows.map((entry) => [entry.id, entry]));
   const observations = (await readMemoryObservations(client, input.projectId)).map((observation) => {
     const administration = byEvidence.get(observation.id);
     return {
       ...observation, conceptId: conceptOf.get(observation.targetId) ?? null, level: administration?.level ?? observation.level,
       verdict: observation.verdict, assessment: administration?.assessment ?? false, exerciseType: administration?.type ?? null,
-      reviewerVersion: observation.reviewerVersion, policyVersion: observation.policyVersion, engineVersion: observation.engineVersion,
+      reviewerVersion: observation.reviewerVersion, modelConfigId: administration?.model_config_id ?? null,
+      policyVersion: observation.policyVersion, engineVersion: observation.engineVersion,
     };
   });
-  const models = await client.query<{ id: string }>(
-    `SELECT DISTINCT r.reviewer_model_config_id AS id FROM exercise_evaluation_runs r JOIN exercise_administrations a ON a.id = r.exercise_id
-     WHERE a.project_id = $1 AND r.reviewer_model_config_id IS NOT NULL`, [input.projectId]);
   const reading = calculateProgressReading({
-    now: input.now, period, domain: row.topic, roadmap: proposal,
+    now: input.now, period, domain: row.topic, roadmap: proposal, replacedRoadmaps,
     targetLearned: learning?.concessions.targetLearned ?? [], conceptLearned: learning?.concessions.conceptLearned ?? [],
     currentTargets: learning?.projections.targets ?? [], observations,
     fsrs: (learning?.projections.memory ?? []).map((memory) => ({ targetId: memory.targetId, targetRevision: memory.targetRevision, status: memory.status, dueAt: memory.dueAt })),
-    modelConfigIds: models.rows.map(({ id }) => id),
   });
   return { ...reading, realSample: !row.is_test };
 }

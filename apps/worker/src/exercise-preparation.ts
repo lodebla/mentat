@@ -299,7 +299,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     }
     await client.query('UPDATE exercise_preparations SET status = $2, item_id = $3, failure = $4, final_item = COALESCE($5::jsonb, final_item), completed_at = $6 WHERE work_id = $1', [workId, status, admitted?.itemId ?? null, failure, admitted ? JSON.stringify(admitted) : null, now()]);
     if (admitted) {
-      const continuation = await client.query<{ administration_request: { accountId: string; projectId: string; commandId: string; targetId: string; level: 1 | 2 | 3; sessionId: string | null; assessmentRunId?: string; conceptId?: string; tutorTurnId?: string; causedBy?: string | null } | null }>('SELECT administration_request FROM exercise_preparations WHERE work_id=$1', [workId]);
+      const continuation = await client.query<{ administration_request: { accountId: string; projectId: string; commandId: string; targetId: string; level: 1 | 2 | 3; sessionId: string | null; assessmentRunId?: string; testOut?: boolean; conceptId?: string; tutorTurnId?: string; causedBy?: string | null } | null }>('SELECT administration_request FROM exercise_preparations WHERE work_id=$1', [workId]);
       const request = continuation.rows[0]?.administration_request;
       // A pretest or test-out question is not shown once its run was stopped or concluded.
       if (request && (!request.assessmentRunId || await assessmentRunIsRunning(client, request.assessmentRunId))) {
