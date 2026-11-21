@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { retirementsForRoadmapEffects, type ExerciseDifficultyBand, type ItemRetirementReason, type RoadmapPatchEffect } from '@mentat/engine';
 import { appendProjectEvent, completedReceipt, runCommand, storeCommand, type CommandOutcome } from './assessment';
-import { requestItemReplacement } from './exercise-preparations';
+import { isTargetUnderReview, requestItemReplacement } from './exercise-preparations';
 
 /**
  * Definitive retirement of pool items (§7). A retirement is a fact kept beside the immutable item: the item, its versions and its evidences
@@ -74,7 +74,9 @@ async function retireItem(client: PoolClient, input: Retirement): Promise<{ repl
   const current = await approvedTarget(client, input.projectId, item.target_id);
   if (input.newRevision !== null && current && current.target.revision !== input.newRevision) throw new Error('The approved roadmap does not carry the new target revision yet.');
   let replacementWorkId: string | null = null;
-  if (current && item.band && input.queueReplacement !== false) {
+  // E18: no replacement is generated on a key under review, whatever retired the item (a manual retirement or an archived source too).
+  if (current && item.band && input.queueReplacement !== false
+    && !await isTargetUnderReview(client, { projectId: input.projectId, targetId: current.target.id, targetRevision: current.target.revision, level: item.level })) {
     replacementWorkId = await requestItemReplacement(client, {
       accountId: input.accountId, projectId: input.projectId, commandId: input.replacementCommandId, now: input.now,
       target: current.target, level: item.level, roadmapVersion: current.version, difficultyBand: item.band, replacesItemId: item.item_id,
@@ -97,23 +99,32 @@ async function retireItem(client: PoolClient, input: Retirement): Promise<{ repl
 /** Consecutive contestations in one lineage that stop automatic replacement and send the target to review (E18). */
 export const CONTEST_CHAIN_THRESHOLD = 2;
 
+/** One contestation of the chain: the item, the contested exercise and its reason. Erasing that exercise leaves `supportDeleted` and no text. */
+interface ChainEntry { itemId: string; exerciseId?: string; reason: string | null; retiredAt: string; supportDeleted?: true }
+
 /**
- * The lineage of `itemId` back through `replacesItemId`, newest first, while each ancestor was retired by a contestation: manual
- * retirements, revision changes and archived sources end the chain (they are not about the item being wrong for the target).
+ * The lineage of `itemId` back through `replacesItemId`, newest first, while each ancestor was retired by a contestation on the same
+ * target × revision × level: manual retirements, revision changes, archived sources and a link across keys (a retry after a patch) end
+ * the chain. The reasons are read from the contestations, which an erasure of their exercise removes.
  */
-async function contestedAncestors(client: PoolClient, projectId: string, itemId: string): Promise<{ itemId: string; reason: string | null; retiredAt: string }[]> {
-  const lineage = await client.query<{ item_id: string; reason: string | null; note: string | null; retired_at: Date | null }>(
+async function contestedAncestors(client: PoolClient, projectId: string, item: PoolRow): Promise<ChainEntry[]> {
+  const lineage = await client.query<{ item_id: string; target_id: string; target_revision: string; level: number; reason: string | null; retired_at: Date | null; exercise_id: string | null; contest_reason: string | null }>(
     `WITH RECURSIVE chain AS (
-       SELECT item_id, replaces_item_id, 0 AS depth FROM exercise_preparations WHERE project_id = $1 AND item_id = $2
+       SELECT item_id, replaces_item_id, target_id, target_revision, level, 0 AS depth FROM exercise_preparations WHERE project_id = $1 AND item_id = $2
        UNION ALL
-       SELECT p.item_id, p.replaces_item_id, chain.depth + 1 FROM exercise_preparations p JOIN chain ON p.project_id = $1 AND p.item_id = chain.replaces_item_id)
-     SELECT c.item_id, r.reason, r.note, r.retired_at FROM chain c LEFT JOIN exercise_item_retirements r ON r.project_id = $1 AND r.item_id = c.item_id
+       SELECT p.item_id, p.replaces_item_id, p.target_id, p.target_revision, p.level, chain.depth + 1 FROM exercise_preparations p JOIN chain ON p.project_id = $1 AND p.item_id = chain.replaces_item_id)
+     SELECT c.item_id, c.target_id, c.target_revision, c.level, r.reason, r.retired_at, contest.exercise_id, contest.reason AS contest_reason
+     FROM chain c LEFT JOIN exercise_item_retirements r ON r.project_id = $1 AND r.item_id = c.item_id
+     LEFT JOIN LATERAL (SELECT exercise_id, reason FROM evidence_contestations WHERE project_id = $1 AND case_record->'item'->>'itemId' = c.item_id ORDER BY seq LIMIT 1) contest ON true
      WHERE c.depth > 0 ORDER BY c.depth`,
-    [projectId, itemId]);
-  const chain: { itemId: string; reason: string | null; retiredAt: string }[] = [];
+    [projectId, item.item_id]);
+  const chain: ChainEntry[] = [];
   for (const row of lineage.rows) {
-    if (row.reason !== 'contested' || !row.retired_at) break;
-    chain.push({ itemId: row.item_id, reason: row.note, retiredAt: row.retired_at.toISOString() });
+    const sameKey = row.target_id === item.target_id && row.target_revision === item.target_revision && Number(row.level) === Number(item.level);
+    if (!sameKey || row.reason !== 'contested' || !row.retired_at) break;
+    chain.push(row.exercise_id
+      ? { itemId: row.item_id, exerciseId: row.exercise_id, reason: row.contest_reason, retiredAt: row.retired_at.toISOString() }
+      : { itemId: row.item_id, reason: null, retiredAt: row.retired_at.toISOString(), supportDeleted: true });
   }
   return chain;
 }
@@ -121,18 +132,18 @@ async function contestedAncestors(client: PoolClient, projectId: string, itemId:
 /**
  * Contestation (E16): the contested exercise's item leaves the pool for good and one replacement is queued, exactly as for a manual
  * retirement. Caller holds the project lock. `retired` is false when the item is not in the pool (or was already retired: by hand, by a
- * revision change or by another contestation) and then nothing is queued.
+ * revision change or by another contestation) and then nothing is queued. The learner's reason stays on the contestation only (erasable
+ * with its exercise), not on the retirement.
  * E18: when this contestation makes `CONTEST_CHAIN_THRESHOLD` consecutive ones in the lineage, or the target × revision × level is already
  * under review, no replacement is queued; the first time, the target is marked for review with the whole chain and one event says so.
  */
-export async function retireContestedItem(client: PoolClient, input: { accountId: string; projectId: string; commandId: string; itemId: string; reason: string | null; now: Date; causedBy: string }): Promise<{ retired: boolean; replacementWorkId: string | null }> {
+export async function retireContestedItem(client: PoolClient, input: { accountId: string; projectId: string; commandId: string; itemId: string; exerciseId: string; reason: string | null; now: Date; causedBy: string }): Promise<{ retired: boolean; replacementWorkId: string | null }> {
   const item = (await poolRows(client, input.projectId, 'item_id = $2', [input.itemId])).rows[0];
   if (!item) return { retired: false, replacementWorkId: null };
-  const chain = [{ itemId: item.item_id, reason: input.reason, retiredAt: input.now.toISOString() }, ...await contestedAncestors(client, input.projectId, item.item_id)];
-  const underReview = Boolean((await client.query('SELECT 1 FROM target_reviews WHERE project_id = $1 AND target_id = $2 AND target_revision = $3 AND level = $4',
-    [input.projectId, item.target_id, item.target_revision, item.level])).rowCount);
+  const chain: ChainEntry[] = [{ itemId: item.item_id, exerciseId: input.exerciseId, reason: input.reason, retiredAt: input.now.toISOString() }, ...await contestedAncestors(client, input.projectId, item)];
+  const underReview = await isTargetUnderReview(client, { projectId: input.projectId, targetId: item.target_id, targetRevision: item.target_revision, level: item.level });
   const stop = underReview || chain.length >= CONTEST_CHAIN_THRESHOLD;
-  const retired = await retireItem(client, { accountId: input.accountId, projectId: input.projectId, now: input.now, causedBy: input.causedBy, replacementCommandId: input.commandId, reason: 'contested', note: input.reason, newRevision: null, item, queueReplacement: !stop });
+  const retired = await retireItem(client, { accountId: input.accountId, projectId: input.projectId, now: input.now, causedBy: input.causedBy, replacementCommandId: input.commandId, reason: 'contested', note: null, newRevision: null, item, queueReplacement: !stop });
   if (retired && stop && !underReview) {
     const eventId = randomUUID();
     const ordered = chain.slice().reverse();
@@ -185,6 +196,10 @@ export async function retryItemReplacement(pool: Pool, input: { accountId: strin
     if (later.rows[0]) return { kind: 'conflict', conflictType: 'replacement_already_requested', factId: later.rows[0].work_id, message: 'This replacement was already retried or already succeeded.' };
     const current = await approvedTarget(client, input.projectId, failed.target_id);
     if (!current || !failed.difficulty_band) return { kind: 'conflict', conflictType: 'target_unavailable', factId: input.projectId, message: 'The target of this replacement is no longer in the approved roadmap.' };
+    // E18: a key under review gets no more generated items, not even by a retry: the correction goes through a roadmap patch.
+    if (await isTargetUnderReview(client, { projectId: input.projectId, targetId: current.target.id, targetRevision: current.target.revision, level: failed.level })) {
+      return { kind: 'conflict', conflictType: 'target_under_review', factId: failed.work_id, message: 'This target is under review: correct it with a roadmap patch before generating again.' };
+    }
     const workId = await requestItemReplacement(client, {
       accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, now: input.now, target: current.target, level: failed.level,
       roadmapVersion: current.version, difficultyBand: failed.difficulty_band, replacesItemId: failed.replaces_item_id, retryOfWorkId: failed.work_id,

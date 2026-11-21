@@ -10,8 +10,17 @@ export interface PreparationInput {
   dryRun?: boolean;
 }
 
+/** E18: the target × revision × level is «target da rivedere»: no automatic preparation is started or admitted for it. */
+export async function isTargetUnderReview(client: PoolClient, key: { projectId: string; targetId: string; targetRevision: string; level: number }): Promise<boolean> {
+  return Boolean((await client.query('SELECT 1 FROM target_reviews WHERE project_id = $1 AND target_id = $2 AND target_revision = $3 AND level = $4',
+    [key.projectId, key.targetId, key.targetRevision, key.level])).rowCount);
+}
+
 /** Caller holds the project lock. Failed automatic work is never silently retried. */
 export async function requestExercisePreparation(client: PoolClient, input: PreparationInput): Promise<string | null> {
+  // A background preparation is automatic (pool refill, missing band): none starts on a key under review (E18). An interactive request
+  // for a learner who is waiting stays possible.
+  if (input.priority === 'background' && await isTargetUnderReview(client, { projectId: input.projectId, targetId: input.target.id, targetRevision: input.target.revision, level: input.level })) return null;
   if (input.unlockOrdinal !== undefined) {
     const existing = await client.query('SELECT 1 FROM exercise_preparations WHERE project_id=$1 AND target_id=$2 AND target_revision=$3 AND level=$4 AND unlock_ordinal=$5', [input.projectId, input.target.id, input.target.revision, input.level, input.unlockOrdinal]);
     if (existing.rowCount) return null;
