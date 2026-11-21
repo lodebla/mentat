@@ -420,6 +420,12 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(explained.steps.find((step) => step.kind === 'recall')).toMatchObject({ rule: 'recall_due', applied: true });
     expect(explained.steps.find((step) => step.kind === 'learner_request')).toMatchObject({ rule: 'learner_request', applied: true, text: expect.stringContaining('più sfida') });
     await answer(id, requested, { correct: true, difficulty: 'effortful' });
+    // The pass rescheduled the review: it is due again past the new date.
+    const rescheduled = await database.pool.query<{ memory: { dueAt: string } }>("SELECT memory FROM target_memory_states WHERE project_id=$1 AND target_id='t1'", [id]);
+    now = new Date(new Date(rescheduled.rows[0]!.memory.dueAt).getTime() + DAY);
+    await environment.restart();
+    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+    await enableTesterView();
 
     // With no item left that measures recall, the review is declared not measured, and an ordinary item is administered.
     const recallItems = (await database.pool.query<{ item_id: string; level: number }>("SELECT item_id, level FROM exercise_preparations WHERE project_id=$1 AND status='admitted' AND target_id='t1' AND level=2 AND item_id IS NOT NULL", [id])).rows.filter((row) => made.get(row.item_id)?.recall);

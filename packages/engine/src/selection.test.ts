@@ -548,7 +548,7 @@ describe('selectProductiveExercise', () => {
     it('records the two signals its notes cannot tell: whether the review was due and whether the hard ceiling was reached', () => {
       const ceiling = selectProductiveExercise(input({ items: [item('hard-old', 'hard'), item('middle', 'intermediate')], evidence: [easyPassOnHard] }));
       expect(ceiling).toMatchObject({ hardCeiling: true, recallDue: false });
-      const open = selectProductiveExercise(input({ items: [item('hard-new', 'hard'), item('middle', 'intermediate')], evidence: [easyPassOnHard] }));
+      const open = selectProductiveExercise(input({ items: [item('hard-old', 'hard'), item('hard-new', 'hard'), item('middle', 'intermediate')], evidence: [easyPassOnHard] }));
       expect(open).toMatchObject({ hardCeiling: false });
       const due = selectProductiveExercise(input({ items: [item('recall', 'intermediate', { memoryMeasurement: 'recall' }), item('plain', 'intermediate')], memory: { status: 'scheduled', targetId: 'target-1', targetRevision: '1', dueAt: '2026-11-12T11:59:00.000Z', lastRecallAt: '2026-10-12T12:00:00.000Z', supportEvidenceIds: ['memory-evidence'], schedulerVersion: 'fsrs-v1' } }));
       expect(due).toMatchObject({ recallDue: true });

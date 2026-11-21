@@ -201,28 +201,33 @@ async function storeSelectionBlock(client: CommandScope['client'], input: { proj
 export async function probeExerciseAdministration(pool: Pool, input: Omit<AdministrationInput, 'commandId'> & { conceptId: string; sessionId: string; tutorTurnId?: string }): Promise<{ available: true } | { available: false; reason: string }> {
   const client = await pool.connect();
   try {
+    // Most probes end without a block and write nothing: they read without a lock. A block is decided again under the lock, which is what it keeps.
+    const first = await probeDecision(client, input);
+    if (!first.blocked) return first.outcome;
     await client.query('BEGIN');
-    await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [input.projectId]);
-    const commandId = randomUUID();
-    const decided = await decideAdministration(client, { ...input, commandId });
-    let outcome: { available: true } | { available: false; reason: string };
-    if (decided.conflict) outcome = { available: false, reason: decided.conflict.conflictType };
-    else {
-      const { decision, target, level, roadmapVersion } = decided;
-      if (decision.status === 'selected') outcome = { available: true };
-      else if (decision.status === 'preparation_required' && decision.preparation
-        && await requestExercisePreparation(client, { ...input, commandId, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand, dryRun: true })) outcome = { available: true };
-      else if (decision.status === 'blocked') {
-        await storeSelectionBlock(client, input, target, level, decision, true);
-        outcome = { available: false, reason: decision.reason };
-      } else outcome = { available: false, reason: 'verification_unavailable' };
+    try {
+      await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [input.projectId]);
+      const locked = await probeDecision(client, input);
+      if (locked.blocked) await storeSelectionBlock(client, input, locked.blocked.target, locked.blocked.level, locked.blocked.decision, true);
+      await client.query('COMMIT');
+      return locked.outcome;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
     }
-    await client.query('COMMIT');
-    return outcome;
-  } catch (error) {
-    await client.query('ROLLBACK').catch(() => undefined);
-    throw error;
   } finally {
     client.release();
   }
+}
+
+async function probeDecision(client: CommandScope['client'], input: Omit<AdministrationInput, 'commandId'> & { conceptId: string; sessionId: string }): Promise<{ outcome: { available: true } | { available: false; reason: string }; blocked?: { decision: BlockedDecision; target: { id: string; revision: string }; level: 1 | 2 | 3 } }> {
+  const commandId = randomUUID();
+  const decided = await decideAdministration(client, { ...input, commandId });
+  if (decided.conflict) return { outcome: { available: false, reason: decided.conflict.conflictType } };
+  const { decision, target, level, roadmapVersion } = decided;
+  if (decision.status === 'selected') return { outcome: { available: true } };
+  if (decision.status === 'preparation_required' && decision.preparation
+    && await requestExercisePreparation(client, { ...input, commandId, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand, dryRun: true })) return { outcome: { available: true } };
+  if (decision.status === 'blocked') return { outcome: { available: false, reason: decision.reason }, blocked: { decision, target, level } };
+  return { outcome: { available: false, reason: 'verification_unavailable' } };
 }
