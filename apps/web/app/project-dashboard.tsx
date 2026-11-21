@@ -13,6 +13,7 @@ import { PretestPanel } from './assessment-panels';
 import { SearchExclusion } from './search-exclusion';
 import { LearnMentat } from './learn-mentat';
 import { TesterElo, TesterEloCalibration } from './tester-elo';
+import { affectsTesterElo } from './tester-elo-events';
 import { TesterPool } from './tester-pool';
 import { ProgressReadingPanel } from './progress-reading';
 import { LeaveExerciseDialog } from './leave-exercise-dialog';
@@ -106,6 +107,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const client = useMemo(() => new MentatClient(), []);
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
   const [testerView, setTesterView] = useState<TesterViewState | null>(null);
+  // Per project, how many events that can change the tester Elo panels arrived: the panels load again when it moves.
+  const [eloRevisions, setEloRevisions] = useState<Map<string, number>>(new Map());
   const [projectSnapshots, setProjectSnapshots] = useState<ReadonlyMap<string, ProjectSnapshot>>(() => new Map());
   const snapshotsRef = useRef(projectSnapshots);
   snapshotsRef.current = projectSnapshots;
@@ -186,6 +189,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }, []);
 
   const applyEvent = useCallback((event: ProjectEvent) => {
+    if (affectsTesterElo(event.type)) setEloRevisions((current) => new Map(current).set(event.projectId, (current.get(event.projectId) ?? 0) + 1));
     if (event.type === 'project_archived') {
       archivedProjects.current.add(event.projectId);
       streams.current.get(event.projectId)?.close();
@@ -827,7 +831,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
               )}
               {testerView.panel.projects.map((project) => {
                 const loaded = projectSnapshots.get(project.projectId);
-                return loaded ? <div key={project.projectId}><TesterPool snapshot={loaded} client={client} onReload={applySnapshot} /><TesterElo snapshot={loaded} client={client} /><TesterEloCalibration snapshot={loaded} client={client} /></div> : null;
+                return loaded ? <div key={project.projectId}><TesterPool snapshot={loaded} client={client} onReload={applySnapshot} /><TesterElo snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /><TesterEloCalibration snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /></div> : null;
               })}
             </div>
           )}
