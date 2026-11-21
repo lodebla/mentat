@@ -15,7 +15,6 @@ let cookie = '';
 const performanceId = crypto.randomUUID();
 const tutorScript: object[] = [];
 let database: DatabaseConnection;
-let failDrafts = false;
 let holdDrafts = false;
 const heldDrafts: (() => void)[] = [];
 
@@ -102,7 +101,6 @@ describe('FIX2E18: interactive requests on a stopped key', () => {
           output = (next as { args: object }).args;
         }
         else if (name === 'submit_exercise_draft') {
-          if (failDrafts) { response.writeHead(500); response.end('provider unavailable'); return; }
           output = { item: { ...poolItem, itemId: preparation.itemId } };
         }
         else if (name === 'submit_solver_feedback') output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
