@@ -481,6 +481,15 @@ describe('selectProductiveExercise', () => {
     // The last pass was declared easy on a hard item: the policy wants a hard item the learner has not seen.
     const easyPassOnHard = evidence({ id: 'hard-pass', poolItemId: 'hard-old', verdict: 'pass', perceivedDifficulty: 'easy' });
 
+    it('prefers a hard item never shown over one shown without an outcome, whatever their identifiers', () => {
+      const result = selectProductiveExercise(input({
+        items: [item('a-shown', 'hard'), item('z-new', 'hard')],
+        evidence: [easyPassOnHard],
+        seenItemIds: ['hard-old', 'a-shown'],
+      }));
+      expect(result).toMatchObject({ status: 'selected', selectedBand: 'hard', candidate: { itemId: 'z-new' } });
+    });
+
     it('prefers a hard item never seen over the ones already used', () => {
       const result = selectProductiveExercise(input({
         items: [item('hard-old', 'hard'), item('hard-new', 'hard'), item('middle', 'intermediate')],

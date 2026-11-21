@@ -211,11 +211,14 @@ function mostRecentlyUsedAt(evidence: readonly Evidence[]): Map<string, number> 
   return byItem;
 }
 
+/** An item never shown comes first (one shown without an outcome has no evidence date, but it is not new); then the least recently used. */
 function chooseLeastRecent(
   candidates: readonly ExerciseSelectionItem[],
   usedAt: ReadonlyMap<string, number>,
+  seen: ReadonlySet<string>,
 ): ExerciseSelectionItem {
   return [...candidates].sort((left, right) =>
+    Number(seen.has(left.item.itemId)) - Number(seen.has(right.item.itemId)) ||
     (usedAt.get(left.item.itemId) ?? Number.NEGATIVE_INFINITY) -
       (usedAt.get(right.item.itemId) ?? Number.NEGATIVE_INFINITY) ||
     compareIds(left.item.itemId, right.item.itemId),
@@ -408,6 +411,7 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
   const candidate = chooseLeastRecent(
     candidates.filter(({ item }) => item.difficultyBand === selectedBand),
     mostRecentlyUsedAt(input.evidence),
+    seen,
   );
 
   return {
