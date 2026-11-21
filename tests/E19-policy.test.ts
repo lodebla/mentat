@@ -549,4 +549,19 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(stored.at(-1)).toMatchObject({ decision: { availability: 'no_new_item', blockedReason: 'no_new_item', requestedBand: 'hard', notes: ['no_new_item'] } });
     expect(await exerciseCount(other)).toBe(4);
   }, 1_200_000);
+
+  it('does not declare a background preparation queued on a target under review: the fallback says the verification is unavailable and nothing is queued', async () => {
+    const { id } = await newProject('Ripiego su target da rivedere');
+    const first = (await propose(id, null, 1))!;
+    await answer(id, first, { correct: true, difficulty: 'easy' });
+    // E18 marked the key: no automatic preparation starts there, the interactive request of a waiting learner stays possible.
+    await database.pool.query("INSERT INTO target_reviews (project_id, target_id, target_revision, level, chain, event_id, marked_at) VALUES ($1, 't1', '1', 1, '[]'::jsonb, $2, now())", [id, crypto.randomUUID()]);
+    const queued = (await preparations(id, 'hard')).length;
+    const second = (await propose(id, 'Più impegnativa, grazie.', 1))!;
+    const fallback = await selectionOf(id, second);
+    expect(fallback).toMatchObject({ requestedBand: 'hard', selectedBand: 'intermediate', availability: 'band_unavailable' });
+    expect(fallback.notes).toEqual(['difficulty_band_unavailable', 'verification_unavailable']);
+    await delay(1_000);
+    expect((await preparations(id, 'hard')).length).toBe(queued);
+  }, 900_000);
 });
