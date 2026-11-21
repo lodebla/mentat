@@ -49,6 +49,7 @@ export function AttachmentsView({ snapshot, client }: { snapshot: ProjectSnapsho
       {attachments.map((attachment) => <li key={attachment.attachmentId} data-testid={`attachment-${attachment.attachmentId}`}>
         {attachment.contentUrl ? <a href={attachment.contentUrl} download={attachment.name}>{attachment.name}</a> : attachment.name}
         {' '}— {attachment.logicalPath} · {statusLabels[attachment.status]} · {attachment.byteSize} byte
+        {attachment.status === 'deleted' && attachment.deletedAt && <> · cancellato il {dateFormat.format(new Date(attachment.deletedAt))}, il contenuto non c’è più</>}
         {attachment.status === 'archived' && attachment.restorableUntil && <> · ripristinabile fino al {dateFormat.format(new Date(attachment.restorableUntil))}</>}
         {attachment.status === 'active' && confirming?.attachmentId !== attachment.attachmentId && <> <button type="button" disabled={busy} onClick={() => void review(attachment.attachmentId)}>Archivia {attachment.name}</button></>}
         {attachment.status === 'archived' && attachment.restorableUntil && <> <button type="button" disabled={busy}

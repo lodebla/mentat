@@ -283,7 +283,8 @@ describe('G15: archive and restore are facts a subscriber sees, with exact refus
     await travel(1);
     const late = await restore(projectId, second!.attachmentId);
     expect(late.status).toBe(409);
-    expect(await late.json()).toMatchObject({ conflictType: 'attachment_restore_expired' });
-    expect((await attachmentsOf(projectId)).map((entry) => [entry.name, entry.status])).toEqual([['uno.md', 'active'], ['due.md', 'archived']]);
+    // With G16 the restart of `travel` runs the worker's sweep, which erases what is past the window: the refusal is the one of an erased file (the decision for a file still archived and expired is the engine's `expired`).
+    expect(await late.json()).toMatchObject({ conflictType: 'attachment_deleted' });
+    expect((await attachmentsOf(projectId)).map((entry) => [entry.name, entry.status])).toEqual([['uno.md', 'active'], ['due.md', 'deleted']]);
   }, 900_000);
 });
