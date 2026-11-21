@@ -31,6 +31,8 @@ const scripts: ScriptedCall[][] = [];
 let holdDecisions = false;
 /** Every provider request body that reached the Tutor, in order. */
 const tutorRequests: string[] = [];
+/** While positive and no scripted call is left, the Tutor endpoint answers 503 (a provider outage), one per request. */
+let tutorOutages = 0;
 /** Requests of the background roles, with what each one was offered. */
 const roleRequests: { role: string; readTools: boolean; body: string }[] = [];
 
@@ -98,6 +100,12 @@ const provider = createServer((request, response) => {
       call = { name: 'submit_exercise_decision', args: holdDecisions ? { decision: 'hold', rationale: 'Ambiguo.', unresolvedSubstantialIssue: true, item: data.draft ?? {} } : { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: data.draft ?? {} } };
     } else {
       tutorRequests.push(body);
+      if (scripts.length === 0 && tutorOutages > 0) {
+        tutorOutages--;
+        response.writeHead(503, { 'content-type': 'application/json' });
+        response.end('{"error":"outage"}');
+        return;
+      }
       call = scripts.shift()?.[0] ?? explain('replica');
     }
     const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'local-test-model', choices: [{ index: 0, delta, finish_reason: finish }], ...(finish ? { usage: { prompt_tokens: 40, completion_tokens: 9, total_tokens: 49 } } : {}) })}\n\n`;
@@ -284,5 +292,41 @@ describe('FIX2E17: an archived source reaches the Tutor through no structured en
     for (const request of later) expect(request).not.toContain(NOTE_MARKER);
     // The history keeps the excerpt: the completed exercise still shows what it was built on.
     expect(JSON.stringify((await client.getExercise(projectId, exerciseId)).item?.codeExcerpts)).toContain(NOTE_MARKER);
+  }, 600_000);
+
+  it('a read kept from an attempt that failed is not reused with the excerpt after the archive', async () => {
+    const projectId = await approvedProject('Letture conservate');
+    const initial = await settledPreparations(projectId);
+    const first = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    await closeEasy(projectId, first.refs.exerciseId!);
+    const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' });
+    const sessionId = session.refs.sessionId!;
+    await say(projectId, sessionId, 1, 'Ecco i miei appunti', [file('appunti.md', NOTE_TEXT)]);
+    const attachment = (await client.getProject(projectId)).attachments![0]!;
+    const second = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    await settledPreparations(projectId, initial.length + 1);
+    await closeEasy(projectId, second.refs.exerciseId!);
+    const cited = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 })).refs.exerciseId!;
+    expect((await client.getExercise(projectId, cited)).item?.codeExcerpts).toMatchObject([{ source: { attachmentId: attachment.attachmentId } }]);
+    await closeEasy(projectId, cited);
+
+    // The Tutor reads the node (its recent evidence carries the excerpt: the source is still active), then the provider fails twice.
+    scripts.push([{ name: 'read_node', args: { conceptId: 'replica' } }]);
+    tutorOutages = 2;
+    const sentAt = tutorRequests.length;
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Leggi il nodo e spiega' });
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('failed');
+    expect(tutorRequests.slice(sentAt).filter((request) => request.includes('confirmedReads'))).not.toHaveLength(0);
+    expect((await database.pool.query("SELECT 1 FROM tutor_turns WHERE session_id=$1 AND confirmed_reads::text LIKE $2", [sessionId, `%${NOTE_MARKER}%`])).rowCount).toBe(1);
+
+    expect((await archive(projectId, attachment.attachmentId)).status).toBeLessThan(300);
+    const mark = tutorRequests.length;
+    scripts.push([explain('replica')]);
+    await client.retryTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).not.toBe('failed');
+    await expect.poll(() => tutorRequests.length, { timeout: 60_000 }).toBeGreaterThan(mark);
+    const later = tutorRequests.slice(mark);
+    expect(later.some((request) => request.includes('confirmedReads'))).toBe(true);
+    for (const request of later) expect(request).not.toContain(NOTE_MARKER);
   }, 600_000);
 });
