@@ -218,6 +218,8 @@ describe('V02 acceptance: contests and new revisions rebuild memory from the val
     await check(projectId, session, 't1', true);
     const before = await client.getProject(projectId);
     expect(memoryOf(before, 't1', '1')?.dueAt).toBeTruthy();
+    const mark = await lastSeq(projectId);
+    const past = await historical(projectId, mark);
 
     nextPatch = { operations: [{ type: 'update_target', targetId: 't1', change: { kind: 'same_objective', statement: 'Spiegare una LEFT JOIN e i suoi NULL', requiredLevel: 2 } }] };
     await client.requestRoadmapPatch(projectId, { commandId: newCommandId(), expectedRoadmapVersion: before.roadmap!.version, request: 'Precisa l’obiettivo sulle join' });
@@ -239,5 +241,11 @@ describe('V02 acceptance: contests and new revisions rebuild memory from the val
     expect(after.focus.availability.find((entry) => entry.conceptId === 'joins')!.learnedTargetCount)
       .toBe(before.focus.availability.find((entry) => entry.conceptId === 'joins')!.learnedTargetCount);
     expect(JSON.stringify(after.memory)).not.toMatch(/"verdict":"fail"/);
+    // The recalculation is a MemorySnapshot of its own, referring to the patch event; the read up to the earlier sequence is unchanged.
+    const applied = (await client.getProjectEventHistory(projectId, undefined, 100)).events.find((event) => event.type === 'roadmap_patch_applied')!;
+    const latest = await historical(projectId, applied.seq) as { memory: { targetId: string; targetRevision: string; eventId: string; memory: { status: string; dueAt?: string | null } }[] };
+    expect(latest.memory.find((entry) => entry.targetId === 't1' && entry.targetRevision === revision)).toMatchObject({ eventId: applied.eventId, memory: { status: 'unknown' } });
+    expect(latest.memory.find((entry) => entry.targetId === 't1' && entry.targetRevision === revision)!.memory.dueAt ?? null).toBeNull();
+    expect(await historical(projectId, mark)).toEqual(past);
   }, 600_000);
 });
