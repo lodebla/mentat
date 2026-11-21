@@ -76,7 +76,7 @@ export async function inactiveSourcePlaceholders(client: Pool | PoolClient, proj
   return new Map(rows.rows.flatMap((row) => { const placeholder = attachmentPlaceholder({ attachmentId: row.id, status: row.status, name: row.name }); return placeholder ? [[row.id, placeholder] as const] : []; }));
 }
 
-/** The same value with the text of every excerpt or citation of an inactive source replaced by its placeholder; nothing else changes. */
+/** The same value with the text of every excerpt, citation, read or search hit of an inactive source replaced by its placeholder; nothing else changes. */
 export function withoutInactiveSourceContent<T>(value: T, inactive: ReadonlyMap<string, string>): T {
   if (inactive.size === 0) return value;
   const walk = (node: unknown): unknown => {
@@ -86,7 +86,9 @@ export function withoutInactiveSourceContent<T>(value: T, inactive: ReadonlyMap<
     const source = entries.source;
     const attachmentId = typeof source === 'object' && source !== null && 'attachmentId' in source && typeof source.attachmentId === 'string' ? source.attachmentId.toLowerCase() : null;
     const placeholder = attachmentId ? inactive.get(attachmentId) : undefined;
-    return placeholder && typeof entries.content === 'string' ? { ...entries, content: placeholder } : entries;
+    if (!placeholder) return entries;
+    // `content` is an excerpt or a read; `line` is a hit of the code search.
+    return { ...entries, ...(typeof entries.content === 'string' ? { content: placeholder } : {}), ...(typeof entries.line === 'string' ? { line: placeholder } : {}) };
   };
   return walk(value) as T;
 }

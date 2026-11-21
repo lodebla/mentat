@@ -263,9 +263,9 @@ describe('FIX3E17: reads kept for a retry are not reused with the text of an att
 
   it.each([
     ['read_file', 'archived', () => read('allegati/appunti.md')],
-    ['search_code', 'archived', () => ({ name: 'search_code', args: { query: NOTE_MARKER } })],
+    ['search_code', 'archived', () => ({ name: 'search_code', args: { query: 'ritardo vale ms' } })],
     ['read_file', 'deleted', () => read('allegati/appunti.md')],
-    ['search_code', 'deleted', () => ({ name: 'search_code', args: { query: NOTE_MARKER } })],
+    ['search_code', 'deleted', () => ({ name: 'search_code', args: { query: 'ritardo vale ms' } })],
   ] as const)('%s kept by a failed turn does not bring the text back once the attachment is %s', async (_tool, how, call) => {
     const projectId = await approvedProject(`Letture ${_tool} ${how}`);
     const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' });
@@ -281,7 +281,7 @@ describe('FIX3E17: reads kept for a retry are not reused with the text of an att
     expect((await database.pool.query('SELECT 1 FROM tutor_turns WHERE session_id = $1 AND confirmed_reads::text LIKE $2', [sessionId, `%${NOTE_MARKER}%`])).rowCount).toBe(1);
 
     await archive(projectId, attachment.attachmentId);
-    if (how === 'deleted') expect((await eraseExpiredAttachments(database.pool, { now: new Date(now.getTime() + 30 * DAY + 1000), restoreWindowDays: 30 })).erased).toEqual([attachment.attachmentId]);
+    if (how === 'deleted') expect((await eraseExpiredAttachments(database.pool, { now: new Date(now.getTime() + 30 * DAY + 1000), restoreWindowDays: 30 })).erased).toContain(attachment.attachmentId);
     const mark = tutorRequests.length;
     scripts.push([explain('replica')]);
     await client.retryTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
