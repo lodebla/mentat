@@ -172,6 +172,17 @@ async function wholeHistory(projectId: string): Promise<string> {
   return pages.join('\n');
 }
 
+/** Every event of the public history, page by page: one page holds at most 100 (the original asked for 500, which the API refuses). */
+async function allEvents(projectId: string) {
+  const events = [];
+  for (let before: number | undefined; ;) {
+    const page = await client.getProjectEventHistory(projectId, before, 100);
+    events.push(...page.events);
+    if (page.nextBefore === null) return events;
+    before = page.nextBefore;
+  }
+}
+
 describe('G15 acceptance: archive warns, restore brings back the same attachment within thirty days, never past the limit or the deadline', () => {
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), 'mentat-g14-'));
@@ -304,12 +315,12 @@ describe('G15 acceptance: archive warns, restore brings back the same attachment
     const second = (await attachmentsOf(projectId)).find((entry) => entry.name === 'secondo.md')!;
 
     // 200 active bytes + 160 restored would exceed 300: refused, nothing changes.
-    const before = { attachments: await attachmentsOf(projectId), events: (await client.getProjectEventHistory(projectId, undefined, 500)).events.length };
+    const before = { attachments: await attachmentsOf(projectId), events: (await allEvents(projectId)).length };
     const refused = await restore(projectId, first.attachmentId);
     expect(refused.status).toBeGreaterThanOrEqual(400);
     expect(refused.status).toBeLessThan(500);
     expect(await attachmentsOf(projectId)).toEqual(before.attachments);
-    expect((await client.getProjectEventHistory(projectId, undefined, 500)).events.length).toBe(before.events);
+    expect((await allEvents(projectId)).length).toBe(before.events);
 
     // Both archived: each fits alone, both together would not. Two concurrent restores: exactly one wins.
     await client.archiveAttachment(projectId, { commandId: newCommandId(), attachmentId: second.attachmentId });
