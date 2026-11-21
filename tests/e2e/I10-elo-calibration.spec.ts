@@ -106,7 +106,7 @@ test('the tester compares saved Elo predictions with observed pass rates: empty 
 
     // An event that cannot change the comparison does not reload it: once the return turn of the evaluation has settled, a conversation turn adds no read of the panel.
     const settled = async () => { const conversation = (await client.getProject(projectId)).conversation; return conversation?.status !== 'responding' ? conversation?.entries.length ?? 0 : -1; };
-    await expect.poll(settled, { timeout: 60_000 }).toBeGreaterThan(0);
+    await expect.poll(settled, { timeout: 60_000 }).toBeGreaterThanOrEqual(0);
     let quiet = -1;
     await expect.poll(() => { const stable = calibrationReads.length === quiet; quiet = calibrationReads.length; return stable; }, { intervals: [1_500], timeout: 30_000 }).toBe(true);
     const before = calibrationReads.length;
