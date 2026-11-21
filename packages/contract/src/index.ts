@@ -829,6 +829,17 @@ export const ExercisePreparationRequestedSchema = Type.Object({
   status: Type.Literal('pending'),
   replacesItemId: Type.Optional(Type.String()),
 }, { additionalProperties: false });
+/** E18: a target × revision × level whose replacement lineage reached the contestation threshold: «target da rivedere». */
+export const TargetReviewSchema = Type.Object({
+  targetId: Type.String({ minLength: 1 }),
+  targetRevision: Type.String({ minLength: 1 }),
+  level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
+  threshold: Type.Integer({ minimum: 1 }),
+  /** The contested items of the lineage, oldest first, with the learner's reason when given. */
+  chain: Type.Array(Type.Object({ itemId: Type.String({ minLength: 1 }), reason: Type.Union([Type.String(), Type.Null()]), retiredAt: IsoDateTimeSchema }, { additionalProperties: false })),
+  markedAt: IsoDateTimeSchema,
+}, { additionalProperties: false });
+export type TargetReview = Static<typeof TargetReviewSchema>;
 
 export const ChoosePretestRequestSchema = Type.Object({
   commandId: UuidV7Schema,
@@ -1154,6 +1165,8 @@ export const ProjectSnapshotSchema = Type.Object(
     roadmapPatch: Type.Optional(RoadmapPatchViewSchema),
     excludeFromOtherProjectsSearch: Type.Optional(Type.Boolean()),
     exercisePreparations: Type.Optional(Type.Array(ExercisePreparationViewSchema)),
+    /** E18: «target da rivedere» — no automatic replacement is queued for these until a roadmap patch gives the target a new revision. */
+    targetReviews: Type.Optional(Type.Array(TargetReviewSchema)),
     exercises: Type.Optional(Type.Array(ExerciseViewSchema)),
     learning: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
     memory: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Unknown()))),
@@ -1258,6 +1271,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('attachment_archived', AttachmentArchivedSchema),
   confirmedProjectEventSchema('attachment_restored', AttachmentRestoredSchema),
   confirmedProjectEventSchema('exercise_item_retired', ExerciseItemRetiredSchema),
+  confirmedProjectEventSchema('exercise_target_review_required', TargetReviewSchema),
   confirmedProjectEventSchema('exercise_administered', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_answer_submitted', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_evaluation_contested', ExerciseViewSchema),
