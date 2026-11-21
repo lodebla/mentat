@@ -5,6 +5,7 @@ import type { AttachmentSourceRef, CodeCitation } from '@mentat/contract';
 
 interface Excluded { path: string; reason: RepositoryExclusionReason }
 interface File { path: string; kind: 'file' | 'alias'; alias_target_path: string | null; text: string }
+interface AttachmentSource { sourceKind: 'attachment'; attachmentId: string; digest: string; derivation: 'original' }
 interface AttachmentText { id: string; path: string; digest: string; text: string }
 
 export interface ActiveAttachment { readonly path: string; readonly name: string; readonly byteSize: number }
@@ -85,7 +86,9 @@ export function createRepositoryReader(pool: Pool | PoolClient, accountId: strin
     const endLine = Math.min(args.endLine ?? startLine + 299, startLine + 299, lines.length);
     if (startLine > lines.length) return { error: 'Intervallo fuori dal file', path: args.path };
     return { path: file.path, ...(file.targetPath ? { targetPath: file.targetPath } : {}), startLine, endLine,
-      content: lines.slice(startLine - 1, endLine).join('\n'), truncated: endLine < Math.min(args.endLine ?? lines.length, lines.length) };
+      content: lines.slice(startLine - 1, endLine).join('\n'), truncated: endLine < Math.min(args.endLine ?? lines.length, lines.length),
+      // Where the text came from, so that a result kept for a retry is recognised when the attachment is no longer active (never inferred from the path: a real file may live under `allegati/`).
+      ...(attached ? { source: { sourceKind: 'attachment' as const, attachmentId: attached.id, digest: attached.digest, derivation: 'original' as const } } : {}) };
   };
   const reader: RepositoryReader = {
     available: async () => (await excluded()) !== null,
@@ -134,8 +137,9 @@ export function createRepositoryReader(pool: Pool | PoolClient, accountId: strin
              AND ($4::text IS NULL OR f.path=$4 OR starts_with(f.path, $4 || '/'))
              AND c.search_text ${operator} $3 AND line.text ${operator} $3
            ORDER BY f.path, line.number LIMIT 50`, [accountId, projectId, pattern, args.path || null]) : { rows: [] };
-        const attached = await pool.query<{ path: string; line: string; lineNumber: number }>(
-          `SELECT a.logical_path AS path, line.text AS line, line.number::integer AS "lineNumber"
+        const attached = await pool.query<{ path: string; line: string; lineNumber: number; source: AttachmentSource }>(
+          `SELECT a.logical_path AS path, line.text AS line, line.number::integer AS "lineNumber",
+                  jsonb_build_object('sourceKind', 'attachment', 'attachmentId', a.id, 'digest', a.digest, 'derivation', 'original') AS source
            ${attachmentFrom}
            CROSS JOIN LATERAL unnest(string_to_array(c.search_text, E'\\n')) WITH ORDINALITY line(text, number)
            ${attachmentWhere}

@@ -780,6 +780,11 @@ export const AttachmentRestoredSchema = Type.Object({
   name: Type.String({ minLength: 1 }),
   restoredAt: IsoDateTimeSchema,
 }, { additionalProperties: false });
+export const AttachmentDeletedSchema = Type.Object({
+  attachmentId: UuidSchema,
+  name: Type.String({ minLength: 1 }),
+  deletedAt: IsoDateTimeSchema,
+}, { additionalProperties: false });
 export const AttachmentArchivedSchema = Type.Object({
   attachmentId: UuidSchema,
   name: Type.String({ minLength: 1 }),
@@ -959,12 +964,15 @@ export const AttachmentViewSchema = Type.Object({
   byteSize: Type.Integer({ minimum: 0 }),
   sentAt: IsoDateTimeSchema,
   messageEntryId: UuidSchema,
-  source: AttachmentSourceRefSchema,
+  /** Absent once the attachment is deleted: nothing is left to point at. */
+  source: Type.Optional(AttachmentSourceRefSchema),
   /** Present while the original exists: `GET` returns the exact bytes, as exportable data. */
   contentUrl: Type.Optional(Type.String({ minLength: 1 })),
   /** Archived attachments only: when it was archived and the last instant «Ripristina» is accepted. */
   archivedAt: Type.Optional(IsoDateTimeSchema),
   restorableUntil: Type.Optional(IsoDateTimeSchema),
+  /** Deleted attachments only: when the content was erased for good. Only id, name and dates are left. */
+  deletedAt: Type.Optional(IsoDateTimeSchema),
 }, { additionalProperties: false });
 export type AttachmentUpload = Static<typeof AttachmentUploadSchema>;
 export type AttachmentSourceRef = Static<typeof AttachmentSourceRefSchema>;
@@ -1274,6 +1282,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('exercise_preparation_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('attachment_archived', AttachmentArchivedSchema),
   confirmedProjectEventSchema('attachment_restored', AttachmentRestoredSchema),
+  confirmedProjectEventSchema('attachment_deleted', AttachmentDeletedSchema),
   confirmedProjectEventSchema('exercise_item_retired', ExerciseItemRetiredSchema),
   confirmedProjectEventSchema('exercise_target_review_required', TargetReviewSchema),
   confirmedProjectEventSchema('exercise_administered', ExerciseViewSchema),

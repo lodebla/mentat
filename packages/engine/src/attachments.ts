@@ -97,7 +97,7 @@ export const DEFAULT_RESTORE_WINDOW_DAYS = 30;
 
 export type AttachmentRestoreDecision =
   | { readonly kind: 'restorable' }
-  | { readonly kind: 'refused'; readonly reason: 'not_archived' | 'expired' | 'project_limit'; readonly message: string };
+  | { readonly kind: 'refused'; readonly reason: 'not_archived' | 'deleted' | 'expired' | 'project_limit'; readonly message: string };
 
 const DAY_MS = 86_400_000;
 
@@ -110,6 +110,7 @@ export function decideAttachmentRestore(
   limits: AttachmentRestoreLimits,
 ): AttachmentRestoreDecision {
   const { attachment } = input;
+  if (attachment.status === 'deleted') return { kind: 'refused', reason: 'deleted', message: 'Il file è stato cancellato definitivamente: non può essere ripristinato.' };
   if (attachment.status !== 'archived' || attachment.archivedAt === null) return { kind: 'refused', reason: 'not_archived', message: 'Solo un allegato archiviato può essere ripristinato.' };
   if (input.now.getTime() > attachment.archivedAt.getTime() + limits.restoreWindowDays * DAY_MS) {
     return { kind: 'refused', reason: 'expired', message: `Sono passati più di ${limits.restoreWindowDays} giorni dall’archiviazione: il file non può più essere ripristinato.` };
