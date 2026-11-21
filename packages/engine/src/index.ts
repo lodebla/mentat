@@ -129,6 +129,7 @@ export {
   ReviewerVerdictSchema,
   convertCriteriaToOutcome,
   evaluateReviewerVerdict,
+  normalizeCitation,
   scoreClosedAnswer,
   validateExerciseItem,
 } from './exercises';

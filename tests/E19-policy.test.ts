@@ -489,4 +489,62 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(JSON.stringify(await selectionOf(id, second))).not.toContain('sfida davvero');
     expect(await copiesOf(id, 'sfida davvero')).toBe(0);
   }, 900_000);
+
+  /** Takes every admitted level 1 item of t1 out of the pool (a retirement is a fact the selection already honours). */
+  async function retireLevelOneItems(id: string): Promise<void> {
+    await database.pool.query(
+      `INSERT INTO exercise_item_retirements (project_id, item_id, work_id, reason, note, target_id, target_revision, level, retired_at)
+       SELECT project_id, item_id, work_id, 'manual', 'test', target_id, target_revision, level, now() FROM exercise_preparations
+       WHERE project_id=$1 AND status='admitted' AND target_id='t1' AND level=1 AND item_id IS NOT NULL`, [id]);
+  }
+  const blocksOf = async (id: string) => (await database.pool.query<{ tutor_turn_id: string | null; session_id: string | null; decision: Record<string, unknown> }>(
+    'SELECT tutor_turn_id, session_id, decision FROM exercise_selection_blocks WHERE project_id=$1 ORDER BY seq, id', [id])).rows;
+
+  it('keeps the learner request through the preparation that follows: a verified request frees the block and the exercise is administered with that decision', async () => {
+    const { id } = await newProject('Richiesta nella preparazione');
+    const first = (await propose(id, null, 1))!;
+    await answer(id, first, { correct: false, difficulty: 'very_hard' });
+    const second = (await propose(id, 'Un altro tentativo.', 1))!;
+    await answer(id, second, { correct: false, difficulty: 'very_hard' });
+    // Two non-passes: blocked. Nothing in the pool is eligible any more, so the request asks for a preparation instead of an immediate item.
+    await retireLevelOneItems(id);
+    expect(await propose(id, 'Vorrei qualcosa di più leggero, per favore.', 1, { kind: 'less_load', quote: 'qualcosa di più leggero' })).toBeNull();
+    const administered = await eventually(async () => ((await client.getProject(id)).exercises ?? []), (rows) => rows.length === 3, 'The prepared exercise was not administered.');
+    const selection = await selectionOf(id, administered[2]!.exerciseId);
+    expect(selection).toMatchObject({ ruleApplied: 'learner_less_load', requestedBand: 'easy', learnerRequest: { status: 'verified', kind: 'less_load', quote: 'qualcosa di più leggero' } });
+    expect(selection.notes).toContain('persistent_error_cleared_by_request');
+  }, 900_000);
+
+  it('stores the decision of every block (a persistent error, no new item) as a durable fact, without any administration', async () => {
+    const { id } = await newProject('Decisioni di blocco');
+    const first = (await propose(id, null, 1))!;
+    await answer(id, first, { correct: false, difficulty: 'very_hard' });
+    const second = (await propose(id, 'Un altro tentativo.', 1))!;
+    await answer(id, second, { correct: false, difficulty: 'very_hard' });
+    expect(await blocksOf(id)).toEqual([]);
+    expect(await propose(id, 'Ci provo ancora.', 1)).toBeNull();
+    expect(await exerciseCount(id)).toBe(2);
+    const [persistent] = await eventually(() => blocksOf(id), (rows) => rows.length >= 1, 'The block was not stored.');
+    expect(persistent).toMatchObject({ decision: { policyVersion: 'productive-difficulty-v2', targetId: 't1', level: 1, ruleApplied: 'persistent_error_blocked', availability: null, blockedReason: 'persistent_error' } });
+    expect(persistent!.tutor_turn_id).not.toBeNull();
+    expect((persistent!.decision.recentEvidenceIds as string[]).length).toBe(2);
+    expect(JSON.stringify(persistent!.decision)).not.toMatch(/elo|rating/i);
+
+    // A satisfied target at the hard ceiling with nothing else eligible: «no new item», told apart from an unavailable verification.
+    const { id: other } = await newProject('Nessun nuovo esercizio');
+    const one = (await propose(other, null, 1))!;
+    await answer(other, one, { correct: true, difficulty: 'easy' });
+    const two = (await propose(other, 'Più difficile.', 1))!;
+    await eventually(() => admittedItems(other, 'hard'), (rows) => rows.length === 1, 'The hard item was not prepared.');
+    await answer(other, two, { correct: true, difficulty: 'easy' });
+    const three = (await propose(other, 'Ancora più difficile.', 1))!;
+    await answer(other, three, { correct: true, difficulty: 'easy' });
+    const level2 = (await propose(other, 'Vediamo il livello 2.', 2))!;
+    await answer(other, level2, { correct: true, difficulty: 'effortful' });
+    await retireLevelOneItems(other);
+    expect(await propose(other, 'Facile anche questa.', 1)).toBeNull();
+    const stored = await eventually(() => blocksOf(other), (rows) => rows.length >= 1, 'The no-new-item block was not stored.');
+    expect(stored.at(-1)).toMatchObject({ decision: { availability: 'no_new_item', blockedReason: 'no_new_item', requestedBand: 'hard', notes: ['no_new_item'] } });
+    expect(await exerciseCount(other)).toBe(4);
+  }, 1_200_000);
 });
