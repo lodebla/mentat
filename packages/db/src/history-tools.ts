@@ -182,24 +182,38 @@ export async function readHistory(client: Queryable, caller: HistoryCaller, inpu
   const own = found.project_id === caller.projectId;
   const limit = clamp(input.limit, caller.limits.readDefault, caller.limits.readMax);
   const backwards = input.after === undefined;
-  const page = await client.query<{ id: string; seq: number; author: 'learner' | 'tutor'; text: string; action: string | null; turn_id: string | null; reply_to_entry_id: string | null; at: Date | null }>(
-    `SELECT * FROM (
-       SELECT e.id, e.seq, e.author, e.text, e.action, e.turn_id, e.reply_to_entry_id, ev.occurred_at AS at
+  // One ordered log of messages and outcomes: the limit and the cursors apply to it as a whole, so an outcome is never between two pages.
+  const log = `SELECT * FROM (
+       SELECT 'message' AS kind, e.seq, e.id, e.author, e.text, e.action, e.turn_id, e.reply_to_entry_id, ev.occurred_at AS at, NULL::text AS target_id, NULL::int AS level, NULL::text AS outcome, NULL::boolean AS dont_know
        FROM tutor_entries e LEFT JOIN project_events ev ON ev.project_id = e.project_id AND ev.seq = e.seq
-       WHERE e.session_id = $1 AND ${VISIBLE_ENTRY} AND ($2::int IS NULL OR e.seq < $2) AND ($3::int IS NULL OR e.seq > $3)
-       ORDER BY CASE WHEN $4 THEN e.seq END DESC, e.seq ASC LIMIT $5
+       WHERE e.session_id = $1 AND ${VISIBLE_ENTRY}
+       UNION ALL
+       SELECT 'outcome', ev.seq, a.id, NULL, NULL, NULL, NULL, NULL, a.answered_at, a.target_id::text, (a.item->>'level')::int, x.outcome::text, (a.answer->>'kind' = 'dont_know')
+       FROM exercise_administrations a
+       JOIN exercise_evidences x ON x.exercise_id = a.id
+       JOIN project_events ev ON ev.event_id = a.answer_event_id
+       WHERE a.session_id = $1 AND a.evaluation_status = 'evaluated'
+     ) stream`;
+  const page = await client.query<{ kind: 'message' | 'outcome'; id: string; seq: number; author: 'learner' | 'tutor' | null; text: string | null; action: string | null; turn_id: string | null; reply_to_entry_id: string | null; at: Date | null;
+    target_id: string | null; level: number | null; outcome: string | null; dont_know: boolean | null }>(
+    `SELECT * FROM (
+       SELECT * FROM (${log}) log WHERE ($2::int IS NULL OR seq < $2) AND ($3::int IS NULL OR seq > $3)
+       ORDER BY CASE WHEN $4 THEN seq END DESC, seq ASC LIMIT $5
      ) page ORDER BY seq`,
     [found.id, input.before ?? null, input.after ?? null, backwards, limit + 1],
   );
   const more = page.rows.length > limit;
   // One extra row says whether another page exists; it is dropped from the end the reader is moving away from.
   const rows = more ? (backwards ? page.rows.slice(1) : page.rows.slice(0, limit)) : page.rows;
-  const attachments = await readEntryAttachments(client, rows.map((row) => row.id));
-  const turns = rows.some((row) => row.turn_id) ? await client.query<{ id: string; read_sources: string[] }>(
-    'SELECT id, read_sources FROM tutor_turns WHERE id = ANY($1::uuid[])', [rows.flatMap((row) => (row.turn_id ? [row.turn_id] : []))]) : { rows: [] };
+  const messages = rows.filter((row) => row.kind === 'message');
+  const attachments = await readEntryAttachments(client, messages.map((row) => row.id));
+  const turns = messages.some((row) => row.turn_id) ? await client.query<{ id: string; read_sources: string[] }>(
+    'SELECT id, read_sources FROM tutor_turns WHERE id = ANY($1::uuid[])', [messages.flatMap((row) => (row.turn_id ? [row.turn_id] : []))]) : { rows: [] };
   const reads = new Map(turns.rows.map((turn) => [turn.id, turn.read_sources]));
   const placeholder = (attachment: SummaryAttachment): string => attachmentPlaceholder(attachment) ?? `[allegato: ${attachment.name}]`;
+  const labels: Record<string, string> = { pass: 'Corretta', partial: 'In parte', fail: 'Errata' };
   const items: HistoryItem[] = rows.map((row) => {
+    if (row.kind === 'outcome') return { kind: 'outcome', seq: Number(row.seq), at: iso(row.at), targetId: row.target_id, level: row.level, result: row.dont_know ? 'Non lo so' : labels[row.outcome ?? ''] ?? row.outcome };
     const sent = attachments.get(row.id) ?? [];
     const sources = row.turn_id && row.author === 'tutor' ? reads.get(row.turn_id) ?? [] : [];
     const foreignReads = sources.flatMap((source) => { const kind = sourceKind(source); return kind ? [foreignSource(found.topic, found.node_id, kind)] : []; });
@@ -213,23 +227,8 @@ export async function readHistory(client: Queryable, caller: HistoryCaller, inpu
   });
   const first = rows[0];
   const last = rows.at(-1);
-  if (first && last) {
-    const outcomes = await client.query<{ seq: number; at: Date; target_id: string; level: number; outcome: string; dont_know: boolean }>(
-      `SELECT ev.seq, a.answered_at AS at, a.target_id, (a.item->>'level')::int AS level, x.outcome, (a.answer->>'kind' = 'dont_know') AS dont_know
-       FROM exercise_administrations a
-       JOIN exercise_evidences x ON x.exercise_id = a.id
-       JOIN project_events ev ON ev.event_id = a.answer_event_id
-       WHERE a.session_id = $1 AND a.evaluation_status = 'evaluated' AND ev.seq BETWEEN $2 AND $3`,
-      [found.id, first.seq, last.seq],
-    );
-    const labels: Record<string, string> = { pass: 'Corretta', partial: 'In parte', fail: 'Errata' };
-    for (const row of outcomes.rows) {
-      items.push({ kind: 'outcome', seq: Number(row.seq), at: iso(row.at), targetId: row.target_id, level: row.level, result: row.dont_know ? 'Non lo so' : labels[row.outcome] ?? row.outcome });
-    }
-    items.sort((left, right) => left.seq - right.seq);
-  }
-  const hasEarlier = backwards ? more : (first ? (await client.query(`SELECT 1 FROM tutor_entries e WHERE e.session_id = $1 AND ${VISIBLE_ENTRY} AND e.seq < $2 LIMIT 1`, [found.id, first.seq])).rowCount === 1 : false);
-  const hasLater = !backwards ? more : (last ? (await client.query(`SELECT 1 FROM tutor_entries e WHERE e.session_id = $1 AND ${VISIBLE_ENTRY} AND e.seq > $2 LIMIT 1`, [found.id, last.seq])).rowCount === 1 : false);
+  const hasEarlier = backwards ? more : (first ? (await client.query(`SELECT 1 FROM (${log}) log WHERE seq < $2 LIMIT 1`, [found.id, first.seq])).rowCount === 1 : false);
+  const hasLater = !backwards ? more : (last ? (await client.query(`SELECT 1 FROM (${log}) log WHERE seq > $2 LIMIT 1`, [found.id, last.seq])).rowCount === 1 : false);
   return {
     session: { sessionId: found.id, projectId: found.project_id, project: found.topic, nodeId: found.node_id, startedAt: found.started_at.toISOString(), endedAt: iso(found.suspended_at) },
     items,
@@ -238,11 +237,15 @@ export async function readHistory(client: Queryable, caller: HistoryCaller, inpu
   };
 }
 
-/** What a history call shows the learner while the Tutor reads: «il progetto "X"», «la sessione del 3 novembre», «lo storico». */
+/**
+ * What a history call shows the learner while the Tutor reads: «il progetto "X"», «la sessione del 3 novembre», «lo storico».
+ * A session the reading cannot reach (another account's, excluded, archived, missing) is described the same way: the label never names it.
+ */
 export async function describeHistoryRead(client: Queryable, caller: HistoryCaller, tool: 'list_sessions' | 'search_history' | 'read_history', args: { scope?: string; query?: string; sessionId?: string }): Promise<string> {
   if (tool === 'read_history' && args.sessionId && UUID.test(args.sessionId)) {
     const session = await client.query<{ started_at: Date; topic: string; project_id: string }>(
-      'SELECT s.started_at, p.topic, s.project_id FROM learning_sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = $1 AND p.account_id = $2', [args.sessionId, caller.accountId]);
+      `SELECT s.started_at, p.topic, s.project_id FROM learning_sessions s JOIN projects p ON p.id = s.project_id
+       WHERE s.id = $1 AND p.account_id = $2 AND (p.id = $3 OR (NOT p.exclude_from_other_projects_search AND ${NOT_ARCHIVED}))`, [args.sessionId, caller.accountId, caller.projectId]);
     const row = session.rows[0];
     if (!row) return 'storico:una sessione passata';
     const day = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(row.started_at);

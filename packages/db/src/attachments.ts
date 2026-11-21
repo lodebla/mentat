@@ -16,6 +16,8 @@ export interface ProjectAttachmentView {
   readonly messageEntryId: string;
   readonly source: { readonly sourceKind: 'attachment'; readonly attachmentId: string; readonly digest: string; readonly derivation: 'original' };
   readonly contentUrl?: string;
+  readonly archivedAt?: string;
+  readonly restorableUntil?: string;
 }
 
 /** Caller holds the project row lock, so concurrent messages see each other's active bytes and paths. */
@@ -53,11 +55,11 @@ export async function storeMessageAttachments(client: PoolClient, input: {
 }
 
 /** The «Allegati» view and the permanent fact; both are absent from snapshots of projects that never had attachments. */
-export async function readProjectAttachments(client: Queryable, projectId: string): Promise<{ attachments?: ProjectAttachmentView[]; hadAttachments?: true }> {
+export async function readProjectAttachments(client: Queryable, projectId: string, restoreWindowDays: number): Promise<{ attachments?: ProjectAttachmentView[]; hadAttachments?: true }> {
   const fact = await client.query<{ had: boolean }>('SELECT first_attachment_at IS NOT NULL AS had FROM projects WHERE id = $1', [projectId]);
   if (!fact.rows[0]?.had) return {};
-  const rows = await client.query<{ id: string; name: string; logical_path: string; status: ProjectAttachmentView['status']; byte_size: number; sent_at: Date; message_entry_id: string; digest: string }>(
-    `SELECT id, name, logical_path, status, byte_size, sent_at, message_entry_id, digest
+  const rows = await client.query<{ id: string; name: string; logical_path: string; status: ProjectAttachmentView['status']; byte_size: number; sent_at: Date; message_entry_id: string; digest: string; archived_at: Date | null }>(
+    `SELECT id, name, logical_path, status, byte_size, sent_at, message_entry_id, digest, archived_at
      FROM project_attachments WHERE project_id = $1 ORDER BY sent_at, command_id, position`, [projectId]);
   return {
     hadAttachments: true,
@@ -65,6 +67,7 @@ export async function readProjectAttachments(client: Queryable, projectId: strin
       attachmentId: row.id, name: row.name, logicalPath: row.logical_path, status: row.status, byteSize: row.byte_size,
       sentAt: row.sent_at.toISOString(), messageEntryId: row.message_entry_id,
       source: { sourceKind: 'attachment', attachmentId: row.id, digest: row.digest, derivation: 'original' },
+      ...(row.status === 'archived' && row.archived_at ? { archivedAt: row.archived_at.toISOString(), restorableUntil: new Date(row.archived_at.getTime() + restoreWindowDays * 86_400_000).toISOString() } : {}),
       ...(row.status === 'deleted' ? {} : { contentUrl: `/api/projects/${projectId}/attachments/${row.id}/content` }),
     })),
   };
