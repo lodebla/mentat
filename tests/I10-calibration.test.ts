@@ -3,7 +3,7 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -153,6 +153,14 @@ describe('I10 Elo comparison: original predictions, exclusions, configurations',
    * Another administration of the same project built from the evaluated one (the harness serves a single item): the same facts under another prediction id,
    * with the changes a case asks for. Its update is the one of the original, so it counts exactly as that one would.
    */
+  const seeded: { administrations: string[]; projects: string[] } = { administrations: [], projects: [] };
+  // What a test seeded is taken out when it ends: the next project is prepared by the same worker, on a database that holds only real facts.
+  afterEach(async () => {
+    await database.pool.query('DELETE FROM elo_recalculations WHERE project_id = ANY($1::uuid[])', [seeded.projects]);
+    await database.pool.query('DELETE FROM exercise_administrations WHERE id = ANY($1::uuid[])', [seeded.administrations]);
+    seeded.administrations = [];
+    seeded.projects = [];
+  });
   async function sibling(exerciseId: string, changes: { level?: number; policyVersion?: string; update?: object }): Promise<string> {
     const copy = crypto.randomUUID();
     const connection = await database.pool.connect();
@@ -169,6 +177,7 @@ describe('I10 Elo comparison: original predictions, exclusions, configurations',
     } finally {
       connection.release();
     }
+    seeded.administrations.push(copy);
     return copy;
   }
 
@@ -203,6 +212,7 @@ describe('I10 Elo comparison: original predictions, exclusions, configurations',
     // The update claims another prediction was used; recalculations list the evidence again under other figures and other predictions.
     await database.pool.query(`UPDATE exercise_administrations SET elo_update = elo_update || $2::jsonb WHERE id = $1`,
       [exerciseId, JSON.stringify({ predictionUsedForUpdate: { sourcePredictionId: 'other', predictedAt: '2026-01-01T00:00:00.000Z', predictionKind: 'pass_probability', predictedValue: 0.99, guessingProbability: 0.25, learnerRatingAtPrediction: 1000, itemDifficultyAtPrediction: 1000 } })]);
+    seeded.projects.push(id);
     const top = (await database.pool.query<{ seq: number }>('SELECT max(seq)::int AS seq FROM project_events WHERE project_id = $1', [id])).rows[0]!.seq;
     for (let index = 1; index <= 5; index += 1) {
       const recalculationId = crypto.randomUUID();
