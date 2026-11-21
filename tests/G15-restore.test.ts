@@ -13,7 +13,6 @@ import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from
 
 type ScriptedCall = { name: string; args: object };
 const NOTE_MARKER = 'appuntoRitardo_77e1';
-const NOTE_TEXT = `# Appunti\nil ritardo vale ms * 3 (${NOTE_MARKER})\nterza riga\n`;
 const OLD_MARKER = 'versioneVecchia_aa11';
 const DAY = 86_400_000;
 /** The instant every process reads at its start: moving it needs `environment.restart()`. */
@@ -135,23 +134,6 @@ async function approvedProject(topic: string): Promise<string> {
   const proposed = await client.getProject(projectId);
   await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
   return projectId;
-}
-
-async function settledPreparations(projectId: string, atLeast = 1) {
-  await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.length ?? 0, { timeout: 60_000 }).toBeGreaterThanOrEqual(atLeast);
-  await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.every((entry) => entry.status !== 'pending'), { timeout: 120_000 }).toBe(true);
-  return (await client.getProject(projectId)).exercisePreparations ?? [];
-}
-
-async function closeEasy(projectId: string, exerciseId: string): Promise<void> {
-  await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
-  await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
-  await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 30_000 }).toBe('evaluated');
-}
-
-async function poolItems(projectId: string): Promise<Map<string, unknown>> {
-  const rows = await database.pool.query<{ work_id: string; final_item: unknown }>("SELECT work_id, final_item FROM exercise_preparations WHERE project_id=$1 AND status='admitted' ORDER BY work_id", [projectId]);
-  return new Map(rows.rows.map((row) => [row.work_id, row.final_item]));
 }
 
 /** Every public event of the project, all pages of the history. */

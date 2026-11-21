@@ -160,18 +160,6 @@ async function poolItems(projectId: string): Promise<Map<string, unknown>> {
   return new Map(rows.rows.map((row) => [row.work_id, row.final_item]));
 }
 
-/** Every public event of the project, all pages of the history. */
-async function wholeHistory(projectId: string): Promise<string> {
-  const pages: string[] = [];
-  for (let before: number | undefined; ;) {
-    const page = await client.getProjectEventHistory(projectId, before, 100);
-    pages.push(JSON.stringify(page.events));
-    if (page.nextBefore === null) break;
-    before = page.nextBefore;
-  }
-  return pages.join('\n');
-}
-
 /** Every event of the public history, page by page: one page holds at most 100 (the original asked for 500, which the API refuses). */
 async function allEvents(projectId: string) {
   const events = [];
@@ -269,7 +257,7 @@ describe('G15 acceptance: archive warns, restore brings back the same attachment
   }
 
   it('warns with count, kept history and the thirty days, then restores the same attachment without reinstating retired items', async () => {
-    const { projectId, attachment } = await citedAttachment('Archiviare e ripristinare');
+    const { projectId, attachment, opened } = await citedAttachment('Archiviare e ripristinare');
     const preview = await client.getAttachmentArchiveImpact(projectId, attachment.attachmentId);
     expect(preview.replacedExercises).toBeGreaterThan(0);
     expect(preview.notice).toContain(String(preview.replacedExercises));
@@ -297,9 +285,11 @@ describe('G15 acceptance: archive warns, restore brings back the same attachment
     expect(retiredAfter).toEqual(expect.arrayContaining(retiredBefore));
     expect(retiredAfter).toHaveLength(retiredBefore.length);
 
-    // The restored attachment is offered again to later generations.
+    // The restored attachment is offered again to later generations. The exercise opened at archive time is closed first: while it stays open
+    // no new administration is possible, hence no new generation (the original did not close it, and swallowed the refusal).
+    await closeEasy(projectId, opened);
     const mark = roleRequests.length;
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 }).catch(() => null);
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
     await expect.poll(() => roleRequests.slice(mark).some((request) => request.role === 'generator'
       && (userInput((JSON.parse(request.body) as { messages: { role: string; content: unknown }[] }).messages).attachments ?? []).some((entry) => entry.path === attachment.logicalPath)), { timeout: 120_000 }).toBe(true);
   }, 900_000);
