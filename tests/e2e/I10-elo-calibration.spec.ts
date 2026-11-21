@@ -63,7 +63,7 @@ test('the tester compares saved Elo predictions with observed pass rates: empty 
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
-    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+    const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
     await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
     await expect.poll(async () => ((await client.getProject(projectId)).exercisePreparations ?? []).filter((entry) => entry.status === 'admitted').length).toBeGreaterThan(0);
     await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
@@ -78,6 +78,11 @@ test('the tester compares saved Elo predictions with observed pass rates: empty 
     const panel = page.getByTestId(`tester-elo-calibration-${projectId}`);
     await expect(panel).toBeVisible();
     await expect(page.getByTestId('tester-elo-calibration-empty')).toContainText('Nessun caso da confrontare');
+    // The administration has a saved prediction, and the I04 panel next to it shows it: the message does not deny it.
+    await expect(page.getByTestId(`tester-elo-administration-${exerciseId}`)).toBeVisible();
+    await expect(page.getByTestId('tester-elo-calibration-empty')).not.toContainText('non ci sono ancora somministrazioni');
+    const calibrationReads: string[] = [];
+    page.on('request', (request) => { if (request.method() === 'GET' && request.url().endsWith(`/api/projects/${projectId}/tester/elo-calibration`)) calibrationReads.push(request.url()); });
 
     // One evaluated pass: its saved prediction, the observed frequency, the size and the declared insufficiency.
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['left'] } } });
@@ -93,11 +98,26 @@ test('the tester compares saved Elo predictions with observed pass rates: empty 
     await expect(row).toContainText('100%');
     await expect(row).toContainText('campione insufficiente');
     await expect(page.getByTestId('tester-elo-calibration-empty')).toHaveCount(0);
+    // The ends of each range are said in words: the lower one is included, the upper one is not, except the last range that reaches 100%.
+    const lowest = calibration.buckets.find((entry) => entry.range[0] === 0)!;
+    const highest = calibration.buckets.find((entry) => entry.range[1] === 1)!;
+    await expect(page.getByTestId(`tester-elo-calibration-bucket-1-${lowest.range[0]}`)).toContainText('da 0% (incluso) a meno di 20%');
+    await expect(page.getByTestId(`tester-elo-calibration-bucket-1-${highest.range[0]}`)).toContainText('da 80% (incluso) a 100% (incluso)');
+
+    // An event that cannot change the comparison does not reload it: a conversation turn adds no read of the panel.
+    let quiet = -1;
+    await expect.poll(() => { const stable = calibrationReads.length === quiet; quiet = calibrationReads.length; return stable; }, { intervals: [1_500], timeout: 30_000 }).toBe(true);
+    const before = calibrationReads.length;
+    await client.startTutor(projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1 });
+    await expect(page.getByText('Parliamo delle join.').first()).toBeVisible();
+    await page.waitForTimeout(1_500);
+    expect(calibrationReads.length).toBe(before);
 
     // A contest takes the evidence out of the sample as invalid, not as a failure.
     const contested = await fetch(`${new URL(page.url()).origin}/api/projects/${projectId}/commands/contest_evaluation`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ commandId: newCommandId(), exerciseId }) });
     expect(contested.status).toBeLessThan(300);
     await expect(page.getByTestId('tester-elo-calibration-excluded')).toContainText('prove non valide 1');
+    expect(calibrationReads.length).toBeGreaterThan(before);
     await expect(group).toContainText('0 casi misurati');
     await expect(row).toContainText('nessun caso');
 
