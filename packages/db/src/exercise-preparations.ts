@@ -26,14 +26,16 @@ async function lastPreparation(client: PoolClient, key: { projectId: string; tar
 }
 
 /**
- * The preparations a request cannot queue: the last one ended in `hold` or failed (only the learner's explicit action repeats it). An
- * interactive request decides as `requestExercisePreparation`: on a key under review a pending replacement does not count.
+ * The preparations a request cannot queue: the last one ended in `hold` or failed (only the learner's explicit action repeats it). On a key
+ * under review (E18) no background preparation starts for any band: the selection must say so, not declare one queued. An interactive
+ * request decides as `requestExercisePreparation`: on a key under review a pending replacement does not count.
  */
 export async function blockedPreparations(client: PoolClient, key: { projectId: string; targetId: string; targetRevision: string; level: number }): Promise<{ interactive: boolean; bands: ExerciseDifficultyBand[] }> {
   const blocked = (rows: { status: string }[]) => rows[0] !== undefined && (rows[0].status === 'hold' || rows[0].status === 'failed');
   const bands: ExerciseDifficultyBand[] = [];
-  for (const band of ['easy', 'intermediate', 'hard'] as const) if (blocked((await lastPreparation(client, key, band, false)).rows)) bands.push(band);
-  return { interactive: blocked((await lastPreparation(client, key, null, true, await isTargetUnderReview(client, key))).rows), bands };
+  const underReview = await isTargetUnderReview(client, key);
+  for (const band of ['easy', 'intermediate', 'hard'] as const) if (underReview || blocked((await lastPreparation(client, key, band, false)).rows)) bands.push(band);
+  return { interactive: blocked((await lastPreparation(client, key, null, true, underReview)).rows), bands };
 }
 
 /** Caller holds the project lock. Failed automatic work is never silently retried. */

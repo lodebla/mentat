@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { appendProjectEvent } from './assessment';
-import { reconstructMemory, type RoadmapStructure } from '@mentat/engine';
+import { normalizeCitation, reconstructMemory, type RoadmapStructure } from '@mentat/engine';
 import { calculateProjectLearning, persistProjectLearning, readMemoryObservations } from './learning-progress';
 
 export type ErasureObjectType = 'project' | 'session';
@@ -54,6 +54,15 @@ function redactEvidenceReferences(value: unknown, deleted: ReadonlySet<string>, 
 
 const ERASED_QUOTE = 'cancellato su richiesta';
 
+/**
+ * The verification of a quote accepts it through `normalizeCitation` (case, punctuation, spaces): so does the erasure, or a quote the code
+ * accepted would survive the message it came from. An empty normalized quote names no words.
+ */
+function quoteIsIn(quote: string, erasedTexts: readonly string[]): boolean {
+  const normalized = normalizeCitation(quote);
+  return normalized.length > 0 && erasedTexts.some((text) => normalizeCitation(text).includes(normalized));
+}
+
 /** A selection decision (and a public view of it) keeps the words the learner quoted: when the message goes, so does the quote. */
 function redactLearnerQuotes(value: unknown, erasedTexts: readonly string[]): { value: unknown; changed: boolean } {
   if (Array.isArray(value)) {
@@ -64,7 +73,7 @@ function redactLearnerQuotes(value: unknown, erasedTexts: readonly string[]): { 
     let changed = false;
     const entries = Object.entries(value).map(([key, entry]) => {
       if (key === 'learnerRequest' && entry && typeof entry === 'object' && typeof (entry as { quote?: unknown }).quote === 'string'
-        && erasedTexts.some((text) => text.toLowerCase().includes((entry as { quote: string }).quote.toLowerCase()))) {
+        && quoteIsIn((entry as { quote: string }).quote, erasedTexts)) {
         changed = true;
         return [key, { ...entry, quote: ERASED_QUOTE }];
       }
@@ -89,6 +98,29 @@ async function eraseSelectionCopies(client: PoolClient, projectIds: string[], ev
     const redacted = redactEvidenceReferences(row.selection_decision, evidenceIds);
     const unquoted = redactLearnerQuotes(redacted.value, erasedTexts);
     if (redacted.changed || unquoted.changed) await client.query('UPDATE exercise_administrations SET selection_decision = $2::jsonb WHERE id = $1', [row.id, JSON.stringify(unquoted.value)]);
+  }
+  // The decisions of the blocks (no administration holds them) name the same evidence and quote the same words.
+  const blocks = await client.query<{ id: string; decision: unknown }>('SELECT id, decision FROM exercise_selection_blocks WHERE project_id = ANY($1::uuid[])', [projectIds]);
+  for (const row of blocks.rows) {
+    const redacted = redactEvidenceReferences(row.decision, evidenceIds);
+    const unquoted = redactLearnerQuotes(redacted.value, erasedTexts);
+    if (redacted.changed || unquoted.changed) await client.query('UPDATE exercise_selection_blocks SET decision = $2::jsonb WHERE id = $1', [row.id, JSON.stringify(unquoted.value)]);
+  }
+  // A preparation that waits to administer an exercise keeps the quote of the request it will be selected with.
+  const continuations = await client.query<{ work_id: string; administration_request: unknown }>(
+    "SELECT work_id, administration_request FROM exercise_preparations WHERE project_id = ANY($1::uuid[]) AND administration_request::text LIKE '%learnerRequest%'", [projectIds],
+  );
+  for (const row of continuations.rows) {
+    const unquoted = redactLearnerQuotes(row.administration_request, erasedTexts);
+    if (unquoted.changed) await client.query('UPDATE exercise_preparations SET administration_request = $2::jsonb WHERE work_id = $1', [row.work_id, JSON.stringify(unquoted.value)]);
+  }
+  // The Tutor's accepted action is kept as the attempt's output with every argument, the quote among them. Measures, costs and identity stay.
+  const attempts = await client.query<{ id: string; raw_output: unknown }>(
+    "SELECT id, raw_output FROM provider_attempts WHERE tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id = ANY($1::uuid[])) AND raw_output::text LIKE '%learnerRequest%'", [projectIds],
+  );
+  for (const row of attempts.rows) {
+    const unquoted = redactLearnerQuotes(row.raw_output, erasedTexts);
+    if (unquoted.changed) await client.query('UPDATE provider_attempts SET raw_output = $2::jsonb WHERE id = $1', [row.id, JSON.stringify(unquoted.value)]);
   }
   const events = await client.query<{ event_id: string; data: unknown }>(
     "SELECT event_id, data FROM project_events WHERE project_id = ANY($1::uuid[]) AND data::text LIKE '%learnerRequest%'", [projectIds],
@@ -773,6 +805,7 @@ async function eraseSession(
   const affectedEventIds = [...new Set(affected.map((row) => row.event_id))];
   // Collected first: deleting the exercises cascades to the return turns and their entries, which own the messages (and so the attachments) they took over.
   const erasedAttachments = await sessionAttachments(client, sessionId);
+  const erasedMessages = await client.query<{ text: string }>("SELECT text FROM tutor_entries WHERE session_id=$1 AND author='learner'", [sessionId]);
   const sessionExercises = await client.query<{ id: string }>(
     'SELECT id FROM exercise_administrations WHERE session_id = $1',
     [sessionId],
@@ -875,7 +908,6 @@ async function eraseSession(
        AND (kind = 'chat' OR session_id = $2 OR source_entry_ids && COALESCE((SELECT array_agg(id) FROM tutor_entries WHERE session_id = $2), '{}'::uuid[]))`,
     [projectIds, sessionId],
   );
-  const erasedMessages = await client.query<{ text: string }>("SELECT text FROM tutor_entries WHERE session_id=$1 AND author='learner'", [sessionId]);
   await eraseSelectionCopies(client, projectIds, new Set(deletedEvidenceIds), erasedMessages.rows.map((row) => row.text));
   await client.query('DELETE FROM tutor_entries WHERE session_id=$1', [sessionId]);
   // Confirmed node reads can copy evidence from the erased session into another turn.
