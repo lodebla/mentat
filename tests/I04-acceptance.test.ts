@@ -70,17 +70,6 @@ async function administered(topic: string): Promise<{ id: string; sessionId: str
   return { id, sessionId, exerciseId: view.exercises![0]!.exerciseId };
 }
 
-/** Every event of the public history: one page holds at most 100 (the original called `getProjectEventHistory(id, undefined, 500)`). */
-async function allEvents(id: string) {
-  const events = [];
-  for (let before: number | undefined; ;) {
-    const page = await client.getProjectEventHistory(id, before, 100);
-    events.push(...page.events);
-    if (page.nextBefore === null) return events;
-    before = page.nextBefore;
-  }
-}
-
 describe('I04 acceptance: the tester reads Elo per target and rebuilds each update from its administration', () => {
   beforeAll(async () => {
     server = createServer((request, response) => {

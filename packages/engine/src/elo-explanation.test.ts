@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { applyEloUpdate, calculateEloPrediction, ELO_PRIOR, explainEloAdministration, eloRatingStatus, recalculateElo } from './index.js';
-import type { EloAdministrationFact, EloRatingState, Evidence, EvidenceVerdict, ExerciseItem } from './index.js';
+import type { EloRatingState, Evidence, EvidenceVerdict, ExerciseItem } from './index.js';
 
 const item: ExerciseItem = {
   itemId: 'item-1', knowledgeTarget: 't1', targetRevision: 1, difficultyBand: 'intermediate', memoryMeasurement: 'none', level: 1, type: 'multiple_choice',
