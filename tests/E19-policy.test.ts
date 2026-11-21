@@ -586,12 +586,7 @@ describe('E19 policy over the real signals of the trial', () => {
     const { id, first, second, evidenceIds } = await twoNonPassesThenRequestElsewhere('Blocco e cancellazione concorrente');
     expect(second).not.toBe(first);
     const accountId = (await database.pool.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id=$1', [id])).rows[0]!.account_id;
-    const turnId = (await database.pool.query<{ id: string }>("SELECT id FROM tutor_turns WHERE project_id=$1 AND status='completed' ORDER BY started_at LIMIT 1", [id])).rows[0]!.id;
-    const probe = (tutorTurnId?: string) => probeExerciseAdministration(database.pool, { accountId, projectId: id, conceptId: 'joins', targetId: 't1', level: 1, sessionId: second, ...(tutorTurnId ? { tutorTurnId } : {}), now: new Date() });
-    // A turn that is no longer current does not leave a decision behind.
-    expect(await probe(turnId)).toMatchObject({ available: false, reason: 'persistent_error' });
-    expect(await blocksOf(id)).toEqual([]);
-
+    const probe = () => probeExerciseAdministration(database.pool, { accountId, projectId: id, conceptId: 'joins', targetId: 't1', level: 1, sessionId: second, now: new Date() });
     await withInsertBarrier(async (release, blocked) => {
       const probing = probe();
       await blocked();
@@ -610,6 +605,14 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(rows).toHaveLength(1);
     for (const evidenceId of evidenceIds) expect(JSON.stringify(rows)).not.toContain(evidenceId);
     expect(await copiesOf(id, evidenceIds[0]!)).toBe(0);
+  }, 900_000);
+
+  it('does not keep the decision of a block asked by a Tutor turn that is no longer current', async () => {
+    const { id, second } = await twoNonPassesThenRequestElsewhere('Blocco di un turno concluso');
+    const accountId = (await database.pool.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id=$1', [id])).rows[0]!.account_id;
+    const turnId = (await database.pool.query<{ id: string }>("SELECT id FROM tutor_turns WHERE project_id=$1 AND status='completed' ORDER BY started_at LIMIT 1", [id])).rows[0]!.id;
+    expect(await probeExerciseAdministration(database.pool, { accountId, projectId: id, conceptId: 'joins', targetId: 't1', level: 1, sessionId: second, tutorTurnId: turnId, now: new Date() })).toMatchObject({ available: false, reason: 'persistent_error' });
+    expect(await blocksOf(id)).toEqual([]);
   }, 900_000);
 
   /** A request is verified against a message of the second session and its preparation is held; the second session is then erased. */
@@ -669,7 +672,6 @@ describe('E19 policy over the real signals of the trial', () => {
     const second = await newSession(id);
     expect(second).not.toBe(first);
     const known = await exerciseCount(id);
-    const requests = tutorRequests;
     tutorScript.length = 0;
     tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' }, learnerRequest: { kind: 'more_challenge', quote: 'sfida davvero più alta' } } }, ask);
     const hold = gate();
@@ -684,10 +686,11 @@ describe('E19 policy over the real signals of the trial', () => {
       tutorGate = null;
       hold.open();
     }
-    await turnDone(id, requests);
-    await eventually(async () => (await client.getProject(id)).conversation?.status, (status) => status === 'idle', 'The turn did not finish.');
+    // The erase superseded the turn the reply belongs to: the reply is discarded, and nothing of the erased words may remain with it.
+    await eventually(async () => Number((await database.pool.query<{ count: string }>("SELECT count(*) FROM tutor_turns WHERE project_id=$1 AND status IN ('accepted','running')", [id])).rows[0]!.count), (open) => open === 0, 'The turn did not end.');
+    await eventually(async () => Number((await database.pool.query<{ count: string }>("SELECT count(*) FROM provider_attempts WHERE status='sending' AND tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id=$1)", [id])).rows[0]!.count), (sending) => sending === 0, 'The attempt did not end.');
     expect(await copiesOf(id, 'sfida davvero')).toBe(0);
-    expect(await exerciseCount(id)).toBeGreaterThanOrEqual(known);
+    expect(await exerciseCount(id)).toBe(known);
   }, 900_000);
 
   it('stores the decision of every block (a persistent error, no new item) as a durable fact, without any administration', async () => {
