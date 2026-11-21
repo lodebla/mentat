@@ -98,7 +98,7 @@ export async function contestEvaluation(
     if (!view) throw new Error('The exercise view could not be built.');
     await appendProjectEvent(client, { projectId: input.projectId, eventId, type: 'exercise_evaluation_contested', now: input.now, causedBy: input.commandId, sessionId: exercise.session_id,
       refs: { exerciseId: exercise.id, evidenceId: evidence.id }, data: view });
-    const retirement = await retireContestedItem(client, { accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, itemId: item.itemId, reason, now: input.now, causedBy: input.commandId });
+    const retirement = await retireContestedItem(client, { accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, itemId: item.itemId, exerciseId: exercise.id, reason, now: input.now, causedBy: input.commandId });
     const receipt = completedReceipt(input, { exerciseId: exercise.id, evidenceId: evidence.id }, seq);
     await storeCommand(scope, receipt, seq, retirement.replacementWorkId);
     return { kind: 'completed', receipt, queueWorkId: retirement.replacementWorkId };

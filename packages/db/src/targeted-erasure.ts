@@ -50,6 +50,53 @@ function redactEvidenceReferences(value: unknown, deleted: ReadonlySet<string>, 
   return { value, changed: false };
 }
 
+const ERASED_QUOTE = 'cancellato su richiesta';
+
+/** A selection decision (and a public view of it) keeps the words the learner quoted: when the message goes, so does the quote. */
+function redactLearnerQuotes(value: unknown, erasedTexts: readonly string[]): { value: unknown; changed: boolean } {
+  if (Array.isArray(value)) {
+    const entries = value.map((entry) => redactLearnerQuotes(entry, erasedTexts));
+    return { value: entries.map((entry) => entry.value), changed: entries.some((entry) => entry.changed) };
+  }
+  if (value && typeof value === 'object') {
+    let changed = false;
+    const entries = Object.entries(value).map(([key, entry]) => {
+      if (key === 'learnerRequest' && entry && typeof entry === 'object' && typeof (entry as { quote?: unknown }).quote === 'string'
+        && erasedTexts.some((text) => text.toLowerCase().includes((entry as { quote: string }).quote.toLowerCase()))) {
+        changed = true;
+        return [key, { ...entry, quote: ERASED_QUOTE }];
+      }
+      const result = redactLearnerQuotes(entry, erasedTexts);
+      changed ||= result.changed;
+      return [key, result.value];
+    });
+    return { value: Object.fromEntries(entries), changed };
+  }
+  return { value, changed: false };
+}
+
+/**
+ * The decision stored with every other administration of the projects (and the events that show it) can name evidence of the erased
+ * session in its window and quote a message of it: both references go.
+ */
+async function eraseSelectionCopies(client: PoolClient, projectIds: string[], evidenceIds: ReadonlySet<string>, erasedTexts: readonly string[]): Promise<void> {
+  const administrations = await client.query<{ id: string; selection_decision: unknown }>(
+    'SELECT id, selection_decision FROM exercise_administrations WHERE project_id = ANY($1::uuid[]) AND selection_decision IS NOT NULL', [projectIds],
+  );
+  for (const row of administrations.rows) {
+    const redacted = redactEvidenceReferences(row.selection_decision, evidenceIds);
+    const unquoted = redactLearnerQuotes(redacted.value, erasedTexts);
+    if (redacted.changed || unquoted.changed) await client.query('UPDATE exercise_administrations SET selection_decision = $2::jsonb WHERE id = $1', [row.id, JSON.stringify(unquoted.value)]);
+  }
+  const events = await client.query<{ event_id: string; data: unknown }>(
+    "SELECT event_id, data FROM project_events WHERE project_id = ANY($1::uuid[]) AND data::text LIKE '%learnerRequest%'", [projectIds],
+  );
+  for (const row of events.rows) {
+    const unquoted = redactLearnerQuotes(row.data, erasedTexts);
+    if (unquoted.changed) await client.query('UPDATE project_events SET data = $2::jsonb WHERE event_id = $1', [row.event_id, JSON.stringify(unquoted.value)]);
+  }
+}
+
 async function redactLearningConcessions(client: PoolClient, projectIds: string[], evidenceIds: string[]): Promise<void> {
   if (evidenceIds.length === 0) return;
   const facts = await client.query<{ project_id: string; fact_type: string; fact_key: string; fact: Record<string, unknown> }>(
@@ -757,6 +804,17 @@ async function eraseSession(
       const redacted = redactEvidenceReferences(filtered, new Set(deletedEvidenceIds));
       await client.query('UPDATE project_events SET data = $2::jsonb WHERE event_id = $1', [row.event_id, JSON.stringify(redacted.value)]);
     }
+    // E18: the stop sign of a target stays, but a contestation of an erased exercise keeps neither its reason nor its exercise.
+    const erased = new Set(exerciseIds);
+    const reviews = await client.query<{ project_id: string; target_id: string; target_revision: string; level: number; chain: { itemId: string; exerciseId?: string; reason?: string | null; retiredAt: string; supportDeleted?: boolean }[] }>(
+      'SELECT project_id, target_id, target_revision, level, chain FROM target_reviews WHERE project_id = ANY($1::uuid[]) AND chain::text LIKE ANY($2::text[])',
+      [projectIds, exerciseIds.map((id) => `%${id}%`)]);
+    for (const review of reviews.rows) {
+      const chain = review.chain.map((entry) => entry.exerciseId && erased.has(entry.exerciseId)
+        ? { itemId: entry.itemId, reason: null, retiredAt: entry.retiredAt, supportDeleted: true } : entry);
+      await client.query('UPDATE target_reviews SET chain = $5::jsonb WHERE project_id = $1 AND target_id = $2 AND target_revision = $3 AND level = $4',
+        [review.project_id, review.target_id, review.target_revision, review.level, JSON.stringify(chain)]);
+    }
   }
 
   const workRows = await client.query<{ id: string }>(
@@ -810,6 +868,8 @@ async function eraseSession(
        AND (kind = 'chat' OR session_id = $2 OR source_entry_ids && COALESCE((SELECT array_agg(id) FROM tutor_entries WHERE session_id = $2), '{}'::uuid[]))`,
     [projectIds, sessionId],
   );
+  const erasedMessages = await client.query<{ text: string }>("SELECT text FROM tutor_entries WHERE session_id=$1 AND author='learner'", [sessionId]);
+  await eraseSelectionCopies(client, projectIds, new Set(deletedEvidenceIds), erasedMessages.rows.map((row) => row.text));
   await client.query('DELETE FROM tutor_entries WHERE session_id=$1', [sessionId]);
   // Confirmed node reads can copy evidence from the erased session into another turn.
   await client.query("UPDATE tutor_turns SET confirmed_reads='[]'::jsonb WHERE project_id=ANY($1::uuid[])", [projectIds]);

@@ -148,7 +148,7 @@ export type {
 } from './exercises';
 export { retirementsForRoadmapEffects } from './item-retirement';
 export type { ItemRetirementReason, RetirablePoolItem, RevisionRetirement } from './item-retirement';
-export { PRODUCTIVE_DIFFICULTY_POLICY_VERSION, selectProductiveExercise } from './selection';
+export { PRODUCTIVE_DIFFICULTY_POLICY_VERSION, recordSelection, selectProductiveExercise } from './selection';
 export type {
   ExerciseSelectionDecision,
   ExerciseSelectionInput,
@@ -158,6 +158,7 @@ export type {
   ExerciseSelectionResult,
   LearnerMessage,
   LearnerRequestKind,
+  SelectionAvailability,
   SelectionHelp,
   SelectionRule,
 } from './selection';
@@ -259,6 +260,8 @@ export { measureRetention, RETENTION_METRIC_VERSION, RETENTION_WINDOWS } from '.
 export type { RetentionRecall, RetentionReport, RetentionWindow, RetentionWindowName } from './retention';
 export { calculateProgressReading, MEASURE_DEFINITIONS } from './progress-reading';
 export type { Measure, MeasureContext, MeasureDefinition, ProgressReading, ProgressReadingInput, ReadingObservation, RecallObservation } from './progress-reading';
+export { eloRatingStatus, explainEloAdministration } from './elo-explanation';
+export type { EloAdministrationFact, EloAdministrationRow, EloAdministrationState, EloRatingStatus, EloUpdateView } from './elo-explanation';
 export { compareEloPredictions, DEFAULT_MIN_CALIBRATION_SAMPLE, ELO_CALIBRATION_VERSION } from './elo-calibration';
 export type { CalibrationBand, CalibrationCase, CalibrationGroup, CalibrationReport } from './elo-calibration';
 export { measureNeedCoverage, measurePlanAdherence, measureReturn, REVIEW_ADHERENCE_VERSION } from './review-adherence';

@@ -835,8 +835,12 @@ export const TargetReviewSchema = Type.Object({
   targetRevision: Type.String({ minLength: 1 }),
   level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
   threshold: Type.Integer({ minimum: 1 }),
-  /** The contested items of the lineage, oldest first, with the learner's reason when given. */
-  chain: Type.Array(Type.Object({ itemId: Type.String({ minLength: 1 }), reason: Type.Union([Type.String(), Type.Null()]), retiredAt: IsoDateTimeSchema }, { additionalProperties: false })),
+  /** The contested items of the lineage, oldest first, with the learner's reason when given. Erasing the contested exercise removes its
+   * reason and its exercise reference and leaves `supportDeleted`: the stop sign stays. */
+  chain: Type.Array(Type.Object({
+    itemId: Type.String({ minLength: 1 }), exerciseId: Type.Optional(UuidSchema), reason: Type.Union([Type.String(), Type.Null()]), retiredAt: IsoDateTimeSchema,
+    supportDeleted: Type.Optional(Type.Literal(true)),
+  }, { additionalProperties: false })),
   markedAt: IsoDateTimeSchema,
 }, { additionalProperties: false });
 export type TargetReview = Static<typeof TargetReviewSchema>;
@@ -1432,6 +1436,7 @@ export * from './provider-verification';
 export * from './chatgpt-oauth';
 export * from './session-focus';
 export * from './exercise-assessment';
+export * from './tester-elo';
 export * from './provider-status';
 export * from './provider-disclosure';
 
