@@ -104,12 +104,15 @@ test('the tester compares saved Elo predictions with observed pass rates: empty 
     await expect(page.getByTestId(`tester-elo-calibration-bucket-1-${lowest.range[0]}`)).toContainText('da 0% (incluso) a meno di 20%');
     await expect(page.getByTestId(`tester-elo-calibration-bucket-1-${highest.range[0]}`)).toContainText('da 80% (incluso) a 100% (incluso)');
 
-    // An event that cannot change the comparison does not reload it: a conversation turn adds no read of the panel.
+    // An event that cannot change the comparison does not reload it: once the return turn of the evaluation has settled, a conversation turn adds no read of the panel.
+    const settled = async () => { const conversation = (await client.getProject(projectId)).conversation; return conversation?.status !== 'responding' ? conversation?.entries.length ?? 0 : -1; };
+    await expect.poll(settled, { timeout: 60_000 }).toBeGreaterThan(0);
     let quiet = -1;
     await expect.poll(() => { const stable = calibrationReads.length === quiet; quiet = calibrationReads.length; return stable; }, { intervals: [1_500], timeout: 30_000 }).toBe(true);
     const before = calibrationReads.length;
-    await client.startTutor(projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1 });
-    await expect(page.getByText('Parliamo delle join.').first()).toBeVisible();
+    const entries = await settled();
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Puoi spiegarmelo ancora?' });
+    await expect.poll(settled, { timeout: 60_000 }).toBeGreaterThan(entries);
     await page.waitForTimeout(1_500);
     expect(calibrationReads.length).toBe(before);
 
