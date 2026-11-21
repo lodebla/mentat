@@ -20,8 +20,6 @@ const OLD_MARKER = 'versioneVecchia_aa11';
 const DAY = 86_400_000;
 /** A passage of the file as a withdrawn draft or an output of the model keeps it: it names neither the id nor the path of the attachment. */
 const PASSAGE = 'il ritardo vale tre volte i millisecondi misurati';
-/** The tables that keep the text of an erased file because they are the learner's history (messages with their citations, shown or retired items, evidences, public events). */
-const HISTORY_TABLES = ['exercise_administrations', 'exercise_preparations', 'project_events', 'tutor_entries'];
 /** The instant every process reads at its start: moving it needs `environment.restart()`. */
 const now = new Date('2026-01-02T03:04:05.000Z');
 /** Active attachments of a project may hold at most this many bytes in these tests. */
@@ -255,22 +253,23 @@ describe('FIXG16: the erasure of an expired attachment reaches its technical cop
     await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Leggi e spiega' });
     await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('failed');
     const turns = await database.pool.query<{ id: string; reads: boolean }>('SELECT id, confirmed_reads::text LIKE $2 AS reads FROM tutor_turns WHERE session_id = $1', [sessionId, `%${attachment.attachmentId}%`]);
-    expect(turns.rows.filter((turn) => turn.reads)).toHaveLength(1);
-    // What a withdrawn draft of the model keeps: a passage of the file, in words that name neither its id nor its path.
-    await database.pool.query('UPDATE provider_attempts SET partial_text = $2 || id::text, partial_text_at = $3 WHERE tutor_turn_id = ANY($1::uuid[])', [turns.rows.map((turn) => turn.id), PASSAGE, now]);
+    const reading = turns.rows.filter((turn) => turn.reads).map((turn) => turn.id);
+    const others = turns.rows.filter((turn) => !turn.reads).map((turn) => turn.id);
+    expect(reading).toHaveLength(1);
+    expect(others.length).toBeGreaterThan(0);
+    // What a withdrawn draft of the model keeps: a passage of the file, in words that name neither its id nor its path. The other turns keep drafts of their own.
+    await database.pool.query('UPDATE provider_attempts SET partial_text = $2 || id::text, partial_text_at = $3 WHERE tutor_turn_id = ANY($1::uuid[])', [reading, PASSAGE, now]);
+    await database.pool.query("UPDATE provider_attempts SET partial_text = 'bozza di un altro turno', partial_text_at = $2 WHERE tutor_turn_id = ANY($1::uuid[])", [others, now]);
     await archive(projectId, attachment.attachmentId);
-    const attempts = async (reading: boolean) => (await database.pool.query<{ partial_text: string | null }>(
-      'SELECT a.partial_text FROM provider_attempts a JOIN tutor_turns t ON t.id = a.tutor_turn_id WHERE t.session_id = $1 AND (t.confirmed_reads::text LIKE $2) = $3', [sessionId, `%${attachment.attachmentId}%`, reading])).rows;
-    expect((await attempts(true)).length).toBeGreaterThan(0);
-    expect((await attempts(true)).every((row) => row.partial_text?.startsWith(PASSAGE))).toBe(true);
-    // A turn that did not read it keeps its own drafts: the criterion is the read, not the project.
-    await database.pool.query("UPDATE provider_attempts SET partial_text = 'bozza di un altro turno' WHERE tutor_turn_id IN (SELECT id FROM tutor_turns WHERE session_id = $1 AND confirmed_reads::text NOT LIKE $2)", [sessionId, `%${attachment.attachmentId}%`]);
+    const attempts = async (turnIds: string[]) => (await database.pool.query<{ partial_text: string | null }>('SELECT partial_text FROM provider_attempts WHERE tutor_turn_id = ANY($1::uuid[])', [turnIds])).rows;
+    expect((await attempts(reading)).length).toBeGreaterThan(0);
+    expect((await attempts(reading)).every((row) => row.partial_text?.startsWith(PASSAGE))).toBe(true);
+    expect((await attempts(others)).length).toBeGreaterThan(0);
 
     expect((await sweepOn(database.pool)).erased).toEqual([attachment.attachmentId]);
-    expect((await attempts(true)).every((row) => row.partial_text === null)).toBe(true);
-    const others = await attempts(false);
-    expect(others.length).toBeGreaterThan(0);
-    expect(others.every((row) => row.partial_text === 'bozza di un altro turno')).toBe(true);
+    // The criterion is the read, not the project: a turn that did not read the file keeps its own drafts.
+    expect((await attempts(reading)).every((row) => row.partial_text === null)).toBe(true);
+    expect((await attempts(others)).every((row) => row.partial_text === 'bozza di un altro turno')).toBe(true);
   }, 600_000);
 
   it('erases the model outputs of a preparation whose provenance names the file, and keeps those of the preparations that did not use it', async () => {
