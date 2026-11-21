@@ -422,6 +422,9 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
 
 /** The decision as it is stored with an administration: the audit fields and the chosen item by identity, never the item content. */
 export function recordSelection(result: Extract<ExerciseSelectionResult, { status: 'selected' }>): ExerciseSelectionDecision & { readonly candidateItemId: string; readonly candidatePoolItemVersion: string; readonly selectedBand: ExerciseDifficultyBand } {
-  const { status: _status, candidate, candidatePoolItemVersion, selectedBand, preparation: _preparation, ...decision } = result;
-  return { ...decision, candidateItemId: candidate.itemId, candidatePoolItemVersion, selectedBand };
+  const { candidate, candidatePoolItemVersion, selectedBand, ...rest } = result;
+  const decision: Record<string, unknown> = { ...rest };
+  delete decision.status;
+  delete decision.preparation;
+  return { ...(decision as unknown as ExerciseSelectionDecision), candidateItemId: candidate.itemId, candidatePoolItemVersion, selectedBand };
 }

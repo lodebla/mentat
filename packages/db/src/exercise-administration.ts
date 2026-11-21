@@ -85,7 +85,7 @@ async function decideAdministration(client: CommandScope['client'], input: Decis
     const evidence = await readProjectEvidence(client, input.projectId);
     const previous = await client.query<{ item: ExerciseItem; seq: number | null }>(
       `SELECT a.item, (SELECT e.seq FROM project_events e WHERE e.project_id = a.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = a.id::text ORDER BY e.seq LIMIT 1) AS seq
-       FROM exercise_administrations a WHERE a.project_id = $1 ORDER BY a.shown_at DESC, a.id DESC LIMIT 1`, [input.projectId],
+       FROM exercise_administrations a WHERE a.project_id = $1 ORDER BY 2 DESC NULLS LAST, a.shown_at DESC LIMIT 1`, [input.projectId],
     );
     const lastExercise = previous.rows[0] ? { itemId: previous.rows[0].item.itemId, sequence: Number(previous.rows[0].seq ?? 0) } : null;
     const seen = await client.query<{ item_id: string }>('SELECT DISTINCT item->>\'itemId\' AS item_id FROM exercise_administrations WHERE project_id = $1', [input.projectId]);

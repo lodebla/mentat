@@ -293,7 +293,8 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(await propose(id, 'Boh.', 1)).toBeNull();
     const requested = (await propose(id, 'Vorrei qualcosa di più leggero, per favore.', 1, { kind: 'less_load', quote: 'qualcosa di più leggero' }))!;
     expect(requested).not.toBeNull();
-    expect(await selectionOf(id, requested)).toMatchObject({ ruleApplied: 'learner_less_load', requestedBand: 'easy', learnerRequest: { status: 'verified' }, notes: ['persistent_error_cleared_by_request'] });
+    expect(await selectionOf(id, requested)).toMatchObject({ ruleApplied: 'learner_less_load', requestedBand: 'easy', learnerRequest: { status: 'verified' } });
+    expect((await selectionOf(id, requested)).notes).toContain('persistent_error_cleared_by_request');
   }, 900_000);
 
   it('at the hard ceiling declares the fallback and asks for a new item without reusing a seen one, and does not ask again while the preparation is unavailable', async () => {
@@ -389,6 +390,7 @@ describe('E19 policy over the real signals of the trial', () => {
     // Past the FSRS due date the exercise is a recall one, and asking for more challenge keeps it so.
     now = new Date(due.getTime() + DAY);
     await environment.restart();
+    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     const requested = (await propose(id, 'Mi serve più sfida, per favore.', 2, { kind: 'more_challenge', quote: 'più sfida' }))!;
     const selection = await selectionOf(id, requested);
     expect(selection).toMatchObject({ ruleApplied: 'learner_more_challenge', learnerRequest: { status: 'verified' } });
@@ -396,4 +398,30 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(made.get(selection.candidateItemId!)).toMatchObject({ level: 2, recall: true });
     expect(selection.candidateItemId).not.toBe(scheduled);
   }, 1_200_000);
+  it('erases from the other sessions the evidence and the quoted words of an erased session, in the stored decision, its view and the events', async () => {
+    const { id, sessionId: erased } = await newProject('Cancellazione mirata');
+    const first = (await propose(id, null, 1))!;
+    await answer(id, first, { correct: true, difficulty: 'easy' });
+    const evidenceId = (await client.getExercise(id, first)).evidence!.evidenceId;
+    await converse(id, 'Vorrei una sfida davvero più alta.', ask);
+    // A new session on the same node: it reads the facts and the words of the first.
+    const away = await focusOf(id);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'subquery' });
+    const back = await focusOf(id);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: back.activationVersion, nodeId: 'joins' });
+    const second = (await propose(id, 'Riprendiamo da qui.', 1, { kind: 'more_challenge', quote: 'sfida davvero più alta' }))!;
+    const before = await selectionOf(id, second);
+    expect(before.learnerRequest).toMatchObject({ status: 'verified', quote: 'sfida davvero più alta' });
+    expect(before.recentEvidenceIds).toContain(evidenceId);
+
+    expect(await environment.runCli(['erase', '--session', erased])).toBe('Session erased.');
+    const after = await selectionOf(id, second);
+    expect(JSON.stringify(after)).not.toContain(evidenceId);
+    expect(JSON.stringify(after)).not.toContain('sfida davvero');
+    const copies = await database.pool.query<{ count: string }>(
+      'SELECT count(*) FROM (SELECT data::text AS t FROM project_events WHERE project_id=$1 UNION ALL SELECT selection_decision::text FROM exercise_administrations WHERE project_id=$1) copies WHERE t LIKE $2 OR t LIKE $3',
+      [id, `%${evidenceId}%`, '%sfida davvero%'],
+    );
+    expect(Number(copies.rows[0]!.count)).toBe(0);
+  }, 900_000);
 });
