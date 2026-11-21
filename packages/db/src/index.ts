@@ -58,6 +58,7 @@ export * from './technical-retention';
 export * from './repository-imports';
 export * from './repository-tools';
 export * from './history-tools';
+export * from './tester-elo';
 
 /** Queue that delivers a work item of this type; one place decides it for the web and the worker. */
 export function queueForWorkType(workType: string): string {
