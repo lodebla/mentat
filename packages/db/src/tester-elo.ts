@@ -21,10 +21,14 @@ interface AdministrationRow {
  * Limit (E16): an erasure removes the administrations it names with their facts and does not rebuild the rating from what remains.
  */
 export async function readTesterElo(pool: Pool, accountId: string, projectId: string): Promise<TesterEloOutcome> {
-  const account = await pool.query<{ tester_view_enabled: boolean; tester_view_active: boolean }>('SELECT tester_view_enabled, tester_view_active FROM accounts WHERE id = $1', [accountId]);
-  if (!account.rows[0]?.tester_view_enabled || !account.rows[0].tester_view_active) return { kind: 'forbidden' };
   const client = await pool.connect();
   try {
+    // One snapshot for every read below: the administrations, the recalculations and the current ratings are facts of the same moment, whatever an evaluation,
+    // a contestation or an erasure commits meanwhile (as readProjectSnapshot does).
+    await client.query('ROLLBACK');
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const account = await client.query<{ tester_view_enabled: boolean; tester_view_active: boolean }>('SELECT tester_view_enabled, tester_view_active FROM accounts WHERE id = $1', [accountId]);
+    if (!account.rows[0]?.tester_view_enabled || !account.rows[0].tester_view_active) return { kind: 'forbidden' };
     const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2', [projectId, accountId]);
     if (project.rowCount === 0) return { kind: 'not_found' };
 
@@ -35,16 +39,18 @@ export async function readTesterElo(pool: Pool, accountId: string, projectId: st
        ORDER BY (SELECT min(ev.seq) FROM project_events ev WHERE ev.project_id = a.project_id AND ev.event_type = 'exercise_administered' AND ev.refs->>'exerciseId' = a.id::text) NULLS LAST, a.shown_at, a.id`,
       [projectId],
     );
-    const recalculations = await client.query<{ id: string; reason: string; recalculated_at: Date; updates: EloUpdateResult[] }>(
-      'SELECT id, reason, recalculated_at, updates FROM elo_recalculations WHERE project_id = $1 ORDER BY seq, id', [projectId],
+    // The latest recalculation of each target, revision and level lists every evidence of its scope (the excluded ones too): the ones before it are superseded and
+    // not read. One pass over its updates indexes them by evidence.
+    const latest = await client.query<{ id: string; reason: string; recalculated_at: Date; updates: EloUpdateResult[] }>(
+      `SELECT DISTINCT ON (target_id, target_revision, level) id, reason, recalculated_at, updates FROM elo_recalculations WHERE project_id = $1
+       ORDER BY target_id, target_revision, level, seq DESC, id DESC`, [projectId],
     );
+    const recalculated = new Map<string, { recalculationId: string; reason: string; recalculatedAt: string; update: EloUpdateResult }>();
+    for (const entry of latest.rows) {
+      for (const update of entry.updates) recalculated.set(update.evidenceId, { recalculationId: entry.id, reason: entry.reason, recalculatedAt: entry.recalculated_at.toISOString(), update });
+    }
     const rows = administrations.rows.map((row) => {
-      // The latest recalculation that included the administration's evidence replaces what the update first said.
-      let recalculation: { recalculationId: string; reason: string; recalculatedAt: string; update: EloUpdateResult } | null = null;
-      for (const entry of recalculations.rows) {
-        const update = row.evidence_id ? entry.updates.find((candidate) => candidate.evidenceId === row.evidence_id) : undefined;
-        if (update) recalculation = { recalculationId: entry.id, reason: entry.reason, recalculatedAt: entry.recalculated_at.toISOString(), update };
-      }
+      const recalculation = (row.evidence_id ? recalculated.get(row.evidence_id) : undefined) ?? null;
       return explainEloAdministration({
         exerciseId: row.id, targetId: row.target_id, targetRevision: row.target_revision, level: row.item.level, itemId: row.item.itemId, itemVersion: row.item.version,
         shownAt: row.shown_at.toISOString(), prediction: row.elo_prediction,
@@ -77,6 +83,7 @@ export async function readTesterElo(pool: Pool, accountId: string, projectId: st
       },
     };
   } finally {
+    await client.query('ROLLBACK').catch(() => undefined);
     client.release();
   }
 }
