@@ -1,11 +1,11 @@
-// Acceptance tests written by the orchestrator BEFORE the implementation of I04.
+// Acceptance tests written by the orchestrator BEFORE the implementation of I10.
 // The implementer may change it, but every change is compared against the saved original and must be justified
-// under «Modifiche ai test di acceptance» in decisions/I04.md. The behaviour asserted below must not change;
+// under «Modifiche ai test di acceptance» in decisions/I10.md. The behaviour asserted below must not change;
 // fixtures, names and output shapes may be adapted (the orchestrator could not run this file).
-// Harness copied from tests/E16-acceptance.test.ts. Unknown at writing time, to be adapted: the tester read of Elo
-// (here `GET /api/projects/:id/tester/elo`, refused while the tester view is off) and its shape (here `targets[]` with
-// targetId, level, rating, observations, status, and `administrations[]` with exerciseId, originalPrediction,
-// predictionUsedForUpdate, grade, eloScore, ratingBefore, ratingAfter, delta, state, reason?, recalculationId?).
+// Harness copied from tests/I04-acceptance.test.ts (`GET /api/projects/:id/tester/elo` exists). Unknown at writing time,
+// to be adapted: the calibration read (here `GET /api/projects/:id/tester/elo-calibration`) and its shape (here `buckets[]`
+// with probability range, level, domain, policyVersion, mean prediction, observed pass rate, sampleSize and a `sufficient`
+// flag, plus `excluded` counts for invalid evidence, missing updates and unmeasurable cases).
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -16,6 +16,10 @@ import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from
 type EloView = {
   targets: { targetId: string; level: number; rating: number; observations: number; status: string }[];
   administrations: { exerciseId: string; originalPrediction: number; predictionUsedForUpdate?: number | null; ratingBefore?: number; ratingAfter?: number; delta?: number; state: string; reason?: string; recalculationId?: string }[];
+};
+type Calibration = {
+  buckets: { range: [number, number]; level: number; domain?: string; policyVersion: string; prediction: number | null; observedRate: number | null; sampleSize: number; sufficient: boolean }[];
+  excluded: { invalid: number; missingUpdate: number; unmeasurable: number };
 };
 
 let environment: TestEnvironment;
@@ -70,7 +74,7 @@ async function administered(topic: string): Promise<{ id: string; sessionId: str
   return { id, sessionId, exerciseId: view.exercises![0]!.exerciseId };
 }
 
-describe('I04 acceptance: the tester reads Elo per target and rebuilds each update from its administration', () => {
+describe('I10 acceptance: the tester compares saved Elo predictions with observed pass rates, with explicit sample sizes', () => {
   beforeAll(async () => {
     server = createServer((request, response) => {
       let body = '';
@@ -112,7 +116,7 @@ describe('I04 acceptance: the tester reads Elo per target and rebuilds each upda
 
     environment = await createTestEnvironment({ startWeb: true, startWorker: true });
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
-    await client.bootstrap({ code: await createBootstrapCode(environment), email: 'i04@example.test', password: 'a-long-i04-password', birthYear: 1990 });
+    await client.bootstrap({ code: await createBootstrapCode(environment), email: 'i10@example.test', password: 'a-long-i10-password', birthYear: 1990 });
     await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);
     const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
     const endpointCredentialId = credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId;
@@ -120,7 +124,7 @@ describe('I04 acceptance: the tester reads Elo per target and rebuilds each upda
       await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
     }
     for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
-    const self = (await client.listAccounts()).find((account) => account.email === 'i04@example.test')!;
+    const self = (await client.listAccounts()).find((account) => account.email === 'i10@example.test')!;
     await client.updateAccount(self.accountId, { testerViewEnabled: true });
     await client.setTesterView({ active: true });
   }, 180_000);
@@ -151,3 +155,42 @@ describe('I04 acceptance: the tester reads Elo per target and rebuilds each upda
     expect(response.status).toBe(200);
     return await response.json() as EloView;
   }
+
+  const calibrationUrl = (id: string) => `${environment.baseUrl}/api/projects/${id}/tester/elo-calibration`;
+  async function calibrationOf(id: string): Promise<Calibration> {
+    const response = await authenticatedFetch(calibrationUrl(id));
+    expect(response.status).toBe(200);
+    return await response.json() as Calibration;
+  }
+  const total = (calibration: Calibration) => calibration.buckets.reduce((sum, bucket) => sum + bucket.sampleSize, 0);
+
+  it('puts the prediction saved before the answer in its probability range, with sample size, and declares one case insufficient', async () => {
+    const { id, exerciseId } = await evaluatedPass('Calibrazione');
+    const saved = (await eloOf(id)).administrations.find((entry) => entry.exerciseId === exerciseId)!.originalPrediction;
+    const calibration = await calibrationOf(id);
+    const bucket = calibration.buckets.find((entry) => entry.sampleSize > 0)!;
+    expect(total(calibration)).toBe(1);
+    expect(saved).toBeGreaterThanOrEqual(bucket.range[0]);
+    expect(saved).toBeLessThanOrEqual(bucket.range[1]);
+    expect(bucket).toMatchObject({ level: 1, observedRate: 1, sampleSize: 1, sufficient: false });
+    expect(bucket.prediction).toBeCloseTo(saved, 6);
+    expect(bucket.policyVersion).toBeTruthy();
+  }, 400_000);
+
+  it('a contested evidence leaves the observed sample as invalid, a recalculation adds no trial, and the read is tester-only', async () => {
+    const { id, exerciseId } = await evaluatedPass('Calibrazione e contestazione');
+    expect(total(await calibrationOf(id))).toBe(1);
+    expect((await contest(id, { commandId: newCommandId(), exerciseId })).status).toBeLessThan(300);
+    const after = await eventually(() => calibrationOf(id), (calibration) => calibration.excluded.invalid === 1, 'The contested evidence is not counted as invalid.');
+    // Not a failure and not a second trial: the observed sample loses it.
+    expect(total(after)).toBe(0);
+    expect(after.buckets.every((bucket) => bucket.sampleSize === 0 || bucket.observedRate !== 0)).toBe(true);
+
+    await client.setTesterView({ active: false });
+    try {
+      expect([403, 404]).toContain((await authenticatedFetch(calibrationUrl(id))).status);
+    } finally {
+      await client.setTesterView({ active: true });
+    }
+  }, 400_000);
+});
