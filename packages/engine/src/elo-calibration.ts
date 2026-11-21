@@ -19,6 +19,8 @@ export interface CalibrationCase {
   readonly level: 1 | 2 | 3;
   readonly domain: string;
   readonly policyVersion: string;
+  /** The Reviewer configuration (`<prompt>/<model>`) the evidence was judged under; null when no Reviewer judged it (a closed item, or no evidence). */
+  readonly reviewerVersion: string | null;
   readonly outcome:
     | 'pass'
     | 'not_pass'
@@ -45,6 +47,7 @@ export interface CalibrationGroup {
   readonly level: 1 | 2 | 3;
   readonly domain: string;
   readonly policyVersion: string;
+  readonly reviewerVersion: string | null;
   readonly measured: number;
   readonly bands: readonly CalibrationBand[];
   /** Kept apart from failures. */
@@ -54,10 +57,12 @@ export interface CalibrationGroup {
 export interface CalibrationReport {
   readonly version: typeof ELO_CALIBRATION_VERSION;
   readonly minSample: number;
-  /** One group per level, domain and policy version: incompatible configurations are never pooled. */
+  /** One group per level, domain, policy version and Reviewer configuration: incompatible configurations are never pooled. */
   readonly groups: readonly CalibrationGroup[];
   /** More than one policy version is present: the groups are not comparable with each other. */
   readonly mixedPolicyVersions: boolean;
+  /** More than one Reviewer configuration judged the cases: the groups are not comparable with each other. */
+  readonly mixedReviewerVersions: boolean;
 }
 
 const BAND_COUNT = 5;
@@ -68,17 +73,32 @@ const UNMEASURABLE_REASONS = new Set(['technical_failure', 'empty', 'off_topic']
 const excludedOutcome = (reason: string | undefined): CalibrationCase['outcome'] =>
   reason !== undefined && INVALID_REASONS.has(reason) ? 'invalid_evidence' : reason !== undefined && UNMEASURABLE_REASONS.has(reason) ? 'not_measurable' : 'missing_update';
 
+export interface CalibrationContext {
+  readonly domain: string;
+  /** From the evidence of the administration, when it has one. */
+  readonly reviewerVersion: string | null;
+  /** The evaluation of the answer ended in `error`: it has no evidence and no update. */
+  readonly evaluationFailed: boolean;
+  /** The evidence was contested: that is the authority on its validity, whatever reason a skipped update carries. */
+  readonly evidenceInvalid: boolean;
+}
+
 /**
  * The case an administration makes for the comparison, from what the tester view explains of it: the prediction saved before the answer (never the one
  * an update used, nor a recalculated one) and the outcome Elo took from the evidence. A recalculation is the same case, read by its figures: it is never
- * a second trial. Null while there is nothing to compare yet (not answered or not evaluated).
+ * a second trial, and it does not make a trial of an update the evaluation skipped or never recorded (a replay applies what the original could not).
+ * Null while there is nothing to compare yet (not answered or not evaluated).
  */
-export function calibrationCaseOf(row: EloAdministrationRow, context: { readonly domain: string }): CalibrationCase | null {
-  const base = { predictionId: row.prediction.predictionId, originalPrediction: row.originalPrediction, level: row.level, domain: context.domain, policyVersion: row.prediction.policyVersion };
+export function calibrationCaseOf(row: EloAdministrationRow, context: CalibrationContext): CalibrationCase | null {
+  const base = { predictionId: row.prediction.predictionId, originalPrediction: row.originalPrediction, level: row.level, domain: context.domain, policyVersion: row.prediction.policyVersion, reviewerVersion: context.reviewerVersion };
   const outcome = ((): CalibrationCase['outcome'] | null => {
-    if (row.state === 'pending') return row.grade === null ? null : 'missing_update';
+    if (context.evidenceInvalid) return 'invalid_evidence';
+    if (row.state === 'pending') return row.grade !== null ? 'missing_update' : context.evaluationFailed ? 'not_measurable' : null;
     if (row.state === 'skipped') return excludedOutcome(row.reason);
-    if (row.state === 'recalculated' && row.recalculationOutcome === 'excluded') return excludedOutcome(row.excludedBecause);
+    if (row.state === 'recalculated') {
+      if (row.recalculationOutcome === 'excluded') return excludedOutcome(row.excludedBecause);
+      if (row.original?.state !== 'applied') return 'missing_update';
+    }
     return row.eloScore === 1 ? 'pass' : row.eloScore === 0 ? 'not_pass' : 'missing_update';
   })();
   return outcome === null ? null : { ...base, outcome };
@@ -92,8 +112,10 @@ export function compareEloPredictions(cases: readonly CalibrationCase[], minSamp
     if (seen.has(entry.predictionId)) continue;
     seen.add(entry.predictionId);
     if (!(entry.originalPrediction >= 0 && entry.originalPrediction <= 1)) throw new RangeError('originalPrediction must be a probability.');
-    const key = JSON.stringify([entry.level, entry.domain, entry.policyVersion]);
-    grouped.set(key, [...(grouped.get(key) ?? []), entry]);
+    const key = JSON.stringify([entry.level, entry.domain, entry.policyVersion, entry.reviewerVersion]);
+    const group = grouped.get(key);
+    if (group) group.push(entry);
+    else grouped.set(key, [entry]);
   }
 
   const groups = [...grouped.values()].map((entries): CalibrationGroup => {
@@ -116,17 +138,19 @@ export function compareEloPredictions(cases: readonly CalibrationCase[], minSamp
       level: first.level,
       domain: first.domain,
       policyVersion: first.policyVersion,
+      reviewerVersion: first.reviewerVersion,
       measured: measured.length,
       bands,
       excluded: { invalidEvidence: countOf('invalid_evidence'), missingUpdate: countOf('missing_update'), notMeasurable: countOf('not_measurable') },
     };
   });
-  groups.sort((left, right) => left.domain.localeCompare(right.domain) || left.level - right.level || left.policyVersion.localeCompare(right.policyVersion));
+  groups.sort((left, right) => left.domain.localeCompare(right.domain) || left.level - right.level || left.policyVersion.localeCompare(right.policyVersion) || (left.reviewerVersion ?? '').localeCompare(right.reviewerVersion ?? ''));
 
   return {
     version: ELO_CALIBRATION_VERSION,
     minSample,
     groups,
     mixedPolicyVersions: new Set(groups.map((group) => group.policyVersion)).size > 1,
+    mixedReviewerVersions: new Set(groups.flatMap((group) => group.reviewerVersion === null ? [] : [group.reviewerVersion])).size > 1,
   };
 }
