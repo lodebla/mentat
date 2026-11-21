@@ -441,7 +441,8 @@ function hasCurrentPretestSupport(
       evidence.response === response.response &&
       evidence.verdict === response.verdict &&
       evidence.answeredAt === response.occurredAt &&
-      evidence.level === 2 &&
+      // The pretest observes L2; a later direct check supports from L2 up, as the classifier counts it.
+      (response.source === 'exercise' ? evidence.level >= 2 : evidence.level === 2) &&
       validityById.get(id) === 'active' &&
       !evidence.afterClarification,
     );
@@ -622,13 +623,15 @@ export function calculateLearningState(input: LearningInput): LearningResult {
       }
     }
 
+    // New accesses need an unaided, uncontested attempt; TargetAttempted stays as recorded history.
+    const supportsAccess = (evidence: Evidence) => !evidence.afterClarification && validityById.get(evidence.id) === 'active';
     const recordedAttempt = attemptedByTarget.get(target.id);
     const recordedEvidence = recordedAttempt ? evidenceById.get(recordedAttempt.firstEvidenceId) : undefined;
-    if (recordedAttempt && !recordedEvidence?.afterClarification) {
+    if (recordedAttempt && (!recordedEvidence || supportsAccess(recordedEvidence))) {
       accessAttemptEvidenceIdByTarget.set(target.id, recordedAttempt.firstEvidenceId);
     } else {
       const unaidedAttempt = earliestEvidence(
-        targetEvidence.filter((evidence) => REAL_ATTEMPT_VERDICTS[evidence.verdict] && !evidence.afterClarification),
+        targetEvidence.filter((evidence) => REAL_ATTEMPT_VERDICTS[evidence.verdict] && supportsAccess(evidence)),
       );
       if (unaidedAttempt) accessAttemptEvidenceIdByTarget.set(target.id, unaidedAttempt.id);
     }

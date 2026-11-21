@@ -10,7 +10,7 @@ import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, PiA
 import { configurationUnavailability, observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { enqueueWork, type WebRuntime } from './runtime';
-import { publishTutorBlock, requestStaticArtifacts } from '@mentat/db';
+import { inactiveSourcePlaceholders, publishTutorBlock, requestStaticArtifacts, withoutInactiveSourceContent } from '@mentat/db';
 import { readRephraseCounts, readRephraseIntent } from '@mentat/db';
 import { REPHRASE_LABELS, type RephraseChoice } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
@@ -149,6 +149,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
          WHERE e.project_id=$1 AND e.account_id=$2 AND e.target_id=ANY($3::text[])
          ORDER BY e.answered_at DESC, e.id DESC LIMIT 10`, [turn.project_id, turn.account_id, [...ids]],
       );
+      const inactive = await inactiveSourcePlaceholders(pool, turn.project_id, evidence.rows.map((row) => row.item));
       return { concept, targets, performances: roadmap?.performances.filter((performance) => performance.conceptIds.includes(conceptId)),
         progress: learning?.projections.concepts.find((item) => item.conceptId === conceptId) ?? null,
         availability: learning?.projections.availability.find((item) => item.conceptId === conceptId) ?? null,
@@ -156,7 +157,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
         memory: learning?.projections.memory.filter((item) => ids.has(item.targetId)) ?? [],
         recentEvidence: evidence.rows.map((row) => ({
           evidenceId: row.id, targetId: row.target_id, outcome: row.outcome, answeredAt: row.answered_at.toISOString(),
-          item: row.item, answer: row.answer, criteria: row.criteria, detail: row.detail,
+          item: withoutInactiveSourceContent(row.item, inactive), answer: row.answer, criteria: row.criteria, detail: row.detail,
           reviewerVersion: row.reviewer_version, engineVersion: row.engine_version, closedScorerVersion: row.closed_scorer_version,
         })),
         recentErrors: evidence.rows.filter((row) => row.outcome !== 'pass').map((row) => ({ targetId: row.target_id, outcome: row.outcome })) };
@@ -180,7 +181,9 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       ...await tutorConversationContext(pool, { conversation, compaction: compaction.summary, continuity, projectId: turn.project_id, now: runtime.clock.now() }) };
     const confirmedReads = turn.confirmed_reads;
     let internalReads = confirmedReads.length;
-    const recordRead = async (source: string, read: () => Promise<unknown>, history?: true): Promise<unknown> => {
+    // What a history read returns is the learner's own words from another project: it lives only in the agent loop that asked for it, never in `confirmed_reads`,
+    // which a retry or a later attempt reuses. A reused result would outlive an erasure, an exclusion or an archiving; a repeated call meets the current rules.
+    const recordRead = async (source: string, read: () => Promise<unknown>, reusable = true): Promise<unknown> => {
       const recorded = await pool.query(
         `UPDATE tutor_turns t SET read_sources = t.read_sources || jsonb_build_array($2::text)
          FROM projects p, learning_sessions s WHERE t.id=$1 AND t.status='running'
@@ -191,19 +194,22 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       internalReads++;
       await pool.query("SELECT pg_notify('mentat_project_events', $1)", [turn.project_id]);
       const result = await read();
-      confirmedReads.push({ conceptId: source, result, ...(history ? { history } : {}) });
-      await pool.query("UPDATE tutor_turns SET confirmed_reads=$2::jsonb WHERE id=$1 AND status='running'", [turnId, JSON.stringify(confirmedReads)]);
+      if (!reusable) return result;
+      const kept = { conceptId: source, result };
+      confirmedReads.push(kept);
+      // Appended in the database, never rewritten from the local copy: an erasure that ran meanwhile must not be undone by it.
+      await pool.query("UPDATE tutor_turns SET confirmed_reads = confirmed_reads || $2::jsonb WHERE id=$1 AND status='running'", [turnId, JSON.stringify([kept])]);
       return result;
     };
     const readNodeForTurn = (conceptId: string) => recordRead(conceptId, () => readNode(conceptId));
     const hasSources = hasRepository || attachments.length > 0;
-    // The history tools are the Tutor's alone: no generator registry carries them. A copy of a result is marked, so an erasure reaches it in another project's turn.
+    // The history tools are the Tutor's alone: no generator registry carries them.
     const registry = createTutorToolRegistry().with(hasSources ? [...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS] : HISTORY_TUTOR_TOOLS);
     const historyCaller = { accountId: turn.account_id, projectId: turn.project_id, limits: readLimits().history };
     const historyTools = {
-      list_sessions: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'list_sessions', args as ListSessionsArgs), () => listSessions(pool, historyCaller, args as ListSessionsArgs), true),
-      search_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'search_history', args as SearchHistoryArgs), () => searchHistory(pool, historyCaller, args as SearchHistoryArgs), true),
-      read_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'read_history', args as ReadHistoryArgs), () => readHistory(pool, historyCaller, args as ReadHistoryArgs), true),
+      list_sessions: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'list_sessions', args as ListSessionsArgs), () => listSessions(pool, historyCaller, args as ListSessionsArgs), false),
+      search_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'search_history', args as SearchHistoryArgs), () => searchHistory(pool, historyCaller, args as SearchHistoryArgs), false),
+      read_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'read_history', args as ReadHistoryArgs), () => readHistory(pool, historyCaller, args as ReadHistoryArgs), false),
     };
     const internalTools = hasSources ? {
       ...historyTools,
