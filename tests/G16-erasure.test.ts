@@ -19,7 +19,7 @@ const DAY = 86_400_000;
 /** The tables that keep the text of an erased file because they are the learner's history (messages with their citations, shown or retired items, evidences, public events). */
 const HISTORY_TABLES = ['exercise_administrations', 'exercise_preparations', 'project_events', 'tutor_entries'];
 /** The instant every process reads at its start: moving it needs `environment.restart()`. */
-let now = new Date('2026-01-02T03:04:05.000Z');
+const now = new Date('2026-01-02T03:04:05.000Z');
 /** Active attachments of a project may hold at most this many bytes in these tests. */
 const ACTIVE_LIMIT = 300;
 const SHARED_MARKER = 'marcatoreComune_dd44';

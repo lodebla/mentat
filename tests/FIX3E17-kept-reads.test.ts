@@ -18,7 +18,7 @@ const NOTE_TEXT = `# Appunti\nil ritardo vale ms * 3 (${NOTE_MARKER})\nterza rig
 const OLD_MARKER = 'versioneVecchia_aa11';
 const DAY = 86_400_000;
 /** The instant every process reads at its start: moving it needs `environment.restart()`. */
-let now = new Date('2026-01-02T03:04:05.000Z');
+const now = new Date('2026-01-02T03:04:05.000Z');
 /** Active attachments of a project may hold at most this many bytes in these tests. */
 const ACTIVE_LIMIT = 300;
 const SHARED_MARKER = 'marcatoreComune_dd44';
@@ -198,6 +198,7 @@ describe('FIX3E17: reads kept for a retry are not reused with the text of an att
     if (root) rmSync(root, { recursive: true, force: true });
   }, 60_000);
 
+  const attachmentsOf = async (projectId: string) => (await client.getProject(projectId)).attachments ?? [];
   const archive = (projectId: string, attachmentId: string) => client.archiveAttachment(projectId, { commandId: newCommandId(), attachmentId });
 
   it.each([
