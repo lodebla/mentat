@@ -5,6 +5,8 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { TesterPoolDiagnosticsView } from '../packages/contract/src/index';
+import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -16,10 +18,9 @@ const performanceId = crypto.randomUUID();
 const tutorScript: object[] = [];
 let generatorCalls = 0;
 
-type Diagnostics = {
-  thresholds: { calibrated: boolean; minEvidence: number; minGapPoints: number; minRequestedOpenings: number };
-  items: { itemId: string; status: string; retirement?: { reason: string } | null; replacesItemId?: string | null; activeEvidenceIds?: string[] }[];
-};
+let database: DatabaseConnection;
+/** While set, the Reviewer holds every item it is asked about: a replacement then ends in «sostituzione non riuscita» with this reason. */
+let reviewerHolds = false;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
