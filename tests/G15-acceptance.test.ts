@@ -257,7 +257,7 @@ describe('G15 acceptance: archive warns, restore brings back the same attachment
   }
 
   it('warns with count, kept history and the thirty days, then restores the same attachment without reinstating retired items', async () => {
-    const { projectId, attachment, opened } = await citedAttachment('Archiviare e ripristinare');
+    const { projectId, attachment } = await citedAttachment('Archiviare e ripristinare');
     const preview = await client.getAttachmentArchiveImpact(projectId, attachment.attachmentId);
     expect(preview.replacedExercises).toBeGreaterThan(0);
     expect(preview.notice).toContain(String(preview.replacedExercises));
@@ -285,11 +285,11 @@ describe('G15 acceptance: archive warns, restore brings back the same attachment
     expect(retiredAfter).toEqual(expect.arrayContaining(retiredBefore));
     expect(retiredAfter).toHaveLength(retiredBefore.length);
 
-    // The restored attachment is offered again to later generations. The exercise opened at archive time is closed first: while it stays open
-    // no new administration is possible, hence no new generation (the original did not close it, and swallowed the refusal).
-    await closeEasy(projectId, opened);
+    // The restored attachment is offered again to later generations. Administering an item does not generate anything while the pool holds the requested
+    // band (the original awaited a generation that never starts, and swallowed the error), so a generation is asked the public way: retiring a pool item queues its replacement.
     const mark = roleRequests.length;
-    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    const poolItem = (await client.getProject(projectId)).exercisePreparations!.find((entry) => entry.status === 'admitted' && !entry.retirement)!;
+    await client.retireExerciseItem(projectId, { commandId: newCommandId(), itemId: poolItem.itemId!, note: 'Verifica della fonte ripristinata' });
     await expect.poll(() => roleRequests.slice(mark).some((request) => request.role === 'generator'
       && (userInput((JSON.parse(request.body) as { messages: { role: string; content: unknown }[] }).messages).attachments ?? []).some((entry) => entry.path === attachment.logicalPath)), { timeout: 120_000 }).toBe(true);
   }, 900_000);
