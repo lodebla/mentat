@@ -133,7 +133,8 @@ describe('I05 acceptance: the tester reads pool diagnostics and retires an item 
     }
     for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
     // The manual retirement is a tester action (E14): the owner turns the tester view on, as in E14-acceptance.
-    const self = (await client.listAccounts()).find((account) => account.email === 'e18@example.test')!;
+    // I05 change (decisions/I05.md): the account is the one bootstrapped above; the original looked for «e18@example.test», copied from the E18 harness.
+    const self = (await client.listAccounts()).find((account) => account.email === 'i05@example.test')!;
     await client.updateAccount(self.accountId, { testerViewEnabled: true });
     await client.setTesterView({ active: true });
   }, 180_000);
