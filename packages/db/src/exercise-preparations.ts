@@ -10,6 +10,12 @@ export interface PreparationInput {
   dryRun?: boolean;
 }
 
+/** E18: the target × revision × level is «target da rivedere»: no automatic preparation is started or admitted for it. */
+export async function isTargetUnderReview(client: PoolClient, key: { projectId: string; targetId: string; targetRevision: string; level: number }): Promise<boolean> {
+  return Boolean((await client.query('SELECT 1 FROM target_reviews WHERE project_id = $1 AND target_id = $2 AND target_revision = $3 AND level = $4',
+    [key.projectId, key.targetId, key.targetRevision, key.level])).rowCount);
+}
+
 /** The last preparation of a combination, by the order the requests use: a pending one first, then the most recent. */
 async function lastPreparation(client: PoolClient, key: { projectId: string; targetId: string; targetRevision: string; level: number }, band: string | null, interactive: boolean): Promise<{ rows: { work_id: string; status: string }[] }> {
   return client.query<{ work_id: string; status: string }>(`SELECT p.work_id, p.status FROM exercise_preparations p JOIN work_items w ON w.id=p.work_id WHERE p.project_id=$1 AND p.target_id=$2 AND p.target_revision=$3 AND p.level=$4 AND ($5::text IS NULL OR p.difficulty_band=$5 OR p.difficulty_band IS NULL) AND (NOT $6::boolean OR p.status='pending' OR p.unlock_ordinal IS NULL OR p.replaces_item_id IS NOT NULL) ORDER BY (p.status='pending') DESC, w.accepted_seq DESC, w.accepted_at DESC LIMIT 1`, [key.projectId, key.targetId, key.targetRevision, key.level, band, interactive]);
@@ -25,6 +31,9 @@ export async function blockedPreparations(client: PoolClient, key: { projectId: 
 
 /** Caller holds the project lock. Failed automatic work is never silently retried. */
 export async function requestExercisePreparation(client: PoolClient, input: PreparationInput): Promise<string | null> {
+  // A background preparation is automatic (pool refill, missing band): none starts on a key under review (E18). An interactive request
+  // for a learner who is waiting stays possible.
+  if (input.priority === 'background' && await isTargetUnderReview(client, { projectId: input.projectId, targetId: input.target.id, targetRevision: input.target.revision, level: input.level })) return null;
   if (input.unlockOrdinal !== undefined) {
     const existing = await client.query('SELECT 1 FROM exercise_preparations WHERE project_id=$1 AND target_id=$2 AND target_revision=$3 AND level=$4 AND unlock_ordinal=$5', [input.projectId, input.target.id, input.target.revision, input.level, input.unlockOrdinal]);
     if (existing.rowCount) return null;

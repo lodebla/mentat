@@ -804,6 +804,17 @@ async function eraseSession(
       const redacted = redactEvidenceReferences(filtered, new Set(deletedEvidenceIds));
       await client.query('UPDATE project_events SET data = $2::jsonb WHERE event_id = $1', [row.event_id, JSON.stringify(redacted.value)]);
     }
+    // E18: the stop sign of a target stays, but a contestation of an erased exercise keeps neither its reason nor its exercise.
+    const erased = new Set(exerciseIds);
+    const reviews = await client.query<{ project_id: string; target_id: string; target_revision: string; level: number; chain: { itemId: string; exerciseId?: string; reason?: string | null; retiredAt: string; supportDeleted?: boolean }[] }>(
+      'SELECT project_id, target_id, target_revision, level, chain FROM target_reviews WHERE project_id = ANY($1::uuid[]) AND chain::text LIKE ANY($2::text[])',
+      [projectIds, exerciseIds.map((id) => `%${id}%`)]);
+    for (const review of reviews.rows) {
+      const chain = review.chain.map((entry) => entry.exerciseId && erased.has(entry.exerciseId)
+        ? { itemId: entry.itemId, reason: null, retiredAt: entry.retiredAt, supportDeleted: true } : entry);
+      await client.query('UPDATE target_reviews SET chain = $5::jsonb WHERE project_id = $1 AND target_id = $2 AND target_revision = $3 AND level = $4',
+        [review.project_id, review.target_id, review.target_revision, review.level, JSON.stringify(chain)]);
+    }
   }
 
   const workRows = await client.query<{ id: string }>(
