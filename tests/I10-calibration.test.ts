@@ -8,14 +8,6 @@ import { createDatabase, type DatabaseConnection } from '../packages/db/src/inde
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
-type EloView = {
-  targets: { targetId: string; level: number; rating: number; observations: number; status: string }[];
-  administrations: { exerciseId: string; originalPrediction: number; predictionUsedForUpdate?: number | null; ratingBefore?: number; ratingAfter?: number; delta?: number; state: string; reason?: string; recalculationId?: string }[];
-};
-type Calibration = {
-  buckets: { range: [number, number]; level: number; domain?: string; policyVersion: string; prediction: number | null; observedRate: number | null; sampleSize: number; sufficient: boolean }[];
-  excluded: { invalid: number; missingUpdate: number; unmeasurable: number };
-};
 
 let environment: TestEnvironment;
 let server: Server;
