@@ -4,7 +4,7 @@ import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
 import { ExerciseItemSchema, exerciseCodeRefs, validateExerciseItem, classifyProviderAttempt, costOfInvocation, type CodeRefValidation, type ExerciseItem } from '@mentat/engine';
-import { administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, createRepositoryReader, releaseQueuedAfterUnavailableExercise, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, supersedeActiveTutorTurns, updateProviderAttempt, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
+import { inactiveSourcePlaceholders, administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, createRepositoryReader, releaseQueuedAfterUnavailableExercise, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, supersedeActiveTutorTurns, updateProviderAttempt, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
 import { createPiModelSession, createTutorToolRegistry, invokePiAi, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs } from '@mentat/llm';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
@@ -169,7 +169,9 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     // Read the history and the retired item and record the provenance before the first provider call, atomically with respect to an erasure (see registerGenerationContext).
     const { history, replaced } = await registerGenerationContext(database.pool, { accountId: work.account_id, projectId: work.project_id, workId, roadmap, targetId: work.target_id, chatSummaryId: summary?.id ?? null, passages: attachmentPassages, replacesItemId: work.replaces_item_id });
     // The exercise this one replaces: the generator sees the retired item, why it left and the tester's note as a defect to avoid; for an archived source it sees nothing of the item.
-    const replaces = replaced ? { reason: replaced.reason, ...(replaced.reason === 'source_archived' ? {} : { retiredItem: replaced.final_item }), ...(replaced.note ? { defectToAvoid: replaced.note } : {}), ...(replaced.new_revision ? { newRevision: replaced.new_revision } : {}) } : null;
+    // The item retired is never shown again when it cites a source that is no longer active, whichever the reason of the retirement.
+    const retiredCitesInactiveSource = replaced ? (await inactiveSourcePlaceholders(database.pool, work.project_id, replaced.final_item)).size > 0 : false;
+    const replaces = replaced ? { reason: replaced.reason, ...(replaced.reason === 'source_archived' || retiredCitesInactiveSource ? {} : { retiredItem: replaced.final_item }), ...(replaced.note ? { defectToAvoid: replaced.note } : {}), ...(replaced.new_revision ? { newRevision: replaced.new_revision } : {}) } : null;
     const context = { ...(replaces ? { replaces } : {}), ...(history.seenExercises.length > 0 ? { seenExercises: history.seenExercises } : {}), ...(chatSummary ? { chatSummary } : {}), ...(attachmentPassages.length > 0 ? { attachmentPassages: attachmentPassages.map(({ path, startLine, endLine, content }) => ({ path, startLine, endLine, content })) } : {}) };
     const contextPrompt = (replaces ? REPLACEMENT_PROMPT : '') + (history.seenExercises.length > 0 ? HISTORY_PROMPT : '') + (chatSummary ? CHAT_SUMMARY_PROMPT : '') + (attachmentPassages.length > 0 ? PASSAGES_PROMPT : '');
     let attemptNumber = 0;
