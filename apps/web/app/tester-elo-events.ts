@@ -10,3 +10,15 @@ const TESTER_ELO_EVENTS: ReadonlySet<string> = new Set([
 ]);
 
 export const affectsTesterElo = (eventType: string): boolean => TESTER_ELO_EVENTS.has(eventType);
+
+/** What moves the revision of a project's tester Elo readings: a fact that can change them, or a resynchronisation. */
+export type EloReadingSignal = { readonly kind: 'event'; readonly projectId: string; readonly type: string } | { readonly kind: 'resync'; readonly projectId: string };
+
+/**
+ * The revisions after a signal. A resynchronisation moves it too: the stream recovers by a snapshot and restarts from its cursor, so the facts it skipped (a
+ * contestation made while it was down, an evaluation) are never announced and only a reload shows them. An ordinary fact returns the same map: no state change, no reload.
+ */
+export function nextEloRevisions(current: ReadonlyMap<string, number>, signal: EloReadingSignal): ReadonlyMap<string, number> {
+  if (signal.kind === 'event' && !affectsTesterElo(signal.type)) return current;
+  return new Map(current).set(signal.projectId, (current.get(signal.projectId) ?? 0) + 1);
+}

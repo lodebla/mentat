@@ -13,7 +13,7 @@ import { PretestPanel } from './assessment-panels';
 import { SearchExclusion } from './search-exclusion';
 import { LearnMentat } from './learn-mentat';
 import { TesterElo, TesterEloCalibration } from './tester-elo';
-import { affectsTesterElo } from './tester-elo-events';
+import { nextEloRevisions, type EloReadingSignal } from './tester-elo-events';
 import { TesterPool } from './tester-pool';
 import { ProgressReadingPanel } from './progress-reading';
 import { LeaveExerciseDialog } from './leave-exercise-dialog';
@@ -108,7 +108,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
   const [testerView, setTesterView] = useState<TesterViewState | null>(null);
   // Per project, how many events that can change the tester Elo panels arrived: the panels load again when it moves.
-  const [eloRevisions, setEloRevisions] = useState<Map<string, number>>(new Map());
+  const [eloRevisions, setEloRevisions] = useState<ReadonlyMap<string, number>>(new Map());
   const [projectSnapshots, setProjectSnapshots] = useState<ReadonlyMap<string, ProjectSnapshot>>(() => new Map());
   const snapshotsRef = useRef(projectSnapshots);
   snapshotsRef.current = projectSnapshots;
@@ -188,8 +188,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     setProvisionalTurns((current) => reconcileProvisionals(current, snapshot));
   }, []);
 
+  const reloadEloReadings = useCallback((signal: EloReadingSignal) => setEloRevisions((current) => nextEloRevisions(current, signal)), []);
+
   const applyEvent = useCallback((event: ProjectEvent) => {
-    if (affectsTesterElo(event.type)) setEloRevisions((current) => new Map(current).set(event.projectId, (current.get(event.projectId) ?? 0) + 1));
+    reloadEloReadings({ kind: 'event', projectId: event.projectId, type: event.type });
     if (event.type === 'project_archived') {
       archivedProjects.current.add(event.projectId);
       streams.current.get(event.projectId)?.close();
@@ -420,7 +422,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         if (active.current) setMessage('L’attività è stata aggiornata; ricarica per riallineare la sessione sospesa.');
       });
     }
-  }, [applySnapshot, client]);
+  }, [applySnapshot, client, reloadEloReadings]);
   const applyProvisional = useCallback((event: ProvisionalProjectEvent) => {
     setProvisionalTurns((current) => applyProvisionalEvent(current, event));
   }, []);
@@ -469,6 +471,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         void client.getProject(projectId).then((snapshot) => {
           if (!active.current) return;
           applySnapshot(snapshot);
+          // The snapshot may hold facts no event announces (the stream restarts from its cursor): the tester Elo panels read again.
+          reloadEloReadings({ kind: 'resync', projectId });
           subscribeProject(projectId, snapshot.asOfSeq);
         }).catch(() => {
           if (active.current) setMessage('La vista non è aggiornata. Ricarica la pagina per riallinearla.');
@@ -491,7 +495,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       onError: () => markStreamReconnecting(projectId),
     });
     streams.current.set(projectId, source);
-  }, [applyEvent, applyProvisional, applySnapshot, client, markStreamReconnecting]);
+  }, [applyEvent, applyProvisional, applySnapshot, client, markStreamReconnecting, reloadEloReadings]);
 
   useEffect(() => {
     void refreshTesterView();
