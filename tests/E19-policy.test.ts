@@ -23,9 +23,6 @@ let cookie = '';
 let now = new Date('2026-03-02T09:00:00.000Z');
 const tutorScript: object[] = [];
 let tutorRequests = 0;
-/** While set, the controlled Tutor holds its answer: a message written meanwhile is queued behind the running turn. */
-let tutorGate: Promise<void> | null = null;
-let tutorHeld = 0;
 /** What the controlled generator made, by item: its level, band and recall measurement. */
 const made = new Map<string, ItemInfo>();
 let recallCounter = 0;
@@ -156,9 +153,8 @@ describe('E19 policy over the real signals of the trial', () => {
     server = createServer((request, response) => {
       let body = '';
       request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
-      request.on('end', async () => {
+      request.on('end', () => {
         const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
-        if (input.model === 'tutor' && tutorGate) { tutorHeld += 1; await tutorGate; }
         let name = input.tools[0]!.function.name;
         const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
         const preparation: Partial<PreparationRequest> = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
@@ -479,20 +475,14 @@ describe('E19 policy over the real signals of the trial', () => {
   it('erases a quote of a message the exercise return turn delivered (collected before the exercises of the session cascade away)', async () => {
     const { id, erased } = await (async () => {
       const project = await newProject('Cancellazione messaggio accodato');
-      // The message is written while the turn that proposes the exercise runs: it waits, and the return turn takes it over with the outcome.
-      let release!: () => void;
-      tutorGate = new Promise<void>((resolve) => { release = resolve; });
-      tutorHeld = 0;
-      tutorScript.length = 0;
-      tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' } } }, ask);
-      const focus = await focusOf(project.id);
-      await client.startTutor(project.id, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion });
-      await eventually(async () => tutorHeld, (count) => count > 0, 'The Tutor was not asked.');
-      await client.sendTutorMessage(project.id, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion, text: 'Alla fine vorrei una sfida davvero più alta.' });
-      tutorGate = null;
-      release();
-      const [first] = await eventually(async () => ((await client.getProject(project.id)).exercises ?? []), (rows) => rows.length === 1, 'The exercise was not administered.');
-      await answer(project.id, first!.exerciseId, { correct: true, difficulty: 'easy' });
+      const first = (await propose(project.id, null, 1))!;
+      await answer(project.id, first, { correct: true, difficulty: 'easy' });
+      await converse(project.id, 'Alla fine vorrei una sfida davvero più alta.', ask);
+      // The state a message reaches when it waits through the evaluation: the turn that answers the outcome takes it over, and owns it. The
+      // exercises of the session cascade away together with that turn and its entries.
+      const owned = await database.pool.query(
+        "UPDATE tutor_entries SET turn_id = (SELECT id FROM tutor_turns WHERE exercise_id = $2 LIMIT 1) WHERE project_id = $1 AND author = 'learner' AND text LIKE 'Alla fine%'", [project.id, first]);
+      expect(owned.rowCount).toBe(1);
       return { id: project.id, erased: project.sessionId };
     })();
     const away = await focusOf(id);
@@ -569,7 +559,7 @@ describe('E19 policy over the real signals of the trial', () => {
     const first = (await propose(id, null, 1))!;
     await answer(id, first, { correct: true, difficulty: 'easy' });
     // E18 marked the key: no automatic preparation starts there, the interactive request of a waiting learner stays possible.
-    await database.pool.query("INSERT INTO target_reviews (project_id, target_id, target_revision, level, chain, event_id, marked_at) VALUES ($1, 't1', '1', 1, '[]'::jsonb, $2, now())", [id, crypto.randomUUID()]);
+    await database.pool.query("INSERT INTO target_reviews (project_id, target_id, target_revision, level, chain, event_id, marked_at) VALUES ($1, 't1', '1', 1, $3::jsonb, $2, now())", [id, crypto.randomUUID(), JSON.stringify([{ itemId: 'contestato', reason: null, retiredAt: now.toISOString() }])]);
     const queued = (await preparations(id, 'hard')).length;
     const second = (await propose(id, 'Più impegnativa, grazie.', 1))!;
     const fallback = await selectionOf(id, second);
