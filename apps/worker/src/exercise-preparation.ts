@@ -4,7 +4,7 @@ import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
 import { ExerciseItemSchema, exerciseCodeRefs, validateExerciseItem, classifyProviderAttempt, costOfInvocation, type CodeRefValidation, type ExerciseItem } from '@mentat/engine';
-import { inactiveSourcePlaceholders, administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, createRepositoryReader, releaseQueuedAfterUnavailableExercise, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, supersedeActiveTutorTurns, updateProviderAttempt, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
+import { inactiveSourcePlaceholders, administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, createRepositoryReader, isTargetUnderReview, releaseQueuedAfterUnavailableExercise, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, supersedeActiveTutorTurns, updateProviderAttempt, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
 import { createPiModelSession, createTutorToolRegistry, invokePiAi, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs } from '@mentat/llm';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
@@ -284,6 +284,14 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     const cited = [...new Set((admitted?.codeExcerpts ?? []).flatMap((excerpt) => excerpt.source ? [excerpt.source.attachmentId] : []))];
     if (admitted && cited.length > 0 && (await client.query<{ active: number }>(`SELECT count(*)::int AS active FROM project_attachments WHERE id = ANY($1::uuid[]) AND project_id = $2 AND status = 'active'`, [cited, work.project_id])).rows[0]?.active !== cited.length) {
       status = 'failed'; failure = 'source_archived'; admitted = null;
+    }
+    // E18: a target stopped for review while this automatic work ran (a pending replacement, a background refill) gets no new item;
+    // the work keeps its trace and its costs. A preparation a waiting learner asked for (interactive) is still admitted.
+    if (admitted) {
+      const automatic = (await client.query<{ automatic: boolean }>(`SELECT replaces_item_id IS NOT NULL OR priority = 'background' AS automatic FROM exercise_preparations WHERE work_id = $1`, [workId])).rows[0]?.automatic;
+      if (automatic && await isTargetUnderReview(client, { projectId: work.project_id, targetId: work.target_id, targetRevision: work.target_revision, level: work.level })) {
+        status = 'failed'; failure = 'target_under_review'; admitted = null;
+      }
     }
     if (admitted) {
       const duplicate = await client.query(`SELECT 1 FROM exercise_preparations WHERE project_id = $1 AND item_id = $2 AND status = 'admitted'`, [work.project_id, admitted.itemId]);
