@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
+import { attachmentPlaceholder } from '@mentat/engine';
 import { appendProjectEvent, completedReceipt, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { invalidateSummariesForAttachments } from './context-summaries';
 import { countItemsCitingAttachment, retireItemsForArchivedSource } from './exercise-retirement';
@@ -9,10 +10,10 @@ import { countItemsCitingAttachment, retireItemsForArchivedSource } from './exer
  * already shows and is evaluated on them. Answers, embedded excerpts and evidences are never touched, and a restore does not reinstate items.
  */
 
-/** The administrations shown and not yet evaluated that hold an excerpt of the attachment. */
+/** The administrations shown and not yet evaluated that hold an excerpt of the attachment. Items embed canonical (lowercase) ids: the id given is an UUID, not a string. */
 async function openExercisesCiting(client: Pool | PoolClient, projectId: string, attachmentId: string): Promise<string[]> {
   const rows = await client.query<{ id: string }>(
-    `SELECT id FROM exercise_administrations WHERE project_id = $1 AND evaluation_status IN ('awaiting_answer', 'pending') AND position($2 in item::text) > 0 ORDER BY shown_at, id`, [projectId, attachmentId]);
+    `SELECT id FROM exercise_administrations WHERE project_id = $1 AND evaluation_status IN ('awaiting_answer', 'pending') AND position($2 in item::text) > 0 ORDER BY shown_at, id`, [projectId, attachmentId.toLowerCase()]);
   return rows.rows.map((row) => row.id);
 }
 
@@ -58,4 +59,33 @@ export async function archiveAttachment(pool: Pool, input: { accountId: string; 
     return { kind: 'completed', receipt, queueWorkId: queuedWorkIds[0] ?? null };
   });
   return { outcome, queuedWorkIds };
+}
+
+const uuidPattern = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+/**
+ * The attachments of the project that a value names and that are no longer active (archived or deleted), by canonical id, with their
+ * placeholder. An archived source is not read again: what the Tutor or a generator is handed anew must not carry its text.
+ */
+export async function inactiveSourcePlaceholders(client: Pool | PoolClient, projectId: string, value: unknown): Promise<Map<string, string>> {
+  const ids = [...new Set((JSON.stringify(value)?.match(uuidPattern) ?? []).map((id) => id.toLowerCase()))];
+  if (ids.length === 0) return new Map();
+  const rows = await client.query<{ id: string; name: string; status: 'archived' | 'deleted' }>(
+    `SELECT id, name, status FROM project_attachments WHERE project_id = $1 AND id = ANY($2::uuid[]) AND status <> 'active'`, [projectId, ids]);
+  return new Map(rows.rows.flatMap((row) => { const placeholder = attachmentPlaceholder({ attachmentId: row.id, status: row.status, name: row.name }); return placeholder ? [[row.id, placeholder] as const] : []; }));
+}
+
+/** The same value with the text of every excerpt or citation of an inactive source replaced by its placeholder; nothing else changes. */
+export function withoutInactiveSourceContent<T>(value: T, inactive: ReadonlyMap<string, string>): T {
+  if (inactive.size === 0) return value;
+  const walk = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(walk);
+    if (typeof node !== 'object' || node === null) return node;
+    const entries: Record<string, unknown> = Object.fromEntries(Object.entries(node).map(([key, child]) => [key, walk(child)]));
+    const source = entries.source;
+    const attachmentId = typeof source === 'object' && source !== null && 'attachmentId' in source && typeof source.attachmentId === 'string' ? source.attachmentId.toLowerCase() : null;
+    const placeholder = attachmentId ? inactive.get(attachmentId) : undefined;
+    return placeholder && typeof entries.content === 'string' ? { ...entries, content: placeholder } : entries;
+  };
+  return walk(value) as T;
 }

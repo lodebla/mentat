@@ -10,7 +10,7 @@ import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, PiA
 import { configurationUnavailability, observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { enqueueWork, type WebRuntime } from './runtime';
-import { publishTutorBlock, requestStaticArtifacts } from '@mentat/db';
+import { inactiveSourcePlaceholders, publishTutorBlock, requestStaticArtifacts, withoutInactiveSourceContent } from '@mentat/db';
 import { readRephraseCounts, readRephraseIntent } from '@mentat/db';
 import { REPHRASE_LABELS, type RephraseChoice } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
@@ -149,6 +149,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
          WHERE e.project_id=$1 AND e.account_id=$2 AND e.target_id=ANY($3::text[])
          ORDER BY e.answered_at DESC, e.id DESC LIMIT 10`, [turn.project_id, turn.account_id, [...ids]],
       );
+      const inactive = await inactiveSourcePlaceholders(pool, turn.project_id, evidence.rows.map((row) => row.item));
       return { concept, targets, performances: roadmap?.performances.filter((performance) => performance.conceptIds.includes(conceptId)),
         progress: learning?.projections.concepts.find((item) => item.conceptId === conceptId) ?? null,
         availability: learning?.projections.availability.find((item) => item.conceptId === conceptId) ?? null,
@@ -156,7 +157,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
         memory: learning?.projections.memory.filter((item) => ids.has(item.targetId)) ?? [],
         recentEvidence: evidence.rows.map((row) => ({
           evidenceId: row.id, targetId: row.target_id, outcome: row.outcome, answeredAt: row.answered_at.toISOString(),
-          item: row.item, answer: row.answer, criteria: row.criteria, detail: row.detail,
+          item: withoutInactiveSourceContent(row.item, inactive), answer: row.answer, criteria: row.criteria, detail: row.detail,
           reviewerVersion: row.reviewer_version, engineVersion: row.engine_version, closedScorerVersion: row.closed_scorer_version,
         })),
         recentErrors: evidence.rows.filter((row) => row.outcome !== 'pass').map((row) => ({ targetId: row.target_id, outcome: row.outcome })) };
