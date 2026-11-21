@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { explainSelection, type SelectionExplainable } from '@mentat/engine';
+import { explainSelection as explain, type SelectionExplainable } from '@mentat/engine';
 import type { TesterSelection, TesterSelectionBlock, TesterSelectionsView } from '@mentat/contract';
 import { inTesterSnapshot } from './tester-elo';
 
@@ -9,6 +9,9 @@ interface AdministrationRow { id: string; shown_at: Date; selection_decision: Se
 interface BlockRow { id: string; decided_at: Date; tutor_turn_id: string | null; decision: SelectionExplainable }
 
 const administrationOrder = `ORDER BY (SELECT min(ev.seq) FROM project_events ev WHERE ev.project_id = a.project_id AND ev.event_type = 'exercise_administered' AND ev.refs->>'exerciseId' = a.id::text) NULLS LAST, a.shown_at, a.id`;
+
+/** The explanation as the public contract types it (mutable arrays). */
+const explainSelection = (decision: SelectionExplainable) => { const explained = explain(decision); return { ...explained, notes: [...explained.notes], steps: explained.steps.map((step) => ({ ...step })) }; };
 
 const selectionOf = (row: AdministrationRow): TesterSelection => ({ exerciseId: row.id, shownAt: row.shown_at.toISOString(), ...explainSelection(row.selection_decision) });
 
