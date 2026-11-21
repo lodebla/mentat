@@ -405,7 +405,9 @@ describe('E19 policy over the real signals of the trial', () => {
     const { id, sessionId: erased } = await newProject('Cancellazione mirata');
     const first = (await propose(id, null, 1))!;
     await answer(id, first, { correct: true, difficulty: 'easy' });
-    const evidenceId = (await client.getExercise(id, first)).evidence!.evidenceId;
+    const evaluated = await client.getExercise(id, first);
+    if (evaluated.phase !== 'evaluated') throw new Error('The exercise was not evaluated.');
+    const evidenceId = evaluated.evidence.evidenceId;
     await converse(id, 'Vorrei una sfida davvero più alta.', ask);
     // A new session on the same node: it reads the facts and the words of the first.
     const away = await focusOf(id);

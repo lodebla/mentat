@@ -524,6 +524,12 @@ describe('selectProductiveExercise', () => {
       });
     });
 
+    it('serves a direct request as before even when the target is satisfied: only the Tutor study stops at the ceiling', () => {
+      expect(selectProductiveExercise(input({ source: 'code_selected', targetNeedsEvidence: false, evidence: [easyPassOnHard], items: [item('hard-old', 'hard')] }))).toMatchObject({
+        status: 'preparation_required', availability: 'no_eligible_item', preparation: { difficultyBand: 'hard', priority: 'interactive' },
+      });
+    });
+
     it('tells an unavailable preparation apart: the fallback is declared, nothing is queued and no seen item returns', () => {
       const blocked = { blockedPreparations: { interactive: true, bands: ['hard' as const] }, evidence: [easyPassOnHard] };
       expect(selectProductiveExercise(input({ ...blocked, items: [item('hard-old', 'hard'), item('middle', 'intermediate')] }))).toMatchObject({

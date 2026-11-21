@@ -52,7 +52,7 @@ export interface ExerciseSelectionInput {
   readonly eloRating: number | null;
   /** Pool items the learner has been shown (any outcome). Defaults to the items of the evidence. */
   readonly seenItemIds?: readonly string[];
-  /** The target lacks the evidence its level requires: it is not learned yet, or it has to be reconfirmed. */
+  /** The target lacks the evidence its level requires: it is not learned yet, or it has to be reconfirmed. Only the Tutor's study turns stop at a satisfied target. */
   readonly targetNeedsEvidence: boolean;
   /** Preparations the caller cannot queue (the last one for the combination ended in `hold` or failed). */
   readonly blockedPreparations: { readonly interactive: boolean; readonly bands: readonly ExerciseDifficultyBand[] };
@@ -375,7 +375,8 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     notes,
   });
   const backgroundBlocked = input.blockedPreparations.bands.includes(requestedBand);
-  const satisfied = atCeiling && !input.targetNeedsEvidence;
+  // A direct request (a check, a test-out) is not the Tutor's escalation: when nothing else is eligible it is served as before, with a new item.
+  const satisfied = atCeiling && !input.targetNeedsEvidence && input.source === 'tutor_study';
 
   if (candidates.length === 0) {
     if (satisfied) {
