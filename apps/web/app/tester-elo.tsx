@@ -41,7 +41,7 @@ export function TesterEloCalibration({ snapshot, client }: { snapshot: ProjectSn
     {view.groups.length === 0 ? <p data-testid="tester-elo-calibration-empty">Nessun caso da confrontare: non ci sono ancora somministrazioni con una previsione salvata.</p> : view.groups.map((group) => {
       const buckets = view.buckets.filter((bucket) => bucket.level === group.level && bucket.domain === group.domain && bucket.policyVersion === group.policyVersion);
       return <table key={`${group.domain}:${group.level}:${group.policyVersion}`} aria-label={`Livello ${group.level}, dominio ${group.domain}, politica ${group.policyVersion}`} data-testid={`tester-elo-calibration-group-${group.level}-${group.policyVersion}`}>
-        <caption>Livello {group.level}, dominio {group.domain}, politica <code>{group.policyVersion}</code>: {group.measured} casi misurati</caption>
+        <caption>Livello {group.level}, dominio {group.domain}, politica <code>{group.policyVersion}</code>: {group.measured} {group.measured === 1 ? 'caso misurato' : 'casi misurati'}</caption>
         <thead><tr><th>Intervallo di probabilità</th><th>Previsione media</th><th>Frequenza osservata</th><th>Numerosità</th><th>Stato</th></tr></thead>
         <tbody>{buckets.map((bucket) => <tr key={bucket.range[0]} data-testid={`tester-elo-calibration-bucket-${group.level}-${bucket.range[0]}`}>
           <td>da {percent(bucket.range[0])} a {percent(bucket.range[1])}</td>

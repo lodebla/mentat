@@ -87,7 +87,7 @@ test('the tester compares saved Elo predictions with observed pass rates: empty 
     const calibration = await client.getTesterEloCalibration(projectId);
     const bucket = calibration.buckets.find((entry) => entry.sampleSize > 0)!;
     const group = page.getByTestId('tester-elo-calibration-group-1-elo-v1');
-    await expect(group).toContainText('1 casi misurati');
+    await expect(group).toContainText('1 caso misurato');
     const row = page.getByTestId(`tester-elo-calibration-bucket-1-${bucket.range[0]}`);
     await expect(row).toContainText(`${Math.round(bucket.prediction! * 100)}%`);
     await expect(row).toContainText('100%');
