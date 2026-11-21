@@ -183,6 +183,8 @@ describe('I03 acceptance: the first personal reading keeps history, current mast
     await contest(id, command);
     await delay(2_000);
     expect(await readingOf(id)).toEqual(afterContest);
+    // The retried command is one fact in the history, not two.
+    expect((await allEvents(id)).filter((event) => event.type === 'exercise_evaluation_contested')).toHaveLength(1);
 
     // Another account, even one the administrator created, cannot read this learner's reading.
     const other = await client.createAccount({ email: 'i03-other@example.test', password: 'a-long-i03-other-password', birthYear: 1991 });
