@@ -293,7 +293,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         {responding && !away && <button type="button" aria-keyshortcuts="Alt+." disabled={stopping} onClick={() => void stopTurn()}>Ferma</button>}
       </fieldset></form>}
       {message && <p role="alert">{message} <a href="/account">Account</a></p>}
-      <AttachmentsView snapshot={snapshot} />
+      <AttachmentsView snapshot={snapshot} client={client} />
     </>}
   </section>;
 }
