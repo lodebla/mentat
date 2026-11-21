@@ -540,12 +540,14 @@ describe('G14 attachments across the project', () => {
     scripts.push([read('allegati/appunti.md')], [{ name: 'list_files', args: { path: 'allegati' } }], [search(OLD_MARKER)], [search('versione(Vecchia|Nuova)_', true)], [search(SHARED_MARKER)], [ask('node-a')]);
     await say(projectId, session.refs.sessionId!, 1, 'Cerca nei miei file');
     const results = toolResults(tutorRequests.at(-1)!);
-    expect(results[0]).toMatchObject({ path: 'allegati/appunti.md', content: expect.stringContaining(NEW_MARKER) });
+    // Reads and search hits of an attachment say where they came from (FIX3E17: a read kept for a retry is recognised by it).
+    const ATTACHMENT_SOURCE = { sourceKind: 'attachment', attachmentId: expect.any(String), digest: expect.any(String), derivation: 'original' };
+    expect(results[0]).toMatchObject({ path: 'allegati/appunti.md', content: expect.stringContaining(NEW_MARKER), source: ATTACHMENT_SOURCE });
     expect(results[1]).toEqual({ entries: ['allegati/appunti.md', 'allegati/esempi/demo.ts'] });
     // The shadowed repository text is not offered as if it were at that path.
     expect(results[2]).toEqual({ results: [] });
-    expect(results[3]).toEqual({ results: [{ path: 'allegati/appunti.md', line: NEW_MARKER, lineNumber: 2 }] });
-    expect(results[4]).toEqual({ results: [{ path: 'allegati/appunti.md', line: `${SHARED_MARKER} nell’allegato`, lineNumber: 3 }] });
+    expect(results[3]).toEqual({ results: [{ path: 'allegati/appunti.md', line: NEW_MARKER, lineNumber: 2, source: ATTACHMENT_SOURCE }] });
+    expect(results[4]).toEqual({ results: [{ path: 'allegati/appunti.md', line: `${SHARED_MARKER} nell’allegato`, lineNumber: 3, source: ATTACHMENT_SOURCE }] });
   }, 240_000);
 
   it('keeps a repository folder under allegati/ a repository folder when it is cited: its own path and snapshot', async () => {

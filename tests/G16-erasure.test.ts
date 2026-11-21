@@ -164,17 +164,6 @@ async function poolItems(projectId: string): Promise<Map<string, unknown>> {
   return new Map(rows.rows.map((row) => [row.work_id, row.final_item]));
 }
 
-/** Every event of the public history, page by page: one page holds at most 100 (the original asked for 500, which the API refuses). */
-async function allEvents(projectId: string) {
-  const events = [];
-  for (let before: number | undefined; ;) {
-    const page = await client.getProjectEventHistory(projectId, before, 100);
-    events.push(...page.events);
-    if (page.nextBefore === null) return events;
-    before = page.nextBefore;
-  }
-}
-
 describe('G16 acceptance: thirty days after archiving, the attachment content is really erased, the pedagogical history stays', () => {
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), 'mentat-g14-'));
@@ -252,13 +241,6 @@ describe('G16 acceptance: thirty days after archiving, the attachment content is
   const attachmentsOf = async (projectId: string) => (await client.getProject(projectId)).attachments ?? [];
 
   /** Moves the injected clock forward and restarts every process so that they read it; the session is renewed. */
-  async function travel(days: number): Promise<void> {
-    now = new Date(now.getTime() + days * DAY);
-    await environment.restart();
-    cookie = '';
-    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
-    await client.login({ identifier: 'g16b@example.test', password: 'a-long-g16b-password' });
-  }
 
   const archive = (projectId: string, attachmentId: string) => client.archiveAttachment(projectId, { commandId: newCommandId(), attachmentId });
   const sweep = (days: number) => eraseExpiredAttachments(database.pool, { now: new Date(now.getTime() + days * DAY + 1000), restoreWindowDays: 30 });

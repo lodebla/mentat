@@ -146,34 +146,6 @@ async function approvedProject(topic: string): Promise<string> {
   return projectId;
 }
 
-async function settledPreparations(projectId: string, atLeast = 1) {
-  await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.length ?? 0, { timeout: 60_000 }).toBeGreaterThanOrEqual(atLeast);
-  await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.every((entry) => entry.status !== 'pending'), { timeout: 120_000 }).toBe(true);
-  return (await client.getProject(projectId)).exercisePreparations ?? [];
-}
-
-async function closeEasy(projectId: string, exerciseId: string): Promise<void> {
-  await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } } });
-  await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
-  await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 30_000 }).toBe('evaluated');
-}
-
-async function poolItems(projectId: string): Promise<Map<string, unknown>> {
-  const rows = await database.pool.query<{ work_id: string; final_item: unknown }>("SELECT work_id, final_item FROM exercise_preparations WHERE project_id=$1 AND status='admitted' ORDER BY work_id", [projectId]);
-  return new Map(rows.rows.map((row) => [row.work_id, row.final_item]));
-}
-
-/** Every event of the public history, page by page: one page holds at most 100 (the original asked for 500, which the API refuses). */
-async function allEvents(projectId: string) {
-  const events = [];
-  for (let before: number | undefined; ;) {
-    const page = await client.getProjectEventHistory(projectId, before, 100);
-    events.push(...page.events);
-    if (page.nextBefore === null) return events;
-    before = page.nextBefore;
-  }
-}
-
 describe('FIX3E17: reads kept for a retry are not reused with the text of an attachment that is no longer active', () => {
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), 'mentat-g14-'));
@@ -225,39 +197,6 @@ describe('FIX3E17: reads kept for a retry are not reused with the text of an att
     else process.env.MENTAT_REPOSITORY_ROOT = previousRepositoryRoot;
     if (root) rmSync(root, { recursive: true, force: true });
   }, 60_000);
-
-  /** A project whose pool holds items citing an attachment; `opened` is an administered, unanswered exercise citing it. */
-  async function citedAttachment(topic: string) {
-    const projectId = await approvedProject(topic);
-    const initial = await settledPreparations(projectId);
-    const first = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    await closeEasy(projectId, first.refs.exerciseId!);
-    const session = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replica' });
-    await say(projectId, session.refs.sessionId!, 1, 'Ecco i miei appunti', [file('appunti.md', NOTE_TEXT)]);
-    const attachment = (await client.getProject(projectId)).attachments![0]!;
-    const second = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    await settledPreparations(projectId, initial.length + 1);
-    await closeEasy(projectId, second.refs.exerciseId!);
-    const opened = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 })).refs.exerciseId!;
-    expect((await client.getExercise(projectId, opened)).item?.codeExcerpts).toMatchObject([{ source: { attachmentId: attachment.attachmentId } }]);
-    await settledPreparations(projectId);
-    const citing = [...(await poolItems(projectId)).values()].filter((item) => JSON.stringify(item).includes(attachment.attachmentId)).map((item) => (item as { itemId: string }).itemId);
-    return { projectId, attachment, opened, citing, answeredBefore: first.refs.exerciseId! };
-  }
-
-  const restore = (projectId: string, attachmentId: string, commandId = newCommandId()) => authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/commands/restore_attachment`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ commandId, attachmentId }),
-  });
-  const attachmentsOf = async (projectId: string) => (await client.getProject(projectId)).attachments ?? [];
-
-  /** Moves the injected clock forward and restarts every process so that they read it; the session is renewed. */
-  async function travel(days: number): Promise<void> {
-    now = new Date(now.getTime() + days * DAY);
-    await environment.restart();
-    cookie = '';
-    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
-    await client.login({ identifier: 'fix3e17@example.test', password: 'a-long-fix3e17-password' });
-  }
 
   const archive = (projectId: string, attachmentId: string) => client.archiveAttachment(projectId, { commandId: newCommandId(), attachmentId });
 
