@@ -436,6 +436,12 @@ describe('T17 history tools', () => {
     await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'joins', sessionId });
     await expect.poll(async () => (await entries()).find((entry) => entry.entryId === question.entryId)?.open).toBe(true);
     expect((await entries()).filter((entry) => entry.open)).toHaveLength(1);
+    // The resumption starts a Tutor turn of its own, asynchronous: the answer is sent once that turn has asked its question and the conversation is idle (in one snapshot),
+    // so that it comes after it and not between the resumption and its question.
+    await expect.poll(async () => {
+      const conversation = (await client.getProject(id)).conversation!;
+      return { resumed: conversation.entries.some((entry) => entry.action === 'ask' && entry.seq > question.seq), status: conversation.status };
+    }, { timeout: 60_000 }).toEqual({ resumed: true, status: 'idle' });
 
     await say(client, id, sessionId, 'Rispondo adesso', [], { replyToEntryId: question.entryId });
     const answer = (await entries()).find((entry) => entry.text === 'Rispondo adesso')!;
