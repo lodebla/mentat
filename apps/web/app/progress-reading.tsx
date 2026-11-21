@@ -18,10 +18,26 @@ const breakdownWords: Record<string, (breakdown: Readonly<Record<string, number>
   observed_recall: (breakdown) => `Richiami non riusciti: ${breakdown.failed}. Target non ancora appresi con un richiamo, fuori dal conteggio: ${breakdown.notLearned}.`,
 };
 
+type RetentionWindow = PersonalProgressReading['retention']['windows'][number];
+const phrase = (text: string) => text.replace(/\.$/, '').toLowerCase();
+const delayList = (values: readonly number[]) => values.length === 0 ? 'nessuno' : `${values.map((value) => value.toLocaleString('it-IT', { maximumFractionDigits: 2 })).join('; ')} giorni`;
+const excludedWords = ({ excluded }: RetentionWindow) => `${excluded.differentRevision} su una revisione diversa, ${excluded.ineligible} non idonee (non misurano il ricordo o dopo un chiarimento), ${excluded.notActive} contestate o invalidate`;
+/** A retention window in words: counts, share and real delays, or «non valutabile» without recalls, never zero and never passed. */
+function retentionWords(window: RetentionWindow): string {
+  const result = window.status === 'assessable'
+    ? `riusciti ${window.successes} e non riusciti ${window.failures} su ${window.denominator.value} (${phrase(window.denominator.description)}), quota ${Math.round(window.rate * 100)}%. Ritardi effettivi: ${delayList(window.observedDelaysDays)}.`
+    : `non valutabile, né zero né superata: nel periodo non c’è alcun richiamo idoneo con un ritardo fra ${window.minDays} e ${window.maxDays} giorni.`;
+  return `Ritenzione a circa ${window.days} giorni (ritardo fra ${window.minDays} e ${window.maxDays} giorni): ${result}`
+    + ` Target osservati da meno di ${window.minDays} giorni, non ancora osservabili: ${window.notYetObservable}.`
+    + ` Fuori dal conteggio a questo ritardo: ${excludedWords(window)}.`
+    + ` Numerosità: ${window.sampleSize}. Definizione ${window.version}, introdotta il ${day(window.introducedAt)}: ${window.definition}`
+    + (window.period.neverCollectedBefore ? ` Prima del ${day(window.period.measurableFrom)} questi dati non venivano raccolti.` : '');
+}
+
 /**
- * The learner's first personal reading (I03): history, current mastery, observed recall and the FSRS estimate apart, every quantity with
- * its denominator in words. `version` is the snapshot sequence: a new evidence or a contest refreshes the snapshot and so the reading.
- * The two presentations are the cheap prototype the author picks from on real data; they show the same measures.
+ * The learner's first personal reading (I03): history, current mastery, observed recall, retention at about 7 and 30 days (I07) and the FSRS
+ * estimate apart, every quantity with its denominator in words. `version` is the snapshot sequence: a new evidence or a contest refreshes the
+ * snapshot and so the reading. The two presentations are the cheap prototype the author picks from on real data; they show the same measures.
  */
 export function ProgressReadingPanel({ projectId, topic, version }: { projectId: string; topic: string; version: number }) {
   const [reading, setReading] = useState<PersonalProgressReading | null>(null);
@@ -90,6 +106,28 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
           {reading.observedRecall.notLearned.length > 0 && (
             <p>Richiami su target non ancora appresi, fuori dal conteggio:{reading.observedRecall.notLearned.map((target) => ` ${target.targetId} ${target.success ? 'ricordato' : 'non ricordato'} il ${day(target.at)}.`).join('')}</p>
           )}
+          <h4>Ritenzione</h4>
+          {presentation === 'words' ? (
+            <ul aria-label="Ritenzione">
+              {reading.retention.windows.map((window) => <li key={window.id} data-testid={`retention-${window.days}`}>{retentionWords(window)}</li>)}
+            </ul>
+          ) : (
+            <table aria-label="Ritenzione">
+              <thead><tr><th scope="col">Finestra</th><th scope="col">Esito</th><th scope="col">Riusciti</th><th scope="col">Non riusciti</th><th scope="col">Quota</th><th scope="col">Denominatore</th><th scope="col">Numerosità</th><th scope="col">Ritardi effettivi</th><th scope="col">Non ancora osservabili</th><th scope="col">Fuori dal conteggio</th><th scope="col">Versione</th></tr></thead>
+              <tbody>
+                {reading.retention.windows.map((window) => (
+                  <tr key={window.id}>
+                    <th scope="row">Circa {window.days} giorni ({window.minDays}–{window.maxDays})</th>
+                    <td>{window.status === 'assessable' ? 'valutabile' : 'non valutabile'}</td>
+                    <td>{window.successes ?? '—'}</td><td>{window.failures ?? '—'}</td><td>{window.status === 'assessable' ? `${Math.round(window.rate * 100)}%` : '—'}</td>
+                    <td>{window.denominator.value}</td><td>{window.sampleSize}</td><td>{delayList(window.observedDelaysDays)}</td><td>{window.notYetObservable}</td>
+                    <td>{excludedWords(window)}</td><td>{window.version}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <p data-testid="retention-outside">Richiami fuori da entrambe le finestre, riportati a parte: {reading.retention.outsideWindows.observedDelaysDays.length} (ritardi: {delayList(reading.retention.outsideWindows.observedDelaysDays)}).</p>
           <h4>Stima FSRS</h4>
           <p>È una stima del modello di memoria, non un ricordo osservato.</p>
           <ul aria-label="Stima FSRS">
