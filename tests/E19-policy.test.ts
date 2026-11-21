@@ -426,7 +426,7 @@ describe('E19 policy over the real signals of the trial', () => {
     await environment.restart();
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     // The clock moved past the session that was open: sign in again.
-    await client.login({ email: 'e19-policy@example.test', password: 'a-long-e19-policy-password' });
+    await client.login({ identifier: 'e19-policy@example.test', password: 'a-long-e19-policy-password' });
     await enableTesterView();
 
     // With no item left that measures recall, the review is declared not measured, and an ordinary item is administered.
