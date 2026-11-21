@@ -289,6 +289,23 @@ describe('calculateLearningState facts and dimensions', () => {
     expect(reconfirmed.projections.targets[0]).toMatchObject({ progress: 'learned', needsVerification: false });
   });
 
+  it('V02: an L2 pass does not clear a reconfirmation that needs L3, and a late evaluation stays on the revision of its administration', () => {
+    const first = calculate(
+      [{ id: 't1', conceptId: 'c', revision: 'r1', requiredLevel: 3 }],
+      [exercise({ id: 'l3', targetId: 't1', outcome: 'pass', level: 3 })],
+    );
+    const state = { ...first.concessions, mastery: first.projections.mastery, memory: first.projections.memory };
+    const revised = [{ id: 't1', conceptId: 'c', revision: 'r2', requiredLevel: 3 as const }];
+    const levelTwo = calculate(revised, [exercise({ id: 'l2', targetId: 't1', targetRevision: 'r2', outcome: 'pass', level: 2, sequence: 2 })], { state });
+    // Administered on r1, evaluated after the patch: it stays an r1 fact.
+    const late = calculate(revised, [exercise({ id: 'late', targetId: 't1', targetRevision: 'r1', outcome: 'pass', level: 3, sequence: 3 })], { state });
+    const levelThree = calculate(revised, [exercise({ id: 'l3-r2', targetId: 't1', targetRevision: 'r2', outcome: 'pass', level: 3, sequence: 4 })], { state });
+
+    expect(levelTwo.projections.targets[0]).toMatchObject({ progress: 'learned', needsVerification: true });
+    expect(late.projections.targets[0]).toMatchObject({ progress: 'learned', needsVerification: true });
+    expect(levelThree.projections.targets[0]).toMatchObject({ progress: 'learned', needsVerification: false });
+  });
+
   it('keeps a milestone after its supporting evidence is contested', () => {
     const originalEvidence = exercise({ id: 'pass', targetId: 't1', outcome: 'pass' });
     const first = calculate(

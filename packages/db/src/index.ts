@@ -43,6 +43,8 @@ export * from './evaluation-contestation';
 export * from './assessment-runs';
 export * from './learning-sessions';
 export { calculateProjectLearning, persistProjectLearning } from './learning-progress';
+export * from './progress-reading';
+export { recordRevisionMemory } from './revision-memory';
 export * from './tutor-conversation';
 export * from './attachments';
 export * from './static-artifacts';
@@ -84,3 +86,4 @@ export async function deliveryForClaimedWork(client: Pick<PoolClient, 'query'>, 
   return { queue, priority: queue === repositoryImportQueue ? -1 : 1 };
 }
 export * from './attachment-archive';
+export * from './attachment-erasure';
