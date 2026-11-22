@@ -793,7 +793,7 @@ export const AttachmentArchivedSchema = Type.Object({
   archivedAt: IsoDateTimeSchema,
 }, { additionalProperties: false });
 export const ItemRetirementReasonSchema = Type.Union([Type.Literal('revision_changed'), Type.Literal('contested'), Type.Literal('manual'), Type.Literal('source_archived')]);
-/** Shown on the preparation that produced a retired item: the item and its evidences stay in the history, the evidences stay active. */
+/** Shown on the preparation that produced a retired item: the item and its evidences stay in the history; `evidenceIds` are the valid ones, the active evidences that remain (a contested one is not among them). */
 export const ExerciseItemRetirementViewSchema = Type.Object({
   reason: ItemRetirementReasonSchema,
   note: Type.Union([Type.String(), Type.Null()]),
@@ -849,6 +849,84 @@ export const TargetReviewSchema = Type.Object({
   markedAt: IsoDateTimeSchema,
 }, { additionalProperties: false });
 export type TargetReview = Static<typeof TargetReviewSchema>;
+
+const PoolBandSchema = Type.Union([Type.Literal('easy'), Type.Literal('intermediate'), Type.Literal('hard')]);
+const PoolLevelSchema = Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]);
+const NullableRateSchema = Type.Union([Type.Number({ minimum: 0, maximum: 1 }), Type.Null()]);
+
+/** I05: the initial, not calibrated thresholds of the statistical signals, from the instance configuration. */
+export const PoolSignalThresholdsViewSchema = Type.Object({
+  calibrated: Type.Literal(false),
+  minEvidence: Type.Integer({ minimum: 1 }),
+  minGapPoints: Type.Number({ minimum: 0, maximum: 100 }),
+  minRequestedOpenings: Type.Integer({ minimum: 1 }),
+}, { additionalProperties: false });
+
+/** The reading of one active item against the other active items of its key, always with its sizes. It never retires an item and never changes the selection. */
+export const PoolSignalViewSchema = Type.Object({
+  evidences: Type.Integer({ minimum: 0 }),
+  passes: Type.Integer({ minimum: 0 }),
+  passRate: NullableRateSchema,
+  peers: Type.Object({ items: Type.Integer({ minimum: 0 }), evidences: Type.Integer({ minimum: 0 }), passes: Type.Integer({ minimum: 0 }), passRate: NullableRateSchema }, { additionalProperties: false }),
+  passRateGap: Type.Object({
+    status: Type.Union([Type.Literal('flagged'), Type.Literal('below_threshold'), Type.Literal('insufficient_evidence'), Type.Literal('no_peer_evidence')]),
+    gapPoints: Type.Union([Type.Number(), Type.Null()]),
+  }, { additionalProperties: false }),
+  requestedOpenings: Type.Object({ count: Type.Integer({ minimum: 0 }), status: Type.Union([Type.Literal('flagged'), Type.Literal('below_threshold')]) }, { additionalProperties: false }),
+  flagged: Type.Boolean(),
+}, { additionalProperties: false });
+
+/** The questions the learner asked about an item's text («La domanda non è chiara»): count and texts, for the owner only. */
+export const PoolItemClarificationsSchema = Type.Object({
+  count: Type.Integer({ minimum: 0 }),
+  entries: Type.Array(Type.Object({ exerciseId: UuidSchema, round: Type.Integer({ minimum: 1 }), question: Type.String(), askedAt: IsoDateTimeSchema }, { additionalProperties: false })),
+}, { additionalProperties: false });
+
+export const PoolItemDiagnosticSchema = Type.Object({
+  itemId: Type.String({ minLength: 1 }),
+  workId: UuidSchema,
+  targetId: Type.String({ minLength: 1 }),
+  targetRevision: Type.String({ minLength: 1 }),
+  level: PoolLevelSchema,
+  band: Type.Union([PoolBandSchema, Type.Null()]),
+  status: Type.Union([Type.Literal('active'), Type.Literal('retired')]),
+  /** The item this one replaces, when it is a replacement. */
+  replacesItemId: Type.Optional(Type.String()),
+  /** The item that replaced this one, once admitted. */
+  replacedByItemId: Type.Optional(Type.String()),
+  retirement: Type.Optional(Type.Object({ reason: ItemRetirementReasonSchema, note: Type.Union([Type.String(), Type.Null()]), retiredAt: IsoDateTimeSchema, newRevision: Type.Union([Type.String(), Type.Null()]) }, { additionalProperties: false })),
+  /** The valid, non-contested evidences of the item: those that stay when it is retired. */
+  activeEvidenceIds: Type.Array(UuidSchema),
+  /** Only for an active item. */
+  signal: Type.Optional(PoolSignalViewSchema),
+  clarifications: PoolItemClarificationsSchema,
+}, { additionalProperties: false });
+
+/** A replacement that was held or failed: no automatic retry, the reason, and whether the explicit «Riprova generazione» was already asked. */
+export const FailedReplacementViewSchema = Type.Object({
+  workId: UuidSchema,
+  replacesItemId: Type.String({ minLength: 1 }),
+  targetId: Type.String({ minLength: 1 }),
+  targetRevision: Type.String({ minLength: 1 }),
+  level: PoolLevelSchema,
+  band: Type.Union([PoolBandSchema, Type.Null()]),
+  status: Type.Union([Type.Literal('hold'), Type.Literal('failed')]),
+  failure: Type.Union([Type.String(), Type.Null()]),
+  retryOfWorkId: Type.Optional(UuidSchema),
+  retried: Type.Boolean(),
+}, { additionalProperties: false });
+
+/** I05: the pool as the tester reads it (view of the owner, enabled and on). Reading it generates nothing. */
+export const TesterPoolDiagnosticsViewSchema = Type.Object({
+  thresholds: PoolSignalThresholdsViewSchema,
+  items: Type.Array(PoolItemDiagnosticSchema),
+  failedReplacements: Type.Array(FailedReplacementViewSchema),
+  targetReviews: Type.Array(TargetReviewSchema),
+}, { additionalProperties: false });
+export type TesterPoolDiagnosticsView = Static<typeof TesterPoolDiagnosticsViewSchema>;
+export type PoolItemDiagnostic = Static<typeof PoolItemDiagnosticSchema>;
+export type PoolSignalView = Static<typeof PoolSignalViewSchema>;
+export type FailedReplacementView = Static<typeof FailedReplacementViewSchema>;
 
 export const ChoosePretestRequestSchema = Type.Object({
   commandId: UuidV7Schema,
@@ -1446,6 +1524,7 @@ export * from './chatgpt-oauth';
 export * from './session-focus';
 export * from './exercise-assessment';
 export * from './tester-elo';
+export * from './tester-selection';
 export * from './provider-status';
 export * from './provider-disclosure';
 
