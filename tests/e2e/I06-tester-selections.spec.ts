@@ -95,7 +95,7 @@ test('the tester reads why each challenge was chosen: the rules in words, the st
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
     expect(await client.getTesterSelection(projectId, exerciseId)).toEqual(explanation);
-    await expect(choice).toHaveText(before);
+    await expect.poll(() => choice.innerText()).toBe(before);
     await expect(panel).not.toContainText(/\belo\b/i);
 
     // View off: nothing of the reasons remains on the page, and the API refuses.
