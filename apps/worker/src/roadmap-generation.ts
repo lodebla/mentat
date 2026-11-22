@@ -247,7 +247,7 @@ export async function processRoadmapGeneration(database: DatabaseConnection, vau
       ? result?.referenceRefresh?.patch ? 'roadmap_patch_proposed' : result?.referenceRefresh ? 'repository_references_refreshed' : 'repository_reference_refresh_failed'
       : work.context.kind === 'patch' ? (result?.patch ? 'roadmap_patch_proposed' : 'roadmap_patch_failed')
         : (result ? 'roadmap_generation_completed' : 'roadmap_generation_failed');
-    const event = await appendProjectEvent(client, { projectId: work.project_id, type, now: now(), causedBy: work.command_id, refs: { projectId: work.project_id, workId }, data: { ...next, asOfSeq: next.asOfSeq + 1 } });
+    const event = await appendProjectEvent(client, { projectId: work.project_id, type, now: now(), causedBy: work.context.repositoryRefresh?.commandId ?? work.command_id, refs: { projectId: work.project_id, workId }, data: { ...next, asOfSeq: next.asOfSeq + 1 } });
     await client.query('UPDATE roadmap_generation_runs SET completed_at = $2 WHERE work_id = $1', [workId, now()]);
     await client.query('UPDATE work_items SET status = $2, completed_seq = $3, completed_at = $4, outcome = $5::jsonb WHERE id = $1', [workId, result ? 'completed' : 'failed', event.seq, now(), JSON.stringify(result ? { status: 'completed' } : { status: 'failed', reason: failure })]);
     await client.query('COMMIT');

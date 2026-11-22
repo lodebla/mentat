@@ -843,7 +843,7 @@ async function finishImportWork(
     if (changes && snapshotId) {
       const change = { accountId: work.account_id, projectId: work.project_id, now: outcome.now, seq, snapshotId };
       await requestRepositoryReferenceRefresh(client, {
-        ...change, affectedConcepts: changes.affectedConcepts, maxRestarts: Math.min(1, Math.max(0, readLimits().roadmapRestarts)),
+        ...change, commandId: work.command_id, affectedConcepts: changes.affectedConcepts, maxRestarts: Math.min(1, Math.max(0, readLimits().roadmapRestarts)),
       });
       await replaceRepositoryArtifacts(client, { ...change, artifacts: changes.artifacts });
     }

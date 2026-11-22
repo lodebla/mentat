@@ -15,6 +15,7 @@ export const refreshRepositoryReferencesTool = {
 };
 export interface RepositoryRefreshContext {
   snapshotId: string;
+  commandId: string;
   affectedConcepts: { conceptId: string; references: RepositoryReferenceChange[] }[];
 }
 export interface CheckedRepositoryRefresh {
