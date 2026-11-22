@@ -609,13 +609,32 @@ async function eraseProject(
   return existing ? 'already_erased' : 'erased';
 }
 
+/**
+ * The collection of contents nothing references any more is serialised per account, whichever transaction runs it (the erasure of a project or a session,
+ * the sweep of expired attachments): each one has already removed its own references but cannot see the ones another, still uncommitted, removed, so two
+ * owners of the same bytes erased together would each keep the copy for the other. Every caller takes this lock FIRST, at its entry, before the project
+ * locks and any write of rows the others also write: taken late it would close a cycle with them (a transaction holding a row waits for the lock, whose
+ * holder waits for the row). The lock is held until the end of the transaction and is reentrant.
+ */
+export async function lockAccountContents(client: PoolClient, accountId: string): Promise<void> {
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`mentat.contents.${accountId}`]);
+}
+
+/** The account a target of an erasure belongs to, read without locking; null when nothing of it is left (not found, or erased already). */
+async function accountOfTarget(client: PoolClient, type: ErasureObjectType, id: string): Promise<string | null> {
+  const found = type === 'project'
+    ? await client.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id = $1', [id])
+    : await client.query<{ account_id: string }>(
+      `SELECT p.account_id FROM projects p WHERE p.id = (SELECT project_id FROM learning_sessions WHERE id = $1)
+          OR p.id = (SELECT project_id FROM project_events WHERE session_id = $1 LIMIT 1)`, [id]);
+  return found.rows[0]?.account_id ?? null;
+}
+
 /** Deleting the owned content also removes its UTF-8 search projection and trigram index entries. */
 export async function deleteUnreferencedContents(client: PoolClient, accountId: string): Promise<void> {
-  // The collection is serialised per account, whichever transaction runs it (an erasure of a project or a session, the sweep of expired attachments): each
-  // one has already removed its own references but cannot see the ones another still uncommitted transaction removed, so two owners of the same bytes erased
-  // together would each keep the copy for the other. Taken in a statement of its own before the collection, so that, after waiting, the collection reads
-  // what the others committed.
-  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`mentat.contents.${accountId}`]);
+  // Already held by the callers from their entry; asked again here, in a statement of its own before the collection, so that the collection never runs
+  // without it and, after waiting, reads what the others committed.
+  await lockAccountContents(client, accountId);
   await client.query(
     `DELETE FROM repository_contents content
      WHERE content.account_id = $1
@@ -1039,6 +1058,8 @@ export async function eraseTargetedObject(
   try {
     await client.query('BEGIN');
     await lockTarget(client, input.objectType, input.objectId);
+    const account = await accountOfTarget(client, input.objectType, input.objectId);
+    if (account) await lockAccountContents(client, account);
     const outcome = input.objectType === 'project'
       ? await eraseProject(client, input.objectId, input.now)
       : await eraseSession(client, input.objectId, input.now);

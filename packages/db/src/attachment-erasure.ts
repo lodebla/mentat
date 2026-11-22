@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
 import { appendProjectEvent } from './assessment';
-import { deleteUnreferencedContents, recordDeletion } from './targeted-erasure';
+import { deleteUnreferencedContents, lockAccountContents, recordDeletion } from './targeted-erasure';
 
 /**
  * Erasing an archived attachment for good (G16, spec §16.10 exception for attachments): once the restore window has run out, the copy, the
@@ -16,6 +16,13 @@ async function eraseAttachment(pool: Pool, input: { projectId: string; attachmen
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // The lock of the contents of the account comes first, before the project and before any row the erasures of the account also write (see lockAccountContents).
+    const owner = await client.query<{ account_id: string }>('SELECT account_id FROM project_attachments WHERE id = $1 AND project_id = $2', [input.attachmentId, input.projectId]);
+    if (!owner.rows[0]) {
+      await client.query('ROLLBACK');
+      return false;
+    }
+    await lockAccountContents(client, owner.rows[0].account_id);
     await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [input.projectId]);
     const row = (await client.query<{ account_id: string; name: string; status: string; archived_at: Date | null }>(
       'SELECT account_id, name, status, archived_at FROM project_attachments WHERE id = $1 AND project_id = $2 FOR UPDATE', [input.attachmentId, input.projectId])).rows[0];
@@ -34,13 +41,17 @@ async function eraseAttachment(pool: Pool, input: { projectId: string; attachmen
            UNION
            SELECT summary.id FROM context_summaries summary JOIN lineage ON summary.based_on_id = lineage.id)
          SELECT id FROM lineage)`, [input.projectId, input.attachmentId]);
-    // What the attachment reached, found by where it came from and not by what the model wrote: the Tutor turns that read it (a read kept for a retry names it) and
-    // the preparations whose recorded provenance offers or cites it. Collected before the kept reads are cleared, since they are the evidence.
+    // What the attachment reached, found by where it came from and not by what the model wrote: the Tutor turns that read it and the preparations whose recorded provenance
+    // offers, cites or records the read on demand of it (the attempts that hold the read are not kept for as long: retention and the sweep of another attachment clear them). A read is told by the attachment its result names in a `source` (a file read, each hit of a
+    // search), never by the id appearing in text: a search for that id in another file leaves a label with it and no source. Collected before the kept reads are cleared.
     const turns = (await client.query<{ id: string }>(
-      'SELECT id FROM tutor_turns WHERE project_id = $1 AND confirmed_reads::text LIKE $2', [input.projectId, `%${input.attachmentId}%`])).rows.map((turn) => turn.id);
+      `SELECT id FROM tutor_turns WHERE project_id = $1
+         AND jsonb_path_exists(confirmed_reads, '$[*].result.** ? (@.attachmentId == $id)', jsonb_build_object('id', $2::text))`, [input.projectId, input.attachmentId])).rows.map((turn) => turn.id);
     const preparations = (await client.query<{ work_id: string }>(
-      `SELECT work_id FROM exercise_preparations WHERE project_id = $1 AND provenance IS NOT NULL
-         AND (provenance->'citedAttachmentIds' ? $2 OR provenance->'offeredPassages' @> jsonb_build_array(jsonb_build_object('attachmentId', $2::text)))`,
+      `SELECT p.work_id FROM exercise_preparations p WHERE p.project_id = $1 AND (
+         (p.provenance IS NOT NULL
+           AND (p.provenance->'citedAttachmentIds' ? $2 OR p.provenance->'readAttachmentIds' ? $2
+                OR p.provenance->'offeredPassages' @> jsonb_build_array(jsonb_build_object('attachmentId', $2::text)))))`,
       [input.projectId, input.attachmentId])).rows.map((preparation) => preparation.work_id);
     // Reads a Tutor turn kept for a retry may carry passages of the file.
     await client.query("UPDATE tutor_turns SET confirmed_reads = '[]'::jsonb WHERE id = ANY($1::uuid[])", [turns]);

@@ -9,7 +9,7 @@ import { createPiModelSession, createTutorToolRegistry, invokePiAi, PiAiInvocati
 import { readLimits } from '../../../packages/instance/src/limits';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
 import { chatSummaryForGenerators } from './context-summaries';
-import { generationProvenance, registerGenerationContext, relevantTargets } from './generation-context';
+import { attachmentIdsIn, generationProvenance, KEPT_READS, recordReadAttachments, registerGenerationContext, relevantTargets } from './generation-context';
 import { validateStaticArtifactInChild } from './artifact-process';
 import { failureMessage, observationForError, readProviderSecrets, storedUsage, usageForCost, type WorkerCredentialVault } from './provider-verifications';
 
@@ -208,6 +208,11 @@ export async function processExercisePreparation(database: DatabaseConnection, v
         throw error;
       }
     };
+    /** The attachments a read on demand reached stay in the provenance as ids, never as text: the attempts that hold the read are cleared by retention and by the erasure of another attachment. */
+    const recordRead = async (read: unknown): Promise<void> => {
+      const ids = attachmentIdsIn(read);
+      if (ids.length > 0) await recordReadAttachments(database.pool, workId, ids);
+    };
     /** One role's single attempt: generator and solver may first read the same copy with the shared read-only tools. */
     const invoke = async (config: ModelConfigurationRecord, tool: Tool, input: Record<string, unknown>, systemPrompt: string, reads: boolean): Promise<{ output: unknown; number: number }> => {
       const repositoryReads: unknown[] = [];
@@ -218,7 +223,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
         const { id, message } = await send(number, config, offer ? [tool, ...REPOSITORY_TUTOR_TOOLS] : [tool], repositoryReads.length > 0 ? { ...sources, repositoryReads } : sources, systemPrompt + (offer ? READS_PROMPT : '') + (reads && attachments.length > 0 ? ATTACHMENTS_PROMPT : ''));
         const name = offer ? REPOSITORY_TUTOR_TOOLS.find((candidate) => argumentsOf(message, candidate.name) !== null)?.name : undefined;
         if (!name) return { output: argumentsOf(message, tool.name), number };
-        if (message && typeof message === 'object' && 'repositoryRead' in message) { repositoryReads.push(message.repositoryRead); continue; }
+        if (message && typeof message === 'object' && 'repositoryRead' in message) { await recordRead(message.repositoryRead); repositoryReads.push(message.repositoryRead); continue; }
         const args = argumentsOf(message, name);
         const parsed = repositoryRegistry.parse(name, args);
         const result = parsed.call.kind !== 'internal' || parsed.call.argumentError ? { error: `Argomenti non validi${parsed.call.kind === 'internal' && parsed.call.argumentError ? `: ${parsed.call.argumentError}` : ''}` }
@@ -227,6 +232,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
           : await repository.searchCode(args as SearchCodeArgs);
         const read = { name, args, result };
         await database.pool.query("UPDATE provider_attempts SET raw_output = raw_output || $2::jsonb, validation = 'accepted' WHERE id = $1", [id, JSON.stringify({ repositoryRead: read })]);
+        await recordRead(read);
         repositoryReads.push(read);
       }
     };
@@ -264,7 +270,7 @@ export async function processExercisePreparation(database: DatabaseConnection, v
     const privateRepository = finalItem.snapshotId !== undefined && (await database.pool.query<{ private: boolean }>('SELECT private FROM repository_sources WHERE account_id = $1 AND project_id = $2', [work.account_id, work.project_id])).rows[0]?.private === true;
     const provenance = generationProvenance({ accountId: work.account_id, history, chatSummaryId: summary?.id ?? null, passages: attachmentPassages, citedAttachmentIds, privateRepository, repositorySnapshotId: finalItem.snapshotId ?? null,
       replacesItemId: work.replaces_item_id, inheritedPrivateReasons: replaced?.provenance?.privateReasons ?? [] });
-    await database.pool.query('UPDATE exercise_preparations SET final_item = $2::jsonb, final_checks = $3::jsonb, provenance = $4::jsonb WHERE work_id = $1', [workId, JSON.stringify(decision.item), JSON.stringify({ ...checks, matchesDraft }), JSON.stringify(provenance)]);
+    await database.pool.query(`UPDATE exercise_preparations SET final_item = $2::jsonb, final_checks = $3::jsonb, provenance = $4::jsonb || ${KEPT_READS} WHERE work_id = $1`, [workId, JSON.stringify(decision.item), JSON.stringify({ ...checks, matchesDraft }), JSON.stringify(provenance)]);
     if (decision.decision === 'hold' || decision.unresolvedSubstantialIssue) { status = 'hold'; if (work.replaces_item_id) failure = decision.rationale; }
     else {
       if (!checks.valid || !matchesDraft || relocated.artifactFailures.length > 0) throw new Error('invalid_final_item');

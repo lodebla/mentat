@@ -14,6 +14,7 @@ export type TesterEloCalibrationOutcome = { kind: 'ok'; view: TesterEloCalibrati
 interface AdministrationRow {
   id: string; target_id: string; target_revision: string; item: { itemId: string; version: number; level: EloLevel }; shown_at: Date;
   elo_prediction: EloPrediction; elo_update: EloUpdateResult | null; evidence_id: string | null; outcome: string | null;
+  evaluation_status: string; reviewer_version: string | null;
 }
 
 export type SnapshotOutcome<T> = { kind: 'ok'; value: T } | { kind: 'forbidden' } | { kind: 'not_found' };
@@ -39,13 +40,18 @@ export async function inTesterSnapshot<T>(pool: Pool, accountId: string, project
   }
 }
 
-/** What the facts say about each administration that has a saved prediction, rebuilt in the order they were shown, with the rows they were read from. */
-async function explainedAdministrations(client: PoolClient, projectId: string): Promise<{ raw: AdministrationRow[]; rows: EloAdministrationRow[] }> {
+/**
+ * What the facts say about each administration that has a saved prediction, with the rows they were read from (`rows[i]` explains `raw[i]`). The tester
+ * reads them in the order they were shown, which takes the event of each; a measure that does not depend on the order (the comparison) leaves it out.
+ */
+async function explainedAdministrations(client: PoolClient, projectId: string, order: 'shown' | 'none'): Promise<{ raw: AdministrationRow[]; rows: EloAdministrationRow[] }> {
   const administrations = await client.query<AdministrationRow>(
-    `SELECT a.id, a.target_id, a.target_revision, a.item, a.shown_at, a.elo_prediction, a.elo_update, e.id AS evidence_id, e.outcome
+    `SELECT a.id, a.target_id, a.target_revision, a.item, a.shown_at, a.elo_prediction, a.elo_update, a.evaluation_status, e.id AS evidence_id, e.outcome, e.reviewer_version
      FROM exercise_administrations a LEFT JOIN exercise_evidences e ON e.exercise_id = a.id
      WHERE a.project_id = $1 AND a.elo_prediction IS NOT NULL
-     ORDER BY (SELECT min(ev.seq) FROM project_events ev WHERE ev.project_id = a.project_id AND ev.event_type = 'exercise_administered' AND ev.refs->>'exerciseId' = a.id::text) NULLS LAST, a.shown_at, a.id`,
+     ${order === 'shown'
+    ? `ORDER BY (SELECT min(ev.seq) FROM project_events ev WHERE ev.project_id = a.project_id AND ev.event_type = 'exercise_administered' AND ev.refs->>'exerciseId' = a.id::text) NULLS LAST, a.shown_at, a.id`
+    : ''}`,
     [projectId],
   );
   // The latest recalculation of each target, revision and level lists every evidence of its scope (the excluded ones too): the ones before it are superseded and
@@ -77,7 +83,7 @@ async function explainedAdministrations(client: PoolClient, projectId: string): 
  */
 export async function readTesterElo(pool: Pool, accountId: string, projectId: string): Promise<TesterEloOutcome> {
   const outcome = await inTesterSnapshot(pool, accountId, projectId, async (client): Promise<TesterEloView> => {
-    const { raw, rows } = await explainedAdministrations(client, projectId);
+    const { raw, rows } = await explainedAdministrations(client, projectId, 'shown');
     // A rating per target and level of the approved roadmap (the levels it can ask), and per scope that has administrations.
     const scopes = new Map<string, { targetId: string; targetRevision: string; level: EloLevel }>();
     const roadmap = await client.query<{ proposal: { targets: { id: string; revision: string; requiredLevel: EloLevel }[] } }>(`SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [projectId]);
@@ -110,17 +116,23 @@ export async function readTesterElo(pool: Pool, accountId: string, projectId: st
  */
 export async function readTesterEloCalibration(pool: Pool, accountId: string, projectId: string): Promise<TesterEloCalibrationOutcome> {
   const outcome = await inTesterSnapshot(pool, accountId, projectId, async (client, project): Promise<TesterEloCalibrationView> => {
-    const { rows } = await explainedAdministrations(client, projectId);
-    const cases = rows.flatMap((row) => { const entry = calibrationCaseOf(row, { domain: project.topic }); return entry ? [entry] : []; });
+    const { raw, rows } = await explainedAdministrations(client, projectId, 'none');
+    // The validity of an evidence is what its contestation says, not the reason an update was skipped for.
+    const contested = new Set((await client.query<{ evidence_id: string }>('SELECT evidence_id FROM evidence_contestations WHERE project_id = $1', [projectId])).rows.map((row) => row.evidence_id));
+    const cases = rows.flatMap((row, index) => {
+      const fact = raw[index]!;
+      const entry = calibrationCaseOf(row, { domain: project.topic, reviewerVersion: fact.reviewer_version, evaluationFailed: fact.evaluation_status === 'error', evidenceInvalid: fact.evidence_id !== null && contested.has(fact.evidence_id) });
+      return entry ? [entry] : [];
+    });
     const report = compareEloPredictions(cases);
     return {
-      version: report.version, minSample: report.minSample, mixedPolicyVersions: report.mixedPolicyVersions,
+      version: report.version, minSample: report.minSample, mixedPolicyVersions: report.mixedPolicyVersions, mixedReviewerVersions: report.mixedReviewerVersions,
       buckets: report.groups.flatMap((group) => group.bands.map((band) => ({
-        range: [band.from, band.to] as [number, number], level: group.level, domain: group.domain, policyVersion: group.policyVersion,
+        range: [band.from, band.to] as [number, number], level: group.level, domain: group.domain, policyVersion: group.policyVersion, reviewerVersion: group.reviewerVersion,
         prediction: band.meanPrediction, observedRate: band.observedPassFrequency, sampleSize: band.count, status: band.status, sufficient: band.status === 'sufficient',
       }))),
       groups: report.groups.map((group) => ({
-        level: group.level, domain: group.domain, policyVersion: group.policyVersion, measured: group.measured,
+        level: group.level, domain: group.domain, policyVersion: group.policyVersion, reviewerVersion: group.reviewerVersion, measured: group.measured,
         excluded: { invalid: group.excluded.invalidEvidence, missingUpdate: group.excluded.missingUpdate, unmeasurable: group.excluded.notMeasurable },
       })),
       excluded: report.groups.reduce((sum, group) => ({
