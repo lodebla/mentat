@@ -374,7 +374,7 @@ describe('observed recall per target and revision (FIXI07)', () => {
       const shown = observation('t2', at(2), { assessment: true });
       const { velocity } = calculateProgressReading(base({ period: january, targetLearned: [facts.targetLearned[0]!, learned('t2', shown.id, at(2))], observations: [...t1, shown] }));
       expect(velocity.firstMilestone.completed).toMatchObject({ sampleSize: 1, medianAttempts: 3, medianCalendarDays: 7, demonstrated: 1 });
-      expect(velocity.firstMilestone.completed.cases.map(({ targetId, origin }) => ({ targetId, origin }))).toEqual([{ targetId: 't1', origin: 'path' }, { targetId: 't2', origin: 'demonstrated' }]);
+      expect(velocity.firstMilestone.completed.cases.map(({ targetId, origin }) => ({ targetId, origin }))).toEqual([{ targetId: 't2', origin: 'demonstrated' }, { targetId: 't1', origin: 'path' }]);
     });
 
     it('declares the perimeter: a period over two roadmap versions with other concepts or targets is not directly comparable', () => {
