@@ -508,9 +508,11 @@ function learningSpeed(args: {
   };
   const targetMilestones = firstOf(history.targets, ({ targetId }) => targetId);
   const conceptMilestones = firstOf(history.concepts, ({ conceptId }) => conceptId);
+  // The versions in force in the period speak first: a later patch does not move a closed period's case to another concept.
   const versions = [...input.replacedRoadmaps.map(({ roadmap }) => roadmap), input.roadmap];
+  const lookup = [...inForce.map(({ roadmap }) => roadmap).reverse(), ...[...versions].reverse()];
   const definitionOf = (targetId: string, revision?: string) => {
-    for (const version of [...versions].reverse()) {
+    for (const version of lookup) {
       const target = version.targets.find((entry) => entry.id === targetId && (revision === undefined || entry.revision === revision));
       if (target) return target;
     }
