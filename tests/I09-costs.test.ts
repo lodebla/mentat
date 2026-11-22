@@ -222,7 +222,19 @@ describe('I09: costs per session and role with their provenance — reported amo
     await tutorAttemptCopy(template, 106, { status: 'uncertain', provenance: 'unknown', usd: null, tokens: null });
     await tutorAttemptCopy(template, 107, { status: 'sending', provenance: null, usd: null, tokens: null });
 
+    // A continuity summary of the session: one attempt that reached the provider and settled, one that never left (no model to call): only the first is a call.
+    const summaryAttempt = (number: number, outcome: string, provenance: string | null) => database.pool.query(
+      `INSERT INTO context_summary_attempts (id, account_id, project_id, session_id, kind, attempt_number, model_config_id, outcome, started_at, token_usage, cost_usd, cost_provenance)
+       SELECT $1, t.account_id, t.project_id, t.session_id, 'continuity', $2, a.model_config_id, $3, now(), $5::jsonb, $6, $4
+       FROM provider_attempts a JOIN tutor_turns t ON t.id = a.tutor_turn_id WHERE a.id = $7`,
+      [crypto.randomUUID(), number, outcome, provenance, provenance === null ? null : JSON.stringify({ input: 60, output: 6 }), provenance === null ? null : 0.01, template]);
+    await summaryAttempt(1, 'stored', 'catalog_estimate');
+    await summaryAttempt(2, 'unavailable', null);
+
     const session = (await costsOf(id)).sessions.find((entry) => entry.sessionId === sessionId)!;
+    const summary = roleOf(session, 'continuity_summary');
+    expect(summary).toMatchObject({ calls: 1, byProvenance: expect.objectContaining({ catalog_estimate: 1 }), tokens: expect.objectContaining({ input: 60, output: 6 }) });
+    expect(summary.knownTotalUsd).toBeCloseTo(0.01, 10);
     const tutor = roleOf(session, 'tutor');
     expect(tutor.calls).toBe(before.calls + 7);
     expect(tutor.byProvenance).toEqual({ provider_reported: before.calls, catalog_estimate: 2, subscription_equivalent: 1, not_executed: 1, unavailable: 0, unknown: 3 });
