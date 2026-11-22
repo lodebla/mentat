@@ -119,10 +119,10 @@ export async function compareRepositoryReferences(client: PoolClient, input: {
 }
 
 export async function requestRepositoryReferenceRefresh(client: PoolClient, input: {
-  accountId: string; projectId: string; commandId: string; now: Date; seq: number; snapshotId: string; maxRestarts: number;
+  accountId: string; projectId: string; now: Date; seq: number; snapshotId: string; maxRestarts: number;
   affectedConcepts: RepositoryReferenceUpdate['affectedConcepts'];
 }): Promise<void> {
-  const { accountId, projectId, commandId, now, seq, snapshotId, maxRestarts } = input;
+  const { accountId, projectId, now, seq, snapshotId, maxRestarts } = input;
   const pending = await client.query<{ affected: RepositoryReferenceUpdate['affectedConcepts'] }>(
     `SELECT r.context->'repositoryRefresh'->'affectedConcepts' AS affected
      FROM roadmap_generation_runs r JOIN work_items w ON w.id=r.work_id
@@ -153,8 +153,9 @@ export async function requestRepositoryReferenceRefresh(client: PoolClient, inpu
   if (!affectedConcepts.length) return;
   const workId = randomUUID();
   const context = { kind: 'repository_refresh', repositoryRefresh: { snapshotId, affectedConcepts }, roadmap: roadmap.proposal, performances: roadmap.confirmed, createdAt: now.toISOString() };
+  // Like artifact work, this derived job needs its own (account_id, command_id) identity.
   await client.query(`INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at)
-    VALUES ($1,$2,$3,$4,'generate_roadmap','accepted',$5,$6)`, [workId, accountId, commandId, projectId, seq, now]);
+    VALUES ($1,$2,$1,$3,'generate_roadmap','accepted',$4,$5)`, [workId, accountId, projectId, seq, now]);
   await client.query(`INSERT INTO roadmap_generation_runs (work_id, project_id, context, performance_version, roadmap_version, max_restarts, cycle_id)
     VALUES ($1,$2,$3::jsonb,$4,$5,$6,$7)`, [workId, projectId, JSON.stringify(context), roadmap.performance_version, roadmap.version, maxRestarts, randomUUID()]);
 }

@@ -841,7 +841,7 @@ async function finishImportWork(
     );
     const seq = Number(nextSequence.rows[0]?.seq ?? 1);
     if (changes && snapshotId) {
-      const change = { accountId: work.account_id, projectId: work.project_id, commandId: work.command_id, now: outcome.now, seq, snapshotId };
+      const change = { accountId: work.account_id, projectId: work.project_id, now: outcome.now, seq, snapshotId };
       await requestRepositoryReferenceRefresh(client, {
         ...change, affectedConcepts: changes.affectedConcepts, maxRestarts: Math.min(1, Math.max(0, readLimits().roadmapRestarts)),
       });
