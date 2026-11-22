@@ -153,8 +153,11 @@ describe('FIXI05: openings after later errors, and the three public thresholds o
   it('counts an opening on request for the items of the errors that preceded it, though the grant cites a first attempt that was a pass', async () => {
     const first = await evaluatedPass('Aperture dopo un errore');
     const { id } = first;
-    // A second administration of the same target, at the same level, answered wrongly: the learner then asks to open the node that depends on it.
-    await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    // A second administration of the same target, at the next level (another item of the pool), answered wrongly: the learner then asks to open the node that depends on it.
+    await eventually(
+      async () => (await database.pool.query("SELECT count(*)::int AS n FROM tutor_turns WHERE project_id = $1 AND status IN ('accepted', 'running')", [id])).rows[0].n as number,
+      (open) => open === 0, 'The tutor turn did not finish.');
+    await client.administerExercise(id, { commandId: newCommandId(), targetId: 't1', level: 2 });
     const second = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises ?? []).some((entry) => entry.exerciseId !== first.exerciseId), 'The second exercise was not administered.');
     const secondId = second.exercises!.find((entry) => entry.exerciseId !== first.exerciseId)!.exerciseId;
     await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId: secondId, answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o2'] } } });
