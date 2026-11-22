@@ -234,7 +234,7 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
     expect(await stored()).toBe(before);
 
     // Another level of the same target is another key: the third item, moved there with four passes more, is no longer the peer of the others.
-    await database.pool.query('UPDATE exercise_preparations SET level = 2 WHERE project_id = $1 AND item_id = $2', [id, third.itemId]);
+    await database.pool.query('UPDATE exercise_preparations SET level = 2, unlock_ordinal = NULL WHERE project_id = $1 AND item_id = $2', [id, third.itemId]);
     for (let i = 0; i < 4; i += 1) await evaluatedCopy(real, third.itemId, 'pass');
     const moved = await diagnostics(id);
     expect(moved.items.find((item) => item.itemId === real.itemId)?.signal).toMatchObject({ evidences: 4, passes: 1, peers: { items: 1, evidences: 4, passes: 4, passRate: 1 } });
