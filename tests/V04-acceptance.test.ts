@@ -487,7 +487,7 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
     const memoryBeforeStart = await memoryOf(projectId);
     const projectBeforeStart = await client.getProject(projectId);
 
-    const startResponse = await projectCommand(projectId, 'start_review', { commandId: newCommandId() });
+    const startResponse = await projectCommand(projectId, 'start_review', { commandId: newCommandId(), expectedPlanVersion: plan.version });
     expect(startResponse.status).toBeLessThan(300);
     const startResult = await startResponse.json() as CommandReply;
     const ordinarySessionId = startResult.refs!.sessionId!;
@@ -542,6 +542,10 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
     if (evaluated.phase !== 'evaluated') throw new Error('The review answer was not evaluated.');
     expect(evaluated.evidence).toMatchObject({ recallOutcome: 'success', fsrsRating: 3 });
 
+    // V03: a review ends with «Prossimo ripasso» on its last item (plan_completed), never by itself; nothing else follows from it.
+    const lastReview = (await client.getProject(projectId)).review!;
+    const closing = await projectCommand(projectId, 'next_review', { commandId: newCommandId(), reviewId: lastReview.reviewId, expectedVersion: lastReview.version });
+    expect(closing.status).toBeLessThan(300);
     await expect.poll(async () =>
       (await planOf()).sessions.find(({ sessionId }) => sessionId === ordinarySessionId)?.status ?? null,
     ).toBe('completed');

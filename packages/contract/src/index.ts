@@ -2,7 +2,7 @@ import './formats';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
 import { ProjectSessionFocusSchema } from './session-focus';
-import { ReviewSessionViewSchema } from './review';
+import { ReviewPlanVersionedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
 
 const CapabilitySchema = Type.Union([
   Type.Object({ available: Type.Literal(true), reason: Type.Null() }, { additionalProperties: false }),
@@ -1388,6 +1388,9 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('review_started', ReviewSessionViewSchema),
   confirmedProjectEventSchema('review_advanced', ReviewSessionViewSchema),
   confirmedProjectEventSchema('review_completed', ReviewSessionViewSchema),
+  confirmedProjectEventSchema('review_plan_versioned', ReviewPlanVersionedDataSchema),
+  confirmedProjectEventSchema('review_session_started', ReviewSessionSummarySchema),
+  confirmedProjectEventSchema('review_continuation_started', ReviewSessionSummarySchema),
   confirmedProjectEventSchema('conversation_updated', ConversationSchema),
   confirmedProjectEventSchema(
     'session_support_deleted',

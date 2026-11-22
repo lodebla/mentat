@@ -169,11 +169,17 @@ import {
   LearnerCommandReceiptSchema,
   NextReviewRequestSchema,
   ReviewPlanViewSchema,
+  ReviewOfferReceiptSchema,
+  StartQuickReviewRequestSchema,
+  ContinueReviewRequestSchema,
   SetReviewDurationRequestSchema,
   StartReviewRequestSchema,
   type LearnerCommandReceipt,
   type NextReviewRequest,
   type ReviewPlanView,
+  type ReviewOfferReceipt,
+  type StartQuickReviewRequest,
+  type ContinueReviewRequest,
   type SetReviewDurationRequest,
   type StartReviewRequest,
   RetryExerciseEvaluationRequestSchema,
@@ -784,6 +790,18 @@ export class MentatClient {
   async startReview(projectId: string, input: StartReviewRequest): Promise<CompletedReceipt> {
     if (!Value.Check(StartReviewRequestSchema, input)) throw new TypeError('Invalid start-review command.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/start_review`, { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+
+  /** V04: «Sessione lampo» of the project at the head of the plan. */
+  async startQuickReview(projectId: string, input: StartQuickReviewRequest): Promise<ReviewOfferReceipt> {
+    if (!Value.Check(StartQuickReviewRequestSchema, input)) throw new TypeError('Invalid start-quick-review command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/start_quick_review`, { method: 'POST', body: JSON.stringify(input) }, ReviewOfferReceiptSchema);
+  }
+
+  /** V04: «Ripassa ancora», only after a completed review session and only by this explicit choice. */
+  async continueReview(projectId: string, input: ContinueReviewRequest): Promise<ReviewOfferReceipt> {
+    if (!Value.Check(ContinueReviewRequestSchema, input)) throw new TypeError('Invalid continue-review command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/continue_review`, { method: 'POST', body: JSON.stringify(input) }, ReviewOfferReceiptSchema);
   }
 
   /** V03: «Prossimo ripasso». */

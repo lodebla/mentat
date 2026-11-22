@@ -1,4 +1,5 @@
 import {
+  type AnyPgColumn,
   bigint,
   bigserial,
   boolean,
@@ -915,10 +916,16 @@ export const reviews = pgTable('reviews', {
   startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }),
   completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }),
   endReason: text('end_reason'),
+  mode: text('mode').notNull().default('ordinary'),
+  budgetSeconds: integer('budget_seconds'),
+  budgetExceeded: boolean('budget_exceeded').notNull().default(false),
+  parentReviewId: uuid('parent_review_id').references((): AnyPgColumn => reviews.id, { onDelete: 'set null' }),
 }, (table) => [
   check('reviews_status_check', sql`${table.status} in ('proposed', 'started', 'completed', 'superseded')`),
-  uniqueIndex('reviews_plan_project_unique').on(table.planId, table.projectId),
-  uniqueIndex('reviews_one_taken_per_project_day').on(table.projectId, table.planDay).where(sql`${table.status} in ('started', 'completed')`),
+  check('reviews_mode_check', sql`${table.mode} in ('ordinary', 'quick', 'voluntary')`),
+  uniqueIndex('reviews_plan_project_unique').on(table.planId, table.projectId).where(sql`${table.mode} = 'ordinary'`),
+  uniqueIndex('reviews_one_taken_per_project_day').on(table.projectId, table.planDay).where(sql`${table.mode} = 'ordinary' and ${table.status} in ('started', 'completed')`),
+  uniqueIndex('reviews_one_continuation_per_parent').on(table.parentReviewId).where(sql`${table.mode} = 'voluntary'`),
   index('reviews_account_day_idx').on(table.accountId, table.planDay),
   index('reviews_session_idx').on(table.sessionId),
 ]);

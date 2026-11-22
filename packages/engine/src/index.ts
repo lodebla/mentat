@@ -2,8 +2,8 @@ export { fixedClock, systemClock } from './clock';
 export type { Clock } from './clock';
 export { orderReviewQueue, planReviewQueue, planWithinBudget } from './budget';
 export type { BudgetCandidate, BudgetPlan, OrderedReviewCandidate, ReviewQueueCandidate } from './budget';
-export { composeReviewPlan, DEFAULT_REVIEW_DURATION_MINUTES, REVIEW_PLAN_RULES_VERSION, reviewPlanDay } from './review-plan';
-export type { ComposedReviewPlan, ComposeReviewPlanInput, ReviewNeedFact, ReviewPlanCandidate, ReviewPlanItem, ReviewReason } from './review-plan';
+export { composeReviewPlan, DEFAULT_REVIEW_DURATION_MINUTES, QUICK_REVIEW_SECONDS, REVIEW_PLAN_RULES_VERSION, reviewPlanDay, selectContinuationReview, selectQuickReview } from './review-plan';
+export type { ComposedReviewPlan, ComposeReviewPlanInput, ReviewNeedFact, ReviewPlanCandidate, ReviewPlanItem, ReviewReason, ReviewSelection } from './review-plan';
 export { calculateReturnPlan, RETURN_PLAN_VERSION } from './pause';
 export type {
   CalculateReturnPlanInput,
