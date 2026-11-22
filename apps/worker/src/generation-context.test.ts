@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { relevantTargets } from './generation-context';
+import { attachmentIdsIn, relevantTargets } from './generation-context';
 
 const roadmap = {
   concepts: [
@@ -31,5 +31,29 @@ describe('relevantTargets', () => {
 
   it('falls back to the target alone when the roadmap does not know it', () => {
     expect(relevantTargets(roadmap, 'sconosciuto')).toEqual({ targetIds: ['sconosciuto'], terms: [] });
+  });
+});
+
+describe('attachmentIdsIn', () => {
+  const source = (attachmentId: string) => ({ sourceKind: 'attachment', attachmentId, digest: 'd', derivation: 'original' });
+  const A = '11111111-1111-4111-8111-111111111111';
+  const B = '22222222-2222-4222-8222-222222222222';
+
+  it('takes the source of a file read and each source of a search, and nothing else', () => {
+    expect(attachmentIdsIn({ name: 'read_file', args: { path: 'x' }, result: { content: 'testo', source: source(A) } })).toEqual([A]);
+    expect(attachmentIdsIn({ name: 'search_code', args: { query: 'x' }, result: { results: [{ path: 'a', line: 'x', source: source(A) }, { path: 'b', line: 'x' }, { path: 'c', line: 'x', source: source(B) }, { path: 'd', line: 'x', source: source(A) }] } })).toEqual([A, B]);
+  });
+
+  it('does not take an id the model wrote in the arguments of a refused call, nor one an error or a listing carries', () => {
+    expect(attachmentIdsIn({ name: 'read_file', args: { path: 'x', attachmentId: A }, result: { error: 'Argomenti non validi: attachmentId' } })).toEqual([]);
+    expect(attachmentIdsIn({ name: 'read_file', args: { attachmentId: A, source: source(A) }, result: { error: 'Argomenti non validi' } })).toEqual([]);
+    expect(attachmentIdsIn({ name: 'list_files', args: { path: A }, result: { files: [A], source: source(A) } })).toEqual([]);
+    expect(attachmentIdsIn({ name: 'search_code', args: { query: A }, result: { results: [{ path: 'a', line: A }] } })).toEqual([]);
+  });
+
+  it('takes a source only when it is an attachment, and ignores any other shape', () => {
+    expect(attachmentIdsIn({ name: 'read_file', args: {}, result: { content: 'c', source: { sourceKind: 'repository', attachmentId: A } } })).toEqual([]);
+    expect(attachmentIdsIn({ name: 'read_file', args: {}, result: { source: { sourceKind: 'attachment', attachmentId: 7 } } })).toEqual([]);
+    for (const odd of [null, 'testo', 3, [], {}, { name: 'read_file' }, { name: 'read_file', result: null }]) expect(attachmentIdsIn(odd)).toEqual([]);
   });
 });
