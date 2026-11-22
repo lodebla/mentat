@@ -673,6 +673,8 @@ export class MentatClient {
   /** The same for one administered exercise. */
   async getTesterSelection(projectId: string, exerciseId: string): Promise<TesterSelection> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/selections/${encodeURIComponent(exerciseId)}`, { method: 'GET' }, TesterSelectionSchema);
+  }
+
   /** Tester view of the owner (enabled and on): the pool's items with signals and sizes, retirements and lineage, failed replacements, targets under review. Starts nothing. Refused otherwise. */
   async getTesterPoolDiagnostics(projectId: string): Promise<TesterPoolDiagnosticsView> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/pool-diagnostics`, { method: 'GET' }, TesterPoolDiagnosticsViewSchema);
