@@ -445,7 +445,7 @@ describe('observed recall per target and revision (FIXI07)', () => {
         const shown = observation('t2', at(10), { assessment: true, validity: 'contested' });
         const { velocity } = calculateProgressReading(base({ period: january, targetLearned: [learned('t2', shown.id, at(10))], observations: [shown] }));
         expect(velocity.weeks.reduce((total, week) => total + week.learnedTargets, 0)).toBe(1);
-        expect(velocity.firstMilestone.completed).toMatchObject({ firstMilestones: 1, demonstrated: 1, sampleSize: 0, medianAttempts: null, cases: [], unmeasured: { count: 0 } });
+        expect(velocity.firstMilestone.completed).toMatchObject({ firstMilestones: 1, demonstrated: 1, sampleSize: 0, medianAttempts: null, cases: [], unmeasured: { count: 1 } });
       });
 
       it('counts a first milestone of the path whose only pass was contested as a milestone with no measurable attempt', () => {
