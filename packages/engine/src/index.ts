@@ -260,7 +260,7 @@ export { aggregateCosts, costOfInvocation } from './invocation-cost';
 export type { CatalogPrice, CostAggregate, CostProvenance, InvocationCost, InvocationCostInput, TokenUsage } from './invocation-cost';
 export { memoryChronology, RETENTION_WINDOWS } from './retention';
 export type { MemoryEvidence, MemoryStep, RetentionCounts, RetentionWindowBounds } from './retention';
-export { calculateProgressReading, MEASURE_DEFINITIONS } from './progress-reading';
+export { calculateProgressReading, MEASURE_DEFINITIONS, UnsupportedPeriodError } from './progress-reading';
 export type { Measure, MeasureContext, MeasureDeclaration, MeasureDefinition, ProgressReading, ProgressReadingInput, ReadingObservation, RecallObservation, RetentionWindowReading } from './progress-reading';
 export { eloRatingStatus, explainEloAdministration } from './elo-explanation';
 export { explainSelection } from './selection-explanation';
