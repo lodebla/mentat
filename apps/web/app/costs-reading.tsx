@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { CostBreakdown, CostProvenance, ModelUse, ProjectCosts, RoleCost, SessionCost } from '@mentat/engine';
 import type { ProjectSnapshot } from '@mentat/contract';
+import { costSessionTitle } from './cost-session-title';
 
 const roleNames: Record<string, string> = {
   tutor: 'Tutor', reviewer: 'Reviewer', solver: 'Solver', exercise_generator: 'Generatore di esercizi', roadmap_generator: 'Generatore della roadmap',
@@ -103,8 +104,6 @@ export function CostsPanel({ snapshot }: { snapshot: ProjectSnapshot }) {
       .then((value) => { if (current) { setCosts(value); setFailed(false); } }, () => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [projectId, snapshot.asOfSeq]);
-  const nodeOf = (sessionId: string) => snapshot.focus.sessions.find((session) => session.sessionId === sessionId)?.nodeId;
-
   return (
     <section aria-label={`Consumo per ${topic}`} data-testid={`costs-${projectId}`}>
       <h3>Consumo</h3>
@@ -113,7 +112,7 @@ export function CostsPanel({ snapshot }: { snapshot: ProjectSnapshot }) {
       {!costs && !failed && <p>Consumo in caricamento.</p>}
       {costs && costs.sessions.length === 0 && costs.outsideSessions.calls === 0 && <p>Nessuna chiamata ai modelli registrata per questo progetto.</p>}
       {costs?.sessions.map((session) => (
-        <Group key={session.sessionId} scope={session.sessionId} title={`Sessione${nodeOf(session.sessionId) ? ` sul nodo ${nodeOf(session.sessionId)}` : ''}`} cost={session} />
+        <Group key={session.sessionId} scope={session.sessionId} title={costSessionTitle(snapshot.focus.sessions, session.sessionId)} cost={session} />
       ))}
       {costs && costs.outsideSessions.calls > 0 && <Group scope="project" title="Fuori dalle sessioni: preparazione del pool, roadmap e proposte" cost={costs.outsideSessions} />}
     </section>
