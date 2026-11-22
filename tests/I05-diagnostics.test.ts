@@ -67,17 +67,6 @@ async function administered(topic: string): Promise<{ id: string; sessionId: str
   return { id, sessionId, exerciseId: view.exercises![0]!.exerciseId };
 }
 
-/** Every event of the public history: one page holds at most 100 (the original called `getProjectEventHistory(id, undefined, 500)`). */
-async function allEvents(id: string) {
-  const events = [];
-  for (let before: number | undefined; ;) {
-    const page = await client.getProjectEventHistory(id, before, 100);
-    events.push(...page.events);
-    if (page.nextBefore === null) return events;
-    before = page.nextBefore;
-  }
-}
-
 describe('I05: the pool diagnostics — signals with their sizes, clarifications, failed replacements, targets under review', () => {
   beforeAll(async () => {
     server = createServer((request, response) => {
@@ -189,7 +178,7 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
     const key = crypto.randomUUID();
     await database.pool.query(
       `INSERT INTO learning_concessions (project_id, fact_type, fact_key, fact) VALUES ($1, 'RelaxedUnlock', $2, $3::jsonb)`,
-      [projectId, key, JSON.stringify({ type: 'RelaxedUnlock', id: key, requestId: key, conceptId: 'subquery', prerequisiteId: 'joins', reason: 'learner_request', support: { attemptedEvidenceIds, learnedTargetEvidenceIds: [], pretestOrientationId: null, pretestEvidenceIds: [] } })]);
+      [projectId, key, JSON.stringify({ type: 'RelaxedUnlock', id: key, requestId: key, conceptId: 'subquery', prerequisiteId: 'joins', reason: 'learner_request', targetCount: 1, attemptedTargetCount: 1, learnedTargetCount: 0, requiredLearnedTargetCount: 1, grantedAt: '2026-01-02T03:04:05.000Z', roadmapVersion: '1', scope: { prerequisiteTargetRevisions: [] }, ruleVersion: 'test', support: { attemptedEvidenceIds, learnedTargetEvidenceIds: [], pretestOrientationId: null, pretestEvidenceIds: [] } })]);
   }
 
   it('compares an active item only with the other active items of its key, on valid evidences, always with the sizes; nothing is retired or changed', async () => {
@@ -210,8 +199,13 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
     // A pass is not an error: an opening that followed it counts for no item.
     await openingOnRequest(id, [real.evidenceId]);
 
-    const events = (await allEvents(id)).length;
-    const preparations = (await client.getProject(id)).exercisePreparations;
+    // What a reading must leave as it was, read from the rows: the events, the preparations with their items, the retirements.
+    const stored = async () => JSON.stringify([
+      (await database.pool.query('SELECT count(*)::int AS n FROM project_events WHERE project_id = $1', [id])).rows,
+      (await database.pool.query('SELECT work_id, status, item_id, failure FROM exercise_preparations WHERE project_id = $1 ORDER BY work_id', [id])).rows,
+      (await database.pool.query('SELECT item_id FROM exercise_item_retirements WHERE project_id = $1 ORDER BY item_id', [id])).rows,
+    ]);
+    const before = await stored();
     const read = await diagnostics(id);
     const peerItems = read.items.filter((item) => item.status === 'active' && item.targetId === key.targetId && item.level === key.level && item.band === key.band).length - 1;
 
@@ -230,8 +224,7 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
 
     // A signal retires nothing and changes no selection: reading it leaves the items active, the preparations and the history as they were.
     expect(read.items.filter((item) => item.signal?.flagged).every((item) => item.status === 'active' && item.retirement === undefined)).toBe(true);
-    expect((await client.getProject(id)).exercisePreparations).toEqual(preparations);
-    expect((await allEvents(id)).length).toBe(events);
+    expect(await stored()).toBe(before);
   }, 900_000);
 
   it('shows the questions asked about an item with their count and texts, and only in the owner\'s tester view', async () => {
