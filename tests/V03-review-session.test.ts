@@ -119,6 +119,9 @@ describe('V03: one daily review plan for the learner and the review session it s
       await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
     }
     for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+    // The owner is a tester (I01): retiring the ready items of a target is a tester action on the owner's own data.
+    const self = (await client.listAccounts()).find((account) => account.email === 'v03-review@example.test')!;
+    await client.updateAccount(self.accountId, { testerViewEnabled: true });
   }, 180_000);
 
   afterAll(async () => {
@@ -229,6 +232,8 @@ describe('V03: one daily review plan for the learner and the review session it s
   let first: Studied;
   let second: Studied;
   let third: Studied;
+  let fourth: Studied;
+  let secondReview: { reviewId: string; sessionId: string };
 
   it('plans the due recall targets of every project within one budget, in Fondamenta order, and moves no memory', async () => {
     first = await studied('Ripasso delle join', [['t1', 2], ['t2', 1]]);
@@ -312,7 +317,9 @@ describe('V03: one daily review plan for the learner and the review session it s
     holdDrafts = true;
     const ready = (await client.getProject(first.projectId)).exercisePreparations!
       .filter((preparation) => preparation.targetId === skipped!.targetId && preparation.status === 'admitted' && preparation.itemId && !preparation.retirement);
+    await client.setTesterView({ active: true });
     for (const preparation of ready) await client.retireExerciseItem(first.projectId, { commandId: newCommandId(), itemId: preparation.itemId!, note: 'Ritirato per la prova del ripasso' });
+    await client.setTesterView({ active: false });
     const version = (await client.getProject(first.projectId)).review!.version;
     const next = await command(first.projectId, 'next_review', { commandId: newCommandId(), reviewId, expectedVersion: version });
     expect(next.status).toBe(200);
@@ -349,6 +356,7 @@ describe('V03: one daily review plan for the learner and the review session it s
     expect([left!.status, right!.status]).toEqual([200, 200]);
     expect(left!.body.refs).toMatchObject({ reviewId: right!.body.refs!.reviewId, sessionId: right!.body.refs!.sessionId });
     const { reviewId, sessionId } = left!.body.refs!;
+    secondReview = { reviewId: reviewId!, sessionId: sessionId! };
     const snapshot = await client.getProject(second.projectId);
     expect(snapshot.focus.sessions.filter((session) => session.kind === 'review')).toHaveLength(1);
     expect((await allEvents(second.projectId)).filter((event) => event.type === 'review_started')).toHaveLength(1);
@@ -411,7 +419,7 @@ describe('V03: one daily review plan for the learner and the review session it s
   }, 600_000);
 
   it('proposes a target to reconfirm, without a due date, before every due one', async () => {
-    const fourth = await studied('Ripasso da riconfermare', [['t1', 1]]);
+    fourth = await studied('Ripasso da riconfermare', [['t1', 1]]);
     const before = await client.getProject(fourth.projectId);
     nextPatch = { operations: [{ type: 'update_target', targetId: 't1', change: { kind: 'same_objective', statement: 'Spiegare una LEFT JOIN e i suoi NULL', requiredLevel: 2 } }] };
     await client.requestRoadmapPatch(fourth.projectId, { commandId: newCommandId(), expectedRoadmapVersion: before.roadmap!.version, request: 'Precisa l’obiettivo sulle join' });
@@ -427,5 +435,32 @@ describe('V03: one daily review plan for the learner and the review session it s
     expect(plan.projects[0]).toMatchObject({ projectId: fourth.projectId, status: 'proposed' });
     expect(plan.projects[0]!.items[0]).toMatchObject({ targetId: 't1', targetRevision: revision, reason: 'needs_verification', level: 2 });
     expect(plan.totalEstimatedSeconds).toBeLessThanOrEqual(plan.budgetSeconds);
+  }, 600_000);
+
+  it('erasing a review session takes its review along; erasing the session it interrupted, or a project, leaves no copy in reviews and plans', async () => {
+    // The facts of a review session (the budget reservation is a fact of the learner's budget: it stays, annotated).
+    const reviewFacts = (events: { type: string }[]) => events.filter((event) => ['review_started', 'review_advanced', 'review_completed'].includes(event.type));
+    // The study session the first review interrupted: the review no longer offers it, in the snapshot or in its facts.
+    expect(await environment.runCli(['erase', '--session', first.sessionId])).toBe('Session erased.');
+    expect((await client.getProject(first.projectId)).review).toMatchObject({ resumeSession: null });
+    expect(JSON.stringify(reviewFacts(await allEvents(first.projectId)))).not.toContain(first.sessionId);
+
+    // The review session itself: its review goes with it, its facts are redacted.
+    expect(await environment.runCli(['erase', '--session', secondReview.sessionId])).toBe('Session erased.');
+    expect((await database.pool.query('SELECT 1 FROM reviews WHERE id = $1', [secondReview.reviewId])).rowCount).toBe(0);
+    expect((await client.getProject(second.projectId)).review).toBeUndefined();
+    const secondFacts = await allEvents(second.projectId);
+    expect(reviewFacts(secondFacts)).toEqual([]);
+    expect(JSON.stringify(secondFacts)).not.toContain(secondReview.reviewId);
+
+    // An erased project leaves the need that every plan version kept for the metrics.
+    const needOf = async (projectId: string) => Number((await database.pool.query<{ count: number }>(
+      'SELECT count(*)::int AS count FROM review_plans WHERE need::text LIKE $1', [`%${projectId}%`],
+    )).rows[0]!.count);
+    expect(await needOf(fourth.projectId)).toBeGreaterThan(0);
+    expect(await environment.runCli(['erase', '--project', fourth.projectId])).toBe('Project erased.');
+    expect(await needOf(fourth.projectId)).toBe(0);
+    expect((await database.pool.query('SELECT 1 FROM reviews WHERE project_id = $1', [fourth.projectId])).rowCount).toBe(0);
+    expect(JSON.stringify(await planOf())).not.toContain(fourth.projectId);
   }, 600_000);
 });
