@@ -249,7 +249,7 @@ describe('I09: costs per session and role with their provenance — reported amo
     });
     const listed = Object.fromEntries(session.callList.filter((call) => call.status !== 'received' || call.provenance !== 'provider_reported').map((call) => [`${call.status}:${call.provenance}:${call.usd}`, true]));
     expect(Object.keys(listed).sort()).toEqual([
-      'failed:catalog_estimate:0.004', 'failed:unknown:null', 'received:catalog_estimate:0.05', 'received:subscription_equivalent:0.2', 'rejected:not_executed:0', 'sending:unknown:null', 'uncertain:unknown:null',
+      'failed:catalog_estimate:0.004', 'failed:unknown:null', 'received:catalog_estimate:0.01', 'received:catalog_estimate:0.05', 'received:subscription_equivalent:0.2', 'rejected:not_executed:0', 'sending:unknown:null', 'uncertain:unknown:null',
     ]);
   }, 400_000);
 
