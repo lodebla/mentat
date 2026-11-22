@@ -388,7 +388,8 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
     const retryResponse = await projectCommand(emptyProjectId, 'start_quick_review', noReviewCommand);
     expect(retryResponse.status).toBe(noReviewResponse.status);
     expect(await retryResponse.json()).toEqual(noReviewResult);
-    expect((await client.getProject(emptyProjectId)).asOfSeq).toBe(afterNoReview.asOfSeq);
+    // The pool of the project refills in the background (E06), so the log position may move; the retry itself adds no fact of review.
+    expect((await eventsOf(emptyProjectId)).filter((event) => event.seq > afterNoReview.asOfSeq && (event.type.startsWith('review_') || event.type.startsWith('exercise_administered') || event.type === 'session_switched'))).toEqual([]);
     const emptyProjectEvents = await eventsOf(emptyProjectId);
     expect(emptyProjectEvents.filter((event) =>
       event.seq > emptyProjectBefore.asOfSeq &&
