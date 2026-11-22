@@ -2,7 +2,6 @@
 // deterministic interleavings, never against timing. Harness copied from tests/FIXT12-summaries.test.ts.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
-import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CredentialVault } from '../packages/secrets/src/vault';
 import { createDatabase, eraseTargetedObject, type DatabaseConnection } from '../packages/db/src/index';
