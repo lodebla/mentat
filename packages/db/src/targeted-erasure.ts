@@ -75,13 +75,13 @@ export async function storableTutorOutput(client: PoolClient, projectId: string,
     `SELECT 1 FROM tutor_turns t JOIN projects p ON p.id = t.project_id WHERE t.id = $1 AND t.status = 'running' AND p.activation_version = t.activation_version`, [turnId]);
   const texts = await client.query<{ text: string }>("SELECT text FROM tutor_entries WHERE project_id = $1 AND author = 'learner'", [projectId]);
   if (turn.rowCount && quoteIsIn((request as { quote: string }).quote, texts.rows.map((row) => row.text))) return output;
-  return { ...output, args: { ...output.args, learnerRequest: { ...request, quote: ERASED_QUOTE } } };
+  return { ...output, args: { ...output.args, learnerRequest: { ...request, quote: ERASED_QUOTE, erased: true } } };
 }
 
 /** A selection decision (and a public view of it) keeps the words the learner quoted: when the message goes, so does the quote. */
-function redactLearnerQuotes(value: unknown, erasedTexts: readonly string[]): { value: unknown; changed: boolean } {
+function redactLearnerQuotes(value: unknown, erasedTexts: readonly string[], markErased = false): { value: unknown; changed: boolean } {
   if (Array.isArray(value)) {
-    const entries = value.map((entry) => redactLearnerQuotes(entry, erasedTexts));
+    const entries = value.map((entry) => redactLearnerQuotes(entry, erasedTexts, markErased));
     return { value: entries.map((entry) => entry.value), changed: entries.some((entry) => entry.changed) };
   }
   if (value && typeof value === 'object') {
@@ -90,9 +90,9 @@ function redactLearnerQuotes(value: unknown, erasedTexts: readonly string[]): { 
       if (key === 'learnerRequest' && entry && typeof entry === 'object' && typeof (entry as { quote?: unknown }).quote === 'string'
         && quoteIsIn((entry as { quote: string }).quote, erasedTexts)) {
         changed = true;
-        return [key, { ...entry, quote: ERASED_QUOTE }];
+        return [key, { ...entry, quote: ERASED_QUOTE, ...(markErased ? { erased: true } : {}) }];
       }
-      const result = redactLearnerQuotes(entry, erasedTexts);
+      const result = redactLearnerQuotes(entry, erasedTexts, markErased);
       changed ||= result.changed;
       return [key, result.value];
     });
@@ -138,7 +138,8 @@ async function eraseSelectionCopies(client: PoolClient, projectIds: string[], ev
     "SELECT id, raw_output FROM provider_attempts WHERE tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id = ANY($1::uuid[])) AND raw_output::text LIKE '%learnerRequest%'", [projectIds],
   );
   for (const row of attempts.rows) {
-    const unquoted = redactLearnerQuotes(row.raw_output, erasedTexts);
+    // A Tutor output kept for the recovery of its turn: the placeholder is marked, so the recovery never reads it as a quote.
+    const unquoted = redactLearnerQuotes(row.raw_output, erasedTexts, true);
     if (unquoted.changed) await client.query('UPDATE provider_attempts SET raw_output = $2::jsonb WHERE id = $1', [row.id, JSON.stringify(unquoted.value)]);
   }
   const events = await client.query<{ event_id: string; data: unknown }>(

@@ -309,15 +309,15 @@ export async function processExercisePreparation(database: DatabaseConnection, v
       const request = continuation.rows[0]?.administration_request;
       // A pretest or test-out question is not shown once its run was stopped or concluded.
       if (request && (!request.assessmentRunId || await assessmentRunIsRunning(client, request.assessmentRunId))) {
-        // The learner asked for this trial: it opens even if a Tutor turn started meanwhile, which is then superseded.
-        await supersedeActiveTutorTurns(client, work.project_id, now());
         const input = { ...request, now: now(), preparationCompleted: true };
         const result = await administerExerciseInTransaction({ client, ...input, commandType: 'administer_exercise', payload: { targetId: input.targetId, level: input.level } }, input, false);
         // The selection at the continuation can refuse (a request that no longer verifies, a block): the work then ends here like an
         // exercise that cannot exist, with nothing administered, and the messages held for it are delivered. Throwing would leave it pending for ever.
-        if (result.kind !== 'completed') {
-          if (request.tutorTurnId && request.sessionId) await releaseQueuedAfterUnavailableExercise(client, request.sessionId, now());
-        }
+        if (result.kind === 'completed') {
+          // The learner asked for this trial and it opens, even if a Tutor turn started meanwhile, which is then superseded. Only an
+          // exercise that was really administered cancels it: a refusal leaves the turns of the other sessions as they were.
+          await supersedeActiveTutorTurns(client, work.project_id, now());
+        } else if (request.tutorTurnId && request.sessionId) await releaseQueuedAfterUnavailableExercise(client, request.sessionId, now());
       }
     } else {
       // The Tutor already introduced an exercise that cannot exist: nothing is administered and the held messages are delivered.
