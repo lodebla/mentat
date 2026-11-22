@@ -19,6 +19,7 @@ import { ProgressReadingPanel } from './progress-reading';
 import { LeaveExerciseDialog } from './leave-exercise-dialog';
 import { providerRecipients } from './attachments-view';
 import { refreshesSnapshot } from './dashboard-events';
+import { ReviewSession } from './review-session';
 
 interface PendingCommand {
   readonly commandId: string;
@@ -929,6 +930,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       {!snapshot.roadmapPatch && <p>Patch pendenti: nessuna.</p>}
                       <p>Memoria e piano di review: non ancora disponibili.</p>
                     </section>
+                    <ReviewSession snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <ProgressReadingPanel projectId={snapshot.projectId} topic={snapshot.topic} version={snapshot.asOfSeq} />
                     <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
                       <h3>Focus didattico</h3>
@@ -973,7 +975,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                                   ))}
                                 </ul>
                               )}
-                              {learningSession.status === 'suspended' && (
+                              {/* A review session is reopened by «Riprendi la review di oggi», never as a node. */}
+                              {learningSession.status === 'suspended' && learningSession.kind !== 'review' && (
                                 <button
                                   type="button"
                                   disabled={busy || project.status !== 'ready'}

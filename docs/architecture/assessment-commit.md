@@ -22,7 +22,7 @@ Codice: `packages/db/src/assessment.ts` (comandi), `packages/db/src/evaluation-r
 
 ## Budget per learner
 
-`reserveReviewBudget` prenota secondi sulla riga `learner_review_budgets(account_id, budget_day)` con un UPDATE condizionale dentro la transazione breve del comando. Progetti diversi dello stesso learner si serializzano solo su quella riga; i lavori (chiamate provider) non la tengono mai. Il budget giornaliero viene da `MENTAT_REVIEW_BUDGET_SECONDS` (default 600). Il comando pubblico `reserve_review_budget` è il percorso minimo verificabile; V03 lo sostituirà col piano di Review.
+`reserveReviewSeconds` prenota secondi sulla riga `learner_review_budgets(account_id, budget_day)` con un UPDATE condizionale dentro la transazione breve del comando. Progetti diversi dello stesso learner si serializzano solo su quella riga; i lavori (chiamate provider) non la tengono mai. Il budget giornaliero è la durata preferita del learner (`set_review_duration`) o, in sua assenza, `MENTAT_REVIEW_BUDGET_SECONDS` (default 600). La usano `start_review` (V03, vedi `review.md`) e il comando pubblico `reserve_review_budget`, che resta come percorso minimo verificabile.
 
 ## Vista
 
