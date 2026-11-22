@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, Session, TesterViewState } from '@mentat/contract';
+import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, ReviewPlanView, Session, TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
@@ -124,7 +124,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const ownFocusCommands = useRef(new Set<string>());
   const [provisionalTurns, setProvisionalTurns] = useState<ReadonlyMap<string, ProvisionalDisplay>>(() => new Map());
   const [resumeRequest, setResumeRequest] = useState<{ projectId: string; exerciseId: string; nonce: number } | null>(null);
-  const [leaving, setLeaving] = useState<{ projectId: string; nodeId: string; sessionId?: string; access?: 'recommendation' | 'learner_request'; exerciseId: string } | null>(null);
+  const [reviewFocus, setReviewFocus] = useState<{ projectId: string; plan: ReviewPlanView }>();
+  const [leaving, setLeaving] = useState<{ projectId: string; nodeId: string; sessionId?: string; access?: 'recommendation' | 'learner_request'; exerciseId: string; expectedActivationVersion: number } | null>(null);
   const [topic, setTopic] = useState('');
   const [expectedKnowledge, setExpectedKnowledge] = useState('');
   const [expectedCapabilities, setExpectedCapabilities] = useState('');
@@ -368,7 +369,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         if (!existing || existing.asOfSeq > event.seq) return current;
         return new Map(current).set(event.projectId, { ...existing, ...(event.data.sessionId === existing.focus.activeSessionId ? { conversation: event.data } : {}), asOfSeq: event.seq });
       });
-      if (event.refs.turnId && (event.data.status !== 'responding' || event.data.entries.some((entry) => entry.entryId === event.refs.entryId && entry.author === 'tutor'))) {
+      if (event.refs.turnId && (event.data.status !== 'responding' || event.refs.nextTurnId || event.data.entries.some((entry) => entry.entryId === event.refs.entryId && entry.author === 'tutor'))) {
         const turnId = event.refs.turnId;
         setProvisionalTurns((current) => {
           const next = new Map(current);
@@ -575,20 +576,21 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }
 
   /** Requests a node change and resolves with the last outcome shown to the learner. */
-  async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request', dontKnowExerciseId?: string): Promise<string> {
+  async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request', dontKnowExerciseId?: string, expectedActivationVersion?: number): Promise<string> {
     const snapshot = projectSnapshots.get(projectId);
     const destinationNodeId = nodeId.trim();
     if (!snapshot || !destinationNodeId) return '';
+    const version = expectedActivationVersion ?? snapshot.focus.activationVersion;
     staleFocusProjects.current.delete(projectId);
     let outcome = '';
     const report = (text: string) => { outcome = text; setMessage(text); };
 
     const previous = pendingFocusCommands.current.get(projectId);
-    const command = previous && previous.nodeId === destinationNodeId && previous.sessionId === sessionId && previous.access === access && previous.dontKnowExerciseId === dontKnowExerciseId
+    const command = previous && previous.expectedActivationVersion === version && previous.nodeId === destinationNodeId && previous.sessionId === sessionId && previous.access === access && previous.dontKnowExerciseId === dontKnowExerciseId
       ? previous
       : {
           commandId: newCommandId(),
-          expectedActivationVersion: snapshot.focus.activationVersion,
+          expectedActivationVersion: version,
           nodeId: destinationNodeId,
           ...(sessionId ? { sessionId } : {}),
           ...(access ? { access } : {}),
@@ -621,7 +623,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         const exerciseId = error.details && 'factId' in error.details ? error.details.factId : null;
         if (conflictType === 'exercise_answer_required' && typeof exerciseId === 'string') {
           // Opening the window records nothing: the learner decides there.
-          setLeaving({ projectId, nodeId: destinationNodeId, ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), exerciseId });
+          setLeaving({ projectId, nodeId: destinationNodeId, ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), exerciseId, expectedActivationVersion: version });
         }
         report(conflictType === 'exercise_answer_required'
           ? 'Rispondi all’esercizio aperto o scegli «Non lo so» prima di cambiare nodo.'
@@ -805,7 +807,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         <LeaveExerciseDialog
           busy={busy}
           onBack={() => { setResumeRequest({ projectId: leaving.projectId, exerciseId: leaving.exerciseId, nonce: Date.now() }); setLeaving(null); }}
-          onDontKnow={() => { const choice = leaving; setLeaving(null); void changeFocus(choice.projectId, choice.nodeId, choice.sessionId, choice.access, choice.exerciseId); }}
+          onDontKnow={() => { const choice = leaving; setLeaving(null); void changeFocus(choice.projectId, choice.nodeId, choice.sessionId, choice.access, choice.exerciseId, choice.expectedActivationVersion); }}
         />
       )}
       <h1>Mentat</h1>
@@ -935,10 +937,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
                       return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
                     }} />
-                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null} onChoose={(nodeId, access) => {
-                      const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
-                      return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
-                    }} />
+                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null} onChoose={(nodeId, access, next) => {
+                      const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended' && session.kind === 'study');
+                      return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access, next?.dontKnowExerciseId, next?.expectedActivationVersion);
+                    }} onReview={setReviewFocus} />
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
                       <h3>Informazioni sul percorso</h3>
@@ -946,7 +948,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       {!snapshot.roadmapPatch && <p>Patch pendenti: nessuna.</p>}
                       <p>Memoria e piano di review: non ancora disponibili.</p>
                     </section>
-                    <ReviewSession snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <ReviewSession snapshot={snapshot} client={client} onReload={applySnapshot} focusPlan={reviewFocus?.projectId === snapshot.projectId ? reviewFocus.plan : undefined} />
                     <ProgressReadingPanel projectId={snapshot.projectId} topic={snapshot.topic} version={snapshot.asOfSeq} />
                     <CostsPanel snapshot={snapshot} />
                     <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>

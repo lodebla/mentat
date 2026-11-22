@@ -1,0 +1,125 @@
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { expect, test } from '@playwright/test';
+import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
+
+const prompt = 'Quale join conserva le righe a sinistra?';
+
+test('su telefono «Prossimo nodo» mantiene la scelta del learner anche con una prova aperta', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 720 });
+  const performanceId = crypto.randomUUID();
+  const tutorCalls: string[] = [];
+  const server = createServer((request, response) => {
+    let body = '';
+    request.setEncoding('utf8');
+    request.on('data', (chunk: string) => { body += chunk; });
+    request.on('end', () => {
+      const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
+      let name = input.tools[0]!.function.name;
+      let args: object;
+      if (input.model === 'roadmap_generator') {
+        args = { version: '1', concepts: [
+          { id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] },
+          { id: 'query', title: 'Query', estimatedMinutes: 25, prerequisiteIds: [] },
+          { id: 'advanced', title: 'Join avanzate', estimatedMinutes: 30, prerequisiteIds: ['joins'] },
+        ], targets: ['joins', 'query', 'advanced'].map((conceptId) => ({ id: `${conceptId}-target`, conceptId, revision: '1', statement: `Spiegare ${conceptId}`, requiredLevel: 2 })),
+        performances: [{ id: performanceId, description: 'Scrivere query SQL', conceptIds: ['joins', 'query', 'advanced'] }] };
+      } else if (input.model === 'tutor') {
+        tutorCalls.push(body);
+        name = 'next';
+        args = { reason: 'objective_met' };
+      } else if (input.model === 'solver') args = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
+      else if (input.model === 'exercise_generator') {
+        const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
+        const draft = JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId: string; targetId: string; targetRevision: string; difficultyBand: string; level: number; draft: object };
+        args = name === 'submit_exercise_draft' ? { item: {
+          itemId: draft.itemId, knowledgeTarget: draft.targetId, targetRevision: draft.targetRevision, memoryMeasurement: 'none',
+          difficultyBand: draft.difficultyBand, level: draft.level, type: 'multiple_choice', prompt,
+          options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }],
+          estimatedDurationSeconds: 45, version: 1, status: 'draft',
+        } } : { decision: 'keep', rationale: 'Domanda determinabile.', unresolvedSubstantialIssue: false, item: draft.draft };
+      } else { response.writeHead(500); response.end(); return; }
+      const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 't18', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.write(chunk({ tool_calls: [{ index: 0, id: 'call', type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, null));
+      response.write(chunk({}, 'tool_calls'));
+      response.end('data: [DONE]\n\n');
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Provider unavailable');
+    await page.goto('/bootstrap');
+    await page.getByLabel('Codice monouso').fill(process.env.MENTAT_E2E_BOOTSTRAP_TOKEN!);
+    await page.getByLabel('Email').fill('t18-browser@example.test');
+    await page.getByLabel('Anno di nascita (raccogliamo solo l’anno)').fill('1990');
+    await page.getByLabel('Password (almeno 12 caratteri)').fill('a-t18-browser-password');
+    await page.getByTestId('bootstrap-submit').click();
+    await page.waitForURL('/');
+    await page.getByTestId('telemetry-choice-submit').click();
+    const origin = new URL(page.url()).origin;
+    const request = page.request;
+    const response = await request.put('/api/admin/credentials', { data: { kind: 'provider_endpoint', provider: 'openai-compatible', value: `http://127.0.0.1:${address.port}/v1` } });
+    expect(response.ok()).toBe(true);
+    const { credentialId } = await response.json() as { credentialId: string };
+    const cookie = (await page.context().cookies()).map(({ name, value }) => `${name}=${value}`).join('; ');
+    const client = new MentatClient({ baseUrl: origin, fetch: (input, init) => { const headers = new Headers(init?.headers); headers.set('cookie', cookie); return fetch(input, { ...init, headers }); } });
+    for (const role of ['roadmap_generator', 'exercise_generator', 'solver', 'tutor'] as const) {
+      await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: role, endpointCredentialId: credentialId, apiKeyCredentialId: null, parameters: {} });
+    }
+    for (const { role, disclosureId } of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role, disclosureId });
+    const { projectId } = await client.createProject({ commandId: newCommandId(), topic: 'Studio SQL da telefono', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } });
+    const snapshot = () => client.getProject(projectId);
+    await expect.poll(async () => (await snapshot()).status, { timeout: 30_000 }).toBe('ready');
+    await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query SQL' }] });
+    await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    await expect.poll(async () => (await snapshot()).roadmap?.status, { timeout: 30_000 }).toBe('proposed');
+    await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await snapshot()).roadmap!.version });
+    await expect.poll(async () => (await snapshot()).exercisePreparations?.some((entry) => entry.targetId === 'joins-target' && entry.level === 1 && entry.status === 'admitted'), { timeout: 60_000 }).toBe(true);
+    const { refs: { sessionId } } = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+    await page.reload();
+    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await expect.poll(async () => (await snapshot()).conversation?.nextStep?.proposal.kind).toBe('recommended_nodes');
+    const screen = page.getByRole('dialog', { name: 'Vista del percorso' });
+    const next = screen.locator('header').getByRole('button', { name: 'Prossimo nodo' });
+    await expect(next).toBeInViewport();
+    await expect(screen.getByText('Puoi continuare con un nodo consigliato.')).toBeVisible();
+
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'joins-target', level: 1 });
+    await expect.poll(async () => (await snapshot()).exercises?.[0]?.phase).toBe('awaiting_answer');
+    const exerciseId = (await snapshot()).exercises![0]!.exerciseId;
+    await expect(screen.getByText(prompt, { exact: true })).toBeVisible();
+    await next.click();
+    const leaving = page.getByRole('dialog', { name: 'Hai un esercizio senza risposta' });
+    await expect(leaving.getByRole('button', { name: 'Torna all’esercizio' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    expect((await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
+    await expect(leaving).not.toBeVisible();
+    await next.click();
+    await leaving.getByRole('button', { name: 'Scegli un nodo e rispondi “Non lo so” al cambio' }).click();
+    const nextRequests = async () => (await client.getProjectEventHistory(projectId, undefined, 100)).events.filter((event) => event.type === 'next_node_requested');
+    await expect.poll(async () => (await nextRequests()).length).toBe(1);
+    expect((await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
+    expect((await snapshot()).focus.activeSessionId).toBe(sessionId);
+    const chooser = screen.getByRole('region', { name: 'Scelta del prossimo nodo' });
+    await expect(chooser.getByRole('button', { name: 'Query', exact: true })).toBeVisible();
+    await expect(chooser.getByRole('button', { name: 'Join avanzate' })).toHaveCount(0);
+    expect(tutorCalls).toHaveLength(1);
+    await chooser.getByRole('button', { name: 'Scegli dalla mappa' }).click();
+    await screen.getByRole('button', { name: 'Join avanzate', exact: false }).click();
+    await screen.getByRole('button', { name: 'Prosegui comunque' }).click();
+    await expect.poll(async () => (await snapshot()).focus.sessions.find((session) => session.status === 'active')?.nodeId).toBe('advanced');
+    const after = await snapshot();
+    expect(after.focus.access.find((access) => access.conceptId === 'advanced')).toMatchObject({ mode: 'relaxed', reasons: [{ reason: 'learner_request', prerequisiteId: 'joins' }] });
+    expect(after.focus.availability.every(({ learnedTargetCount }) => learnedTargetCount === 0)).toBe(true);
+    expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ answer: { kind: 'dont_know' } });
+    await expect(next).toBeInViewport();
+  } finally {
+    server.closeAllConnections();
+    const closed = once(server, 'close');
+    server.close();
+    await closed;
+  }
+});

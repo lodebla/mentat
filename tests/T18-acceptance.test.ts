@@ -2,33 +2,22 @@
 // Solo API pubblica (SDK, comandi HTTP, snapshot e cronologia eventi); il provider locale controlla le tool call del modello.
 // L'implementer può adattare il test senza indebolirne il comportamento, annotando le modifiche.
 //
-// Ipotesi da adattare (e annotare): `next_node` usa POST /api/projects/:id/commands/next_node con
-// `{ commandId, expectedActivationVersion }`, restituisce una ricevuta completata idempotente ed emette
-// `next_node_requested`. `next` accettato emette `next_step_proposed`, con `data.reason` e
-// `data.proposal: { kind: 'recommended_nodes', nodes: [{ conceptId, access }] }`. Il piano review usa
-// `GET /api/review-plan` e `projects[].items[]`, come ipotizzato da V03.
+// `next_node` and `next_step_proposed` are asserted through the public contract.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { ProjectSnapshot } from '../packages/contract/src/index';
+import type { NextNodeRequest, ProjectSnapshot } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type ScriptedCall = { name: string; args: object };
-type NextNodeCommand = { commandId: string; expectedActivationVersion: number };
-type NextStepProposalEvent = {
-  type: 'next_step_proposed';
-  data: {
-    reason: string;
-    proposal: {
-      kind: string;
-      nodes: { conceptId: string; access: string }[];
-    };
-  };
-};
 
 const ROADMAP_MODEL = 't18-roadmap-model';
 const TUTOR_MODEL = 't18-tutor-model';
+const EXERCISE_MODEL = 't18-exercise-model';
+const SOLVER_MODEL = 't18-solver-model';
+let now = new Date('2026-02-02T08:00:00.000Z');
+let followingNodeLocked = false;
 const performanceId = crypto.randomUUID();
 const tutorScript: ScriptedCall[] = [];
 const tutorRequests: string[] = [];
@@ -64,13 +53,35 @@ const provider = createServer((request, response) => {
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
   request.on('end', () => {
-    const input = JSON.parse(body) as { model: string };
+    const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
     let call: ScriptedCall | undefined;
     if (input.model === ROADMAP_MODEL) {
-      call = { name: 'propose_roadmap', args: roadmap };
+      const concepts = followingNodeLocked ? roadmap.concepts.map((node) => node.id === 'node-b' ? { ...node, prerequisiteIds: ['node-a'] } : node) : roadmap.concepts;
+      call = { name: 'propose_roadmap', args: { ...roadmap, concepts } };
     } else if (input.model === TUTOR_MODEL) {
       tutorRequests.push(body);
       call = tutorScript.shift();
+    } else if (input.model === SOLVER_MODEL) {
+      call = { name: 'submit_solver_feedback', args: { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false } };
+    } else if (input.model === EXERCISE_MODEL) {
+      const name = input.tools[0]!.function.name;
+      const content = input.messages.findLast((message) => message.role === 'user')!.content;
+      const draft = JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as {
+        itemId: string; targetId: string; targetRevision: string; level: number; difficultyBand: string; draft: object;
+      };
+      const item = {
+        itemId: draft.itemId, knowledgeTarget: draft.targetId, targetRevision: draft.targetRevision,
+        level: draft.level, difficultyBand: draft.difficultyBand, estimatedDurationSeconds: 90, version: 1, status: 'draft',
+        ...(draft.level === 2 ? {
+          memoryMeasurement: 'recall', type: 'completion', ordered: true, prompt: 'Completa: SELECT * FROM A ___ B ON A.id = B.id per conservare tutte le righe di A.',
+          spaces: [{ id: 'left', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }],
+        } : {
+          memoryMeasurement: 'none', type: 'multiple_choice', prompt: 'Quale join conserva tutte le righe a sinistra?',
+          options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }],
+        }),
+      };
+      call = { name, args: name === 'submit_exercise_draft' ? { item } :
+        { decision: 'keep', rationale: 'Domanda determinabile.', unresolvedSubstantialIssue: false, item: draft.draft } };
     }
 
     if (!call) {
@@ -101,7 +112,7 @@ const provider = createServer((request, response) => {
   });
 });
 
-async function requestNextNode(projectId: string, command: NextNodeCommand): Promise<Response> {
+async function requestNextNode(projectId: string, command: NextNodeRequest): Promise<Response> {
   return authenticatedFetch(`${environment.baseUrl}/api/projects/${encodeURIComponent(projectId)}/commands/next_node`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -117,7 +128,7 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Il provider controllato non è in ascolto.');
 
-    environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => now } });
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({
       code: await createBootstrapCode(environment),
@@ -139,6 +150,8 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     for (const [role, model] of [
       ['roadmap_generator', ROADMAP_MODEL],
       ['tutor', TUTOR_MODEL],
+      ['exercise_generator', EXERCISE_MODEL],
+      ['solver', SOLVER_MODEL],
     ] as const) {
       await client.configureModel({
         role,
@@ -196,7 +209,7 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     expect(before.focus.activationVersion).toBeGreaterThan(0);
     expect(before.focus.availability.every(({ learnedTargetCount }) => learnedTargetCount === 0)).toBe(true);
 
-    const command: NextNodeCommand = {
+    const command: NextNodeRequest = {
       commandId: newCommandId(),
       expectedActivationVersion: before.focus.activationVersion,
     };
@@ -214,7 +227,7 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     expect(replayResponse.status).toBe(firstResponse.status);
     expect(await replayResponse.json()).toEqual(receipt);
 
-    const staleCommand: NextNodeCommand = {
+    const staleCommand: NextNodeRequest = {
       commandId: newCommandId(),
       expectedActivationVersion: before.focus.activationVersion - 1,
     };
@@ -238,7 +251,7 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     expect(after.learning ?? null).toEqual(before.learning ?? null);
 
     const events = (await client.getProjectEventHistory(projectId, undefined, 100)).events;
-    const nextNodeEvents = events.filter((event) => String(event.type) === 'next_node_requested');
+    const nextNodeEvents = events.filter((event) => event.type === 'next_node_requested');
     expect(nextNodeEvents).toHaveLength(1);
     expect(nextNodeEvents[0]).toMatchObject({ causedBy: command.commandId });
     expect(events.some((event) => event.causedBy === staleCommand.commandId)).toBe(false);
@@ -269,13 +282,13 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
     await expect.poll(async () => {
       const history = await client.getProjectEventHistory(projectId, undefined, 100);
-      return history.events.filter((event) => String(event.type) === 'next_step_proposed').length;
+      return history.events.filter((event) => event.type === 'next_step_proposed').length;
     }, { timeout: 30_000 }).toBe(1);
 
     const history = await client.getProjectEventHistory(projectId, undefined, 100);
-    const proposals = history.events.filter((event) => String(event.type) === 'next_step_proposed');
+    const proposals = history.events.filter((event) => event.type === 'next_step_proposed');
     expect(proposals).toHaveLength(1);
-    const proposal = proposals[0] as unknown as NextStepProposalEvent;
+    const proposal = proposals[0]!;
     expect(proposal.data).toMatchObject({
       reason: 'objective_met',
       proposal: {
@@ -283,6 +296,7 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
         nodes: [{ conceptId: 'node-b', access: 'recommendation' }],
       },
     });
+    if (proposal.data.proposal.kind !== 'recommended_nodes') throw new Error('Nodi raccomandati assenti dalla proposta.');
     expect(proposal.data.proposal.nodes.map(({ conceptId }) => conceptId)).toEqual(['node-b']);
 
     const after: ProjectSnapshot = await client.getProject(projectId);
@@ -292,5 +306,103 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     const published = JSON.stringify(after) + JSON.stringify(history.events);
     expect(published).not.toContain('"reason":"learner_request"');
     expect(published).not.toContain('next_without_request');
+    expect(after.conversation?.nextStep).toEqual(proposal.data);
+    expect(await environment.runCli(['erase', '--session', sessionId])).toBe('Session erased.');
+    expect((await client.getProject(projectId)).conversation?.nextStep).toBeUndefined();
+    expect((await client.getProjectEventHistory(projectId, undefined, 100)).events.some((event) => event.type === 'next_step_proposed')).toBe(false);
+  }, 180_000);
+
+  async function say(projectId: string, sessionId: string, text: string, action?: ScriptedCall) {
+    const before = await client.getProject(projectId);
+    if (action) tutorScript.push(action);
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: before.focus.activationVersion, text });
+    await expect.poll(async () => {
+      const snapshot = await client.getProject(projectId);
+      return snapshot.asOfSeq > before.asOfSeq && snapshot.conversation?.status === 'idle' ? snapshot.conversation.nextStep : undefined;
+    }, { timeout: 60_000 }).toBeDefined();
+    return (await client.getProject(projectId)).conversation!.nextStep!;
+  }
+
+  it('propone soltanto un ripasso facoltativo se il prossimo nodo non è raccomandato; il learner può aprirlo con riserva', async () => {
+    followingNodeLocked = true;
+    const { projectId, sessionId } = await study('Percorso con un prerequisito');
+    followingNodeLocked = false;
+    const before = await client.getProject(projectId);
+    expect(before.focus.availability.find((node) => node.conceptId === 'node-b')?.availability).toBe('locked');
+    expect(await say(projectId, sessionId, 'Mi sono bloccato.', { name: 'next', args: { reason: 'stuck' } })).toEqual({
+      reason: 'stuck', proposal: { kind: 'optional_recap' },
+    });
+    await client.nextNode(projectId, { commandId: newCommandId(), expectedActivationVersion: before.focus.activationVersion });
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: before.focus.activationVersion, nodeId: 'node-b', access: 'learner_request' });
+    const after = await client.getProject(projectId);
+    expect(after.focus.sessions.find((session) => session.sessionId === sessionId)?.status).toBe('suspended');
+    expect(after.focus.access.find((grant) => grant.conceptId === 'node-b')).toMatchObject({ mode: 'relaxed', reasons: [{ prerequisiteId: 'node-a', reason: 'learner_request' }] });
+    expect(after.focus.availability.every(({ learnedTargetCount }) => learnedTargetCount === 0)).toBe(true);
+  }, 180_000);
+
+  it('rispetta la finestra dell’esercizio aperto e registra “Non lo so” solo al cambio effettivo', async () => {
+    const { projectId, sessionId } = await study('Prova da lasciare');
+    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.some((p) => p.targetId === 'target-a' && p.level === 1 && p.status === 'admitted'), { timeout: 60_000 }).toBe(true);
+    await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'target-a', level: 1 });
+    let exerciseId = '';
+    await expect.poll(async () => {
+      exerciseId = (await client.getProject(projectId)).exercises?.find((exercise) => exercise.sessionId === sessionId && exercise.phase === 'awaiting_answer')?.exerciseId ?? '';
+      return exerciseId;
+    }, { timeout: 30_000 }).not.toBe('');
+    const command = { commandId: newCommandId(), expectedActivationVersion: 1 };
+    const blocked = await requestNextNode(projectId, command);
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ conflictType: 'exercise_answer_required', factId: exerciseId });
+    await client.nextNode(projectId, { ...command, commandId: newCommandId(), dontKnowExerciseId: exerciseId });
+    expect((await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
+    expect((await client.getProject(projectId)).focus.activeSessionId).toBe(sessionId);
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b', dontKnowExerciseId: exerciseId });
+    expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ answer: { kind: 'dont_know' } });
+    expect((await client.getProject(projectId)).focus.sessions.find((session) => session.status === 'active')?.nodeId).toBe('node-b');
+  }, 180_000);
+
+  it('propone la review nel budget globale, ma non se il learner chiede di proseguire o se la scadenza non entra nel budget', async () => {
+    const source = await study('Progetto con richiamo FSRS');
+    const current = await study('Progetto con studio corrente');
+    await expect.poll(async () => (await client.getProject(source.projectId)).exercisePreparations?.some((p) => p.targetId === 'target-a' && p.level === 2 && p.status === 'admitted'), { timeout: 60_000 }).toBe(true);
+    await client.administerExercise(source.projectId, { commandId: newCommandId(), targetId: 'target-a', level: 2 });
+    let exerciseId = '';
+    await expect.poll(async () => {
+      exerciseId = (await client.getProject(source.projectId)).exercises?.find((exercise) => exercise.phase === 'awaiting_answer')?.exerciseId ?? '';
+      return exerciseId;
+    }, { timeout: 30_000 }).not.toBe('');
+    await client.submitExerciseAnswer(source.projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 'left', value: 'LEFT JOIN' }] } } });
+    await client.closeExerciseDifficulty(source.projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
+    await expect.poll(async () => (await client.getExercise(source.projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
+    now = new Date(now.getTime() + 90 * 86_400_000);
+    await environment.restart();
+    cookie = '';
+    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+    await client.login({ identifier: 't18@example.test', password: 'a-long-t18-password' });
+    const beforeSource = await client.getProject(source.projectId);
+    const beforeCurrent = await client.getProject(current.projectId);
+    const plan = await client.getReviewPlan();
+    expect(plan.projects).toMatchObject([{ projectId: source.projectId, status: 'proposed', items: [{ targetId: 'target-a', reason: 'due' }] }]);
+    expect(await say(current.projectId, current.sessionId, 'Fin qui tutto chiaro.', { name: 'next', args: { reason: 'objective_met' } })).toEqual({
+      reason: 'objective_met', proposal: { kind: 'review' },
+    });
+    const priorCalls = tutorRequests.length;
+    expect(await say(current.projectId, current.sessionId, 'Passiamo al prossimo nodo?')).toEqual({
+      reason: 'learner_request', proposal: { kind: 'choose_node', nodes: [{ conceptId: 'node-b', access: 'recommendation' }] },
+    });
+    expect(tutorRequests).toHaveLength(priorCalls);
+    expect(await client.getReviewPlan()).toEqual(plan);
+    await client.setReviewDuration({ commandId: newCommandId(), minutes: 1 });
+    expect((await client.getReviewPlan()).projects).toEqual([]);
+    expect(await say(current.projectId, current.sessionId, 'Abbiamo finito questo.', { name: 'next', args: { reason: 'objective_met' } })).toEqual({
+      reason: 'objective_met', proposal: { kind: 'recommended_nodes', nodes: [{ conceptId: 'node-b', access: 'recommendation' }] },
+    });
+    const afterSource = await client.getProject(source.projectId);
+    const afterCurrent = await client.getProject(current.projectId);
+    expect(afterSource.memory).toEqual(beforeSource.memory);
+    expect(afterSource.exercises).toEqual(beforeSource.exercises);
+    expect(afterCurrent.learning).toEqual(beforeCurrent.learning);
+    expect(afterCurrent.exercises).toEqual(beforeCurrent.exercises);
+    expect(afterCurrent.focus.activeSessionId).toBe(current.sessionId);
   }, 180_000);
 });
