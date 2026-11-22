@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import type { PersonalProgressReading } from '@mentat/db';
+import { day, inProgressWords, medianWords, milestoneLines, type Velocity } from './velocity-words';
 
 const measureNames: Record<string, string> = {
   learned_targets: 'Target appresi per la prima volta',
@@ -10,26 +11,12 @@ const measureNames: Record<string, string> = {
   observed_recall: 'Ricordo osservato',
 };
 const masteryWords = { mastered: 'padroneggiato', to_reconfirm: 'da riconfermare', learning: 'in corso', unseen: 'non iniziato' } as const;
-const day = (iso: string) => new Date(iso).toLocaleDateString('it-IT', { timeZone: 'UTC' });
 /** The parts of a measure in words: first-time learning along the path apart from knowledge already demonstrated (pretest or test-out). */
 const breakdownWords: Record<string, (breakdown: Readonly<Record<string, number>>) => string> = {
   learned_targets: (breakdown) => `Di cui ${breakdown.path} nel percorso e ${breakdown.demonstrated} già dimostrati (pretest o test-out); in totale ${breakdown.total} alla fine del periodo.`,
   learned_concepts: (breakdown) => `In totale ${breakdown.total} alla fine del periodo.`,
   observed_recall: (breakdown) => `Richiami non riusciti: ${breakdown.failed}. Target non ancora appresi con un richiamo, fuori dal conteggio: ${breakdown.notLearned}.`,
 };
-
-type Velocity = PersonalProgressReading['velocity'];
-const figure = (value: number) => String(Math.round(value * 10) / 10).replace('.', ',');
-const attemptsWords = (count: number) => `${count} ${count === 1 ? 'tentativo reale' : 'tentativi reali'}`;
-const daysWords = (value: number) => `${figure(value)} ${value === 1 ? 'giorno' : 'giorni'} di calendario`;
-/** The medians of the first milestone, or «non valutabile» without a completed case: neither zero nor a good result. */
-const medianWords = ({ completed }: Velocity['firstMilestone']) => completed.sampleSize === 0
-  ? 'Mediane non valutabili: nessun target appreso lungo il percorso con tentativi osservati.'
-  : `Mediana dei tentativi: ${figure(completed.medianAttempts!)}; mediana dei giorni di calendario dal primo tentativo alla prima milestone: ${figure(completed.medianCalendarDays!)}.`;
-const caseWords = (entry: Velocity['firstMilestone']['completed']['cases'][number]) => `Target ${entry.targetId} (concetto ${entry.conceptId ?? '—'}, revisione ${entry.revision}, livello richiesto ${entry.requiredLevel ?? '—'}): appreso il ${day(entry.learnedAt)}`
-  + ` dopo ${attemptsWords(entry.attempts)} e ${daysWords(entry.calendarDays)}${entry.origin === 'demonstrated' ? ', già dimostrato in un pretest o in un test-out, fuori dalla mediana' : ''}.`;
-const inProgressWords = (entry: Velocity['firstMilestone']['inProgress'][number]) => `Target ${entry.targetId} (concetto ${entry.conceptId ?? '—'}, revisione ${entry.revision}, livello richiesto ${entry.requiredLevel}): in corso, `
-  + (entry.faced ? `${attemptsWords(entry.attempts)}, il primo il ${day(entry.firstAttemptAt!)}, ${daysWords(entry.calendarDaysSoFar!)} trascorsi.` : 'non ancora iniziato, 0 tentativi reali.');
 
 /** Learning speed (I08): first milestones by week, then the cases completed and those still in progress, with the perimeter and what the times are. */
 function VelocitySection({ velocity, presentation }: { velocity: Velocity; presentation: 'words' | 'table' }) {
@@ -52,8 +39,7 @@ function VelocitySection({ velocity, presentation }: { velocity: Velocity; prese
       )}
       <p data-testid="velocity-median">{medianWords(velocity.firstMilestone)} Numerosità: {completed.sampleSize}. Già dimostrati nel pretest o nel test-out, fuori dalla mediana: {completed.demonstrated}. Prime milestone senza tentativi osservati: {completed.unmeasured.count} ({completed.unmeasured.description.replace(/\.$/, '').toLowerCase()}).</p>
       <ul aria-label="Target appresi per la prima volta">
-        {completed.cases.length === 0 && <li>Nessun target appreso per la prima volta nel periodo.</li>}
-        {completed.cases.map((entry) => <li key={entry.targetId}>{caseWords(entry)}</li>)}
+        {milestoneLines(completed).map((line) => <li key={line}>{line}</li>)}
       </ul>
       <ul aria-label="Target in corso">
         {inProgress.length === 0 && <li>Nessun target in corso.</li>}
