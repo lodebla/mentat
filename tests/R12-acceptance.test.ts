@@ -1,0 +1,308 @@
+// Acceptance test written by the orchestrator BEFORE the implementation of R12.
+// Public API only; PostgreSQL and workers are real, and the controlled provider is the model boundary.
+// Chosen scenarios: (1) generation waits for a successful first import, then uses only its immutable copy while
+// preserving the learner's two goals and performance; (2) Repository-verified references survive, while invalid
+// references are sent back for correction and removed and reported if they remain.
+// The implementer may adapt this test without weakening its observations; justify changes under
+// «Modifiche ai test di acceptance» for R12.
+//
+// Assumptions to adapt (and log):
+// - `local:repo` resolves under `MENTAT_REPOSITORY_ROOT/<username>/repo`, while `local:missing` fails;
+// - the snapshot exposes `repositorySource.snapshot.snapshotId` and `.commit`;
+// - the proposal exposes `roadmap.proposal.concepts[].codeRefs`, and remaining invalid references produce
+//   `invalid_code_reference` warning issues;
+// - the generator uses Repository's `list_files`, `read_file` and `search_code` tools, and
+//   `readRepositoryFile(projectId, path)` reads from the imported snapshot.
+import { execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { ProjectSnapshot } from '../packages/contract/src/index';
+import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+
+type ScriptedCall = { name: string; args: unknown };
+type ProviderRequest = {
+  messages: { role: string; content?: unknown }[];
+  tools: { function: { name: string } }[];
+};
+
+const PERFORMANCE = 'Modificare applyLag nel repository Replica';
+const SOURCE_MARKER = 'r12_committed_source_6f31';
+const WORKTREE_MARKER = 'r12_uncommitted_source_9a24';
+const SOURCE_FILE = `// ${SOURCE_MARKER}\nexport function applyLag(ms: number) {\n  return ms * 2;\n}\n`;
+
+let environment: TestEnvironment;
+let client: MentatClient;
+let cookie = '';
+let root = '';
+let source = '';
+let performanceId = '';
+let invalidReferences = false;
+const scriptedCalls: ScriptedCall[] = [];
+const providerRequests: ProviderRequest[] = [];
+const previousRepositoryRoot = process.env.MENTAT_REPOSITORY_ROOT;
+
+const authenticatedFetch: typeof fetch = async (input, init = {}) => {
+  const headers = new Headers(init.headers);
+  if (cookie) headers.set('cookie', cookie);
+  const response = await fetch(input, { ...init, headers });
+  const setCookie = response.headers.get('set-cookie');
+  if (setCookie) cookie = setCookie.split(';', 1)[0] ?? '';
+  return response;
+};
+
+function proposal() {
+  return {
+    version: '1',
+    concepts: [{
+      id: 'replica',
+      title: 'Applicare il ritardo della replica',
+      estimatedMinutes: 30,
+      prerequisiteIds: [],
+      codeRefs: [
+        { path: 'src/replica.ts', startLine: 1, endLine: 4 },
+        ...(invalidReferences
+          ? [{ path: 'missing.ts' }, { path: 'src/replica.ts', startLine: 40, endLine: 42 }]
+          : []),
+      ],
+    }],
+    targets: [1, 2, 3].map((n) => ({
+      id: `replica-${n}`,
+      conceptId: 'replica',
+      revision: '1',
+      statement: `Obiettivo ${n}: modificare applyLag`,
+      requiredLevel: 2,
+    })),
+    performances: [{ id: performanceId, description: PERFORMANCE, conceptIds: ['replica'] }],
+  };
+}
+
+const provider = createServer((request, response) => {
+  let body = '';
+  request.setEncoding('utf8');
+  request.on('data', (chunk: string) => { body += chunk; });
+  request.on('end', () => {
+    providerRequests.push(JSON.parse(body) as ProviderRequest);
+    const call = scriptedCalls.shift() ?? { name: 'propose_roadmap', args: proposal() };
+    response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+    response.write(`data: ${JSON.stringify({
+      id: 'controlled',
+      object: 'chat.completion.chunk',
+      created: 1,
+      model: 'r12-model',
+      choices: [{
+        index: 0,
+        delta: {
+          tool_calls: [{
+            index: 0,
+            id: 'call-1',
+            type: 'function',
+            function: { name: call.name, arguments: JSON.stringify(call.args) },
+          }],
+        },
+        finish_reason: null,
+      }],
+    })}\n\n`);
+    response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"r12-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
+    response.end('data: [DONE]\n\n');
+  });
+});
+
+function git(...args: string[]): string {
+  return execFileSync('git', args, { cwd: source, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+}
+
+describe('R12 acceptance: roadmaps use verified references from the learner’s repository copy', () => {
+  beforeAll(async () => {
+    root = mkdtempSync(join(tmpdir(), 'mentat-r12-'));
+    source = join(root, 'learner', 'repo');
+    mkdirSync(join(source, 'src'), { recursive: true });
+    writeFileSync(join(source, 'src', 'replica.ts'), SOURCE_FILE);
+
+    git('init', '-b', 'main');
+    git('config', 'user.email', 'fixture@example.test');
+    git('config', 'user.name', 'Fixture');
+    git('add', '-f', '.');
+    git('commit', '-m', 'fixture');
+
+    process.env.MENTAT_REPOSITORY_ROOT = root;
+    provider.listen(0, '127.0.0.1');
+    await once(provider, 'listening');
+    const address = provider.address();
+    if (!address || typeof address === 'string') throw new Error('Missing provider address.');
+
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true });
+    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+    await client.bootstrap({
+      code: await createBootstrapCode(environment),
+      email: 'r12@example.test',
+      username: 'learner',
+      password: 'a-long-r12-password',
+      birthYear: 1990,
+    });
+    await environment.runCli(
+      ['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'],
+      `http://127.0.0.1:${address.port}/v1\n`,
+    );
+    const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as {
+      credentialId: string;
+      kind: string;
+    }[];
+    const endpoint = credentials.find((entry) => entry.kind === 'provider_endpoint');
+    if (!endpoint) throw new Error('Missing provider endpoint credential.');
+
+    for (const role of ['roadmap_generator', 'tutor'] as const) {
+      await client.configureModel({
+        role,
+        provider: 'openai-compatible',
+        api: 'openai-completions',
+        accessMode: 'local',
+        model: 'r12-model',
+        endpointCredentialId: endpoint.credentialId,
+        apiKeyCredentialId: null,
+        parameters: {},
+      });
+    }
+    for (const disclosure of await client.getProviderDisclosures()) {
+      await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+    }
+  }, 120_000);
+
+  afterEach(() => {
+    invalidReferences = false;
+    scriptedCalls.length = 0;
+  });
+
+  afterAll(async () => {
+    await environment?.close();
+    if (provider.listening) {
+      const closed = once(provider, 'close');
+      provider.close();
+      await closed;
+    }
+    if (previousRepositoryRoot === undefined) delete process.env.MENTAT_REPOSITORY_ROOT;
+    else process.env.MENTAT_REPOSITORY_ROOT = previousRepositoryRoot;
+    if (root) rmSync(root, { recursive: true, force: true });
+  }, 60_000);
+
+  async function createProject(): Promise<string> {
+    const project = await client.createProject({
+      commandId: newCommandId(),
+      topic: 'Replica',
+      goal: {
+        expectedKnowledge: 'Capire la latenza della replica',
+        expectedCapabilities: PERFORMANCE,
+      },
+    });
+    await expect.poll(async () => (await client.getProject(project.projectId)).status, { timeout: 30_000 }).toBe('ready');
+
+    performanceId = newCommandId();
+    await client.confirmPerformances(project.projectId, {
+      commandId: newCommandId(),
+      expectedVersion: 0,
+      performances: [{ id: performanceId, statement: PERFORMANCE }],
+    });
+    return project.projectId;
+  }
+
+  it('blocks generation after a failed import, then explores only the successfully imported immutable copy', async () => {
+    const projectId = await createProject();
+
+    await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:missing' });
+    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('failed');
+
+    const requestsBeforeBlockedGeneration = providerRequests.length;
+    await expect(client.generateRoadmap(projectId, {
+      commandId: newCommandId(),
+      expectedPerformanceVersion: 1,
+    })).rejects.toMatchObject({ status: 409 });
+    expect(providerRequests).toHaveLength(requestsBeforeBlockedGeneration);
+    expect((await client.getProject(projectId)).roadmap).toBeUndefined();
+
+    await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
+    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+
+    const imported: ProjectSnapshot = await client.getProject(projectId);
+    const copy = imported.repositorySource?.snapshot;
+    if (!copy) throw new Error('Completed import has no repository snapshot.');
+
+    // A dirty working tree and an untracked file must not replace or extend the imported copy.
+    writeFileSync(join(source, 'src', 'replica.ts'), `// ${WORKTREE_MARKER}\nexport function applyLag(ms: number) {\n  return ms * 99;\n}\n`);
+    writeFileSync(join(source, 'src', 'untracked.ts'), `// ${WORKTREE_MARKER}\n`);
+
+    scriptedCalls.push(
+      { name: 'list_files', args: { path: '' } },
+      { name: 'read_file', args: { path: 'src/replica.ts' } },
+      { name: 'search_code', args: { query: 'applyLag' } },
+    );
+    const firstGenerationRequest = providerRequests.length;
+    await client.generateRoadmap(projectId, {
+      commandId: newCommandId(),
+      expectedPerformanceVersion: 1,
+    });
+    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 30_000 }).toBe('proposed');
+
+    const snapshot: ProjectSnapshot = await client.getProject(projectId);
+    expect(snapshot.goal).toEqual({
+      expectedKnowledge: 'Capire la latenza della replica',
+      expectedCapabilities: PERFORMANCE,
+    });
+    expect(snapshot.performances?.confirmed).toEqual([{ id: performanceId, statement: PERFORMANCE }]);
+    expect(snapshot.roadmap?.proposal?.performances).toEqual([{
+      id: performanceId,
+      description: PERFORMANCE,
+      conceptIds: ['replica'],
+    }]);
+    expect(snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === 'replica')?.codeRefs)
+      .toEqual([{ path: 'src/replica.ts', startLine: 1, endLine: 4 }]);
+
+    const generationRequests = providerRequests.slice(firstGenerationRequest);
+    expect(generationRequests[0]?.tools.map((tool) => tool.function.name))
+      .toEqual(expect.arrayContaining(['list_files', 'read_file', 'search_code', 'propose_roadmap']));
+    expect(JSON.stringify(generationRequests)).toContain(copy.snapshotId);
+    expect(JSON.stringify(generationRequests)).toContain(copy.commit);
+    expect(JSON.stringify(generationRequests)).toContain(SOURCE_MARKER);
+    expect(JSON.stringify(generationRequests)).not.toContain(WORKTREE_MARKER);
+
+    const copiedFile = await client.readRepositoryFile(projectId, 'src/replica.ts');
+    expect(copiedFile).toMatchObject({ path: 'src/replica.ts', kind: 'file' });
+    expect(copiedFile.content).toBe(SOURCE_FILE);
+  }, 180_000);
+
+  it('returns invalid references for correction and removes and reports them if they remain', async () => {
+    const projectId = await createProject();
+    await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
+    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+
+    scriptedCalls.push(
+      { name: 'list_files', args: { path: '' } },
+      { name: 'read_file', args: { path: 'src/replica.ts' } },
+      { name: 'search_code', args: { query: 'applyLag' } },
+    );
+    invalidReferences = true;
+    const firstGenerationRequest = providerRequests.length;
+    await client.generateRoadmap(projectId, {
+      commandId: newCommandId(),
+      expectedPerformanceVersion: 1,
+    });
+    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
+    invalidReferences = false;
+
+    const snapshot: ProjectSnapshot = await client.getProject(projectId);
+    const codeRefs = snapshot.roadmap?.proposal?.concepts.flatMap((concept) => concept.codeRefs ?? []) ?? [];
+    expect(codeRefs).toEqual([{ path: 'src/replica.ts', startLine: 1, endLine: 4 }]);
+
+    const invalidIssues = snapshot.roadmap?.issues.filter((issue) => issue.code === 'invalid_code_reference') ?? [];
+    expect(invalidIssues).toHaveLength(2);
+    expect(invalidIssues.every((issue) => issue.severity === 'warning')).toBe(true);
+    expect(JSON.stringify(snapshot)).not.toContain('missing.ts');
+
+    const generationRequests = providerRequests.slice(firstGenerationRequest);
+    expect(JSON.stringify(generationRequests)).toContain('invalid_code_reference');
+    expect(generationRequests.length).toBeGreaterThan(1);
+  }, 300_000);
+});
