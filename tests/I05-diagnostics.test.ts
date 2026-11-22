@@ -180,11 +180,11 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
   }
 
   /** An opening on the learner's request, as the learning projection records it, whose support names these attempted evidences. */
-  async function openingOnRequest(projectId: string, attemptedEvidenceIds: string[]): Promise<void> {
+  async function openingOnRequest(projectId: string, attemptedEvidenceIds: string[], reason = 'learner_request'): Promise<void> {
     const key = crypto.randomUUID();
     await database.pool.query(
       `INSERT INTO learning_concessions (project_id, fact_type, fact_key, fact) VALUES ($1, 'RelaxedUnlock', $2, $3::jsonb)`,
-      [projectId, key, JSON.stringify({ type: 'RelaxedUnlock', id: key, requestId: key, conceptId: 'subquery', prerequisiteId: 'joins', reason: 'learner_request', targetCount: 1, attemptedTargetCount: 1, learnedTargetCount: 0, requiredLearnedTargetCount: 1, grantedAt: '2026-01-02T03:04:05.000Z', roadmapVersion: '1', scope: { prerequisiteTargetRevisions: [] }, ruleVersion: 'test', support: { attemptedEvidenceIds, learnedTargetEvidenceIds: [], pretestOrientationId: null, pretestEvidenceIds: [] } })]);
+      [projectId, key, JSON.stringify({ type: 'RelaxedUnlock', id: key, requestId: key, conceptId: 'subquery', prerequisiteId: 'joins', reason, targetCount: 1, attemptedTargetCount: 1, learnedTargetCount: 0, requiredLearnedTargetCount: 1, grantedAt: '2026-01-02T03:04:05.000Z', roadmapVersion: '1', scope: { prerequisiteTargetRevisions: [] }, ruleVersion: 'test', support: { attemptedEvidenceIds, learnedTargetEvidenceIds: [], pretestOrientationId: null, pretestEvidenceIds: [] } })]);
   }
 
   it('compares an active item only with the other active items of its key, on valid evidences, always with the sizes; nothing is retired or changed', async () => {
@@ -202,8 +202,13 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
     const thirdFail = await evaluatedCopy(real, third.itemId, 'fail');
     await openingOnRequest(id, [thirdFail.evidenceId]);
     await openingOnRequest(id, [thirdFail.evidenceId]);
-    // A pass is not an error: an opening that followed it counts for no item.
+    // A pass is not an error: an opening that followed it counts for no item; and an opening that nobody asked for (the learner was stuck) is not a request.
     await openingOnRequest(id, [real.evidenceId]);
+    await openingOnRequest(id, [thirdFail.evidenceId], 'stuck');
+    // Another level of the same target is another key: its evidences are not the peers' of these items.
+    const elsewhere = (await diagnostics(id)).items.find((item) => item.status === 'active' && item.targetId === key.targetId && item.level !== key.level)!;
+    expect(elsewhere).toBeDefined();
+    for (let i = 0; i < 4; i += 1) await evaluatedCopy(real, elsewhere.itemId, 'pass');
 
     // What a reading must leave as it was, read from the rows: the events, the preparations with their items, the retirements.
     const stored = async () => JSON.stringify([
@@ -231,6 +236,13 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
     // A signal retires nothing and changes no selection: reading it leaves the items active, the preparations and the history as they were.
     expect(read.items.filter((item) => item.signal?.flagged).every((item) => item.status === 'active' && item.retirement === undefined)).toBe(true);
     expect(await stored()).toBe(before);
+
+    // Retired, an item is no one's peer: the evidence it keeps is shown on it, no longer in the comparison of the others.
+    await client.retireExerciseItem(id, { commandId: newCommandId(), itemId: third.itemId, note: 'Ambigua' });
+    const after = await eventually(() => diagnostics(id), (view) => view.items.find((item) => item.itemId === third.itemId)?.status === 'retired', 'The item was not retired.');
+    expect(after.items.find((item) => item.itemId === third.itemId)).toMatchObject({ status: 'retired', activeEvidenceIds: [thirdFail.evidenceId] });
+    expect(after.items.find((item) => item.itemId === third.itemId)?.signal).toBeUndefined();
+    expect(after.items.find((item) => item.itemId === real.itemId)?.signal).toMatchObject({ evidences: 4, passes: 1, peers: { evidences: 4, passes: 4, passRate: 1 } });
   }, 900_000);
 
   it('shows the questions asked about an item with their count and texts, and only in the owner\'s tester view', async () => {
