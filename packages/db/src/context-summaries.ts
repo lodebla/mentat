@@ -222,6 +222,8 @@ export interface SummaryAttemptRecord {
   readonly accountId: string;
   readonly projectId: string;
   readonly kind: SummaryKind;
+  /** The session of a compaction or continuity attempt; `null` for the chat summary of the whole project. */
+  readonly sessionId: string | null;
   readonly attemptNumber: number;
   readonly modelConfigId: string | null;
   readonly outcome: 'stored' | 'discarded' | 'failed' | 'unavailable';
@@ -236,9 +238,9 @@ export interface SummaryAttemptRecord {
 /** Diagnostic fact about one generation attempt; a project deleted meanwhile takes it along with the rest. */
 export async function recordSummaryAttempt(pool: Pool, record: SummaryAttemptRecord): Promise<void> {
   await pool.query(
-    `INSERT INTO context_summary_attempts (id, account_id, project_id, kind, attempt_number, model_config_id, outcome, failure, started_at, duration_ms, token_usage, cost_usd, cost_provenance)
-     SELECT $1::uuid, $2::uuid, p.id, $4::text, $5::integer, $6::text, $7::text, $8::text, $9::timestamptz, $10::integer, $11::jsonb, $12::numeric, $13::text FROM projects p WHERE p.id = $3::uuid AND p.account_id = $2::uuid`,
+    `INSERT INTO context_summary_attempts (id, account_id, project_id, kind, attempt_number, model_config_id, outcome, failure, started_at, duration_ms, token_usage, cost_usd, cost_provenance, session_id)
+     SELECT $1::uuid, $2::uuid, p.id, $4::text, $5::integer, $6::text, $7::text, $8::text, $9::timestamptz, $10::integer, $11::jsonb, $12::numeric, $13::text, $14::uuid FROM projects p WHERE p.id = $3::uuid AND p.account_id = $2::uuid`,
     [randomUUID(), record.accountId, record.projectId, record.kind, record.attemptNumber, record.modelConfigId, record.outcome, record.failure ?? null, record.startedAt, record.durationMs,
-      record.tokenUsage ? JSON.stringify(record.tokenUsage) : null, record.costUsd ?? null, record.costProvenance ?? null],
+      record.tokenUsage ? JSON.stringify(record.tokenUsage) : null, record.costUsd ?? null, record.costProvenance ?? null, record.sessionId],
   );
 }

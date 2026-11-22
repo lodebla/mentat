@@ -96,7 +96,7 @@ async function refreshSummary(input: EnsureSummaryInput): Promise<SummaryResult>
   if (fold.length === 0) return { summary: await confirmSummary(pool, previous), outcome: 'current' };
   const startedAt = input.now();
   const unavailable = async (failure: string): Promise<SummaryResult> => {
-    await recordSummaryAttempt(pool, { accountId: input.accountId, projectId: input.projectId, kind, attemptNumber: 1, modelConfigId: null, outcome: 'unavailable', failure, startedAt, durationMs: null });
+    await recordSummaryAttempt(pool, { accountId: input.accountId, projectId: input.projectId, kind, sessionId, attemptNumber: 1, modelConfigId: null, outcome: 'unavailable', failure, startedAt, durationMs: null });
     return { summary: await confirmSummary(pool, previous), outcome: 'unavailable' };
   };
   const active = (await listActiveModelConfigurations(pool)).find((entry) => entry.role === 'continuity_summary' && entry.verificationStatus !== 'unsuitable');
@@ -128,7 +128,7 @@ async function refreshSummary(input: EnsureSummaryInput): Promise<SummaryResult>
     const attemptStart = input.now();
     const clock = performance.now();
     const settle = (outcome: 'stored' | 'discarded' | 'failed', extra: { failure?: string; tokenUsage?: Record<string, number> | null; costUsd?: number | null; costProvenance?: string | null } = {}) => recordSummaryAttempt(pool, {
-      accountId: input.accountId, projectId: input.projectId, kind, attemptNumber, modelConfigId: active.modelConfigId, outcome, startedAt: attemptStart, durationMs: Math.round(performance.now() - clock), ...extra,
+      accountId: input.accountId, projectId: input.projectId, kind, sessionId, attemptNumber, modelConfigId: active.modelConfigId, outcome, startedAt: attemptStart, durationMs: Math.round(performance.now() - clock), ...extra,
     });
     try {
       const response = await invokePiAi({ ...session, input: body, systemPrompt: PROMPTS[kind] + COMMON, tools: [summaryTool], silenceTimeoutMs: readLimits().modelSilenceMs, ...(input.signal ? { signal: input.signal } : {}), now: input.now });

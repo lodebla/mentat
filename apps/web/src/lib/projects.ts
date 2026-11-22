@@ -5,6 +5,7 @@ import type {
   RepositoryImportReport,
   RepositoryImportState,
   RepositoryReference,
+  RepositoryUpdateState,
 } from '@mentat/contract';
 import { buildExerciseView, readConversation, readPretestView, readProjectAttachments, readProjectReviewView, readProjectSessionFocus, readTestOutView, type DatabaseConnection } from '@mentat/db';
 import { readLimits } from '../../../../packages/instance/src/limits';
@@ -40,6 +41,16 @@ interface ProjectSnapshotRow {
   import_redirect_url: string | null;
   import_error_code: string | null;
   import_message: string | null;
+  update_id: string | null;
+  update_status: string | null;
+  update_reference: string | null;
+  update_previous_commit: string | null;
+  update_new_commit: string | null;
+  update_available_references: RepositoryReference[] | null;
+  update_error_code: string | null;
+  update_message: string | null;
+  update_requested_at: Date | null;
+  update_completed_at: Date | null;
   archived_at: Date | null;
   performance_version: number | null;
   performance_confirmed: NonNullable<ProjectSnapshot['performances']>['confirmed'] | null;
@@ -123,7 +134,12 @@ export async function readProjectSnapshot(
               latest.id AS import_id, latest.status AS import_status, latest.url AS import_url,
               latest.reference AS import_reference, latest.available_references AS import_available_references,
               latest.redirect_url AS import_redirect_url, latest.error_code AS import_error_code,
-              latest.message AS import_message, performances.version AS performance_version,
+              latest.message AS import_message,
+              latest_update.id AS update_id, latest_update.status AS update_status, latest_update.reference AS update_reference,
+              latest_update.previous_commit AS update_previous_commit, latest_update.new_commit AS update_new_commit,
+              latest_update.available_references AS update_available_references, latest_update.error_code AS update_error_code,
+              latest_update.message AS update_message, latest_update.accepted_at AS update_requested_at,
+              latest_update.completed_at AS update_completed_at, performances.version AS performance_version,
               performances.confirmed AS performance_confirmed, performances.proposed AS performance_proposed,
               performances.diagnostic AS performance_diagnostic, performances.estimated_starting_point AS performance_starting_point,
               performances.proposal_status AS performance_proposal_status,
@@ -171,9 +187,15 @@ export async function readProjectSnapshot(
        LEFT JOIN LATERAL (
          SELECT i.* FROM repository_imports i
          JOIN work_items import_work ON import_work.id = i.work_id
-         WHERE i.project_id = p.id AND i.account_id = p.account_id
+         WHERE i.project_id = p.id AND i.account_id = p.account_id AND i.purpose = 'import'
          ORDER BY i.accepted_at DESC, import_work.accepted_seq DESC LIMIT 1
        ) latest ON true
+       LEFT JOIN LATERAL (
+         SELECT u.* FROM repository_imports u
+         JOIN work_items update_work ON update_work.id = u.work_id
+         WHERE u.project_id = p.id AND u.account_id = p.account_id AND u.purpose = 'update'
+         ORDER BY u.accepted_at DESC, update_work.accepted_seq DESC LIMIT 1
+       ) latest_update ON true
        WHERE p.id = $1 AND p.account_id = $2 AND ($3::boolean OR lifecycle.transition IS DISTINCT FROM 'archived')`,
       [projectId, accountId, includeArchived],
     );
@@ -239,6 +261,32 @@ export async function readProjectSnapshot(
           ...(project.import_message ? { message: project.import_message } : {}),
         }
       : null;
+    // G17: the latest «Aggiorna»; a reference that disappeared is its own state, with the references the origin publishes now.
+    const updateStatuses: Record<string, RepositoryUpdateState['status']> = {
+      accepted: 'updating',
+      running: 'updating',
+      completed: 'updated',
+      up_to_date: 'up_to_date',
+      failed: 'failed',
+      cancelled: 'cancelled',
+    };
+    const updateStatus = project.update_status === null ? undefined
+      : project.update_status === 'failed' && project.update_error_code === 'reference_missing' ? 'reference_missing' : updateStatuses[project.update_status];
+    const repositoryUpdate: RepositoryUpdateState | null = project.update_id && project.update_reference && project.update_previous_commit
+      && project.update_requested_at && updateStatus
+      ? {
+          updateId: project.update_id,
+          status: updateStatus,
+          reference: project.update_reference,
+          previousCommit: project.update_previous_commit,
+          newCommit: project.update_new_commit,
+          availableReferences: project.update_available_references ?? [],
+          ...(project.update_error_code ? { errorCode: project.update_error_code } : {}),
+          ...(project.update_message ? { message: project.update_message } : {}),
+          requestedAt: project.update_requested_at.toISOString(),
+          completedAt: project.update_completed_at?.toISOString() ?? null,
+        }
+      : null;
     const snapshot: ProjectSnapshot = {
       projectId: project.id,
       topic: project.topic,
@@ -254,6 +302,7 @@ export async function readProjectSnapshot(
       ...(project.archived_at ? { archivedAt: project.archived_at.toISOString() } : {}),
       repositorySource,
       repositoryImport,
+      ...(repositoryUpdate ? { repositoryUpdate } : {}),
       ...(project.learn_follows === null ? {} : { learnMentat: { follow: project.learn_follows ? 'installed_version' as const : 'manual' as const } }),
       ...(project.roadmap ? { roadmap: project.roadmap } : {}),
       ...(project.roadmap_patch ? { roadmapPatch: project.roadmap_patch } : {}),
