@@ -116,6 +116,10 @@ export interface ExerciseSelectionDecision {
   readonly recallDue?: boolean;
   /** Whether no hard item the learner has never seen was eligible (the ceiling). Absent when the policy stopped before looking at the pool. */
   readonly hardCeiling?: boolean;
+  /** The band of the last valid trial, where the rules start from: a shift that hits an edge of the scale leaves the band where it was. Stored for the tester, not published to the learner. */
+  readonly baseBand?: ExerciseDifficultyBand;
+  /** Whether the last two valid trials were both not passed, whatever the source of the request decides about blocking. Stored for the tester, not published to the learner. */
+  readonly persistentError?: boolean;
 }
 
 export type ExerciseSelectionResult = ExerciseSelectionDecision & (
@@ -306,6 +310,8 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
       availability: null,
       ruleApplied: 'persistent_error_blocked',
       notes,
+      baseBand,
+      persistentError: true,
     };
   }
 
@@ -382,6 +388,8 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     notes,
     recallDue: reviewDue,
     hardCeiling: atCeiling,
+    baseBand,
+    persistentError,
   });
   const backgroundBlocked = input.blockedPreparations.bands.includes(requestedBand);
   // A direct request (a check, a test-out) is not the Tutor's escalation: when nothing else is eligible it is served as before, with a new item.
