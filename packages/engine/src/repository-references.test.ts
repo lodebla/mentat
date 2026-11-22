@@ -98,6 +98,14 @@ describe('compareRepositoryCodeRef', () => {
     expect(compareRepositoryCodeRef(previous, identical, reference)).toEqual({ status: 'valid', reference });
     expect(compareRepositoryCodeRef(previous, changed, reference)).toEqual({ status: 'changed', reference });
   });
+
+  it('keeps a ranged reference valid in an unchanged file even if the same line already occurred twice', () => {
+    const entry = file('src/main.ts', 'repeat\nrepeat\n');
+    const previous = importRepositoryContent([entry, file('src/excluded.ts', 'excluded')]);
+    const current = importRepositoryContent([entry, file('src/excluded.ts', 'excluded')], { excludedPaths: ['src/excluded.ts'] });
+    const reference = { path: 'src/main.ts', startLine: 2, endLine: 2 };
+    expect(compareRepositoryCodeRef(previous, current, reference)).toEqual({ status: 'valid', reference });
+  });
   it('moves a unique cited line sequence and tolerates a final carriage return', () => {
     const previous = importRepositoryContent([file('module.ts', 'before\nquoted line\r')]);
     const current = importRepositoryContent([file('module.ts', 'added\nbefore\nquoted line')]);
