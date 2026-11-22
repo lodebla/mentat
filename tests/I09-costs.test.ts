@@ -131,6 +131,11 @@ describe('I09: costs per session and role with their provenance — reported amo
     const evaluated = await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
     if (evaluated.phase !== 'evaluated') throw new Error('not evaluated');
     expect(evaluated.evidence.outcome).toBe('pass');
+    // The evaluation may start another Tutor turn (the return to the conversation): a call that is still being made has no cost yet and is read as «non noto». The costs are read
+    // once the turns of the project have settled, which is the server-side fact the totals depend on.
+    await eventually(
+      async () => (await database.pool.query<{ open: number }>("SELECT count(*)::int AS open FROM provider_attempts a JOIN tutor_turns t ON t.id = a.tutor_turn_id WHERE t.project_id = $1 AND (t.status IN ('accepted', 'running') OR a.status = 'sending')", [id])).rows[0]!.open,
+      (open) => open === 0, 'The Tutor turns did not settle.');
     return { ...administeredExercise, evidenceId: evaluated.evidence.evidenceId, itemId: evaluated.item!.itemId };
   }
 
