@@ -36,7 +36,8 @@ export interface ExerciseSelectionInput {
   readonly targetId: string;
   readonly targetRevision: string;
   readonly level: 1 | 2 | 3;
-  readonly source: 'tutor_study' | 'code_selected';
+  /** `review`: the code administers what the day's review plan proposes; a due L2 review then never falls back to non-recall items. */
+  readonly source: 'tutor_study' | 'code_selected' | 'review';
   readonly now: Date;
   /** Includes exact retired versions referenced by evidence and current pool items. */
   readonly items: readonly ExerciseSelectionItem[];
@@ -56,6 +57,8 @@ export interface ExerciseSelectionInput {
   readonly targetNeedsEvidence: boolean;
   /** Preparations the caller cannot queue (the last one for the combination ended in `hold` or failed). */
   readonly blockedPreparations: { readonly interactive: boolean; readonly bands: readonly ExerciseDifficultyBand[] };
+  /** The time left in a review session: an item estimated longer never fits, so a review never overruns in secret. */
+  readonly maxDurationSeconds?: number;
 }
 
 export type ExerciseSelectionNote =
@@ -116,6 +119,10 @@ export interface ExerciseSelectionDecision {
   readonly recallDue?: boolean;
   /** Whether no hard item the learner has never seen was eligible (the ceiling). Absent when the policy stopped before looking at the pool. */
   readonly hardCeiling?: boolean;
+  /** The band of the last valid trial, where the rules start from: a shift that hits an edge of the scale leaves the band where it was. Stored for the tester, not published to the learner. */
+  readonly baseBand?: ExerciseDifficultyBand;
+  /** Whether the last two valid trials were both not passed, whatever the source of the request decides about blocking. Stored for the tester, not published to the learner. */
+  readonly persistentError?: boolean;
 }
 
 export type ExerciseSelectionResult = ExerciseSelectionDecision & (
@@ -306,6 +313,8 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
       availability: null,
       ruleApplied: 'persistent_error_blocked',
       notes,
+      baseBand,
+      persistentError: true,
     };
   }
 
@@ -346,12 +355,13 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     String(item.targetRevision) === input.targetRevision &&
     item.level === input.level &&
     item.status === 'validated' &&
-    item.itemId !== input.lastExercise?.itemId,
+    item.itemId !== input.lastExercise?.itemId &&
+    (input.maxDurationSeconds === undefined || item.estimatedDurationSeconds <= input.maxDurationSeconds),
   );
 
   if (reviewDue && input.level === 2) {
     const recallCandidates = candidates.filter(({ item }) => item.memoryMeasurement === 'recall');
-    if (recallCandidates.length > 0) candidates = recallCandidates;
+    if (recallCandidates.length > 0 || input.source === 'review') candidates = recallCandidates;
     else notes.push('recall_not_measured');
   }
 
@@ -382,6 +392,8 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     notes,
     recallDue: reviewDue,
     hardCeiling: atCeiling,
+    baseBand,
+    persistentError,
   });
   const backgroundBlocked = input.blockedPreparations.bands.includes(requestedBand);
   // A direct request (a check, a test-out) is not the Tutor's escalation: when nothing else is eligible it is served as before, with a new item.

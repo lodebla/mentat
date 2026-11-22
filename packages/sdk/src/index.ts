@@ -166,6 +166,16 @@ import {
   TesterSelectionSchema,
   TesterSelectionsViewSchema,
   ReserveReviewBudgetRequestSchema,
+  LearnerCommandReceiptSchema,
+  NextReviewRequestSchema,
+  ReviewPlanViewSchema,
+  SetReviewDurationRequestSchema,
+  StartReviewRequestSchema,
+  type LearnerCommandReceipt,
+  type NextReviewRequest,
+  type ReviewPlanView,
+  type SetReviewDurationRequest,
+  type StartReviewRequest,
   RetryExerciseEvaluationRequestSchema,
   ArchiveAttachmentRequestSchema,
   AttachmentArchiveImpactSchema,
@@ -757,6 +767,29 @@ export class MentatClient {
   async reserveReviewBudget(projectId: string, input: ReserveReviewBudgetRequest): Promise<CommandReceipt> {
     if (!Value.Check(ReserveReviewBudgetRequestSchema, input)) throw new TypeError('Invalid reserve-review-budget command.');
     return this.projectCommand(projectId, 'reserve_review_budget', input);
+  }
+
+  /** V03: the learner's plan for today, one budget for every project. */
+  async getReviewPlan(): Promise<ReviewPlanView> {
+    return this.request('/api/review-plan', { method: 'GET' }, ReviewPlanViewSchema);
+  }
+
+  /** V03: «Durata preferita delle review». */
+  async setReviewDuration(input: SetReviewDurationRequest): Promise<LearnerCommandReceipt> {
+    if (!Value.Check(SetReviewDurationRequestSchema, input)) throw new TypeError('Invalid set-review-duration command.');
+    return this.request('/api/commands/set_review_duration', { method: 'POST', body: JSON.stringify(input) }, LearnerCommandReceiptSchema);
+  }
+
+  /** V03: starts, or reopens, today's review of the project. */
+  async startReview(projectId: string, input: StartReviewRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(StartReviewRequestSchema, input)) throw new TypeError('Invalid start-review command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/start_review`, { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+
+  /** V03: «Prossimo ripasso». */
+  async nextReview(projectId: string, input: NextReviewRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(NextReviewRequestSchema, input)) throw new TypeError('Invalid next-review command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/next_review`, { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
   }
 
   private async projectCommand(projectId: string, type: string, body: unknown): Promise<CommandReceipt> {

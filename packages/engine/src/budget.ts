@@ -55,8 +55,8 @@ export interface ReviewQueueCandidate {
   readonly isBeingEvaluated: boolean;
 }
 
-interface OrderedReviewCandidate extends BudgetCandidate {
-  readonly candidate: ReviewQueueCandidate;
+export interface OrderedReviewCandidate<C extends ReviewQueueCandidate = ReviewQueueCandidate> extends BudgetCandidate {
+  readonly candidate: C;
   readonly relativeLateness: number;
 }
 
@@ -68,17 +68,18 @@ function timestampMilliseconds(value: string, name: string): number {
   return milliseconds;
 }
 
-export function planReviewQueue(
-  candidates: readonly ReviewQueueCandidate[],
-  now: Date,
-  budgetSeconds: number,
-): BudgetPlan {
+/**
+ * The review queue before any budget: the targets that need a review (due, or to reconfirm even without a due date), minus archived
+ * targets and targets already engaged in an exercise or an evaluation; reconfirmations first, then the larger relative lateness
+ * (lateness over the current interval), then `targetId`.
+ */
+export function orderReviewQueue<C extends ReviewQueueCandidate>(candidates: readonly C[], now: Date): OrderedReviewCandidate<C>[] {
   const nowMilliseconds = now.getTime();
   if (!Number.isFinite(nowMilliseconds)) {
     throw new RangeError('Review planning time must be a valid date.');
   }
 
-  const eligible: OrderedReviewCandidate[] = [];
+  const eligible: OrderedReviewCandidate<C>[] = [];
   for (const candidate of candidates) {
     if (candidate.archived || candidate.hasActiveExercise || candidate.isBeingEvaluated) continue;
     if (candidate.dueAt === null) {
@@ -125,6 +126,13 @@ export function planReviewQueue(
           : 0)
     );
   });
+  return eligible;
+}
 
-  return planWithinBudget(eligible, budgetSeconds);
+export function planReviewQueue(
+  candidates: readonly ReviewQueueCandidate[],
+  now: Date,
+  budgetSeconds: number,
+): BudgetPlan {
+  return planWithinBudget(orderReviewQueue(candidates, now), budgetSeconds);
 }

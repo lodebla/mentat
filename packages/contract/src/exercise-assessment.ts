@@ -149,9 +149,6 @@ export const ExerciseSelectionRecordSchema = Type.Object({
   candidateItemId: Type.Optional(Type.String()),
   candidatePoolItemVersion: Type.Optional(Type.String()),
   selectedBand: Type.Optional(Type.Union([Type.Literal('easy'), Type.Literal('intermediate'), Type.Literal('hard')])),
-  /** Whether the memory review was due, and whether the hard ceiling was reached: signals the notes cannot tell. Absent in older decisions. */
-  recallDue: Type.Optional(Type.Boolean()),
-  hardCeiling: Type.Optional(Type.Boolean()),
 }, { additionalProperties: false });
 export type ExerciseSelectionRecord = Static<typeof ExerciseSelectionRecordSchema>;
 
