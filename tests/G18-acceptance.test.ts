@@ -6,12 +6,11 @@
 //
 // Assumptions to adapt (and log):
 // - G17 exposes `POST /api/projects/:id/commands/update_repository` with `{ commandId }`;
-// - G18 exposes `set_repository_exclusions` with `{ commandId, excludedPaths }` and
-//   `apply_repository_exclusions` with `{ commandId }`;
+// - `set_search_exclusion` also accepts the repository path list when the learner presses «Applica»;
 // - change reports are present in the project snapshot and event history, with `status` values
 //   `moved`, `renamed`, `changed` and `deleted`;
-// - the repository generator uses `propose_roadmap` for verified references and
-//   `propose_roadmap_patch` for a deletion that makes a concept obsolete.
+// - refresh_repository_references proposes only verified references plus optional patch operations;
+//   the command confirming the patch remains unchanged.
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,13 +18,14 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { ProjectSnapshot } from '../packages/contract/src/index';
+import type { ProjectSnapshot, StaticArtifact } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 const MOVED_MARKER = 'shiftedLag_81a7';
 const RENAMED_MARKER = 'renamedRetry_42bf';
 const CHANGED_MARKER = 'changedFactor_95d3';
+const PREVIOUS_FACTOR = 'originalFactor_9de1';
 const DELETED_MARKER = 'removedBranch_18ce';
 const EXCLUDED_PATH = 'src/obsolete.ts';
 
@@ -37,6 +37,8 @@ let source = '';
 let baseCommit = '';
 let performanceId = '';
 let providerMode: 'initial' | 'commit' | 'exclusions' = 'initial';
+const refreshInputs: string[] = [];
+const artifactInputs: string[] = [];
 const previousRepositoryRoot = process.env.MENTAT_REPOSITORY_ROOT;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
@@ -49,14 +51,8 @@ const authenticatedFetch: typeof fetch = async (input, init = {}) => {
 };
 
 function roadmapProposal(): object {
-  const commitChanged = providerMode === 'commit';
-  const linkedRevision = commitChanged ? '2' : '1';
-  const movingRef = commitChanged
-    ? { path: 'src/moving.ts', startLine: 2, endLine: 3 }
-    : { path: 'src/moving.ts', startLine: 1, endLine: 2 };
-  const renamedRef = commitChanged
-    ? { path: 'src/renamed.ts', startLine: 1, endLine: 1 }
-    : { path: 'src/rename.ts', startLine: 1, endLine: 1 };
+  const movingRef = { path: 'src/moving.ts', startLine: 1, endLine: 2 };
+  const renamedRef = { path: 'src/rename.ts', startLine: 1, endLine: 1 };
 
   return {
     version: '1',
@@ -69,15 +65,15 @@ function roadmapProposal(): object {
         title: 'Usare il ramo rimosso',
         estimatedMinutes: 25,
         prerequisiteIds: [],
-        ...(providerMode === 'initial' ? { codeRefs: [{ path: EXCLUDED_PATH, startLine: 1, endLine: 1 }] } : {}),
+        codeRefs: [{ path: EXCLUDED_PATH, startLine: 1, endLine: 1 }],
       },
       { id: 'foundation', title: 'Capire la latenza', estimatedMinutes: 20, prerequisiteIds: [] },
     ],
     targets: [
-      { id: 'moving-target', conceptId: 'moving', revision: linkedRevision, statement: 'Riconoscere le righe spostate', requiredLevel: 2 },
-      { id: 'renamed-target', conceptId: 'renamed', revision: linkedRevision, statement: 'Trovare il file rinominato', requiredLevel: 2 },
-      { id: 'changed-target', conceptId: 'changed', revision: linkedRevision, statement: 'Rileggere il fattore aggiornato', requiredLevel: 2 },
-      { id: 'obsolete-target', conceptId: 'obsolete', revision: linkedRevision, statement: 'Usare il ramo rimosso', requiredLevel: 2 },
+      { id: 'moving-target', conceptId: 'moving', revision: '1', statement: 'Riconoscere le righe spostate', requiredLevel: 2 },
+      { id: 'renamed-target', conceptId: 'renamed', revision: '1', statement: 'Trovare il file rinominato', requiredLevel: 2 },
+      { id: 'changed-target', conceptId: 'changed', revision: '1', statement: 'Rileggere il fattore aggiornato', requiredLevel: 2 },
+      { id: 'obsolete-target', conceptId: 'obsolete', revision: '1', statement: 'Usare il ramo rimosso', requiredLevel: 2 },
       { id: 'foundation-target', conceptId: 'foundation', revision: '1', statement: 'Spiegare la latenza', requiredLevel: 2 },
     ],
     performances: [{
@@ -93,21 +89,39 @@ const provider = createServer((request, response) => {
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
   request.on('end', () => {
-    const input = JSON.parse(body) as { tools?: { function: { name: string } }[] };
+    const input = JSON.parse(body) as { model: string; tools?: { function: { name: string } }[] };
     const toolNames = (input.tools ?? []).map((tool) => tool.function.name);
-    const call = toolNames.includes('propose_roadmap_patch')
-      ? {
-          name: 'propose_roadmap_patch',
-          args: { operations: [{ type: 'remove_concept', conceptId: 'obsolete' }] },
-        }
-      : { name: 'propose_roadmap', args: roadmapProposal() };
+    let call: { name: string; args: object };
+    if (input.model === 'roadmap-model' && toolNames.includes('refresh_repository_references')) {
+      refreshInputs.push(body);
+      const references: { conceptId: string; codeRefs: { path: string; startLine: number; endLine: number }[] }[] = [{ conceptId: 'obsolete', codeRefs: [] }];
+      const line = refreshInputs.length === 1 ? 900 : 1;
+      if (providerMode === 'commit') references.push({ conceptId: 'changed', codeRefs: [{ path: 'src/changed.ts', startLine: line, endLine: line }] });
+      call = { name: 'refresh_repository_references', args: { references, operations: [{ type: 'remove_concept', conceptId: 'obsolete' }] } };
+    } else if (input.model === 'artifact-model' && toolNames.includes('submit_artifact')) {
+      artifactInputs.push(body);
+      call = { name: 'submit_artifact', args: {
+        type: 'diagram', source: 'flowchart LR\n A --> B',
+        semanticSummary: providerMode === 'initial' ? 'Diagramma storico.' : 'Diagramma rigenerato.',
+        ...(providerMode === 'commit' ? { codeRefs: [{ path: 'src/changed.ts', startLine: 1, endLine: 1 }] } : {}),
+      } };
+    } else if (input.model === 'tutor-model' && toolNames.includes('explain')) {
+      call = { name: 'explain', args: { conceptId: 'changed', intent: 'Spiegare', presentation: { message: 'Ecco il fattore.', artifacts: [{
+        type: 'diagram', goal: 'Spiega il calcolo aggiornato', codeRefs: [{ path: 'src/changed.ts', startLine: 1, endLine: 1 }],
+      }] } } };
+    } else if (input.model === 'roadmap-model' && toolNames.includes('propose_roadmap')) {
+      call = { name: 'propose_roadmap', args: roadmapProposal() };
+    } else {
+      response.writeHead(400).end('Unexpected model or tools');
+      return;
+    }
 
     response.writeHead(200, { 'content-type': 'text/event-stream' });
     response.write(`data: ${JSON.stringify({
       id: 'controlled',
       object: 'chat.completion.chunk',
       created: 1,
-      model: 'repo-model',
+      model: input.model,
       choices: [{
         index: 0,
         delta: {
@@ -121,7 +135,7 @@ const provider = createServer((request, response) => {
         finish_reason: null,
       }],
     })}\n\n`);
-    response.write('data: {"id":"controlled","object":"chat.completion.chunk","created":1,"model":"repo-model","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
+    response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] })}\n\n`);
     response.end('data: [DONE]\n\n');
   });
 });
@@ -173,6 +187,32 @@ async function wholeHistory(projectId: string): Promise<string> {
   return pages.join('\n');
 }
 
+async function updateEvent(projectId: string, after: number): Promise<string> {
+  const controller = new AbortController();
+  const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/events?after=${after}&protocol=1`, {
+    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]),
+  });
+  if (!response.ok || !response.body) throw new Error(`Could not open event stream: ${response.status}`);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let transcript = '';
+  try {
+    while (!transcript.includes('event: repository_update_completed\n')) {
+      const next = await reader.read();
+      if (next.done || transcript.includes('event: resync\n')) throw new Error(`No repository update fact: ${transcript}`);
+      transcript += decoder.decode(next.value, { stream: true });
+    }
+    return transcript;
+  } finally {
+    controller.abort();
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
+function artifacts(snapshot: ProjectSnapshot): StaticArtifact[] {
+  return (snapshot.conversation?.entries ?? []).flatMap((entry) => entry.artifacts ?? []).filter((artifact): artifact is StaticArtifact => 'note' in artifact);
+}
+
 async function approvedProject(topic: string): Promise<string> {
   providerMode = 'initial';
   const project = await client.createProject({
@@ -209,7 +249,7 @@ beforeAll(async () => {
   git('config', 'user.name', 'Fixture');
   writeFileSync(join(source, 'src', 'moving.ts'), `export function applyLag() { return '${MOVED_MARKER}'; }\n`);
   writeFileSync(join(source, 'src', 'rename.ts'), `export const retryWindow = '${RENAMED_MARKER}';\n`);
-  writeFileSync(join(source, 'src', 'changed.ts'), `export const factor = 2; // ${CHANGED_MARKER}\n`);
+  writeFileSync(join(source, 'src', 'changed.ts'), `export const factor = 2; // ${PREVIOUS_FACTOR}\n`);
   writeFileSync(join(source, 'src', 'obsolete.ts'), `export function obsolete() { return '${DELETED_MARKER}'; }\n`);
   git('add', '-f', '.');
   git('commit', '-m', 'initial cited repository');
@@ -237,13 +277,13 @@ beforeAll(async () => {
   const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
   const endpoint = credentials.find((entry) => entry.kind === 'provider_endpoint');
   if (!endpoint) throw new Error('Missing provider endpoint credential.');
-  for (const role of ['roadmap_generator', 'tutor'] as const) {
+  for (const [role, model] of [['roadmap_generator', 'roadmap-model'], ['tutor', 'tutor-model'], ['artifact_generator', 'artifact-model']] as const) {
     await client.configureModel({
       role,
       provider: 'openai-compatible',
       api: 'openai-completions',
       accessMode: 'local',
-      model: 'repo-model',
+      model,
       endpointCredentialId: endpoint.credentialId,
       apiKeyCredentialId: null,
       parameters: {},
@@ -258,6 +298,8 @@ beforeEach(() => {
   git('reset', '--hard', baseCommit);
   git('clean', '-fd');
   providerMode = 'initial';
+  refreshInputs.length = 0;
+  artifactInputs.length = 0;
 });
 
 afterAll(async () => {
@@ -279,6 +321,13 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     const initialSource = before.repositorySource?.snapshot;
     if (!initialSource) throw new Error('Missing initial repository snapshot.');
     const initialRevisions = targetRevisions(before);
+    const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'changed', access: 'learner_request' });
+    const sessionId = activation.refs.sessionId!;
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Mostra il diagramma del fattore.' });
+    await expect.poll(async () => artifacts(await client.getProject(projectId)).find((artifact) => artifact.status === 'ready')?.semanticSummary,
+      { timeout: 30_000 }).toBe('Diagramma storico.');
+    const originalArtifact = artifacts(await client.getProject(projectId)).find((artifact) => artifact.status === 'ready')!;
+    expect(originalArtifact.citations?.[0]).toMatchObject({ snapshotId: initialSource.snapshotId, content: expect.stringContaining(PREVIOUS_FACTOR) });
 
     const nextCommit = commitRepositoryChanges();
     providerMode = 'commit';
@@ -297,6 +346,11 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     expect(proposed.roadmap?.proposal?.concepts.find((concept) => concept.id === 'changed')?.codeRefs)
       .toEqual([{ path: 'src/changed.ts', startLine: 1, endLine: 1 }]);
     expect(proposed.roadmap?.proposal?.concepts.find((concept) => concept.id === 'obsolete')?.codeRefs ?? []).toEqual([]);
+    expect(refreshInputs[0]).toContain(CHANGED_MARKER);
+    expect(refreshInputs[0]).not.toContain(PREVIOUS_FACTOR);
+    expect(refreshInputs[1]).toContain('missing or out of range');
+    expect(proposed.roadmap?.proposal?.targets.map(({ revision: _, ...target }) => target))
+      .toEqual(before.roadmap?.proposal?.targets.map(({ revision: _, ...target }) => target));
     await expect(client.readRepositoryFile(projectId, 'src/renamed.ts')).resolves.toMatchObject({
       content: expect.stringContaining(RENAMED_MARKER),
     });
@@ -318,6 +372,22 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     const paths = ['src/moving.ts', 'src/rename.ts', 'src/renamed.ts', 'src/changed.ts', EXCLUDED_PATH];
     expectUpdateReport(JSON.stringify(proposed), statuses, paths);
     expectUpdateReport(await wholeHistory(projectId), statuses, paths);
+    expectUpdateReport(await updateEvent(projectId, before.asOfSeq), statuses, paths);
+    const publicReport = await client.getRepositoryImportReport(projectId);
+    expect(publicReport.changeReport).toEqual(proposed.repositorySource?.snapshot.changeReport);
+    expect(publicReport.changeReport?.previousSnapshotId).toBe(initialSource.snapshotId);
+    await expect.poll(async () => artifacts(await client.getProject(projectId)).find((artifact) => artifact.replacesArtifactId === originalArtifact.artifactId)?.status,
+      { timeout: 30_000 }).toBe('ready');
+    const activeArtifacts = artifacts(await client.getProject(projectId));
+    expect(activeArtifacts.find(({ artifactId }) => artifactId === originalArtifact.artifactId)).toEqual({
+      ...originalArtifact, status: 'retired', note: expect.stringContaining('ritirato'),
+    });
+    expect(activeArtifacts.find(({ replacesArtifactId }) => replacesArtifactId === originalArtifact.artifactId)).toMatchObject({
+      status: 'ready', semanticSummary: 'Diagramma rigenerato.',
+      citations: [expect.objectContaining({ snapshotId: publicReport.snapshotId, content: expect.stringContaining(CHANGED_MARKER) })],
+    });
+    expect(artifactInputs[1]).toContain(CHANGED_MARKER);
+    expect(artifactInputs[1]).not.toContain(PREVIOUS_FACTOR);
 
     const patch = proposed.roadmapPatch;
     const roadmap = proposed.roadmap;
@@ -335,6 +405,9 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     expect(confirmed.roadmap?.proposal?.archivedConcepts?.map((entry) => entry.concept.id)).toContain('obsolete');
     expect(confirmed.roadmap?.proposal?.archivedTargets?.map((entry) => entry.target.id)).toContain('obsolete-target');
     expectUpdateReport(JSON.stringify(confirmed), statuses, paths);
+    expect(await environment.runCli(['erase', '--session', sessionId])).toBe('Session erased.');
+    expect(await wholeHistory(projectId)).not.toContain('Diagramma storico.');
+    expect(await wholeHistory(projectId)).not.toContain('Diagramma rigenerato.');
   }, 300_000);
 
   it('Applica le nuove esclusioni sullo stesso commit senza nuove revisioni e tratta il file escluso come cancellato', async () => {
@@ -345,15 +418,16 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     const initialRevisions = targetRevisions(before);
     const initialSupersededTargets = supersededTargets(before);
 
-    const configured = await postProjectCommand(projectId, 'set_repository_exclusions', {
-      commandId: newCommandId(),
-      excludedPaths: [EXCLUDED_PATH],
-    });
-    expect(configured.ok, await configured.clone().text()).toBe(true);
-    expect((await client.getProject(projectId)).repositorySource?.snapshot.snapshotId).toBe(initialSource.snapshotId);
-
+    // The editor's draft does not change effective exclusions before «Applica».
+    const originTip = git('rev-parse', 'HEAD');
+    expect(originTip).toBe(initialSource.commit);
+    writeFileSync(join(source, 'src', 'new-on-main.ts'), 'export const afterImport = true;\n');
+    git('add', '-f', '.');
+    git('commit', '-m', 'advance the branch without updating the project');
+    expect(git('rev-parse', 'HEAD')).not.toBe(initialSource.commit);
+    expect((await client.getProject(projectId)).repositorySource?.snapshot).toEqual(initialSource);
     providerMode = 'exclusions';
-    const applied = await postProjectCommand(projectId, 'apply_repository_exclusions', { commandId: newCommandId() });
+    const applied = await postProjectCommand(projectId, 'set_search_exclusion', { commandId: newCommandId(), excludedPaths: [EXCLUDED_PATH] });
     expect(applied.ok, await applied.clone().text()).toBe(true);
     await expect.poll(async () => {
       const snapshot = await client.getProject(projectId);
@@ -366,6 +440,9 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     expect(proposed.repositorySource?.snapshot.commit).toBe(initialSource.commit);
     expect(proposed.repositorySource?.snapshot.snapshotId).not.toBe(initialSource.snapshotId);
     expect(proposed.repositorySource?.snapshot.importReport.excluded.map((entry) => entry.path)).toContain(EXCLUDED_PATH);
+    expect(proposed.repositorySource?.snapshot.excludedPaths).toEqual([EXCLUDED_PATH]);
+    expect(proposed.repositorySource?.ref).toBe(before.repositorySource?.ref);
+    await expect(client.readRepositoryFile(projectId, 'src/new-on-main.ts')).rejects.toMatchObject({ status: 404 });
     expect(targetRevisions(proposed)).toEqual(initialRevisions);
     expect(supersededTargets(proposed)).toEqual(initialSupersededTargets);
     expect(proposed.roadmap?.status).toBe('approved');
@@ -393,5 +470,49 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     expect(confirmed.roadmap?.proposal?.archivedTargets?.map((entry) => entry.target.id)).toContain('obsolete-target');
     expect(supersededTargets(confirmed)).toEqual(initialSupersededTargets);
     expectUpdateReport(JSON.stringify(confirmed), ['deleted'], [EXCLUDED_PATH]);
+
+    const savedExcludedReport = await client.getRepositoryImportReport(projectId);
+    const savedExcludedPaths = savedExcludedReport.excludedPaths;
+    const reinclude = await client.applyRepositoryExclusions(projectId, { commandId: newCommandId(), excludedPaths: [] });
+    await expect.poll(async () => {
+      const update = (await client.getProject(projectId)).repositoryUpdate;
+      return update?.updateId === reinclude.refs.repositoryImportId ? update.status : null;
+    }, { timeout: 60_000 }).toBe('updated');
+    const reincluded = await client.getProject(projectId);
+    expect(reincluded.repositorySource?.snapshot).toMatchObject({ commit: initialSource.commit, excludedPaths: [], changeReport: { references: [] } });
+    expect(reincluded.repositorySource?.snapshot.snapshotId).not.toBe(savedExcludedReport.snapshotId);
+    expect(targetRevisions(reincluded)).toEqual(targetRevisions(confirmed));
+    expect(supersededTargets(reincluded)).toEqual(initialSupersededTargets);
+    await expect(client.readRepositoryFile(projectId, EXCLUDED_PATH)).resolves.toMatchObject({ content: expect.stringContaining(DELETED_MARKER) });
+    await expect(client.getRepositoryImportReport(projectId, undefined, savedExcludedReport.snapshotId)).resolves.toEqual(savedExcludedReport);
+    await expect(client.getRepositoryImportReport(projectId, undefined, initialSource.snapshotId)).resolves.toMatchObject({
+      snapshotId: initialSource.snapshotId, counts: initialSource.importReport.counts, entries: initialSource.importReport.excluded, excludedPaths: initialSource.excludedPaths,
+    });
+    expect(savedExcludedPaths).toEqual([EXCLUDED_PATH]);
   }, 300_000);
+
+  it('conserva impostazioni e copia se il commit fissato non è più pubblicato', async () => {
+    const projectId = await approvedProject('Commit non disponibile per Applica');
+    const before = await client.getProject(projectId);
+    const report = await client.getRepositoryImportReport(projectId);
+    git('checkout', '--orphan', 'replacement');
+    git('rm', '-rf', '.');
+    writeFileSync(join(source, 'README.md'), 'Different history\n');
+    git('add', '.');
+    git('commit', '-m', 'replace main with unrelated history');
+    git('branch', '-M', 'main');
+    const receipt = await client.applyRepositoryExclusions(projectId, { commandId: newCommandId(), excludedPaths: [EXCLUDED_PATH] });
+    await expect.poll(async () => {
+      const update = (await client.getProject(projectId)).repositoryUpdate;
+      return update?.updateId === receipt.refs.repositoryImportId ? update.status : null;
+    }, { timeout: 60_000 }).toBe('failed');
+    const failed = await client.getProject(projectId);
+    expect(failed.repositoryUpdate).toMatchObject({ errorCode: 'repository_commit_unavailable',
+      message: `Il commit \`${report.commit.slice(0, 7)}\` non è più disponibile su \`local:repo\`: usa Aggiorna` });
+    expect(failed.repositorySource).toEqual(before.repositorySource);
+    expect(targetRevisions(failed)).toEqual(targetRevisions(before));
+    expect(failed.roadmapPatch).toEqual(before.roadmapPatch);
+    await expect(client.getRepositoryImportReport(projectId)).resolves.toEqual(report);
+    await expect(client.readRepositoryFile(projectId, EXCLUDED_PATH)).resolves.toMatchObject({ content: expect.stringContaining(DELETED_MARKER) });
+  });
 });

@@ -110,6 +110,22 @@ describe('compareRepositoryCodeRef', () => {
     });
   });
 
+  it('finds cited lines moved earlier even if the old line number no longer exists', () => {
+    const previous = importRepositoryContent([file('src/a.ts', 'one\ntwo\ntarget\n')]);
+    const next = importRepositoryContent([file('src/a.ts', 'target\n')]);
+    expect(compareRepositoryCodeRef(previous, next, { path: 'src/a.ts', startLine: 3, endLine: 3 }))
+      .toMatchObject({ status: 'moved', updatedReference: { path: 'src/a.ts', startLine: 1, endLine: 1 } });
+  });
+
+  it('does not interpret an existing duplicate as a renamed file', () => {
+    const previous = importRepositoryContent([file('src/old.ts', 'same\n'), file('src/existing.ts', 'same\n')]);
+    const next = importRepositoryContent([file('src/existing.ts', 'same\n')]);
+    expect(compareRepositoryCodeRef(previous, next, { path: 'src/old.ts' })).toMatchObject({ status: 'deleted' });
+    const renamed = importRepositoryContent([file('src/new.ts', 'same\n'), file('src/existing.ts', 'same\n')]);
+    expect(compareRepositoryCodeRef(previous, renamed, { path: 'src/old.ts' }))
+      .toMatchObject({ status: 'renamed', updatedReference: { path: 'src/new.ts' } });
+  });
+
   it('marks missing or repeated line sequences changed without choosing a nearby occurrence', () => {
     const previous = importRepositoryContent([file('module.ts', 'start\nneedle\nend')]);
     const repeated = importRepositoryContent([file('module.ts', 'needle\nstart\nneedle\nend')]);
