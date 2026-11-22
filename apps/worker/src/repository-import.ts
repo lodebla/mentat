@@ -413,7 +413,8 @@ async function startLocalGitBridge(repositoryDirectory: string, environment: Nod
       const upload = request.method === 'POST' && request.url === '/git-upload-pack';
       if (!advertisement && !upload) { response.writeHead(404).end(); return; }
       const body = upload ? await readPostBody(request) : undefined;
-      const child = spawn('git', ['-c', 'uploadpack.allowFilter=true', 'upload-pack', '--stateless-rpc',
+      // A commit is a reference the learner may choose (G17): protocol v0 serves an unadvertised commit only when a published ref reaches it.
+      const child = spawn('git', ['-c', 'uploadpack.allowFilter=true', '-c', 'uploadpack.allowReachableSHA1InWant=true', 'upload-pack', '--stateless-rpc',
         ...(advertisement ? ['--advertise-refs'] : []), repositoryDirectory], {
         env: { ...environment, GIT_PROTOCOL: 'version=0' }, stdio: ['pipe', 'pipe', 'ignore'],
       });
