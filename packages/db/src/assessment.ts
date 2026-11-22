@@ -279,7 +279,7 @@ export function learnerItem(item: ExerciseItem): JsonObject {
 }
 
 /** The per-phase view of one administration; the same object is published in project events. */
-const SELECTION_FIELDS = ['policyVersion', 'targetId', 'targetRevision', 'level', 'recentEvidenceIds', 'learnerRequest', 'requestedBand', 'availability', 'ruleApplied', 'notes', 'candidateItemId', 'candidatePoolItemVersion', 'selectedBand', 'recallDue', 'hardCeiling'] as const;
+const SELECTION_FIELDS = ['policyVersion', 'targetId', 'targetRevision', 'level', 'recentEvidenceIds', 'learnerRequest', 'requestedBand', 'availability', 'ruleApplied', 'notes', 'candidateItemId', 'candidatePoolItemVersion', 'selectedBand'] as const;
 /** The stored decision as the public view shows it: its audit fields only (a decision of an older policy version may carry the chosen item itself). */
 function selectionRecordView(decision: Record<string, unknown>): ExerciseSelectionRecord {
   return Object.fromEntries(SELECTION_FIELDS.filter((field) => decision[field] !== undefined).map((field) => [field, decision[field]])) as ExerciseSelectionRecord;
@@ -797,10 +797,76 @@ function acceptedReceipt(
 }
 
 /**
- * Reserves review time against the learner's single daily budget, across projects.
- * The only shared row is the learner's day: one conditional UPDATE inside a short transaction, so
- * concurrent reservations never exceed the budget and never wait on a provider call.
+ * Reserves review time against the learner's single daily budget, across projects, in the caller's transaction (which holds the project
+ * lock). The only shared row is the learner's day: one conditional UPDATE, so concurrent reservations never exceed the budget and never
+ * wait on a provider call. Appends `review_budget_reserved`; a day that cannot hold the time is the `review_budget_exceeded` conflict.
  */
+export async function reserveReviewSeconds(
+  client: PoolClient,
+  input: {
+    readonly accountId: string;
+    readonly projectId: string;
+    readonly commandId: string;
+    readonly day: string;
+    readonly seconds: number;
+    readonly budgetSeconds: number;
+    readonly now: Date;
+  },
+): Promise<{ readonly conflict: CommandOutcome } | { readonly reservationId: string; readonly seq: number; readonly budgetId: string }> {
+  await client.query(
+    `INSERT INTO learner_review_budgets (id, account_id, budget_day, budget_seconds)
+     VALUES ($1, $2, $3::date, $4) ON CONFLICT (account_id, budget_day) DO NOTHING`,
+    [randomUUID(), input.accountId, input.day, input.budgetSeconds],
+  );
+  const updated = await client.query<{ id: string; budget_seconds: number; reserved_seconds: number }>(
+    `UPDATE learner_review_budgets
+     SET budget_seconds = $3, reserved_seconds = reserved_seconds + $4
+     WHERE account_id = $1 AND budget_day = $2::date AND reserved_seconds + $4 <= $3
+     RETURNING id, budget_seconds, reserved_seconds`,
+    [input.accountId, input.day, input.budgetSeconds, input.seconds],
+  );
+  const budget = updated.rows[0];
+  if (!budget) {
+    const existing = await client.query<{ id: string }>(
+      'SELECT id FROM learner_review_budgets WHERE account_id = $1 AND budget_day = $2::date',
+      [input.accountId, input.day],
+    );
+    return {
+      conflict: {
+        kind: 'conflict',
+        conflictType: 'review_budget_exceeded',
+        factId: existing.rows[0]?.id ?? input.accountId,
+        message: 'The learner review budget for that day cannot hold the requested time.',
+      },
+    };
+  }
+  const reservationId = randomUUID();
+  await client.query(
+    `INSERT INTO review_budget_reservations (id, budget_id, account_id, project_id, command_id, seconds, reserved_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [reservationId, budget.id, input.accountId, input.projectId, input.commandId, input.seconds, input.now],
+  );
+  const event = await appendProjectEvent(client, {
+    projectId: input.projectId,
+    type: 'review_budget_reserved',
+    now: input.now,
+    causedBy: input.commandId,
+    refs: { budgetId: budget.id, reservationId },
+    data: {
+      budgetId: budget.id,
+      reservationId,
+      projectId: input.projectId,
+      day: input.day,
+      seconds: input.seconds,
+      budgetSeconds: Number(budget.budget_seconds),
+      reservedSeconds: Number(budget.reserved_seconds),
+      remainingSeconds: Number(budget.budget_seconds) - Number(budget.reserved_seconds),
+    },
+  });
+  return { reservationId, seq: event.seq, budgetId: budget.id };
+}
+
+/** The public `reserve_review_budget` command: one reservation, outside any review plan. */
 export async function reserveReviewBudget(
   pool: Pool,
   input: {
@@ -824,57 +890,10 @@ export async function reserveReviewBudget(
       now: input.now,
     },
     async (scope) => {
-      const { client } = scope;
-      await client.query(
-        `INSERT INTO learner_review_budgets (id, account_id, budget_day, budget_seconds)
-         VALUES ($1, $2, $3::date, $4) ON CONFLICT (account_id, budget_day) DO NOTHING`,
-        [randomUUID(), input.accountId, input.day, input.budgetSeconds],
-      );
-      const updated = await client.query<{ id: string; budget_seconds: number; reserved_seconds: number }>(
-        `UPDATE learner_review_budgets
-         SET budget_seconds = $3, reserved_seconds = reserved_seconds + $4
-         WHERE account_id = $1 AND budget_day = $2::date AND reserved_seconds + $4 <= $3
-         RETURNING id, budget_seconds, reserved_seconds`,
-        [input.accountId, input.day, input.budgetSeconds, input.seconds],
-      );
-      const budget = updated.rows[0];
-      if (!budget) {
-        const existing = await client.query<{ id: string }>(
-          'SELECT id FROM learner_review_budgets WHERE account_id = $1 AND budget_day = $2::date',
-          [input.accountId, input.day],
-        );
-        return {
-          kind: 'conflict',
-          conflictType: 'review_budget_exceeded',
-          factId: existing.rows[0]?.id ?? input.accountId,
-          message: 'The learner review budget for that day cannot hold the requested time.',
-        };
-      }
-      const reservationId = randomUUID();
-      await client.query(
-        `INSERT INTO review_budget_reservations (id, budget_id, account_id, project_id, command_id, seconds, reserved_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-        [reservationId, budget.id, input.accountId, input.projectId, input.commandId, input.seconds, input.now],
-      );
-      const event = await appendProjectEvent(client, {
-        projectId: input.projectId,
-        type: 'review_budget_reserved',
-        now: input.now,
-        causedBy: input.commandId,
-        refs: { budgetId: budget.id, reservationId },
-        data: {
-          budgetId: budget.id,
-          reservationId,
-          projectId: input.projectId,
-          day: input.day,
-          seconds: input.seconds,
-          budgetSeconds: Number(budget.budget_seconds),
-          reservedSeconds: Number(budget.reserved_seconds),
-          remainingSeconds: Number(budget.budget_seconds) - Number(budget.reserved_seconds),
-        },
-      });
-      const receipt = completedReceipt(input, { budgetId: budget.id, reservationId }, event.seq);
-      await storeCommand(scope, receipt, event.seq, null);
+      const reserved = await reserveReviewSeconds(scope.client, input);
+      if ('conflict' in reserved) return reserved.conflict;
+      const receipt = completedReceipt(input, { budgetId: reserved.budgetId, reservationId: reserved.reservationId }, reserved.seq);
+      await storeCommand(scope, receipt, reserved.seq, null);
       return { kind: 'completed', receipt, queueWorkId: null };
     },
   );

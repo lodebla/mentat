@@ -2,6 +2,7 @@ import './formats';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
 import { ProjectSessionFocusSchema } from './session-focus';
+import { ReviewSessionViewSchema } from './review';
 
 const CapabilitySchema = Type.Union([
   Type.Object({ available: Type.Literal(true), reason: Type.Null() }, { additionalProperties: false }),
@@ -1261,6 +1262,8 @@ export const ProjectSnapshotSchema = Type.Object(
     learning: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
     memory: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Unknown()))),
     pretest: Type.Optional(PretestViewSchema),
+    /** V03: the project's latest review session (started or completed); absent before the first one. */
+    review: Type.Optional(ReviewSessionViewSchema),
     testOut: Type.Optional(TestOutViewSchema),
     archivedAt: Type.Optional(Type.Union([IsoDateTimeSchema, Type.Null()])),
     /** The «Allegati» view: every accepted attachment of the project, in sending order. */
@@ -1382,6 +1385,9 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('exercise_clarification_answered', ExerciseViewSchema),
   confirmedProjectEventSchema('review_budget_reserved', ReviewBudgetReservationViewSchema),
   confirmedProjectEventSchema('session_switched', ProjectSessionFocusSchema),
+  confirmedProjectEventSchema('review_started', ReviewSessionViewSchema),
+  confirmedProjectEventSchema('review_advanced', ReviewSessionViewSchema),
+  confirmedProjectEventSchema('review_completed', ReviewSessionViewSchema),
   confirmedProjectEventSchema('conversation_updated', ConversationSchema),
   confirmedProjectEventSchema(
     'session_support_deleted',
@@ -1522,6 +1528,7 @@ export const ProjectEventTypeSchema = Type.Union(projectEventSchemas.map((event)
 export * from './provider-verification';
 export * from './chatgpt-oauth';
 export * from './session-focus';
+export * from './review';
 export * from './exercise-assessment';
 export * from './tester-elo';
 export * from './tester-selection';

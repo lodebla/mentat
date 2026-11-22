@@ -243,6 +243,8 @@ export const learningSessions = pgTable(
     startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }).notNull(),
     activatedAt: timestamp('activated_at', { withTimezone: true, mode: 'date' }).notNull(),
     suspendedAt: timestamp('suspended_at', { withTimezone: true, mode: 'date' }),
+    /** `review`: a session started by the day's review plan (V03). */
+    kind: text('kind').notNull().default('study'),
   },
   (table) => [
     check('learning_sessions_status_check', sql`${table.status} in ('active', 'suspended')`),
@@ -865,6 +867,61 @@ export const reviewBudgetReservations = pgTable(
   },
   (table) => [uniqueIndex('review_budget_reservations_command_unique').on(table.accountId, table.commandId)],
 );
+
+export const learnerReviewPreferences = pgTable('learner_review_preferences', {
+  accountId: uuid('account_id').primaryKey().references(() => accounts.id, { onDelete: 'cascade' }),
+  durationMinutes: integer('duration_minutes').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull(),
+}, (table) => [check('learner_review_preferences_duration_check', sql`${table.durationMinutes} BETWEEN 1 AND 240`)]);
+
+export const learnerCommands = pgTable('learner_commands', {
+  accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+  commandId: uuid('command_id').notNull(),
+  commandType: text('command_type').notNull(),
+  payload: jsonb('payload').notNull(),
+  receipt: jsonb('receipt').notNull(),
+  completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }).notNull(),
+}, (table) => [primaryKey({ columns: [table.accountId, table.commandId] })]);
+
+export const reviewPlans = pgTable('review_plans', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+  version: integer('version').notNull(),
+  planDay: date('plan_day', { mode: 'string' }).notNull(),
+  timeZone: text('time_zone').notNull(),
+  calculatedAt: timestamp('calculated_at', { withTimezone: true, mode: 'date' }).notNull(),
+  budgetSeconds: integer('budget_seconds').notNull(),
+  availableSeconds: integer('available_seconds').notNull(),
+  rulesVersion: text('rules_version').notNull(),
+  trigger: text('trigger').notNull(),
+  need: jsonb('need').notNull(),
+}, (table) => [uniqueIndex('review_plans_account_id_version_key').on(table.accountId, table.version)]);
+
+export const reviews = pgTable('reviews', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+  projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  planId: uuid('plan_id').notNull().references(() => reviewPlans.id, { onDelete: 'cascade' }),
+  planDay: date('plan_day', { mode: 'string' }).notNull(),
+  rank: integer('rank').notNull(),
+  status: text('status').notNull(),
+  items: jsonb('items').notNull(),
+  estimatedSeconds: integer('estimated_seconds').notNull(),
+  version: integer('version').notNull().default(1),
+  position: integer('position').notNull().default(0),
+  sessionId: uuid('session_id').references(() => learningSessions.id, { onDelete: 'set null' }),
+  interruptedSessionId: uuid('interrupted_session_id').references(() => learningSessions.id, { onDelete: 'set null' }),
+  reservationId: uuid('reservation_id').references(() => reviewBudgetReservations.id, { onDelete: 'set null' }),
+  startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }),
+  completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }),
+  endReason: text('end_reason'),
+}, (table) => [
+  check('reviews_status_check', sql`${table.status} in ('proposed', 'started', 'completed', 'superseded')`),
+  uniqueIndex('reviews_plan_project_unique').on(table.planId, table.projectId),
+  uniqueIndex('reviews_one_taken_per_project_day').on(table.projectId, table.planDay).where(sql`${table.status} in ('started', 'completed')`),
+  index('reviews_account_day_idx').on(table.accountId, table.planDay),
+  index('reviews_session_idx').on(table.sessionId),
+]);
 
 export const targetMemoryStates = pgTable('target_memory_states', {
   projectId: uuid('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),

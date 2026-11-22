@@ -1,7 +1,9 @@
 export { fixedClock, systemClock } from './clock';
 export type { Clock } from './clock';
-export { planReviewQueue, planWithinBudget } from './budget';
-export type { BudgetCandidate, BudgetPlan, ReviewQueueCandidate } from './budget';
+export { orderReviewQueue, planReviewQueue, planWithinBudget } from './budget';
+export type { BudgetCandidate, BudgetPlan, OrderedReviewCandidate, ReviewQueueCandidate } from './budget';
+export { composeReviewPlan, DEFAULT_REVIEW_DURATION_MINUTES, REVIEW_PLAN_RULES_VERSION, reviewPlanDay } from './review-plan';
+export type { ComposedReviewPlan, ComposeReviewPlanInput, ReviewNeedFact, ReviewPlanCandidate, ReviewPlanItem, ReviewReason } from './review-plan';
 export { calculateReturnPlan, RETURN_PLAN_VERSION } from './pause';
 export type {
   CalculateReturnPlanInput,
@@ -260,10 +262,10 @@ export { aggregateCosts, costOfInvocation } from './invocation-cost';
 export type { CatalogPrice, CostAggregate, CostProvenance, InvocationCost, InvocationCostInput, TokenUsage } from './invocation-cost';
 export { memoryChronology, RETENTION_WINDOWS } from './retention';
 export type { MemoryEvidence, MemoryStep, RetentionCounts, RetentionWindowBounds } from './retention';
-export { calculateProgressReading, MEASURE_DEFINITIONS } from './progress-reading';
+export { calculateProgressReading, MEASURE_DEFINITIONS, UnsupportedPeriodError } from './progress-reading';
 export type { Measure, MeasureContext, MeasureDeclaration, MeasureDefinition, ProgressReading, ProgressReadingInput, ReadingObservation, RecallObservation, RetentionWindowReading } from './progress-reading';
 export { eloRatingStatus, explainEloAdministration } from './elo-explanation';
-export { explainSelection } from './selection-explanation';
+export { explainSelection, normalizeStoredSelection } from './selection-explanation';
 export type { SelectionExplainable, SelectionExplanation, SelectionStep, SelectionStepKind } from './selection-explanation';
 export type { EloAdministrationFact, EloAdministrationRow, EloAdministrationState, EloRatingStatus, EloUpdateView } from './elo-explanation';
 export { poolSignal } from './pool-signals';

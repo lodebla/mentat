@@ -600,6 +600,16 @@ async function eraseProject(
          OR credential.source_id IN (SELECT id FROM repository_sources WHERE project_id = project.id))`,
     [projectId],
   );
+  // The learner's review plans keep the need of every project for the metrics (V03): the erased project leaves them. Its reviews go
+  // with the project (cascade).
+  await client.query(
+    `UPDATE review_plans
+     SET need = COALESCE((SELECT jsonb_agg(entry.value ORDER BY entry.ordinality)
+                          FROM jsonb_array_elements(need) WITH ORDINALITY AS entry(value, ordinality)
+                          WHERE entry.value->>'projectId' <> $1), '[]'::jsonb)
+     WHERE need @> jsonb_build_array(jsonb_build_object('projectId', $1::text))`,
+    [projectId],
+  );
   const removedProject = await client.query<{ account_id: string }>(
     'DELETE FROM projects WHERE id = $1 RETURNING account_id',
     [projectId],
@@ -952,6 +962,8 @@ async function eraseSession(
   // Confirmed node reads can copy evidence from the erased session into another turn.
   await client.query("UPDATE tutor_turns SET confirmed_reads='[]'::jsonb WHERE project_id=ANY($1::uuid[])", [projectIds]);
   await eraseHistoryCopies(client, projectIds[0]!);
+  // A review session's review is its projection, which planned items it reached and how they ended (V03): it goes with the session.
+  await client.query('DELETE FROM reviews WHERE session_id = $1', [sessionId]);
   // The session cascade deletes provider outputs and tutor/artifact citations; session facts erase their public copies.
   const removedSessions = await client.query<{ project_id: string }>(
     'DELETE FROM learning_sessions WHERE id = $1 RETURNING project_id',
@@ -973,6 +985,13 @@ async function eraseSession(
      WHERE project_id = ANY($1::uuid[]) AND event_type = 'session_switched'
        AND jsonb_typeof(data->'sessions') = 'array'
        AND data->'sessions' @> jsonb_build_array(jsonb_build_object('sessionId', $2::text))`,
+    [projectIds, sessionId],
+  );
+  // A review that interrupted this session offered «Riprendi la sessione» on it (V03): its facts no longer name it.
+  await client.query(
+    `UPDATE project_events SET data = jsonb_set(data, '{resumeSession}', 'null'::jsonb)
+     WHERE project_id = ANY($1::uuid[]) AND event_type IN ('review_started', 'review_advanced', 'review_completed')
+       AND data#>>'{resumeSession,sessionId}' = $2`,
     [projectIds, sessionId],
   );
   await client.query(

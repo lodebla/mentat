@@ -28,6 +28,8 @@ interface AdministrationInput {
   assessmentRunId?: string;
   /** What the Tutor's `exercise` action quoted from the learner; the code checks the quote, the Tutor's word is not a signal. */
   learnerRequest?: { kind: 'more_challenge' | 'consolidate' | 'less_load'; quote: string };
+  /** The next planned item of a review session (V03): a ready item that fits the time left, never a preparation to wait for. */
+  review?: { maxDurationSeconds: number };
 }
 
 type ContinuationIntent = Pick<AdministrationInput, 'assessmentRunId' | 'testOut' | 'learnerRequest'>;
@@ -81,8 +83,15 @@ async function decideAdministration(client: CommandScope['client'], input: Decis
     );
     const target = roadmap.rows[0]?.proposal.targets.find((entry) => entry.id === input.targetId && (!input.conceptId || entry.conceptId === input.conceptId));
     if (!target) return { conflict: { kind: 'conflict', conflictType: 'target_unavailable', factId: input.projectId, message: 'An approved target is required.' } satisfies CommandOutcome };
-    const session = await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [input.projectId]);
+    const session = await client.query<{ id: string; kind: 'study' | 'review' }>("SELECT id, kind FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [input.projectId]);
     const sessionId = input.testOut ? null : input.sessionId === undefined ? session.rows[0]?.id ?? null : input.sessionId;
+    // A review session serves only its plan: any other administration waits for a study session.
+    if (sessionId && !input.review) {
+      const kind = sessionId === session.rows[0]?.id ? session.rows[0].kind : (await client.query<{ kind: string }>('SELECT kind FROM learning_sessions WHERE id = $1', [sessionId])).rows[0]?.kind;
+      if (kind === 'review') {
+        return { conflict: { kind: 'conflict', conflictType: 'review_in_progress', factId: sessionId, message: 'La review propone solo i ripassi del suo piano: riprendi una sessione di studio per altri esercizi.' } satisfies CommandOutcome };
+      }
+    }
     const level = input.testOut ? target.requiredLevel : input.level;
     // A retired item stays in the list as retired (its version may be referenced by evidence) and is never a candidate.
     const poolItems = await client.query<{ final_item: ExerciseItem; retired: boolean }>(
@@ -106,7 +115,8 @@ async function decideAdministration(client: CommandScope['client'], input: Decis
     const learning = await calculateProjectLearning(client, input.projectId, input.now);
     const progress = learning?.projections.targets.find((entry) => entry.targetId === target.id);
     const reviewDue = memory?.status === 'scheduled' && Date.parse(memory.dueAt) <= input.now.getTime();
-    const decision = selectProductiveExercise({ targetId: target.id, targetRevision: target.revision, level, source: input.conceptId ? 'tutor_study' : 'code_selected', now: input.now,
+    const decision = selectProductiveExercise({ targetId: target.id, targetRevision: target.revision, level, source: input.review ? 'review' : input.conceptId ? 'tutor_study' : 'code_selected', now: input.now,
+      ...(input.review ? { maxDurationSeconds: input.review.maxDurationSeconds } : {}),
       items: poolItems.rows.map(({ final_item, retired }) => ({ item: retired ? { ...final_item, status: 'retired' as const } : final_item, poolItemVersion: String(final_item.version) })), evidence, validityEvents: await readEvidenceValidityEvents(client, input.projectId), learnerMessages, learnerRequest: input.learnerRequest ?? null,
       lastExercise, seenItemIds: seen.rows.map((row) => row.item_id), helpSinceEvidence: await readHelpSinceEvidence(client, input.projectId, target, evidence), memory, eloRating: ratingState?.rating ?? null,
       targetNeedsEvidence: !progress || progress.progress !== 'learned' || progress.needsVerification || reviewDue,
@@ -138,6 +148,10 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     const decided = await decideAdministration(scope.client, input);
     if (decided.conflict) return decided.conflict;
     const { roadmapVersion, target, sessionId, level, ratingState, decision } = decided;
+    // A review never waits for a preparation: without a ready item that fits, the planned item is left undone.
+    if (input.review && decision.status !== 'selected') {
+      return { kind: 'conflict', conflictType: 'exercise_unavailable', factId: input.projectId, message: 'Nessun esercizio pronto entra nel tempo rimasto della review.' };
+    }
     let preparationWorkId: string | null = null;
     if (decision.status !== 'blocked' && decision.preparation && !input.preparationCompleted) {
       preparationWorkId = await requestExercisePreparation(scope.client, { ...input, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand });
