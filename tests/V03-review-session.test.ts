@@ -253,7 +253,7 @@ describe('V03: one daily review plan for the learner and the review session it s
     expect(plan.totalEstimatedSeconds).toBe(180);
     expect(plan.projects.map((project) => project.estimatedSeconds)).toEqual(grouped(due).map(({ targetIds }) => targetIds.length * 45));
     // The ordinary view shows the plan only: no backlog, no lateness, no due dates.
-    expect(Object.keys(plan).sort()).toEqual(['budgetSeconds', 'calculatedAt', 'planDay', 'projects', 'timeZone', 'totalEstimatedSeconds', 'version']);
+    expect(Object.keys(plan).sort()).toEqual(['budgetSeconds', 'calculatedAt', 'emptyReason', 'planDay', 'projects', 'quickReviewAvailable', 'sessions', 'timeZone', 'totalEstimatedSeconds', 'version']);
     expect(JSON.stringify(plan)).not.toMatch(/dueAt|lateness|backlog/);
     // Planning again on the same facts is the same version; planning moved no memory.
     expect((await planOf()).version).toBe(plan.version);

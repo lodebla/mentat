@@ -268,7 +268,7 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
       expectedVersion: proposed.roadmap!.version,
     });
 
-    const preparations = [];
+    const preparations: Awaited<ReturnType<MentatClient['prepareExercise']>>[] = [];
     for (const targetId of TARGET_IDS) {
       preparations.push(await client.prepareExercise(projectId, {
         commandId: newCommandId(),
@@ -329,7 +329,8 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
   }
 
   async function memoryOf(projectId: string): Promise<unknown> {
-    const response = await authenticatedFetch(`${environment!.baseUrl}/api/projects/${projectId}/memory`);
+    // V02: the historical read of memory is bound to a recorded sequence; the current memory is the one at the latest.
+    const response = await authenticatedFetch(`${environment!.baseUrl}/api/projects/${projectId}/memory?atSeq=${(await client.getProject(projectId)).asOfSeq}`);
     expect(response.status).toBe(200);
     return await response.json();
   }
