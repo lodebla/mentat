@@ -197,7 +197,14 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   // «Inizia» and «Sessione lampo» of «Oggi» lead to the session in the project: its snapshot is read again and the review gets the focus.
   const startedFromToday = useCallback(async (projectId: string) => {
     applySnapshot(await client.getProject(projectId));
-    window.requestAnimationFrame(() => document.getElementById(`review-${projectId}`)?.focus());
+    // The review section renders once the snapshot is applied: the focus waits for it, for a few frames.
+    let frames = 0;
+    const focusReview = () => {
+      const section = document.getElementById(`review-${projectId}`);
+      if (section) section.focus();
+      else if (++frames < 60) window.requestAnimationFrame(focusReview);
+    };
+    window.requestAnimationFrame(focusReview);
   }, [applySnapshot, client]);
 
   const reloadTesterReadings = useCallback((signal: EloReadingSignal) => {
