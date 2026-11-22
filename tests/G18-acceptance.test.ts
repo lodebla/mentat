@@ -203,12 +203,14 @@ async function updateEvent(projectId: string, after: number): Promise<string> {
   const decoder = new TextDecoder();
   let transcript = '';
   try {
-    while (!transcript.includes('event: repository_update_completed\n')) {
+    for (;;) {
+      const update = /(?:^|\n)event: repository_update_completed\ndata: ([^\n]+)\n\n/.exec(transcript);
+      if (update?.[1]) return update[1];
+      if (transcript.includes('event: resync\n')) throw new Error(`No repository update fact: ${transcript}`);
       const next = await reader.read();
-      if (next.done || transcript.includes('event: resync\n')) throw new Error(`No repository update fact: ${transcript}`);
+      if (next.done) throw new Error(`No repository update fact: ${transcript}`);
       transcript += decoder.decode(next.value, { stream: true });
     }
-    return transcript;
   } finally {
     controller.abort();
     await reader.cancel().catch(() => undefined);
@@ -356,8 +358,8 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     expect(refreshInputs[0]).toContain(CHANGED_MARKER);
     expect(refreshInputs[0]).not.toContain(PREVIOUS_FACTOR);
     expect(refreshInputs[1]).toContain('missing or out of range');
-    expect(proposed.roadmap?.proposal?.targets.map(({ revision: _, ...target }) => target))
-      .toEqual(before.roadmap?.proposal?.targets.map(({ revision: _, ...target }) => target));
+    expect(proposed.roadmap?.proposal?.targets.map((target) => ({ ...target, revision: null })))
+      .toEqual(before.roadmap?.proposal?.targets.map((target) => ({ ...target, revision: null })));
     await expect(client.readRepositoryFile(projectId, 'src/renamed.ts')).resolves.toMatchObject({
       content: expect.stringContaining(RENAMED_MARKER),
     });
@@ -483,7 +485,7 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     const reinclude = await client.applyRepositoryExclusions(projectId, { commandId: newCommandId(), excludedPaths: [] });
     await expect.poll(async () => {
       const update = (await client.getProject(projectId)).repositoryUpdate;
-      return update?.updateId === reinclude.refs.repositoryImportId ? update.status : null;
+      return update && update.updateId === reinclude.refs.repositoryImportId ? update.status : null;
     }, { timeout: 60_000 }).toBe('updated');
     const reincluded = await client.getProject(projectId);
     expect(reincluded.repositorySource?.snapshot).toMatchObject({ commit: initialSource.commit, excludedPaths: [], changeReport: { references: [] } });
@@ -517,7 +519,7 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     const receipt = await client.applyRepositoryExclusions(projectId, { commandId: newCommandId(), excludedPaths: [EXCLUDED_PATH] });
     await expect.poll(async () => {
       const update = (await client.getProject(projectId)).repositoryUpdate;
-      return update?.updateId === receipt.refs.repositoryImportId ? update.status : null;
+      return update && update.updateId === receipt.refs.repositoryImportId ? update.status : null;
     }, { timeout: 60_000 }).toBe('failed');
     const failed = await client.getProject(projectId);
     expect(failed.repositoryUpdate).toMatchObject({ errorCode: 'repository_commit_unavailable',
