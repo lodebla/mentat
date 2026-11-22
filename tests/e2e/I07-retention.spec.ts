@@ -6,7 +6,8 @@ import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 // I07: both presentations of the personal reading show each retention window with successes, failures, sample size, denominator and real
 // delays, and a window without recalls as «non valutabile», never zero. The browser environment runs on a fixed clock, so the fixture moves
-// the first answer on each target back in time: the recalls answered now fall at 7 and 30 days.
+// the first answer on each target back in time: the recalls answered now fall at 7 and 30 days. FIXI07: the table names the definition of
+// each window too, and a delay just past a bound never reads as the bound itself.
 let generated = 0;
 const itemFor = (targetId: string, level: number, itemId: string) => level === 1
   ? { itemId, knowledgeTarget: targetId, targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: `Domanda ${itemId}: quale join conserva tutte le righe a sinistra?`, options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 45, version: 1, status: 'draft' }
@@ -26,6 +27,8 @@ test('words and table show each retention window with its counts and real delays
       const args = name === 'propose_roadmap' ? { version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }], targets: [
         { id: 't1', conceptId: 'joins', revision: '1', statement: 'Riconoscere le join', requiredLevel: 2 },
         { id: 't2', conceptId: 'joins', revision: '1', statement: 'Scegliere una join', requiredLevel: 2 },
+        { id: 't3', conceptId: 'joins', revision: '1', statement: 'Leggere una join', requiredLevel: 2 },
+        { id: 't4', conceptId: 'joins', revision: '1', statement: 'Scrivere una join', requiredLevel: 2 },
       ], performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }] }
         : name === 'submit_exercise_draft' ? { item: itemFor(preparation.targetId ?? 't1', preparation.level ?? 2, preparation.itemId ?? `i07-${++generated}`) }
         : name === 'submit_solver_feedback' ? { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
@@ -72,10 +75,10 @@ test('words and table show each retention window with its counts and real delays
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
     // Two recall items per target: a first answer and a recall on each.
-    for (const targetId of ['t1', 't1', 't2', 't2']) await client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
+    for (const targetId of ['t1', 't1', 't2', 't2', 't3', 't3', 't4', 't4']) await client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
     await expect.poll(async () => {
       const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
-      return ['t1', 't2'].every((targetId) => preparations.filter((entry) => entry.targetId === targetId && entry.level === 2 && entry.status === 'admitted').length >= 2);
+      return ['t1', 't2', 't3', 't4'].every((targetId) => preparations.filter((entry) => entry.targetId === targetId && entry.level === 2 && entry.status === 'admitted').length >= 2);
     }).toBe(true);
     await page.reload();
 
@@ -102,27 +105,29 @@ test('words and table show each retention window with its counts and real delays
       if (evaluated.phase !== 'evaluated') throw new Error('The answer was not evaluated.');
       return evaluated.evidence.evidenceId;
     };
+    /** Moves answers back in time. Evidence is immutable for the product: the fixture lifts the guard only inside its own transaction. */
+    const moveBack = async (answers: readonly (readonly [string, string])[], projectBy?: string) => {
+      const { pool } = createDatabase(process.env.DATABASE_URL);
+      const connection = await pool.connect();
+      try {
+        await connection.query('BEGIN');
+        await connection.query('ALTER TABLE exercise_evidences DISABLE TRIGGER exercise_evidences_immutable');
+        for (const [evidenceId, interval] of answers) await connection.query('UPDATE exercise_evidences SET answered_at = answered_at - $2::interval WHERE id = $1', [evidenceId, interval]);
+        await connection.query('ALTER TABLE exercise_evidences ENABLE TRIGGER exercise_evidences_immutable');
+        if (projectBy) await connection.query('UPDATE projects SET created_at = created_at - $2::interval WHERE id = $1', [projectId, projectBy]);
+        await connection.query('COMMIT');
+      } catch (error) {
+        await connection.query('ROLLBACK');
+        throw error;
+      } finally {
+        connection.release();
+        await pool.end();
+      }
+    };
     const firstOnT1 = await answer('t1', 'LEFT JOIN');
     const firstOnT2 = await answer('t2', 'LEFT JOIN');
-    // The first answers move back to 7 and 30 days ago, and the project with them. Evidence is immutable for the product: the fixture lifts
-    // the guard only inside its own transaction.
-    const { pool } = createDatabase(process.env.DATABASE_URL);
-    const connection = await pool.connect();
-    try {
-      await connection.query('BEGIN');
-      await connection.query('ALTER TABLE exercise_evidences DISABLE TRIGGER exercise_evidences_immutable');
-      await connection.query('UPDATE exercise_evidences SET answered_at = answered_at - $2::interval WHERE id = $1', [firstOnT1, '168 hours']);
-      await connection.query('UPDATE exercise_evidences SET answered_at = answered_at - $2::interval WHERE id = $1', [firstOnT2, '720 hours']);
-      await connection.query('ALTER TABLE exercise_evidences ENABLE TRIGGER exercise_evidences_immutable');
-      await connection.query('UPDATE projects SET created_at = created_at - $2::interval WHERE id = $1', [projectId, '744 hours']);
-      await connection.query('COMMIT');
-    } catch (error) {
-      await connection.query('ROLLBACK');
-      throw error;
-    } finally {
-      connection.release();
-      await pool.end();
-    }
+    // The first answers move back to 7 and 30 days ago, and the project with them.
+    await moveBack([[firstOnT1, '168 hours'], [firstOnT2, '720 hours']], '744 hours');
     await answer('t1', 'LEFT JOIN'); // 7 days later: remembered
     await answer('t2', 'INNER JOIN'); // 30 days later: not remembered
     await page.reload();
@@ -135,6 +140,25 @@ test('words and table show each retention window with its counts and real delays
     for (const header of ['Riusciti', 'Non riusciti', 'Numerosità', 'Denominatore', 'Ritardi effettivi']) await expect(table.getByRole('columnheader', { name: header, exact: true })).toBeVisible();
     await expect(table.getByRole('row', { name: 'Circa 7 giorni (5–9) valutabile 1 0 100% 1 1 7 giorni 2 0 su una revisione diversa' })).toBeVisible();
     await expect(table.getByRole('row', { name: 'Circa 30 giorni (25–35) valutabile 0 1 0% 1 1 30 giorni 2 0 su una revisione diversa' })).toBeVisible();
+
+    // FIXI07: a recall exactly 9 days after its anchor is inside the 7-day window, one 9 days and 5 minutes after is outside both windows,
+    // and their labels say on which side of the bound each one falls.
+    const firstOnT3 = await answer('t3', 'LEFT JOIN');
+    const firstOnT4 = await answer('t4', 'LEFT JOIN');
+    await moveBack([[firstOnT3, '216 hours'], [firstOnT4, '216 hours 5 minutes']]);
+    await answer('t3', 'LEFT JOIN');
+    await answer('t4', 'LEFT JOIN');
+    await page.reload();
+    await expect(reading.getByTestId('retention-outside')).toHaveText('Richiami fuori da entrambe le finestre, riportati a parte: 1 (ritardi: 9 giorni e 5 minuti).');
+    await expect(windows.getByTestId('retention-7')).toContainText('Ritardi effettivi: 7 giorni; 9 giorni.');
+    await reading.getByLabel('In tabella').check();
+    await expect(table.getByRole('row', { name: 'Circa 7 giorni (5–9) valutabile 2 0 100% 2 2 7 giorni; 9 giorni' })).toBeVisible();
+
+    // FIXI07: the table names the definition of each window, as the words do.
+    await expect(table.getByRole('columnheader', { name: 'Definizione', exact: true })).toBeVisible();
+    for (const [days, bounds] of [[7, 'fra 5 e 9 giorni'], [30, 'fra 25 e 35 giorni']] as const) {
+      await expect(table.getByRole('row', { name: `Circa ${days} giorni` }).getByRole('cell', { name: `Quota di richiami idonei a FSRS riusciti ${bounds} reali, bordi inclusi` })).toBeVisible();
+    }
   } finally {
     const closed = once(provider, 'close'); provider.close(); await closed;
   }
