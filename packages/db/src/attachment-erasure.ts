@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
 import { appendProjectEvent } from './assessment';
-import { deleteUnreferencedContents, recordDeletion } from './targeted-erasure';
+import { deleteUnreferencedContents, lockAccountContents, recordDeletion } from './targeted-erasure';
 
 /**
  * Erasing an archived attachment for good (G16, spec §16.10 exception for attachments): once the restore window has run out, the copy, the
@@ -16,9 +16,16 @@ async function eraseAttachment(pool: Pool, input: { projectId: string; attachmen
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // The lock of the contents of the account comes first, before the project and before any row the erasures of the account also write (see lockAccountContents).
+    const owner = await client.query<{ account_id: string }>('SELECT account_id FROM project_attachments WHERE id = $1 AND project_id = $2', [input.attachmentId, input.projectId]);
+    if (!owner.rows[0]) {
+      await client.query('ROLLBACK');
+      return false;
+    }
+    await lockAccountContents(client, owner.rows[0].account_id);
     await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [input.projectId]);
-    const row = (await client.query<{ account_id: string; name: string; logical_path: string; status: string; archived_at: Date | null }>(
-      'SELECT account_id, name, logical_path, status, archived_at FROM project_attachments WHERE id = $1 AND project_id = $2 FOR UPDATE', [input.attachmentId, input.projectId])).rows[0];
+    const row = (await client.query<{ account_id: string; name: string; status: string; archived_at: Date | null }>(
+      'SELECT account_id, name, status, archived_at FROM project_attachments WHERE id = $1 AND project_id = $2 FOR UPDATE', [input.attachmentId, input.projectId])).rows[0];
     if (!row || row.status !== 'archived' || !row.archived_at || row.archived_at >= input.cutoff) {
       await client.query('ROLLBACK');
       return false;
@@ -34,16 +41,27 @@ async function eraseAttachment(pool: Pool, input: { projectId: string; attachmen
            UNION
            SELECT summary.id FROM context_summaries summary JOIN lineage ON summary.based_on_id = lineage.id)
          SELECT id FROM lineage)`, [input.projectId, input.attachmentId]);
+    // What the attachment reached, found by where it came from and not by what the model wrote: the Tutor turns that read it and the preparations whose recorded provenance
+    // offers, cites or records the read on demand of it (the attempts that hold the read are not kept for as long: retention and the sweep of another attachment clear them). A read is told by the attachment its result names in a `source` (a file read, each hit of a
+    // search), never by the id appearing in text: a search for that id in another file leaves a label with it and no source. Collected before the kept reads are cleared.
+    const turns = (await client.query<{ id: string }>(
+      `SELECT id FROM tutor_turns WHERE project_id = $1
+         AND jsonb_path_exists(confirmed_reads, '$[*].result.** ? (@.attachmentId == $id)', jsonb_build_object('id', $2::text))`, [input.projectId, input.attachmentId])).rows.map((turn) => turn.id);
+    const preparations = (await client.query<{ work_id: string }>(
+      `SELECT p.work_id FROM exercise_preparations p WHERE p.project_id = $1 AND (
+         (p.provenance IS NOT NULL
+           AND (p.provenance->'citedAttachmentIds' ? $2 OR p.provenance->'readAttachmentIds' ? $2
+                OR p.provenance->'offeredPassages' @> jsonb_build_array(jsonb_build_object('attachmentId', $2::text)))))`,
+      [input.projectId, input.attachmentId])).rows.map((preparation) => preparation.work_id);
     // Reads a Tutor turn kept for a retry may carry passages of the file.
-    await client.query("UPDATE tutor_turns SET confirmed_reads = '[]'::jsonb WHERE project_id = $1 AND confirmed_reads::text LIKE $2", [input.projectId, `%${input.attachmentId}%`]);
-    // The model outputs kept for diagnosis that carry passages of the file: those that name its id (an excerpt copied from it) and, within this project,
-    // those of a read of its path (the result of a read tool is stored with the attempt).
+    await client.query("UPDATE tutor_turns SET confirmed_reads = '[]'::jsonb WHERE id = ANY($1::uuid[])", [turns]);
+    // The model outputs kept for diagnosis (a result of a read, a draft the Tutor withdrew, what a generator was offered) of those turns and preparations, and any
+    // other that names the id (an excerpt copied from it).
     await client.query(
-      `UPDATE provider_attempts a SET raw_output = NULL, partial_text = NULL, partial_text_at = NULL
-       WHERE strpos(COALESCE(a.raw_output::text, '') || COALESCE(a.partial_text, ''), $1) > 0
-          OR (strpos(COALESCE(a.raw_output::text, '') || COALESCE(a.partial_text, ''), $2) > 0
-              AND (a.work_id IN (SELECT id FROM work_items WHERE project_id = $3) OR a.tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id = $3)))`,
-      [input.attachmentId, row.logical_path, input.projectId]);
+      `UPDATE provider_attempts SET raw_output = NULL, partial_text = NULL, partial_text_at = NULL
+       WHERE tutor_turn_id = ANY($1::uuid[]) OR exercise_preparation_work_id = ANY($2::uuid[])
+          OR strpos(COALESCE(raw_output::text, '') || COALESCE(partial_text, ''), $3) > 0`,
+      [turns, preparations, input.attachmentId]);
     // The event comes before the register: the register rejects new events that name the erased object.
     await appendProjectEvent(client, {
       projectId: input.projectId, type: 'attachment_deleted', now: input.now, causedBy: null, refs: { attachmentId: input.attachmentId },

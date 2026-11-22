@@ -1,5 +1,5 @@
 import { calculateLearningState, classifyPretest, projectEvidenceValidity } from '@mentat/engine';
-import type { AccessRequest, Evidence, EvidenceValidity, EvidenceValidityEvent, LearningConcession, LearningResult, LearningState, MemoryObservation, MemorySnapshot, PretestOrientation, ReconstructedMemoryState, RoadmapStructure } from '@mentat/engine';
+import type { AccessRequest, Evidence, EvidenceValidity, EvidenceValidityEvent, LearningConcession, LearningResult, LearningState, MemoryObservation, MemorySnapshot, PretestOrientation, RecallOutcome, ReconstructedMemoryState, RoadmapStructure } from '@mentat/engine';
 import type { Pool, PoolClient } from 'pg';
 
 type Queryable = Pool | PoolClient;
@@ -127,21 +127,27 @@ export async function readEvidenceValidity(client: Queryable, projectId: string,
   return new Map(projected.map(({ evidenceId, validity }) => [evidenceId, validity]));
 }
 
-/** The observations FSRS reconstructs memory from: every evidence with its immutable rating and its current validity. */
-export async function readMemoryObservations(client: Queryable, projectId: string): Promise<MemoryObservation[]> {
-  const evidence = await readProjectEvidence(client, projectId);
-  const validity = await readEvidenceValidity(client, projectId, evidence);
-  const ratings = await client.query<{ id: string; fsrs_rating: MemoryObservation['rating'] }>('SELECT id, fsrs_rating FROM exercise_evidences WHERE project_id = $1', [projectId]);
-  const ratingById = new Map(ratings.rows.map((row) => [row.id, row.fsrs_rating]));
-  return evidence.map((entry) => ({ ...entry, validity: validity.get(entry.id) ?? 'active', rating: ratingById.get(entry.id) ?? null }));
+/**
+ * The observations FSRS reconstructs memory from: every evidence with its current validity and, from the same row, the immutable rating and
+ * recall outcome persisted with it when it was born. An evidence is never read without the pair it was born with.
+ */
+export async function readMemoryObservations(client: Queryable, projectId: string): Promise<(Evidence & MemoryObservation & { readonly recallOutcome: RecallOutcome | null })[]> {
+  const rows = await readEvidenceRows(client, projectId);
+  const validity = await readEvidenceValidity(client, projectId, rows.map(({ evidence }) => evidence));
+  return rows.map(({ evidence, rating, recallOutcome }) => ({ ...evidence, validity: validity.get(evidence.id) ?? 'active', rating, recallOutcome }));
 }
 
 export async function readProjectEvidence(client: Queryable, projectId: string): Promise<Evidence[]> {
+  return (await readEvidenceRows(client, projectId)).map(({ evidence }) => evidence);
+}
+
+/** Every evidence of the project in answer order, with the FSRS rating and the recall outcome of the same row. */
+async function readEvidenceRows(client: Queryable, projectId: string): Promise<{ evidence: Evidence; rating: MemoryObservation['rating']; recallOutcome: RecallOutcome | null }[]> {
   const rows = await client.query<{
     id: string; exercise_id: string; target_id: string; target_revision: string; snapshot_id: string | null;
     outcome: 'pass' | 'partial' | 'fail'; answered_at: Date; created_at: Date; reviewer_version: string | null;
     engine_version: string; policy_version: string; perceived_difficulty: Evidence['perceivedDifficulty'];
-    detail: { flags?: readonly string[] }; after_clarification: boolean;
+    detail: { flags?: readonly string[] }; after_clarification: boolean; fsrs_rating: MemoryObservation['rating']; recall_outcome: RecallOutcome | null;
     item: { itemId: string; version: number; level: 1 | 2 | 3 }; answer: { kind: string }; sequence: number;
   }>(
     `SELECT e.*, a.item, a.answer, COALESCE(w.completed_seq, 0)::int AS sequence
@@ -150,15 +156,18 @@ export async function readProjectEvidence(client: Queryable, projectId: string):
      WHERE e.project_id = $1 ORDER BY e.answered_at, e.id`, [projectId],
   );
   return rows.rows.map((row) => ({
-    id: row.id, administrationId: row.exercise_id, poolItemId: row.item.itemId,
-    poolItemVersion: String(row.item.version), targetId: row.target_id, targetRevision: String(row.target_revision),
-    snapshotId: row.snapshot_id, level: row.item.level, administrationType: 'exercise', response: JSON.stringify(row.answer),
-    verdict: row.answer.kind === 'dont_know' ? 'dont_know'
-      : row.detail.flags?.includes('empty') ? 'empty'
-      : row.detail.flags?.includes('off_topic') ? 'off_topic' : row.outcome,
-    answeredAt: row.answered_at.toISOString(), recordedAt: row.created_at.toISOString(), sequence: row.sequence,
-    afterClarification: row.after_clarification, perceivedDifficulty: row.perceived_difficulty, reviewerVersion: row.reviewer_version,
-    engineVersion: row.engine_version, policyVersion: row.policy_version,
+    evidence: {
+      id: row.id, administrationId: row.exercise_id, poolItemId: row.item.itemId,
+      poolItemVersion: String(row.item.version), targetId: row.target_id, targetRevision: String(row.target_revision),
+      snapshotId: row.snapshot_id, level: row.item.level, administrationType: 'exercise', response: JSON.stringify(row.answer),
+      verdict: row.answer.kind === 'dont_know' ? 'dont_know'
+        : row.detail.flags?.includes('empty') ? 'empty'
+        : row.detail.flags?.includes('off_topic') ? 'off_topic' : row.outcome,
+      answeredAt: row.answered_at.toISOString(), recordedAt: row.created_at.toISOString(), sequence: row.sequence,
+      afterClarification: row.after_clarification, perceivedDifficulty: row.perceived_difficulty, reviewerVersion: row.reviewer_version,
+      engineVersion: row.engine_version, policyVersion: row.policy_version,
+    },
+    rating: row.fsrs_rating, recallOutcome: row.recall_outcome,
   }));
 }
 

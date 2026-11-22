@@ -12,8 +12,10 @@ import type { AwayView } from './tutor-conversation';
 import { PretestPanel } from './assessment-panels';
 import { SearchExclusion } from './search-exclusion';
 import { LearnMentat } from './learn-mentat';
-import { TesterElo } from './tester-elo';
+import { TesterElo, TesterEloCalibration } from './tester-elo';
+import { nextEloRevisions, type EloReadingSignal } from './tester-elo-events';
 import { TesterPool } from './tester-pool';
+import { ProgressReadingPanel } from './progress-reading';
 import { LeaveExerciseDialog } from './leave-exercise-dialog';
 import { providerRecipients } from './attachments-view';
 import { refreshesSnapshot } from './dashboard-events';
@@ -105,6 +107,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const client = useMemo(() => new MentatClient(), []);
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
   const [testerView, setTesterView] = useState<TesterViewState | null>(null);
+  // Per project, how many events that can change the tester Elo panels arrived: the panels load again when it moves.
+  const [eloRevisions, setEloRevisions] = useState<ReadonlyMap<string, number>>(new Map());
   const [projectSnapshots, setProjectSnapshots] = useState<ReadonlyMap<string, ProjectSnapshot>>(() => new Map());
   const snapshotsRef = useRef(projectSnapshots);
   snapshotsRef.current = projectSnapshots;
@@ -184,7 +188,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     setProvisionalTurns((current) => reconcileProvisionals(current, snapshot));
   }, []);
 
+  const reloadEloReadings = useCallback((signal: EloReadingSignal) => setEloRevisions((current) => nextEloRevisions(current, signal)), []);
+
   const applyEvent = useCallback((event: ProjectEvent) => {
+    reloadEloReadings({ kind: 'event', projectId: event.projectId, type: event.type });
     if (event.type === 'project_archived') {
       archivedProjects.current.add(event.projectId);
       streams.current.get(event.projectId)?.close();
@@ -415,7 +422,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         if (active.current) setMessage('L’attività è stata aggiornata; ricarica per riallineare la sessione sospesa.');
       });
     }
-  }, [applySnapshot, client]);
+  }, [applySnapshot, client, reloadEloReadings]);
   const applyProvisional = useCallback((event: ProvisionalProjectEvent) => {
     setProvisionalTurns((current) => applyProvisionalEvent(current, event));
   }, []);
@@ -464,6 +471,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         void client.getProject(projectId).then((snapshot) => {
           if (!active.current) return;
           applySnapshot(snapshot);
+          // The snapshot may hold facts no event announces (the stream restarts from its cursor): the tester Elo panels read again.
+          reloadEloReadings({ kind: 'resync', projectId });
           subscribeProject(projectId, snapshot.asOfSeq);
         }).catch(() => {
           if (active.current) setMessage('La vista non è aggiornata. Ricarica la pagina per riallinearla.');
@@ -486,7 +495,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       onError: () => markStreamReconnecting(projectId),
     });
     streams.current.set(projectId, source);
-  }, [applyEvent, applyProvisional, applySnapshot, client, markStreamReconnecting]);
+  }, [applyEvent, applyProvisional, applySnapshot, client, markStreamReconnecting, reloadEloReadings]);
 
   useEffect(() => {
     void refreshTesterView();
@@ -826,7 +835,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
               )}
               {testerView.panel.projects.map((project) => {
                 const loaded = projectSnapshots.get(project.projectId);
-                return loaded ? <div key={project.projectId}><TesterPool snapshot={loaded} client={client} onReload={applySnapshot} /><TesterElo snapshot={loaded} client={client} /></div> : null;
+                return loaded ? <div key={project.projectId}><TesterPool snapshot={loaded} client={client} onReload={applySnapshot} /><TesterElo snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /><TesterEloCalibration snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /></div> : null;
               })}
             </div>
           )}
@@ -918,9 +927,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       <h3>Informazioni sul percorso</h3>
                       <p>Proposta di partenza: {snapshot.pretest?.proposal ? `${snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === snapshot.pretest!.proposal!.conceptId)?.title ?? snapshot.pretest.proposal.conceptId}. ${snapshot.pretest.proposal.reason}` : 'non ancora disponibile.'}</p>
                       {!snapshot.roadmapPatch && <p>Patch pendenti: nessuna.</p>}
-                      <p>Progresso storico e padronanza corrente: non ancora disponibili.</p>
                       <p>Memoria e piano di review: non ancora disponibili.</p>
                     </section>
+                    <ProgressReadingPanel projectId={snapshot.projectId} topic={snapshot.topic} version={snapshot.asOfSeq} />
                     <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
                       <h3>Focus didattico</h3>
                       <p>Versione di attivazione: <span data-testid={`activation-version-${snapshot.projectId}`}>{snapshot.focus.activationVersion}</span>.</p>
