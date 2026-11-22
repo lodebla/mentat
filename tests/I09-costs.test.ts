@@ -131,11 +131,13 @@ describe('I09: costs per session and role with their provenance — reported amo
     const evaluated = await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
     if (evaluated.phase !== 'evaluated') throw new Error('not evaluated');
     expect(evaluated.evidence.outcome).toBe('pass');
-    // The evaluation may start another Tutor turn (the return to the conversation): a call that is still being made has no cost yet and is read as «non noto». The costs are read
-    // once the turns of the project have settled, which is the server-side fact the totals depend on.
+    // The evaluation hands the conversation back to the Tutor: that turn (the second of the session) is queued after the evidence is readable, and a call that is still being made has
+    // no cost yet and is read as «non noto». The costs are read once both turns have settled, the server-side fact the totals depend on.
     await eventually(
-      async () => (await database.pool.query<{ open: number }>("SELECT count(*)::int AS open FROM provider_attempts a JOIN tutor_turns t ON t.id = a.tutor_turn_id WHERE t.project_id = $1 AND (t.status IN ('accepted', 'running') OR a.status = 'sending')", [id])).rows[0]!.open,
-      (open) => open === 0, 'The Tutor turns did not settle.');
+      async () => (await database.pool.query<{ done: number; open: number }>(
+        `SELECT count(*) FILTER (WHERE t.status = 'completed')::int AS done, count(*) FILTER (WHERE t.status IN ('accepted', 'running') OR a.status = 'sending')::int AS open
+           FROM tutor_turns t LEFT JOIN provider_attempts a ON a.tutor_turn_id = t.id WHERE t.session_id = $1`, [administeredExercise.sessionId])).rows[0]!,
+      (turns) => turns.done >= 2 && turns.open === 0, 'The Tutor turns of the session did not settle.');
     return { ...administeredExercise, evidenceId: evaluated.evidence.evidenceId, itemId: evaluated.item!.itemId };
   }
 
