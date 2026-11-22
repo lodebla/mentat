@@ -23,4 +23,15 @@ describe('FIXI08: first milestones in words', () => {
     expect(lines.join('\n')).not.toMatch(/Nessun target appreso/);
     expect(lines.join('\n')).toMatch(/1 già dimostrat/);
   });
+
+  it('keeps a demonstration with no measurable attempt in the unmeasured total, with one line of detail for it and none for the others', () => {
+    const lines = milestoneLines(completed({ firstMilestones: 1, demonstrated: 1, unmeasured: { count: 1, description: 'x' } }));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/1 già dimostrat/);
+    expect(lines.join('\n')).not.toMatch(/prima milestone senza tentativi/);
+    // With a milestone of the path too: the demonstration is not counted twice.
+    const both = milestoneLines(completed({ firstMilestones: 2, demonstrated: 1, unmeasured: { count: 2, description: 'x' } }));
+    expect(both).toHaveLength(2);
+    expect(both.join('\n')).toMatch(/1 prima milestone senza tentativi misurabili/);
+  });
 });

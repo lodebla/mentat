@@ -25,8 +25,10 @@ export function milestoneLines(completed: Velocity['firstMilestone']['completed'
   const lines = completed.cases.map(caseWords);
   const measured = completed.cases.filter(({ origin }) => origin === 'demonstrated').length;
   if (completed.demonstrated > measured) lines.push(`${completed.demonstrated - measured} già dimostrat${completed.demonstrated - measured === 1 ? 'o' : 'i'} in un pretest o in un test-out, senza tentativi misurabili, fuori dalla mediana.`);
-  if (completed.unmeasured.count > 0) {
-    lines.push(`${completed.unmeasured.count} ${completed.unmeasured.count === 1 ? 'prima milestone senza tentativi misurabili' : 'prime milestone senza tentativi misurabili'}: la milestone resta, ma i suoi tentativi non si possono contare (${completed.unmeasured.description.replace(/\.$/, '').toLowerCase()}).`);
+  // A demonstration with no measurable attempt is in the unmeasured total too, but it has its own line above.
+  const others = completed.unmeasured.count - Math.max(0, completed.demonstrated - measured);
+  if (others > 0) {
+    lines.push(`${others} ${others === 1 ? 'prima milestone senza tentativi misurabili' : 'prime milestone senza tentativi misurabili'}: la milestone resta, ma i suoi tentativi non si possono contare (${completed.unmeasured.description.replace(/\.$/, '').toLowerCase()}).`);
   }
   return lines;
 }
