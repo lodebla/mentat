@@ -205,7 +205,9 @@ describe('I08: learning speed keeps the hard cases and does not read a fragmenta
     expect(far.status).toBe(400);
     expect(await far.json()).toMatchObject({ error: 'unsupported_period' });
     const ordinary = (await reading(projectId, `?to=${encodeURIComponent('2026-03-01T00:00:00.000Z')}`)).velocity;
-    expect(ordinary.weeks.length).toBeGreaterThan(8);
+    // Eight calendar weeks from the project's start to the chosen end: every one has its row, the empty ones too.
+    expect(ordinary.weeks.length).toBe(8);
+    expect(ordinary.weeks.slice(1).every((week, index) => Date.parse(week.weekStart) - Date.parse(ordinary.weeks[index]!.weekStart) === 7 * 86_400_000)).toBe(true);
     expect(ordinary.weeks.filter((week) => week.learnedTargets === 0).length).toBeGreaterThan(5);
   }, 120_000);
 });

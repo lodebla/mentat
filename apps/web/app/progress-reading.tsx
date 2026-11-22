@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import type { PersonalProgressReading } from '@mentat/db';
-import { caseWords, day, inProgressWords, medianWords, milestoneLines, type Velocity } from './velocity-words';
+import { day, inProgressWords, medianWords, milestoneLines, type Velocity } from './velocity-words';
 
 const measureNames: Record<string, string> = {
   learned_targets: 'Target appresi per la prima volta',
