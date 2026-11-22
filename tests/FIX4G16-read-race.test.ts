@@ -9,7 +9,6 @@ import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type ScriptedCall = { name: string; args: object };
-const DAY = 86_400_000;
 /** The two attachments' passages as a model output keeps them: they name neither the id nor the path of the attachment. */
 const A_PASSAGE = 'il ritardo raddoppia con la replica secondaria';
 const B_PASSAGE = 'la finestra di lettura dura quaranta secondi';
@@ -143,9 +142,6 @@ async function projectWithTwoReads(topic: string) {
   return { projectId, workId, a, b, sessionA: first.refs.sessionId!, sessionB: second.refs.sessionId! };
 }
 
-const archive = (projectId: string, attachmentId: string) => client.archiveAttachment(projectId, { commandId: newCommandId(), attachmentId });
-const sweepOn = () => eraseExpiredAttachments(database.pool, { now: new Date(now.getTime() + 30 * DAY + 1000), restoreWindowDays: 30 });
-const preparationExists = async (workId: string) => (await database.pool.query('SELECT 1 FROM exercise_preparations WHERE work_id = $1', [workId])).rowCount === 1;
 
 describe('FIX4G16: a read on demand is accepted under the project lock, so a sweep and a worker cannot interleave', () => {
   beforeAll(async () => {
