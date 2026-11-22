@@ -140,10 +140,6 @@ describe('V03 acceptance: one daily review plan within the learner budget, versi
     if (server) { const closed = once(server, 'close'); server.close(); await closed; }
   }, 60_000);
 
-  function contest(id: string, body: object) {
-    return authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/commands/contest_evaluation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  }
-
   async function evaluatedPass(topic: string) {
     const administeredExercise = await administered(topic);
     const { id, exerciseId } = administeredExercise;
