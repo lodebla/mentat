@@ -424,7 +424,11 @@ describe('E20 acceptance: l’offerta di ripasso non altera le prove scelte dal 
     expect(evaluationViews(afterIgnore)).toEqual(evaluationViews(beforeOffer));
     expect(await evaluationExerciseIds(projectId)).toEqual(evaluationsBeforeOffer);
     expect(afterIgnore.pretest?.classifications ?? {}).toEqual(classificationsBeforeOffer);
-    expect(await reviewPlan()).toEqual(planBeforeOffer);
+    // E20 change (decisions/E20.md): V03 keeps a target engaged in an open trial out of the plan (review-plan.ts, «a target engaged in an open administration ... stays out of the queue»),
+    // so the trial the learner asked for takes t1 out of today's queue; the offer did not (asserted above) and nothing else of the plan moves.
+    const planWhileOpen = await reviewPlan();
+    expect({ budgetSeconds: planWhileOpen.budgetSeconds, timeZone: planWhileOpen.timeZone }).toEqual({ budgetSeconds: planBeforeOffer.budgetSeconds, timeZone: planBeforeOffer.timeZone });
+    expect(planWhileOpen.projects.flatMap((entry) => entry.items).map((item) => item.targetId)).not.toContain('t1');
     expect(await memoryOf(projectId)).toEqual(memoryBeforeOffer);
 
     // La terza risposta è valutata normalmente; il non-pass consecutivo ripropone l’offerta prima della prova successiva.
