@@ -175,7 +175,7 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
   /** The contestation of an evidence, as a fact (the command would also retire the item and replay Elo, which is not what is read here). */
   async function contestedFact(projectId: string, evidence: { exerciseId: string; evidenceId: string }): Promise<void> {
     await database.pool.query(
-      `INSERT INTO evidence_contestations (event_id, project_id, evidence_id, exercise_id, seq, reason, case_record, contested_at) VALUES ($1, $2, $3, $4, 1, 'Ambigua', '{}'::jsonb, now())`,
+      `INSERT INTO evidence_contestations (event_id, project_id, evidence_id, exercise_id, seq, reason, case_record, contested_at) VALUES ($1, $2, $3, $4, 1000000, 'Ambigua', '{}'::jsonb, now())`,
       [crypto.randomUUID(), projectId, evidence.evidenceId, evidence.exerciseId]);
   }
 
@@ -239,7 +239,7 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
     const asked = ['Che cosa intende per «conserva»?', 'La seconda opzione parla di una tabella: quale?'];
     for (const [index, question] of asked.entries()) {
       await database.pool.query(`INSERT INTO exercise_clarifications (id, exercise_id, account_id, project_id, round, question, status, explanation, asked_at)
-        SELECT $1, $2, account_id, project_id, $3, $4, 'explained', 'Spiegazione.', now() + ($3 || ' seconds')::interval FROM exercise_administrations WHERE id = $2`, [crypto.randomUUID(), exerciseId, index + 1, question]);
+        SELECT $1, $2, account_id, project_id, $3::int, $4, 'explained', 'Spiegazione.', now() + $3::int * interval '1 second' FROM exercise_administrations WHERE id = $2`, [crypto.randomUUID(), exerciseId, index + 1, question]);
     }
     const read = await diagnostics(id);
     const item = read.items.find((entry) => entry.itemId === real.itemId)!;
