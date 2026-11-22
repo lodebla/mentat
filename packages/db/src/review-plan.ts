@@ -4,6 +4,7 @@ import { composeReviewPlan, reviewPlanDay, type ExerciseItem, type Reconstructed
 import { canonicalJson } from './assessment';
 import { calculateProjectLearning } from './learning-progress';
 import { readObjectLifecycleEvent } from './object-lifecycle';
+import { readLastExercise } from './exercise-administration';
 
 type Queryable = Pool | PoolClient;
 
@@ -65,6 +66,8 @@ async function projectCandidates(client: Queryable, projectId: string, now: Date
      WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)`, [projectId],
   );
+  // Exercises never administers the project's last exercise again right away: the plan cannot count on its item.
+  const lastItemId = (await readLastExercise(client, projectId))?.itemId;
   return targets.map((target): ReviewPlanCandidate => {
     const memory = memories.rows.find((row) => row.target_id === target.id && row.target_revision === target.revision)?.memory;
     const scheduled = memory?.status === 'scheduled' ? memory : null;
@@ -74,7 +77,7 @@ async function projectCandidates(client: Queryable, projectId: string, now: Date
     const recallOnly = due && level === 2;
     const durations = ready.rows.map(({ final_item }) => final_item)
       .filter((item) => item.knowledgeTarget === target.id && String(item.targetRevision) === target.revision && item.level === level
-        && item.status === 'validated' && (!recallOnly || item.memoryMeasurement === 'recall'))
+        && item.status === 'validated' && (!recallOnly || item.memoryMeasurement === 'recall') && item.itemId !== lastItemId)
       .map((item) => item.estimatedDurationSeconds);
     const engagement = engaged.rows.find((row) => row.target_id === target.id);
     return {
@@ -108,6 +111,12 @@ export async function readCurrentReviewPlanVersion(client: Queryable, accountId:
   return (await currentPlanRow(client, accountId))?.version ?? null;
 }
 
+/** The learner's published plan: its version, and its day, the one a start acts on. */
+export async function readCurrentReviewPlan(client: Queryable, accountId: string): Promise<{ version: number; planDay: string } | null> {
+  const current = await currentPlanRow(client, accountId);
+  return current ? { version: Number(current.version), planDay: current.plan_day } : null;
+}
+
 /**
  * Brings the learner's plan up to date with the current facts, in the caller's transaction: a new version only when the day, the budget
  * or the proposals change. Lock order: the learner, then the day's proposals; never a project row. Returns the current version.
@@ -118,6 +127,10 @@ export async function ensureReviewPlanInTransaction(
 ): Promise<number> {
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`review-plan:${input.accountId}`]);
   const { planDay, timeZone } = reviewPlanDay(input.now, null);
+  // A request that read the clock before a later day was published (one held before this lock at midnight) changes nothing: the plan
+  // never goes back a day, and an earlier day's proposals are never rewritten.
+  const published = await currentPlanRow(client, input.accountId);
+  if (published && published.plan_day > planDay) return Number(published.version);
   // A start claims its proposal with a row lock: waiting for it here makes the reads below see the review it started and its reservation.
   await client.query("SELECT id FROM reviews WHERE account_id = $1 AND plan_day = $2::date AND status = 'proposed' FOR UPDATE", [input.accountId, planDay]);
   const taken = new Set((await client.query<{ project_id: string }>(
@@ -201,8 +214,26 @@ const publicItem = (item: StoredReviewItem) => ({
 });
 export { publicItem as publicReviewItem };
 
-/** The learner's current plan: the day's started and completed reviews, then the current proposals in queue order. */
-export async function readReviewPlanView(client: Queryable, accountId: string): Promise<Record<string, unknown> | null> {
+/**
+ * The learner's current plan: the day's started and completed reviews, then the current proposals in queue order. Version and proposals
+ * come from one snapshot of the database: a plan published meanwhile never pairs a version with another version's proposals.
+ */
+export async function readReviewPlanView(pool: Pool, accountId: string): Promise<Record<string, unknown> | null> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const view = await planView(client, accountId);
+    await client.query('COMMIT');
+    return view;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function planView(client: PoolClient, accountId: string): Promise<Record<string, unknown> | null> {
   const plan = await client.query<{ id: string; version: number; plan_day: string; time_zone: string; calculated_at: Date; budget_seconds: number }>(
     'SELECT id, version, plan_day::text AS plan_day, time_zone, calculated_at, budget_seconds FROM review_plans WHERE account_id = $1 ORDER BY version DESC LIMIT 1', [accountId],
   );

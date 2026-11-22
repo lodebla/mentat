@@ -23,6 +23,7 @@ import { LeaveExerciseDialog } from './leave-exercise-dialog';
 import { providerRecipients } from './attachments-view';
 import { refreshesSnapshot } from './dashboard-events';
 import { ReviewSession } from './review-session';
+import { suspendedStudySession } from './session-choice';
 
 interface PendingCommand {
   readonly commandId: string;
@@ -922,14 +923,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
-                    <PretestPanel snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} client={client} onReload={applySnapshot} onChoose={(nodeId, access) => {
-                      const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
-                      return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
-                    }} />
-                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null} onChoose={(nodeId, access) => {
-                      const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
-                      return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
-                    }} />
+                    <PretestPanel snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} client={client} onReload={applySnapshot} onChoose={(nodeId, access) =>
+                      changeFocus(snapshot.projectId, nodeId, suspendedStudySession(snapshot.focus.sessions, nodeId)?.sessionId, access)} />
+                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null} onChoose={(nodeId, access) =>
+                      changeFocus(snapshot.projectId, nodeId, suspendedStudySession(snapshot.focus.sessions, nodeId)?.sessionId, access)} />
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
                       <h3>Informazioni sul percorso</h3>

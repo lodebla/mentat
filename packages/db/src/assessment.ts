@@ -130,6 +130,12 @@ export async function runCommand(
         ? { kind: 'completed', receipt: previous.receipt, queueWorkId }
         : { kind: 'accepted', receipt: previous.receipt, queueWorkId };
     }
+    // One commandId is one command of the learner: a command of no project (V03, set_review_duration) may hold it already.
+    const learnerCommand = await client.query('SELECT 1 FROM learner_commands WHERE account_id = $1 AND command_id = $2', [input.accountId, input.commandId]);
+    if (learnerCommand.rowCount) {
+      await client.query('ROLLBACK');
+      return { kind: 'command_id_reused' };
+    }
 
     const outcome = await body(scope);
     if (outcome.kind === 'accepted' || outcome.kind === 'completed') await client.query('COMMIT');

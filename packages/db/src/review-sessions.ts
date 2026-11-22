@@ -4,7 +4,7 @@ import { reviewPlanDay } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, reserveReviewSeconds, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { administerExerciseInTransaction } from './exercise-administration';
 import { answerDontKnowForSwitch, lockActiveSessionForSwitch, readProjectSessionFocus, suspendLearningSession } from './learning-sessions';
-import { ensureReviewPlan, publicReviewItem, readCurrentReviewPlanVersion, readReviewBudgetSeconds, type ReviewPlanSettings, type StoredReviewItem } from './review-plan';
+import { ensureReviewPlan, publicReviewItem, readCurrentReviewPlan, readCurrentReviewPlanVersion, readReviewBudgetSeconds, type ReviewPlanSettings, type StoredReviewItem } from './review-plan';
 
 type Queryable = Pool | PoolClient;
 type JsonObject = Record<string, unknown>;
@@ -26,7 +26,7 @@ interface ReviewRow {
 const reviewColumns = `id, project_id, plan_day::text AS plan_day, status, items, estimated_seconds, version, position, session_id,
   interrupted_session_id, end_reason`;
 
-type ExerciseView = JsonObject & { exerciseId: string; targetId: string; phase: string; contestation?: unknown; evidence?: { recallOutcome?: string | null } };
+type ExerciseView = JsonObject & { exerciseId: string; targetId: string; targetRevision: string; phase: string; contestation?: unknown; evidence?: { recallOutcome?: string | null } };
 
 /** How a planned item stands, in words the session shows: an outcome that does not measure is never counted as verified. */
 function itemState(review: ReviewRow, index: number, item: StoredReviewItem, exercise: ExerciseView | undefined) {
@@ -54,7 +54,7 @@ async function reviewExercises(client: Queryable, sessionId: string): Promise<Ex
 async function buildReviewView(client: Queryable, review: ReviewRow): Promise<JsonObject | null> {
   if (!review.session_id || (review.status !== 'started' && review.status !== 'completed')) return null;
   const exercises = await reviewExercises(client, review.session_id);
-  const exerciseOf = (item: StoredReviewItem) => exercises.findLast((exercise) => exercise.targetId === item.targetId);
+  const exerciseOf = (item: StoredReviewItem) => exercises.findLast((exercise) => exercise.targetId === item.targetId && exercise.targetRevision === item.targetRevision);
   const current = review.status === 'started' && review.position > 0 ? exerciseOf(review.items[review.position - 1]!) : undefined;
   const interrupted = review.interrupted_session_id
     ? (await client.query<{ id: string; node_id: string }>("SELECT id, node_id FROM learning_sessions WHERE id = $1 AND kind = 'study'", [review.interrupted_session_id])).rows[0]
@@ -106,7 +106,7 @@ async function administerNextItem(scope: CommandScope, review: ReviewRow, sessio
     if (remaining <= 0) break;
     const outcome = await administerExerciseInTransaction(scope, {
       accountId: scope.accountId, projectId: scope.projectId, commandId: scope.commandId, targetId: item.targetId, level: item.level,
-      now: scope.now, sessionId, review: { maxDurationSeconds: remaining }, causedBy: scope.commandId,
+      now: scope.now, sessionId, review: { maxDurationSeconds: remaining, targetRevision: item.targetRevision }, causedBy: scope.commandId,
     }, false);
     if (outcome.kind === 'completed') return { index, exerciseId: String((outcome.receipt.refs as Record<string, string>).exerciseId) };
     if (outcome.kind !== 'conflict') throw new Error(`A review administration cannot end as ${outcome.kind}.`);
@@ -123,8 +123,10 @@ async function advanceReview(scope: CommandScope, review: ReviewRow, sessionId: 
     await scope.client.query('UPDATE learning_sessions SET node_id = $2 WHERE id = $1', [sessionId, review.items[next.index]!.conceptId]);
     return { exerciseId: next.exerciseId, completed: false };
   }
-  const administered = new Set((await scope.client.query<{ target_id: string }>('SELECT DISTINCT target_id FROM exercise_administrations WHERE session_id = $1', [sessionId])).rows.map((row) => row.target_id));
-  const endReason = review.items.every((item) => administered.has(item.targetId)) ? 'plan_completed' : 'no_item_fits';
+  const administered = new Set((await scope.client.query<{ target_id: string; target_revision: string }>(
+    'SELECT DISTINCT target_id, target_revision FROM exercise_administrations WHERE session_id = $1', [sessionId],
+  )).rows.map((row) => `${row.target_id}@${row.target_revision}`));
+  const endReason = review.items.every((item) => administered.has(`${item.targetId}@${item.targetRevision}`)) ? 'plan_completed' : 'no_item_fits';
   await scope.client.query(
     "UPDATE reviews SET status = 'completed', position = $2, version = version + 1, completed_at = $3, end_reason = $4 WHERE id = $1",
     [review.id, review.items.length, scope.now, endReason],
@@ -166,7 +168,8 @@ export async function startReview(
   const payload = { expectedPlanVersion: input.expectedPlanVersion, ...(input.dontKnowExerciseId ? { dontKnowExerciseId: input.dontKnowExerciseId } : {}) };
   return runCommand(pool, { accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, commandType: 'start_review', payload, now: input.now }, async (scope) => {
     const { client } = scope;
-    const { planDay } = reviewPlanDay(input.now, null);
+    // The day of the plan the learner sees: a start that read the clock before midnight acts on the plan published since.
+    const planDay = (await readCurrentReviewPlan(client, input.accountId))?.planDay ?? reviewPlanDay(input.now, null).planDay;
     const taken = (await client.query<ReviewRow>(
       `SELECT ${reviewColumns} FROM reviews WHERE project_id = $1 AND plan_day = $2::date AND status IN ('started', 'completed') FOR UPDATE`, [input.projectId, planDay],
     )).rows[0];
@@ -255,6 +258,8 @@ async function reopenReview(scope: CommandScope, review: ReviewRow, sessionId: s
     dontKnowWorkId = answered.workId;
   }
   if (locked.previous) await suspendLearningSession(client, locked.previous.id, scope.projectId, scope.now);
+  // «Riprendi la sessione su X» offers the study session this reopening interrupted.
+  if (locked.previous?.kind === 'study') await client.query('UPDATE reviews SET interrupted_session_id = $2 WHERE id = $1', [review.id, locked.previous.id]);
   const project = await client.query<{ activation_version: number }>('SELECT activation_version FROM projects WHERE id = $1', [scope.projectId]);
   const activationVersion = Number(project.rows[0]!.activation_version) + 1;
   await client.query(
@@ -284,10 +289,14 @@ export async function nextReview(
     if (review.status !== 'started') return { kind: 'conflict', conflictType: 'review_not_started', factId: review.id, message: 'This review was never started.' };
     const session = await client.query<{ status: string }>('SELECT status FROM learning_sessions WHERE id = $1', [review.session_id]);
     if (session.rows[0]?.status !== 'active') return { kind: 'conflict', conflictType: 'session_not_active', factId: review.session_id, message: 'Reopen the review before moving on.' };
-    const current = await client.query<{ id: string; evaluation_status: string; difficulty_status: string | null }>(
-      'SELECT id, evaluation_status, difficulty_status FROM exercise_administrations WHERE session_id = $1 ORDER BY shown_at DESC, id DESC LIMIT 1', [review.session_id],
-    );
-    const open = current.rows[0];
+    // The exercise of the current position: the one of its planned target and revision in this session, whatever instant it was shown at.
+    const position = review.items[Number(review.position) - 1];
+    const current = position ? await client.query<{ id: string; evaluation_status: string; difficulty_status: string | null }>(
+      `SELECT id, evaluation_status, difficulty_status FROM exercise_administrations
+       WHERE session_id = $1 AND target_id = $2 AND target_revision = $3 ORDER BY shown_at DESC, id DESC LIMIT 1`,
+      [review.session_id, position.targetId, position.targetRevision],
+    ) : null;
+    const open = current?.rows[0];
     if (open?.evaluation_status === 'awaiting_answer') return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: open.id, message: 'Answer the current review exercise, or choose “Non lo so”, first.' };
     if (open?.difficulty_status === 'pending') return { kind: 'conflict', conflictType: 'exercise_difficulty_required', factId: open.id, message: 'Close the difficulty question of the current exercise first.' };
     const advanced = await advanceReview(scope, review, review.session_id, Number(review.position));

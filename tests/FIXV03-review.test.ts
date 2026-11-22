@@ -337,11 +337,11 @@ describe('FIXV03: the corrections of the V03 review', () => {
   it('4 — a plan request that read the clock yesterday does not publish yesterday after today, and a late start uses the published day', async () => {
     const { projectId } = await dueProject('Piano di ieri', 2);
     const late = new Date(now.getTime() - DAY);
-    await ensureReviewPlan(database.pool, { accountId, now: late, settings });
-    const yesterdayRows = await reviewRows(yesterday);
-    expect(yesterdayRows.filter((row) => row.status === 'proposed').map((row) => row.project_id)).toEqual([projectId]);
+    // Today's plan is the published one (earlier tests read it already): whatever yesterday holds stays as it is.
     const current = await planOf();
     expect(current.planDay).toBe(today);
+    expect(proposals(current)).toEqual([{ projectId, targetIds: ['t1', 't2'] }]);
+    const yesterdayRows = await reviewRows(yesterday);
 
     // The request of yesterday gets the learner's plan lock only now.
     expect(await ensureReviewPlan(database.pool, { accountId, now: late, settings })).toBe(current.version);

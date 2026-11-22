@@ -26,6 +26,29 @@ const refusalMessages: Record<string, string> = {
   review_not_planned: 'Il piano di oggi non propone una review per questo progetto.',
 };
 
+export type ReviewPanel =
+  | { readonly kind: 'in_progress'; readonly review: ReviewSessionView }
+  | { readonly kind: 'summary'; readonly review: ReviewSessionView }
+  | { readonly kind: 'proposal'; readonly proposal: ReviewPlanView['projects'][number] }
+  | { readonly kind: 'done' }
+  | null;
+
+/**
+ * What the review panel of a project shows. A started review is driven only while its session is the active one; the closing summary
+ * belongs to the review of the current plan day, whichever session the learner is in; otherwise the plan's offer for the project.
+ */
+export function reviewPanel(input: {
+  readonly projectId: string; readonly review: ReviewSessionView | null | undefined; readonly plan: ReviewPlanView | null; readonly activeSessionId: string | null;
+}): ReviewPanel {
+  const { review, plan } = input;
+  if (review?.status === 'started' && review.sessionId === input.activeSessionId) return { kind: 'in_progress', review };
+  if (review?.status === 'completed' && plan && review.planDay === plan.planDay) return { kind: 'summary', review };
+  const proposal = plan?.projects.find((entry) => entry.projectId === input.projectId);
+  if (proposal?.status === 'proposed' || proposal?.status === 'started') return { kind: 'proposal', proposal };
+  if (proposal?.status === 'completed') return { kind: 'done' };
+  return null;
+}
+
 /**
  * V03: today's review of the project. Before the start it offers the plan's proposal; during the review it shows only
  * «Review · 2 di 4 · circa 4 min», the reduced map with the current concept, the current exercise and «Prossimo ripasso»; at the end
@@ -41,10 +64,16 @@ export function ReviewSession({ snapshot, client, onReload }: { snapshot: Projec
   const pending = useRef<{ readonly key: string; readonly commandId: string } | null>(null);
   const review = snapshot.review;
   const activeReview = review && review.sessionId === snapshot.focus.activeSessionId ? review : null;
+  // Any confirmed fact may change the plan (an admission, an evaluation, a switch): the plan is read again at every snapshot, and the
+  // answer of an earlier reading never replaces a later one.
+  const planReading = useRef(0);
   const loadPlan = useCallback(() => {
-    void client.getReviewPlan().then(setPlan).catch(() => setPlan(null));
+    const reading = ++planReading.current;
+    void client.getReviewPlan()
+      .then((loaded) => { if (reading === planReading.current) setPlan(loaded); })
+      .catch(() => { if (reading === planReading.current) setPlan(null); });
   }, [client]);
-  useEffect(loadPlan, [loadPlan, snapshot.focus.activationVersion, review?.version]);
+  useEffect(loadPlan, [loadPlan, snapshot.asOfSeq]);
 
   const run = async (key: string, send: (commandId: string) => Promise<unknown>, refused: (conflictType: string | null, factId: string | null, code: string) => string) => {
     const commandId = pending.current?.key === key ? pending.current.commandId : newCommandId();
@@ -104,28 +133,28 @@ export function ReviewSession({ snapshot, client, onReload }: { snapshot: Projec
   const targets = snapshot.roadmap?.proposal?.targets ?? [];
   const title = (conceptId: string) => concepts.find((concept) => concept.id === conceptId)?.title ?? conceptId;
   const statement = (targetId: string) => targets.find((target) => target.id === targetId)?.statement ?? targetId;
-  const proposal = plan?.projects.find((entry) => entry.projectId === projectId) ?? null;
-  const announcement = activeReview
-    ? activeReview.status === 'completed' ? 'Review di oggi fatte.' : `Ripasso ${activeReview.position} di ${activeReview.items.length}.`
-    : '';
+  const panel = reviewPanel({ projectId, review, plan, activeSessionId: snapshot.focus.activeSessionId });
+  const announcement = panel?.kind === 'in_progress' ? `Ripasso ${panel.review.position} di ${panel.review.items.length}.`
+    : panel?.kind === 'summary' ? 'Review di oggi fatte.' : '';
   let body: ReactNode = null;
-  if (activeReview?.status === 'started') {
-    const current = activeReview.items[activeReview.position - 1];
-    const exercise = activeReview.currentExerciseId ? snapshot.exercises?.find((entry) => entry.exerciseId === activeReview.currentExerciseId) : undefined;
+  if (panel?.kind === 'in_progress') {
+    const inProgress = panel.review;
+    const current = inProgress.items[inProgress.position - 1];
+    const exercise = inProgress.currentExerciseId ? snapshot.exercises?.find((entry) => entry.exerciseId === inProgress.currentExerciseId) : undefined;
     body = <>
-      <h3>{`Review · ${activeReview.position} di ${activeReview.items.length} · circa ${remainingMinutes(activeReview)} min`}</h3>
+      <h3>{`Review · ${inProgress.position} di ${inProgress.items.length} · circa ${remainingMinutes(inProgress)} min`}</h3>
       <ol aria-label="Mappa ridotta della review">
-        {[...new Set(activeReview.items.map((item) => item.conceptId))].map((conceptId) => (
+        {[...new Set(inProgress.items.map((item) => item.conceptId))].map((conceptId) => (
           <li key={conceptId} aria-current={conceptId === current?.conceptId ? 'step' : undefined}>
             {conceptId === current?.conceptId ? <strong>{title(conceptId)} (concetto in ripasso)</strong> : title(conceptId)}
           </li>
         ))}
       </ol>
       {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} />}
-      <button type="button" disabled={busy || current?.state === 'current'} onClick={() => next(activeReview)}>Prossimo ripasso</button>
+      <button type="button" disabled={busy || current?.state === 'current'} onClick={() => next(inProgress)}>Prossimo ripasso</button>
     </>;
-  } else if (activeReview) {
-    const group = (state: string) => activeReview.items.filter((item) => item.state === state);
+  } else if (panel?.kind === 'summary') {
+    const group = (state: string) => panel.review.items.filter((item) => item.state === state);
     const groups = [['Verificati', group('verified')], ['Non misurati', group('not_measured')], ['Non fatti', group('not_done')]] as const;
     body = <section aria-label="Review di oggi fatte">
       <h3>Review di oggi fatte</h3>
@@ -135,14 +164,15 @@ export function ReviewSession({ snapshot, client, onReload }: { snapshot: Projec
       </div>)}
       {group('verified').length === 0 && <p>Nessun obiettivo verificato in questa review.</p>}
     </section>;
-  } else if (proposal?.status === 'proposed' || proposal?.status === 'started') {
+  } else if (panel?.kind === 'proposal') {
+    const { proposal } = panel;
     body = <>
       <button type="button" disabled={busy} onClick={() => start()}>
         {proposal.status === 'started' ? 'Riprendi la review di oggi' : `Inizia la review · circa ${Math.max(1, Math.ceil(proposal.estimatedSeconds / 60))} min`}
       </button>
       {openExerciseId && <button type="button" disabled={busy} onClick={() => start(openExerciseId)}>Rispondo «Non lo so» e inizio la review</button>}
     </>;
-  } else if (proposal?.status === 'completed') {
+  } else if (panel?.kind === 'done') {
     body = <p>Review di oggi fatte.</p>;
   }
   if (!body && !message) return null;
