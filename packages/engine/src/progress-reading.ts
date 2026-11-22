@@ -566,7 +566,7 @@ function learningSpeed(args: {
     firstMilestones += 1;
     if (milestone.origin === 'demonstrated') demonstrated += 1;
     const attempts = (attemptsByTarget.get(targetId) ?? []).filter(({ answeredAt }) => answeredAt <= milestone.learnedAt);
-    if (attempts.length === 0) { if (milestone.origin === 'path') unmeasured += 1; continue; }
+    if (attempts.length === 0) { unmeasured += 1; continue; }
     counted.push(...attempts);
     const fact = grantedFacts.get(targetId);
     cases.push({
