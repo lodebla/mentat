@@ -13,8 +13,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
-type RoleCost = { role: string; calls: number; byProvenance: Record<string, number>; knownTotal: number | null };
-type Costs = { sessions: { sessionId: string; knownTotal: number | null; callsWithoutKnownCost: number; roles: RoleCost[] }[] };
+type RoleCost = { role: string; calls: number; byProvenance: Record<string, number>; knownTotalUsd: number | null };
+type Costs = { sessions: { sessionId: string; knownTotalUsd: number | null; callsWithoutKnownCost: number; roles: RoleCost[] }[] };
 
 let environment: TestEnvironment;
 let server: Server;
@@ -66,17 +66,6 @@ async function administered(topic: string): Promise<{ id: string; sessionId: str
   await client.startTutor(id, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
   const view = await eventually(() => client.getProject(id), (snapshot) => (snapshot.exercises?.length ?? 0) > 0, 'Exercise missing.');
   return { id, sessionId, exerciseId: view.exercises![0]!.exerciseId };
-}
-
-/** Every event of the public history: one page holds at most 100 (the original called `getProjectEventHistory(id, undefined, 500)`). */
-async function allEvents(id: string) {
-  const events = [];
-  for (let before: number | undefined; ;) {
-    const page = await client.getProjectEventHistory(id, before, 100);
-    events.push(...page.events);
-    if (page.nextBefore === null) return events;
-    before = page.nextBefore;
-  }
 }
 
 describe('I09 acceptance: session costs keep reported amounts, estimates and calls without a known cost apart, never turning unknown into zero', () => {
@@ -136,10 +125,6 @@ describe('I09 acceptance: session costs keep reported amounts, estimates and cal
     if (server) { const closed = once(server, 'close'); server.close(); await closed; }
   }, 60_000);
 
-  function contest(id: string, body: object) {
-    return authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/commands/contest_evaluation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  }
-
   async function evaluatedPass(topic: string) {
     const administeredExercise = await administered(topic);
     const { id, exerciseId } = administeredExercise;
@@ -168,8 +153,8 @@ describe('I09 acceptance: session costs keep reported amounts, estimates and cal
     // Each call is counted under exactly one provenance.
     for (const role of session.roles) expect(Object.values(role.byProvenance).reduce((sum, count) => sum + count, 0)).toBe(role.calls);
     expect(session.callsWithoutKnownCost).toBe(calls);
-    expect(session.knownTotal).toBeNull();
-    expect(tutor.knownTotal).toBeNull();
+    expect(session.knownTotalUsd).toBeNull();
+    expect(tutor.knownTotalUsd).toBeNull();
   }, 400_000);
 
   it('is read only by the owner', async () => {

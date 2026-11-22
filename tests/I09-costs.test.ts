@@ -90,10 +90,10 @@ describe('I09: costs per session and role with their provenance — reported amo
         else output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
         response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
         response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
-        // The Tutor communicates its amount and its cache tokens; the Reviewer only its tokens; every other role returns no usage at all.
+        // The Tutor communicates its amount and its cache tokens; the Solver only its tokens; every other role returns no usage at all.
         const usage = input.model === 'tutor'
           ? { prompt_tokens: 1000, completion_tokens: 100, prompt_tokens_details: { cached_tokens: 300 }, cost_usd: 0.0125 }
-          : input.model === 'reviewer' ? { prompt_tokens: 200, completion_tokens: 20 } : undefined;
+          : input.model === 'solver' ? { prompt_tokens: 200, completion_tokens: 20 } : undefined;
         response.write(`data: ${JSON.stringify({ id: 'controlled', object: 'chat.completion.chunk', created: 1, model: 'controlled', choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }], ...(usage ? { usage } : {}) })}\n\n`);
         response.end('data: [DONE]\n\n');
       });
@@ -121,10 +121,6 @@ describe('I09: costs per session and role with their provenance — reported amo
     await environment?.close();
     if (server) { const closed = once(server, 'close'); server.close(); await closed; }
   }, 60_000);
-
-  function contest(id: string, body: object) {
-    return authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/commands/contest_evaluation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  }
 
   async function evaluatedPass(topic: string) {
     const administeredExercise = await administered(topic);
@@ -190,19 +186,19 @@ describe('I09: costs per session and role with their provenance — reported amo
     expect(session.callsWithoutKnownCost).toBe(session.roles.reduce((sum, entry) => sum + entry.callsWithoutKnownCost, 0));
     for (const role of session.roles) {
       expect(Object.values(role.byProvenance).reduce((sum, count) => sum + count, 0)).toBe(role.calls);
-      if (role.byProvenance.provider_reported + role.byProvenance.catalog_estimate + role.byProvenance.not_executed === 0) expect(role.knownTotalUsd).toBeNull();
+      if ((role.byProvenance.provider_reported ?? 0) + (role.byProvenance.catalog_estimate ?? 0) + (role.byProvenance.not_executed ?? 0) === 0) expect(role.knownTotalUsd).toBeNull();
     }
 
-    // Outside the sessions: the Reviewer returned tokens and no price (local model: «non disponibile»); the other roles returned no usage (not known).
+    // Outside the sessions: the Solver returned tokens and no price (local model: «non disponibile»); the other roles returned no usage (not known).
     const outside = costs.outsideSessions;
-    const reviewer = roleOf(outside, 'reviewer');
-    expect(reviewer.byProvenance.unavailable).toBe(reviewer.calls);
-    expect(reviewer.knownTotalUsd).toBeNull();
-    expect(reviewer.tokens).toMatchObject({ input: reviewer.calls * 200, output: reviewer.calls * 20, cacheRead: null, cacheWrite: null });
+    const solver = roleOf(outside, 'solver');
+    expect(solver.byProvenance.unavailable).toBe(solver.calls);
+    expect(solver.knownTotalUsd).toBeNull();
+    expect(solver.tokens).toMatchObject({ input: solver.calls * 200, output: solver.calls * 20, cacheRead: null, cacheWrite: null });
     const generator = roleOf(outside, 'exercise_generator');
     expect(generator.byProvenance.unknown).toBe(generator.calls);
     expect(generator.tokens).toEqual({ callsReporting: 0, input: null, output: null, cacheRead: null, cacheWrite: null });
-    expect(outside.callsWithoutKnownCost).toBe(outside.roles.reduce((sum, entry) => sum + entry.byProvenance.unknown + entry.byProvenance.unavailable, 0));
+    expect(outside.callsWithoutKnownCost).toBe(outside.roles.reduce((sum, entry) => sum + (entry.byProvenance.unknown ?? 0) + (entry.byProvenance.unavailable ?? 0), 0));
     expect(outside.knownTotalUsd).toBeNull();
     // Every call is also listed once with the same provenance.
     expect(session.callList).toHaveLength(session.calls);
