@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { composeReviewPlan, reviewPlanDay } from './index.js';
-import type { ReviewPlanCandidate } from './index.js';
+import { composeReviewPlan, QUICK_REVIEW_SECONDS, reviewPlanDay, selectContinuationReview, selectQuickReview } from './index.js';
+import type { ReviewPlanCandidate, ReviewPlanItem } from './index.js';
 
 const now = new Date('2026-03-10T09:00:00.000Z');
 const DAY = 86_400_000;
@@ -102,5 +102,35 @@ describe('composeReviewPlan', () => {
     expect(reviewPlanDay(lateEvening, 'Not/AZone')).toEqual({ planDay: '2026-03-10', timeZone: 'UTC' });
     const plan = composeReviewPlan({ now: lateEvening, timeZone: 'Europe/Rome', budgetSeconds: 600, reservedSeconds: 0, candidates: [] });
     expect(plan).toMatchObject({ planDay: '2026-03-11', timeZone: 'Europe/Rome', calculatedAt: lateEvening.toISOString() });
+  });
+});
+
+function queued(projectId: string, targetId: string, seconds = 60): ReviewPlanItem {
+  return { projectId, targetId, targetRevision: '1', conceptId: `${targetId}-concept`, level: 2, recallOnly: true, reason: 'due', estimatedDurationSeconds: seconds };
+}
+
+describe('selectQuickReview (V04)', () => {
+  it('takes one or two reviews from the head of the queue of the first project only, within two minutes', () => {
+    const queue = [queued('a', 'a1'), queued('b', 'b1'), queued('a', 'a2'), queued('a', 'a3')];
+    expect(QUICK_REVIEW_SECONDS).toBe(120);
+    expect(selectQuickReview(queue)).toMatchObject({ projectId: 'a', items: [{ targetId: 'a1' }, { targetId: 'a2' }], estimatedSeconds: 120 });
+    // The second review would pass two minutes: only the first is taken, in queue order.
+    expect(selectQuickReview([queued('a', 'a1', 90), queued('a', 'a2', 40)])).toMatchObject({ items: [{ targetId: 'a1' }], estimatedSeconds: 90 });
+    expect(selectQuickReview([queued('a', 'a1', 30), queued('a', 'a2', 30), queued('a', 'a3', 30)])?.items).toHaveLength(2);
+  });
+
+  it('offers nothing when the first review of the head project does not fit, instead of skipping to a shorter one of lower priority', () => {
+    expect(selectQuickReview([queued('a', 'a1', 121), queued('a', 'a2', 30), queued('b', 'b1', 30)])).toBeNull();
+    expect(selectQuickReview([])).toBeNull();
+  });
+});
+
+describe('selectContinuationReview (V04)', () => {
+  it('takes at least the first review of the project the learner chose, then as many as the day budget holds, never a target already reviewed', () => {
+    const queue = [queued('a', 'a1'), queued('b', 'b1'), queued('a', 'a2'), queued('a', 'a3'), queued('a', 'a4')];
+    expect(selectContinuationReview(queue, 'a', 120, ['a1'])).toMatchObject({ projectId: 'a', items: [{ targetId: 'a2' }, { targetId: 'a3' }], estimatedSeconds: 120 });
+    expect(selectContinuationReview([queued('a', 'long', 300)], 'a', 60, [])).toMatchObject({ items: [{ targetId: 'long' }] });
+    expect(selectContinuationReview(queue, 'a', 60, ['a1', 'a2', 'a3', 'a4'])).toBeNull();
+    expect(selectContinuationReview(queue, 'c', 60, [])).toBeNull();
   });
 });
