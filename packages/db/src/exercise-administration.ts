@@ -30,6 +30,13 @@ interface AdministrationInput {
   learnerRequest?: { kind: 'more_challenge' | 'consolidate' | 'less_load'; quote: string };
 }
 
+type ContinuationIntent = Pick<AdministrationInput, 'assessmentRunId' | 'testOut' | 'learnerRequest'>;
+
+/** What a continuation delivers once its item is ready: the run it belongs to, a test-out, the learner's quoted request. */
+function continuationIntent(request: ContinuationIntent): string {
+  return JSON.stringify([request.assessmentRunId ?? null, request.testOut === true, request.learnerRequest ? [request.learnerRequest.kind, request.learnerRequest.quote] : null]);
+}
+
 export async function administerExercise(pool: Pool, input: AdministrationInput): Promise<CommandOutcome> {
   const payload = { targetId: input.targetId, level: input.level, ...(input.testOut ? { testOut: true } : {}) };
   return runCommand(pool, { ...input, commandType: 'administer_exercise', payload }, async (scope) => {
@@ -121,14 +128,15 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     if (decision.status !== 'blocked' && decision.preparation && !input.preparationCompleted) {
       preparationWorkId = await requestExercisePreparation(scope.client, { ...input, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand });
       if (preparationWorkId) {
-        // The shared preparation keeps one continuation. Another running flow already owns it (an ordinary request, or another
-        // assessment run): accepting here would never deliver this flow's question. A stopped run's continuation is dead and is replaced.
+        // The shared preparation keeps one continuation. Another running flow already owns it with another intent (an ordinary request, a
+        // test-out, a learner's quoted request, another assessment run): accepting here would never deliver what this flow asked for.
+        // A stopped run's continuation is dead and is replaced.
         let takeOver = false;
         if (decision.status === 'preparation_required') {
-          const holder = await scope.client.query<{ administration_request: { assessmentRunId?: string } | null }>('SELECT administration_request FROM exercise_preparations WHERE work_id=$1 FOR UPDATE', [preparationWorkId]);
+          const holder = await scope.client.query<{ administration_request: ContinuationIntent | null }>('SELECT administration_request FROM exercise_preparations WHERE work_id=$1 FOR UPDATE', [preparationWorkId]);
           const held = holder.rows[0]?.administration_request;
-          const heldRunId = held?.assessmentRunId ?? null;
-          if (held && heldRunId !== (input.assessmentRunId ?? null)) {
+          if (held && continuationIntent(held) !== continuationIntent(input)) {
+            const heldRunId = held.assessmentRunId ?? null;
             takeOver = heldRunId !== null && (await scope.client.query("SELECT 1 FROM assessment_runs WHERE id=$1 AND status='running'", [heldRunId])).rowCount === 0;
             if (!takeOver) return { kind: 'conflict', conflictType: 'exercise_preparation_in_progress', factId: preparationWorkId, message: 'Lo stesso esercizio è già in preparazione per un’altra richiesta: riprova quando sarà pronto.' };
           }

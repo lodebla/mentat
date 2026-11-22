@@ -2,19 +2,32 @@ import type { Pool, PoolClient } from 'pg';
 import { calculateProgressReading, type ProgressReading, type RecallOutcome, type RoadmapStructure } from '@mentat/engine';
 import { calculateProjectLearning, readMemoryObservations } from './learning-progress';
 
-type Queryable = Pool | PoolClient;
-
 export interface PersonalProgressReading extends ProgressReading {
   /** Test accounts read their own dashboard, but their data never enters the real sample of §17. */
   readonly realSample: boolean;
 }
 
+type ReadingInput = { accountId: string; projectId: string; now: Date; from?: string; to?: string };
+
 /**
  * The learner's own reading (I03), from the pedagogical facts the owning areas persisted: evidence, validity, concessions, memory states and
  * the roadmap versions the applied patches replaced. No technical log and no external telemetry is read. Returns null when the project is
- * not this account's.
+ * not this account's. One REPEATABLE READ transaction for every query: the roadmap versions, the concessions, the evidence with its outcome
+ * and rating are facts of the same moment, whatever a patch, an evaluation or a contestation commits meanwhile (as readProjectSnapshot does).
  */
-export async function readProgressReading(client: Queryable, input: { accountId: string; projectId: string; now: Date; from?: string; to?: string }): Promise<PersonalProgressReading | null> {
+export async function readProgressReading(pool: Pool, input: ReadingInput): Promise<PersonalProgressReading | null> {
+  const client = await pool.connect();
+  try {
+    await client.query('ROLLBACK');
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    return await readInSnapshot(client, input);
+  } finally {
+    await client.query('ROLLBACK').catch(() => undefined);
+    client.release();
+  }
+}
+
+async function readInSnapshot(client: PoolClient, input: ReadingInput): Promise<PersonalProgressReading | null> {
   const project = await client.query<{ topic: string; created_at: Date; is_test: boolean }>(
     'SELECT p.topic, p.created_at, a.is_test FROM projects p JOIN accounts a ON a.id = p.account_id WHERE p.id = $1 AND p.account_id = $2', [input.projectId, input.accountId]);
   const row = project.rows[0];
