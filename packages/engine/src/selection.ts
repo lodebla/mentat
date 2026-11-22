@@ -115,6 +115,10 @@ export interface ExerciseSelectionDecision {
   readonly availability: SelectionAvailability | null;
   readonly ruleApplied: SelectionRule;
   readonly notes: readonly ExerciseSelectionNote[];
+  /** Whether the memory review of the target was due: the notes only tell the cases in which it changed nothing. Absent when the policy stopped before looking at it. */
+  readonly recallDue?: boolean;
+  /** Whether no hard item the learner has never seen was eligible (the ceiling). Absent when the policy stopped before looking at the pool. */
+  readonly hardCeiling?: boolean;
 }
 
 export type ExerciseSelectionResult = ExerciseSelectionDecision & (
@@ -380,6 +384,8 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     availability,
     ruleApplied,
     notes,
+    recallDue: reviewDue,
+    hardCeiling: atCeiling,
   });
   const backgroundBlocked = input.blockedPreparations.bands.includes(requestedBand);
   // A direct request (a check, a test-out) is not the Tutor's escalation: when nothing else is eligible it is served as before, with a new item.

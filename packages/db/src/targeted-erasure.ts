@@ -63,6 +63,21 @@ function quoteIsIn(quote: string, erasedTexts: readonly string[]): boolean {
   return normalized.length > 0 && erasedTexts.some((text) => normalizeCitation(text).includes(normalized));
 }
 
+/**
+ * The output of a Tutor call as it may be kept, decided under the project lock an erase takes: a quote of its `learnerRequest` stays only
+ * while some learner message of the project still holds those words and the turn is still the one the project waits for. An erase that ran
+ * while the reply was on its way has removed the words (and scans only what is stored), a turn that was superseded will never use them.
+ */
+export async function storableTutorOutput(client: PoolClient, projectId: string, turnId: string, output: { action: string; args: Record<string, unknown> }): Promise<{ action: string; args: Record<string, unknown> }> {
+  const request = output.args.learnerRequest;
+  if (!request || typeof request !== 'object' || typeof (request as { quote?: unknown }).quote !== 'string') return output;
+  const turn = await client.query(
+    `SELECT 1 FROM tutor_turns t JOIN projects p ON p.id = t.project_id WHERE t.id = $1 AND t.status = 'running' AND p.activation_version = t.activation_version`, [turnId]);
+  const texts = await client.query<{ text: string }>("SELECT text FROM tutor_entries WHERE project_id = $1 AND author = 'learner'", [projectId]);
+  if (turn.rowCount && quoteIsIn((request as { quote: string }).quote, texts.rows.map((row) => row.text))) return output;
+  return { ...output, args: { ...output.args, learnerRequest: { ...request, quote: ERASED_QUOTE } } };
+}
+
 /** A selection decision (and a public view of it) keeps the words the learner quoted: when the message goes, so does the quote. */
 function redactLearnerQuotes(value: unknown, erasedTexts: readonly string[]): { value: unknown; changed: boolean } {
   if (Array.isArray(value)) {
@@ -111,8 +126,12 @@ async function eraseSelectionCopies(client: PoolClient, projectIds: string[], ev
     "SELECT work_id, administration_request FROM exercise_preparations WHERE project_id = ANY($1::uuid[]) AND administration_request::text LIKE '%learnerRequest%'", [projectIds],
   );
   for (const row of continuations.rows) {
-    const unquoted = redactLearnerQuotes(row.administration_request, erasedTexts);
-    if (unquoted.changed) await client.query('UPDATE exercise_preparations SET administration_request = $2::jsonb WHERE work_id = $1', [row.work_id, JSON.stringify(unquoted.value)]);
+    // The continuation is operational input of the selection, not an audit: a request whose words are gone is dropped, never kept with a placeholder
+    // the selection would look for among the messages. The placeholder stays only in the audit records above.
+    if (!redactLearnerQuotes(row.administration_request, erasedTexts).changed) continue;
+    const operational = { ...(row.administration_request as Record<string, unknown>) };
+    delete operational.learnerRequest;
+    await client.query('UPDATE exercise_preparations SET administration_request = $2::jsonb WHERE work_id = $1', [row.work_id, JSON.stringify(operational)]);
   }
   // The Tutor's accepted action is kept as the attempt's output with every argument, the quote among them. Measures, costs and identity stay.
   const attempts = await client.query<{ id: string; raw_output: unknown }>(

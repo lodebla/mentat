@@ -11,7 +11,7 @@ import { configurationUnavailability, observationForError, readProviderSecrets }
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { enqueueWork, type WebRuntime } from './runtime';
 import { inactiveSourcePlaceholders, publishTutorBlock, requestStaticArtifacts, withoutInactiveSourceContent } from '@mentat/db';
-import { readRephraseCounts, readRephraseIntent } from '@mentat/db';
+import { readRephraseCounts, readRephraseIntent, storableTutorOutput } from '@mentat/db';
 import { REPHRASE_LABELS, type RephraseChoice } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
 import { tutorConversationContext, withoutInactiveSources } from './tutor-context';
@@ -22,6 +22,7 @@ const EXERCISE_REFUSALS: Record<string, string> = {
   persistent_error: 'Due prove consecutive su questo target e livello non sono state superate: l’azione exercise è bloccata. Scegli explain o artifact; una nuova prova torna possibile dopo, oppure se il learner la chiede esplicitamente in un suo messaggio (learnerRequest con le sue parole esatte).',
   no_new_item: 'Non ci sono item nuovi per questo target e livello e il target ha già le evidenze richieste: scegli un altro target, ask o explain.',
   history_item_missing: 'Verifica non disponibile: l’item dell’ultima prova non è più nel pool. Scegli ask o explain.',
+  exercise_preparation_in_progress: 'Lo stesso esercizio è già in preparazione per un’altra richiesta (non quella che hai citato): l’azione exercise non può partire ora. Scegli ask o explain; l’esercizio già richiesto arriverà quando sarà pronto.',
   verification_unavailable: 'Verifica non disponibile per questo target e livello. Scegli ask o explain; solo il learner può richiedere esplicitamente un nuovo esercizio.',
 };
 
@@ -305,7 +306,19 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       const cost = costOfInvocation({ attemptClass: classification.class, accessMode: modelConfiguration.accessMode, ...(tokenUsage ? { usage: tokenUsage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}), ...(reportedUsd === undefined ? {} : { providerReportedUsd: reportedUsd }) });
       const call = accepted && !failed ? message.content.find((part) => part.type === 'toolCall' && (part.name === 'ask' || part.name === 'explain' || part.name === 'artifact' || part.name === 'exercise')) : undefined;
       const output = call?.type === 'toolCall' ? { action: call.name, args: call.arguments } : null;
-      await pool.query("UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15, rejection_reason=$16, first_token_ms=$17, raw_output=$18::jsonb WHERE id=$1 AND status='sending'", [attemptId, classification.class, classification.cause ?? null, validation ?? null, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities), !accepted && !failed, classification.unavailability ?? null, status ?? null, retryAfterMs ?? null, rejectionReason ?? null, firstTokenMs, output === null ? null : JSON.stringify(output)]);
+      const attemptUpdate = "UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15, rejection_reason=$16, first_token_ms=$17, raw_output=$18::jsonb WHERE id=$1 AND status='sending'";
+      const attemptValues = [attemptId, classification.class, classification.cause ?? null, validation ?? null, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities), !accepted && !failed, classification.unavailability ?? null, status ?? null, retryAfterMs ?? null, rejectionReason ?? null, firstTokenMs, output === null ? null : JSON.stringify(output)];
+      if (output && 'learnerRequest' in output.args) {
+        // The reply keeps the quote of the request only if it is still written: checked and saved under the lock of erase and of the turn's validity.
+        const saving = await pool.connect();
+        try {
+          await saving.query('BEGIN');
+          await saving.query('SELECT 1 FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
+          attemptValues[attemptValues.length - 1] = JSON.stringify(await storableTutorOutput(saving, turn.project_id, turnId, output as { action: string; args: Record<string, unknown> }));
+          await saving.query(attemptUpdate, attemptValues);
+          await saving.query('COMMIT');
+        } catch (failure) { await saving.query('ROLLBACK').catch(() => undefined); throw failure; } finally { saving.release(); }
+      } else await pool.query(attemptUpdate, attemptValues);
       technical.input += observed?.input ?? 0;
       technical.output += observed?.output ?? 0;
       technical.cacheRead += observed?.cacheRead ?? 0;

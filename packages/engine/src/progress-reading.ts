@@ -218,8 +218,12 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
   });
   // Faced by the end of the period: the first answer on the target (TargetStarted, which a contest does not revoke) or a milestone. The
   // validity of an outcome decides what it supports, not whether the attempt happened. The current projection would read later answers.
+  // A target removed by a patch while its first answer was being evaluated has the evidence (saved with the time of the answer) but no start: the
+  // progress calculation only starts targets of the roadmap it reads. Its answers are the attempt, whatever their validity.
+  const startedTargetIds = new Set(input.targetStarted.map(({ targetId }) => targetId));
+  const unrecordedStarts = input.observations.filter(({ targetId }) => !startedTargetIds.has(targetId)).map(({ targetId, answeredAt }) => ({ targetId, at: answeredAt }));
   const firstFaced = new Map<string, string>();
-  for (const { targetId, at } of [...input.targetStarted.map(({ targetId, occurredAt }) => ({ targetId, at: occurredAt })), ...history.targets.map(({ targetId, learnedAt }) => ({ targetId, at: learnedAt }))]) {
+  for (const { targetId, at } of [...input.targetStarted.map(({ targetId, occurredAt }) => ({ targetId, at: occurredAt })), ...unrecordedStarts, ...history.targets.map(({ targetId, learnedAt }) => ({ targetId, at: learnedAt }))]) {
     const earlier = firstFaced.get(targetId);
     if (at <= period.to && (earlier === undefined || at < earlier)) firstFaced.set(targetId, at);
   }
