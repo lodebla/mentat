@@ -147,7 +147,7 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
   const diagnostics = (id: string): Promise<TesterPoolDiagnosticsView> => client.getTesterPoolDiagnostics(id);
 
   /** Another administration of `itemId` with the evidence the evaluation of it would have written: a copy of the real ones, with the outcome asked for. */
-  async function evaluatedCopy(template: { exerciseId: string; evidenceId: string }, itemId: string, outcome: 'pass' | 'fail'): Promise<{ exerciseId: string; evidenceId: string }> {
+  async function evaluatedCopy(template: { exerciseId: string; evidenceId: string }, itemId: string, outcome: 'pass' | 'fail', answeredAt?: Date): Promise<{ exerciseId: string; evidenceId: string }> {
     const exerciseId = crypto.randomUUID();
     const evidenceId = crypto.randomUUID();
     const connection = await database.pool.connect();
@@ -163,7 +163,7 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
       await connection.query('INSERT INTO exercise_evaluation_runs SELECT * FROM sibling_run');
       await connection.query('DROP TABLE sibling_run');
       await connection.query('CREATE TEMP TABLE sibling_evidence AS SELECT * FROM exercise_evidences WHERE exercise_id = $1', [template.exerciseId]);
-      await connection.query('UPDATE sibling_evidence SET id = $1::uuid, exercise_id = $2::uuid, evaluation_run_id = $4::uuid, outcome = $3', [evidenceId, exerciseId, outcome, runId]);
+      await connection.query('UPDATE sibling_evidence SET id = $1::uuid, exercise_id = $2::uuid, evaluation_run_id = $4::uuid, outcome = $3, answered_at = COALESCE($5::timestamptz, answered_at)', [evidenceId, exerciseId, outcome, runId, answeredAt ?? null]);
       await connection.query('INSERT INTO exercise_evidences SELECT * FROM sibling_evidence');
       await connection.query('DROP TABLE sibling_evidence');
     } finally {
@@ -179,13 +179,14 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
       [crypto.randomUUID(), projectId, evidence.evidenceId, evidence.exerciseId]);
   }
 
-  /** An opening on the learner's request, as the learning projection records it, whose support names these attempted evidences. */
-  async function openingOnRequest(projectId: string, attemptedEvidenceIds: string[], reason = 'learner_request'): Promise<void> {
+  /** An opening as the learning projection records it: the prerequisite targets it was asked on and when it was granted (FIXI05: its support is not what the reading follows). */
+  async function openingOnRequest(projectId: string, targets: { targetId: string; revision: string }[], grantedAt: Date, reason = 'learner_request'): Promise<void> {
     const key = crypto.randomUUID();
     await database.pool.query(
       `INSERT INTO learning_concessions (project_id, fact_type, fact_key, fact) VALUES ($1, 'RelaxedUnlock', $2, $3::jsonb)`,
-      [projectId, key, JSON.stringify({ type: 'RelaxedUnlock', id: key, requestId: key, conceptId: 'subquery', prerequisiteId: 'joins', reason, targetCount: 1, attemptedTargetCount: 1, learnedTargetCount: 0, requiredLearnedTargetCount: 1, grantedAt: '2026-01-02T03:04:05.000Z', roadmapVersion: '1', scope: { prerequisiteTargetRevisions: [] }, ruleVersion: 'test', support: { attemptedEvidenceIds, learnedTargetEvidenceIds: [], pretestOrientationId: null, pretestEvidenceIds: [] } })]);
+      [projectId, key, JSON.stringify({ type: 'RelaxedUnlock', id: key, requestId: key, conceptId: 'subquery', prerequisiteId: 'joins', reason, targetCount: targets.length, attemptedTargetCount: targets.length, learnedTargetCount: 0, requiredLearnedTargetCount: 1, grantedAt: grantedAt.toISOString(), roadmapVersion: '1', scope: { prerequisiteTargetRevisions: targets }, support: { attemptedEvidenceIds: [], learnedTargetEvidenceIds: [], pretestOrientationId: null, pretestEvidenceIds: [] }, ruleVersion: 'test' })]);
   }
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000);
 
   it('compares an active item only with the other active items of its key, on valid evidences, always with the sizes; nothing is retired or changed', async () => {
     const real = await evaluatedPass('Segnalazioni statistiche');
@@ -195,16 +196,18 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
     expect(others.length).toBeGreaterThanOrEqual(2);
     const [second, third] = others as [typeof others[number], typeof others[number]];
 
-    // First item: one real pass and three fails. Second: four passes and one contested fail, which does not count. Third: one fail, and two openings on request that followed it.
-    for (let i = 0; i < 3; i += 1) await evaluatedCopy(real, real.itemId, 'fail');
+    // First item: one real pass and three fails, answered after the two openings. Second: four passes and one contested fail, which does not count. Third: one fail, and the
+    // two openings on request that followed it, on the target of its key.
+    const t1 = [{ targetId: key.targetId, revision: key.targetRevision }];
+    await evaluatedCopy(real, third.itemId, 'fail', hoursAgo(5));
+    await openingOnRequest(id, t1, hoursAgo(4));
+    await openingOnRequest(id, t1, hoursAgo(4));
+    for (let i = 0; i < 3; i += 1) await evaluatedCopy(real, real.itemId, 'fail', hoursAgo(3));
     for (let i = 0; i < 4; i += 1) await evaluatedCopy(real, second.itemId, 'pass');
     await contestedFact(id, await evaluatedCopy(real, second.itemId, 'fail'));
-    const thirdFail = await evaluatedCopy(real, third.itemId, 'fail');
-    await openingOnRequest(id, [thirdFail.evidenceId]);
-    await openingOnRequest(id, [thirdFail.evidenceId]);
-    // A pass is not an error: an opening that followed it counts for no item; and an opening that nobody asked for (the learner was stuck) is not a request.
-    await openingOnRequest(id, [real.evidenceId]);
-    await openingOnRequest(id, [thirdFail.evidenceId], 'stuck');
+    // An opening nobody asked for (the learner was stuck) is not a request, and a request on another target follows none of these errors.
+    await openingOnRequest(id, t1, hoursAgo(2), 'stuck');
+    await openingOnRequest(id, [{ targetId: 't2', revision: '1' }], hoursAgo(1));
 
     // What a reading must leave as it was, read from the rows: the events, the preparations with their items, the retirements.
     const stored = async () => JSON.stringify([
