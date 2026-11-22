@@ -238,8 +238,8 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
     const { id, exerciseId } = real;
     const asked = ['Che cosa intende per «conserva»?', 'La seconda opzione parla di una tabella: quale?'];
     for (const [index, question] of asked.entries()) {
-      await database.pool.query(`INSERT INTO exercise_clarifications (id, exercise_id, account_id, project_id, round, question, status, explanation, asked_at)
-        SELECT $1, $2, account_id, project_id, $3::int, $4, 'explained', 'Spiegazione.', now() + $3::int * interval '1 second' FROM exercise_administrations WHERE id = $2`, [crypto.randomUUID(), exerciseId, index + 1, question]);
+      await database.pool.query(`INSERT INTO exercise_clarifications (id, exercise_id, account_id, project_id, round, question, status, explanation, asked_at, explained_at)
+        SELECT $1, $2, account_id, project_id, $3::int, $4, 'explained', 'Spiegazione.', now() + $3::int * interval '1 second', now() + $3::int * interval '1 second' FROM exercise_administrations WHERE id = $2`, [crypto.randomUUID(), exerciseId, index + 1, question]);
     }
     const read = await diagnostics(id);
     const item = read.items.find((entry) => entry.itemId === real.itemId)!;
