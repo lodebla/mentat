@@ -12,6 +12,7 @@ export function StaticArtifactDisplay({ artifact, projectId }: { artifact: Stati
   if (artifact.type === 'interactive_chart' && artifact.status === 'ready' && projectId) return <InteractiveChartDisplay artifact={artifact} projectId={projectId} />;
   if (artifact.status === 'pending') return <p role="status">{artifact.note}</p>;
   if (artifact.status === 'fallback') return <p>{artifact.note}</p>;
+  if (artifact.status === 'retired' && !artifact.svg) return <p>{artifact.note}</p>;
   const drawing = artifact.svg && !/<(?:a|image|script|foreignObject)\b|\bon\w+\s*=/i.test(artifact.svg) ? artifact.svg : null;
   return <figure className="static-artifact" style={{ marginInline: 0, maxWidth: '100%' }} aria-label={artifact.semanticSummary}>
     {drawing ? <div role="img" aria-label={artifact.semanticSummary} style={{ maxWidth: '100%', overflowX: 'auto' }} dangerouslySetInnerHTML={{ __html: drawing }} /> : <p>Il diagramma non può essere mostrato in questo browser.</p>}

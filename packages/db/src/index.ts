@@ -11,6 +11,7 @@ export type { NodePgDatabase };
 export type DatabaseEventListener = PoolClient;
 export const projectCreationQueue = 'project.create';
 export const repositoryImportQueue = 'repository.import';
+export const repositoryInteractiveImportQueue = 'repository.import-interactive';
 export const repositoryImportWorkType = 'import_repository';
 export const performanceProposalQueue = 'performance.propose';
 export const roadmapGenerationQueue = 'roadmap.generate';
@@ -88,8 +89,12 @@ export async function deliveryForClaimedWork(client: Pick<PoolClient, 'query'>, 
     const preparation = await client.query<{ priority: string }>('SELECT priority FROM exercise_preparations WHERE work_id=$1', [workId]);
     return preparation.rows[0]?.priority === 'background' ? { queue: exerciseBackgroundPreparationQueue, priority: -1 } : { queue: exercisePreparationQueue, priority: 1 };
   }
-  const queue = queueForWorkType(workType);
-  return { queue, priority: queue === repositoryImportQueue ? -1 : 1 };
+  if (workType === repositoryImportWorkType) {
+    const importing = await client.query<{ reapply_exclusions: boolean }>('SELECT reapply_exclusions FROM repository_imports WHERE work_id=$1', [workId]);
+    return importing.rows[0]?.reapply_exclusions
+      ? { queue: repositoryInteractiveImportQueue, priority: 1 } : { queue: repositoryImportQueue, priority: -1 };
+  }
+  return { queue: queueForWorkType(workType), priority: 1 };
 }
 export * from './attachment-archive';
 export * from './attachment-erasure';

@@ -53,7 +53,14 @@ export async function POST(request: Request, context: { params: Promise<{ projec
     const codeRefFacts = await createRepositoryReader(state.database.pool, session.accountId, projectId).referenceFacts(concepts);
     const rebuilt = calculateRoadmapPatch({ roadmap: roadmap.proposal as RoadmapProposal, operations, now: new Date(patch.createdAt), codeRefFacts });
     // A performance change requested by the learner must end with exactly the requested performances.
-    const requested = await client.query<{ performances: { id: string; statement: string }[] | null }>("SELECT context->'performanceChange' AS performances FROM roadmap_generation_runs WHERE work_id = $1", [patch.workId]);
+    const requested = await client.query<{ performances: { id: string; statement: string }[] | null; repository_snapshot_id: string | null }>(
+      `SELECT context->'performanceChange' AS performances, context->'repositoryRefresh'->>'snapshotId' AS repository_snapshot_id
+       FROM roadmap_generation_runs WHERE work_id=$1`, [patch.workId]);
+    const pinnedCopy = requested.rows[0]?.repository_snapshot_id;
+    if (pinnedCopy && pinnedCopy !== snapshot.repositorySource?.snapshot.snapshotId) {
+      await client.query('ROLLBACK');
+      return jsonResponse({ error: 'conflict', message: 'Questa proposta riguarda una copia precedente del repository.', conflictType: 'roadmap_patch_not_confirmable', factId: patch.workId }, 409);
+    }
     const expected = requested.rows[0]?.performances;
     const mismatch = expected && rebuilt.proposal && (rebuilt.proposal.performances.length !== expected.length || expected.some((p) => !rebuilt.proposal!.performances.some((q) => q.id === p.id && q.description === p.statement)));
     if (!rebuilt.committable || !rebuilt.proposal || mismatch) {

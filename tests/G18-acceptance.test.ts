@@ -39,6 +39,7 @@ let performanceId = '';
 let providerMode: 'initial' | 'commit' | 'exclusions' = 'initial';
 const refreshInputs: string[] = [];
 const artifactInputs: string[] = [];
+const tutorInputs: string[] = [];
 const previousRepositoryRoot = process.env.MENTAT_REPOSITORY_ROOT;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
@@ -106,9 +107,14 @@ const provider = createServer((request, response) => {
         ...(providerMode === 'commit' ? { codeRefs: [{ path: 'src/changed.ts', startLine: 1, endLine: 1 }] } : {}),
       } };
     } else if (input.model === 'tutor-model' && toolNames.includes('explain')) {
-      call = { name: 'explain', args: { conceptId: 'changed', intent: 'Spiegare', presentation: { message: 'Ecco il fattore.', artifacts: [{
-        type: 'diagram', goal: 'Spiega il calcolo aggiornato', codeRefs: [{ path: 'src/changed.ts', startLine: 1, endLine: 1 }],
-      }] } } };
+      tutorInputs.push(body);
+      call = providerMode === 'exclusions'
+        ? body.includes(DELETED_MARKER)
+          ? { name: 'explain', args: { conceptId: 'foundation', intent: 'Spiegare', presentation: { message: 'La copia corrente contiene di nuovo il file.' } } }
+          : { name: 'read_file', args: { path: EXCLUDED_PATH, startLine: 1, endLine: 1 } }
+        : { name: 'explain', args: { conceptId: 'changed', intent: 'Spiegare', presentation: { message: 'Ecco il fattore.', artifacts: [{
+          type: 'diagram', goal: 'Spiega il calcolo aggiornato', codeRefs: [{ path: 'src/changed.ts', startLine: 1, endLine: 1 }],
+        }] } } };
     } else if (input.model === 'roadmap-model' && toolNames.includes('propose_roadmap')) {
       call = { name: 'propose_roadmap', args: roadmapProposal() };
     } else {
@@ -300,6 +306,7 @@ beforeEach(() => {
   providerMode = 'initial';
   refreshInputs.length = 0;
   artifactInputs.length = 0;
+  tutorInputs.length = 0;
 });
 
 afterAll(async () => {
@@ -484,6 +491,12 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     expect(targetRevisions(reincluded)).toEqual(targetRevisions(confirmed));
     expect(supersededTargets(reincluded)).toEqual(initialSupersededTargets);
     await expect(client.readRepositoryFile(projectId, EXCLUDED_PATH)).resolves.toMatchObject({ content: expect.stringContaining(DELETED_MARKER) });
+    const activation = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'foundation', access: 'learner_request' });
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Leggi di nuovo il file.' });
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.some(({ text }) =>
+      text === 'La copia corrente contiene di nuovo il file.'), { timeout: 30_000 }).toBe(true);
+    expect(tutorInputs[0]).not.toContain(DELETED_MARKER);
+    expect(tutorInputs[1]).toContain(DELETED_MARKER);
     await expect(client.getRepositoryImportReport(projectId, undefined, savedExcludedReport.snapshotId)).resolves.toEqual(savedExcludedReport);
     await expect(client.getRepositoryImportReport(projectId, undefined, initialSource.snapshotId)).resolves.toMatchObject({
       snapshotId: initialSource.snapshotId, counts: initialSource.importReport.counts, entries: initialSource.importReport.excluded, excludedPaths: initialSource.excludedPaths,
@@ -515,4 +528,29 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     await expect(client.getRepositoryImportReport(projectId)).resolves.toEqual(report);
     await expect(client.readRepositoryFile(projectId, EXCLUDED_PATH)).resolves.toMatchObject({ content: expect.stringContaining(DELETED_MARKER) });
   });
+
+  it('rispetta il vincolo di una sola importazione e annulla senza installare la bozza', async () => {
+    const projectId = await approvedProject('Annullamento di Applica');
+    const stable = await client.getProject(projectId);
+    await environment.stopWorkersGracefully();
+    try {
+      const command = { commandId: newCommandId(), excludedPaths: [EXCLUDED_PATH] };
+      const apply = await client.applyRepositoryExclusions(projectId, command);
+      await expect(client.applyRepositoryExclusions(projectId, command)).resolves.toEqual(apply);
+      await expect(client.updateRepository(projectId, { commandId: newCommandId() })).rejects.toMatchObject({
+        status: 409, code: 'conflict',
+      });
+      const pending = await client.getProject(projectId);
+      expect(pending.repositorySource).toEqual(stable.repositorySource);
+      expect(pending.repositoryUpdate).toMatchObject({ operation: 'exclusions', status: 'updating', updateId: apply.refs.repositoryImportId });
+      await client.cancelRepositoryImport(projectId, { commandId: newCommandId() });
+      const cancelled = await client.getProject(projectId);
+      expect(cancelled.repositorySource).toEqual(stable.repositorySource);
+      expect(cancelled.repositoryUpdate).toMatchObject({ status: 'cancelled', updateId: apply.refs.repositoryImportId });
+      expect(targetRevisions(cancelled)).toEqual(targetRevisions(stable));
+      expect(await wholeHistory(projectId)).toContain('repository_import_cancelled');
+    } finally {
+      await environment.startWorker();
+    }
+  }, 90_000);
 });

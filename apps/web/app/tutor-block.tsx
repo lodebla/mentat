@@ -20,10 +20,11 @@ export function TutorBlockDisplay({ block, projectId }: { block: TutorBlock; pro
 
 /** A diagram or chart with the lines of the copy it cites, which the worker verified and the server resolved. */
 function VisualWithCitations({ artifact, projectId }: { artifact: StaticArtifact; projectId: string }) {
-  return <>
+  const content = <>
     <StaticArtifactDisplay artifact={artifact} projectId={projectId} />
     {artifact.citations && <CodeCitations citations={artifact.citations} projectId={projectId} />}
   </>;
+  return artifact.status === 'retired' ? <details><summary>Artefatto ritirato · copia precedente</summary>{content}</details> : content;
 }
 
 /** What a Tutor entry shows besides its text, wherever the entry is displayed: blocks and visuals with their citations. */
