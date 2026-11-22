@@ -174,8 +174,10 @@ describe('V03 acceptance: one daily review plan within the learner budget, versi
   function startReview(id: string, body: object) {
     return authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/commands/start_review`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   }
+  // V02's route answers only for an explicit `atSeq` (400 otherwise): the current memory is the read at the last sequence.
   async function memoryOf(id: string): Promise<unknown> {
-    const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/memory`);
+    const lastSeq = Math.max(0, ...(await allEvents(id)).map((event) => event.seq));
+    const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/memory?atSeq=${lastSeq}`);
     expect(response.status).toBe(200);
     return await response.json();
   }
@@ -208,7 +210,7 @@ describe('V03 acceptance: one daily review plan within the learner budget, versi
     // Computing the plan moves no due date, last answer or memory.
     expect(await memoryOf(id)).toEqual(memoryBefore);
 
-    const command = { commandId: newCommandId() };
+    const command = { commandId: newCommandId(), expectedPlanVersion: plan.version };
     const first = await startReview(id, command);
     const second = await startReview(id, command);
     expect(second.status).toBe(first.status);
