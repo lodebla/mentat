@@ -22,6 +22,10 @@ describe('which facts reload the dashboard snapshot', () => {
     for (const type of ['review_started', 'review_advanced', 'review_completed']) expect(refreshesSnapshot(type)).toBe(true);
   });
 
+  it('reloads after a costs fact, which is the only sign that a summary of the conversation changed the consumption (I09)', () => {
+    expect(refreshesSnapshot('costs_updated')).toBe(true);
+  });
+
   it('does not reload after unrelated facts', () => {
     expect(refreshesSnapshot('tutor_message_sent')).toBe(false);
   });
