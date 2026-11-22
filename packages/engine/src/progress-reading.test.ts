@@ -1,7 +1,7 @@
 import { Rating } from 'ts-fsrs';
 import { describe, expect, it } from 'vitest';
 import { calculateProgressReading, MEASURE_DEFINITIONS, type MeasureDefinition, type ProgressReadingInput, type ReadingObservation } from './progress-reading';
-import type { ConceptLearnedConcession, RoadmapStructure, TargetLearnedConcession } from './progress';
+import type { ConceptLearnedConcession, RoadmapStructure, TargetLearnedConcession, TargetStartedConcession } from './progress';
 
 const roadmap = (revision = 'r1'): RoadmapStructure => ({
   version: '3',
@@ -34,9 +34,13 @@ const conceptLearned = (conceptId: string, targetIds: string[], grantedAt: strin
   scope: { roadmapVersion: '3', targetIds }, support: { targetLearnedEvidenceIds: [] }, ruleVersion: 'p1',
 });
 
+const started = (targetId: string, evidenceId: string, occurredAt: string, revision = 'r1'): TargetStartedConcession => ({
+  type: 'TargetStarted', targetId, firstEvidenceId: evidenceId, targetRevision: revision, occurredAt, ruleVersion: 'p1',
+});
+
 const base = (overrides: Partial<ProgressReadingInput> = {}): ProgressReadingInput => ({
   now: new Date('2026-03-01T00:00:00.000Z'), period: { from: '2026-01-01T00:00:00.000Z', to: '2026-03-01T00:00:00.000Z' }, domain: 'SQL',
-  roadmap: roadmap(), replacedRoadmaps: [], targetLearned: [], conceptLearned: [], currentTargets: [], observations: [], fsrs: [], ...overrides,
+  roadmap: roadmap(), approvedAt: '2025-12-01T00:00:00.000Z', replacedRoadmaps: [], targetStarted: [], targetLearned: [], conceptLearned: [], currentTargets: [], observations: [], fsrs: [], ...overrides,
 });
 
 const january = { from: '2026-01-01T00:00:00.000Z', to: '2026-01-31T23:59:59.999Z' };
@@ -191,8 +195,8 @@ describe('calculateProgressReading over a period (FIXI03)', () => {
     expect(measure(closed, 'learned_concepts')).toMatchObject({ value: 1, denominator: { value: 2 }, unmeasured: { count: 0 } });
 
     // February removes the concept «sub», then adds «window»: January reads the same.
-    const afterRemove = calculateProgressReading(base({ period: january, roadmap: removed, replacedRoadmaps: [{ roadmap: full, replacedAt: '2026-02-05T00:00:00.000Z' }], ...facts }));
-    const afterAdd = calculateProgressReading(base({ period: january, roadmap: added, replacedRoadmaps: [{ roadmap: full, replacedAt: '2026-02-05T00:00:00.000Z' }, { roadmap: removed, replacedAt: '2026-02-20T00:00:00.000Z' }], ...facts }));
+    const afterRemove = calculateProgressReading(base({ period: january, roadmap: removed, replacedRoadmaps: [{ roadmap: full, replacedAt: '2026-02-05T00:00:00.000Z', appliedVersion: 4 }], ...facts }));
+    const afterAdd = calculateProgressReading(base({ period: january, roadmap: added, replacedRoadmaps: [{ roadmap: full, replacedAt: '2026-02-05T00:00:00.000Z', appliedVersion: 4 }, { roadmap: removed, replacedAt: '2026-02-20T00:00:00.000Z', appliedVersion: 5 }], ...facts }));
     for (const later of [afterRemove, afterAdd]) {
       expect(later.measures).toEqual(closed.measures);
       expect(later.observedRecall).toEqual(closed.observedRecall);
@@ -202,7 +206,7 @@ describe('calculateProgressReading over a period (FIXI03)', () => {
     expect(afterAdd.currentMastery.map(({ targetId }) => targetId)).toEqual(['t1', 't2', 't4']);
 
     // A period across the removal counts every target in force during it.
-    const across = calculateProgressReading(base({ period: { from: '2026-01-01T00:00:00.000Z', to: '2026-03-01T00:00:00.000Z' }, roadmap: removed, replacedRoadmaps: [{ roadmap: full, replacedAt: '2026-02-05T00:00:00.000Z' }], ...facts }));
+    const across = calculateProgressReading(base({ period: { from: '2026-01-01T00:00:00.000Z', to: '2026-03-01T00:00:00.000Z' }, roadmap: removed, replacedRoadmaps: [{ roadmap: full, replacedAt: '2026-02-05T00:00:00.000Z', appliedVersion: 4 }], ...facts }));
     expect(measure(across, 'learned_targets')).toMatchObject({ value: 2, denominator: { value: 3 } });
     expect(measure(across, 'learned_concepts')).toMatchObject({ value: 1, denominator: { value: 2 } });
     expect(measure(across, 'learned_targets').context.roadmapVersions).toEqual(['3', '4']);
@@ -216,11 +220,103 @@ describe('calculateProgressReading over a period (FIXI03)', () => {
     expect(measure(closed, 'observed_recall')).toMatchObject({ value: 1, denominator: { value: 1 }, sampleSize: 1 });
     expect(measure(closed, 'reconfirmations')).toMatchObject({ value: 0, denominator: { value: 0 } });
     const revised = calculateProgressReading(base({
-      period: january, roadmap: roadmap('r2'), replacedRoadmaps: [{ roadmap: roadmap(), replacedAt: '2026-02-05T00:00:00.000Z' }],
+      period: january, roadmap: roadmap('r2'), replacedRoadmaps: [{ roadmap: roadmap(), replacedAt: '2026-02-05T00:00:00.000Z', appliedVersion: 4 }],
       currentTargets: [{ targetId: 't1', progress: 'learned', needsVerification: true }], ...facts,
     }));
     expect(revised.measures).toEqual(closed.measures);
     expect(revised.observedRecall).toEqual(closed.observedRecall);
     expect(revised.currentMastery[0]).toMatchObject({ targetId: 't1', revision: 'r2', state: 'to_reconfirm' });
+  });
+});
+
+describe('calculateProgressReading on the roadmap history (FIX2I03)', () => {
+  const pair = (left: string, right: string): RoadmapStructure => ({
+    version: '3', concepts: [{ id: left, prerequisiteIds: [] }, { id: right, prerequisiteIds: [] }],
+    targets: [{ id: 't1', conceptId: left, revision: 'r1', requiredLevel: 2 }, { id: 't2', conceptId: right, revision: 'r1', requiredLevel: 2 }],
+  });
+
+  it('two patches confirmed at the same instant: before it the first version, across it the first and the last, never the empty one between', () => {
+    const first = roadmap();
+    const between: RoadmapStructure = { version: '4', concepts: [...first.concepts, { id: 'tmp', prerequisiteIds: [] }], targets: [...first.targets, { id: 't9', conceptId: 'tmp', revision: 'r1', requiredLevel: 2 }] };
+    const last: RoadmapStructure = { ...first, version: '5' };
+    const at = '2026-02-05T00:00:00.000Z';
+    // Listed in any order: the version each patch applied orders two patches of the same instant.
+    const replacedRoadmaps = [{ roadmap: between, replacedAt: at, appliedVersion: 5 }, { roadmap: first, replacedAt: at, appliedVersion: 4 }];
+    const before = calculateProgressReading(base({ period: january, roadmap: last, replacedRoadmaps }));
+    expect(measure(before, 'learned_targets')).toMatchObject({ denominator: { value: 3 } });
+    expect(measure(before, 'learned_targets').context.roadmapVersions).toEqual(['3']);
+    const across = calculateProgressReading(base({ roadmap: last, replacedRoadmaps }));
+    expect(measure(across, 'learned_targets')).toMatchObject({ denominator: { value: 3 } });
+    expect(measure(across, 'learned_concepts')).toMatchObject({ denominator: { value: 2 } });
+    expect(measure(across, 'learned_targets').context.roadmapVersions).toEqual(['3', '5']);
+  });
+
+  it('an attempt after a split touches the concept the target moved to, not the archived one; an earlier attempt is inherited', () => {
+    const source: RoadmapStructure = { version: '3', concepts: [{ id: 'joins', prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: 'r1', requiredLevel: 2 }, { id: 't2', conceptId: 'joins', revision: 'r1', requiredLevel: 2 }] };
+    const split = { ...pair('left', 'right'), version: '4' };
+    const history = { roadmap: split, replacedRoadmaps: [{ roadmap: source, replacedAt: '2026-01-15T00:00:00.000Z', appliedVersion: 4 }] };
+    const after = observation('t1', '2026-01-20T00:00:00.000Z', { verdict: 'fail', rating: Rating.Again });
+    const reading = calculateProgressReading(base({ period: january, ...history, observations: [after], targetStarted: [started('t1', after.id, after.answeredAt)] }));
+    // Three concepts in force: the archived source and the untouched child stay unmeasured.
+    expect(measure(reading, 'learned_concepts')).toMatchObject({ denominator: { value: 3 }, unmeasured: { count: 2 } });
+
+    const before = observation('t1', '2026-01-10T00:00:00.000Z', { verdict: 'fail', rating: Rating.Again });
+    const inherited = calculateProgressReading(base({ period: january, ...history, observations: [before], targetStarted: [started('t1', before.id, before.answeredAt)] }));
+    expect(measure(inherited, 'learned_concepts')).toMatchObject({ denominator: { value: 3 }, unmeasured: { count: 1 } });
+  });
+
+  it('an attempt after a merge touches the merged concept, not the archived sources', () => {
+    const merged: RoadmapStructure = { version: '4', concepts: [{ id: 'ab', prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'ab', revision: 'r1', requiredLevel: 2 }, { id: 't2', conceptId: 'ab', revision: 'r1', requiredLevel: 2 }] };
+    const after = observation('t1', '2026-01-20T00:00:00.000Z', { verdict: 'fail', rating: Rating.Again });
+    const reading = calculateProgressReading(base({
+      period: january, roadmap: merged, replacedRoadmaps: [{ roadmap: pair('a', 'b'), replacedAt: '2026-01-15T00:00:00.000Z', appliedVersion: 4 }],
+      observations: [after], targetStarted: [started('t1', after.id, after.answeredAt)],
+    }));
+    expect(measure(reading, 'learned_concepts')).toMatchObject({ denominator: { value: 3 }, unmeasured: { count: 2 } });
+  });
+
+  it('a target whose only answer was contested stays faced: the attempt happened, its outcome supports nothing', () => {
+    const contested = observation('t1', '2026-01-10T00:00:00.000Z', { verdict: 'fail', rating: Rating.Again, validity: 'contested' });
+    const facts = { observations: [contested], targetStarted: [started('t1', contested.id, contested.answeredAt)] };
+    const reading = calculateProgressReading(base({ period: january, ...facts }));
+    expect(measure(reading, 'learned_targets')).toMatchObject({ value: 0, unmeasured: { count: 2 } });
+    expect(measure(reading, 'learned_concepts')).toMatchObject({ value: 0, unmeasured: { count: 1 } });
+    expect(measure(reading, 'observed_recall')).toMatchObject({ value: 0, sampleSize: 0 });
+    expect(reading.retention.windows.map(({ sampleSize, excluded }) => ({ sampleSize, excluded }))).toEqual([
+      { sampleSize: 0, excluded: { differentRevision: 0, ineligible: 0, notActive: 0 } }, { sampleSize: 0, excluded: { differentRevision: 0, ineligible: 0, notActive: 0 } },
+    ]);
+    // A start after the end of the period is not an attempt of the period.
+    const earlier = calculateProgressReading(base({ period: { from: january.from, to: '2026-01-05T00:00:00.000Z' }, ...facts }));
+    expect(measure(earlier, 'learned_targets')).toMatchObject({ unmeasured: { count: 3 } });
+  });
+
+  it('a period that ends before the roadmap was approved has no roadmap in force: no population and no version in its context', () => {
+    const approvedAt = '2026-02-01T00:00:00.000Z';
+    const reading = calculateProgressReading(base({ period: january, approvedAt }));
+    expect(measure(reading, 'learned_targets')).toMatchObject({ value: 0, denominator: { value: 0 }, unmeasured: { count: 0 } });
+    expect(measure(reading, 'learned_concepts')).toMatchObject({ value: 0, denominator: { value: 0 }, unmeasured: { count: 0 } });
+    expect(measure(reading, 'learned_targets').context).toMatchObject({ roadmapVersions: [], targetRevisions: [] });
+    expect(reading.observedRecall.byConcept).toEqual([]);
+    // Current mastery is the coverage of the current roadmap, whatever the period.
+    expect(reading.currentMastery).toHaveLength(3);
+    const across = calculateProgressReading(base({ approvedAt }));
+    expect(measure(across, 'learned_targets')).toMatchObject({ denominator: { value: 3 } });
+    expect(measure(across, 'learned_targets').context.roadmapVersions).toEqual(['3']);
+  });
+});
+
+describe('observed recall per target and revision (FIXI07)', () => {
+  it('observes the recall on the revision in force from its own anchor: a late answer on the earlier revision does not hide it', () => {
+    const anchor = observation('t1', '2026-01-01T00:00:00.000Z');
+    const reconfirm = observation('t1', '2026-01-06T00:00:00.000Z', { targetRevision: 'r2' });
+    const late = observation('t1', '2026-01-07T00:00:00.000Z'); // an administration on r1 still open after the patch
+    const recall = observation('t1', '2026-01-13T00:00:00.000Z', { targetRevision: 'r2' });
+    const reading = calculateProgressReading(base({
+      roadmap: roadmap('r2'), targetLearned: [learned('t1', anchor.id, '2026-01-01T00:00:00.000Z')], observations: [anchor, reconfirm, late, recall],
+    }));
+    expect(measure(reading, 'observed_recall')).toMatchObject({ value: 1, sampleSize: 1, denominator: { value: 1 } });
+    expect(reading.observedRecall.targetIds).toEqual(['t1']);
+    // The late answer is a recall of r1 from the answer of the first day, reported apart.
+    expect(reading.observedRecall.earlierRevisions).toEqual([{ evidenceId: late.id, targetId: 't1', targetRevision: 'r1', success: true, at: late.answeredAt }]);
   });
 });

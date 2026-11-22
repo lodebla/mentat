@@ -16,6 +16,7 @@ let server: Server;
 let client: MentatClient;
 let cookie = '';
 let projectId = '';
+let approvedAt = '';
 const performanceId = crypto.randomUUID();
 const roadmap: RoadmapStructure = {
   version: '1', concepts: [{ id: 'joins', prerequisiteIds: [] }],
@@ -99,7 +100,7 @@ function pureReading(period: ProgressReading['period'], contested: ReadonlySet<s
     rating: evidence.fsrsRating ?? null, recallOutcome: evidence.recallOutcome ?? null, conceptId: 'joins', level, verdict: evidence.outcome,
     assessment: false, exerciseType: null, reviewerVersion: null, modelConfigId: null, policyVersion: 'pure', engineVersion: 'pure',
   }));
-  return calculateProgressReading({ now, period, domain: 'SQL', roadmap, replacedRoadmaps: [], targetLearned: [], conceptLearned: [], currentTargets: [], observations, fsrs: [] });
+  return calculateProgressReading({ now, period, domain: 'SQL', roadmap, approvedAt, replacedRoadmaps: [], targetStarted: [], targetLearned: [], conceptLearned: [], currentTargets: [], observations, fsrs: [] });
 }
 
 /** What a retention window counts: every field but the shared declaration of definition, period and context. */
@@ -159,6 +160,7 @@ describe('I07: retention through the API with the real worker gives the windows 
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     const proposed = await eventually(() => client.getProject(projectId), (snapshot) => snapshot.roadmap?.status === 'proposed', 'Roadmap was not proposed.');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: proposed.roadmap!.version });
+    approvedAt = (await client.getProject(projectId)).roadmap!.approvedAt!;
     await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercisePreparations ?? []).some((entry) => entry.targetId === 't1' && entry.level === 2 && entry.status === 'admitted'), 'L2 items were not prepared.', 120_000);
   }, 400_000);
 
