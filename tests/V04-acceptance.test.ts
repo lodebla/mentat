@@ -332,7 +332,8 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
     // V02: the historical read of memory is bound to a recorded sequence; the current memory is the one at the latest.
     const response = await authenticatedFetch(`${environment!.baseUrl}/api/projects/${projectId}/memory?atSeq=${(await client.getProject(projectId)).asOfSeq}`);
     expect(response.status).toBe(200);
-    return await response.json();
+    // The memory it holds, not the log position it is read at: a plan version is a fact of the history (review_plan_versioned).
+    return (await response.json() as { memory: unknown }).memory;
   }
 
   async function projectCommand(projectId: string, command: string, body: object): Promise<Response> {
