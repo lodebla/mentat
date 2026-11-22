@@ -257,6 +257,22 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     expect(events.some((event) => event.causedBy === staleCommand.commandId)).toBe(false);
   }, 180_000);
 
+  it('lascia aperta una domanda senza risposta quando il learner apre la scelta del nodo', async () => {
+    const { projectId, sessionId } = await study('Domanda ancora aperta');
+    tutorScript.push({ name: 'ask', args: { conceptId: 'node-a', intent: 'Capire', presentation: { message: 'Che cosa conserva la join?' }, response: { kind: 'free_text' } } });
+    await client.startTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.at(-1)?.action, { timeout: 30_000 }).toBe('ask');
+    const before = await client.getProject(projectId);
+    const ask = before.conversation!.entries.at(-1)!;
+    expect(ask.open).toBeUndefined();
+    const calls = tutorRequests.length;
+    await client.nextNode(projectId, { commandId: newCommandId(), expectedActivationVersion: 1 });
+    const after = await client.getProject(projectId);
+    expect(after.focus.activeSessionId).toBe(sessionId);
+    expect(after.conversation!.entries).toEqual([{ ...ask, open: true }]);
+    expect(tutorRequests).toHaveLength(calls);
+  }, 180_000);
+
   it('rifiuta un `learner_request` inventato e, senza review in scadenza, propone il nodo raccomandato dal codice', async () => {
     const { projectId, sessionId } = await study('Fine attività');
     const planResponse = await authenticatedFetch(`${environment.baseUrl}/api/review-plan`);
@@ -315,10 +331,11 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
   async function say(projectId: string, sessionId: string, text: string, action?: ScriptedCall) {
     const before = await client.getProject(projectId);
     if (action) tutorScript.push(action);
-    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: before.focus.activationVersion, text });
+    const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: before.focus.activationVersion, text });
     await expect.poll(async () => {
       const snapshot = await client.getProject(projectId);
-      return snapshot.asOfSeq > before.asOfSeq && snapshot.conversation?.status === 'idle' ? snapshot.conversation.nextStep : undefined;
+      return snapshot.asOfSeq > receipt.seq && snapshot.conversation?.turnId === receipt.refs.turnId && snapshot.conversation?.status === 'idle'
+        ? snapshot.conversation.nextStep : undefined;
     }, { timeout: 60_000 }).toBeDefined();
     return (await client.getProject(projectId)).conversation!.nextStep!;
   }
