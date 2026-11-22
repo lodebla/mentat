@@ -20,13 +20,14 @@ export async function readProgressReading(client: Queryable, input: { accountId:
   const row = project.rows[0];
   if (!row) return null;
   const period = { from: input.from ?? row.created_at.toISOString(), to: input.to ?? input.now.toISOString() };
-  const roadmap = await client.query<{ proposal: RoadmapStructure }>(`SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [input.projectId]);
-  // Each applied patch kept the structure it replaced: a closed period is read on the versions in force then.
-  const replaced = await client.query<{ previous_roadmap: RoadmapStructure; applied_at: Date }>(
-    `SELECT previous_roadmap, applied_at FROM roadmap_patch_proposals WHERE project_id = $1 AND status = 'applied' ORDER BY applied_at`, [input.projectId]);
+  const roadmap = await client.query<{ proposal: RoadmapStructure; approved_at: Date | null }>(`SELECT proposal, approved_at FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [input.projectId]);
+  // Each applied patch kept the structure it replaced: a closed period is read on the versions in force then. Two patches confirmed at the
+  // same instant keep the order they were applied in, the version each one applied.
+  const replaced = await client.query<{ previous_roadmap: RoadmapStructure; applied_at: Date; applied_roadmap_version: number }>(
+    `SELECT previous_roadmap, applied_at, applied_roadmap_version FROM roadmap_patch_proposals WHERE project_id = $1 AND status = 'applied' ORDER BY applied_at, applied_roadmap_version`, [input.projectId]);
   const learning = await calculateProjectLearning(client, input.projectId, input.now);
   const proposal = roadmap.rows[0]?.proposal ?? { version: '0', concepts: [], targets: [] };
-  const replacedRoadmaps = replaced.rows.map((entry) => ({ roadmap: entry.previous_roadmap, replacedAt: entry.applied_at.toISOString() }));
+  const replacedRoadmaps = replaced.rows.map((entry) => ({ roadmap: entry.previous_roadmap, replacedAt: entry.applied_at.toISOString(), appliedVersion: Number(entry.applied_roadmap_version) }));
   const conceptOf = new Map([...replacedRoadmaps.map(({ roadmap: version }) => version), proposal].flatMap(({ targets }) => targets.map((target) => [target.id, target.conceptId] as const)));
   // A pretest or test-out answer, in a run or in a direct `testOut` administration, shows knowledge the learner already had. The recall
   // outcome is the one persisted with the FSRS rating when the evidence was born, never derived again from the verdict.
@@ -46,8 +47,8 @@ export async function readProgressReading(client: Queryable, input: { accountId:
     };
   });
   const reading = calculateProgressReading({
-    now: input.now, period, domain: row.topic, roadmap: proposal, replacedRoadmaps,
-    targetLearned: learning?.concessions.targetLearned ?? [], conceptLearned: learning?.concessions.conceptLearned ?? [],
+    now: input.now, period, domain: row.topic, roadmap: proposal, approvedAt: roadmap.rows[0]?.approved_at?.toISOString() ?? null, replacedRoadmaps,
+    targetStarted: learning?.concessions.targetStarted ?? [], targetLearned: learning?.concessions.targetLearned ?? [], conceptLearned: learning?.concessions.conceptLearned ?? [],
     currentTargets: learning?.projections.targets ?? [], observations,
     fsrs: (learning?.projections.memory ?? []).map((memory) => ({ targetId: memory.targetId, targetRevision: memory.targetRevision, status: memory.status, dueAt: memory.dueAt })),
   });

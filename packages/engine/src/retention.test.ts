@@ -27,8 +27,8 @@ const roadmap = (revision = 'r1'): RoadmapStructure => ({
 });
 
 const input = (observations: ReadingObservation[], overrides: Partial<ProgressReadingInput> = {}): ProgressReadingInput => ({
-  now: new Date(start + 400 * DAY), period: { from: at(0), to: at(400) }, domain: 'SQL', roadmap: roadmap(), replacedRoadmaps: [],
-  targetLearned: [], conceptLearned: [], currentTargets: [], observations, fsrs: [], ...overrides,
+  now: new Date(start + 400 * DAY), period: { from: at(0), to: at(400) }, domain: 'SQL', roadmap: roadmap(), approvedAt: at(0), replacedRoadmaps: [],
+  targetStarted: [], targetLearned: [], conceptLearned: [], currentTargets: [], observations, fsrs: [], ...overrides,
 });
 const retention = (observations: ReadingObservation[], overrides: Partial<ProgressReadingInput> = {}) => calculateProgressReading(input(observations, overrides)).retention;
 const windowOf = (reading: ReturnType<typeof retention>, days: number) => reading.windows.find((entry) => entry.days === days)!;
