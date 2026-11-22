@@ -26,6 +26,7 @@ const lastTutorRequest = () => requests.filter((body) => ((JSON.parse(body) as {
 // { commandId, sessionId, turnId, expectedActivationVersion })` and the message receipt carries `refs.turnId`.
 let held: PromiseWithResolvers<void> | undefined;
 let arrived = Promise.withResolvers<void>();
+// FIXFLAKE: the barrier is for the next TUTOR request: the pool refills in background and its requests must not take it.
 function holdNextInvocation(): { arrived: Promise<void>; release: () => void } {
   const gate = Promise.withResolvers<void>();
   held = gate;
@@ -34,24 +35,45 @@ function holdNextInvocation(): { arrived: Promise<void>; release: () => void } {
 // One entry per provider invocation, consumed before `scripts`: an HTTP status to fail with, or 'ok'.
 const faults: (number | 'ok')[] = [];
 
+// FIXFLAKE: preparation requests are answered from what each one asks (its item id, target and level), never from the shared script, so that the background pool
+// cannot take the answer of the explicit preparation. While the gate is on, those of every preparation but the explicit one wait: the pool stays as it was.
+const backgroundGate: { on: boolean; explicit: PromiseWithResolvers<string>; release: PromiseWithResolvers<void> } = { on: false, explicit: Promise.withResolvers<string>(), release: Promise.withResolvers<void>() };
+const preparationItem = (itemId: string, targetId: string, level: number) => ({
+  itemId, knowledgeTarget: targetId, targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
+  level, type: 'multiple_choice', prompt: 'Quale replica può leggere un dato vecchio?',
+  options: [{ id: 'o1', text: 'Replica in ritardo', correct: true }, { id: 'o2', text: 'Replica allineata', correct: false }, { id: 'o3', text: 'Nessuna', correct: false }],
+  estimatedDurationSeconds: 45, version: 1, status: 'draft',
+});
+const textOf = (content: string | { text?: string }[]) => typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
+
 const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
   request.on('end', async () => {
     requests.push(body);
-    const payload = JSON.parse(body) as { tools?: { function: { name: string } }[] };
+    const payload = JSON.parse(body) as { tools?: { function: { name: string } }[]; messages?: { role: string; content: string | { text?: string }[] }[] };
     const offered = payload.tools ?? [];
+    const asks = (name: string) => offered.some((tool) => tool.function.name === name);
+    const toolName = ['submit_exercise_draft', 'submit_solver_feedback', 'submit_exercise_decision'].find(asks);
+    const preparation = toolName === 'submit_exercise_draft' || toolName === 'submit_exercise_decision' ? JSON.parse(textOf(payload.messages!.findLast((entry) => entry.role === 'user')!.content)) as { itemId?: string; targetId?: string; level?: number; draft?: { itemId: string } } : undefined;
     const generator = offered.some((tool) => tool.function.name === 'explain') ? undefined : offered.find((tool) => /artifact|diagram/i.test(tool.function.name));
     // When armed, the provider keeps the invocation open until the test releases it.
-    if (held) { const gate = held; held = undefined; arrived.resolve(); arrived = Promise.withResolvers<void>(); await gate.promise; }
+    if (held && asks('explain')) { const gate = held; held = undefined; arrived.resolve(); arrived = Promise.withResolvers<void>(); await gate.promise; }
+    if (backgroundGate.on && toolName === 'submit_exercise_draft' && preparation?.itemId !== await backgroundGate.explicit.promise) await backgroundGate.release.promise;
     const fault = faults.shift() ?? 'ok';
     if (fault !== 'ok') {
       response.writeHead(fault, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ error: { message: fault === 401 ? 'Invalid credentials' : 'Provider temporarily unavailable' } }));
       return;
     }
-    const script = generator
+    const script = toolName === 'submit_exercise_draft'
+      ? [{ name: toolName, args: { item: preparationItem(preparation!.itemId!, preparation!.targetId!, preparation!.level!) } }]
+      : toolName === 'submit_solver_feedback'
+        ? [{ name: toolName, args: { answer: 'Replica in ritardo', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false } }]
+        : toolName === 'submit_exercise_decision'
+          ? [{ name: toolName, args: { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation!.draft } }]
+          : generator
       ? [{ name: generator.function.name, args: { type: 'diagram', source: 'flowchart LR\n  primario[Primario] --> replica[Replica]', semanticSummary: 'Il primario invia le scritture alla replica.' } }]
       : scripts.shift() ?? [ask];
     const calls = script.map((call, index) => ({ index, id: `call-${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }));
@@ -316,19 +338,14 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
     const roadmap = (await client.getProject(projectId)).roadmap;
     expect(roadmap?.status, JSON.stringify(roadmap)).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
-    const item = {
-      itemId: 't07-item', knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate',
-      level: 1, type: 'multiple_choice', prompt: 'Quale replica può leggere un dato vecchio?',
-      options: [{ id: 'o1', text: 'Replica in ritardo', correct: true }, { id: 'o2', text: 'Replica allineata', correct: false }, { id: 'o3', text: 'Nessuna', correct: false }],
-      estimatedDurationSeconds: 45, version: 1, status: 'draft',
-    };
-    scripts.push(
-      [{ name: 'submit_exercise_draft', args: { item } }],
-      [{ name: 'submit_solver_feedback', args: { answer: 'Replica in ritardo', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false } }],
-      [{ name: 'submit_exercise_decision', args: { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item } }],
-    );
-    await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.[0]?.status, { timeout: 10_000 }).toBe('admitted');
+    // The pool refills in background after the approval: its jobs wait, at their first request, while the explicit preparation runs and the Tutor turn is observed.
+    backgroundGate.on = true;
+    // The refill has been registered before the explicit command: it comes first in the snapshot, which is why the explicit preparation is followed by its workId.
+    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.length ?? 0, { timeout: 30_000 }).toBeGreaterThan(0);
+    const prepared = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
+    backgroundGate.explicit.resolve(prepared.refs.workId!);
+    const explicitStatus = async () => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === prepared.refs.workId)?.status;
+    await expect.poll(explicitStatus, { timeout: 30_000 }).toBe('admitted');
     const invocation = holdNextInvocation();
     const sent = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Fammi provare' });
     await invocation.arrived;
@@ -337,6 +354,9 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
       scripts.push([{ name: 'exercise', args: { conceptId: 'node-a', intent: 'Verificare', presentation: { message: 'Prova questo esercizio.' }, knowledgeTarget: 't1', level: 1 } }]);
       invocation.release();
       await expect.poll(async () => (await client.getProject(projectId)).exercises?.[0]?.phase, { timeout: 10_000 }).toBe('awaiting_answer');
+      // The administration may register a refill of the pool (its job waits at the gate): the snapshot is compared once that has been committed, so that only the stop could change it.
+      let previous = '';
+      await expect.poll(async () => { const current = JSON.stringify(await client.getProject(projectId)); const quiet = current === previous; previous = current; return quiet; }, { timeout: 30_000, interval: 500 }).toBe(true);
       const before = await client.getProject(projectId);
       const exerciseId = before.exercises![0]!.exerciseId;
       expect(before.conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery).toBe('queued');
@@ -350,7 +370,7 @@ describe('T07 acceptance: stopping a turn and writing while the Tutor answers', 
       await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.find((entry) => entry.entryId === queued.refs.entryId)?.delivery, { timeout: 10_000 }).toBe('delivered');
       await expect.poll(() => lastTutorRequest() ?? '', { timeout: 10_000 }).toContain('Da leggere dopo la prova');
       await say(projectId, sessionId, 'Riprendiamo dopo l’esito');
-    } finally { invocation.release(); }
+    } finally { invocation.release(); backgroundGate.release.resolve(); }
   });
 
   it.each(['session', 'project'] as const)('erases queued text and ask links with its %s', async (target) => {

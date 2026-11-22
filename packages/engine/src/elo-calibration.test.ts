@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { compareEloPredictions, type CalibrationCase } from './elo-calibration';
+import { calibrationCaseOf, compareEloPredictions, type CalibrationCase } from './elo-calibration';
+import type { EloAdministrationRow } from './elo-explanation';
 
 let next = 0;
 function made(originalPrediction: number, outcome: CalibrationCase['outcome'], extra: Partial<CalibrationCase> = {}): CalibrationCase {
   next += 1;
-  return { predictionId: `p${next}`, originalPrediction, level: 2, domain: 'databases', policyVersion: 'elo-v1', outcome, ...extra };
+  return { predictionId: `p${next}`, originalPrediction, level: 2, domain: 'databases', policyVersion: 'elo-v1', reviewerVersion: null, outcome, ...extra };
 }
 
 describe('compareEloPredictions', () => {
@@ -60,9 +61,114 @@ describe('compareEloPredictions', () => {
     expect(compareEloPredictions([made(0.5, 'pass')]).mixedPolicyVersions).toBe(false);
   });
 
+  it('never pools two Reviewer configurations: each has its own ranges and sample, and the mix is flagged', () => {
+    const report = compareEloPredictions([
+      made(0.5, 'pass', { reviewerVersion: 'reviewer-v1/aaaaaaaaaaaa' }),
+      made(0.5, 'not_pass', { reviewerVersion: 'reviewer-v1/bbbbbbbbbbbb' }),
+      made(0.5, 'pass', { reviewerVersion: 'reviewer-v1/bbbbbbbbbbbb' }),
+      made(0.5, 'pass'),
+    ], 2);
+    expect(report.groups.map((group) => [group.reviewerVersion, group.measured])).toEqual([
+      [null, 1], ['reviewer-v1/aaaaaaaaaaaa', 1], ['reviewer-v1/bbbbbbbbbbbb', 2],
+    ]);
+    // The two cases of one configuration reach the threshold; summed with the others they would not have told which one it was.
+    expect(report.groups[2]?.bands[2]).toMatchObject({ count: 2, status: 'sufficient', observedPassFrequency: 0.5 });
+    expect(report.groups[1]?.bands[2]).toMatchObject({ count: 1, status: 'insufficient' });
+    expect(report.mixedReviewerVersions).toBe(true);
+  });
+
+  it('does not call a Reviewer mix the cases no Reviewer judged: a closed item, or none at all, is no configuration', () => {
+    expect(compareEloPredictions([made(0.5, 'pass'), made(0.5, 'pass', { reviewerVersion: 'reviewer-v1/aaaaaaaaaaaa' })]).mixedReviewerVersions).toBe(false);
+    expect(compareEloPredictions([made(0.5, 'pass')]).mixedReviewerVersions).toBe(false);
+    expect(compareEloPredictions([]).mixedReviewerVersions).toBe(false);
+  });
+
+  it('puts the cases of a group together without copying the ones before: the work grows with the cases, not with their square', () => {
+    // Steps taken through array iterators (spreads, for-of): a copy of the group at each insertion would make them quadratic.
+    const steps = (count: number): number => {
+      const entries = Array.from({ length: count }, (_, index) => made((index % 100) / 100, index % 2 === 0 ? 'pass' : 'not_pass'));
+      const original = Array.prototype[Symbol.iterator];
+      let taken = 0;
+      Array.prototype[Symbol.iterator] = function counted(this: unknown[]) {
+        const inner = original.call(this);
+        return { next: () => { taken += 1; return inner.next(); }, [Symbol.iterator]() { return this; } } as IterableIterator<unknown>;
+      } as typeof original;
+      try { compareEloPredictions(entries); } finally { Array.prototype[Symbol.iterator] = original; }
+      return taken;
+    };
+    const small = steps(2_000);
+    const large = steps(4_000);
+    expect(small).toBeLessThan(2_000 * 20);
+    expect(large).toBeLessThan(small * 2.5);
+  });
+
   it('reports an empty sample as such and rejects impossible probabilities', () => {
     expect(compareEloPredictions([])).toMatchObject({ groups: [], mixedPolicyVersions: false });
     expect(() => compareEloPredictions([made(1.2, 'pass')])).toThrow(RangeError);
     expect(() => compareEloPredictions([made(Number.NaN, 'pass')])).toThrow(RangeError);
+  });
+});
+
+function administration(extra: Partial<EloAdministrationRow> = {}): EloAdministrationRow {
+  return {
+    exerciseId: 'x1', targetId: 't1', targetRevision: '1', level: 2, itemId: 'i1', itemVersion: 1, shownAt: '2026-01-01T00:00:00.000Z', difficultyBand: 'intermediate',
+    itemDifficulty: { estimate: 1000, calibrated: false, itemAfter: null, itemDelta: null }, originalPrediction: 0.62,
+    prediction: { predictionId: 'pred-1', predictedAt: '2026-01-01T00:00:00.000Z', learnerRating: 1000, observations: 0, guessingProbability: 0.25, policyVersion: 'elo-v1' },
+    grade: 'pass', eloScore: 1, state: 'applied', predictionUsedForUpdate: null, ratingBefore: 1000, ratingAfter: 1010, delta: 10, ...extra,
+  };
+}
+
+describe('calibrationCaseOf', () => {
+  const context = { domain: 'databases', reviewerVersion: null, evaluationFailed: false, evidenceInvalid: false };
+
+  it('takes the prediction saved before the answer, never the one an update used, and the score Elo used as the outcome', () => {
+    expect(calibrationCaseOf(administration({ predictionUsedForUpdate: 0.9 }), context)).toEqual({
+      predictionId: 'pred-1', originalPrediction: 0.62, level: 2, domain: 'databases', policyVersion: 'elo-v1', reviewerVersion: null, outcome: 'pass',
+    });
+    expect(calibrationCaseOf(administration({ eloScore: 0, grade: 'fail', delta: -10 }), context)?.outcome).toBe('not_pass');
+  });
+
+  it('is no case at all while the answer is not evaluated, and a missing update once there is an evidence without one', () => {
+    expect(calibrationCaseOf(administration({ state: 'pending', grade: null, eloScore: null }), context)).toBeNull();
+    expect(calibrationCaseOf(administration({ state: 'pending', grade: 'pass', eloScore: null }), context)?.outcome).toBe('missing_update');
+  });
+
+  it('keeps a contested or invalidated evidence invalid, a failure of the system or an empty answer unmeasurable, and an update that did not happen missing', () => {
+    const skipped = (reason: string) => calibrationCaseOf(administration({ state: 'skipped', reason, eloScore: null }), context)?.outcome;
+    expect(skipped('contested')).toBe('invalid_evidence');
+    expect(skipped('invalidated')).toBe('invalid_evidence');
+    for (const reason of ['technical_failure', 'empty', 'off_topic']) expect(skipped(reason)).toBe('not_measurable');
+    for (const reason of ['duplicate', 'after_clarification', 'revision_mismatch', 'prediction_mismatch']) expect(skipped(reason)).toBe('missing_update');
+  });
+
+  it('reads a recalculation as the same trial: its figures decide the outcome, an excluded evidence leaves the sample as invalid and not as a failure', () => {
+    expect(calibrationCaseOf(administration({ state: 'recalculated', recalculationOutcome: 'recalculated', recalculationId: 'r1', eloScore: 1, original: { state: 'applied', eloScore: 1, predictionUsedForUpdate: null, ratingBefore: 1000, ratingAfter: 1010, delta: 10 } }), context)?.outcome).toBe('pass');
+    expect(calibrationCaseOf(administration({ state: 'recalculated', recalculationOutcome: 'excluded', excludedBecause: 'contested', recalculationId: 'r1', eloScore: null }), context)?.outcome).toBe('invalid_evidence');
+    expect(calibrationCaseOf(administration({ state: 'recalculated', recalculationOutcome: 'excluded', excludedBecause: 'technical_failure', recalculationId: 'r1', eloScore: null }), context)?.outcome).toBe('not_measurable');
+  });
+
+  it('carries the Reviewer configuration the evidence was judged under', () => {
+    expect(calibrationCaseOf(administration(), { ...context, reviewerVersion: 'reviewer-v1/aaaaaaaaaaaa' })?.reviewerVersion).toBe('reviewer-v1/aaaaaaaaaaaa');
+  });
+
+  it('counts an evaluation that ended in error as unmeasurable, and one still running as no case', () => {
+    const waiting = administration({ state: 'pending', grade: null, eloScore: null });
+    expect(calibrationCaseOf(waiting, { ...context, evaluationFailed: true })?.outcome).toBe('not_measurable');
+    expect(calibrationCaseOf(waiting, context)).toBeNull();
+  });
+
+  it('does not turn an update that was skipped, or never recorded, into a measured trial because a replay applied it', () => {
+    const replayed = { state: 'recalculated', recalculationOutcome: 'recalculated', recalculationId: 'r1', eloScore: 1 } as const;
+    const original = (state: 'applied' | 'skipped', reason?: string) => ({ original: { state, ...(reason ? { reason } : {}), eloScore: state === 'applied' ? 1 : null, predictionUsedForUpdate: null, ratingBefore: 1000, ratingAfter: 1000, delta: 0 } }) as const;
+    expect(calibrationCaseOf(administration({ ...replayed, ...original('skipped', 'revision_mismatch') }), context)?.outcome).toBe('missing_update');
+    expect(calibrationCaseOf(administration({ ...replayed }), context)?.outcome).toBe('missing_update');
+    expect(calibrationCaseOf(administration({ ...replayed, ...original('applied') }), context)?.outcome).toBe('pass');
+  });
+
+  it('classifies a contested evidence as invalid whatever the reason the update was skipped for', () => {
+    const contested = { ...context, evidenceInvalid: true };
+    expect(calibrationCaseOf(administration({ state: 'skipped', reason: 'off_topic', eloScore: null }), contested)?.outcome).toBe('invalid_evidence');
+    expect(calibrationCaseOf(administration({ state: 'recalculated', recalculationOutcome: 'excluded', excludedBecause: 'off_topic', recalculationId: 'r1', eloScore: null }), contested)?.outcome).toBe('invalid_evidence');
+    expect(calibrationCaseOf(administration({ state: 'skipped', reason: 'off_topic', eloScore: null }), context)?.outcome).toBe('not_measurable');
   });
 });

@@ -1,6 +1,6 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
-import { calculateEloPrediction, recordSelection, selectProductiveExercise, type Evidence, type ExerciseItem, type SelectionHelp } from '@mentat/engine';
+import { calculateEloPrediction, recordSelection, recordSelectionBlock, selectProductiveExercise, type Evidence, type ExerciseItem, type SelectionHelp } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { readCurrentEloState } from './elo-state';
 import { calculateProjectLearning, readEvidenceValidityEvents, readProjectEvidence, readTargetMemory } from './learning-progress';
@@ -28,6 +28,13 @@ interface AdministrationInput {
   assessmentRunId?: string;
   /** What the Tutor's `exercise` action quoted from the learner; the code checks the quote, the Tutor's word is not a signal. */
   learnerRequest?: { kind: 'more_challenge' | 'consolidate' | 'less_load'; quote: string };
+}
+
+type ContinuationIntent = Pick<AdministrationInput, 'assessmentRunId' | 'testOut' | 'learnerRequest'>;
+
+/** What a continuation delivers once its item is ready: the run it belongs to, a test-out, the learner's quoted request. */
+function continuationIntent(request: ContinuationIntent): string {
+  return JSON.stringify([request.assessmentRunId ?? null, request.testOut === true, request.learnerRequest ? [request.learnerRequest.kind, request.learnerRequest.quote] : null]);
 }
 
 export async function administerExercise(pool: Pool, input: AdministrationInput): Promise<CommandOutcome> {
@@ -121,14 +128,15 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     if (decision.status !== 'blocked' && decision.preparation && !input.preparationCompleted) {
       preparationWorkId = await requestExercisePreparation(scope.client, { ...input, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand });
       if (preparationWorkId) {
-        // The shared preparation keeps one continuation. Another running flow already owns it (an ordinary request, or another
-        // assessment run): accepting here would never deliver this flow's question. A stopped run's continuation is dead and is replaced.
+        // The shared preparation keeps one continuation. Another running flow already owns it with another intent (an ordinary request, a
+        // test-out, a learner's quoted request, another assessment run): accepting here would never deliver what this flow asked for.
+        // A stopped run's continuation is dead and is replaced.
         let takeOver = false;
         if (decision.status === 'preparation_required') {
-          const holder = await scope.client.query<{ administration_request: { assessmentRunId?: string } | null }>('SELECT administration_request FROM exercise_preparations WHERE work_id=$1 FOR UPDATE', [preparationWorkId]);
+          const holder = await scope.client.query<{ administration_request: ContinuationIntent | null }>('SELECT administration_request FROM exercise_preparations WHERE work_id=$1 FOR UPDATE', [preparationWorkId]);
           const held = holder.rows[0]?.administration_request;
-          const heldRunId = held?.assessmentRunId ?? null;
-          if (held && heldRunId !== (input.assessmentRunId ?? null)) {
+          if (held && continuationIntent(held) !== continuationIntent(input)) {
+            const heldRunId = held.assessmentRunId ?? null;
             takeOver = heldRunId !== null && (await scope.client.query("SELECT 1 FROM assessment_runs WHERE id=$1 AND status='running'", [heldRunId])).rowCount === 0;
             if (!takeOver) return { kind: 'conflict', conflictType: 'exercise_preparation_in_progress', factId: preparationWorkId, message: 'Lo stesso esercizio è già in preparazione per un’altra richiesta: riprova quando sarà pronto.' };
           }
@@ -136,6 +144,10 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
         const event = await appendProjectEvent(scope.client, { projectId: input.projectId, sessionId, type: 'exercise_preparation_requested', now: input.now, causedBy, refs: { workId: preparationWorkId }, data: { workId: preparationWorkId, targetId: target.id, level, status: 'pending' } });
         if (decision.status === 'preparation_required') {
           await scope.client.query(`UPDATE exercise_preparations SET administration_request=${takeOver ? '$2::jsonb' : 'COALESCE(administration_request,$2::jsonb)'} WHERE work_id=$1`, [preparationWorkId, JSON.stringify({ accountId: input.accountId, projectId: input.projectId, commandId: input.commandId, targetId: target.id, level, sessionId, ...(input.assessmentRunId ? { assessmentRunId: input.assessmentRunId } : {}),
+            // A test-out stays one when the worker administers the prepared item: the reading counts its pass as demonstrated knowledge.
+            ...(input.testOut ? { testOut: true } : {}),
+            // The quoted request travels with the continuation: the worker selects again when the item is ready, and the code checks the quote again then.
+            ...(input.learnerRequest ? { learnerRequest: input.learnerRequest } : {}),
             ...(input.tutorTurnId ? { tutorTurnId: input.tutorTurnId, conceptId: input.conceptId, causedBy } : {}) })]);
           const receipt = { status: 'accepted', commandId: input.commandId, projectId: input.projectId, workId: preparationWorkId, refs: { workId: preparationWorkId }, seq: event.seq, acceptedAt: input.now.toISOString() };
           if (storeReceipt) await storeCommand(scope, receipt, event.seq, preparationWorkId);
@@ -143,6 +155,8 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
         }
       }
     }
+    // The continuation of a preparation selects again; a block it meets is a decision of its own, kept as the Tutor's probe keeps it.
+    if (decision.status === 'blocked' && input.preparationCompleted && input.tutorTurnId && sessionId) await storeSelectionBlock(scope.client, { projectId: input.projectId, sessionId, tutorTurnId: input.tutorTurnId, now: input.now }, target, level, decision, false);
     if (decision.status !== 'selected') {
       return { kind: 'conflict', conflictType: 'exercise_unavailable', factId: input.projectId, message: decision.status === 'blocked' && decision.reason === 'no_new_item'
         ? 'Nessun nuovo esercizio: il target ha già le evidenze richieste a questo livello. Si passa ad altro.'
@@ -153,9 +167,9 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     const prediction = calculateEloPrediction({ predictionId: randomUUID(), predictedAt: input.now.toISOString(), item,
       difficultyBand: item.difficultyBand === 'hard' ? 'difficult' : item.difficultyBand, ...(ratingState ? { ratingState } : {}) });
     await scope.client.query(
-      `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, snapshot_id, shown_at, selection_decision, elo_prediction, session_id, target_statement, assessment_run_id, tutor_turn_id)
-       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14)`,
-      [exerciseId, input.accountId, input.projectId, JSON.stringify(item), target.id, target.revision, item.snapshotId ?? null, input.now, JSON.stringify(recordSelection(decision)), JSON.stringify(prediction), sessionId, target.statement, input.assessmentRunId ?? null, input.tutorTurnId ?? null],
+      `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, snapshot_id, shown_at, selection_decision, elo_prediction, session_id, target_statement, assessment_run_id, tutor_turn_id, test_out)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11, $12, $13, $14, $15)`,
+      [exerciseId, input.accountId, input.projectId, JSON.stringify(item), target.id, target.revision, item.snapshotId ?? null, input.now, JSON.stringify(recordSelection(decision)), JSON.stringify(prediction), sessionId, target.statement, input.assessmentRunId ?? null, input.tutorTurnId ?? null, input.testOut === true],
     );
     const view = await buildExerciseView(scope.client, exerciseId);
     if (!view) throw new Error('Administration disappeared');
@@ -165,22 +179,63 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
     return { kind: 'completed', receipt, queueWorkId: null };
 }
 
+type BlockedDecision = Extract<Awaited<ReturnType<typeof decideAdministration>>['decision'], { status: 'blocked' }>;
+
+/**
+ * Keeps the decision of a block as a fact of its own (no administration holds it), once per turn and reason. Caller holds the project lock:
+ * an erase that ran before the lock was taken has already changed what the decision was computed from, one that comes after redacts the row.
+ * With `requireCurrentTurn` the row is kept only if the Tutor turn that asked is still the one the project waits for.
+ */
+async function storeSelectionBlock(client: CommandScope['client'], input: { projectId: string; sessionId: string; tutorTurnId?: string | undefined; now: Date }, target: { id: string; revision: string }, level: 1 | 2 | 3, decision: BlockedDecision, requireCurrentTurn: boolean): Promise<void> {
+  if (requireCurrentTurn && input.tutorTurnId) {
+    const current = await client.query(
+      `SELECT 1 FROM tutor_turns t JOIN projects p ON p.id = t.project_id JOIN learning_sessions s ON s.id = t.session_id
+       WHERE t.id = $1 AND t.status IN ('accepted', 'running') AND p.activation_version = t.activation_version AND s.status = 'active'`, [input.tutorTurnId]);
+    if (!current.rowCount) return;
+  }
+  await client.query(
+    `INSERT INTO exercise_selection_blocks (id, project_id, session_id, tutor_turn_id, target_id, target_revision, level, reason, decision, decided_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10) ON CONFLICT (tutor_turn_id, target_id, target_revision, level, reason) WHERE tutor_turn_id IS NOT NULL DO NOTHING`,
+    [randomUUID(), input.projectId, input.sessionId, input.tutorTurnId ?? null, target.id, target.revision, level, decision.reason, JSON.stringify(recordSelectionBlock(decision)), input.now],
+  );
+}
+
 /**
  * Whether an `exercise` action on this target and level would administer an item (now or after the interactive preparation it
- * starts). Runs the real selection without taking locks or writing anything: no item, work or event is left behind.
+ * starts). Runs the real selection: no item, work or event is left behind. A block is the one thing it keeps, as the decision it took
+ * (`exercise_selection_blocks`): the refused exercise has no administration to hold it. The decision is computed and kept under the lock
+ * of the project, the one an erase takes, and only while the Tutor turn that asked is still current.
  */
-export async function probeExerciseAdministration(pool: Pool, input: Omit<AdministrationInput, 'commandId'> & { conceptId: string; sessionId: string }): Promise<{ available: true } | { available: false; reason: string }> {
+export async function probeExerciseAdministration(pool: Pool, input: Omit<AdministrationInput, 'commandId'> & { conceptId: string; sessionId: string; tutorTurnId?: string }): Promise<{ available: true } | { available: false; reason: string }> {
   const client = await pool.connect();
   try {
-    const commandId = randomUUID();
-    const decided = await decideAdministration(client, { ...input, commandId });
-    if (decided.conflict) return { available: false, reason: decided.conflict.conflictType };
-    const { decision, target, level, roadmapVersion } = decided;
-    if (decision.status === 'selected') return { available: true };
-    if (decision.status === 'preparation_required' && decision.preparation
-      && await requestExercisePreparation(client, { ...input, commandId, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand, dryRun: true })) return { available: true };
-    return { available: false, reason: decision.status === 'blocked' ? decision.reason : 'verification_unavailable' };
+    // Most probes end without a block and write nothing: they read without a lock. A block is decided again under the lock, which is what it keeps.
+    const first = await probeDecision(client, input);
+    if (!first.blocked) return first.outcome;
+    await client.query('BEGIN');
+    try {
+      await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [input.projectId]);
+      const locked = await probeDecision(client, input);
+      if (locked.blocked) await storeSelectionBlock(client, input, locked.blocked.target, locked.blocked.level, locked.blocked.decision, true);
+      await client.query('COMMIT');
+      return locked.outcome;
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    }
   } finally {
     client.release();
   }
+}
+
+async function probeDecision(client: CommandScope['client'], input: Omit<AdministrationInput, 'commandId'> & { conceptId: string; sessionId: string }): Promise<{ outcome: { available: true } | { available: false; reason: string }; blocked?: { decision: BlockedDecision; target: { id: string; revision: string }; level: 1 | 2 | 3 } }> {
+  const commandId = randomUUID();
+  const decided = await decideAdministration(client, { ...input, commandId });
+  if (decided.conflict) return { outcome: { available: false, reason: decided.conflict.conflictType } };
+  const { decision, target, level, roadmapVersion } = decided;
+  if (decision.status === 'selected') return { outcome: { available: true } };
+  if (decision.status === 'preparation_required' && decision.preparation
+    && await requestExercisePreparation(client, { ...input, commandId, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand, dryRun: true })) return { outcome: { available: true } };
+  if (decision.status === 'blocked') return { outcome: { available: false, reason: decision.reason }, blocked: { decision, target, level } };
+  return { outcome: { available: false, reason: 'verification_unavailable' } };
 }

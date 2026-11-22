@@ -112,6 +112,10 @@ export interface ExerciseSelectionDecision {
   readonly availability: SelectionAvailability | null;
   readonly ruleApplied: SelectionRule;
   readonly notes: readonly ExerciseSelectionNote[];
+  /** Whether the memory review of the target was due: the notes only tell the cases in which it changed nothing. Absent when the policy stopped before looking at it. */
+  readonly recallDue?: boolean;
+  /** Whether no hard item the learner has never seen was eligible (the ceiling). Absent when the policy stopped before looking at the pool. */
+  readonly hardCeiling?: boolean;
 }
 
 export type ExerciseSelectionResult = ExerciseSelectionDecision & (
@@ -211,11 +215,14 @@ function mostRecentlyUsedAt(evidence: readonly Evidence[]): Map<string, number> 
   return byItem;
 }
 
+/** An item never shown comes first (one shown without an outcome has no evidence date, but it is not new); then the least recently used. */
 function chooseLeastRecent(
   candidates: readonly ExerciseSelectionItem[],
   usedAt: ReadonlyMap<string, number>,
+  seen: ReadonlySet<string>,
 ): ExerciseSelectionItem {
   return [...candidates].sort((left, right) =>
+    Number(seen.has(left.item.itemId)) - Number(seen.has(right.item.itemId)) ||
     (usedAt.get(left.item.itemId) ?? Number.NEGATIVE_INFINITY) -
       (usedAt.get(right.item.itemId) ?? Number.NEGATIVE_INFINITY) ||
     compareIds(left.item.itemId, right.item.itemId),
@@ -373,6 +380,8 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     availability,
     ruleApplied,
     notes,
+    recallDue: reviewDue,
+    hardCeiling: atCeiling,
   });
   const backgroundBlocked = input.blockedPreparations.bands.includes(requestedBand);
   // A direct request (a check, a test-out) is not the Tutor's escalation: when nothing else is eligible it is served as before, with a new item.
@@ -408,6 +417,7 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
   const candidate = chooseLeastRecent(
     candidates.filter(({ item }) => item.difficultyBand === selectedBand),
     mostRecentlyUsedAt(input.evidence),
+    seen,
   );
 
   return {
@@ -419,6 +429,17 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     selectedBand,
     preparation: fallback && !satisfied && !backgroundBlocked ? prepare('background') : null,
   };
+}
+
+/**
+ * The decision of a block, as it is kept when no administration exists: the same audit fields as a selection, the reason of the block, and
+ * never an item or the observed Elo (which stays out of every view; a block has no administration to hold it).
+ */
+export type ExerciseSelectionBlockRecord = Omit<ExerciseSelectionDecision, 'observedEloRating'> & { readonly blockedReason: Extract<ExerciseSelectionResult, { status: 'blocked' }>['reason'] };
+export function recordSelectionBlock(result: Extract<ExerciseSelectionResult, { status: 'blocked' }>): ExerciseSelectionBlockRecord {
+  const record: Record<string, unknown> = { ...result, blockedReason: result.reason };
+  for (const field of ['status', 'reason', 'observedEloRating']) delete record[field];
+  return record as unknown as ExerciseSelectionBlockRecord;
 }
 
 /** The decision as it is stored with an administration: the audit fields and the chosen item by identity, never the item content. */

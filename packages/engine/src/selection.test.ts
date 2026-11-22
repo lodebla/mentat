@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   PRODUCTIVE_DIFFICULTY_POLICY_VERSION,
+  recordSelectionBlock,
   selectProductiveExercise,
 } from './index.js';
 import type {
@@ -480,6 +481,15 @@ describe('selectProductiveExercise', () => {
     // The last pass was declared easy on a hard item: the policy wants a hard item the learner has not seen.
     const easyPassOnHard = evidence({ id: 'hard-pass', poolItemId: 'hard-old', verdict: 'pass', perceivedDifficulty: 'easy' });
 
+    it('prefers a hard item never shown over one shown without an outcome, whatever their identifiers', () => {
+      const result = selectProductiveExercise(input({
+        items: [item('hard-old', 'hard'), item('a-shown', 'hard'), item('z-new', 'hard')],
+        evidence: [easyPassOnHard],
+        seenItemIds: ['hard-old', 'a-shown'],
+      }));
+      expect(result).toMatchObject({ status: 'selected', selectedBand: 'hard', candidate: { itemId: 'z-new' } });
+    });
+
     it('prefers a hard item never seen over the ones already used', () => {
       const result = selectProductiveExercise(input({
         items: [item('hard-old', 'hard'), item('hard-new', 'hard'), item('middle', 'intermediate')],
@@ -522,6 +532,26 @@ describe('selectProductiveExercise', () => {
       expect(selectProductiveExercise(input({ ...satisfied, items: [item('hard-old', 'hard')] }))).toMatchObject({
         status: 'blocked', reason: 'no_new_item', availability: 'no_new_item',
       });
+    });
+
+    it('records a block as it records a selection: the audit fields and the reason, with no item and no Elo', () => {
+      const blocked = selectProductiveExercise(input({ targetNeedsEvidence: false, evidence: [easyPassOnHard], items: [item('hard-old', 'hard')] }));
+      if (blocked.status !== 'blocked') throw new Error('The decision was expected to block.');
+      const record = recordSelectionBlock(blocked);
+      expect(record).toMatchObject({ policyVersion: PRODUCTIVE_DIFFICULTY_POLICY_VERSION, targetId: 'target-1', availability: 'no_new_item', ruleApplied: blocked.ruleApplied, notes: ['no_new_item'], blockedReason: 'no_new_item' });
+      expect(record).not.toHaveProperty('status');
+      expect(record).not.toHaveProperty('reason');
+      expect(record).not.toHaveProperty('observedEloRating');
+      expect(record.recentEvidenceIds).toEqual(blocked.recentEvidenceIds);
+    });
+
+    it('records the two signals its notes cannot tell: whether the review was due and whether the hard ceiling was reached', () => {
+      const ceiling = selectProductiveExercise(input({ items: [item('hard-old', 'hard'), item('middle', 'intermediate')], evidence: [easyPassOnHard] }));
+      expect(ceiling).toMatchObject({ hardCeiling: true, recallDue: false });
+      const open = selectProductiveExercise(input({ items: [item('hard-old', 'hard'), item('hard-new', 'hard'), item('middle', 'intermediate')], evidence: [easyPassOnHard] }));
+      expect(open).toMatchObject({ hardCeiling: false });
+      const due = selectProductiveExercise(input({ items: [item('recall', 'intermediate', { memoryMeasurement: 'recall' }), item('plain', 'intermediate')], memory: { status: 'scheduled', targetId: 'target-1', targetRevision: '1', dueAt: '2026-11-12T11:59:00.000Z', lastRecallAt: '2026-10-12T12:00:00.000Z', supportEvidenceIds: ['memory-evidence'], schedulerVersion: 'fsrs-v1' } }));
+      expect(due).toMatchObject({ recallDue: true });
     });
 
     it('serves a direct request as before even when the target is satisfied: only the Tutor study stops at the ceiling', () => {

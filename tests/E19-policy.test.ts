@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ExerciseSelectionRecord } from '../packages/contract/src/index';
-import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
+import { createDatabase, probeExerciseAdministration, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -28,6 +28,12 @@ const made = new Map<string, ItemInfo>();
 let recallCounter = 0;
 /** While set, the generator fails every preparation for this band (a failed preparation is not retried by the code). */
 let failBand: string | null = null;
+/** While set, the controlled provider holds its answers (the generator's drafts, the Tutor's turns) until the gate opens. */
+let generatorGate: Promise<void> | null = null;
+let generatorHeld = 0;
+let tutorGate: Promise<void> | null = null;
+let tutorHeld = 0;
+const gate = () => { let open!: () => void; const promise = new Promise<void>((resolve) => { open = resolve; }); return { promise, open }; };
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -153,8 +159,9 @@ describe('E19 policy over the real signals of the trial', () => {
     server = createServer((request, response) => {
       let body = '';
       request.on('data', (chunk: Buffer) => { body += chunk.toString('utf8'); });
-      request.on('end', () => {
+      request.on('end', async () => {
         const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
+        if (input.model === 'tutor' && tutorGate) { tutorHeld += 1; await tutorGate; }
         let name = input.tools[0]!.function.name;
         const content = input.messages.findLast((entry) => entry.role === 'user')!.content;
         const preparation: Partial<PreparationRequest> = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
@@ -176,6 +183,7 @@ describe('E19 policy over the real signals of the trial', () => {
           output = next.args;
         }
         else if (name === 'submit_exercise_draft') {
+          if (generatorGate) { generatorHeld += 1; await generatorGate; }
           if (failBand !== null && (preparation.difficultyBand ?? 'intermediate') === failBand) { response.writeHead(500); response.end('provider unavailable'); return; }
           output = { item: itemFor(preparation as PreparationRequest) };
         }
@@ -224,6 +232,12 @@ describe('E19 policy over the real signals of the trial', () => {
     const second = (await propose(id, 'Avanti con la prossima.', 1))!;
     expect(await selectionOf(id, second)).toMatchObject({ ruleApplied: 'easy_pass_increases_band', requestedBand: 'hard', selectedBand: 'intermediate', availability: 'band_unavailable', notes: ['difficulty_band_unavailable'] });
     expect((await selectionOf(id, second)).recentEvidenceIds).toHaveLength(1);
+    // I06: the fallback is told in words, and the explanation does not name the rating that was recorded.
+    await enableTesterView();
+    const fallback = await client.getTesterSelection(id, second);
+    expect(fallback.steps.find((step) => step.kind === 'availability')).toMatchObject({ rule: 'band_availability', applied: true, text: expect.stringMatching(/non disponibile/i) });
+    expect(fallback.steps.find((step) => step.kind === 'band')).toMatchObject({ rule: 'easy_pass_increases_band', applied: true });
+    expect(JSON.stringify(fallback)).not.toMatch(/\belo\b|rating/i);
     items.push(await itemOf(id, second));
     await eventually(() => preparations(id, 'hard'), (rows) => rows.length === 1, 'The hard preparation was not requested.');
 
@@ -400,6 +414,33 @@ describe('E19 policy over the real signals of the trial', () => {
     expect(selection.notes).not.toContain('recall_not_measured');
     expect(made.get(selection.candidateItemId!)).toMatchObject({ level: 2, recall: true });
     expect(selection.candidateItemId).not.toBe(scheduled);
+    // I06: the due review and the request are both read as applied, in the stored order.
+    await enableTesterView();
+    const explained = await client.getTesterSelection(id, requested);
+    expect(explained.steps.find((step) => step.kind === 'recall')).toMatchObject({ rule: 'recall_due', applied: true });
+    expect(explained.steps.find((step) => step.kind === 'learner_request')).toMatchObject({ rule: 'learner_request', applied: true, text: expect.stringContaining('più sfida') });
+    await answer(id, requested, { correct: true, difficulty: 'effortful' });
+    // The pass rescheduled the review: it is due again past the new date.
+    const rescheduled = await database.pool.query<{ memory: { dueAt: string } }>("SELECT memory FROM target_memory_states WHERE project_id=$1 AND target_id='t1'", [id]);
+    now = new Date(new Date(rescheduled.rows[0]!.memory.dueAt).getTime() + DAY);
+    await environment.restart();
+    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+    // The clock moved past the session that was open: sign in again.
+    await client.login({ identifier: 'e19-policy@example.test', password: 'a-long-e19-policy-password' });
+    await enableTesterView();
+
+    // With no item left that measures recall, the review is declared not measured, and an ordinary item is administered.
+    const recallItems = (await database.pool.query<{ item_id: string; level: number }>("SELECT item_id, level FROM exercise_preparations WHERE project_id=$1 AND status='admitted' AND target_id='t1' AND level=2 AND item_id IS NOT NULL", [id])).rows.filter((row) => made.get(row.item_id)?.recall);
+    for (const row of recallItems) {
+      await database.pool.query(
+        `INSERT INTO exercise_item_retirements (project_id, item_id, work_id, reason, note, target_id, target_revision, level, retired_at)
+         SELECT project_id, item_id, work_id, 'manual', 'test', target_id, target_revision, level, now() FROM exercise_preparations WHERE project_id=$1 AND status='admitted' AND item_id=$2`, [id, row.item_id]);
+    }
+    const ordinary = await propose(id, 'Un altro ripasso, grazie.', 2);
+    expect(ordinary).not.toBeNull();
+    expect((await selectionOf(id, ordinary!)).notes).toContain('recall_not_measured');
+    const unmeasured = await client.getTesterSelection(id, ordinary!);
+    expect(unmeasured.steps.find((step) => step.kind === 'recall')).toMatchObject({ rule: 'recall_due', applied: false, text: expect.stringMatching(/richiamo non misurato/i) });
   }, 1_200_000);
   it('erases from the other sessions the evidence and the quoted words of an erased session, in the stored decision, its view and the events', async () => {
     const { id, sessionId: erased } = await newProject('Cancellazione mirata');
@@ -428,5 +469,347 @@ describe('E19 policy over the real signals of the trial', () => {
       [id, `%${evidenceId}%`, '%sfida davvero%'],
     );
     expect(Number(copies.rows[0]!.count)).toBe(0);
+  }, 900_000);
+
+  /** The learner quotes, in a second session, words written in the first one; returns the second exercise and the erased session. */
+  async function quoteAcrossSessions(topic: string, say: (id: string) => Promise<void>, quote: string): Promise<{ id: string; erased: string; second: string }> {
+    const { id, sessionId: erased } = await newProject(topic);
+    await say(id);
+    const away = await focusOf(id);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'subquery' });
+    const back = await focusOf(id);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: back.activationVersion, nodeId: 'joins' });
+    const second = (await propose(id, 'Riprendiamo da qui.', 1, { kind: 'more_challenge', quote }))!;
+    expect(await selectionOf(id, second)).toMatchObject({ learnerRequest: { status: 'verified', quote } });
+    return { id, erased, second };
+  }
+  const copiesOf = async (id: string, needle: string): Promise<number> => Number((await database.pool.query<{ count: string }>(
+    `SELECT count(*) FROM (
+       SELECT data::text AS t FROM project_events WHERE project_id=$1
+       UNION ALL SELECT selection_decision::text FROM exercise_administrations WHERE project_id=$1
+       UNION ALL SELECT raw_output::text FROM provider_attempts WHERE tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id=$1)
+       UNION ALL SELECT decision::text FROM exercise_selection_blocks WHERE project_id=$1
+       UNION ALL SELECT administration_request::text FROM exercise_preparations WHERE project_id=$1
+     ) copies WHERE t LIKE $2`, [id, `%${needle}%`])).rows[0]!.count);
+
+  it('erases a quote the verification accepted through its normalization (punctuation, spaces and case), not only a literal substring', async () => {
+    const { id, erased, second } = await quoteAcrossSessions('Cancellazione normalizzata', (project) => converse(project, 'Mi serve  PIÙ,   sfida davvero!', ask), 'più sfida davvero');
+    expect(await environment.runCli(['erase', '--session', erased])).toBe('Session erased.');
+    expect(JSON.stringify(await selectionOf(id, second))).not.toContain('sfida davvero');
+    expect(await copiesOf(id, 'sfida davvero')).toBe(0);
+  }, 900_000);
+
+  it('erases the quote from the Tutor outputs kept by the attempts of the surviving sessions, and keeps measures, costs and identity of the call', async () => {
+    const { id, erased } = await quoteAcrossSessions('Cancellazione output', (project) => converse(project, 'Vorrei una sfida davvero più alta.', ask), 'sfida davvero più alta');
+    const kept = async () => (await database.pool.query<{ model_config_id: string; status: string; raw_output: { action: string; args: { learnerRequest?: { quote: string } } } | null; token_usage: unknown }>(
+      "SELECT model_config_id, status, raw_output, token_usage FROM provider_attempts WHERE tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id=$1) AND raw_output->>'action'='exercise' AND raw_output->'args'->'learnerRequest' IS NOT NULL", [id])).rows;
+    const before = await kept();
+    expect(before.length).toBeGreaterThan(0);
+    expect(await environment.runCli(['erase', '--session', erased])).toBe('Session erased.');
+    expect(await copiesOf(id, 'sfida davvero')).toBe(0);
+    const after = await kept();
+    expect(after.map((row) => ({ model: row.model_config_id, status: row.status, tokens: row.token_usage, action: row.raw_output?.action, kind: (row.raw_output?.args.learnerRequest as { kind?: string } | undefined)?.kind })))
+      .toEqual(before.map((row) => ({ model: row.model_config_id, status: row.status, tokens: row.token_usage, action: row.raw_output?.action, kind: (row.raw_output?.args.learnerRequest as { kind?: string } | undefined)?.kind })));
+    expect(after.every((row) => row.raw_output?.args.learnerRequest?.quote === 'cancellato su richiesta')).toBe(true);
+  }, 900_000);
+
+  it('erases a quote of a message the exercise return turn delivered (collected before the exercises of the session cascade away)', async () => {
+    const { id, erased } = await (async () => {
+      const project = await newProject('Cancellazione messaggio accodato');
+      const first = (await propose(project.id, null, 1))!;
+      await answer(project.id, first, { correct: true, difficulty: 'easy' });
+      await converse(project.id, 'Alla fine vorrei una sfida davvero più alta.', ask);
+      // The state a message reaches when it waits through the evaluation: the turn that answers the outcome takes it over, and owns it. The
+      // exercises of the session cascade away together with that turn and its entries.
+      const owned = await database.pool.query(
+        "UPDATE tutor_entries SET turn_id = (SELECT id FROM tutor_turns WHERE exercise_id = $2 LIMIT 1) WHERE project_id = $1 AND author = 'learner' AND text LIKE 'Alla fine%'", [project.id, first]);
+      expect(owned.rowCount).toBe(1);
+      return { id: project.id, erased: project.sessionId };
+    })();
+    const away = await focusOf(id);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'subquery' });
+    const back = await focusOf(id);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: back.activationVersion, nodeId: 'joins' });
+    const second = (await propose(id, 'Riprendiamo da qui.', 1, { kind: 'more_challenge', quote: 'sfida davvero più alta' }))!;
+    expect(await selectionOf(id, second)).toMatchObject({ learnerRequest: { status: 'verified' } });
+    expect(await environment.runCli(['erase', '--session', erased])).toBe('Session erased.');
+    expect(JSON.stringify(await selectionOf(id, second))).not.toContain('sfida davvero');
+    expect(await copiesOf(id, 'sfida davvero')).toBe(0);
+  }, 900_000);
+
+  /** Takes every admitted level 1 item of t1 out of the pool (a retirement is a fact the selection already honours). */
+  async function retireLevelOneItems(id: string): Promise<void> {
+    await database.pool.query(
+      `INSERT INTO exercise_item_retirements (project_id, item_id, work_id, reason, note, target_id, target_revision, level, retired_at)
+       SELECT project_id, item_id, work_id, 'manual', 'test', target_id, target_revision, level, now() FROM exercise_preparations
+       WHERE project_id=$1 AND status='admitted' AND target_id='t1' AND level=1 AND item_id IS NOT NULL`, [id]);
+  }
+  const blocksOf = async (id: string) => (await database.pool.query<{ tutor_turn_id: string | null; session_id: string | null; decision: Record<string, unknown> }>(
+    'SELECT tutor_turn_id, session_id, decision FROM exercise_selection_blocks WHERE project_id=$1 ORDER BY seq, id', [id])).rows;
+
+  it('keeps the learner request through the preparation that follows: a verified request frees the block and the exercise is administered with that decision', async () => {
+    const { id } = await newProject('Richiesta nella preparazione');
+    const first = (await propose(id, null, 1))!;
+    await answer(id, first, { correct: false, difficulty: 'very_hard' });
+    const second = (await propose(id, 'Un altro tentativo.', 1))!;
+    await answer(id, second, { correct: false, difficulty: 'very_hard' });
+    // Two non-passes: blocked. Nothing in the pool is eligible any more, so the request asks for a preparation instead of an immediate item.
+    await retireLevelOneItems(id);
+    // The generator is held: the preparation is still pending when the Tutor turn ends, so the refusal is observed and not raced.
+    const hold = gate();
+    generatorGate = hold.promise;
+    generatorHeld = 0;
+    try {
+      expect(await propose(id, 'Vorrei qualcosa di più leggero, per favore.', 1, { kind: 'less_load', quote: 'qualcosa di più leggero' })).toBeNull();
+      await eventually(async () => generatorHeld, (held) => held >= 1, 'The interactive preparation did not reach the generator.');
+      expect(await exerciseCount(id)).toBe(2);
+    } finally {
+      generatorGate = null;
+      hold.open();
+    }
+    const administered = await eventually(async () => ((await client.getProject(id)).exercises ?? []), (rows) => rows.length === 3, 'The prepared exercise was not administered.');
+    const selection = await selectionOf(id, administered[2]!.exerciseId);
+    expect(selection).toMatchObject({ ruleApplied: 'learner_less_load', requestedBand: 'easy', learnerRequest: { status: 'verified', kind: 'less_load', quote: 'qualcosa di più leggero' } });
+    expect(selection.notes).toContain('persistent_error_cleared_by_request');
+  }, 900_000);
+
+  /** The tester view of the account, enabled and on: the reasons of the choices are read from it. */
+  async function enableTesterView(): Promise<void> {
+    const self = (await client.listAccounts()).find((account) => account.email === 'e19-policy@example.test')!;
+    await client.updateAccount(self.accountId, { testerViewEnabled: true });
+    await client.setTesterView({ active: true });
+  }
+
+  /** The active session after leaving the node and coming back: a new session, with the earlier ones still on record. */
+  async function newSession(id: string): Promise<string> {
+    const away = await focusOf(id);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: away.activationVersion, nodeId: 'subquery' });
+    const back = await focusOf(id);
+    await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: back.activationVersion, nodeId: 'joins' });
+    return (await focusOf(id)).activeSessionId!;
+  }
+
+  /** Two non-passes in the first session, then a session that records a request, then a third that asks for it: returns the sessions and the evidence ids. */
+  async function twoNonPassesThenRequestElsewhere(topic: string): Promise<{ id: string; first: string; second: string; third: string; evidenceIds: string[] }> {
+    const { id, sessionId: first } = await newProject(topic);
+    await answer(id, (await propose(id, null, 1))!, { correct: false, difficulty: 'very_hard' });
+    await answer(id, (await propose(id, 'Un altro tentativo.', 1))!, { correct: false, difficulty: 'very_hard' });
+    const second = await newSession(id);
+    await converse(id, 'Vorrei qualcosa di più leggero davvero.', ask);
+    const third = await newSession(id);
+    const evidenceIds = (await database.pool.query<{ id: string }>('SELECT id FROM exercise_evidences WHERE project_id=$1', [id])).rows.map((row) => row.id);
+    expect(evidenceIds).toHaveLength(2);
+    return { id, first, second, third, evidenceIds };
+  }
+
+  const barrierKey = 190_019;
+  /** A block of the probe is held at its INSERT until the barrier is released: between the decision it computed and the row that keeps it. */
+  async function withInsertBarrier<T>(run: (release: () => Promise<void>, blocked: () => Promise<void>) => Promise<T>): Promise<T> {
+    await database.pool.query(`CREATE OR REPLACE FUNCTION fix2e19_barrier() RETURNS trigger AS $$ BEGIN PERFORM pg_advisory_lock(${barrierKey}); PERFORM pg_advisory_unlock(${barrierKey}); RETURN NEW; END $$ LANGUAGE plpgsql`);
+    await database.pool.query('CREATE TRIGGER fix2e19_barrier BEFORE INSERT ON exercise_selection_blocks FOR EACH ROW EXECUTE FUNCTION fix2e19_barrier()');
+    const holder = await database.pool.connect();
+    await holder.query('SELECT pg_advisory_lock($1)', [barrierKey]);
+    let released = false;
+    const release = async () => { if (!released) { released = true; await holder.query('SELECT pg_advisory_unlock($1)', [barrierKey]); } };
+    const blocked = async () => { await eventually(async () => Number((await database.pool.query<{ count: string }>("SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted AND objid=$1", [barrierKey])).rows[0]!.count), (count) => count >= 1, 'The probe did not reach its insert.'); };
+    try {
+      return await run(release, blocked);
+    } finally {
+      await release();
+      holder.release();
+      await database.pool.query('DROP TRIGGER IF EXISTS fix2e19_barrier ON exercise_selection_blocks');
+      await database.pool.query('DROP FUNCTION IF EXISTS fix2e19_barrier()');
+    }
+  }
+
+  it('saves the decision of a block under the lock of the project, so an erase that runs between its computation and its insert leaves no deleted id behind', async () => {
+    const { id, first, second, evidenceIds } = await twoNonPassesThenRequestElsewhere('Blocco e cancellazione concorrente');
+    expect(second).not.toBe(first);
+    const accountId = (await database.pool.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id=$1', [id])).rows[0]!.account_id;
+    const probe = () => probeExerciseAdministration(database.pool, { accountId, projectId: id, conceptId: 'joins', targetId: 't1', level: 1, sessionId: second, now: new Date() });
+    await withInsertBarrier(async (release, blocked) => {
+      const probing = probe();
+      await blocked();
+      const erasing = environment.runCli(['erase', '--session', first]);
+      // Either the erase is done (it did not wait for the probe) or it waits for the lock the probe holds.
+      await eventually(async () => {
+        const waiting = await database.pool.query<{ count: string }>("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND query ILIKE '%FOR UPDATE%'");
+        const settled = await Promise.race([erasing.then(() => true), delay(0).then(() => false)]);
+        return settled || Number(waiting.rows[0]!.count) >= 1;
+      }, (ready) => ready, 'The erase neither finished nor waited for the lock.');
+      await release();
+      expect(await probing).toMatchObject({ available: false, reason: 'persistent_error' });
+      expect(await erasing).toBe('Session erased.');
+    });
+    const rows = await blocksOf(id);
+    expect(rows).toHaveLength(1);
+    for (const evidenceId of evidenceIds) expect(JSON.stringify(rows)).not.toContain(evidenceId);
+    expect(await copiesOf(id, evidenceIds[0]!)).toBe(0);
+  }, 900_000);
+
+  it('does not keep the decision of a block asked by a Tutor turn that is no longer current', async () => {
+    const { id, second } = await twoNonPassesThenRequestElsewhere('Blocco di un turno concluso');
+    const accountId = (await database.pool.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id=$1', [id])).rows[0]!.account_id;
+    const turnId = (await database.pool.query<{ id: string }>("SELECT id FROM tutor_turns WHERE project_id=$1 AND status='completed' ORDER BY started_at LIMIT 1", [id])).rows[0]!.id;
+    expect(await probeExerciseAdministration(database.pool, { accountId, projectId: id, conceptId: 'joins', targetId: 't1', level: 1, sessionId: second, tutorTurnId: turnId, now: new Date() })).toMatchObject({ available: false, reason: 'persistent_error' });
+    expect(await blocksOf(id)).toEqual([]);
+  }, 900_000);
+
+  /** A request is verified against a message of the second session and its preparation is held; the second session is then erased. */
+  async function requestLostWhilePreparing(topic: string, extraMessage: string | null): Promise<{ id: string; third: string; release: () => void }> {
+    const { id, second, third } = await twoNonPassesThenRequestElsewhere(topic);
+    await retireLevelOneItems(id);
+    const hold = gate();
+    generatorGate = hold.promise;
+    generatorHeld = 0;
+    const release = () => { generatorGate = null; hold.open(); };
+    try {
+      expect(await propose(id, extraMessage ?? 'Mi aiuti con questo.', 1, { kind: 'less_load', quote: 'qualcosa di più leggero' })).toBeNull();
+      await eventually(async () => generatorHeld, (held) => held >= 1, 'The interactive preparation did not reach the generator.');
+      expect(await copiesOf(id, 'qualcosa di più leggero')).toBeGreaterThan(0);
+      // A message written while the exercise is being prepared waits in the queue.
+      const focus = await focusOf(id);
+      await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion, text: 'Intanto scrivo ancora una cosa.' });
+      expect(await environment.runCli(['erase', '--session', second])).toBe('Session erased.');
+    } catch (error) {
+      release();
+      throw error;
+    }
+    return { id, third, release };
+  }
+  const pendingPreparations = async (id: string) => Number((await database.pool.query<{ count: string }>("SELECT count(*) FROM exercise_preparations WHERE project_id=$1 AND status='pending'", [id])).rows[0]!.count);
+  const queuedMessages = async (id: string) => Number((await database.pool.query<{ count: string }>("SELECT count(*) FROM tutor_entries WHERE project_id=$1 AND author='learner' AND delivery_status='queued'", [id])).rows[0]!.count);
+
+  it('does not carry the erased request into the continuation: the placeholder is no quote, even if a surviving message says the same words', async () => {
+    const { id, release } = await requestLostWhilePreparing('Continuazione senza segnaposto', 'Scrivo cancellato su richiesta apposta.');
+    try {
+      expect(await copiesOf(id, 'qualcosa di più leggero')).toBe(0);
+      const continuation = await database.pool.query<{ request: { learnerRequest?: unknown } | null }>("SELECT administration_request AS request FROM exercise_preparations WHERE project_id=$1 AND status='pending'", [id]);
+      expect(continuation.rows.length).toBeGreaterThan(0);
+      for (const row of continuation.rows) expect(row.request?.learnerRequest).toBeUndefined();
+    } finally {
+      release();
+    }
+    await eventually(() => pendingPreparations(id), (pending) => pending === 0, 'The preparation did not settle.');
+    // No request, two non-passes: nothing is administered on the strength of the placeholder.
+    expect(await exerciseCount(id)).toBe(2);
+  }, 900_000);
+
+  it('closes the preparation and frees the queue when the request no longer verifies at the continuation, and administers nothing', async () => {
+    const { id, release } = await requestLostWhilePreparing('Citazione persa in attesa', null);
+    release();
+    await eventually(() => pendingPreparations(id), (pending) => pending === 0, 'The preparation stayed pending: the work did not end in a terminal state.');
+    await eventually(() => queuedMessages(id), (queued) => queued === 0, 'The queued message was not released.');
+    await eventually(async () => (await client.getProject(id)).conversation?.status, (status) => status === 'idle', 'The conversation did not settle.');
+    expect(await exerciseCount(id)).toBe(2);
+    const failed = await database.pool.query<{ count: string }>("SELECT count(*) FROM work_items WHERE project_id=$1 AND status = 'failed'", [id]);
+    expect(Number(failed.rows[0]!.count)).toBe(0);
+  }, 900_000);
+
+  it('does not keep in the output of a Tutor reply held past an erase the quote the erase removed', async () => {
+    const { id, sessionId: first } = await newProject('Risposta tardiva');
+    await converse(id, 'Vorrei una sfida davvero più alta.', ask);
+    const second = await newSession(id);
+    expect(second).not.toBe(first);
+    const known = await exerciseCount(id);
+    tutorScript.length = 0;
+    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' }, learnerRequest: { kind: 'more_challenge', quote: 'sfida davvero più alta' } } }, ask);
+    const hold = gate();
+    tutorGate = hold.promise;
+    tutorHeld = 0;
+    try {
+      const focus = await focusOf(id);
+      await client.startTutor(id, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion });
+      await eventually(async () => tutorHeld, (held) => held >= 1, 'The Tutor reply was not held.');
+      expect(await environment.runCli(['erase', '--session', first])).toBe('Session erased.');
+    } finally {
+      tutorGate = null;
+      hold.open();
+    }
+    // The erase superseded the turn the reply belongs to: the reply is discarded, and nothing of the erased words may remain with it.
+    await eventually(async () => Number((await database.pool.query<{ count: string }>("SELECT count(*) FROM tutor_turns WHERE project_id=$1 AND status IN ('accepted','running')", [id])).rows[0]!.count), (open) => open === 0, 'The turn did not end.');
+    await eventually(async () => Number((await database.pool.query<{ count: string }>("SELECT count(*) FROM provider_attempts WHERE status='sending' AND tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id=$1)", [id])).rows[0]!.count), (sending) => sending === 0, 'The attempt did not end.');
+    expect(await copiesOf(id, 'sfida davvero')).toBe(0);
+    expect(await exerciseCount(id)).toBe(known);
+  }, 900_000);
+
+  it('I06: lists the choices and the refused ones with their reasons, equal to the single read, under the access rule of the tester view', async () => {
+    const { id } = await newProject('Motivi storici');
+    const first = (await propose(id, null, 1))!;
+    await answer(id, first, { correct: false, difficulty: 'very_hard' });
+    const second = (await propose(id, 'Un altro tentativo.', 1))!;
+    await answer(id, second, { correct: false, difficulty: 'very_hard' });
+    expect(await propose(id, 'Ci provo ancora.', 1)).toBeNull();
+    const path = (suffix: string) => `${environment.baseUrl}/api/projects/${id}/tester/${suffix}`;
+
+    // Nothing without a session, nothing with the view off, nothing for what does not exist.
+    expect((await fetch(path('selections'))).status).toBe(401);
+    expect((await fetch(path(`selections/${first}`))).status).toBe(401);
+    await client.setTesterView({ active: false }).catch(() => undefined);
+    expect((await authenticatedFetch(path('selections'))).status).toBe(403);
+    expect((await authenticatedFetch(path(`selections/${first}`))).status).toBe(403);
+    await enableTesterView();
+    expect((await authenticatedFetch(path(`selections/${crypto.randomUUID()}`))).status).toBe(404);
+    expect((await authenticatedFetch(`${environment.baseUrl}/api/projects/${crypto.randomUUID()}/tester/selections`)).status).toBe(404);
+
+    const view = await eventually(() => client.getTesterSelections(id), (read) => read.blocks.length >= 1, 'The block was not listed.');
+    expect(view.selections.map((choice) => choice.exerciseId)).toEqual([first, second]);
+    expect(view.selections[1]).toMatchObject({ ruleApplied: 'non_pass_keeps_band', learnerRequest: { status: 'none' } });
+    expect(await client.getTesterSelection(id, first)).toEqual(view.selections[0]);
+    const [block] = view.blocks;
+    expect(block).toMatchObject({ ruleApplied: 'persistent_error_blocked', blockedReason: 'persistent_error', learnerRequest: { status: 'none' } });
+    expect(block!.candidateItemId).toBeUndefined();
+    expect(block!.steps.find((step) => step.kind === 'persistent_error')).toMatchObject({ applied: true });
+    expect(block!.steps.map((step) => step.kind)).not.toContain('candidate');
+    expect(JSON.stringify(view)).not.toMatch(/\belo\b|rating/i);
+    for (const step of [...view.selections, ...view.blocks].flatMap((entry) => entry.steps)) expect(step.text.length).toBeGreaterThan(10);
+  }, 900_000);
+
+  it('stores the decision of every block (a persistent error, no new item) as a durable fact, without any administration', async () => {
+    const { id } = await newProject('Decisioni di blocco');
+    const first = (await propose(id, null, 1))!;
+    await answer(id, first, { correct: false, difficulty: 'very_hard' });
+    const second = (await propose(id, 'Un altro tentativo.', 1))!;
+    await answer(id, second, { correct: false, difficulty: 'very_hard' });
+    expect(await blocksOf(id)).toEqual([]);
+    expect(await propose(id, 'Ci provo ancora.', 1)).toBeNull();
+    expect(await exerciseCount(id)).toBe(2);
+    const [persistent] = await eventually(() => blocksOf(id), (rows) => rows.length >= 1, 'The block was not stored.');
+    expect(persistent).toMatchObject({ decision: { policyVersion: 'productive-difficulty-v2', targetId: 't1', level: 1, ruleApplied: 'persistent_error_blocked', availability: null, blockedReason: 'persistent_error' } });
+    expect(persistent!.tutor_turn_id).not.toBeNull();
+    expect((persistent!.decision.recentEvidenceIds as string[]).length).toBe(2);
+    expect(JSON.stringify(persistent!.decision)).not.toMatch(/elo|rating/i);
+
+    // A satisfied target at the hard ceiling with nothing else eligible: «no new item», told apart from an unavailable verification.
+    const { id: other } = await newProject('Nessun nuovo esercizio');
+    const one = (await propose(other, null, 1))!;
+    await answer(other, one, { correct: true, difficulty: 'easy' });
+    const two = (await propose(other, 'Più difficile.', 1))!;
+    await eventually(() => admittedItems(other, 'hard'), (rows) => rows.length === 1, 'The hard item was not prepared.');
+    await answer(other, two, { correct: true, difficulty: 'easy' });
+    const three = (await propose(other, 'Ancora più difficile.', 1))!;
+    await answer(other, three, { correct: true, difficulty: 'easy' });
+    const level2 = (await propose(other, 'Vediamo il livello 2.', 2))!;
+    await answer(other, level2, { correct: true, difficulty: 'effortful' });
+    await retireLevelOneItems(other);
+    expect(await propose(other, 'Facile anche questa.', 1)).toBeNull();
+    const stored = await eventually(() => blocksOf(other), (rows) => rows.length >= 1, 'The no-new-item block was not stored.');
+    expect(stored.at(-1)).toMatchObject({ decision: { availability: 'no_new_item', blockedReason: 'no_new_item', requestedBand: 'hard', notes: ['no_new_item'] } });
+    expect(await exerciseCount(other)).toBe(4);
+  }, 1_200_000);
+
+  it('does not declare a background preparation queued on a target under review: the fallback says the verification is unavailable and nothing is queued', async () => {
+    const { id } = await newProject('Ripiego su target da rivedere');
+    const first = (await propose(id, null, 1))!;
+    await answer(id, first, { correct: true, difficulty: 'easy' });
+    // E18 marked the key: no automatic preparation starts there, the interactive request of a waiting learner stays possible.
+    await database.pool.query("INSERT INTO target_reviews (project_id, target_id, target_revision, level, chain, event_id, marked_at) VALUES ($1, 't1', '1', 1, $3::jsonb, $2, now())", [id, crypto.randomUUID(), JSON.stringify([{ itemId: 'contestato', reason: null, retiredAt: now.toISOString() }])]);
+    const queued = (await preparations(id, 'hard')).length;
+    const second = (await propose(id, 'Più impegnativa, grazie.', 1))!;
+    const fallback = await selectionOf(id, second);
+    expect(fallback).toMatchObject({ requestedBand: 'hard', selectedBand: 'intermediate', availability: 'band_unavailable' });
+    expect(fallback.notes).toEqual(['difficulty_band_unavailable', 'verification_unavailable']);
+    await delay(1_000);
+    expect((await preparations(id, 'hard')).length).toBe(queued);
   }, 900_000);
 });
