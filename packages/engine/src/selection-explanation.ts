@@ -23,6 +23,10 @@ export interface SelectionExplainable {
   readonly recallDue?: boolean | undefined;
   /** Whether no hard item the learner has never seen was eligible; absent when the policy did not record it. */
   readonly hardCeiling?: boolean | undefined;
+  /** The band of the last valid trial, where the band rules start from; absent when the policy did not record it. */
+  readonly baseBand?: ExerciseDifficultyBand | undefined;
+  /** Whether the last two valid trials were both not passed; absent when the policy did not record it. */
+  readonly persistentError?: boolean | undefined;
   /** Set on the decision of a block, which has no candidate. */
   readonly blockedReason?: 'persistent_error' | 'history_item_missing' | 'no_new_item' | 'verification_unavailable' | undefined;
 }
@@ -50,7 +54,11 @@ export interface SelectionExplanation {
   readonly availability?: NonNullable<SelectionExplainable['availability']>;
   readonly candidateItemId?: string;
   readonly blockedReason?: NonNullable<SelectionExplainable['blockedReason']>;
-  readonly learnerRequest: SelectionExplainable['learnerRequest'];
+  /** The request as the tester reads it: the words of a quote that was not verified are the model's and are not published. */
+  readonly learnerRequest:
+    | { readonly status: 'none' }
+    | { readonly status: 'verified'; readonly kind: string; readonly quote: string }
+    | { readonly status: 'ignored'; readonly kind: string; readonly reason: 'quote_not_found' };
   readonly notes: readonly string[];
   readonly steps: readonly SelectionStep[];
 }
@@ -62,15 +70,23 @@ const bandName: Record<ExerciseDifficultyBand, string> = { easy: 'facile', inter
 const band = (value: ExerciseDifficultyBand | null | undefined) => value ? bandName[value] : 'nessuna';
 const requestWords: Record<string, string> = { more_challenge: 'più sfida', consolidate: 'consolidare', less_load: 'meno carico' };
 
+/** What a one-step shift did: it moved, or the band was already at that edge of the scale and stayed (an older decision does not say which). */
+function shifted(e: SelectionExplainable, direction: 1 | -1): string {
+  const up = direction === 1;
+  if (e.baseBand === undefined) return `la fascia si sposta di un gradino ${up ? 'verso l’alto' : 'verso il basso'}, fermandosi al limite della scala (richiesta: ${band(e.requestedBand)}).`;
+  if (e.baseBand === e.requestedBand) return `la fascia è già ${band(e.baseBand)}, il limite della scala: non può ${up ? 'salire' : 'scendere'} e resta ${band(e.requestedBand)}.`;
+  return `la fascia ${up ? 'sale' : 'scende'} di un gradino, da ${band(e.baseBand)} a ${band(e.requestedBand)}.`;
+}
+
 /** One sentence for each band rule of the policy. */
 const ruleText: Record<string, (explained: SelectionExplainable) => string> = {
   initial_intermediate: () => 'Nessuna prova nella finestra recente: si parte dalla fascia intermedia.',
-  easy_pass_increases_band: (e) => `L’ultima prova è stata superata e dichiarata facile: la fascia sale di un gradino (richiesta: ${band(e.requestedBand)}).`,
+  easy_pass_increases_band: (e) => `L’ultima prova è stata superata e dichiarata facile: ${shifted(e, 1)}`,
   pass_keeps_band: (e) => `L’ultima prova è stata superata senza dichiararla facile: la fascia resta la stessa (${band(e.requestedBand)}).`,
   non_pass_keeps_band: (e) => `L’ultima prova non è stata superata: la fascia non scende da sola, resta ${band(e.requestedBand)}.`,
-  learner_more_challenge: (e) => `Richiesta verificata del learner («più sfida»): la fascia sale di un gradino (richiesta: ${band(e.requestedBand)}).`,
-  learner_consolidate: (e) => `Richiesta verificata del learner («consolidare»): la fascia scende di un gradino (richiesta: ${band(e.requestedBand)}).`,
-  learner_less_load: (e) => `Richiesta verificata del learner («meno carico»): la fascia scende di un gradino (richiesta: ${band(e.requestedBand)}).`,
+  learner_more_challenge: (e) => `Richiesta verificata del learner («più sfida»): ${shifted(e, 1)}`,
+  learner_consolidate: (e) => `Richiesta verificata del learner («consolidare»): ${shifted(e, -1)}`,
+  learner_less_load: (e) => `Richiesta verificata del learner («meno carico»): ${shifted(e, -1)}`,
   persistent_error_after_help_keeps_band: (e) => `Due prove di fila non superate, ma dopo un aiuto del Tutor si riparte dalla stessa fascia (${band(e.requestedBand)}).`,
   persistent_error_blocked: () => 'Due prove di fila non superate e nessun aiuto del Tutor né richiesta verificata dopo: nessun altro esercizio finché qualcosa cambia.',
   history_item_missing: () => 'L’item dell’ultima prova non è più nel pool alla stessa versione: la scelta non può partire da lì e non si somministra nulla.',
@@ -99,8 +115,7 @@ export function explainSelection(decision: SelectionExplainable): SelectionExpla
     const words = learnerRequest.quote === ERASED_QUOTE ? 'la citazione è stata cancellata su richiesta' : `«${learnerRequest.quote}»`;
     steps.push({ kind: 'learner_request', rule: 'learner_request', applied: true, text: `Richiesta del learner verificata (${requestWords[learnerRequest.kind] ?? learnerRequest.kind}): ${words}, scritta dopo l’ultimo esercizio.` });
   } else if (learnerRequest.status === 'ignored') {
-    const words = learnerRequest.quote === ERASED_QUOTE ? 'la citazione è stata cancellata su richiesta' : `«${learnerRequest.quote}»`;
-    steps.push({ kind: 'learner_request', rule: 'learner_request', applied: false, text: `Richiesta del learner ignorata (${requestWords[learnerRequest.kind] ?? learnerRequest.kind}): citazione non trovata tra i messaggi scritti dopo l’ultimo esercizio; ${words}.` });
+    steps.push({ kind: 'learner_request', rule: 'learner_request', applied: false, text: `Richiesta del learner ignorata (${requestWords[learnerRequest.kind] ?? learnerRequest.kind}): citazione non trovata tra i messaggi scritti dopo l’ultimo esercizio; la scelta resta quella della policy.` });
   } else {
     steps.push({ kind: 'learner_request', rule: 'learner_request', applied: false, text: 'Nessuna richiesta del learner citata per questa scelta.' });
   }
@@ -113,10 +128,17 @@ export function explainSelection(decision: SelectionExplainable): SelectionExpla
     text: clearedByHelp ? 'Errore persistente (due prove di fila non superate) superato da un aiuto del Tutor sul punto: si riparte dalla stessa fascia.'
       : clearedByRequest ? 'Errore persistente (due prove di fila non superate) superato da una richiesta verificata del learner.'
         : blockedByError ? 'Errore persistente: due prove di fila non superate, senza aiuto né richiesta verificata dopo.'
-          : 'Nessun errore persistente: le ultime due prove della finestra non sono entrambe non superate.',
+          : decision.persistentError === true ? 'Errore persistente (due prove di fila non superate) presente, ma il blocco vale solo durante lo studio guidato: questa scelta non è stata fermata.'
+            : decision.persistentError === false ? 'Nessun errore persistente: le ultime due prove della finestra non sono entrambe non superate.'
+              : 'Nessun blocco per errore persistente su questa scelta.',
   });
 
   steps.push({ kind: 'band', rule: decision.ruleApplied, applied: true, text: (ruleText[decision.ruleApplied] ?? ((e: SelectionExplainable) => `Regola ${e.ruleApplied}: fascia richiesta ${band(e.requestedBand)}.`))(decision) });
+
+  // The fixed constraints decide which items the recall filter can see: they come first. A block before the pool was read never ran them.
+  if (decision.ruleApplied !== 'persistent_error_blocked' && decision.ruleApplied !== 'history_item_missing') {
+    steps.push({ kind: 'fixed', rule: 'fixed_constraints', applied: true, text: `Vincoli fissi: solo item validati di ${decision.targetId} (revisione ${decision.targetRevision}) al livello ${decision.level}, non ritirati e diversi dall’ultimo somministrato.` });
+  }
 
   if (decision.recallDue !== undefined || has('recall_not_measured') || has('recall_due_ignored_for_level')) {
     const due = decision.recallDue === true || has('recall_not_measured') || has('recall_due_ignored_for_level');
@@ -126,12 +148,11 @@ export function explainSelection(decision: SelectionExplainable): SelectionExpla
       kind: 'recall', rule: 'recall_due', applied: due && !ignored && !unmeasured,
       text: !due ? 'Richiamo: il ripasso del target non è ancora in scadenza.'
         : ignored ? 'Richiamo in scadenza, ma solo il livello 2 misura il richiamo: a questo livello non cambia la scelta.'
-          : unmeasured ? 'Richiamo in scadenza, ma nel pool non c’è un item che lo misuri: richiamo non misurato, si somministra un item ordinario.'
+          : unmeasured ? `Richiamo in scadenza, ma nel pool non c’è un item che lo misuri: richiamo non misurato${decision.candidateItemId ? ', si somministra un item ordinario' : ''}.`
             : 'Richiamo in scadenza (secondo la pianificazione FSRS): si scelgono solo item che misurano il richiamo, prima della fascia.',
     });
   }
 
-  steps.push({ kind: 'fixed', rule: 'fixed_constraints', applied: true, text: `Vincoli fissi: solo item validati di ${decision.targetId} (revisione ${decision.targetRevision}) al livello ${decision.level}, non ritirati e diversi dall’ultimo somministrato.` });
 
   if (decision.hardCeiling !== undefined) {
     steps.push({
@@ -164,6 +185,21 @@ export function explainSelection(decision: SelectionExplainable): SelectionExpla
     ...(availability ? { availability } : {}),
     ...(decision.candidateItemId ? { candidateItemId: decision.candidateItemId } : {}),
     ...(decision.blockedReason ? { blockedReason: decision.blockedReason } : {}),
-    learnerRequest, notes, steps,
+    learnerRequest: learnerRequest.status === 'ignored' ? { status: 'ignored', kind: learnerRequest.kind, reason: learnerRequest.reason } : learnerRequest, notes, steps,
+  };
+}
+
+/**
+ * A decision as stored, whatever the policy version that stored it. The first version kept the whole decision: the chosen item nested under
+ * `candidate` and the band fallback only as a note, with no `availability`. Only what was stored is projected: the identifier and band of the
+ * item it chose, and the fallback its note recorded. Nothing is read from the pool as it is now, and no signal the version did not record is invented.
+ */
+export function normalizeStoredSelection(stored: unknown): SelectionExplainable {
+  const { candidate, ...rest } = stored as SelectionExplainable & { candidate?: { itemId?: unknown; difficultyBand?: ExerciseDifficultyBand } };
+  return {
+    ...rest,
+    ...(rest.candidateItemId === undefined && typeof candidate?.itemId === 'string' ? { candidateItemId: candidate.itemId } : {}),
+    ...(rest.selectedBand === undefined && candidate?.difficultyBand ? { selectedBand: candidate.difficultyBand } : {}),
+    ...(rest.availability === undefined && rest.notes.includes('difficulty_band_unavailable') ? { availability: 'band_unavailable' as const } : {}),
   };
 }

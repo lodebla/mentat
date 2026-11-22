@@ -1,4 +1,5 @@
 import { readProgressReading } from '@mentat/db';
+import { UnsupportedPeriodError } from '@mentat/engine';
 import { authenticatedSession } from '../../../../../src/lib/auth';
 import { errorResponse, jsonResponse } from '../../../../../src/lib/http';
 import { getRuntime } from '../../../../../src/lib/runtime';
@@ -21,7 +22,13 @@ export async function GET(request: Request, context: { params: Promise<{ project
   const url = new URL(request.url);
   const from = isoDate(url.searchParams.get('from'));
   const to = isoDate(url.searchParams.get('to'));
-  const reading = await readProgressReading(state.database.pool, { accountId: session.accountId, projectId, now: state.clock.now(), ...(from ? { from } : {}), ...(to ? { to } : {}) });
-  if (!reading) return errorResponse('not_found', 'Project not found.', 404);
-  return jsonResponse(reading);
+  try {
+    const reading = await readProgressReading(state.database.pool, { accountId: session.accountId, projectId, now: state.clock.now(), ...(from ? { from } : {}), ...(to ? { to } : {}) });
+    if (!reading) return errorResponse('not_found', 'Project not found.', 404);
+    return jsonResponse(reading);
+  } catch (error) {
+    // A period of more than ten years is a mistake of the request: nothing was built for it.
+    if (error instanceof UnsupportedPeriodError) return errorResponse('unsupported_period', `The period cannot be longer than ${error.maxDays} days.`, 400);
+    throw error;
+  }
 }

@@ -19,10 +19,12 @@ import { nextPoolRevisions } from './tester-pool-events';
 import { TesterPoolDiagnostics } from './tester-pool-diagnostics';
 import { TesterPool } from './tester-pool';
 import { ProgressReadingPanel } from './progress-reading';
+import { CostsPanel } from './costs-reading';
 import { LeaveExerciseDialog } from './leave-exercise-dialog';
 import { providerRecipients } from './attachments-view';
 import { refreshesSnapshot } from './dashboard-events';
 import { ReviewSession } from './review-session';
+import { RepositoryUpdate } from './repository-update';
 
 interface PendingCommand {
   readonly commandId: string;
@@ -251,6 +253,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       || event.type === 'repository_import_failed'
       || event.type === 'repository_import_succeeded'
       || event.type === 'repository_import_cancelled'
+      || event.type === 'repository_update_accepted'
+      || event.type === 'repository_update_completed'
+      || event.type === 'repository_update_failed'
       || event.type === 'repository_credential_disconnected'
       || event.type === 'repository_credential_connected'
       || event.type === 'performances_confirmed'
@@ -300,6 +305,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         setMessage(learnerError(event.data.repositoryImport?.errorCode, event.data.repositoryImport?.message));
       } else if (event.type === 'repository_import_cancelled') {
         setMessage(event.data.repositoryImport?.message ?? 'Importazione annullata dal learner.');
+      } else if (event.type === 'repository_update_accepted') {
+        setMessage('Aggiornamento del repository accettato.');
+      } else if (event.type === 'repository_update_completed' || event.type === 'repository_update_failed') {
+        setMessage((event.data.repositoryUpdate?.message ?? 'Aggiornamento del repository concluso.').replaceAll('`', ''));
       } else if (event.type === 'performances_confirmed') {
         setMessage('Prestazioni confermate.');
       } else if (event.type === 'performance_proposal_accepted') {
@@ -939,6 +948,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     </section>
                     <ReviewSession snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <ProgressReadingPanel projectId={snapshot.projectId} topic={snapshot.topic} version={snapshot.asOfSeq} />
+                    <CostsPanel snapshot={snapshot} />
                     <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
                       <h3>Focus didattico</h3>
                       <p>Versione di attivazione: <span data-testid={`activation-version-${snapshot.projectId}`}>{snapshot.focus.activationVersion}</span>.</p>
@@ -1044,6 +1054,13 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         <p>Commit immutabile: <code>{repositorySource.snapshot.commit}</code></p>
                         {repositorySource.url.startsWith('local:') && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(repositorySource.ref) && (
                           <p>HEAD era staccato: per un aggiornamento scegli un branch.</p>
+                        )}
+                        {snapshot && (
+                          <RepositoryUpdate
+                            snapshot={snapshot}
+                            client={client}
+                            onAccepted={(receipt) => { setMessage('Aggiornamento accettato. Attendo la conferma del worker.'); subscribeProject(receipt.projectId, receipt.seq - 1); }}
+                          />
                         )}
                         <p>
                           {repositorySource.snapshot.counts.files} file, {repositorySource.snapshot.counts.bytes} byte inclusi,
