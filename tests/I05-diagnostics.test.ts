@@ -153,11 +153,17 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
     const connection = await database.pool.connect();
     try {
       await connection.query('CREATE TEMP TABLE sibling AS SELECT * FROM exercise_administrations WHERE id = $1', [template.exerciseId]);
-      await connection.query(`UPDATE sibling SET id = $1::uuid, item = jsonb_set(item, '{itemId}', to_jsonb($2::text))`, [exerciseId, itemId]);
+      await connection.query(`UPDATE sibling SET id = $1::uuid, item = jsonb_set(item, '{itemId}', to_jsonb($2::text)), elo_prediction = jsonb_set(elo_prediction, '{predictionId}', to_jsonb($1::text))`, [exerciseId, itemId]);
       await connection.query('INSERT INTO exercise_administrations SELECT * FROM sibling');
       await connection.query('DROP TABLE sibling');
+      // The evaluation run the evidence comes from, as another cycle of the same work: an answered exercise is not readable without it.
+      const runId = crypto.randomUUID();
+      await connection.query('CREATE TEMP TABLE sibling_run AS SELECT * FROM exercise_evaluation_runs WHERE exercise_id = $1 ORDER BY cycle_number DESC LIMIT 1', [template.exerciseId]);
+      await connection.query('UPDATE sibling_run SET id = $1::uuid, exercise_id = $2::uuid, cycle_number = (SELECT max(cycle_number) + 1 FROM exercise_evaluation_runs WHERE work_id = sibling_run.work_id)', [runId, exerciseId]);
+      await connection.query('INSERT INTO exercise_evaluation_runs SELECT * FROM sibling_run');
+      await connection.query('DROP TABLE sibling_run');
       await connection.query('CREATE TEMP TABLE sibling_evidence AS SELECT * FROM exercise_evidences WHERE exercise_id = $1', [template.exerciseId]);
-      await connection.query('UPDATE sibling_evidence SET id = $1::uuid, exercise_id = $2::uuid, outcome = $3', [evidenceId, exerciseId, outcome]);
+      await connection.query('UPDATE sibling_evidence SET id = $1::uuid, exercise_id = $2::uuid, evaluation_run_id = $4::uuid, outcome = $3', [evidenceId, exerciseId, outcome, runId]);
       await connection.query('INSERT INTO exercise_evidences SELECT * FROM sibling_evidence');
       await connection.query('DROP TABLE sibling_evidence');
     } finally {
