@@ -1,5 +1,5 @@
 import type { ConceptLearnedConcession, RoadmapStructure, TargetLearnedConcession, TargetStartedConcession } from './progress';
-import { delaysOutsideRetentionWindows, memoryChronology, RETENTION_WINDOWS, retentionWindow, type MemoryEvidence, type RetentionCounts } from './retention';
+import { delaysOutsideRetentionWindows, memoryChronology, RETENTION_WINDOWS, retentionWindow, windowRecalls, type MemoryEvidence, type RetentionCounts } from './retention';
 
 /**
  * First personal reading (Iterazione spec, «Misure dal primo giorno», I03): historical progress, current mastery, observed recall and the
@@ -346,20 +346,33 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
   });
 
   // Retention: every eligible recall of the period at the delay of a window. A target that can still be recalled on the revision in force
-  // at the end of the period, but whose last valid observation is too recent for a window, is not yet observable there.
+  // at the end of the period, but whose last valid observation on that revision is too recent for a window, is not yet observable there.
+  const revisionKey = (targetId: string, revision: string) => `${targetId}\u0000${revision}`;
   const lastValid = new Map<string, MemoryEvidence>();
   for (const step of chronology) {
-    if ((step.kind === 'first' || step.kind === 'recall' || step.kind === 'different_revision') && step.observation.answeredAt <= period.to) lastValid.set(step.observation.targetId, step.observation);
+    if ((step.kind === 'first' || step.kind === 'recall' || step.kind === 'different_revision') && step.observation.answeredAt <= period.to) {
+      lastValid.set(revisionKey(step.observation.targetId, step.observation.targetRevision), step.observation);
+    }
   }
   const sinceLastObservationDays = atEnd.targets.flatMap((target) => {
-    const last = lastValid.get(target.id);
-    return last && last.targetRevision === target.revision ? [(Date.parse(period.to) - Date.parse(last.answeredAt)) / DAY_MS] : [];
+    const last = lastValid.get(revisionKey(target.id, target.revision));
+    return last ? [(Date.parse(period.to) - Date.parse(last.answeredAt)) / DAY_MS] : [];
   });
+  // A window names in its context the revision and required level of every recall it counts, also of a revision no longer in force during
+  // the period (the late answer to an administration opened before a patch): every version the project had is known.
+  const requiredLevels = new Map([...input.replacedRoadmaps.map(({ roadmap: version }) => version), input.roadmap]
+    .flatMap(({ targets }) => targets.map((target) => [revisionKey(target.id, target.revision), target.requiredLevel] as const)));
   const retentionWindows = definitions.flatMap((definition): RetentionWindowReading[] => {
     const bounds = retentionBounds.get(definition.id);
     if (!bounds) return [];
-    const counts = retentionWindow(chronology, bounds, { from: measurableFrom(definition), to: period.to }, sinceLastObservationDays);
-    return [{ ...declaration(definition), ...counts, denominator: { description: definition.denominator, value: counts.sampleSize } }];
+    const range = { from: measurableFrom(definition), to: period.to };
+    const counts = retentionWindow(chronology, bounds, range, sinceLastObservationDays);
+    const counted = windowRecalls(chronology, bounds, range).flatMap(({ observation: { targetId, targetRevision: revision } }) => {
+      const requiredLevel = requiredLevels.get(revisionKey(targetId, revision));
+      return requiredLevel === undefined ? [] : [{ targetId, revision, requiredLevel }];
+    });
+    const named = new Map([...context.targetRevisions, ...counted].map((entry) => [`${revisionKey(entry.targetId, entry.revision)}\u0000${entry.requiredLevel}`, entry] as const));
+    return [{ ...declaration(definition), context: { ...context, targetRevisions: [...named.values()] }, ...counts, denominator: { description: definition.denominator, value: counts.sampleSize } }];
   });
   const retentionFrom = retentionWindows.map((window) => window.period.measurableFrom).sort()[0] ?? period.from;
 

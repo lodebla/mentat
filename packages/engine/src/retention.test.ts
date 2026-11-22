@@ -147,3 +147,35 @@ describe('retention at about 7 and 30 days (I07)', () => {
     expect(next[0]).toMatchObject({ version: 'retention-7d-v2', status: 'not_assessable', sampleSize: 0, period: { measurableFrom: at(10), neverCollectedBefore: true } });
   });
 });
+
+describe('retention per target and revision (FIXI07)', () => {
+  it('measures each answer from the last valid observation of its own revision: a late answer on an earlier revision never replaces the current anchor', () => {
+    const observations = [
+      seen('t', 0, Rating.Good),
+      seen('t', 5, Rating.Good, { targetRevision: 'r2' }),
+      seen('t', 6, Rating.Good), // the answer to an administration on r1 still open after the patch
+      seen('t', 12, Rating.Good, { targetRevision: 'r2' }),
+    ];
+    const reading = retention(observations, { roadmap: roadmap('r2'), now: new Date(start + 13 * DAY), period: { from: at(0), to: at(13) } });
+    // The recall on r2 is measured from the answer on r2 seven days before; the late answer is a recall of r1 from its own anchor.
+    expect(windowOf(reading, 7)).toMatchObject({ successes: 2, sampleSize: 2, observedDelaysDays: [6, 7], excluded: { differentRevision: 1 } });
+    // On day 8 the last valid observation on the revision in force is the one of day 5: t can still be recalled on r2, not yet at 7 days.
+    const early = retention(observations.slice(0, 3), { roadmap: roadmap('r2'), now: new Date(start + 8 * DAY), period: { from: at(0), to: at(8) } });
+    expect(windowOf(early, 7).notYetObservable).toBe(1);
+  });
+
+  it('names in the context of a window the revision and the required level of every recall it counts, also of a revision no longer in force', () => {
+    const concepts = [{ id: 'c', prerequisiteIds: [] }];
+    const before: RoadmapStructure = { version: '1', concepts, targets: [{ id: 't', conceptId: 'c', revision: 'r1', requiredLevel: 2 }] };
+    const after: RoadmapStructure = { version: '2', concepts, targets: [{ id: 't', conceptId: 'c', revision: 'r2', requiredLevel: 3 }] };
+    // The patch to r2 is applied on day 5; the answer of day 7 closes an administration opened on r1 before it. The period starts after the patch.
+    const reading = retention([seen('t', 0, Rating.Good), seen('t', 7, Rating.Good)], {
+      roadmap: after, replacedRoadmaps: [{ roadmap: before, replacedAt: at(5), appliedVersion: 2 }], now: new Date(start + 10 * DAY), period: { from: at(6), to: at(10) },
+    });
+    const window = windowOf(reading, 7);
+    expect(window).toMatchObject({ sampleSize: 1, observedDelaysDays: [7] });
+    expect(window.context.targetRevisions).toEqual([{ targetId: 't', revision: 'r2', requiredLevel: 3 }, { targetId: 't', revision: 'r1', requiredLevel: 2 }]);
+    // A window that counts nothing on r1 keeps the context of the versions in force.
+    expect(windowOf(reading, 30).context.targetRevisions).toEqual([{ targetId: 't', revision: 'r2', requiredLevel: 3 }]);
+  });
+});

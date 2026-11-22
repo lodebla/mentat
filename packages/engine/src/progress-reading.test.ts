@@ -304,3 +304,19 @@ describe('calculateProgressReading on the roadmap history (FIX2I03)', () => {
     expect(measure(across, 'learned_targets').context.roadmapVersions).toEqual(['3']);
   });
 });
+
+describe('observed recall per target and revision (FIXI07)', () => {
+  it('observes the recall on the revision in force from its own anchor: a late answer on the earlier revision does not hide it', () => {
+    const anchor = observation('t1', '2026-01-01T00:00:00.000Z');
+    const reconfirm = observation('t1', '2026-01-06T00:00:00.000Z', { targetRevision: 'r2' });
+    const late = observation('t1', '2026-01-07T00:00:00.000Z'); // an administration on r1 still open after the patch
+    const recall = observation('t1', '2026-01-13T00:00:00.000Z', { targetRevision: 'r2' });
+    const reading = calculateProgressReading(base({
+      roadmap: roadmap('r2'), targetLearned: [learned('t1', anchor.id, '2026-01-01T00:00:00.000Z')], observations: [anchor, reconfirm, late, recall],
+    }));
+    expect(measure(reading, 'observed_recall')).toMatchObject({ value: 1, sampleSize: 1, denominator: { value: 1 } });
+    expect(reading.observedRecall.targetIds).toEqual(['t1']);
+    // The late answer is a recall of r1 from the answer of the first day, reported apart.
+    expect(reading.observedRecall.earlierRevisions).toEqual([{ evidenceId: late.id, targetId: 't1', targetRevision: 'r1', success: true, at: late.answeredAt }]);
+  });
+});
