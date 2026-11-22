@@ -384,8 +384,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     if (event.type === 'session_switched') {
       const shown = snapshotsRef.current.get(event.projectId);
       const shownSession = shown?.focus.sessions.find((session) => session.sessionId === shown.focus.activeSessionId);
+      const ownFocus = event.causedBy && ownFocusCommands.current.has(event.causedBy);
       if (shown?.conversation && shownSession && shown.conversation.sessionId === shownSession.sessionId && event.data.activeSessionId !== shownSession.sessionId
-          && !(event.causedBy && ownFocusCommands.current.has(event.causedBy))) {
+          && !ownFocus) {
         const left = { sessionId: shownSession.sessionId, nodeId: shownSession.nodeId, conversation: shown.conversation };
         setAway((current) => current.has(event.projectId) ? current : new Map(current).set(event.projectId, left));
       } else {
@@ -410,8 +411,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       }).catch(() => {
         if (active.current) setMessage('Ricarica il progetto per ritrovare la conversazione.');
       });
-      const activeSession = event.data.sessions.find((session) => session.sessionId === event.data.activeSessionId);
-      if (!staleFocusProjects.current.has(event.projectId)) {
+      // The initiating tab already announces the suspended session when its command completes.
+      if (!ownFocus && !staleFocusProjects.current.has(event.projectId)) {
+        const activeSession = event.data.sessions.find((session) => session.sessionId === event.data.activeSessionId);
         setMessage(activeSession ? `Sessione attiva sul nodo ${activeSession.nodeId}.` : 'Sessione didattica aggiornata.');
       }
       return;
