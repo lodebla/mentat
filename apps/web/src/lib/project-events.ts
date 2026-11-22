@@ -38,7 +38,7 @@ function withoutRemovedSelectionFields(value: unknown): unknown {
   let changed = false;
   const entries = Object.entries(value).map(([key, entry]): [string, unknown] => {
     let next = withoutRemovedSelectionFields(entry);
-    if (key === 'selection' && next !== null && typeof next === 'object' && !Array.isArray(next) && REMOVED_SELECTION_FIELDS.some((field) => field in next!)) {
+    if (key === 'selection' && next !== null && typeof next === 'object' && !Array.isArray(next) && REMOVED_SELECTION_FIELDS.some((field) => field in (next as object))) {
       next = Object.fromEntries(Object.entries(next).filter(([field]) => !REMOVED_SELECTION_FIELDS.includes(field)));
     }
     if (next !== entry) changed = true;

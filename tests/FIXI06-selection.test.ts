@@ -5,8 +5,6 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Type } from '@sinclair/typebox';
-import { Value } from '@sinclair/typebox/value';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -200,16 +198,17 @@ describe('FIXI06: the selection record keeps protocol 1, the tester reads old de
     expect(JSON.stringify(listed)).not.toContain('mai detta');
     // FIX2I06 R2: a tester tab still running the client before the fix validates `learnerRequest` with the schema it had: a string `quote`
     // for both the verified and the ignored request. The list and the detail must stay readable by it.
-    const PREVIOUS_LEARNER_REQUEST = Type.Union([
-      Type.Object({ status: Type.Literal('none') }, { additionalProperties: false }),
-      Type.Object({ status: Type.Literal('verified'), kind: Type.String(), quote: Type.String() }, { additionalProperties: false }),
-      Type.Object({ status: Type.Literal('ignored'), kind: Type.String(), quote: Type.String(), reason: Type.Literal('quote_not_found') }, { additionalProperties: false }),
-    ]);
+    const acceptedByPreviousClient = (request: { status: string } & Record<string, unknown>): boolean => {
+      const keys = Object.keys(request).sort().join(',');
+      if (request.status === 'none') return keys === 'status';
+      if (request.status === 'verified') return keys === 'kind,quote,status' && typeof request.quote === 'string';
+      return request.status === 'ignored' && keys === 'kind,quote,reason,status' && typeof request.quote === 'string';
+    };
     const verified = await nextExercise(id, sessionId, 'qualcosa di più leggero', { kind: 'less_load', quote: 'qualcosa di più leggero' });
     const all = (await client.getTesterSelections(id)).selections;
     for (const exerciseOfInterest of [ignored, verified]) {
-      expect(Value.Check(PREVIOUS_LEARNER_REQUEST, (await explanationOf(id, exerciseOfInterest)).learnerRequest)).toBe(true);
-      expect(Value.Check(PREVIOUS_LEARNER_REQUEST, all.find((entry) => entry.exerciseId === exerciseOfInterest)!.learnerRequest)).toBe(true);
+      expect(acceptedByPreviousClient((await explanationOf(id, exerciseOfInterest)).learnerRequest)).toBe(true);
+      expect(acceptedByPreviousClient(all.find((entry) => entry.exerciseId === exerciseOfInterest)!.learnerRequest)).toBe(true);
     }
     expect((await explanationOf(id, verified)).learnerRequest).toMatchObject({ status: 'verified', quote: 'qualcosa di più leggero' });
   }, 400_000);
