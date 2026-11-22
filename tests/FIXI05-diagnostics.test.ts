@@ -178,7 +178,10 @@ describe('FIXI05: openings after later errors, and the three public thresholds o
     expect(grants.map((row) => row.fact.reason)).toEqual(['learner_request']);
     expect(grants[0]!.fact.support.attemptedEvidenceIds).toEqual([first.evidenceId]);
 
-    const read = await client.getTesterPoolDiagnostics(id);
+    // The raw answer: the configuration of this file carries a field that the SDK refuses (the other test), and what is read here is the count.
+    const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/tester/pool-diagnostics`);
+    expect(response.status).toBe(200);
+    const read = await response.json() as { items: { itemId: string; signal?: { requestedOpenings: { count: number; status: string } } }[] };
     expect(read.items.find((item) => item.itemId === failedItemId)?.signal?.requestedOpenings).toEqual({ count: 1, status: 'below_threshold' });
     // The item that was passed is not the one the learner failed: the opening followed no error on it.
     expect(read.items.find((item) => item.itemId === first.itemId)?.signal?.requestedOpenings).toEqual({ count: 0, status: 'below_threshold' });
