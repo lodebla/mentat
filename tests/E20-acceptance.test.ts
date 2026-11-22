@@ -117,10 +117,14 @@ async function reviewPlan(): Promise<ReviewPlan> {
   return await response.json() as ReviewPlan;
 }
 
+// E20 change (decisions/E20.md): the memory is read at an explicit sequence, as in V03 (the route requires `atSeq`); the sequence itself is left out of the comparison,
+// because the facts the test provokes move it while the memory read at it must stay as it was.
 async function memoryOf(projectId: string): Promise<unknown> {
-  const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/memory`);
+  const lastSeq = Math.max(0, ...(await allEvents(projectId)).map((event) => event.seq));
+  const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/memory?atSeq=${lastSeq}`);
   expect(response.status).toBe(200);
-  return await response.json();
+  const { atSeq: _atSeq, ...memory } = await response.json() as { atSeq: number };
+  return memory;
 }
 
 async function approvedProject(topic: string): Promise<string> {
