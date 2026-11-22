@@ -1,16 +1,10 @@
 import { ReserveReviewBudgetRequestSchema } from '@mentat/contract';
-import { reserveReviewBudget } from '@mentat/db';
+import { readReviewBudgetSeconds, reserveReviewBudget } from '@mentat/db';
 import { handleAssessmentCommand } from '../../../../../../src/lib/assessment-commands';
+import { reviewPlanSettings } from '../../../../../../src/lib/review';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-const defaultReviewBudgetSeconds = 600;
-
-function configuredReviewBudgetSeconds(): number {
-  const configured = Number(process.env.MENTAT_REVIEW_BUDGET_SECONDS);
-  return Number.isInteger(configured) && configured > 0 ? configured : defaultReviewBudgetSeconds;
-}
 
 function isCalendarDay(day: string): boolean {
   const parsed = new Date(`${day}T00:00:00.000Z`);
@@ -29,7 +23,8 @@ export async function POST(
       commandId: input.commandId,
       day: input.day,
       seconds: input.seconds,
-      budgetSeconds: configuredReviewBudgetSeconds(),
+      // The learner's one day budget: the duration they chose, or the instance default.
+      budgetSeconds: await readReviewBudgetSeconds(state.database.pool, accountId, reviewPlanSettings()),
       now,
     });
   });

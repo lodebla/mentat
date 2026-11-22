@@ -8,7 +8,8 @@ export const dynamic = 'force-dynamic';
 /**
  * V02: the authorized historical read of memory up to a sequence. For every target and revision it returns the `MemorySnapshot` persisted
  * by the latest event at or before `atSeq`: the decisions of that time, read from persisted facts only (no LLM, no recalculation). A later
- * contestation or revision writes snapshots of its own and never changes this result.
+ * contestation or revision writes snapshots of its own and never changes this result. A sequence the project has not recorded yet is refused
+ * (FIXV02): answering it would label the current memory with a bound that later recalculations can still fill.
  */
 export async function GET(request: Request, context: { params: Promise<{ projectId: string }> }): Promise<Response> {
   const runtimeState = await getRuntime();
@@ -18,8 +19,13 @@ export async function GET(request: Request, context: { params: Promise<{ project
   const atSeqText = new URL(request.url).searchParams.get('atSeq');
   const atSeq = atSeqText === null ? Number.NaN : Number(atSeqText);
   if (!Number.isSafeInteger(atSeq) || atSeq < 0) return errorResponse('invalid_request', 'atSeq must be a non-negative sequence.', 400);
-  const owned = await runtimeState.database.pool.query('SELECT 1 FROM projects WHERE id::text = $1 AND account_id = $2', [projectId, session.accountId]);
-  if (owned.rowCount === 0) return errorResponse('not_found', 'Project not found.', 404);
+  const owned = await runtimeState.database.pool.query<{ last_seq: number }>(
+    'SELECT (SELECT COALESCE(max(seq), 0) FROM project_events WHERE project_id = projects.id) AS last_seq FROM projects WHERE id::text = $1 AND account_id = $2',
+    [projectId, session.accountId],
+  );
+  const project = owned.rows[0];
+  if (!project) return errorResponse('not_found', 'Project not found.', 404);
+  if (atSeq > Number(project.last_seq)) return errorResponse('invalid_request', 'atSeq is after the last recorded event of the project.', 400);
   const snapshots = await runtimeState.database.pool.query<{ target_id: string; target_revision: string; event_id: string; event_seq: number; memory: unknown; policy: unknown }>(
     `SELECT DISTINCT ON (target_id, target_revision) target_id, target_revision, event_id, event_seq, memory, policy - 'configuration' AS policy
      FROM memory_snapshots WHERE project_id = $1 AND event_seq <= $2

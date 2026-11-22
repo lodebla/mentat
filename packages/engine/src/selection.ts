@@ -36,7 +36,8 @@ export interface ExerciseSelectionInput {
   readonly targetId: string;
   readonly targetRevision: string;
   readonly level: 1 | 2 | 3;
-  readonly source: 'tutor_study' | 'code_selected';
+  /** `review`: the code administers what the day's review plan proposes; a due L2 review then never falls back to non-recall items. */
+  readonly source: 'tutor_study' | 'code_selected' | 'review';
   readonly now: Date;
   /** Includes exact retired versions referenced by evidence and current pool items. */
   readonly items: readonly ExerciseSelectionItem[];
@@ -56,6 +57,8 @@ export interface ExerciseSelectionInput {
   readonly targetNeedsEvidence: boolean;
   /** Preparations the caller cannot queue (the last one for the combination ended in `hold` or failed). */
   readonly blockedPreparations: { readonly interactive: boolean; readonly bands: readonly ExerciseDifficultyBand[] };
+  /** The time left in a review session: an item estimated longer never fits, so a review never overruns in secret. */
+  readonly maxDurationSeconds?: number;
 }
 
 export type ExerciseSelectionNote =
@@ -346,12 +349,13 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     String(item.targetRevision) === input.targetRevision &&
     item.level === input.level &&
     item.status === 'validated' &&
-    item.itemId !== input.lastExercise?.itemId,
+    item.itemId !== input.lastExercise?.itemId &&
+    (input.maxDurationSeconds === undefined || item.estimatedDurationSeconds <= input.maxDurationSeconds),
   );
 
   if (reviewDue && input.level === 2) {
     const recallCandidates = candidates.filter(({ item }) => item.memoryMeasurement === 'recall');
-    if (recallCandidates.length > 0) candidates = recallCandidates;
+    if (recallCandidates.length > 0 || input.source === 'review') candidates = recallCandidates;
     else notes.push('recall_not_measured');
   }
 

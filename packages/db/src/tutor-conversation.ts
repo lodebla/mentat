@@ -289,8 +289,12 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     const version = project.rows[0]?.activation_version;
     if (version === undefined) return { kind: 'not_found' };
     if (version !== expectedActivationVersion) return { kind: 'stale', currentVersion: version };
-    const session = await scope.client.query<{ node_id: string }>("SELECT node_id FROM learning_sessions WHERE id = $1 AND project_id = $2 AND account_id = $3 AND status = 'active'", [sessionId, projectId, accountId]);
+    const session = await scope.client.query<{ node_id: string; kind: 'study' | 'review' }>("SELECT node_id, kind FROM learning_sessions WHERE id = $1 AND project_id = $2 AND account_id = $3 AND status = 'active'", [sessionId, projectId, accountId]);
     if (!session.rows[0]) return { kind: 'not_found' };
+    // A review session follows its plan: the Tutor does not converse there (V05 adds the conversation between review prompts).
+    if (session.rows[0].kind === 'review') {
+      return { kind: 'conflict', conflictType: 'review_in_progress', factId: sessionId, message: 'A review session has no Tutor conversation: resume a study session to talk with the Tutor.' };
+    }
     // The conversation of an archived node stays readable; it takes no new turn.
     if (await isArchivedNode(scope.client, projectId, session.rows[0].node_id)) {
       return { kind: 'conflict', conflictType: 'node_archived', factId: session.rows[0].node_id, message: 'This node was archived by a roadmap patch: its conversation stays readable, new turns are not possible.' };

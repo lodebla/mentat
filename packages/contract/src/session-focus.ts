@@ -10,12 +10,15 @@ const UuidV7 = Type.String({
 const IsoDateTime = Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})$' });
 
 export const LearningSessionStatusSchema = Type.Union([Type.Literal('active'), Type.Literal('suspended')]);
+/** `review`: a session started by the day's review plan; it serves only the plan's reviews. */
+export const LearningSessionKindSchema = Type.Union([Type.Literal('study'), Type.Literal('review')]);
 
 export const LearningSessionSchema = Type.Object(
   {
     sessionId: Uuid,
     nodeId: Type.String({ minLength: 1, maxLength: 128, pattern: '\\S' }),
     status: LearningSessionStatusSchema,
+    kind: LearningSessionKindSchema,
     activationVersion: Type.Integer({ minimum: 1 }),
     startedAt: IsoDateTime,
     activatedAt: IsoDateTime,

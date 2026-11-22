@@ -6,7 +6,7 @@ import type {
   RepositoryImportState,
   RepositoryReference,
 } from '@mentat/contract';
-import { buildExerciseView, readConversation, readPretestView, readProjectAttachments, readProjectSessionFocus, readTestOutView, type DatabaseConnection } from '@mentat/db';
+import { buildExerciseView, readConversation, readPretestView, readProjectAttachments, readProjectReviewView, readProjectSessionFocus, readTestOutView, type DatabaseConnection } from '@mentat/db';
 import { readLimits } from '../../../../packages/instance/src/limits';
 
 interface ProjectSnapshotRow {
@@ -196,6 +196,7 @@ export async function readProjectSnapshot(
     );
     const pretest = await readPretestView(client, projectId, new Date());
     const testOut = await readTestOutView(client, projectId);
+    const review = await readProjectReviewView(client, projectId);
     const repositorySource = project.source_id && project.source_url && project.source_ref
       && project.snapshot_id && project.snapshot_commit && project.snapshot_ref
       && project.snapshot_created_at && project.snapshot_counts && project.snapshot_report
@@ -263,6 +264,7 @@ export async function readProjectSnapshot(
       memory: memory.rows.map(({ view }) => view),
       ...(pretest ? { pretest: pretest as NonNullable<ProjectSnapshot['pretest']> } : {}),
       ...(testOut ? { testOut: testOut as NonNullable<ProjectSnapshot['testOut']> } : {}),
+      ...(review ? { review: review as NonNullable<ProjectSnapshot['review']> } : {}),
       ...(project.performance_version !== null && project.performance_confirmed !== null
         ? { performances: {
             version: project.performance_version, confirmed: project.performance_confirmed,
