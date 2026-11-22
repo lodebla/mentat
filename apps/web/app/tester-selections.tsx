@@ -8,10 +8,10 @@ import type { MentatClient } from '@mentat/sdk';
 const RULES: readonly { id: string; text: string }[] = [
   { id: 'recent_window', text: 'Finestra recente: contano le ultime tre prove valide del target, in qualsiasi sessione; le prove contestate, invalidate, date dopo un chiarimento o interrotte da un guasto tecnico non contano.' },
   { id: 'learner_request', text: 'Richiesta del learner: vale solo se la citazione si ritrova, parola per parola, in un messaggio dello stesso learner scritto dopo l’ultimo esercizio; altrimenti è ignorata e la scelta resta quella della policy.' },
-  { id: 'persistent_error', text: 'Errore persistente: due prove di fila non superate fermano la scelta, finché un aiuto del Tutor sul punto o una richiesta verificata del learner non la sblocca; in quel caso si riparte dalla stessa fascia.' },
+  { id: 'persistent_error', text: 'Errore persistente: durante lo studio guidato, due prove di fila non superate fermano la scelta (una verifica diretta o un test-out non sono fermati), finché un aiuto del Tutor sul punto o una richiesta verificata del learner non la sblocca; in quel caso si riparte dalla stessa fascia.' },
   { id: 'band', text: 'Fascia: senza prove si parte dall’intermedia; una prova superata e dichiarata facile sale di un gradino; superata senza dirlo facile, o non superata, la fascia resta; «più sfida» sale, «consolidare» e «meno carico» scendono di un gradino.' },
+  { id: 'fixed', text: 'Vincoli fissi: solo item validati del target e del livello richiesti, non ritirati e diversi dall’ultimo somministrato; stabiliscono quali item il filtro di richiamo può vedere.' },
   { id: 'recall', text: 'Richiamo: quando il ripasso è in scadenza e il livello misura il richiamo, si scelgono solo item che lo misurano; se il pool non ne ha, il richiamo non è misurato e si somministra un item ordinario.' },
-  { id: 'fixed', text: 'Vincoli fissi: solo item validati del target e del livello richiesti, non ritirati e diversi dall’ultimo somministrato.' },
   { id: 'hard_ceiling', text: 'Tetto difficile: un item difficile già visto non torna; se non ce n’è uno nuovo la scelta si ferma al tetto.' },
   { id: 'availability', text: 'Disponibilità: se la fascia richiesta non ha item, si usa la più vicina e se ne chiede una nuova in background; se il target ha già le evidenze richieste non si genera nulla.' },
   { id: 'candidate', text: 'Candidato: tra gli item idonei si sceglie quello mai mostrato o usato meno di recente.' },
