@@ -88,7 +88,8 @@ async function answer(exerciseId: string): Promise<void> {
   await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
 }
 
-test('a ready item admitted after the page loaded brings «Inizia la review» without a reload or a change of focus (finding 12)', async ({ page, baseURL }) => {
+// The learner studied both targets, t2 last; then t2 falls due with only its last exercise ready, which Exercises does not repeat.
+test.beforeAll(async () => {
   projectId = (await client.createProject({ commandId: newCommandId(), topic: 'SQL ripasso', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } })).projectId;
   await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
   await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
@@ -115,7 +116,9 @@ test('a ready item admitted after the page loaded brings «Inizia la review» wi
     await pool.end();
   }
   expect((await client.getReviewPlan()).projects).toEqual([]);
+});
 
+test('a ready item admitted after the page loaded brings «Inizia la review» without a reload or a change of focus (finding 12)', async ({ page, baseURL }) => {
   await open(page, baseURL);
   await expect(page.getByTestId(`project-focus-${projectId}`)).toBeVisible();
   const review = page.getByRole('region', { name: 'Review di SQL ripasso' });
