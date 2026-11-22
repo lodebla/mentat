@@ -205,10 +205,6 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
     // A pass is not an error: an opening that followed it counts for no item; and an opening that nobody asked for (the learner was stuck) is not a request.
     await openingOnRequest(id, [real.evidenceId]);
     await openingOnRequest(id, [thirdFail.evidenceId], 'stuck');
-    // Another level of the same target is another key: its evidences are not the peers' of these items.
-    const elsewhere = (await diagnostics(id)).items.find((item) => item.status === 'active' && item.targetId === key.targetId && item.level !== key.level)!;
-    expect(elsewhere).toBeDefined();
-    for (let i = 0; i < 4; i += 1) await evaluatedCopy(real, elsewhere.itemId, 'pass');
 
     // What a reading must leave as it was, read from the rows: the events, the preparations with their items, the retirements.
     const stored = async () => JSON.stringify([
@@ -237,12 +233,20 @@ describe('I05: the pool diagnostics — signals with their sizes, clarifications
     expect(read.items.filter((item) => item.signal?.flagged).every((item) => item.status === 'active' && item.retirement === undefined)).toBe(true);
     expect(await stored()).toBe(before);
 
+    // Another level of the same target is another key: the third item, moved there with four passes more, is no longer the peer of the others.
+    await database.pool.query('UPDATE exercise_preparations SET level = 2 WHERE project_id = $1 AND item_id = $2', [id, third.itemId]);
+    for (let i = 0; i < 4; i += 1) await evaluatedCopy(real, third.itemId, 'pass');
+    const moved = await diagnostics(id);
+    expect(moved.items.find((item) => item.itemId === real.itemId)?.signal).toMatchObject({ evidences: 4, passes: 1, peers: { items: 1, evidences: 4, passes: 4, passRate: 1 } });
+    expect(moved.items.find((item) => item.itemId === third.itemId)?.signal).toMatchObject({ evidences: 5, passes: 4, peers: { items: 0, evidences: 0 }, passRateGap: { status: 'no_peer_evidence' } });
+
     // Retired, an item is no one's peer: the evidence it keeps is shown on it, no longer in the comparison of the others.
-    await client.retireExerciseItem(id, { commandId: newCommandId(), itemId: third.itemId, note: 'Ambigua' });
-    const after = await eventually(() => diagnostics(id), (view) => view.items.find((item) => item.itemId === third.itemId)?.status === 'retired', 'The item was not retired.');
-    expect(after.items.find((item) => item.itemId === third.itemId)).toMatchObject({ status: 'retired', activeEvidenceIds: [thirdFail.evidenceId] });
-    expect(after.items.find((item) => item.itemId === third.itemId)?.signal).toBeUndefined();
-    expect(after.items.find((item) => item.itemId === real.itemId)?.signal).toMatchObject({ evidences: 4, passes: 1, peers: { evidences: 4, passes: 4, passRate: 1 } });
+    await client.retireExerciseItem(id, { commandId: newCommandId(), itemId: second.itemId, note: 'Ambigua' });
+    const after = await eventually(() => diagnostics(id), (view) => view.items.find((item) => item.itemId === second.itemId)?.status === 'retired', 'The item was not retired.');
+    expect(after.items.find((item) => item.itemId === second.itemId)).toMatchObject({ status: 'retired' });
+    expect(after.items.find((item) => item.itemId === second.itemId)?.activeEvidenceIds).toHaveLength(4);
+    expect(after.items.find((item) => item.itemId === second.itemId)?.signal).toBeUndefined();
+    expect(after.items.find((item) => item.itemId === real.itemId)?.signal).toMatchObject({ evidences: 4, passes: 1, peers: { evidences: 0, passes: 0, passRate: null }, passRateGap: { status: 'no_peer_evidence' }, flagged: false });
   }, 900_000);
 
   it('shows the questions asked about an item with their count and texts, and only in the owner\'s tester view', async () => {
