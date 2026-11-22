@@ -211,6 +211,8 @@ describe('I09: costs per session and role with their provenance — reported amo
 
   it('keeps estimates, equivalent consumption, calls never executed and calls with no known cost apart in the same role', async () => {
     const { id, sessionId } = await evaluatedPass('Costi con provenienze miste');
+    // The Tutor returns to the conversation after the evaluation: its calls are in the count once it is no longer responding.
+    await eventually(() => client.getProject(id), (snapshot) => snapshot.conversation?.status !== 'responding', 'The Tutor was still responding.');
     const before = roleOf((await costsOf(id)).sessions.find((entry) => entry.sessionId === sessionId)!, 'tutor');
     const template = (await database.pool.query<{ id: string }>(
       `SELECT a.id FROM provider_attempts a JOIN tutor_turns t ON t.id = a.tutor_turn_id WHERE t.session_id = $1 ORDER BY a.started_at LIMIT 1`, [sessionId])).rows[0]!.id;
