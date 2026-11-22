@@ -71,7 +71,7 @@ const provider = createServer((request, response) => {
       };
       const item = {
         itemId: draft.itemId, knowledgeTarget: draft.targetId, targetRevision: draft.targetRevision,
-        level: draft.level, difficultyBand: draft.difficultyBand, estimatedDurationSeconds: 90, version: 1, status: 'draft',
+        level: draft.level, difficultyBand: draft.difficultyBand ?? 'intermediate', estimatedDurationSeconds: 90, version: 1, status: 'draft',
         ...(draft.level === 2 ? {
           memoryMeasurement: 'recall', type: 'completion', ordered: true, prompt: 'Completa: SELECT * FROM A ___ B ON A.id = B.id per conservare tutte le righe di A.',
           spaces: [{ id: 'left', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }],

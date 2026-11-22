@@ -34,7 +34,7 @@ test('su telefono «Prossimo nodo» mantiene la scelta del learner anche con una
         const draft = JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { itemId: string; targetId: string; targetRevision: string; difficultyBand: string; level: number; draft: object };
         args = name === 'submit_exercise_draft' ? { item: {
           itemId: draft.itemId, knowledgeTarget: draft.targetId, targetRevision: draft.targetRevision, memoryMeasurement: 'none',
-          difficultyBand: draft.difficultyBand, level: draft.level, type: 'multiple_choice', prompt,
+          difficultyBand: draft.difficultyBand ?? 'intermediate', level: draft.level, type: 'multiple_choice', prompt,
           options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }],
           estimatedDurationSeconds: 45, version: 1, status: 'draft',
         } } : { decision: 'keep', rationale: 'Domanda determinabile.', unresolvedSubstantialIssue: false, item: draft.draft };
