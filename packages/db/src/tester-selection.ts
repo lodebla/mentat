@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { explainSelection as explain, normalizeStoredSelection, type SelectionExplainable } from '@mentat/engine';
+import { explainSelection as explain, normalizeStoredSelection } from '@mentat/engine';
 import type { TesterSelection, TesterSelectionBlock, TesterSelectionsView } from '@mentat/contract';
 import { inTesterSnapshot } from './tester-elo';
 
