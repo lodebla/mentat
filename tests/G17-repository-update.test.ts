@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
-import type { AcceptedReceipt, ProjectSnapshot } from '../packages/contract/src/index';
+import type { AcceptedReceipt, ProjectEvent, ProjectSnapshot } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -101,7 +101,7 @@ async function outcome(projectId: string, receipt: AcceptedReceipt): Promise<Pro
   await expect.poll(async () => {
     snapshot = await client.getProject(projectId);
     const update = snapshot.repositoryUpdate;
-    return update?.updateId === receipt.refs.repositoryImportId && update.status !== 'updating';
+    return !!update && update.updateId === receipt.refs.repositoryImportId && update.status !== 'updating';
   }, { timeout: 60_000, interval: 100 }).toBe(true);
   return snapshot!;
 }
@@ -291,8 +291,9 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     const seen = new Set<string>();
     await expect.poll(async () => {
       const current = await client.getProject(id);
+      const update = current.repositoryUpdate;
       seen.add(`${current.repositorySource!.snapshot.commit}:${revisionsOf(current)['replica-1']}:${revisionsOf(current)['base-1']}`);
-      return accepted.every((receipt) => current.repositoryUpdate?.updateId !== receipt.refs.repositoryImportId || current.repositoryUpdate.status !== 'updating')
+      return accepted.every((receipt) => !update || update.updateId !== receipt.refs.repositoryImportId || update.status !== 'updating')
         && current.repositorySource!.snapshot.commit === newCommit;
     }, { timeout: 60_000, interval: 50 }).toBe(true);
     expect([...seen].every((entry) => entry === `${oldCommit}:1:1` || entry === `${newCommit}:2:1`), [...seen].join(', ')).toBe(true);
@@ -313,8 +314,14 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     expect(evaluated.every((exercise) => exercise.phase === 'evaluated' && exercise.targetRevision === '1')).toBe(true);
 
     // One fact carries the new copy and the new revisions together.
-    const history = await client.getProjectEventHistory(id, undefined, 200);
-    const facts = history.events.filter((event) => event.type === 'repository_update_completed' && (event.data as ProjectSnapshot).repositoryUpdate?.status === 'updated');
+    const events: ProjectEvent[] = [];
+    for (let before: number | undefined; ;) {
+      const page = await client.getProjectEventHistory(id, before, 100);
+      events.push(...page.events);
+      if (page.nextBefore === null) break;
+      before = page.nextBefore;
+    }
+    const facts = events.filter((event) => event.type === 'repository_update_completed' && (event.data as ProjectSnapshot).repositoryUpdate?.status === 'updated');
     expect(facts).toHaveLength(1);
     const fact = facts[0]!.data as ProjectSnapshot;
     expect(fact.repositorySource!.snapshot.commit).toBe(newCommit);

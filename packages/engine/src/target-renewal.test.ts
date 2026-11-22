@@ -15,7 +15,7 @@ const roadmap: RoadmapProposal = {
   targets: [
     { id: 'replica-1', conceptId: 'replica', revision: '1', statement: 'Spiegare applyLag', requiredLevel: 2 },
     { id: 'replica-2', conceptId: 'replica', revision: '9', statement: 'Modificare applyLag', requiredLevel: 3 },
-    { id: 'folder-1', conceptId: 'folder', revision: 'r', statement: 'Orientarsi in src', requiredLevel: 1 },
+    { id: 'folder-1', conceptId: 'folder', revision: 'r', statement: 'Orientarsi in src', requiredLevel: 2 },
     { id: 'base-1', conceptId: 'base', revision: '1', statement: 'Definire la latenza', requiredLevel: 2 },
     { id: 'empty-1', conceptId: 'empty', revision: '2', statement: 'Ricordare la regola', requiredLevel: 2 },
   ],
@@ -30,7 +30,7 @@ describe('renewCodeLinkedTargets: a new copy of the repository asks to reconfirm
     expect(renewed.proposal.targets).toEqual([
       { id: 'replica-1', conceptId: 'replica', revision: '2', statement: 'Spiegare applyLag', requiredLevel: 2 },
       { id: 'replica-2', conceptId: 'replica', revision: '10', statement: 'Modificare applyLag', requiredLevel: 3 },
-      { id: 'folder-1', conceptId: 'folder', revision: 'r#2', statement: 'Orientarsi in src', requiredLevel: 1 },
+      { id: 'folder-1', conceptId: 'folder', revision: 'r#2', statement: 'Orientarsi in src', requiredLevel: 2 },
       { id: 'base-1', conceptId: 'base', revision: '1', statement: 'Definire la latenza', requiredLevel: 2 },
       { id: 'empty-1', conceptId: 'empty', revision: '2', statement: 'Ricordare la regola', requiredLevel: 2 },
     ]);

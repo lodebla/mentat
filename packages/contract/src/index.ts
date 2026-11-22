@@ -435,6 +435,15 @@ export const ImportRepositoryRequestSchema = Type.Object(
   { additionalProperties: false },
 );
 
+/** G17 «Aggiorna»: the commit the source's reference points to now, or the one of the reference the learner chooses instead. */
+export const UpdateRepositoryRequestSchema = Type.Object(
+  {
+    commandId: UuidV7Schema,
+    reference: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
+  },
+  { additionalProperties: false },
+);
+
 export const LearnMentatStatusSchema = Type.Object(
   {
     repositoryUrl: Type.String({ minLength: 1, maxLength: 2048 }),
@@ -551,6 +560,30 @@ export const RepositoryImportStateSchema = Type.Object(
     redirectUrl: Type.Optional(Type.String({ minLength: 9, maxLength: 2048 })),
     errorCode: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
     message: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+  },
+  { additionalProperties: false },
+);
+
+/** The latest «Aggiorna» of the project's source (G17); the first import keeps its own view. */
+export const RepositoryUpdateStateSchema = Type.Object(
+  {
+    updateId: UuidSchema,
+    status: Type.Union([
+      Type.Literal('updating'),
+      Type.Literal('up_to_date'),
+      Type.Literal('updated'),
+      Type.Literal('reference_missing'),
+      Type.Literal('failed'),
+      Type.Literal('cancelled'),
+    ]),
+    reference: Type.String({ minLength: 1, maxLength: 1024 }),
+    previousCommit: Type.String({ minLength: 40, maxLength: 64 }),
+    newCommit: Type.Union([Type.String({ minLength: 40, maxLength: 64 }), Type.Null()]),
+    availableReferences: Type.Array(RepositoryReferenceSchema),
+    errorCode: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+    message: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+    requestedAt: IsoDateTimeSchema,
+    completedAt: Type.Union([IsoDateTimeSchema, Type.Null()]),
   },
   { additionalProperties: false },
 );
@@ -1249,6 +1282,7 @@ export const ProjectSnapshotSchema = Type.Object(
     updatedAt: IsoDateTimeSchema,
     repositorySource: Type.Union([RepositorySourceSchema, Type.Null()]),
     repositoryImport: Type.Union([RepositoryImportStateSchema, Type.Null()]),
+    repositoryUpdate: Type.Optional(Type.Union([RepositoryUpdateStateSchema, Type.Null()])),
     /** Present only on the «Impara Mentat» project. */
     learnMentat: Type.Optional(LearnMentatViewSchema),
     performances: Type.Optional(PerformanceSelectionSchema),
@@ -1344,6 +1378,9 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('repository_credential_disconnected', ProjectSnapshotSchema),
   confirmedProjectEventSchema('repository_credential_connected', ProjectSnapshotSchema),
   confirmedProjectEventSchema('repository_import_cancelled', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('repository_update_accepted', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('repository_update_completed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('repository_update_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('performances_confirmed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('performance_proposal_accepted', ProjectSnapshotSchema),
   confirmedProjectEventSchema('performance_proposal_completed', ProjectSnapshotSchema),
@@ -1565,6 +1602,8 @@ export type TargetPerformance = Static<typeof TargetPerformanceSchema>;
 export type EmailTokenRequest = Static<typeof EmailTokenRequestSchema>;
 export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
 export type ImportRepositoryRequest = Static<typeof ImportRepositoryRequestSchema>;
+export type UpdateRepositoryRequest = Static<typeof UpdateRepositoryRequestSchema>;
+export type RepositoryUpdateState = Static<typeof RepositoryUpdateStateSchema>;
 export type LearnMentatStatus = Static<typeof LearnMentatStatusSchema>;
 export type CreateLearnMentatProjectRequest = Static<typeof CreateLearnMentatProjectRequestSchema>;
 export type RepositoryReference = Static<typeof RepositoryReferenceSchema>;

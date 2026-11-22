@@ -47,6 +47,7 @@ export * from './review-sessions';
 export { calculateProjectLearning, persistProjectLearning } from './learning-progress';
 export * from './progress-reading';
 export { recordRevisionMemory } from './revision-memory';
+export { renewCodeLinkedRevisions } from './repository-update';
 export * from './tutor-conversation';
 export * from './attachments';
 export * from './static-artifacts';
