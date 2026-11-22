@@ -22,6 +22,7 @@ const EXERCISE_REFUSALS: Record<string, string> = {
   persistent_error: 'Due prove consecutive su questo target e livello non sono state superate: l’azione exercise è bloccata. Scegli explain o artifact; una nuova prova torna possibile dopo, oppure se il learner la chiede esplicitamente in un suo messaggio (learnerRequest con le sue parole esatte).',
   no_new_item: 'Non ci sono item nuovi per questo target e livello e il target ha già le evidenze richieste: scegli un altro target, ask o explain.',
   history_item_missing: 'Verifica non disponibile: l’item dell’ultima prova non è più nel pool. Scegli ask o explain.',
+  exercise_preparation_in_progress: 'Lo stesso esercizio è già in preparazione per un’altra richiesta (non quella che hai citato): l’azione exercise non può partire ora. Scegli ask o explain; l’esercizio già richiesto arriverà quando sarà pronto.',
   verification_unavailable: 'Verifica non disponibile per questo target e livello. Scegli ask o explain; solo il learner può richiedere esplicitamente un nuovo esercizio.',
 };
 

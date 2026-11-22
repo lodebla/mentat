@@ -115,6 +115,20 @@ async function decideAdministration(client: CommandScope['client'], input: Decis
 }
 
 /**
+ * Whether the continuation held by a pending preparation belongs to another intent than `input`: `free` (no continuation, or the same intent),
+ * `take_over` (the run that held it was stopped: its continuation is dead and is replaced), `refused` (a flow that still waits for it).
+ * The commit asks it under the lock; the probe asks it first, so a Tutor action that would be refused is told so before it is accepted.
+ */
+async function preparationHeldForAnotherIntent(client: CommandScope['client'], workId: string, input: ContinuationIntent, lock: boolean): Promise<'free' | 'take_over' | 'refused'> {
+  const holder = await client.query<{ administration_request: ContinuationIntent | null }>(`SELECT administration_request FROM exercise_preparations WHERE work_id=$1${lock ? ' FOR UPDATE' : ''}`, [workId]);
+  const held = holder.rows[0]?.administration_request;
+  if (!held || continuationIntent(held) === continuationIntent(input)) return 'free';
+  const heldRunId = held.assessmentRunId ?? null;
+  const dead = heldRunId !== null && (await client.query("SELECT 1 FROM assessment_runs WHERE id=$1 AND status='running'", [heldRunId])).rowCount === 0;
+  return dead ? 'take_over' : 'refused';
+}
+
+/**
  * Caller holds the project lock. The Tutor passes storeReceipt=false to preserve its accepted receipt.
  * `tutorTurnId`: the Tutor turn whose `exercise` action started this administration; its outcome or failure starts the next Tutor turn.
  * `causedBy` null: no learner command caused it.
@@ -133,13 +147,9 @@ export async function administerExerciseInTransaction(scope: CommandScope, input
         // A stopped run's continuation is dead and is replaced.
         let takeOver = false;
         if (decision.status === 'preparation_required') {
-          const holder = await scope.client.query<{ administration_request: ContinuationIntent | null }>('SELECT administration_request FROM exercise_preparations WHERE work_id=$1 FOR UPDATE', [preparationWorkId]);
-          const held = holder.rows[0]?.administration_request;
-          if (held && continuationIntent(held) !== continuationIntent(input)) {
-            const heldRunId = held.assessmentRunId ?? null;
-            takeOver = heldRunId !== null && (await scope.client.query("SELECT 1 FROM assessment_runs WHERE id=$1 AND status='running'", [heldRunId])).rowCount === 0;
-            if (!takeOver) return { kind: 'conflict', conflictType: 'exercise_preparation_in_progress', factId: preparationWorkId, message: 'Lo stesso esercizio è già in preparazione per un’altra richiesta: riprova quando sarà pronto.' };
-          }
+          const held = await preparationHeldForAnotherIntent(scope.client, preparationWorkId, input, true);
+          if (held === 'refused') return { kind: 'conflict', conflictType: 'exercise_preparation_in_progress', factId: preparationWorkId, message: 'Lo stesso esercizio è già in preparazione per un’altra richiesta: riprova quando sarà pronto.' };
+          takeOver = held === 'take_over';
         }
         const event = await appendProjectEvent(scope.client, { projectId: input.projectId, sessionId, type: 'exercise_preparation_requested', now: input.now, causedBy, refs: { workId: preparationWorkId }, data: { workId: preparationWorkId, targetId: target.id, level, status: 'pending' } });
         if (decision.status === 'preparation_required') {
@@ -234,8 +244,12 @@ async function probeDecision(client: CommandScope['client'], input: Omit<Adminis
   if (decided.conflict) return { outcome: { available: false, reason: decided.conflict.conflictType } };
   const { decision, target, level, roadmapVersion } = decided;
   if (decision.status === 'selected') return { outcome: { available: true } };
-  if (decision.status === 'preparation_required' && decision.preparation
-    && await requestExercisePreparation(client, { ...input, commandId, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand, dryRun: true })) return { outcome: { available: true } };
+  if (decision.status === 'preparation_required' && decision.preparation) {
+    const workId = await requestExercisePreparation(client, { ...input, commandId, target, level, roadmapVersion, priority: decision.preparation.priority, difficultyBand: decision.preparation.difficultyBand, dryRun: true });
+    // A preparation already held for another intent would refuse this action at the commit: the Tutor hears it now and may choose another one.
+    if (workId && workId !== 'dry-run' && await preparationHeldForAnotherIntent(client, workId, input, false) === 'refused') return { outcome: { available: false, reason: 'exercise_preparation_in_progress' } };
+    if (workId) return { outcome: { available: true } };
+  }
   if (decision.status === 'blocked') return { outcome: { available: false, reason: decision.reason }, blocked: { decision, target, level } };
   return { outcome: { available: false, reason: 'verification_unavailable' } };
 }

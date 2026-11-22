@@ -290,6 +290,24 @@ describe('calculateProgressReading on the roadmap history (FIX2I03)', () => {
     expect(measure(earlier, 'learned_targets')).toMatchObject({ unmeasured: { count: 3 } });
   });
 
+  it('the first answer on a target removed afterwards still counts as an attempt before the removal, even with no TargetStarted fact for it', () => {
+    // The evaluation of the first answer ended after a patch removed the concept: the progress calculation never produced a start for a target
+    // outside the roadmap, but the evidence was saved with the time of the answer.
+    const earlier: RoadmapStructure = { ...roadmap(), version: '2', concepts: [...roadmap().concepts, { id: 'old', prerequisiteIds: [] }], targets: [...roadmap().targets, { id: 't9', conceptId: 'old', revision: 'r1', requiredLevel: 2 }] };
+    const facts = { period: january, replacedRoadmaps: [{ roadmap: earlier, replacedAt: '2026-01-20T00:00:00.000Z', appliedVersion: 3 }] };
+    const without = calculateProgressReading(base({ ...facts }));
+    const answered = observation('t9', '2026-01-10T00:00:00.000Z', { verdict: 'fail', rating: Rating.Again });
+    const withAnswer = calculateProgressReading(base({ ...facts, observations: [answered] }));
+    expect(measure(withAnswer, 'learned_targets').unmeasured.count).toBe(measure(without, 'learned_targets').unmeasured.count - 1);
+    expect(measure(withAnswer, 'learned_concepts').unmeasured.count).toBe(measure(without, 'learned_concepts').unmeasured.count - 1);
+    // An answer after the end of the period is not an attempt of the period.
+    const late = calculateProgressReading(base({ ...facts, observations: [observation('t9', '2026-02-10T00:00:00.000Z', { verdict: 'fail', rating: Rating.Again })] }));
+    expect(measure(late, 'learned_targets').unmeasured.count).toBe(measure(without, 'learned_targets').unmeasured.count);
+    // A target the progress calculation did start is read from its fact, as before.
+    const started9 = calculateProgressReading(base({ ...facts, observations: [answered], targetStarted: [started('t9', answered.id, answered.answeredAt)] }));
+    expect(measure(started9, 'learned_targets').unmeasured.count).toBe(measure(withAnswer, 'learned_targets').unmeasured.count);
+  });
+
   it('a period that ends before the roadmap was approved has no roadmap in force: no population and no version in its context', () => {
     const approvedAt = '2026-02-01T00:00:00.000Z';
     const reading = calculateProgressReading(base({ period: january, approvedAt }));
