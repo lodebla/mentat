@@ -42,6 +42,11 @@ export const MEASURE_DEFINITIONS: readonly MeasureDefinition[] = Object.freeze([
     denominator: 'Target appresi entro la fine del periodo.',
   },
   {
+    id: 'learning_speed', version: 'learning-speed-v1', introducedAt: '2026-01-01T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
+    definition: 'Target e concetti appresi per la prima volta in ogni settimana (lunedì UTC) del periodo; per ogni target, i tentativi reali (valutati, validi, non tecnici) e i giorni di calendario dal primo tentativo alla prima milestone, con mediana e numerosità sui target appresi lungo il percorso. I target non ancora appresi restano «in corso». Le riconferme e le nuove revisioni non sono nuove prime milestone; i target già dimostrati nel pretest o nel test-out sono contati a parte.',
+    denominator: 'Target appresi per la prima volta nel periodo lungo il percorso, con almeno un tentativo reale osservato.',
+  },
+  {
     id: 'retention_7d', version: 'retention-7d-v1', introducedAt: '2026-01-01T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
     definition: 'Quota di richiami idonei a FSRS riusciti fra 5 e 9 giorni reali, bordi inclusi, dopo la precedente osservazione di memoria valida dello stesso target sulla stessa revisione. Good è un successo e Again un insuccesso, come salvati sull’evidenza. Conta ogni richiamo del periodo. Revisioni diverse, risposte non idonee ed evidenze contestate o invalidate restano a parte. Senza richiami nella finestra è non valutabile, né zero né superata.',
     denominator: 'Richiami idonei con un ritardo fra 5 e 9 giorni nel periodo.',
@@ -126,6 +131,64 @@ export interface MeasureContext {
   readonly modelConfigIds: readonly string[];
 }
 
+/** A target learned for the first time: its real attempts and the calendar days from the first of them to the milestone. */
+export interface VelocityCase {
+  readonly targetId: string;
+  readonly conceptId: string | null;
+  /** The revision the first milestone was reached on: a later revision is a reconfirmation, never another milestone. */
+  readonly revision: string;
+  readonly requiredLevel: number | null;
+  readonly origin: 'path' | 'demonstrated';
+  readonly firstAttemptAt: string;
+  readonly learnedAt: string;
+  readonly attempts: number;
+  /** Calendar time between two instants: neither study time nor the time spent answering. */
+  readonly calendarDays: number;
+}
+
+/** A target of the period not learned by its end: kept in the sample, with the real attempts it has so far. */
+export interface VelocityInProgress {
+  readonly targetId: string;
+  readonly conceptId: string | null;
+  readonly revision: string;
+  readonly requiredLevel: number;
+  readonly attempts: number;
+  /** Whether it has a real attempt: «in corso» also covers a target not yet started. */
+  readonly faced: boolean;
+  readonly firstAttemptAt: string | null;
+  readonly calendarDaysSoFar: number | null;
+}
+
+/** Learning speed (I08): first milestones by week, attempts and calendar days to them, and the cases still in progress. */
+export type VelocityReading = MeasureDeclaration & {
+  readonly domain: string;
+  readonly weeks: readonly { readonly weekStart: string; readonly learnedTargets: number; readonly learnedConcepts: number }[];
+  readonly firstMilestone: {
+    readonly completed: {
+      /** Targets learned along the path with a real attempt observed: the sample of the medians. */
+      readonly sampleSize: number;
+      readonly medianAttempts: number | null;
+      readonly medianCalendarDays: number | null;
+      /** Targets whose first milestone was shown by a pretest or a test-out: knowledge the learner already had, outside the medians. */
+      readonly demonstrated: number;
+      /** Milestones with no real attempt observed (the facts of the attempt are gone): not measured, never zero attempts. */
+      readonly unmeasured: { readonly count: number; readonly description: string };
+      readonly cases: readonly VelocityCase[];
+    };
+    readonly inProgress: readonly VelocityInProgress[];
+  };
+  /** Whether the roadmap versions of the period have the same concepts and targets: after a split or a merge the counts are not directly comparable. */
+  readonly perimeter: {
+    readonly directlyComparable: boolean;
+    readonly roadmapVersions: readonly string[];
+    readonly addedTargetIds: readonly string[];
+    readonly removedTargetIds: readonly string[];
+    readonly note: string;
+  };
+  /** What the times of this reading are. */
+  readonly timeLabel: string;
+};
+
 export interface RecallObservation { readonly evidenceId: string; readonly targetId: string; readonly targetRevision: string; readonly success: boolean; readonly at: string }
 
 export interface ProgressReading {
@@ -159,6 +222,8 @@ export interface ProgressReading {
     readonly windows: readonly RetentionWindowReading[];
     readonly outsideWindows: { readonly observedDelaysDays: readonly number[] };
   };
+  /** Learning speed: first milestones by week, attempts and calendar days to them, and the targets still in progress. */
+  readonly velocity: VelocityReading;
   /** The FSRS estimate, never mixed with observed recall. */
   readonly fsrs: readonly { readonly targetId: string; readonly targetRevision: string; readonly status: string; readonly dueAt: string | null }[];
 }
@@ -304,7 +369,7 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
   const measurable = (definition: MeasureDefinition, at: string) => at >= definition.collectedSince && inPeriod(at, period);
   const retentionBounds = new Map(RETENTION_WINDOWS.map((bounds) => [bounds.measureId as string, bounds] as const));
 
-  const measures = definitions.filter(({ id }) => !retentionBounds.has(id)).map((definition) => {
+  const measures = definitions.filter(({ id }) => !retentionBounds.has(id) && id !== 'learning_speed').map((definition) => {
     switch (definition.id) {
       case 'learned_targets': {
         const inRange = history.targets.filter((fact) => measurable(definition, fact.learnedAt));
@@ -374,6 +439,11 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
     const named = new Map([...context.targetRevisions, ...counted].map((entry) => [`${revisionKey(entry.targetId, entry.revision)}\u0000${entry.requiredLevel}`, entry] as const));
     return [{ ...declaration(definition), context: { ...context, targetRevisions: [...named.values()] }, ...counts, denominator: { description: definition.denominator, value: counts.sampleSize } }];
   });
+  const speedDefinition = definitions.find(({ id }) => id === 'learning_speed') ?? MEASURE_DEFINITIONS.find(({ id }) => id === 'learning_speed')!;
+  const velocity: VelocityReading = {
+    ...declaration(speedDefinition), domain: input.domain,
+    ...learningSpeed({ input, definition: speedDefinition, from: measurableFrom(speedDefinition), history, inForce, periodTargetIds, assessmentEvidence }),
+  };
   const retentionFrom = retentionWindows.map((window) => window.period.measurableFrom).sort()[0] ?? period.from;
 
   return {
@@ -389,6 +459,126 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
       earlierRevisions: recalls.filter((recall) => !onEndRevision(recall)),
     },
     retention: { windows: retentionWindows, outsideWindows: { observedDelaysDays: delaysOutsideRetentionWindows(chronology, { from: retentionFrom, to: period.to }) } },
+    velocity,
     fsrs: input.fsrs,
+  };
+}
+
+const WEEK_MS = 7 * DAY_MS;
+/** The Monday (UTC) of the calendar week an instant falls in, as a date. */
+function weekStartOf(instant: string): string {
+  const date = new Date(instant);
+  const sinceMonday = (date.getUTCDay() + 6) % 7;
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() - sinceMonday)).toISOString().slice(0, 10);
+}
+const median = (values: readonly number[]): number | null => {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+};
+/** Verdicts of an answer that was really evaluated: «non so», an empty or off-topic answer and a technical failure are not attempts. */
+const REAL_ATTEMPT = new Set(['pass', 'partial', 'fail']);
+
+const TIME_LABEL = 'Tempo di calendario fra due istanti, descrittivo: dal primo tentativo reale alla prima milestone. Non è tempo di studio attivo né tempo di risposta o di sessione.';
+
+/**
+ * Learning speed of a period. A real attempt is an answer evaluated as pass, partial or fail whose outcome is still valid: a technical failure,
+ * an empty answer and a contested or invalidated outcome are not. The first milestone of a target is its first learned fact, on whatever
+ * revision: a reconfirmation is not another one. Targets not learned by the end of the period stay in the sample as «in corso».
+ */
+function learningSpeed(args: {
+  input: ProgressReadingInput; definition: MeasureDefinition; from: string; inForce: readonly VersionInForce[]; periodTargetIds: readonly string[]; assessmentEvidence: ReadonlySet<string>;
+  history: { readonly targets: readonly { targetId: string; learnedAt: string; revision: string; origin: 'path' | 'demonstrated' }[]; readonly concepts: readonly { conceptId: string; learnedAt: string }[] };
+}): Omit<VelocityReading, keyof MeasureDeclaration | 'domain'> {
+  const { input, history, inForce, from } = args;
+  const { period } = input;
+  const attemptsByTarget = new Map<string, string[]>();
+  for (const observation of [...input.observations].sort((left, right) => left.answeredAt.localeCompare(right.answeredAt))) {
+    if (!REAL_ATTEMPT.has(observation.verdict) || observation.validity !== 'active' || observation.answeredAt > period.to) continue;
+    attemptsByTarget.set(observation.targetId, [...(attemptsByTarget.get(observation.targetId) ?? []), observation.answeredAt]);
+  }
+  const firstOf = <T extends { learnedAt: string }>(facts: readonly T[], key: (fact: T) => string) => {
+    const first = new Map<string, T>();
+    for (const fact of facts) {
+      const earlier = first.get(key(fact));
+      if (earlier === undefined || fact.learnedAt < earlier.learnedAt) first.set(key(fact), fact);
+    }
+    return first;
+  };
+  const targetMilestones = firstOf(history.targets, ({ targetId }) => targetId);
+  const conceptMilestones = firstOf(history.concepts, ({ conceptId }) => conceptId);
+  const versions = [...input.replacedRoadmaps.map(({ roadmap }) => roadmap), input.roadmap];
+  const definitionOf = (targetId: string, revision?: string) => {
+    for (const version of [...versions].reverse()) {
+      const target = version.targets.find((entry) => entry.id === targetId && (revision === undefined || entry.revision === revision));
+      if (target) return target;
+    }
+    return undefined;
+  };
+  const days = (later: string, earlier: string) => (Date.parse(later) - Date.parse(earlier)) / DAY_MS;
+
+  const cases: VelocityCase[] = [];
+  let unmeasured = 0;
+  for (const [targetId, milestone] of [...targetMilestones].sort(([left], [right]) => left.localeCompare(right))) {
+    if (milestone.learnedAt < from) continue;
+    const attempts = (attemptsByTarget.get(targetId) ?? []).filter((at) => at <= milestone.learnedAt);
+    if (attempts.length === 0) { unmeasured += 1; continue; }
+    const target = definitionOf(targetId, milestone.revision) ?? definitionOf(targetId);
+    cases.push({
+      targetId, conceptId: target?.conceptId ?? null, revision: milestone.revision, requiredLevel: target?.requiredLevel ?? null, origin: milestone.origin,
+      firstAttemptAt: attempts[0]!, learnedAt: milestone.learnedAt, attempts: attempts.length, calendarDays: days(milestone.learnedAt, attempts[0]!),
+    });
+  }
+  cases.sort((left, right) => left.learnedAt.localeCompare(right.learnedAt) || left.targetId.localeCompare(right.targetId));
+  const path = cases.filter(({ origin }) => origin === 'path');
+
+  const inProgress = args.periodTargetIds.filter((targetId) => !targetMilestones.has(targetId)).map((targetId): VelocityInProgress => {
+    const target = [...inForce].reverse().flatMap(({ roadmap }) => roadmap.targets).find(({ id }) => id === targetId)!;
+    const attempts = attemptsByTarget.get(targetId) ?? [];
+    return {
+      targetId, conceptId: target.conceptId, revision: target.revision, requiredLevel: target.requiredLevel, attempts: attempts.length, faced: attempts.length > 0,
+      firstAttemptAt: attempts[0] ?? null, calendarDaysSoFar: attempts.length > 0 ? days(period.to, attempts[0]!) : null,
+    };
+  });
+
+  const weeks: { weekStart: string; learnedTargets: number; learnedConcepts: number }[] = [];
+  const inRange = (at: string) => at >= from && at <= period.to;
+  for (let start = Date.parse(weekStartOf(from)); start <= Date.parse(period.to); start += WEEK_MS) {
+    const weekStart = new Date(start).toISOString().slice(0, 10);
+    const inWeek = (at: string) => inRange(at) && weekStartOf(at) === weekStart;
+    weeks.push({ weekStart, learnedTargets: [...targetMilestones.values()].filter(({ learnedAt }) => inWeek(learnedAt)).length, learnedConcepts: [...conceptMilestones.values()].filter(({ learnedAt }) => inWeek(learnedAt)).length });
+  }
+
+  const first = inForce[0]?.roadmap;
+  const last = inForce.at(-1)?.roadmap;
+  const targetIdsOf = (roadmap: RoadmapStructure | undefined) => new Set(roadmap?.targets.map(({ id }) => id));
+  const conceptIdsOf = (roadmap: RoadmapStructure | undefined) => new Set(roadmap?.concepts.map(({ id }) => id));
+  const addedTargetIds = [...targetIdsOf(last)].filter((id) => !targetIdsOf(first).has(id)).sort();
+  const removedTargetIds = [...targetIdsOf(first)].filter((id) => !targetIdsOf(last).has(id)).sort();
+  const sameStructure = (left: RoadmapStructure | undefined, right: RoadmapStructure | undefined) => [...conceptIdsOf(left)].sort().join() === [...conceptIdsOf(right)].sort().join()
+    && JSON.stringify([...(left?.targets ?? [])].map(({ id, conceptId, revision, requiredLevel }) => [id, conceptId, revision, requiredLevel]).sort())
+      === JSON.stringify([...(right?.targets ?? [])].map(({ id, conceptId, revision, requiredLevel }) => [id, conceptId, revision, requiredLevel]).sort());
+  const directlyComparable = inForce.length <= 1 || inForce.every(({ roadmap }) => sameStructure(roadmap, first));
+  const roadmapVersions = [...new Set(inForce.map(({ roadmap }) => roadmap.version))];
+
+  return {
+    weeks,
+    firstMilestone: {
+      completed: {
+        sampleSize: path.length, medianAttempts: median(path.map(({ attempts }) => attempts)), medianCalendarDays: median(path.map(({ calendarDays }) => calendarDays)),
+        demonstrated: cases.length - path.length,
+        unmeasured: { count: unmeasured, description: 'Prime milestone senza alcun tentativo reale osservato: non misurate, non a zero tentativi.' },
+        cases,
+      },
+      inProgress,
+    },
+    perimeter: {
+      directlyComparable, roadmapVersions, addedTargetIds, removedTargetIds,
+      note: directlyComparable
+        ? 'Nel periodo i concetti e i target della roadmap sono gli stessi: i conteggi sono confrontabili direttamente.'
+        : `Nel periodo la roadmap è cambiata (versioni ${roadmapVersions.join(', ')}): target aggiunti ${addedTargetIds.length}, tolti ${removedTargetIds.length}. Una suddivisione dei concetti o più target non dimostrano maggiore velocità: i conteggi non sono confrontabili direttamente.`,
+    },
+    timeLabel: TIME_LABEL,
   };
 }
