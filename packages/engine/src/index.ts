@@ -268,6 +268,8 @@ export { eloRatingStatus, explainEloAdministration } from './elo-explanation';
 export { explainSelection, normalizeStoredSelection } from './selection-explanation';
 export type { SelectionExplainable, SelectionExplanation, SelectionStep, SelectionStepKind } from './selection-explanation';
 export type { EloAdministrationFact, EloAdministrationRow, EloAdministrationState, EloRatingStatus, EloUpdateView } from './elo-explanation';
+export { costOfRecordedCall, summariseProjectCosts } from './session-costs';
+export type { CallCostView, CallTokens, CostAccessMode, CostBreakdown, ModelUse, ProjectCosts, RecordedCall, RoleCost, SessionCost, TokenTotals } from './session-costs';
 export { poolSignal } from './pool-signals';
 export type { PoolItemObservation, PoolSignal, PoolSignalThresholds } from './pool-signals';
 export { calibrationCaseOf, compareEloPredictions, DEFAULT_MIN_CALIBRATION_SAMPLE, ELO_CALIBRATION_VERSION } from './elo-calibration';

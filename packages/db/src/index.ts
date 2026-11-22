@@ -46,6 +46,7 @@ export * from './review-plan';
 export * from './review-sessions';
 export { calculateProjectLearning, persistProjectLearning } from './learning-progress';
 export * from './progress-reading';
+export * from './session-costs';
 export { recordRevisionMemory } from './revision-memory';
 export * from './tutor-conversation';
 export * from './attachments';
