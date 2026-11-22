@@ -33,6 +33,7 @@ import {
   ApproveRoadmapRequestSchema,
   SetSearchExclusionRequestSchema,
   ImportRepositoryRequestSchema,
+  UpdateRepositoryRequestSchema,
   CreateLearnMentatProjectRequestSchema,
   LearnMentatStatusSchema,
   LocalRepositoryListSchema,
@@ -73,6 +74,7 @@ import {
   ModelVerificationSnapshotSchema,
   TelemetryPreferencesSchema,
   type ImportRepositoryRequest,
+  type UpdateRepositoryRequest,
   type CreateLearnMentatProjectRequest,
   type LearnMentatStatus,
   type RepositoryFile,
@@ -564,6 +566,15 @@ export class MentatClient {
     if (!Value.Check(ImportRepositoryRequestSchema, input)) throw new TypeError('Invalid repository-import command.');
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/commands/import_repository`,
+      { method: 'POST', body: JSON.stringify(input) },
+      AcceptedReceiptSchema,
+    );
+  }
+  /** G17 «Aggiorna»: accepted at once; the worker records «Già aggiornato», the new copy or the missing reference in `repositoryUpdate`. */
+  async updateRepository(projectId: string, input: UpdateRepositoryRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(UpdateRepositoryRequestSchema, input)) throw new TypeError('Invalid repository-update command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/update_repository`,
       { method: 'POST', body: JSON.stringify(input) },
       AcceptedReceiptSchema,
     );
