@@ -135,7 +135,8 @@ test('manages the plan from «Oggi»: starts the review, follows it in two tabs,
     await expect.poll(async () => (await client.getProject(projectId)).review?.status).toBe('started');
     const review = page.getByRole('region', { name: 'Review di SQL ripasso' });
     const otherReview = other.getByRole('region', { name: 'Review di SQL ripasso' });
-    await expect(review).toBeFocused();
+    // The focus goes to the session in the project: on its section, or on what the exercise inside it takes first.
+    await expect.poll(() => page.evaluate((id) => document.getElementById(`review-${id}`)?.contains(document.activeElement) ?? false, projectId)).toBe(true);
     await expect(review.getByRole('heading', { name: 'Review · 1 di 1 · circa 1 min', exact: true })).toBeVisible();
     // The second tab follows the same session; its «Oggi» offers to resume it instead of a second start.
     await expect(otherReview.getByRole('heading', { name: 'Review · 1 di 1 · circa 1 min', exact: true })).toBeVisible();
