@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import type { PersonalProgressReading } from '@mentat/db';
+import { day, inProgressWords, medianWords, milestoneLines, type Velocity } from './velocity-words';
 
 const measureNames: Record<string, string> = {
   learned_targets: 'Target appresi per la prima volta',
@@ -10,13 +11,43 @@ const measureNames: Record<string, string> = {
   observed_recall: 'Ricordo osservato',
 };
 const masteryWords = { mastered: 'padroneggiato', to_reconfirm: 'da riconfermare', learning: 'in corso', unseen: 'non iniziato' } as const;
-const day = (iso: string) => new Date(iso).toLocaleDateString('it-IT', { timeZone: 'UTC' });
 /** The parts of a measure in words: first-time learning along the path apart from knowledge already demonstrated (pretest or test-out). */
 const breakdownWords: Record<string, (breakdown: Readonly<Record<string, number>>) => string> = {
   learned_targets: (breakdown) => `Di cui ${breakdown.path} nel percorso e ${breakdown.demonstrated} già dimostrati (pretest o test-out); in totale ${breakdown.total} alla fine del periodo.`,
   learned_concepts: (breakdown) => `In totale ${breakdown.total} alla fine del periodo.`,
   observed_recall: (breakdown) => `Richiami non riusciti: ${breakdown.failed}. Target non ancora appresi con un richiamo, fuori dal conteggio: ${breakdown.notLearned}.`,
 };
+
+/** Learning speed (I08): first milestones by week, then the cases completed and those still in progress, with the perimeter and what the times are. */
+function VelocitySection({ velocity, presentation }: { velocity: Velocity; presentation: 'words' | 'table' }) {
+  const { completed, inProgress } = velocity.firstMilestone;
+  return (
+    <>
+      <h4>Velocità di apprendimento</h4>
+      <p data-testid="velocity-time-label">{velocity.timeLabel}</p>
+      <p data-testid="velocity-perimeter">{velocity.perimeter.directlyComparable ? 'Confrontabile direttamente.' : 'Non confrontabile direttamente.'} {velocity.perimeter.note}</p>
+      <p>Dominio: {velocity.domain}. Definizione {velocity.version}, introdotta il {day(velocity.introducedAt)}: {velocity.definition}</p>
+      {presentation === 'words' ? (
+        <ul aria-label="Apprendimenti per settimana">
+          {velocity.weeks.map((week) => <li key={week.weekStart}>Settimana dal {day(`${week.weekStart}T00:00:00.000Z`)}: {week.learnedTargets} target e {week.learnedConcepts} concetti appresi per la prima volta.</li>)}
+        </ul>
+      ) : (
+        <table aria-label="Apprendimenti per settimana">
+          <thead><tr><th scope="col">Settimana dal</th><th scope="col">Target appresi</th><th scope="col">Concetti appresi</th></tr></thead>
+          <tbody>{velocity.weeks.map((week) => <tr key={week.weekStart}><th scope="row">{day(`${week.weekStart}T00:00:00.000Z`)}</th><td>{week.learnedTargets}</td><td>{week.learnedConcepts}</td></tr>)}</tbody>
+        </table>
+      )}
+      <p data-testid="velocity-median">{medianWords(velocity.firstMilestone)} Numerosità: {completed.sampleSize}. Già dimostrati nel pretest o nel test-out, fuori dalla mediana: {completed.demonstrated}. Prime milestone senza tentativi osservati: {completed.unmeasured.count} ({completed.unmeasured.description.replace(/\.$/, '').toLowerCase()}).</p>
+      <ul aria-label="Target appresi per la prima volta">
+        {milestoneLines(completed).map((line) => <li key={line}>{line}</li>)}
+      </ul>
+      <ul aria-label="Target in corso">
+        {inProgress.length === 0 && <li>Nessun target in corso.</li>}
+        {inProgress.map((entry) => <li key={entry.targetId}>{inProgressWords(entry)}</li>)}
+      </ul>
+    </>
+  );
+}
 
 type RetentionWindow = PersonalProgressReading['retention']['windows'][number];
 const phrase = (text: string) => text.replace(/\.$/, '').toLowerCase();
@@ -124,6 +155,7 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
           {reading.observedRecall.notLearned.length > 0 && (
             <p>Richiami su target non ancora appresi, fuori dal conteggio:{reading.observedRecall.notLearned.map((target) => ` ${target.targetId} ${target.success ? 'ricordato' : 'non ricordato'} il ${day(target.at)}.`).join('')}</p>
           )}
+          <VelocitySection velocity={reading.velocity} presentation={presentation} />
           <h4>Ritenzione</h4>
           {presentation === 'words' ? (
             <ul aria-label="Ritenzione">

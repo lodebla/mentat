@@ -9,7 +9,7 @@ import { createPiModelSession, createTutorToolRegistry, invokePiAi, PiAiInvocati
 import { readLimits } from '../../../packages/instance/src/limits';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
 import { chatSummaryForGenerators } from './context-summaries';
-import { attachmentIdsIn, generationProvenance, KEPT_READS, recordReadAttachments, registerGenerationContext, relevantTargets } from './generation-context';
+import { acceptRepositoryRead, generationProvenance, KEPT_READS, registerGenerationContext, relevantTargets } from './generation-context';
 import { validateStaticArtifactInChild } from './artifact-process';
 import { failureMessage, observationForError, readProviderSecrets, storedUsage, usageForCost, type WorkerCredentialVault } from './provider-verifications';
 
@@ -208,11 +208,8 @@ export async function processExercisePreparation(database: DatabaseConnection, v
         throw error;
       }
     };
-    /** The attachments a read on demand reached stay in the provenance as ids, never as text: the attempts that hold the read are cleared by retention and by the erasure of another attachment. */
-    const recordRead = async (read: unknown): Promise<void> => {
-      const ids = attachmentIdsIn(read);
-      if (ids.length > 0) await recordReadAttachments(database.pool, workId, ids);
-    };
+    /** A read on demand is accepted under the project lock (see `acceptRepositoryRead`): its ids stay in the provenance as ids, never as text, because the attempts that hold the read are cleared by retention and by the erasure of another attachment. */
+    const accept = (read: { name: string; args: unknown; result: unknown }, attemptId: string | null) => acceptRepositoryRead(database.pool, { projectId: work.project_id, workId, attemptId, read });
     /** One role's single attempt: generator and solver may first read the same copy with the shared read-only tools. */
     const invoke = async (config: ModelConfigurationRecord, tool: Tool, input: Record<string, unknown>, systemPrompt: string, reads: boolean): Promise<{ output: unknown; number: number }> => {
       const repositoryReads: unknown[] = [];
@@ -223,17 +220,14 @@ export async function processExercisePreparation(database: DatabaseConnection, v
         const { id, message } = await send(number, config, offer ? [tool, ...REPOSITORY_TUTOR_TOOLS] : [tool], repositoryReads.length > 0 ? { ...sources, repositoryReads } : sources, systemPrompt + (offer ? READS_PROMPT : '') + (reads && attachments.length > 0 ? ATTACHMENTS_PROMPT : ''));
         const name = offer ? REPOSITORY_TUTOR_TOOLS.find((candidate) => argumentsOf(message, candidate.name) !== null)?.name : undefined;
         if (!name) return { output: argumentsOf(message, tool.name), number };
-        if (message && typeof message === 'object' && 'repositoryRead' in message) { await recordRead(message.repositoryRead); repositoryReads.push(message.repositoryRead); continue; }
+        if (message && typeof message === 'object' && 'repositoryRead' in message) { repositoryReads.push(await accept(message.repositoryRead as { name: string; args: unknown; result: unknown }, null)); continue; }
         const args = argumentsOf(message, name);
         const parsed = repositoryRegistry.parse(name, args);
         const result = parsed.call.kind !== 'internal' || parsed.call.argumentError ? { error: `Argomenti non validi${parsed.call.kind === 'internal' && parsed.call.argumentError ? `: ${parsed.call.argumentError}` : ''}` }
           : name === 'list_files' ? await repository.listFiles(args as ListFilesArgs)
           : name === 'read_file' ? await repository.readFile(args as ReadFileArgs)
           : await repository.searchCode(args as SearchCodeArgs);
-        const read = { name, args, result };
-        await database.pool.query("UPDATE provider_attempts SET raw_output = raw_output || $2::jsonb, validation = 'accepted' WHERE id = $1", [id, JSON.stringify({ repositoryRead: read })]);
-        await recordRead(read);
-        repositoryReads.push(read);
+        repositoryReads.push(await accept({ name, args, result }, id));
       }
     };
     const drafted = await invoke(generator, draftTool, { targetId: work.target_id, targetRevision: work.target_revision, statement: work.target_statement, level: work.level, itemId: workId, ...(work.difficulty_band ? { difficultyBand: work.difficulty_band } : {}), ...context }, 'Create a self-contained exercise. Include all material needed to answer, but do not reveal the solution or private criteria in learner-facing text or materials. Use the supplied itemId, preserve target, revision, level and requested difficultyBand, set status to draft, and provide a positive estimated duration.' +
@@ -309,11 +303,15 @@ export async function processExercisePreparation(database: DatabaseConnection, v
       const request = continuation.rows[0]?.administration_request;
       // A pretest or test-out question is not shown once its run was stopped or concluded.
       if (request && (!request.assessmentRunId || await assessmentRunIsRunning(client, request.assessmentRunId))) {
-        // The learner asked for this trial: it opens even if a Tutor turn started meanwhile, which is then superseded.
-        await supersedeActiveTutorTurns(client, work.project_id, now());
         const input = { ...request, now: now(), preparationCompleted: true };
         const result = await administerExerciseInTransaction({ client, ...input, commandType: 'administer_exercise', payload: { targetId: input.targetId, level: input.level } }, input, false);
-        if (result.kind !== 'completed') throw new Error('Prepared exercise could not be administered');
+        // The selection at the continuation can refuse (a request that no longer verifies, a block): the work then ends here like an
+        // exercise that cannot exist, with nothing administered, and the messages held for it are delivered. Throwing would leave it pending for ever.
+        if (result.kind === 'completed') {
+          // The learner asked for this trial and it opens, even if a Tutor turn started meanwhile, which is then superseded. Only an
+          // exercise that was really administered cancels it: a refusal leaves the turns of the other sessions as they were.
+          await supersedeActiveTutorTurns(client, work.project_id, now());
+        } else if (request.tutorTurnId && request.sessionId) await releaseQueuedAfterUnavailableExercise(client, request.sessionId, now());
       }
     } else {
       // The Tutor already introduced an exercise that cannot exist: nothing is administered and the held messages are delivered.

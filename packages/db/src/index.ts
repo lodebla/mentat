@@ -42,9 +42,13 @@ export * from './exercise-retirement';
 export * from './evaluation-contestation';
 export * from './assessment-runs';
 export * from './learning-sessions';
+export * from './review-plan';
+export * from './review-sessions';
 export { calculateProjectLearning, persistProjectLearning } from './learning-progress';
 export * from './progress-reading';
+export * from './session-costs';
 export { recordRevisionMemory } from './revision-memory';
+export { renewCodeLinkedRevisions } from './repository-update';
 export * from './tutor-conversation';
 export * from './attachments';
 export * from './static-artifacts';
@@ -60,6 +64,7 @@ export * from './repository-imports';
 export * from './repository-tools';
 export * from './history-tools';
 export * from './tester-elo';
+export * from './tester-selection';
 export * from './tester-pool';
 
 /** Queue that delivers a work item of this type; one place decides it for the web and the worker. */

@@ -545,6 +545,15 @@ describe('selectProductiveExercise', () => {
       expect(record.recentEvidenceIds).toEqual(blocked.recentEvidenceIds);
     });
 
+    it('records the two signals its notes cannot tell: whether the review was due and whether the hard ceiling was reached', () => {
+      const ceiling = selectProductiveExercise(input({ items: [item('hard-old', 'hard'), item('middle', 'intermediate')], evidence: [easyPassOnHard] }));
+      expect(ceiling).toMatchObject({ hardCeiling: true, recallDue: false });
+      const open = selectProductiveExercise(input({ items: [item('hard-old', 'hard'), item('hard-new', 'hard'), item('middle', 'intermediate')], evidence: [easyPassOnHard] }));
+      expect(open).toMatchObject({ hardCeiling: false });
+      const due = selectProductiveExercise(input({ items: [item('recall', 'intermediate', { memoryMeasurement: 'recall' }), item('plain', 'intermediate')], memory: { status: 'scheduled', targetId: 'target-1', targetRevision: '1', dueAt: '2026-11-12T11:59:00.000Z', lastRecallAt: '2026-10-12T12:00:00.000Z', supportEvidenceIds: ['memory-evidence'], schedulerVersion: 'fsrs-v1' } }));
+      expect(due).toMatchObject({ recallDue: true });
+    });
+
     it('serves a direct request as before even when the target is satisfied: only the Tutor study stops at the ceiling', () => {
       expect(selectProductiveExercise(input({ source: 'code_selected', targetNeedsEvidence: false, evidence: [easyPassOnHard], items: [item('hard-old', 'hard')] }))).toMatchObject({
         status: 'preparation_required', availability: 'no_eligible_item', preparation: { difficultyBand: 'hard', priority: 'interactive' },
@@ -583,5 +592,56 @@ describe('selectProductiveExercise', () => {
       lastExercise: { itemId: 'other', sequence: 1 },
     }));
     expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'recall-middle', memoryMeasurement: 'recall' }, ruleApplied: 'learner_more_challenge' });
+  });
+});
+
+describe('selectProductiveExercise for a review chosen by the plan (V03)', () => {
+  const due = {
+    targetId: 'target-1', targetRevision: '1', status: 'scheduled', dueAt: '2026-11-12T11:59:00.000Z', lastRecallAt: '2026-10-12T12:00:00.000Z',
+    supportEvidenceIds: ['memory-evidence'], schedulerVersion: 'fsrs-v1',
+  } as const;
+  const lasting = (entry: ExerciseSelectionItem, seconds: number): ExerciseSelectionItem => ({ ...entry, item: { ...entry.item, estimatedDurationSeconds: seconds } });
+
+  it('considers only recall items on a due L2 review and never falls back to ordinary ones', () => {
+    expect(selectProductiveExercise(input({ source: 'review', memory: due, items: [item('ordinary-middle', 'intermediate')] })))
+      .toMatchObject({ status: 'preparation_required', reason: 'no_eligible_item' });
+    expect(selectProductiveExercise(input({
+      source: 'review', memory: due,
+      items: [item('ordinary-middle', 'intermediate'), item('recall-hard', 'hard', { memoryMeasurement: 'recall' })],
+    }))).toMatchObject({ status: 'selected', candidate: { itemId: 'recall-hard' }, selectedBand: 'hard', availability: 'band_unavailable' });
+  });
+
+  it('applies the band and the learner request inside the recall group', () => {
+    const result = selectProductiveExercise(input({
+      source: 'review', memory: due,
+      items: [item('ordinary-hard', 'hard'), item('recall-easy', 'easy', { memoryMeasurement: 'recall' }), item('recall-hard', 'hard', { memoryMeasurement: 'recall' })],
+      learnerRequest: { kind: 'more_challenge', quote: 'più difficile' },
+      learnerMessages: [{ role: 'learner', content: 'Vorrei qualcosa di più difficile', sequence: 2 }],
+      lastExercise: { itemId: 'other', sequence: 1 },
+    }));
+    expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'recall-hard' }, ruleApplied: 'learner_more_challenge', requestedBand: 'hard' });
+  });
+
+  it('never selects an item that does not fit the time left', () => {
+    expect(selectProductiveExercise(input({
+      source: 'review', memory: due, maxDurationSeconds: 60,
+      items: [lasting(item('recall-middle-long', 'intermediate', { memoryMeasurement: 'recall' }), 120), lasting(item('recall-easy-short', 'easy', { memoryMeasurement: 'recall' }), 45)],
+    }))).toMatchObject({ status: 'selected', candidate: { itemId: 'recall-easy-short' } });
+    expect(selectProductiveExercise(input({
+      source: 'review', memory: due, maxDurationSeconds: 30,
+      items: [lasting(item('recall-easy-short', 'easy', { memoryMeasurement: 'recall' }), 45)],
+    }))).toMatchObject({ status: 'preparation_required', reason: 'no_eligible_item' });
+  });
+
+  it('keeps proposing the planned review after two errors on the target', () => {
+    const result = selectProductiveExercise(input({
+      source: 'review', memory: due,
+      items: [item('old-recall', 'intermediate', { memoryMeasurement: 'recall' }), item('recall-middle', 'intermediate', { memoryMeasurement: 'recall' })],
+      evidence: [
+        evidence({ id: 'e1', poolItemId: 'old-recall', verdict: 'fail', sequence: 1 }),
+        evidence({ id: 'e2', poolItemId: 'old-recall', verdict: 'partial', sequence: 2 }),
+      ],
+    }));
+    expect(result).toMatchObject({ status: 'selected', candidate: { itemId: 'recall-middle' } });
   });
 });

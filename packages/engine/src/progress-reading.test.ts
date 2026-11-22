@@ -1,6 +1,6 @@
 import { Rating } from 'ts-fsrs';
 import { describe, expect, it } from 'vitest';
-import { calculateProgressReading, MEASURE_DEFINITIONS, type MeasureDefinition, type ProgressReadingInput, type ReadingObservation } from './progress-reading';
+import { calculateProgressReading, MEASURE_DEFINITIONS, UnsupportedPeriodError, type MeasureDefinition, type ProgressReadingInput, type ReadingObservation } from './progress-reading';
 import type { ConceptLearnedConcession, RoadmapStructure, TargetLearnedConcession, TargetStartedConcession } from './progress';
 
 const roadmap = (revision = 'r1'): RoadmapStructure => ({
@@ -290,6 +290,24 @@ describe('calculateProgressReading on the roadmap history (FIX2I03)', () => {
     expect(measure(earlier, 'learned_targets')).toMatchObject({ unmeasured: { count: 3 } });
   });
 
+  it('the first answer on a target removed afterwards still counts as an attempt before the removal, even with no TargetStarted fact for it', () => {
+    // The evaluation of the first answer ended after a patch removed the concept: the progress calculation never produced a start for a target
+    // outside the roadmap, but the evidence was saved with the time of the answer.
+    const earlier: RoadmapStructure = { ...roadmap(), version: '2', concepts: [...roadmap().concepts, { id: 'old', prerequisiteIds: [] }], targets: [...roadmap().targets, { id: 't9', conceptId: 'old', revision: 'r1', requiredLevel: 2 }] };
+    const facts = { period: january, replacedRoadmaps: [{ roadmap: earlier, replacedAt: '2026-01-20T00:00:00.000Z', appliedVersion: 3 }] };
+    const without = calculateProgressReading(base({ ...facts }));
+    const answered = observation('t9', '2026-01-10T00:00:00.000Z', { verdict: 'fail', rating: Rating.Again });
+    const withAnswer = calculateProgressReading(base({ ...facts, observations: [answered] }));
+    expect(measure(withAnswer, 'learned_targets').unmeasured.count).toBe(measure(without, 'learned_targets').unmeasured.count - 1);
+    expect(measure(withAnswer, 'learned_concepts').unmeasured.count).toBe(measure(without, 'learned_concepts').unmeasured.count - 1);
+    // An answer after the end of the period is not an attempt of the period.
+    const late = calculateProgressReading(base({ ...facts, observations: [observation('t9', '2026-02-10T00:00:00.000Z', { verdict: 'fail', rating: Rating.Again })] }));
+    expect(measure(late, 'learned_targets').unmeasured.count).toBe(measure(without, 'learned_targets').unmeasured.count);
+    // A target the progress calculation did start is read from its fact, as before.
+    const started9 = calculateProgressReading(base({ ...facts, observations: [answered], targetStarted: [started('t9', answered.id, answered.answeredAt)] }));
+    expect(measure(started9, 'learned_targets').unmeasured.count).toBe(measure(withAnswer, 'learned_targets').unmeasured.count);
+  });
+
   it('a period that ends before the roadmap was approved has no roadmap in force: no population and no version in its context', () => {
     const approvedAt = '2026-02-01T00:00:00.000Z';
     const reading = calculateProgressReading(base({ period: january, approvedAt }));
@@ -318,5 +336,123 @@ describe('observed recall per target and revision (FIXI07)', () => {
     expect(reading.observedRecall.targetIds).toEqual(['t1']);
     // The late answer is a recall of r1 from the answer of the first day, reported apart.
     expect(reading.observedRecall.earlierRevisions).toEqual([{ evidenceId: late.id, targetId: 't1', targetRevision: 'r1', success: true, at: late.answeredAt }]);
+  });
+
+  describe('learning speed (I08)', () => {
+    const at = (day: number) => `2026-01-${String(day).padStart(2, '0')}T10:00:00.000Z`;
+    /** t1: fail, partial, pass over a week (3 attempts, 7 days); t2: one pass the day it was learned (1 attempt, 0 days); t3 still in progress. */
+    const history = () => {
+      const t1 = [observation('t1', at(5), { verdict: 'fail', rating: Rating.Again }), observation('t1', at(8), { verdict: 'partial', rating: Rating.Again }), observation('t1', at(12))];
+      const t2 = observation('t2', at(20));
+      return { t1, t2, facts: { targetLearned: [learned('t1', t1[2]!.id, at(12)), learned('t2', t2.id, at(20))], conceptLearned: [conceptLearned('joins', ['t1', 't2'], at(20))] } };
+    };
+
+    it('counts first milestones per week, with attempts and calendar days to the first milestone, their median and size, and the cases still in progress apart', () => {
+      const { t1, t2, facts } = history();
+      const open = [observation('t3', at(25), { verdict: 'fail', rating: Rating.Again }), observation('t3', at(26), { verdict: 'dont_know', rating: Rating.Again }),
+        observation('t3', at(27), { verdict: 'fail', rating: Rating.Again, validity: 'contested' })];
+      const { velocity } = calculateProgressReading(base({ period: january, ...facts, observations: [...t1, t2, ...open] }));
+      expect(velocity.weeks).toEqual([
+        { weekStart: '2025-12-29', learnedTargets: 0, learnedConcepts: 0 }, { weekStart: '2026-01-05', learnedTargets: 0, learnedConcepts: 0 },
+        { weekStart: '2026-01-12', learnedTargets: 1, learnedConcepts: 0 }, { weekStart: '2026-01-19', learnedTargets: 1, learnedConcepts: 1 },
+        { weekStart: '2026-01-26', learnedTargets: 0, learnedConcepts: 0 },
+      ]);
+      expect(velocity.firstMilestone.completed).toMatchObject({ sampleSize: 2, medianAttempts: 2, medianCalendarDays: 3.5, demonstrated: 0 });
+      expect(velocity.firstMilestone.completed.cases.map(({ targetId, attempts, calendarDays }) => ({ targetId, attempts, calendarDays }))).toEqual([{ targetId: 't1', attempts: 3, calendarDays: 7 }, { targetId: 't2', attempts: 1, calendarDays: 0 }]);
+      // The target not learned stays in the sample as «in corso», with its real attempts only: neither a «non so» nor a contested answer is one.
+      expect(velocity.firstMilestone.inProgress).toEqual([{ targetId: 't3', conceptId: 'sub', revision: 'r1', requiredLevel: 2, attempts: 1, faced: true, firstAttemptAt: at(25), calendarDaysSoFar: expect.closeTo(6.58, 2) }]);
+      expect(velocity.timeLabel).toMatch(/calendario/i);
+      expect(velocity.timeLabel).toMatch(/non è tempo di studio attivo/i);
+    });
+
+    it('keeps the unfaced target in progress with zero attempts, and a median that does not exist without a completed case', () => {
+      const { velocity } = calculateProgressReading(base({ period: january }));
+      expect(velocity.firstMilestone.completed).toMatchObject({ sampleSize: 0, medianAttempts: null, medianCalendarDays: null, cases: [] });
+      expect(velocity.firstMilestone.inProgress.map(({ targetId, attempts, faced, firstAttemptAt }) => ({ targetId, attempts, faced, firstAttemptAt }))).toEqual([
+        { targetId: 't1', attempts: 0, faced: false, firstAttemptAt: null }, { targetId: 't2', attempts: 0, faced: false, firstAttemptAt: null }, { targetId: 't3', attempts: 0, faced: false, firstAttemptAt: null },
+      ]);
+    });
+
+    it('a reconfirmation or a new revision is not a new first milestone, and a pass below the required level is not a milestone', () => {
+      const { t1, t2, facts } = history();
+      const again = observation('t1', '2026-02-10T10:00:00.000Z', { targetRevision: 'r2' });
+      const reading = calculateProgressReading(base({
+        period: { from: january.from, to: '2026-02-28T23:59:59.999Z' }, roadmap: roadmap('r2'),
+        targetLearned: [...facts.targetLearned, learned('t1', again.id, '2026-02-10T10:00:00.000Z', 'r2')], conceptLearned: facts.conceptLearned, observations: [...t1, t2, again],
+      }));
+      expect(reading.velocity.firstMilestone.completed.cases.filter(({ targetId }) => targetId === 't1')).toMatchObject([{ attempts: 3, learnedAt: at(12), revision: 'r1' }]);
+      expect(reading.velocity.weeks.reduce((total, week) => total + week.learnedTargets, 0)).toBe(2);
+      // An L1 pass on a target that requires L2 is an attempt of a target not learned.
+      const easy = observation('t3', at(25), { level: 1 });
+      expect(calculateProgressReading(base({ period: january, observations: [easy] })).velocity.firstMilestone.inProgress.find(({ targetId }) => targetId === 't3')).toMatchObject({ attempts: 1, faced: true });
+    });
+
+    it('keeps what was already demonstrated in a pretest or test-out out of the median, counted apart', () => {
+      const { t1, facts } = history();
+      const shown = observation('t2', at(2), { assessment: true });
+      const { velocity } = calculateProgressReading(base({ period: january, targetLearned: [facts.targetLearned[0]!, learned('t2', shown.id, at(2))], observations: [...t1, shown] }));
+      expect(velocity.firstMilestone.completed).toMatchObject({ sampleSize: 1, medianAttempts: 3, medianCalendarDays: 7, demonstrated: 1 });
+      expect(velocity.firstMilestone.completed.cases.map(({ targetId, origin }) => ({ targetId, origin }))).toEqual([{ targetId: 't2', origin: 'demonstrated' }, { targetId: 't1', origin: 'path' }]);
+    });
+
+    it('declares the perimeter: a period over two roadmap versions with other concepts or targets is not directly comparable', () => {
+      const single = calculateProgressReading(base({ period: january })).velocity;
+      expect(single.perimeter).toMatchObject({ directlyComparable: true, roadmapVersions: ['3'], addedTargetIds: [], removedTargetIds: [] });
+      const earlier: RoadmapStructure = { version: '2', concepts: [{ id: 'joins', prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: 'r1', requiredLevel: 2 }] };
+      const split = calculateProgressReading(base({ period: january, replacedRoadmaps: [{ roadmap: earlier, replacedAt: at(15), appliedVersion: 3 }] })).velocity;
+      expect(split.perimeter).toMatchObject({ directlyComparable: false, roadmapVersions: ['2', '3'], addedTargetIds: ['t2', 't3'], removedTargetIds: [] });
+      expect(split.perimeter.note).toMatch(/non dimostrano|non dimostra/i);
+      expect(split.domain).toBe('SQL');
+      expect(split.context.targetRevisions.length).toBeGreaterThan(0);
+    });
+
+    describe('FIXI08', () => {
+      it('refuses a period of more than ten years instead of building a row for every week of it', () => {
+        expect(() => calculateProgressReading(base({ period: { from: january.from, to: '9999-12-31T23:59:59.999Z' } }))).toThrow(UnsupportedPeriodError);
+        expect(calculateProgressReading(base({ period: january })).velocity.weeks).toHaveLength(5);
+        const edge = calculateProgressReading(base({ period: { from: january.from, to: '2035-12-31T23:59:59.999Z' } }));
+        expect(edge.velocity.weeks.length).toBeGreaterThan(500);
+      });
+
+      it('names the concept the first milestone was reached on, not the one a later split moved the target to', () => {
+        const pass = observation('t1', at(12));
+        const split: RoadmapStructure = {
+          version: '4', concepts: [{ id: 'joins-a', prerequisiteIds: [] }, { id: 'joins-b', prerequisiteIds: [] }, { id: 'sub', prerequisiteIds: [] }],
+          targets: [{ id: 't1', conceptId: 'joins-a', revision: 'r1', requiredLevel: 2 }, { id: 't2', conceptId: 'joins-b', revision: 'r1', requiredLevel: 2 }, { id: 't3', conceptId: 'sub', revision: 'r1', requiredLevel: 2 }],
+        };
+        const { velocity } = calculateProgressReading(base({ period: january, roadmap: split, replacedRoadmaps: [{ roadmap: roadmap(), replacedAt: at(20), appliedVersion: 4 }], targetLearned: [learned('t1', pass.id, at(12))], observations: [pass] }));
+        expect(velocity.firstMilestone.completed.cases.map(({ targetId, conceptId }) => ({ targetId, conceptId }))).toEqual([{ targetId: 't1', conceptId: 'joins' }]);
+        expect(velocity.firstMilestone.inProgress.find(({ targetId }) => targetId === 't2')).toMatchObject({ conceptId: 'joins-b' });
+      });
+
+      it('keeps in the context the attempts the counts are made of, also those before the period, without a roadmap that was not in force', () => {
+        const before = observation('t1', '2025-12-20T10:00:00.000Z', { verdict: 'fail', rating: Rating.Again, level: 1, exerciseType: 'multiple_choice', reviewerVersion: 'rev-old' });
+        const pass = observation('t1', at(12), { targetRevision: 'r2', exerciseType: 'completion' });
+        const earlier: RoadmapStructure = { version: '2', concepts: [{ id: 'joins', prerequisiteIds: [] }], targets: [{ id: 't1', conceptId: 'joins', revision: 'r1', requiredLevel: 2 }] };
+        const { velocity } = calculateProgressReading(base({
+          period: january, roadmap: roadmap('r2'), replacedRoadmaps: [{ roadmap: earlier, replacedAt: '2025-12-28T00:00:00.000Z', appliedVersion: 3 }],
+          targetLearned: [learned('t1', pass.id, at(12), 'r2')], observations: [before, pass],
+        }));
+        expect(velocity.firstMilestone.completed).toMatchObject({ sampleSize: 1, medianAttempts: 2 });
+        expect(velocity.firstMilestone.completed.medianCalendarDays).toBeGreaterThan(22);
+        expect(velocity.context.exerciseTypes).toEqual(expect.arrayContaining(['multiple_choice', 'completion']));
+        expect(velocity.context.reviewerVersions).toContain('rev-old');
+        expect(velocity.context.targetRevisions).toEqual(expect.arrayContaining([{ targetId: 't1', revision: 'r1', requiredLevel: 2 }, { targetId: 't1', revision: 'r2', requiredLevel: 2 }]));
+        expect(velocity.context.roadmapVersions).toEqual(['3']);
+      });
+
+      it('counts a demonstration apart even when its only pass was contested and no attempt can be measured', () => {
+        const shown = observation('t2', at(10), { assessment: true, validity: 'contested' });
+        const { velocity } = calculateProgressReading(base({ period: january, targetLearned: [learned('t2', shown.id, at(10))], observations: [shown] }));
+        expect(velocity.weeks.reduce((total, week) => total + week.learnedTargets, 0)).toBe(1);
+        expect(velocity.firstMilestone.completed).toMatchObject({ firstMilestones: 1, demonstrated: 1, sampleSize: 0, medianAttempts: null, cases: [], unmeasured: { count: 1 } });
+      });
+
+      it('counts a first milestone of the path whose only pass was contested as a milestone with no measurable attempt', () => {
+        const pass = observation('t1', at(10), { validity: 'contested' });
+        const { velocity } = calculateProgressReading(base({ period: january, targetLearned: [learned('t1', pass.id, at(10))], observations: [pass] }));
+        expect(velocity.firstMilestone.completed).toMatchObject({ firstMilestones: 1, demonstrated: 0, sampleSize: 0, cases: [], unmeasured: { count: 1 } });
+      });
+    });
   });
 });

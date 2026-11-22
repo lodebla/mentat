@@ -33,6 +33,7 @@ import {
   ApproveRoadmapRequestSchema,
   SetSearchExclusionRequestSchema,
   ImportRepositoryRequestSchema,
+  UpdateRepositoryRequestSchema,
   CreateLearnMentatProjectRequestSchema,
   LearnMentatStatusSchema,
   LocalRepositoryListSchema,
@@ -73,6 +74,7 @@ import {
   ModelVerificationSnapshotSchema,
   TelemetryPreferencesSchema,
   type ImportRepositoryRequest,
+  type UpdateRepositoryRequest,
   type CreateLearnMentatProjectRequest,
   type LearnMentatStatus,
   type RepositoryFile,
@@ -126,6 +128,8 @@ import {
   type TesterEloCalibrationView,
   type TesterPoolDiagnosticsView,
   type TesterEloView,
+  type TesterSelection,
+  type TesterSelectionsView,
   type TesterViewState,
   type AuthMessage,
   type BootstrapResponse,
@@ -161,7 +165,19 @@ import {
   TesterEloCalibrationViewSchema,
   TesterPoolDiagnosticsViewSchema,
   TesterEloViewSchema,
+  TesterSelectionSchema,
+  TesterSelectionsViewSchema,
   ReserveReviewBudgetRequestSchema,
+  LearnerCommandReceiptSchema,
+  NextReviewRequestSchema,
+  ReviewPlanViewSchema,
+  SetReviewDurationRequestSchema,
+  StartReviewRequestSchema,
+  type LearnerCommandReceipt,
+  type NextReviewRequest,
+  type ReviewPlanView,
+  type SetReviewDurationRequest,
+  type StartReviewRequest,
   RetryExerciseEvaluationRequestSchema,
   ArchiveAttachmentRequestSchema,
   AttachmentArchiveImpactSchema,
@@ -554,6 +570,15 @@ export class MentatClient {
       AcceptedReceiptSchema,
     );
   }
+  /** G17 «Aggiorna»: accepted at once; the worker records «Già aggiornato», the new copy or the missing reference in `repositoryUpdate`. */
+  async updateRepository(projectId: string, input: UpdateRepositoryRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(UpdateRepositoryRequestSchema, input)) throw new TypeError('Invalid repository-update command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/update_repository`,
+      { method: 'POST', body: JSON.stringify(input) },
+      AcceptedReceiptSchema,
+    );
+  }
   async getLearnMentatStatus(): Promise<LearnMentatStatus> {
     return this.request('/api/learn-mentat', { method: 'GET' }, LearnMentatStatusSchema);
   }
@@ -662,6 +687,15 @@ export class MentatClient {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/elo-calibration`, { method: 'GET' }, TesterEloCalibrationViewSchema);
   }
 
+  /** Tester view of the owner (enabled and on): why each challenge was chosen or refused, as stored before its outcome. Refused otherwise. */
+  async getTesterSelections(projectId: string): Promise<TesterSelectionsView> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/selections`, { method: 'GET' }, TesterSelectionsViewSchema);
+  }
+  /** The same for one administered exercise. */
+  async getTesterSelection(projectId: string, exerciseId: string): Promise<TesterSelection> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/selections/${encodeURIComponent(exerciseId)}`, { method: 'GET' }, TesterSelectionSchema);
+  }
+
   /** Tester view of the owner (enabled and on): the pool's items with signals and sizes, retirements and lineage, failed replacements, targets under review. Starts nothing. Refused otherwise. */
   async getTesterPoolDiagnostics(projectId: string): Promise<TesterPoolDiagnosticsView> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/pool-diagnostics`, { method: 'GET' }, TesterPoolDiagnosticsViewSchema);
@@ -744,6 +778,29 @@ export class MentatClient {
   async reserveReviewBudget(projectId: string, input: ReserveReviewBudgetRequest): Promise<CommandReceipt> {
     if (!Value.Check(ReserveReviewBudgetRequestSchema, input)) throw new TypeError('Invalid reserve-review-budget command.');
     return this.projectCommand(projectId, 'reserve_review_budget', input);
+  }
+
+  /** V03: the learner's plan for today, one budget for every project. */
+  async getReviewPlan(): Promise<ReviewPlanView> {
+    return this.request('/api/review-plan', { method: 'GET' }, ReviewPlanViewSchema);
+  }
+
+  /** V03: «Durata preferita delle review». */
+  async setReviewDuration(input: SetReviewDurationRequest): Promise<LearnerCommandReceipt> {
+    if (!Value.Check(SetReviewDurationRequestSchema, input)) throw new TypeError('Invalid set-review-duration command.');
+    return this.request('/api/commands/set_review_duration', { method: 'POST', body: JSON.stringify(input) }, LearnerCommandReceiptSchema);
+  }
+
+  /** V03: starts, or reopens, today's review of the project. */
+  async startReview(projectId: string, input: StartReviewRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(StartReviewRequestSchema, input)) throw new TypeError('Invalid start-review command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/start_review`, { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+
+  /** V03: «Prossimo ripasso». */
+  async nextReview(projectId: string, input: NextReviewRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(NextReviewRequestSchema, input)) throw new TypeError('Invalid next-review command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/next_review`, { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
   }
 
   private async projectCommand(projectId: string, type: string, body: unknown): Promise<CommandReceipt> {

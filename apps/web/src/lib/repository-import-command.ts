@@ -34,7 +34,10 @@ export function normalizeRepositorySource(
   return { href: input.url };
 }
 
-/** Records an accepted first import (command, work item, import row and the public fact) inside the caller's transaction. */
+/**
+ * Records an accepted import (command, work item, import row and the public fact) inside the caller's transaction. With `update` it is
+ * the learner's «Aggiorna» of the existing source (G17): same work, its own command, row purpose and facts.
+ */
 export async function recordAcceptedRepositoryImport(
   client: PoolClient,
   input: {
@@ -46,6 +49,7 @@ export async function recordAcceptedRepositoryImport(
     readonly reference: string | null;
     readonly private: boolean;
     readonly now: Date;
+    readonly update?: { readonly previousCommit: string };
   },
 ): Promise<{ receipt: AcceptedReceipt; workId: string }> {
   const repositoryImportId = randomUUID();
@@ -67,7 +71,8 @@ export async function recordAcceptedRepositoryImport(
   await client.query(
     `INSERT INTO commands (account_id, command_id, command_type, payload, project_id, work_id, seq, receipt, accepted_at)
      VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8::jsonb, $9)`,
-    [input.accountId, input.commandId, repositoryImportWorkType, JSON.stringify(input.payload), input.projectId, workId, seq, JSON.stringify(receipt), input.now],
+    [input.accountId, input.commandId, input.update ? 'update_repository' : repositoryImportWorkType, JSON.stringify(input.payload), input.projectId, workId, seq,
+      JSON.stringify(receipt), input.now],
   );
   await client.query(
     `INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at)
@@ -76,9 +81,10 @@ export async function recordAcceptedRepositoryImport(
   );
   await client.query(
     `INSERT INTO repository_imports
-       (id, account_id, project_id, command_id, work_id, url, reference, status, accepted_at, updated_at, private)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'accepted', $8, $8, $9)`,
-    [repositoryImportId, input.accountId, input.projectId, input.commandId, workId, input.url, input.reference, input.now, input.private],
+       (id, account_id, project_id, command_id, work_id, url, reference, status, accepted_at, updated_at, private, purpose, previous_commit)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'accepted', $8, $8, $9, $10, $11)`,
+    [repositoryImportId, input.accountId, input.projectId, input.commandId, workId, input.url, input.reference, input.now, input.private,
+      input.update ? 'update' : 'import', input.update?.previousCommit ?? null],
   );
   await client.query('UPDATE projects SET updated_at = $2 WHERE id = $1', [input.projectId, input.now]);
   const snapshot = await readProjectSnapshot(client, input.accountId, input.projectId);
@@ -86,7 +92,7 @@ export async function recordAcceptedRepositoryImport(
   await appendProjectEvent(client, {
     projectId: input.projectId,
     eventId: randomUUID(),
-    type: 'repository_import_accepted',
+    type: input.update ? 'repository_update_accepted' : 'repository_import_accepted',
     now: input.now,
     causedBy: input.commandId,
     refs: { projectId: input.projectId, repositoryImportId, workId },

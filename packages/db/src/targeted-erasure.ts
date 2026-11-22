@@ -63,10 +63,25 @@ function quoteIsIn(quote: string, erasedTexts: readonly string[]): boolean {
   return normalized.length > 0 && erasedTexts.some((text) => normalizeCitation(text).includes(normalized));
 }
 
+/**
+ * The output of a Tutor call as it may be kept, decided under the project lock an erase takes: a quote of its `learnerRequest` stays only
+ * while some learner message of the project still holds those words and the turn is still the one the project waits for. An erase that ran
+ * while the reply was on its way has removed the words (and scans only what is stored), a turn that was superseded will never use them.
+ */
+export async function storableTutorOutput(client: PoolClient, projectId: string, turnId: string, output: { action: string; args: Record<string, unknown> }): Promise<{ action: string; args: Record<string, unknown> }> {
+  const request = output.args.learnerRequest;
+  if (!request || typeof request !== 'object' || typeof (request as { quote?: unknown }).quote !== 'string') return output;
+  const turn = await client.query(
+    `SELECT 1 FROM tutor_turns t JOIN projects p ON p.id = t.project_id WHERE t.id = $1 AND t.status = 'running' AND p.activation_version = t.activation_version`, [turnId]);
+  const texts = await client.query<{ text: string }>("SELECT text FROM tutor_entries WHERE project_id = $1 AND author = 'learner'", [projectId]);
+  if (turn.rowCount && quoteIsIn((request as { quote: string }).quote, texts.rows.map((row) => row.text))) return output;
+  return { ...output, args: { ...output.args, learnerRequest: { ...request, quote: ERASED_QUOTE, erased: true } } };
+}
+
 /** A selection decision (and a public view of it) keeps the words the learner quoted: when the message goes, so does the quote. */
-function redactLearnerQuotes(value: unknown, erasedTexts: readonly string[]): { value: unknown; changed: boolean } {
+function redactLearnerQuotes(value: unknown, erasedTexts: readonly string[], markErased = false): { value: unknown; changed: boolean } {
   if (Array.isArray(value)) {
-    const entries = value.map((entry) => redactLearnerQuotes(entry, erasedTexts));
+    const entries = value.map((entry) => redactLearnerQuotes(entry, erasedTexts, markErased));
     return { value: entries.map((entry) => entry.value), changed: entries.some((entry) => entry.changed) };
   }
   if (value && typeof value === 'object') {
@@ -75,9 +90,9 @@ function redactLearnerQuotes(value: unknown, erasedTexts: readonly string[]): { 
       if (key === 'learnerRequest' && entry && typeof entry === 'object' && typeof (entry as { quote?: unknown }).quote === 'string'
         && quoteIsIn((entry as { quote: string }).quote, erasedTexts)) {
         changed = true;
-        return [key, { ...entry, quote: ERASED_QUOTE }];
+        return [key, { ...entry, quote: ERASED_QUOTE, ...(markErased ? { erased: true } : {}) }];
       }
-      const result = redactLearnerQuotes(entry, erasedTexts);
+      const result = redactLearnerQuotes(entry, erasedTexts, markErased);
       changed ||= result.changed;
       return [key, result.value];
     });
@@ -111,15 +126,20 @@ async function eraseSelectionCopies(client: PoolClient, projectIds: string[], ev
     "SELECT work_id, administration_request FROM exercise_preparations WHERE project_id = ANY($1::uuid[]) AND administration_request::text LIKE '%learnerRequest%'", [projectIds],
   );
   for (const row of continuations.rows) {
-    const unquoted = redactLearnerQuotes(row.administration_request, erasedTexts);
-    if (unquoted.changed) await client.query('UPDATE exercise_preparations SET administration_request = $2::jsonb WHERE work_id = $1', [row.work_id, JSON.stringify(unquoted.value)]);
+    // The continuation is operational input of the selection, not an audit: a request whose words are gone is dropped, never kept with a placeholder
+    // the selection would look for among the messages. The placeholder stays only in the audit records above.
+    if (!redactLearnerQuotes(row.administration_request, erasedTexts).changed) continue;
+    const operational = { ...(row.administration_request as Record<string, unknown>) };
+    delete operational.learnerRequest;
+    await client.query('UPDATE exercise_preparations SET administration_request = $2::jsonb WHERE work_id = $1', [row.work_id, JSON.stringify(operational)]);
   }
   // The Tutor's accepted action is kept as the attempt's output with every argument, the quote among them. Measures, costs and identity stay.
   const attempts = await client.query<{ id: string; raw_output: unknown }>(
     "SELECT id, raw_output FROM provider_attempts WHERE tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id = ANY($1::uuid[])) AND raw_output::text LIKE '%learnerRequest%'", [projectIds],
   );
   for (const row of attempts.rows) {
-    const unquoted = redactLearnerQuotes(row.raw_output, erasedTexts);
+    // A Tutor output kept for the recovery of its turn: the placeholder is marked, so the recovery never reads it as a quote.
+    const unquoted = redactLearnerQuotes(row.raw_output, erasedTexts, true);
     if (unquoted.changed) await client.query('UPDATE provider_attempts SET raw_output = $2::jsonb WHERE id = $1', [row.id, JSON.stringify(unquoted.value)]);
   }
   const events = await client.query<{ event_id: string; data: unknown }>(
@@ -580,6 +600,16 @@ async function eraseProject(
          OR credential.source_id IN (SELECT id FROM repository_sources WHERE project_id = project.id))`,
     [projectId],
   );
+  // The learner's review plans keep the need of every project for the metrics (V03): the erased project leaves them. Its reviews go
+  // with the project (cascade).
+  await client.query(
+    `UPDATE review_plans
+     SET need = COALESCE((SELECT jsonb_agg(entry.value ORDER BY entry.ordinality)
+                          FROM jsonb_array_elements(need) WITH ORDINALITY AS entry(value, ordinality)
+                          WHERE entry.value->>'projectId' <> $1), '[]'::jsonb)
+     WHERE need @> jsonb_build_array(jsonb_build_object('projectId', $1::text))`,
+    [projectId],
+  );
   const removedProject = await client.query<{ account_id: string }>(
     'DELETE FROM projects WHERE id = $1 RETURNING account_id',
     [projectId],
@@ -932,6 +962,8 @@ async function eraseSession(
   // Confirmed node reads can copy evidence from the erased session into another turn.
   await client.query("UPDATE tutor_turns SET confirmed_reads='[]'::jsonb WHERE project_id=ANY($1::uuid[])", [projectIds]);
   await eraseHistoryCopies(client, projectIds[0]!);
+  // A review session's review is its projection, which planned items it reached and how they ended (V03): it goes with the session.
+  await client.query('DELETE FROM reviews WHERE session_id = $1', [sessionId]);
   // The session cascade deletes provider outputs and tutor/artifact citations; session facts erase their public copies.
   const removedSessions = await client.query<{ project_id: string }>(
     'DELETE FROM learning_sessions WHERE id = $1 RETURNING project_id',
@@ -953,6 +985,13 @@ async function eraseSession(
      WHERE project_id = ANY($1::uuid[]) AND event_type = 'session_switched'
        AND jsonb_typeof(data->'sessions') = 'array'
        AND data->'sessions' @> jsonb_build_array(jsonb_build_object('sessionId', $2::text))`,
+    [projectIds, sessionId],
+  );
+  // A review that interrupted this session offered «Riprendi la sessione» on it (V03): its facts no longer name it.
+  await client.query(
+    `UPDATE project_events SET data = jsonb_set(data, '{resumeSession}', 'null'::jsonb)
+     WHERE project_id = ANY($1::uuid[]) AND event_type IN ('review_started', 'review_advanced', 'review_completed')
+       AND data#>>'{resumeSession,sessionId}' = $2`,
     [projectIds, sessionId],
   );
   await client.query(
