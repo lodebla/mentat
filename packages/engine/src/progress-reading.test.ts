@@ -14,11 +14,15 @@ const roadmap = (revision = 'r1'): RoadmapStructure => ({
 });
 
 let sequence = 0;
-const observation = (targetId: string, answeredAt: string, overrides: Partial<ReadingObservation> = {}): ReadingObservation => ({
-  id: `e-${++sequence}`, targetId, targetRevision: 'r1', answeredAt, recordedAt: answeredAt, sequence, afterClarification: false, validity: 'active',
-  rating: Rating.Good, conceptId: null, level: 2, verdict: 'pass', assessment: false, exerciseType: 'completion', reviewerVersion: 'rev-1', modelConfigId: 'm1',
-  policyVersion: 'policy-1', engineVersion: 'engine-1', ...overrides,
-});
+/** The recall outcome persisted on the evidence goes with its rating, as E05 derives them. */
+const observation = (targetId: string, answeredAt: string, overrides: Partial<ReadingObservation> = {}): ReadingObservation => {
+  const rating = overrides.rating === undefined ? Rating.Good : overrides.rating;
+  return {
+    id: `e-${++sequence}`, targetId, targetRevision: 'r1', answeredAt, recordedAt: answeredAt, sequence, afterClarification: false, validity: 'active',
+    rating, recallOutcome: rating === Rating.Good ? 'success' : rating === Rating.Again ? 'failure' : 'not_measured', conceptId: null, level: 2, verdict: 'pass',
+    assessment: false, exerciseType: 'completion', reviewerVersion: 'rev-1', modelConfigId: 'm1', policyVersion: 'policy-1', engineVersion: 'engine-1', ...overrides,
+  };
+};
 
 const learned = (targetId: string, evidenceId: string, grantedAt: string, revision = 'r1'): TargetLearnedConcession => ({
   type: 'TargetLearned', targetId, evidenceId, targetRevision: revision, requiredLevel: 2, level: 2, answeredAt: grantedAt, grantedAt,

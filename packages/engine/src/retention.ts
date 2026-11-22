@@ -1,120 +1,106 @@
 import { Rating } from 'ts-fsrs';
-import type { MemoryObservation } from './memory';
+import type { MemoryObservation, RecallOutcome } from './memory';
 
 /**
- * Retention at about 7 and 30 days (Iterazione spec, «Ritenzione»): the share of
- * FSRS-eligible recalls that succeeded, by the real delay since the previous valid memory
- * observation of the same target revision. Reads the rating persisted on the evidence;
- * never re-derives it and never uses `plannedFor`.
+ * The memory chronology of a project (Iterazione spec, «Ricordo osservato» and «Ritenzione»): what each answer is for memory, read from the
+ * recall outcome and the FSRS rating persisted on its evidence (E05), never derived again from the didactic verdict, with the real delay
+ * since the previous valid memory observation of the same target. Observed recall and the retention windows read this one chronology.
  */
-
-export const RETENTION_METRIC_VERSION = 'retention-windows-v1';
-
-export const RETENTION_WINDOWS = {
-  days7: { minDays: 5, maxDays: 9 },
-  days30: { minDays: 25, maxDays: 35 },
-} as const;
-
-export type RetentionWindowName = keyof typeof RETENTION_WINDOWS;
-
-export interface RetentionRecall {
-  readonly evidenceId: string;
-  readonly targetId: string;
-  readonly success: boolean;
-  readonly delayDays: number;
-}
-
-export type RetentionWindow =
-  | {
-      readonly status: 'measured';
-      readonly successes: number;
-      readonly failures: number;
-      readonly total: number;
-      readonly rate: number;
-      readonly recalls: readonly RetentionRecall[];
-      readonly notYetObservable: number;
-    }
-  /** No observation in the window: neither zero nor passed. */
-  | { readonly status: 'not_evaluable'; readonly total: 0; readonly recalls: readonly []; readonly notYetObservable: number };
-
-export interface RetentionReport {
-  readonly version: typeof RETENTION_METRIC_VERSION;
-  readonly windows: Readonly<Record<RetentionWindowName, RetentionWindow>>;
-  /** Reported apart from both windows, never as failures. */
-  readonly excluded: {
-    /** Eligible recalls whose real delay falls in neither window. */
-    readonly outsideWindows: readonly RetentionRecall[];
-    /** Recalls whose only earlier valid observations are on another revision of the target. */
-    readonly differentRevision: number;
-    /** Answers that do not measure memory or came after a clarification. */
-    readonly ineligible: number;
-    /** Contested or invalidated evidence. */
-    readonly notActive: number;
-  };
-}
 
 const DAY_MS = 86_400_000;
 
-function windowOf(delayDays: number): RetentionWindowName | undefined {
-  return (Object.keys(RETENTION_WINDOWS) as RetentionWindowName[]).find(
-    (name) => delayDays >= RETENTION_WINDOWS[name].minDays && delayDays <= RETENTION_WINDOWS[name].maxDays,
-  );
+/** Retention at about 7 and 30 days: bounds included, on the real elapsed time, never on `plannedFor`. */
+export const RETENTION_WINDOWS = Object.freeze([
+  Object.freeze({ measureId: 'retention_7d', days: 7, minDays: 5, maxDays: 9 }),
+  Object.freeze({ measureId: 'retention_30d', days: 30, minDays: 25, maxDays: 35 }),
+]);
+
+export type RetentionWindowBounds = (typeof RETENTION_WINDOWS)[number];
+
+export interface MemoryEvidence extends MemoryObservation {
+  /** Persisted with the rating when the evidence was born: `success` goes with Good, `failure` with Again. */
+  readonly recallOutcome: RecallOutcome | null;
 }
 
-/**
- * `now` only tells which targets are still too recent to be observed in a window; the
- * passing of time alone never creates an observation.
- */
-export function measureRetention(observations: readonly MemoryObservation[], now: Date): RetentionReport {
-  const ordered = [...observations].sort(
-    (left, right) => Date.parse(left.answeredAt) - Date.parse(right.answeredAt) || left.sequence - right.sequence,
-  );
-  const inWindow: Record<RetentionWindowName, RetentionRecall[]> = { days7: [], days30: [] };
-  const outsideWindows: RetentionRecall[] = [];
-  let differentRevision = 0;
-  let ineligible = 0;
-  let notActive = 0;
-  /** Last valid memory observation per target, with the revisions seen so far. */
-  const lastValid = new Map<string, { revision: string; at: number }>();
+export type MemoryStep =
+  /** The first valid memory observation of the target: an anchor, nothing to recall yet. */
+  | { readonly kind: 'first'; readonly observation: MemoryEvidence; readonly delayDays: null }
+  /** A valid memory observation after a valid one on the same revision. */
+  | { readonly kind: 'recall'; readonly observation: MemoryEvidence; readonly delayDays: number; readonly success: boolean }
+  /** A valid memory observation whose anchor is on another revision: reported apart, and the new anchor. */
+  | { readonly kind: 'different_revision'; readonly observation: MemoryEvidence; readonly delayDays: number }
+  /** No memory measured (no rating, outcome and rating disagree, or after a clarification): neither a recall nor an anchor. */
+  | { readonly kind: 'ineligible'; readonly observation: MemoryEvidence; readonly delayDays: number | null }
+  /** Contested or invalidated evidence: neither a recall nor an anchor. */
+  | { readonly kind: 'not_active'; readonly observation: MemoryEvidence; readonly delayDays: number | null };
 
-  for (const observation of ordered) {
-    if (observation.validity !== 'active') {
-      notActive += 1;
-      continue;
-    }
-    if (observation.rating === null || observation.afterClarification) {
-      ineligible += 1;
-      continue;
-    }
+function persistedRecall(observation: MemoryEvidence): 'success' | 'failure' | null {
+  if (observation.recallOutcome === 'success' && observation.rating === Rating.Good) return 'success';
+  if (observation.recallOutcome === 'failure' && observation.rating === Rating.Again) return 'failure';
+  return null;
+}
+
+/** Every observation in real answer order, each with the delay since the previous valid memory observation of its target. */
+export function memoryChronology(observations: readonly MemoryEvidence[]): MemoryStep[] {
+  const ordered = [...observations].sort((left, right) => Date.parse(left.answeredAt) - Date.parse(right.answeredAt) || left.sequence - right.sequence);
+  const anchors = new Map<string, { readonly revision: string; readonly at: number }>();
+  return ordered.map((observation): MemoryStep => {
     const at = Date.parse(observation.answeredAt);
-    const previous = lastValid.get(observation.targetId);
-    lastValid.set(observation.targetId, { revision: observation.targetRevision, at });
-    if (!previous) continue; // first observation of the target: nothing to recall yet
-    if (previous.revision !== observation.targetRevision) {
-      differentRevision += 1;
-      continue;
-    }
-    const recall: RetentionRecall = {
-      evidenceId: observation.id,
-      targetId: observation.targetId,
-      success: observation.rating === Rating.Good,
-      delayDays: (at - previous.at) / DAY_MS,
-    };
-    const name = windowOf(recall.delayDays);
-    (name ? inWindow[name] : outsideWindows).push(recall);
-  }
+    const anchor = anchors.get(observation.targetId);
+    const delayDays = anchor ? (at - anchor.at) / DAY_MS : null;
+    if (observation.validity !== 'active') return { kind: 'not_active', observation, delayDays };
+    const outcome = persistedRecall(observation);
+    if (outcome === null || observation.afterClarification) return { kind: 'ineligible', observation, delayDays };
+    anchors.set(observation.targetId, { revision: observation.targetRevision, at });
+    if (!anchor) return { kind: 'first', observation, delayDays: null };
+    const delay = (at - anchor.at) / DAY_MS;
+    if (anchor.revision !== observation.targetRevision) return { kind: 'different_revision', observation, delayDays: delay };
+    return { kind: 'recall', observation, delayDays: delay, success: outcome === 'success' };
+  });
+}
 
-  const window = (name: RetentionWindowName): RetentionWindow => {
-    const recalls = inWindow[name];
-    const notYetObservable = [...lastValid.values()].filter((last) => (now.getTime() - last.at) / DAY_MS < RETENTION_WINDOWS[name].minDays).length;
-    if (recalls.length === 0) return { status: 'not_evaluable', total: 0, recalls: [], notYetObservable };
-    const successes = recalls.filter((recall) => recall.success).length;
-    return { status: 'measured', successes, failures: recalls.length - successes, total: recalls.length, rate: successes / recalls.length, recalls, notYetObservable };
-  };
+export type RetentionCounts = {
+  readonly days: number;
+  readonly minDays: number;
+  readonly maxDays: number;
+  readonly sampleSize: number;
+  /** The real delays of the counted recalls, in answer order. */
+  readonly observedDelaysDays: readonly number[];
+  /** Targets whose last valid observation is still too recent for the window at the end of the range: not yet observable, not missing. */
+  readonly notYetObservable: number;
+  /** Answers at the window's delay kept out of the rate. */
+  readonly excluded: { readonly differentRevision: number; readonly ineligible: number; readonly notActive: number };
+} & (
+  | { readonly status: 'assessable'; readonly successes: number; readonly failures: number; readonly rate: number }
+  /** No eligible recall in the window: «non valutabile», neither zero nor passed. */
+  | { readonly status: 'not_assessable'; readonly successes: null; readonly failures: null; readonly rate: null }
+);
 
+const answeredIn = (step: MemoryStep, range: { readonly from: string; readonly to: string }) => step.observation.answeredAt >= range.from && step.observation.answeredAt <= range.to;
+const fits = (bounds: RetentionWindowBounds, delayDays: number) => delayDays >= bounds.minDays && delayDays <= bounds.maxDays;
+
+/**
+ * One retention window over the steps answered in `range`. `sinceLastObservationDays` holds, for each target that can still be recalled on
+ * its revision, the days from its last valid observation to the end of the range: the passing of time alone never creates an observation.
+ */
+export function retentionWindow(steps: readonly MemoryStep[], bounds: RetentionWindowBounds, range: { readonly from: string; readonly to: string }, sinceLastObservationDays: readonly number[]): RetentionCounts {
+  const atDelay = steps.filter((step) => step.delayDays !== null && fits(bounds, step.delayDays) && answeredIn(step, range));
+  const recalls = atDelay.flatMap((step) => step.kind === 'recall' ? [step] : []);
+  const successes = recalls.filter(({ success }) => success).length;
+  const count = (kind: MemoryStep['kind']) => atDelay.filter((step) => step.kind === kind).length;
   return {
-    version: RETENTION_METRIC_VERSION,
-    windows: { days7: window('days7'), days30: window('days30') },
-    excluded: { outsideWindows, differentRevision, ineligible, notActive },
+    days: bounds.days, minDays: bounds.minDays, maxDays: bounds.maxDays,
+    ...(recalls.length > 0
+      ? { status: 'assessable' as const, successes, failures: recalls.length - successes, rate: successes / recalls.length }
+      : { status: 'not_assessable' as const, successes: null, failures: null, rate: null }),
+    sampleSize: recalls.length,
+    observedDelaysDays: recalls.map(({ delayDays }) => delayDays),
+    notYetObservable: sinceLastObservationDays.filter((days) => days < bounds.minDays).length,
+    excluded: { differentRevision: count('different_revision'), ineligible: count('ineligible'), notActive: count('not_active') },
   };
+}
+
+/** The real delays of the eligible recalls answered in `range` that fit no retention window: reported apart, never as failures. */
+export function delaysOutsideRetentionWindows(steps: readonly MemoryStep[], range: { readonly from: string; readonly to: string }): number[] {
+  return steps.flatMap((step) => step.kind === 'recall' && answeredIn(step, range) && !RETENTION_WINDOWS.some((bounds) => fits(bounds, step.delayDays)) ? [step.delayDays] : []);
 }
