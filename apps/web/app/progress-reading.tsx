@@ -11,11 +11,49 @@ const measureNames: Record<string, string> = {
 };
 const masteryWords = { mastered: 'padroneggiato', to_reconfirm: 'da riconfermare', learning: 'in corso', unseen: 'non iniziato' } as const;
 const day = (iso: string) => new Date(iso).toLocaleDateString('it-IT', { timeZone: 'UTC' });
+/** The parts of a measure in words: first-time learning along the path apart from knowledge already demonstrated (pretest or test-out). */
+const breakdownWords: Record<string, (breakdown: Readonly<Record<string, number>>) => string> = {
+  learned_targets: (breakdown) => `Di cui ${breakdown.path} nel percorso e ${breakdown.demonstrated} già dimostrati (pretest o test-out); in totale ${breakdown.total} alla fine del periodo.`,
+  learned_concepts: (breakdown) => `In totale ${breakdown.total} alla fine del periodo.`,
+  observed_recall: (breakdown) => `Richiami non riusciti: ${breakdown.failed}. Target non ancora appresi con un richiamo, fuori dal conteggio: ${breakdown.notLearned}.`,
+};
+
+type RetentionWindow = PersonalProgressReading['retention']['windows'][number];
+const phrase = (text: string) => text.replace(/\.$/, '').toLowerCase();
+const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
+const unit = (count: number, one: string, many: string) => count === 0 ? [] : [`${count} ${count === 1 ? one : many}`];
+/**
+ * A real delay in days, hours and minutes. Rounded to the minute, it never lands on a window bound it is not on: a recall 9 days and 20
+ * seconds after its anchor is outside the 7-day window and reads «9 giorni e 1 minuto», never «9 giorni», like the count it belongs to.
+ */
+function delayWords(days: number, bounds: readonly number[]): string {
+  const ms = Math.round(days * DAY_MS);
+  let minutes = Math.round(ms / MINUTE_MS);
+  if (bounds.some((bound) => bound * DAY_MS === minutes * MINUTE_MS && bound * DAY_MS !== ms)) minutes += ms > minutes * MINUTE_MS ? 1 : -1;
+  const parts = [...unit(Math.floor(minutes / 1440), 'giorno', 'giorni'), ...unit(Math.floor((minutes % 1440) / 60), 'ora', 'ore'), ...unit(minutes % 60, 'minuto', 'minuti')];
+  if (parts.length === 0) return 'meno di un minuto';
+  return parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} e ${parts.at(-1)!}`;
+}
+const delayList = (values: readonly number[], bounds: readonly number[]) => values.length === 0 ? 'nessuno' : values.map((value) => delayWords(value, bounds)).join('; ');
+const excludedWords = ({ excluded }: RetentionWindow) => `${excluded.differentRevision} su una revisione diversa, ${excluded.ineligible} non idonee (non misurano il ricordo o dopo un chiarimento), ${excluded.notActive} contestate o invalidate`;
+const definitionWords = (window: RetentionWindow) => `Definizione ${window.version}, introdotta il ${day(window.introducedAt)}: ${window.definition}`
+  + (window.period.neverCollectedBefore ? ` Prima del ${day(window.period.measurableFrom)} questi dati non venivano raccolti.` : '');
+/** A retention window in words: counts, share and real delays, or «non valutabile» without recalls, never zero and never passed. */
+function retentionWords(window: RetentionWindow, bounds: readonly number[]): string {
+  const result = window.status === 'assessable'
+    ? `riusciti ${window.successes} e non riusciti ${window.failures} su ${window.denominator.value} (${phrase(window.denominator.description)}), quota ${Math.round(window.rate * 100)}%. Ritardi effettivi: ${delayList(window.observedDelaysDays, bounds)}.`
+    : `non valutabile, né zero né superata: nel periodo non c’è alcun richiamo idoneo con un ritardo fra ${window.minDays} e ${window.maxDays} giorni.`;
+  return `Ritenzione a circa ${window.days} giorni (ritardo fra ${window.minDays} e ${window.maxDays} giorni): ${result}`
+    + ` Target osservati da meno di ${window.minDays} giorni, non ancora osservabili: ${window.notYetObservable}.`
+    + ` Fuori dal conteggio a questo ritardo: ${excludedWords(window)}.`
+    + ` Numerosità: ${window.sampleSize}. ${definitionWords(window)}`;
+}
 
 /**
- * The learner's first personal reading (I03): history, current mastery, observed recall and the FSRS estimate apart, every quantity with
- * its denominator in words. `version` is the snapshot sequence: a new evidence or a contest refreshes the snapshot and so the reading.
- * The two presentations are the cheap prototype the author picks from on real data; they show the same measures.
+ * The learner's first personal reading (I03): history, current mastery, observed recall, retention at about 7 and 30 days (I07) and the FSRS
+ * estimate apart, every quantity with its denominator in words. `version` is the snapshot sequence: a new evidence or a contest refreshes the
+ * snapshot and so the reading. The two presentations are the cheap prototype the author picks from on real data; they show the same measures.
  */
 export function ProgressReadingPanel({ projectId, topic, version }: { projectId: string; topic: string; version: number }) {
   const [reading, setReading] = useState<PersonalProgressReading | null>(null);
@@ -28,6 +66,8 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
       .then((value) => { if (current) { setReading(value); setFailed(false); } }, () => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [projectId, version]);
+  // The bounds of every window: a delay is never shown on a bound it is not on.
+  const bounds = reading?.retention.windows.flatMap(({ minDays, maxDays }) => [minDays, maxDays]) ?? [];
 
   return (
     <section aria-label={`Lettura personale per ${topic}`} data-testid={`progress-reading-${projectId}`}>
@@ -47,6 +87,7 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
               {reading.measures.map((measure) => (
                 <li key={measure.id} data-testid={`measure-${measure.id}`}>
                   {measureNames[measure.id] ?? measure.id}: {measure.value} su {measure.denominator.value} ({measure.denominator.description.replace(/\.$/, '').toLowerCase()}).
+                  {measure.breakdown && breakdownWords[measure.id] && ` ${breakdownWords[measure.id]!(measure.breakdown)}`}
                   {' '}Casi non misurati: {measure.unmeasured.count} ({measure.unmeasured.description.replace(/\.$/, '').toLowerCase()}).
                   {' '}Numerosità: {measure.sampleSize}. Definizione {measure.version}, introdotta il {day(measure.introducedAt)}: {measure.definition}
                   {measure.period.neverCollectedBefore && ` Prima del ${day(measure.period.measurableFrom)} questi dati non venivano raccolti.`}
@@ -55,12 +96,13 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
             </ul>
           ) : (
             <table aria-label="Misure">
-              <thead><tr><th scope="col">Misura</th><th scope="col">Valore</th><th scope="col">Denominatore</th><th scope="col">Non misurati</th><th scope="col">Numerosità</th><th scope="col">Versione</th></tr></thead>
+              <thead><tr><th scope="col">Misura</th><th scope="col">Valore</th><th scope="col">Denominatore</th><th scope="col">Non misurati</th><th scope="col">Numerosità</th><th scope="col">Versione</th><th scope="col">Nel percorso</th><th scope="col">Già dimostrati</th></tr></thead>
               <tbody>
                 {reading.measures.map((measure) => (
                   <tr key={measure.id}>
                     <th scope="row">{measureNames[measure.id] ?? measure.id}</th><td>{measure.value}</td><td>{measure.denominator.value}</td>
                     <td>{measure.unmeasured.count}</td><td>{measure.sampleSize}</td><td>{measure.version}</td>
+                    <td>{measure.id === 'learned_targets' ? measure.breakdown?.path : '—'}</td><td>{measure.id === 'learned_targets' ? measure.breakdown?.demonstrated : '—'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -79,6 +121,31 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
               </li>
             ))}
           </ul>
+          {reading.observedRecall.notLearned.length > 0 && (
+            <p>Richiami su target non ancora appresi, fuori dal conteggio:{reading.observedRecall.notLearned.map((target) => ` ${target.targetId} ${target.success ? 'ricordato' : 'non ricordato'} il ${day(target.at)}.`).join('')}</p>
+          )}
+          <h4>Ritenzione</h4>
+          {presentation === 'words' ? (
+            <ul aria-label="Ritenzione">
+              {reading.retention.windows.map((window) => <li key={window.id} data-testid={`retention-${window.days}`}>{retentionWords(window, bounds)}</li>)}
+            </ul>
+          ) : (
+            <table aria-label="Ritenzione">
+              <thead><tr><th scope="col">Finestra</th><th scope="col">Esito</th><th scope="col">Riusciti</th><th scope="col">Non riusciti</th><th scope="col">Quota</th><th scope="col">Denominatore</th><th scope="col">Numerosità</th><th scope="col">Ritardi effettivi</th><th scope="col">Non ancora osservabili</th><th scope="col">Fuori dal conteggio</th><th scope="col">Versione</th><th scope="col">Definizione</th></tr></thead>
+              <tbody>
+                {reading.retention.windows.map((window) => (
+                  <tr key={window.id}>
+                    <th scope="row">Circa {window.days} giorni ({window.minDays}–{window.maxDays})</th>
+                    <td>{window.status === 'assessable' ? 'valutabile' : 'non valutabile'}</td>
+                    <td>{window.successes ?? '—'}</td><td>{window.failures ?? '—'}</td><td>{window.status === 'assessable' ? `${Math.round(window.rate * 100)}%` : '—'}</td>
+                    <td>{window.denominator.value}</td><td>{window.sampleSize}</td><td>{delayList(window.observedDelaysDays, bounds)}</td><td>{window.notYetObservable}</td>
+                    <td>{excludedWords(window)}</td><td>{window.version}</td><td>{definitionWords(window)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <p data-testid="retention-outside">Richiami fuori da entrambe le finestre, riportati a parte: {reading.retention.outsideWindows.observedDelaysDays.length} (ritardi: {delayList(reading.retention.outsideWindows.observedDelaysDays, bounds)}).</p>
           <h4>Stima FSRS</h4>
           <p>È una stima del modello di memoria, non un ricordo osservato.</p>
           <ul aria-label="Stima FSRS">

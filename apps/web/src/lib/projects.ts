@@ -146,7 +146,8 @@ export async function readProjectSnapshot(
               || COALESCE((SELECT jsonb_build_object('retirement', jsonb_build_object(
                 'reason', r.reason, 'note', r.note, 'retiredAt', r.retired_at, 'newRevision', r.new_revision,
                 'evidenceIds', COALESCE((SELECT jsonb_agg(ev.id ORDER BY ev.created_at, ev.id) FROM exercise_evidences ev JOIN exercise_administrations ad ON ad.id = ev.exercise_id
-                  WHERE ad.project_id = ep.project_id AND ad.item->>'itemId' = ep.item_id), '[]'::jsonb)))
+                  WHERE ad.project_id = ep.project_id AND ad.item->>'itemId' = ep.item_id
+                    AND NOT EXISTS (SELECT 1 FROM evidence_contestations c WHERE c.evidence_id = ev.id)), '[]'::jsonb)))
                 FROM exercise_item_retirements r WHERE r.project_id = ep.project_id AND r.item_id = ep.item_id AND ep.status = 'admitted'), '{}'::jsonb)
               ORDER BY w.accepted_seq) FROM exercise_preparations ep
               JOIN work_items w ON w.id = ep.work_id WHERE ep.project_id = p.id), '[]'::jsonb) AS exercise_preparations,

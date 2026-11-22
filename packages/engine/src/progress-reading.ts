@@ -1,10 +1,10 @@
-import { Rating } from 'ts-fsrs';
-import type { MemoryObservation } from './memory';
-import type { ConceptLearnedConcession, RoadmapStructure, TargetLearnedConcession } from './progress';
+import type { ConceptLearnedConcession, RoadmapStructure, TargetLearnedConcession, TargetStartedConcession } from './progress';
+import { delaysOutsideRetentionWindows, memoryChronology, RETENTION_WINDOWS, retentionWindow, windowRecalls, type MemoryEvidence, type RetentionCounts } from './retention';
 
 /**
  * First personal reading (Iterazione spec, «Misure dal primo giorno», I03): historical progress, current mastery, observed recall and the
- * FSRS estimate kept apart. Pure and deterministic: every value comes from persisted pedagogical facts and the injected `now`.
+ * FSRS estimate kept apart, and retention at about 7 and 30 days (I07). Pure and deterministic: every value comes from persisted pedagogical
+ * facts and the injected `now`.
  */
 
 const DAY_MS = 86_400_000;
@@ -23,34 +23,46 @@ export interface MeasureDefinition {
 export const MEASURE_DEFINITIONS: readonly MeasureDefinition[] = Object.freeze([
   {
     id: 'learned_targets', version: 'learned-targets-v1', introducedAt: '2026-01-01T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
-    definition: 'Target distinti che raggiungono per la prima volta «appreso» nel periodo, separando il percorso dalle conoscenze già dimostrate nel pretest o nel test-out. Una riconferma di una revisione nuova non è un nuovo target appreso.',
-    denominator: 'Target della roadmap corrente.',
+    definition: 'Target distinti che raggiungono per la prima volta «appreso» nel periodo, separando il percorso dalle conoscenze già dimostrate nel pretest o nel test-out. Una riconferma di una revisione nuova non è un nuovo target appreso. Il denominatore conta i target di ogni versione della roadmap in vigore nel periodo: una patch successiva non lo cambia.',
+    denominator: 'Target della roadmap nel periodo.',
   },
   {
     id: 'learned_concepts', version: 'learned-concepts-v1', introducedAt: '2026-01-01T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
-    definition: 'Concetti distinti che raggiungono per la prima volta «appreso» nel periodo.',
-    denominator: 'Concetti della roadmap corrente.',
+    definition: 'Concetti distinti che raggiungono per la prima volta «appreso» nel periodo. Il denominatore conta i concetti di ogni versione della roadmap in vigore nel periodo.',
+    denominator: 'Concetti della roadmap nel periodo.',
   },
   {
     id: 'reconfirmations', version: 'reconfirmations-v1', introducedAt: '2026-01-01T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
-    definition: 'Target già appresi su una revisione precedente e riconfermati sulla revisione corrente nel periodo. Non incrementano i target appresi per la prima volta.',
-    denominator: 'Target appresi su una revisione precedente a quella corrente.',
+    definition: 'Target già appresi su una revisione precedente e riconfermati nel periodo sulla revisione in vigore alla fine del periodo. Non incrementano i target appresi per la prima volta.',
+    denominator: 'Target appresi su una revisione precedente a quella in vigore a fine periodo.',
   },
   {
     id: 'observed_recall', version: 'observed-recall-v1', introducedAt: '2026-01-01T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
-    definition: 'Target distinti con un richiamo differito riuscito (almeno un giorno dopo la precedente osservazione di memoria valida della stessa revisione) sulla revisione corrente. Non è la probabilità FSRS, mostrata a parte.',
-    denominator: 'Target appresi.',
+    definition: 'Target appresi con un richiamo differito riuscito (almeno un giorno dopo la precedente osservazione di memoria valida della stessa revisione) sulla revisione in vigore alla fine del periodo: conta l’ultimo richiamo del periodo. I richiami su target non ancora appresi restano a parte. Non è la probabilità FSRS, mostrata a parte.',
+    denominator: 'Target appresi entro la fine del periodo.',
+  },
+  {
+    id: 'retention_7d', version: 'retention-7d-v1', introducedAt: '2026-01-01T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
+    definition: 'Quota di richiami idonei a FSRS riusciti fra 5 e 9 giorni reali, bordi inclusi, dopo la precedente osservazione di memoria valida dello stesso target sulla stessa revisione. Good è un successo e Again un insuccesso, come salvati sull’evidenza. Conta ogni richiamo del periodo. Revisioni diverse, risposte non idonee ed evidenze contestate o invalidate restano a parte. Senza richiami nella finestra è non valutabile, né zero né superata.',
+    denominator: 'Richiami idonei con un ritardo fra 5 e 9 giorni nel periodo.',
+  },
+  {
+    id: 'retention_30d', version: 'retention-30d-v1', introducedAt: '2026-01-01T00:00:00.000Z', collectedSince: '2026-01-01T00:00:00.000Z',
+    definition: 'Quota di richiami idonei a FSRS riusciti fra 25 e 35 giorni reali, bordi inclusi, dopo la precedente osservazione di memoria valida dello stesso target sulla stessa revisione. Good è un successo e Again un insuccesso, come salvati sull’evidenza. Conta ogni richiamo del periodo. Revisioni diverse, risposte non idonee ed evidenze contestate o invalidate restano a parte. Senza richiami nella finestra è non valutabile, né zero né superata.',
+    denominator: 'Richiami idonei con un ritardo fra 25 e 35 giorni nel periodo.',
   },
 ]);
 
-export interface ReadingObservation extends MemoryObservation {
+export interface ReadingObservation extends MemoryEvidence {
   readonly conceptId: string | null;
   readonly level: 1 | 2 | 3;
   readonly verdict: string;
-  /** Answered in a pretest or test-out run. */
+  /** Answered in a pretest or a test-out: in an assessment run or in a direct `testOut` administration. */
   readonly assessment: boolean;
   readonly exerciseType: string | null;
   readonly reviewerVersion: string | null;
+  /** Model configuration of the reviewer run that produced this evidence, if a model reviewed it. */
+  readonly modelConfigId: string | null;
   readonly policyVersion: string;
   readonly engineVersion: string;
 }
@@ -59,36 +71,53 @@ export interface ProgressReadingInput {
   readonly now: Date;
   readonly period: { readonly from: string; readonly to: string };
   readonly domain: string;
+  /** The current roadmap: current mastery, and every period that ends after its last replacement. */
   readonly roadmap: RoadmapStructure;
+  /** When the first roadmap was approved: no version is in force before it. Null without an approved roadmap. */
+  readonly approvedAt: string | null;
+  /**
+   * The versions applied patches replaced, each with the moment it stopped being in force and the roadmap version the patch applied: two
+   * patches confirmed at the same instant keep the order they were applied in. A closed period keeps its own versions.
+   */
+  readonly replacedRoadmaps: readonly { readonly roadmap: RoadmapStructure; readonly replacedAt: string; readonly appliedVersion: number }[];
+  /** The first answer on each target, kept when its outcome is later contested: the target was faced. */
+  readonly targetStarted: readonly TargetStartedConcession[];
   readonly targetLearned: readonly TargetLearnedConcession[];
   readonly conceptLearned: readonly ConceptLearnedConcession[];
   /** Current projection of each target: whether its current revision still needs a reconfirmation. */
   readonly currentTargets: readonly { readonly targetId: string; readonly progress: string; readonly needsVerification: boolean }[];
   readonly observations: readonly ReadingObservation[];
   readonly fsrs: readonly { readonly targetId: string; readonly targetRevision: string; readonly status: string; readonly dueAt: string | null }[];
-  readonly modelConfigIds: readonly string[];
   readonly definitions?: readonly MeasureDefinition[];
 }
 
-export interface Measure {
+/** What every measure and retention window declares: its definition, version, measurable period and context. */
+export interface MeasureDeclaration {
   readonly id: string;
   readonly version: string;
   readonly introducedAt: string;
   readonly definition: string;
+  /** `measurableFrom` is where the facts this definition reads exist; before it the data was never collected. */
+  readonly period: { readonly from: string; readonly to: string; readonly measurableFrom: string; readonly neverCollectedBefore: boolean };
+  readonly context: MeasureContext;
+}
+
+export interface Measure extends MeasureDeclaration {
   readonly value: number;
   readonly denominator: { readonly description: string; readonly value: number };
   readonly sampleSize: number;
   /** Cases that could not be measured, never counted as failures. */
   readonly unmeasured: { readonly count: number; readonly description: string };
-  /** `measurableFrom` is where the facts this definition reads exist; before it the data was never collected. */
-  readonly period: { readonly from: string; readonly to: string; readonly measurableFrom: string; readonly neverCollectedBefore: boolean };
   readonly breakdown?: Readonly<Record<string, number>>;
-  readonly context: MeasureContext;
 }
 
+/** A retention window: the share of the eligible recalls of the period that succeeded, or «non valutabile» without any. */
+export type RetentionWindowReading = MeasureDeclaration & RetentionCounts & { readonly denominator: { readonly description: string; readonly value: number } };
+
+/** What the measures of a period read: the roadmap versions in force during it and the facts observed in it. */
 export interface MeasureContext {
   readonly domain: string;
-  readonly roadmapVersion: string;
+  readonly roadmapVersions: readonly string[];
   readonly targetRevisions: readonly { readonly targetId: string; readonly revision: string; readonly requiredLevel: number }[];
   readonly exerciseTypes: readonly string[];
   readonly reviewerVersions: readonly string[];
@@ -103,14 +132,16 @@ export interface ProgressReading {
   readonly calculatedAt: string;
   readonly period: { readonly from: string; readonly to: string };
   readonly measures: readonly Measure[];
-  /** Historical progress: first-time milestones, never revoked by a new revision. */
+  /** Historical progress at the end of the period: first-time milestones, never revoked by a new revision. */
   readonly history: {
     readonly targets: readonly { readonly targetId: string; readonly learnedAt: string; readonly revision: string; readonly origin: 'path' | 'demonstrated' }[];
     readonly concepts: readonly { readonly conceptId: string; readonly learnedAt: string }[];
   };
-  /** Current mastery on the current revisions. */
+  /** Current mastery on the current revisions: the coverage of the current roadmap, whatever the period. */
   readonly currentMastery: readonly { readonly targetId: string; readonly revision: string; readonly state: 'mastered' | 'to_reconfirm' | 'learning' | 'unseen' }[];
+  /** The last delayed recall of the period on each target, on the revision in force at its end. */
   readonly observedRecall: {
+    /** Learned targets whose last recall succeeded. */
     readonly targetIds: readonly string[];
     readonly byConcept: readonly {
       readonly conceptId: string;
@@ -118,8 +149,15 @@ export interface ProgressReading {
       readonly verifiedTargets: readonly { readonly targetId: string; readonly success: boolean; readonly at: string }[];
       readonly partial: boolean;
     }[];
+    /** Recalls on targets not learned by the end of the period: kept apart, never in the count of learned targets. */
+    readonly notLearned: readonly { readonly targetId: string; readonly success: boolean; readonly at: string }[];
     /** Recalls on earlier revisions: kept in the history, not in the current count. */
     readonly earlierRevisions: readonly RecallObservation[];
+  };
+  /** Retention at about 7 and 30 days: every eligible recall of the period by its real delay; recalls outside both windows apart. */
+  readonly retention: {
+    readonly windows: readonly RetentionWindowReading[];
+    readonly outsideWindows: { readonly observedDelaysDays: readonly number[] };
   };
   /** The FSRS estimate, never mixed with observed recall. */
   readonly fsrs: readonly { readonly targetId: string; readonly targetRevision: string; readonly status: string; readonly dueAt: string | null }[];
@@ -128,37 +166,48 @@ export interface ProgressReading {
 const inPeriod = (at: string, period: { from: string; to: string }) => at >= period.from && at <= period.to;
 const distinct = (values: readonly (string | null)[]) => [...new Set(values.filter((value): value is string => Boolean(value)))].sort();
 
-/** Delayed recalls: a valid memory observation at least a day after the previous valid one on the same target revision. */
-function delayedRecalls(observations: readonly ReadingObservation[]): RecallObservation[] {
-  const ordered = [...observations].sort((left, right) => left.answeredAt.localeCompare(right.answeredAt) || left.sequence - right.sequence);
-  const last = new Map<string, number>();
-  const recalls: RecallObservation[] = [];
-  for (const observation of ordered) {
-    if (observation.validity !== 'active' || observation.afterClarification || observation.rating === null) continue;
-    const key = `${observation.targetId}\u0000${observation.targetRevision}`;
-    const at = Date.parse(observation.answeredAt);
-    const previous = last.get(key);
-    last.set(key, at);
-    if (previous !== undefined && at - previous >= DAY_MS) {
-      recalls.push({ evidenceId: observation.id, targetId: observation.targetId, targetRevision: observation.targetRevision, success: observation.rating === Rating.Good, at: observation.answeredAt });
-    }
-  }
-  return recalls;
+const NO_ROADMAP: RoadmapStructure = Object.freeze({ version: '0', concepts: [], targets: [] });
+
+/** A roadmap version and the half-open interval `[since, until)` it was in force for. */
+interface VersionInForce { readonly roadmap: RoadmapStructure; readonly since: string; readonly until: string | null }
+
+/** The roadmap versions in force at some moment of the period, oldest first, and the one in force at its end (none before the approval). */
+function periodRoadmaps(input: ProgressReadingInput): { inForce: VersionInForce[]; atEnd: RoadmapStructure } {
+  const { approvedAt, period: { from, to } } = input;
+  if (approvedAt === null) return { inForce: [], atEnd: NO_ROADMAP };
+  const replaced = [...input.replacedRoadmaps].sort((left, right) => left.replacedAt.localeCompare(right.replacedAt) || left.appliedVersion - right.appliedVersion);
+  // A version replaced at the instant it was applied was never in force: its interval is empty.
+  const versions: VersionInForce[] = [
+    ...replaced.map(({ roadmap, replacedAt }, index) => ({ roadmap, since: replaced[index - 1]?.replacedAt ?? approvedAt, until: replacedAt })),
+    { roadmap: input.roadmap, since: replaced.at(-1)?.replacedAt ?? approvedAt, until: null },
+  ].filter(({ since, until }) => until === null || since < until);
+  return {
+    inForce: versions.filter(({ since, until }) => since <= to && (until === null || until > from)),
+    atEnd: versions.find(({ since, until }) => since <= to && (until === null || until > to))?.roadmap ?? NO_ROADMAP,
+  };
 }
 
+/**
+ * The reading of a period as it stood at its end: milestones, populations and recalls of the period on the roadmap versions in force
+ * during it. A later patch, revision or evidence never rewrites a closed period; only current mastery follows the current roadmap.
+ */
 export function calculateProgressReading(input: ProgressReadingInput): ProgressReading {
   const definitions = input.definitions ?? MEASURE_DEFINITIONS;
   const { roadmap, period } = input;
-  const targetById = new Map(roadmap.targets.map((target) => [target.id, target]));
+  const { inForce, atEnd } = periodRoadmaps(input);
+  const endTargetById = new Map(atEnd.targets.map((target) => [target.id, target]));
+  const periodTargetIds = distinct(inForce.flatMap(({ roadmap: version }) => version.targets.map(({ id }) => id)));
+  const periodConceptIds = distinct(inForce.flatMap(({ roadmap: version }) => version.concepts.map(({ id }) => id)));
   const assessmentEvidence = new Set(input.observations.filter((observation) => observation.assessment).map(({ id }) => id));
 
   const history = {
-    targets: input.targetLearned.map((fact) => ({ targetId: fact.targetId, learnedAt: fact.grantedAt, revision: fact.targetRevision, origin: assessmentEvidence.has(fact.evidenceId) ? 'demonstrated' as const : 'path' as const }))
+    targets: input.targetLearned.filter((fact) => fact.grantedAt <= period.to)
+      .map((fact) => ({ targetId: fact.targetId, learnedAt: fact.grantedAt, revision: fact.targetRevision, origin: assessmentEvidence.has(fact.evidenceId) ? 'demonstrated' as const : 'path' as const }))
       .sort((left, right) => left.learnedAt.localeCompare(right.learnedAt) || left.targetId.localeCompare(right.targetId)),
-    concepts: input.conceptLearned.map((fact) => ({ conceptId: fact.conceptId, learnedAt: fact.grantedAt }))
+    concepts: input.conceptLearned.filter((fact) => fact.grantedAt <= period.to).map((fact) => ({ conceptId: fact.conceptId, learnedAt: fact.grantedAt }))
       .sort((left, right) => left.learnedAt.localeCompare(right.learnedAt) || left.conceptId.localeCompare(right.conceptId)),
   };
-  const learnedTargetIds = new Set(history.targets.map(({ targetId }) => targetId));
+  const learnedAt = new Map(history.targets.map((fact) => [fact.targetId, fact.learnedAt]));
   const projectionById = new Map(input.currentTargets.map((target) => [target.targetId, target]));
   const currentMastery = roadmap.targets.map((target) => {
     const projection = projectionById.get(target.id);
@@ -167,76 +216,111 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
       : projection?.progress === 'learning' ? 'learning' as const : 'unseen' as const;
     return { targetId: target.id, revision: target.revision, state };
   });
+  // Faced by the end of the period: the first answer on the target (TargetStarted, which a contest does not revoke) or a milestone. The
+  // validity of an outcome decides what it supports, not whether the attempt happened. The current projection would read later answers.
+  const firstFaced = new Map<string, string>();
+  for (const { targetId, at } of [...input.targetStarted.map(({ targetId, occurredAt }) => ({ targetId, at: occurredAt })), ...history.targets.map(({ targetId, learnedAt }) => ({ targetId, at: learnedAt }))]) {
+    const earlier = firstFaced.get(targetId);
+    if (at <= period.to && (earlier === undefined || at < earlier)) firstFaced.set(targetId, at);
+  }
+  // A concept is touched by an attempt made while the target belonged to it: after a split or a merge the attempt touches the concept the
+  // target moved to, not the archived one, while the attempts before it are inherited by the concepts it moved to.
+  const touchedConcepts = new Set(inForce.flatMap(({ roadmap: version, until }) => version.targets.filter(({ id }) => {
+    const at = firstFaced.get(id);
+    return at !== undefined && (until === null || at < until);
+  }).map(({ conceptId }) => conceptId)));
 
-  // Reconfirmations: learned on an earlier revision, then a qualifying pass on the current one (the projection no longer asks for it).
-  const reconfirmable = history.targets.filter((fact) => targetById.has(fact.targetId) && targetById.get(fact.targetId)!.revision !== fact.revision);
+  // Reconfirmations: learned on an earlier revision, then a qualifying pass on the revision in force at the end of the period.
+  const firstPass = new Map<string, string>();
+  for (const observation of input.observations) {
+    const target = endTargetById.get(observation.targetId);
+    if (!target || observation.targetRevision !== target.revision || observation.validity !== 'active' || observation.afterClarification
+      || observation.verdict !== 'pass' || observation.level < target.requiredLevel || observation.answeredAt > period.to) continue;
+    const earlier = firstPass.get(target.id);
+    if (earlier === undefined || observation.answeredAt < earlier) firstPass.set(target.id, observation.answeredAt);
+  }
+  const currentRevision = new Map(roadmap.targets.map((target) => [target.id, target.revision]));
+  const reconfirmable = history.targets.filter((fact) => endTargetById.has(fact.targetId) && endTargetById.get(fact.targetId)!.revision !== fact.revision);
   const reconfirmedAt = new Map<string, string>();
   for (const fact of reconfirmable) {
-    const target = targetById.get(fact.targetId)!;
-    if (projectionById.get(fact.targetId)?.needsVerification) continue;
-    const pass = input.observations
-      .filter((observation) => observation.targetId === target.id && observation.targetRevision === target.revision && observation.validity === 'active'
-        && !observation.afterClarification && observation.verdict === 'pass' && observation.level >= target.requiredLevel)
-      .sort((left, right) => left.answeredAt.localeCompare(right.answeredAt))[0];
-    if (pass) reconfirmedAt.set(fact.targetId, pass.answeredAt);
+    const revision = endTargetById.get(fact.targetId)!.revision;
+    // The projection speaks for the current revision only: while it still asks for a reconfirmation there is none.
+    if (currentRevision.get(fact.targetId) === revision && projectionById.get(fact.targetId)?.needsVerification) continue;
+    const at = firstPass.get(fact.targetId);
+    if (at !== undefined) reconfirmedAt.set(fact.targetId, at);
   }
 
-  const recalls = delayedRecalls(input.observations);
-  const currentRevision = (recall: RecallObservation) => targetById.get(recall.targetId)?.revision === recall.targetRevision;
-  const latestCurrent = new Map<string, RecallObservation>();
-  for (const recall of recalls.filter(currentRevision)) latestCurrent.set(recall.targetId, recall);
-  const recalledTargetIds = [...latestCurrent.values()].filter((recall) => recall.success).map(({ targetId }) => targetId).sort();
-  const byConcept = roadmap.concepts.map((concept) => {
-    const targets = roadmap.targets.filter((target) => target.conceptId === concept.id);
-    const learned = targets.filter((target) => learnedTargetIds.has(target.id));
-    const verifiedTargets = targets.flatMap((target) => {
-      const recall = latestCurrent.get(target.id);
-      return recall ? [{ targetId: target.id, success: recall.success, at: recall.at }] : [];
+  // Observed recall: a recall at least a day after its anchor. The delay needs the whole chronology, the outcome only the recalls of the
+  // window. Numerator and denominator read the same population: the targets of the end-of-period roadmap learned by then.
+  const chronology = memoryChronology(input.observations);
+  const recalls = chronology.flatMap((step): RecallObservation[] => step.kind === 'recall' && step.delayDays >= 1 && inPeriod(step.observation.answeredAt, period)
+    ? [{ evidenceId: step.observation.id, targetId: step.observation.targetId, targetRevision: step.observation.targetRevision, success: step.success, at: step.observation.answeredAt }]
+    : []);
+  const onEndRevision = (recall: RecallObservation) => endTargetById.get(recall.targetId)?.revision === recall.targetRevision;
+  const recallPopulation = atEnd.targets.filter(({ id }) => learnedAt.has(id)).map(({ id }) => id);
+  const learnedTarget = new Set(recallPopulation);
+  const lastRecalls = (from: string) => {
+    const last = new Map<string, RecallObservation>();
+    for (const recall of recalls) if (recall.at >= from && onEndRevision(recall)) last.set(recall.targetId, recall);
+    return last;
+  };
+  const outcome = ({ targetId, success, at }: RecallObservation) => ({ targetId, success, at });
+  const periodRecalls = lastRecalls(period.from);
+  const byConcept = atEnd.concepts.map((concept) => {
+    const learned = atEnd.targets.filter((target) => target.conceptId === concept.id && learnedTarget.has(target.id));
+    const verifiedTargets = learned.flatMap((target) => {
+      const recall = periodRecalls.get(target.id);
+      return recall ? [outcome(recall)] : [];
     });
     return { conceptId: concept.id, learnedTargets: learned.length, verifiedTargets, partial: verifiedTargets.length < learned.length };
   });
 
+  const observed = input.observations.filter(({ answeredAt }) => inPeriod(answeredAt, period));
+  const targetRevisions = new Map(inForce.flatMap(({ roadmap: version }) => version.targets)
+    .map((target) => [`${target.id}\u0000${target.revision}\u0000${target.requiredLevel}`, { targetId: target.id, revision: target.revision, requiredLevel: target.requiredLevel }] as const));
   const context: MeasureContext = {
     domain: input.domain,
-    roadmapVersion: roadmap.version,
-    targetRevisions: roadmap.targets.map((target) => ({ targetId: target.id, revision: target.revision, requiredLevel: target.requiredLevel })),
-    exerciseTypes: distinct(input.observations.map(({ exerciseType }) => exerciseType)),
-    reviewerVersions: distinct(input.observations.map(({ reviewerVersion }) => reviewerVersion)),
-    policyVersions: distinct(input.observations.map(({ policyVersion }) => policyVersion)),
-    engineVersions: distinct(input.observations.map(({ engineVersion }) => engineVersion)),
-    modelConfigIds: distinct(input.modelConfigIds),
+    roadmapVersions: [...new Set(inForce.map(({ roadmap: version }) => version.version))],
+    targetRevisions: [...targetRevisions.values()],
+    exerciseTypes: distinct(observed.map(({ exerciseType }) => exerciseType)),
+    reviewerVersions: distinct(observed.map(({ reviewerVersion }) => reviewerVersion)),
+    policyVersions: distinct(observed.map(({ policyVersion }) => policyVersion)),
+    engineVersions: distinct(observed.map(({ engineVersion }) => engineVersion)),
+    modelConfigIds: distinct(observed.map(({ modelConfigId }) => modelConfigId)),
   };
 
-  const measure = (definition: MeasureDefinition, values: { value: number; denominator: number; sampleSize: number; unmeasured: number; unmeasuredDescription: string; breakdown?: Record<string, number> }): Measure => {
-    const measurableFrom = [period.from, definition.collectedSince].sort().at(-1)!;
-    return {
-      id: definition.id, version: definition.version, introducedAt: definition.introducedAt, definition: definition.definition,
-      value: values.value, denominator: { description: definition.denominator, value: values.denominator }, sampleSize: values.sampleSize,
-      unmeasured: { count: values.unmeasured, description: values.unmeasuredDescription },
-      period: { from: period.from, to: period.to, measurableFrom, neverCollectedBefore: measurableFrom > period.from },
-      ...(values.breakdown ? { breakdown: values.breakdown } : {}),
-      context,
-    };
-  };
+  const measurableFrom = (definition: MeasureDefinition) => [period.from, definition.collectedSince].sort().at(-1)!;
+  const declaration = (definition: MeasureDefinition): MeasureDeclaration => ({
+    id: definition.id, version: definition.version, introducedAt: definition.introducedAt, definition: definition.definition,
+    period: { from: period.from, to: period.to, measurableFrom: measurableFrom(definition), neverCollectedBefore: measurableFrom(definition) > period.from },
+    context,
+  });
+  const measure = (definition: MeasureDefinition, values: { value: number; denominator: number; sampleSize: number; unmeasured: number; unmeasuredDescription: string; breakdown?: Record<string, number> }): Measure => ({
+    ...declaration(definition),
+    value: values.value, denominator: { description: definition.denominator, value: values.denominator }, sampleSize: values.sampleSize,
+    unmeasured: { count: values.unmeasured, description: values.unmeasuredDescription },
+    ...(values.breakdown ? { breakdown: values.breakdown } : {}),
+  });
   const measurable = (definition: MeasureDefinition, at: string) => at >= definition.collectedSince && inPeriod(at, period);
-  const unseen = currentMastery.filter(({ state }) => state === 'unseen').length;
+  const retentionBounds = new Map(RETENTION_WINDOWS.map((bounds) => [bounds.measureId as string, bounds] as const));
 
-  const measures = definitions.map((definition) => {
+  const measures = definitions.filter(({ id }) => !retentionBounds.has(id)).map((definition) => {
     switch (definition.id) {
       case 'learned_targets': {
         const inRange = history.targets.filter((fact) => measurable(definition, fact.learnedAt));
         return measure(definition, {
-          value: inRange.length, denominator: roadmap.targets.length, sampleSize: roadmap.targets.length, unmeasured: unseen,
-          unmeasuredDescription: 'Target mai affrontati: non ancora osservabili.',
+          value: inRange.length, denominator: periodTargetIds.length, sampleSize: periodTargetIds.length,
+          unmeasured: periodTargetIds.filter((targetId) => !firstFaced.has(targetId)).length,
+          unmeasuredDescription: 'Target mai affrontati entro la fine del periodo: non ancora osservabili.',
           breakdown: { path: inRange.filter(({ origin }) => origin === 'path').length, demonstrated: inRange.filter(({ origin }) => origin === 'demonstrated').length, total: history.targets.length },
         });
       }
       case 'learned_concepts': {
         const inRange = history.concepts.filter((fact) => measurable(definition, fact.learnedAt));
-        const touched = new Set(roadmap.targets.filter((target) => currentMastery.find(({ targetId }) => targetId === target.id)!.state !== 'unseen').map(({ conceptId }) => conceptId));
         return measure(definition, {
-          value: inRange.length, denominator: roadmap.concepts.length, sampleSize: roadmap.concepts.length,
-          unmeasured: roadmap.concepts.filter((concept) => !touched.has(concept.id)).length, unmeasuredDescription: 'Concetti senza alcun target affrontato.',
+          value: inRange.length, denominator: periodConceptIds.length, sampleSize: periodConceptIds.length,
+          unmeasured: periodConceptIds.filter((conceptId) => !touchedConcepts.has(conceptId)).length,
+          unmeasuredDescription: 'Concetti senza alcun target affrontato entro la fine del periodo.',
           breakdown: { total: history.concepts.length },
         });
       }
@@ -244,22 +328,53 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
         const inRange = [...reconfirmedAt.values()].filter((at) => measurable(definition, at));
         return measure(definition, {
           value: inRange.length, denominator: reconfirmable.length, sampleSize: reconfirmable.length,
-          unmeasured: reconfirmable.length - reconfirmedAt.size, unmeasuredDescription: 'Target ancora da riconfermare sulla revisione corrente.',
+          unmeasured: reconfirmable.length - reconfirmedAt.size, unmeasuredDescription: 'Target ancora da riconfermare sulla revisione in vigore a fine periodo.',
         });
       }
       case 'observed_recall': {
-        const learnedCurrent = [...learnedTargetIds].filter((targetId) => targetById.has(targetId));
-        const recalled = recalledTargetIds.filter((targetId) => measurable(definition, latestCurrent.get(targetId)!.at));
-        const observed = learnedCurrent.filter((targetId) => latestCurrent.has(targetId)).length;
+        const window = lastRecalls(measurableFrom(definition));
+        const observedRecalls = recallPopulation.flatMap((targetId) => window.get(targetId) ?? []);
         return measure(definition, {
-          value: recalled.length, denominator: learnedCurrent.length, sampleSize: observed,
-          unmeasured: learnedCurrent.length - observed, unmeasuredDescription: 'Target appresi senza un richiamo differito sulla revisione corrente: non valutabili, non falliti.',
-          breakdown: { failed: [...latestCurrent.values()].filter((recall) => !recall.success).length },
+          value: observedRecalls.filter(({ success }) => success).length, denominator: recallPopulation.length, sampleSize: observedRecalls.length,
+          unmeasured: recallPopulation.length - observedRecalls.length,
+          unmeasuredDescription: 'Target appresi senza un richiamo differito nel periodo sulla revisione in vigore: non valutabili, non falliti.',
+          breakdown: { failed: observedRecalls.filter(({ success }) => !success).length, notLearned: [...window.keys()].filter((targetId) => !learnedTarget.has(targetId)).length },
         });
       }
       default: throw new Error(`Unknown measure ${definition.id}`);
     }
   });
+
+  // Retention: every eligible recall of the period at the delay of a window. A target that can still be recalled on the revision in force
+  // at the end of the period, but whose last valid observation on that revision is too recent for a window, is not yet observable there.
+  const revisionKey = (targetId: string, revision: string) => `${targetId}\u0000${revision}`;
+  const lastValid = new Map<string, MemoryEvidence>();
+  for (const step of chronology) {
+    if ((step.kind === 'first' || step.kind === 'recall' || step.kind === 'different_revision') && step.observation.answeredAt <= period.to) {
+      lastValid.set(revisionKey(step.observation.targetId, step.observation.targetRevision), step.observation);
+    }
+  }
+  const sinceLastObservationDays = atEnd.targets.flatMap((target) => {
+    const last = lastValid.get(revisionKey(target.id, target.revision));
+    return last ? [(Date.parse(period.to) - Date.parse(last.answeredAt)) / DAY_MS] : [];
+  });
+  // A window names in its context the revision and required level of every recall it counts, also of a revision no longer in force during
+  // the period (the late answer to an administration opened before a patch): every version the project had is known.
+  const requiredLevels = new Map([...input.replacedRoadmaps.map(({ roadmap: version }) => version), input.roadmap]
+    .flatMap(({ targets }) => targets.map((target) => [revisionKey(target.id, target.revision), target.requiredLevel] as const)));
+  const retentionWindows = definitions.flatMap((definition): RetentionWindowReading[] => {
+    const bounds = retentionBounds.get(definition.id);
+    if (!bounds) return [];
+    const range = { from: measurableFrom(definition), to: period.to };
+    const counts = retentionWindow(chronology, bounds, range, sinceLastObservationDays);
+    const counted = windowRecalls(chronology, bounds, range).flatMap(({ observation: { targetId, targetRevision: revision } }) => {
+      const requiredLevel = requiredLevels.get(revisionKey(targetId, revision));
+      return requiredLevel === undefined ? [] : [{ targetId, revision, requiredLevel }];
+    });
+    const named = new Map([...context.targetRevisions, ...counted].map((entry) => [`${revisionKey(entry.targetId, entry.revision)}\u0000${entry.requiredLevel}`, entry] as const));
+    return [{ ...declaration(definition), context: { ...context, targetRevisions: [...named.values()] }, ...counts, denominator: { description: definition.denominator, value: counts.sampleSize } }];
+  });
+  const retentionFrom = retentionWindows.map((window) => window.period.measurableFrom).sort()[0] ?? period.from;
 
   return {
     calculatedAt: input.now.toISOString(),
@@ -267,7 +382,13 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
     measures,
     history,
     currentMastery,
-    observedRecall: { targetIds: recalledTargetIds, byConcept, earlierRevisions: recalls.filter((recall) => !currentRevision(recall)) },
+    observedRecall: {
+      targetIds: recallPopulation.filter((targetId) => periodRecalls.get(targetId)?.success).sort(),
+      byConcept,
+      notLearned: [...periodRecalls.values()].filter(({ targetId }) => !learnedTarget.has(targetId)).map(outcome).sort((left, right) => left.targetId.localeCompare(right.targetId)),
+      earlierRevisions: recalls.filter((recall) => !onEndRevision(recall)),
+    },
+    retention: { windows: retentionWindows, outsideWindows: { observedDelaysDays: delaysOutsideRetentionWindows(chronology, { from: retentionFrom, to: period.to }) } },
     fsrs: input.fsrs,
   };
 }
