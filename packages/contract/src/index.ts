@@ -1426,6 +1426,8 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('review_advanced', ReviewSessionViewSchema),
   confirmedProjectEventSchema('review_completed', ReviewSessionViewSchema),
   confirmedProjectEventSchema('conversation_updated', ConversationSchema),
+  /** The consumption of a session (or of the project, when `sessionId` is null) changed after a call that no other fact announces: a summary of the conversation (I09). */
+  confirmedProjectEventSchema('costs_updated', Type.Object({ sessionId: Type.Union([UuidSchema, Type.Null()]) }, { additionalProperties: false })),
   confirmedProjectEventSchema(
     'session_support_deleted',
     Type.Object({ status: Type.Literal('redacted') }, { additionalProperties: false }),
