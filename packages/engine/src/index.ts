@@ -265,7 +265,7 @@ export type { MemoryEvidence, MemoryStep, RetentionCounts, RetentionWindowBounds
 export { calculateProgressReading, MEASURE_DEFINITIONS } from './progress-reading';
 export type { Measure, MeasureContext, MeasureDeclaration, MeasureDefinition, ProgressReading, ProgressReadingInput, ReadingObservation, RecallObservation, RetentionWindowReading } from './progress-reading';
 export { eloRatingStatus, explainEloAdministration } from './elo-explanation';
-export { explainSelection } from './selection-explanation';
+export { explainSelection, normalizeStoredSelection } from './selection-explanation';
 export type { SelectionExplainable, SelectionExplanation, SelectionStep, SelectionStepKind } from './selection-explanation';
 export type { EloAdministrationFact, EloAdministrationRow, EloAdministrationState, EloRatingStatus, EloUpdateView } from './elo-explanation';
 export { poolSignal } from './pool-signals';
