@@ -19,6 +19,8 @@ export const exercisePreparationQueue = 'exercise.prepare';
 export const exerciseBackgroundPreparationQueue = 'exercise.prepare.background';
 export const artifactGenerationQueue = 'artifact.generate';
 export const secretRotationQueue = 'secret.rotate';
+/** Background jobs that evaluate and deliver one learner's review reminder (V06): never an interactive slot. */
+export const reviewReminderQueue = 'review.reminder';
 export interface DatabaseConnection {
   readonly db: NodePgDatabase<typeof schema>;
   readonly pool: Pool;
@@ -46,6 +48,8 @@ export * from './learning-sessions';
 export * from './review-offers';
 export * from './review-plan';
 export * from './review-sessions';
+export * from './study-activity';
+export * from './reminders';
 export { calculateProjectLearning, persistProjectLearning } from './learning-progress';
 export * from './progress-reading';
 export * from './session-costs';

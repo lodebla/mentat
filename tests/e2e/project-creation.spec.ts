@@ -141,7 +141,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
       seq: number;
     };
     expect(receipt).toMatchObject({ status: 'accepted', refs: { projectId: receipt.projectId }, seq: 1 });
-    await expect(page.getByRole('status')).toContainText('Comando accettato. Creazione del progetto in corso.');
+    await expect(page.getByRole('status').filter({ hasText: 'Comando accettato. Creazione del progetto in corso.' })).toContainText('Comando accettato. Creazione del progetto in corso.');
     await expect(page.getByRole('listitem')).toHaveCount(0);
 
     openProjectEvents();
@@ -197,7 +197,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.getByLabel('URL HTTPS del repository')).toHaveValue(movedRepositoryUrl);
     expect(importCommands).toHaveLength(0);
     await repositoryPanel.getByRole('button', { name: 'Importa repository' }).click();
-    await expect(page.getByRole('status')).toContainText('Importazione accettata.');
+    await expect(page.getByRole('status').filter({ hasText: 'Importazione accettata.' })).toContainText('Importazione accettata.');
     expect(importCommands).toHaveLength(1);
     expect(importCommands[0]?.url).toBe(movedRepositoryUrl);
     await page.unroute(`**/api/projects/${receipt.projectId}`);
@@ -249,7 +249,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     expect([pageResponse.status(), mirrorResponse.status()].sort()).toEqual([200, 409]);
     const winnerNode = pageResponse.status() === 200 ? 'node-b' : 'node-c';
     const losingPage = pageResponse.status() === 409 ? page : mirrorPage;
-    await expect(losingPage.getByRole('status')).toContainText('Questa scheda non era aggiornata.');
+    await expect(losingPage.getByRole('status').filter({ hasText: 'Questa scheda non era aggiornata.' })).toContainText('Questa scheda non era aggiornata.');
     await expect(page.getByTestId(focusVersionTestId)).toHaveText('2');
     await expect(mirrorPage.getByTestId(focusVersionTestId)).toHaveText('2');
     await expect(page.getByTestId(activeFocusTestId)).toContainText(winnerNode);
@@ -287,7 +287,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          role: 'solver',
+          role: 'exercise_generator',
           provider: 'openai-compatible',
           api: 'openai-completions',
           accessMode: 'local',
@@ -304,7 +304,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          role: 'solver',
+          role: 'exercise_generator',
           modelConfigId: configuration.modelConfigId,
           approved: true,
           projectId,
@@ -433,12 +433,12 @@ test('a self-hosted administrator manages an account and only an enabled owner s
 
     await page.goto('/account');
     await expect(page.getByRole('heading', { name: 'Informazioni sui dati condivisi con i provider' })).toBeVisible();
-    await expect(page.getByText('Categorie previste: problema, risposta e codice pertinente.')).toBeVisible();
+    await expect(page.getByText('Categorie previste: obiettivi di apprendimento, esercizi e contesto richiesto.')).toBeVisible();
     await expect(page.getByText(/non dichiarate o non note per questo endpoint personalizzato/)).toBeVisible();
-    await page.getByRole('button', { name: 'Ho letto l’informativa per Solver' }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Informativa per Solver presa visione.' }))
-      .toContainText('Informativa per Solver presa visione.');
-    await expect(page.getByRole('status').filter({ hasText: 'Informativa per Solver presa visione.' }))
+    await page.getByRole('button', { name: 'Ho letto l’informativa per Generatore di esercizi' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Informativa per Generatore di esercizi presa visione.' }))
+      .toContainText('Informativa per Generatore di esercizi presa visione.');
+    await expect(page.getByRole('status').filter({ hasText: 'Informativa per Generatore di esercizi presa visione.' }))
       .toContainText('Non è una scelta di consenso alla telemetria.');
 
     await page.getByRole('button', { name: 'Collega ChatGPT' }).click();

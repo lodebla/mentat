@@ -4,6 +4,7 @@ import type { RecordArtifactInteractionRequest } from '@mentat/contract';
 import type { CodeRef } from '@mentat/engine';
 import { isSliderPosition } from '../../artifacts/src/slider-grid';
 import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome } from './assessment';
+import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import { createRepositoryReader } from './repository-tools';
 import { requestStaticArtifacts } from './static-artifacts';
 import { readConversation } from './tutor-conversation';
@@ -93,9 +94,9 @@ async function recordDisplayOutcome(pool: Pool, input: InteractionScope & Outcom
        WHERE s.id=$1 AND s.project_id=$2 AND s.status='ready' AND s.retired_at IS NULL
          AND (s.session_id=a.id OR EXISTS (SELECT 1 FROM uses WHERE static_id=s.id OR block_id=s.block_id))
          AND NOT EXISTS (SELECT 1 FROM tutor_blocks b WHERE b.id=s.block_id AND (
-           b.type='predict' AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='prediction_chosen')
+           b.type='predict' AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='prediction_chosen' AND x.presentation_session_id=a.id)
            OR b.type='steps' AND s.step_index IS DISTINCT FROM COALESCE((SELECT (x.value->>'step')::int-1
-             FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='step_reached' ORDER BY x.version DESC LIMIT 1), 0)))
+             FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='step_reached' AND x.presentation_session_id=a.id ORDER BY x.version DESC LIMIT 1), 0)))
        UNION ALL
        SELECT a.id, false FROM tutor_blocks b CROSS JOIN active a
        WHERE b.id=$1 AND b.project_id=$2 AND (b.session_id=a.id OR EXISTS (SELECT 1 FROM uses WHERE block_id=b.id))`,
@@ -143,9 +144,9 @@ export async function recordArtifactInteraction(pool: Pool, input: InteractionSc
            AND s.retired_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.chart_id=s.id AND x.kind IN ('report','browser_failure'))
            AND NOT EXISTS (SELECT 1 FROM tutor_blocks b WHERE b.id=s.block_id AND (
-             b.type='predict' AND NOT EXISTS (SELECT 1 FROM artifact_events c WHERE c.artifact_id=b.id AND c.kind='prediction_chosen')
+             b.type='predict' AND NOT EXISTS (SELECT 1 FROM artifact_events c WHERE c.artifact_id=b.id AND c.kind='prediction_chosen' AND c.presentation_session_id=a.id)
              OR b.type='steps' AND s.step_index IS DISTINCT FROM COALESCE((SELECT (x.value->>'step')::int-1
-               FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='step_reached' ORDER BY x.version DESC LIMIT 1), 0)))
+               FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='step_reached' AND x.presentation_session_id=a.id ORDER BY x.version DESC LIMIT 1), 0)))
          FOR UPDATE OF s`, [artifactId, projectId, accountId]);
       const row = chart.rows[0];
       if (!row) return { kind: 'not_found' };
@@ -159,7 +160,7 @@ export async function recordArtifactInteraction(pool: Pool, input: InteractionSc
         `SELECT a.id AS session_id, b.type, jsonb_array_length(b.content->'steps') AS steps, jsonb_array_length(b.content->'options') AS options,
                 (e.value->>'choice')::int AS chosen, e.version AS chosen_version
          FROM tutor_blocks b JOIN learning_sessions a ON a.project_id=b.project_id AND a.account_id=$3 AND a.status='active'
-         LEFT JOIN artifact_events e ON e.artifact_id=b.id AND e.kind='prediction_chosen'
+         LEFT JOIN artifact_events e ON e.artifact_id=b.id AND e.kind='prediction_chosen' AND e.presentation_session_id=a.id
          WHERE b.id=$1 AND b.project_id=$2 AND (b.session_id=a.id OR EXISTS (
            SELECT 1 FROM tutor_artifact_reuses r JOIN tutor_entries e ON e.id=r.entry_id WHERE e.session_id=a.id AND r.block_id=b.id))
            AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='report') FOR UPDATE OF b`, [artifactId, projectId, accountId]);
@@ -190,6 +191,10 @@ export async function recordArtifactInteraction(pool: Pool, input: InteractionSc
     const refs = { projectId, sessionId, artifactId };
     const appended = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs,
       data: await readConversation(scope.client, projectId, sessionId) });
+    // Moving through steps, setting a chart's controls or choosing a prediction is a didactic interaction; repeating a locked choice is not.
+    if (!('existing' in event)) {
+      await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'artifact_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { artifactId }, now });
+    }
     const done = input.values !== undefined ? { values: input.values } : input.choice !== undefined ? { choice: input.choice } : { step: input.step };
     const receipt = { status: 'completed', commandId, projectId, refs, seq: appended.seq, completedAt: now.toISOString(), ...done, version };
     await storeCommand(scope, receipt, appended.seq, null);

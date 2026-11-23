@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { appendProjectEvent, buildExerciseView, runCommand, storeCommand, type CommandOutcome } from './assessment';
+import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import type { CodeCitation } from '@mentat/contract';
 import { DEFAULT_ATTACHMENT_LIMITS, isExplicitNextNodeRequest, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
@@ -151,12 +152,13 @@ export async function readConversation(client: Queryable, projectId: string, req
             : artifact.type === 'interactive_chart' ? 'Sto preparando il grafico interattivo…' : 'Sto preparando il diagramma…',
     };
   };
-  // A block's state is its latest ArtifactEvent: there is no separate state table.
+  // A block's state is its latest ArtifactEvent in this session: a block reused elsewhere starts untouched.
   const blocks = sessionId ? await client.query<{ id: string; entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { step: number } | { choice: number } | null; version: number | null; reported: boolean }>(
     `SELECT b.id, b.entry_id, b.type, b.content, b.semantic_summary, e.value, e.version,
             EXISTS (SELECT 1 FROM artifact_events WHERE artifact_id=b.id AND kind='report') AS reported
      FROM tutor_blocks b
-     LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE artifact_id=b.id AND kind IN ('step_reached','prediction_chosen') ORDER BY version DESC LIMIT 1) e ON true
+     LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE artifact_id=b.id AND kind IN ('step_reached','prediction_chosen')
+       AND presentation_session_id=$1 ORDER BY version DESC LIMIT 1) e ON true
      WHERE (b.session_id=$1 AND b.entry_id = ANY($2::uuid[])) OR b.id=ANY($3::uuid[]) ORDER BY b.id`, [sessionId, entryIds, reusedBlocks],
   ) : { rows: [] };
   const blockView = (block: (typeof blocks.rows)[number]) => {
@@ -377,6 +379,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
         await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
         const refs = { projectId, sessionId, turnId: holdingTurn.id, entryId };
         const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
+        await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now });
         const receipt = { status: 'completed', commandId, projectId, refs, seq: event.seq, completedAt: now.toISOString() };
         await storeCommand(scope, receipt, event.seq, null);
         return { kind: 'completed', receipt, queueWorkId: null };
@@ -414,6 +417,8 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     }
     const refs = { projectId, sessionId, turnId, ...(entryId ? { entryId } : {}) };
     const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
+    // A message to the Tutor is a didactic interaction; opening the conversation or retrying a failed turn is not.
+    if (entryId && !retry) await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now });
     const receipt = text === undefined
       ? { status: 'accepted', commandId, projectId, refs, workId: turnId, seq: event.seq, acceptedAt: now.toISOString() }
       : { status: 'completed', commandId, projectId, refs, seq: event.seq, completedAt: now.toISOString() };

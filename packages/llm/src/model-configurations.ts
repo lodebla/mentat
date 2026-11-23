@@ -46,6 +46,7 @@ export function defaultModelForRole(role: ProviderRole): { readonly model: strin
   return defaults[role];
 }
 
+/** Roles that answer only through a tool: strict schemas, a mandatory call and no parallel calls are eliminatory for them. */
 export function roleRequiresToolVerification(role: ProviderRole): boolean {
-  return role === 'tutor' || role === 'reviewer' || role === 'exercise_generator' || role === 'roadmap_generator' || role === 'artifact_generator';
+  return role !== 'continuity_summary';
 }

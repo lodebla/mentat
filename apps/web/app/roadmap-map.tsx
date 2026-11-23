@@ -20,6 +20,19 @@ export function describeMapState(state: NodeState): string {
   return `Progresso storico: ${state.progress}, ${state.learnedTargets} di ${state.totalTargets} obiettivi appresi. Disponibilità: ${state.availability}. Padronanza corrente: ${state.mastery}. Memoria: ${state.memory}. ${state.recommended ? 'Consigliato.' : 'Non consigliato.'}`;
 }
 
+/** Outcomes concluded on a node's suspended sessions, by node: a discreet mark, never an announcement. */
+export function outcomesToSee(snapshot: ProjectSnapshot): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const session of snapshot.focus.sessions) {
+    if (session.kind === 'study' && session.outcomesToSee) counts[session.nodeId] = (counts[session.nodeId] ?? 0) + session.outcomesToSee.length;
+  }
+  return counts;
+}
+
+export function outcomesWords(count: number): string {
+  return `${count} ${count === 1 ? 'esito' : 'esiti'} da vedere`;
+}
+
 type NodeProjection = NonNullable<ProjectSnapshot['focus']>['availability'][number];
 
 /** The state shown for a node, from the learning projection the backend calculated: the UI repeats no rule of its own. */
@@ -40,7 +53,7 @@ export function archivedTargetStatement(proposal: Pick<Proposal, 'targets' | 'ar
     ?? proposal.targets.find((target) => target.id === targetId)?.statement ?? targetId;
 }
 
-export function Graph({ proposal, selected, onSelect, states, compact, changes }: { proposal: Proposal; selected: string; onSelect: (id: string) => void; states: Record<string, NodeState>; compact?: boolean; changes?: Record<string, string> }) {
+export function Graph({ proposal, selected, onSelect, states, compact, changes, outcomes }: { proposal: Proposal; selected: string; onSelect: (id: string) => void; states: Record<string, NodeState>; compact?: boolean; changes?: Record<string, string>; outcomes?: Record<string, number> }) {
   const graph = useMemo(() => layoutRoadmapMap(proposal.concepts), [proposal]);
   const [showHidden, setShowHidden] = useState(false);
   const viewport = useRef<HTMLDivElement>(null);
@@ -62,7 +75,7 @@ export function Graph({ proposal, selected, onSelect, states, compact, changes }
           <defs><marker id={compact ? 'arrow-small' : 'arrow-full'} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="currentColor" /></marker></defs>
           {graph.edges.filter((edge) => showHidden || !edge.hidden).map((edge) => { const from = positions.get(edge.from)!; const to = positions.get(edge.to)!; return <line key={`${edge.from}-${edge.to}`} data-testid={edge.hidden ? 'hidden-edge' : 'edge'} x1={from.x} y1={from.y + 80} x2={to.x} y2={to.y - 80} stroke="currentColor" strokeDasharray={edge.hidden ? '5 4' : undefined} markerEnd={`url(#${compact ? 'arrow-small' : 'arrow-full'})`} />; })}
         </svg>
-        {graph.nodes.map((node) => { const concept = proposal.concepts.find((item) => item.id === node.id)!; const state = states[node.id]!; const change = changes?.[node.id]; return <button type="button" key={node.id} className="roadmap-node" data-availability={state.availability} aria-pressed={selected === node.id} aria-label={`${concept.title}. ${change ? `Anteprima: ${change}.` : describeMapState(state)}`} onClick={() => onSelect(node.id)} style={{ left: node.row * 230 + 10, top: node.level * 240 + 20 }}><strong>{concept.title}</strong>{change ? <span>Anteprima: {change}</span> : <><span>{state.progress}{state.progress !== 'appreso' && ` · ${state.availability}`}</span><span>{state.learnedTargets}/{state.totalTargets} obiettivi appresi</span><progress max={Math.max(1, state.totalTargets)} value={state.learnedTargets} aria-hidden="true" />{state.recommended && <span>→ Consigliato</span>}<span>● Padronanza: {state.mastery}</span><span>● Memoria: {state.memory}</span></>}</button>; })}
+        {graph.nodes.map((node) => { const concept = proposal.concepts.find((item) => item.id === node.id)!; const state = states[node.id]!; const change = changes?.[node.id]; const outcome = change ? 0 : outcomes?.[node.id] ?? 0; return <button type="button" key={node.id} className="roadmap-node" data-availability={state.availability} aria-pressed={selected === node.id} aria-label={`${concept.title}. ${change ? `Anteprima: ${change}.` : describeMapState(state)}${outcome ? ` ${outcomesWords(outcome)}.` : ''}`} onClick={() => onSelect(node.id)} style={{ left: node.row * 230 + 10, top: node.level * 240 + 20 }}><strong>{concept.title}</strong>{change ? <span>Anteprima: {change}</span> : <><span>{state.progress}{state.progress !== 'appreso' && ` · ${state.availability}`}</span><span>{state.learnedTargets}/{state.totalTargets} obiettivi appresi</span><progress max={Math.max(1, state.totalTargets)} value={state.learnedTargets} aria-hidden="true" />{state.recommended && <span>→ Consigliato</span>}<span>● Padronanza: {state.mastery}</span><span>● Memoria: {state.memory}</span>{outcome > 0 && <span>● {outcomesWords(outcome)}</span>}</>}</button>; })}
       </div>
     </div>
   </section>;
@@ -78,7 +91,7 @@ export function resumableEvaluations(snapshot: ProjectSnapshot): readonly Exerci
 
 type NextChoice = Omit<NextNodeRequest, 'commandId'>;
 
-export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose, resume, away, onFollow, onReview }: { away: AwayView | null; onFollow: (stale: boolean) => void; snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request', next: NextChoice | undefined, onConfirmation: (message: string) => void) => Promise<string>; resume?: { readonly exerciseId: string; readonly nonce: number } | null; onReview: (destination: { projectId: string; plan: ReviewPlanView }) => void }) {
+export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose, resume, study, onStudyHandled, away, onFollow, onReview }: { away: AwayView | null; onFollow: (stale: boolean) => void; snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request', next: NextChoice | undefined, onConfirmation: (message: string) => void) => Promise<string>; resume?: { readonly exerciseId: string; readonly nonce: number } | null; study?: { readonly nodeId: string; readonly atVersion: number } | null; onStudyHandled?: () => void; onReview: (destination: { projectId: string; plan: ReviewPlanView }) => void }) {
   const proposal = snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal : undefined;
   const active = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId;
   const initial = proposal?.concepts.find((node) => node.id === active)?.id ?? proposal?.concepts.find((node) => node.prerequisiteIds.length === 0)?.id ?? proposal?.concepts[0]?.id ?? '';
@@ -103,6 +116,17 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
     setResuming({ exerciseId: resume.exerciseId, back: 'project' });
     setView('resume');
   }, [resume]);
+  // The study view opens on the node the confirmed focus shows at the requested version; a different confirmed outcome drops the request.
+  // A change asked from the detail keeps its outcome readable there: the study view shows it, and any later outcome of the same attempt.
+  const studyOutcome = useRef<symbol | undefined>(undefined);
+  useEffect(() => {
+    if (!study || snapshot.focus.activationVersion < study.atVersion) return;
+    onStudyHandled?.();
+    if (snapshot.focus.activationVersion !== study.atVersion || active !== study.nodeId) return;
+    studyOutcome.current = choiceAttempt.current;
+    setNextStatus({ busy: false, message: choice.message });
+    setView('study');
+  }, [active, choice.message, onStudyHandled, snapshot.focus.activationVersion, study]);
   useEffect(() => {
     choiceAttempt.current = undefined;
     setChoice({ busy: false, message: '' });
@@ -132,6 +156,8 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
   const openMap = (from: 'project' | 'study' | 'next') => { setOrigin(from); setView('map'); };
   const nextStep = !away && snapshot.conversation?.sessionId === snapshot.focus.activeSessionId ? snapshot.conversation?.nextStep?.proposal : undefined;
   const recommendations = recommendedNextNodes(active ?? '', snapshot.focus.availability);
+  const marks = outcomesToSee(snapshot);
+  const activeTitle = active ? proposal.concepts.find((item) => item.id === active)?.title ?? active : undefined;
   const backView = view === 'detail' ? detailBack : view === 'map' ? origin : view === 'resume' ? resuming?.back ?? 'project' : view === 'next' ? 'study' : 'project';
   function leaveNextChoice() {
     setNextChoice(undefined);
@@ -140,6 +166,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
   }
   function leaveStudy() {
     nextCommand.current = undefined;
+    studyOutcome.current = undefined;
     setNextStatus({ busy: false, message: '' });
     setView('project');
   }
@@ -200,7 +227,8 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
     choiceAttempt.current = attempt;
     setChoice({ busy: true, message: '' });
     const showOutcome = (message: string) => {
-      if (choiceAttempt.current === attempt) setChoice({ busy: false, message });
+      if (studyOutcome.current === attempt) setNextStatus({ busy: false, message });
+      else if (choiceAttempt.current === attempt) setChoice({ busy: false, message });
     };
     let confirmed = false;
     void onChoose(nodeId, access, inNextChoice ? nextChoice : undefined, (message) => {
@@ -223,7 +251,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
       onBack={() => setLeaveToChoose(undefined)}
       onDontKnow={() => { const confirmed = leaveToChoose; setLeaveToChoose(undefined); void requestNext(confirmed); }} />}
     {view === 'project' && <div>{snapshot.roadmapPatch && <button type="button" onClick={() => setView('study')}>Patch in attesa — apri la proposta {snapshot.roadmapPatch.version}</button>} <button type="button" onClick={() => setView('study')}>Apri conversazione</button> <button type="button" onClick={() => openMap('project')}>Apri mappa</button>
-      <ul aria-label="Nodi del percorso">{proposal.concepts.map((item) => <li key={item.id}><button type="button" onClick={() => { setSelected(item.id); setDetailBack('project'); setView('detail'); }}>{item.title}: {states[item.id]!.availability}</button></li>)}</ul>
+      <ul aria-label="Nodi del percorso">{proposal.concepts.map((item) => <li key={item.id}><button type="button" onClick={() => { setSelected(item.id); setDetailBack('project'); setView('detail'); }}>{item.title}: {states[item.id]!.availability}{marks[item.id] ? `, ${outcomesWords(marks[item.id]!)}` : ''}</button></li>)}</ul>
       {(snapshot.roadmap?.proposal?.archivedConcepts?.length ?? 0) > 0 && <section aria-label="Archiviati"><h3>Archiviati</h3><p>Nodi tolti dal percorso attivo: restano consultabili con i loro obiettivi e le prove già fatte, ma non entrano nelle nuove attività.</p><ul>{snapshot.roadmap!.proposal!.archivedConcepts!.map((entry) => <li key={entry.concept.id}><strong>{entry.concept.title}</strong> (archiviato il {new Date(entry.archivedAt).toLocaleDateString('it-IT')})<ul>{entry.targetIds.map((targetId) => {
         // Outcomes of archived nodes stay consultable and contestable through the same panel; no new activity starts here.
         const trials = (snapshot.exercises ?? []).filter((exercise) => exercise.targetId === targetId && exercise.phase === 'evaluated');
@@ -242,6 +270,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
           <button type="button" onClick={leaveStudy}>Indietro al progetto</button>
           {active && !away && <button type="button" disabled={nextStatus.busy} onClick={() => void requestNext()}>Prossimo nodo</button>}
         </header>
+        {activeTitle && <p data-testid="study-active-node">Nodo attivo: {activeTitle}</p>}
         {nextStatus.message && <p role="status">{nextStatus.message}</p>}
         <div className="roadmap-study"><section>
           {nextStep && <section aria-label="Passo proposto">
@@ -255,7 +284,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
           {proposal.targets.filter((target) => target.conceptId === active).map((target) => <div key={target.id}>{([1, 2, 3] as const).map((level) => <ExercisePreparationStatus key={level} snapshot={snapshot} targetId={target.id} level={level} client={client} onReload={onReload} />)}</div>)}
           <RoadmapPatchCard snapshot={snapshot} client={client} onReload={onReload} />
           <button type="button" onClick={() => openMap('study')}>Percorso</button>
-        </section><aside className="roadmap-mini"><Graph proposal={displayed} selected={selected} onSelect={(id) => { setSelected(id); openMap('study'); }} states={states} changes={changes} compact /></aside></div>
+        </section><aside className="roadmap-mini"><Graph proposal={displayed} selected={selected} onSelect={(id) => { setSelected(id); openMap('study'); }} states={states} changes={changes} outcomes={marks} compact /></aside></div>
       </div>}
       {view === 'next' && <section aria-label="Scelta del prossimo nodo">
         <button type="button" onClick={leaveNextChoice}>Torna alla conversazione</button>
@@ -266,7 +295,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
         <button type="button" onClick={() => openMap('next')}>Scegli dalla mappa</button>
         <p role="status">{choice.busy ? 'Cambio del nodo in corso…' : choice.message}</p>
       </section>}
-      {(view === 'map' || view === 'detail') && <><button type="button" onClick={() => setView(view === 'detail' ? detailBack : origin)}>Indietro</button><h2>{view === 'map' ? 'Mappa del percorso' : 'Dettaglio del nodo'}</h2>{preview && <p>Anteprima della patch: le modifiche non sono applicate alla roadmap.</p>}{view === 'map' && <><Graph proposal={displayed} selected={selected} onSelect={(id) => { setSelected(id); setDetailBack('map'); setView('detail'); }} states={states} changes={changes} /><section><h3>Legenda</h3><p>Il bordo indica la disponibilità; il testo distingue progresso storico e stato attuale. La freccia segnala il nodo consigliato. Le linee tratteggiate sono archi nascosti.</p></section></>}{node && <section><h3>{node.title}</h3>{changes[node.id] && <p>Anteprima: {changes[node.id]}.</p>}{activeNode && <p>{describeMapState(states[node.id]!)}</p>}<h4>{activeNode ? 'Prerequisiti effettivi' : 'Prerequisiti proposti'}</h4>{(activeNode ?? node).prerequisiteIds.length ? <ul>{(activeNode ?? node).prerequisiteIds.map((id) => {
+      {(view === 'map' || view === 'detail') && <><button type="button" onClick={() => setView(view === 'detail' ? detailBack : origin)}>Indietro</button><h2>{view === 'map' ? 'Mappa del percorso' : 'Dettaglio del nodo'}</h2>{preview && <p>Anteprima della patch: le modifiche non sono applicate alla roadmap.</p>}{view === 'map' && <><Graph proposal={displayed} selected={selected} onSelect={(id) => { setSelected(id); setDetailBack('map'); setView('detail'); }} states={states} changes={changes} outcomes={marks} /><section><h3>Legenda</h3><p>Il bordo indica la disponibilità; il testo distingue progresso storico e stato attuale. La freccia segnala il nodo consigliato. Le linee tratteggiate sono archi nascosti. Il pallino «esiti da vedere» segnala valutazioni concluse su una sessione sospesa: le trovi riprendendo il nodo.</p></section></>}{node && <section><h3>{node.title}</h3>{changes[node.id] && <p>Anteprima: {changes[node.id]}.</p>}{activeNode && <p>{describeMapState(states[node.id]!)}{marks[node.id] ? ` ${outcomesWords(marks[node.id]!)} alla ripresa del nodo.` : ''}</p>}<h4>{activeNode ? 'Prerequisiti effettivi' : 'Prerequisiti proposti'}</h4>{(activeNode ?? node).prerequisiteIds.length ? <ul>{(activeNode ?? node).prerequisiteIds.map((id) => {
         const prerequisite = snapshot.focus.availability.find((item) => item.conceptId === node.id)?.prerequisites.find((item) => item.conceptId === id);
         return <li key={id}><span>{displayed.concepts.find((item) => item.id === id)?.title ?? id}</span>{prerequisite && <p>{prerequisite.targetCount} target totali; {prerequisite.attemptedTargetCount} distinti affrontati; {prerequisite.learnedTargetCount} appresi; soglia richiesta: {prerequisite.requiredLearnedTargetCount}.{prerequisite.pretestClassification && ` Pretest: ${prerequisite.pretestClassification}.`}</p>}</li>;
       })}</ul> : <p>Nessun prerequisito.</p>}<h4>Obiettivi</h4><ul>{(changes[node.id] === 'nodo archiviato' ? proposal.targets : displayed.targets).filter((target) => target.conceptId === node.id).map((target) => <li key={target.id}>{target.statement}</li>)}</ul>

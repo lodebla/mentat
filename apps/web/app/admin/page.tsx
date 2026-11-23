@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema } from '@mentat/contract';
+import { ReminderDiagnosticsPanel } from '../reminder-settings';
 import type {
   AdminAccount,
   CredentialMetadata,
@@ -46,6 +47,7 @@ const verificationStatusLabels: Record<ModelVerificationSnapshot['status'], stri
   queued: 'In coda',
   running: 'In corso',
   passed: 'Verifica superata',
+  limited: 'Limitato',
   unsuitable: 'Non adatto',
   failed: 'Verifica non riuscita',
   rejected: 'Richiesta rifiutata',
@@ -523,6 +525,7 @@ export default function AdminPage() {
         <li>Accesso con nome utente: {configuration.usernameLoginEnabled ? 'consentito' : 'non consentito'}</li>
       </ul>
       {!configuration.emailEnabled && <p>Senza SMTP le email restano non verificate e non sono disponibili invii. Password dimenticate: reimpostazione dall’host tramite CLI.</p>}
+      <ReminderDiagnosticsPanel client={client} />
       <section aria-labelledby="model-configurations-title">
         <h2 id="model-configurations-title">Configurazione dei modelli</h2>
         <p>Configura un provider per ciascun ruolo. Le nuove configurazioni sono sperimentali finché non viene approvata ed eseguita una verifica esplicita.</p>
@@ -682,6 +685,7 @@ export default function AdminPage() {
                   <dd>{modelConfiguration.model} — ragionamento {modelConfiguration.parameters.reasoningEffort ?? 'non specificato'}</dd>
                   <dt>Stato di compatibilità effettivo</dt>
                   <dd><strong>{compatibilityStatusLabels[modelConfiguration.verificationStatus]}</strong> — {statusDescription}</dd>
+                  {(modelConfiguration.blockedReason ?? modelConfiguration.warning) && <dd>{modelConfiguration.blockedReason ?? modelConfiguration.warning}</dd>}
                 </dl>
                 <label htmlFor={`approve-model-${entry.role}`}>
                   <input

@@ -62,12 +62,20 @@ export async function reuseTutorArtifact(client: PoolClient, scope: ArtifactScop
     [entryId, artifact.static ? artifact.id : null, artifact.static ? null : artifact.id]);
 }
 
-/** Confirmed browser outcomes and learner reports belong to the session where the artifact appeared. */
+/**
+ * Confirmed browser outcomes and learner reports belong to the session where the artifact appeared. Reports and missed displays
+ * always reach the Tutor (at most one per artifact); the other interactions only as the latest 30, so they cannot push a report out.
+ */
 export async function readTutorArtifactOutcomes(client: Pick<Pool, 'query'>, projectId: string, sessionId: string) {
   const result = await client.query<{ artifact_id: string; content_version: number; kind: string; display_state: string; value: unknown; created_at: Date }>(
-    `SELECT COALESCE(chart_id, artifact_id) AS artifact_id, content_version, kind, display_state, value, created_at
-     FROM artifact_events WHERE project_id=$1 AND presentation_session_id=$2
-     ORDER BY created_at DESC, version DESC LIMIT 30`, [projectId, sessionId]);
-  return result.rows.reverse().map(({ artifact_id, content_version, kind, display_state, value, created_at }) =>
+    `SELECT artifact_id, content_version, kind, display_state, value, created_at FROM (
+       (SELECT COALESCE(chart_id, artifact_id) AS artifact_id, content_version, kind, display_state, value, created_at, version
+        FROM artifact_events WHERE project_id=$1 AND presentation_session_id=$2 AND kind IN ('report','browser_failure'))
+       UNION ALL
+       (SELECT COALESCE(chart_id, artifact_id), content_version, kind, display_state, value, created_at, version
+        FROM artifact_events WHERE project_id=$1 AND presentation_session_id=$2 AND kind NOT IN ('report','browser_failure')
+        ORDER BY created_at DESC, version DESC LIMIT 30)
+     ) outcomes ORDER BY created_at, version`, [projectId, sessionId]);
+  return result.rows.map(({ artifact_id, content_version, kind, display_state, value, created_at }) =>
     ({ artifactId: artifact_id, version: content_version, kind, displayState: display_state, value, createdAt: created_at.toISOString() }));
 }

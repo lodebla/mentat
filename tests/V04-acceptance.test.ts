@@ -416,6 +416,7 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
     expect(expectedDuration).toBeLessThanOrEqual(120);
 
     const memoryBeforeQuickStart = await memoryOf(head.projectId);
+    const activityBeforeQuickStart = await client.getStudyActivity();
     const quickCommand = { commandId: newCommandId() };
     const quickResponse = await projectCommand(head.projectId, 'start_quick_review', quickCommand);
     expect(quickResponse.status).toBeLessThan(300);
@@ -470,6 +471,21 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
         reviewIds: quickSession.reviewIds,
       },
     });
+
+    // V06: starting the lampo is not study, a saved answer in it is, on the reviewed target and caused by the answer command.
+    expect((await client.getStudyActivity()).lastStudyActivity).toEqual(activityBeforeQuickStart.lastStudyActivity);
+    const lampoExercise = exercisesInSession(quickProjectSnapshot, quickSessionId)[0]!;
+    const lampoAnswer = {
+      commandId: newCommandId(),
+      exerciseId: lampoExercise.exerciseId,
+      answer: { kind: 'answer' as const, response: { type: 'completion' as const, answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } },
+    };
+    await client.submitExerciseAnswer(head.projectId, lampoAnswer);
+    const afterLampoAnswer = await client.getStudyActivity();
+    expect(afterLampoAnswer.lastStudyActivity).toMatchObject({ kind: 'exercise_answered', projectId: head.projectId, targetIds: [lampoExercise.targetId] });
+    expect(afterLampoAnswer.lastStudyActivity!.activityId).not.toBe(activityBeforeQuickStart.lastStudyActivity?.activityId);
+    const lampoActivities = (await eventsOf(head.projectId)).filter((event) => event.type === 'study_activity_recorded' && event.causedBy === lampoAnswer.commandId);
+    expect(lampoActivities).toHaveLength(1);
   }, 600_000);
 
   it('finishes the ordinary plan without auto-continuing, and records a voluntary over-budget continuation only on choice', async () => {

@@ -103,7 +103,7 @@ export function createPiModelSession(input: {
     systemPrompt,
     ...(requiresTool ? { tools: [MODEL_VERIFICATION_TOOL] as const } : {}),
     capabilities,
-    onPayload: createModelVerificationPayloadHook(configuration.api, configuration.role, capabilities),
+    onPayload: createModelVerificationPayloadHook(configuration.api, configuration.role, capabilities, configuration.accessMode === 'subscription'),
     ...(catalog?.cost ? { catalogPrice: catalog.cost } : {}),
   };
 }
