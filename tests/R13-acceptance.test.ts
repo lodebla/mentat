@@ -361,6 +361,8 @@ describe('R13 acceptance: cambiare nodo mantiene sessioni e attività', () => {
       }),
       expect.objectContaining({ sessionId: secondSessionId, nodeId: 'node-b', status: 'active' }),
     ]));
+    // R13: an outcome concluded before the switch is not an outcome «to see» on the suspended node.
+    expect(afterSwitch.focus.sessions.find((session) => session.sessionId === firstSessionId)).not.toHaveProperty('outcomesToSee');
     expect(availabilityFor(afterSwitch, 'node-b')).toMatchObject({ progress: 'unseen', learnedTargetCount: 0 });
     expect(availabilityFor(afterSwitch, 'node-prerequisite')).toMatchObject({ progress: 'unseen', learnedTargetCount: 0 });
     expect(afterSwitch.focus.access.find((entry) => entry.conceptId === 'node-b')).toMatchObject({
@@ -420,5 +422,56 @@ describe('R13 acceptance: cambiare nodo mantiene sessioni e attività', () => {
     expect(resumeEvent.data.activeSessionId).toBe(firstSessionId);
     expect(resumeEvent.data.sessions.find((session) => session.sessionId === firstSessionId))
       .toMatchObject({ status: 'active', activities: expect.arrayContaining([expect.objectContaining({ exerciseId, phase: 'evaluated' })]) });
+  }, 400_000);
+
+  it('segna sul nodo sospeso l’esito concluso altrove senza spostare il focus, e lo mostra come arrivato altrove alla ripresa', async () => {
+    const project = await client.createProject({
+      commandId: newCommandId(),
+      topic: 'Join SQL altrove',
+      goal: { expectedKnowledge: 'Join SQL', expectedCapabilities: 'Scrivere query SQL' },
+    });
+    const projectId = project.projectId;
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await client.confirmPerformances(projectId, {
+      commandId: newCommandId(),
+      expectedVersion: 0,
+      performances: [{ id: performanceId, statement: 'Scrivere query SQL' }],
+    });
+    await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
+    await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
+    const { workId } = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 'target-a', level: 1 });
+    await expect.poll(async () => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === workId)?.status, { timeout: 90_000 }).toBe('admitted');
+
+    const started = await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'node-a' });
+    const firstSessionId = started.refs.sessionId!;
+    const administration = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 'target-a', level: 1 });
+    const exerciseId = administration.refs.exerciseId!;
+
+    // «Non lo so» is recorded by the switch itself: its evaluation can only conclude after node-a is suspended.
+    const switched = await client.activateSession(projectId, {
+      commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-b', access: 'learner_request', dontKnowExerciseId: exerciseId,
+    });
+    const secondSessionId = switched.refs.sessionId!;
+    await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 90_000 }).toBe('evaluated');
+
+    const afterOutcome = await client.getProject(projectId);
+    expect(afterOutcome.focus).toMatchObject({ activationVersion: 2, activeSessionId: secondSessionId });
+    expect(afterOutcome.focus.sessions.find((session) => session.sessionId === firstSessionId)).toMatchObject({
+      status: 'suspended',
+      outcomesToSee: [exerciseId],
+      activities: [expect.objectContaining({ exerciseId, phase: 'evaluated' })],
+    });
+    expect(afterOutcome.focus.sessions.find((session) => session.sessionId === secondSessionId)).not.toHaveProperty('outcomesToSee');
+    const history = await client.getProjectEventHistory(projectId, undefined, 100);
+    expect(history.events.filter((event) => event.type === 'session_switched')).toHaveLength(2);
+
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'node-a', sessionId: firstSessionId });
+    const resumed = await client.getProject(projectId);
+    expect(resumed.focus.sessions.find((session) => session.sessionId === firstSessionId)).toMatchObject({
+      status: 'active',
+      activities: [expect.objectContaining({ exerciseId, phase: 'evaluated', arrivedWhileAway: true })],
+    });
+    expect(resumed.focus.sessions.find((session) => session.sessionId === firstSessionId)).not.toHaveProperty('outcomesToSee');
   }, 400_000);
 });
