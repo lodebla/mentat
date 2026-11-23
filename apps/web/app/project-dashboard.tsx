@@ -42,6 +42,12 @@ interface PendingFocusCommand {
   readonly dontKnowExerciseId?: string;
 }
 
+interface FocusAttempt {
+  readonly command: PendingFocusCommand;
+  readonly confirmation: string;
+  confirmed: boolean;
+}
+
 function isPendingCommand(value: unknown): value is PendingCommand {
   if (typeof value !== 'object' || value === null) return false;
   const candidate = value as Record<string, unknown>;
@@ -152,7 +158,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [repositoryTokens, setRepositoryTokens] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [providerDisclosures, setProviderDisclosures] = useState<readonly ProviderDisclosure[] | null>(null);
   const [repositoryHistory, setRepositoryHistory] = useState<ReadonlyMap<string, { events: readonly ProjectEvent[]; nextBefore: number | null }>>(() => new Map());
-  const pendingFocusCommands = useRef(new Map<string, PendingFocusCommand>());
+  const pendingFocusCommands = useRef(new Map<string, FocusAttempt>());
   const staleFocusProjects = useRef(new Set<string>());
   const active = useRef(false);
   /** Attachments the loaded snapshots already list, or whose refresh is on its way. */
@@ -432,8 +438,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       }).catch(() => {
         if (active.current) setMessage('Ricarica il progetto per ritrovare la conversazione.');
       });
-      // The initiating tab already announces the suspended session when its command completes.
-      if (!ownFocus && !staleFocusProjects.current.has(event.projectId)) {
+      const attempt = pendingFocusCommands.current.get(event.projectId);
+      if (attempt && event.causedBy === attempt.command.commandId) {
+        attempt.confirmed = true;
+        setMessage(attempt.confirmation);
+      } else if (!ownFocus && !staleFocusProjects.current.has(event.projectId)) {
         const activeSession = event.data.sessions.find((session) => session.sessionId === event.data.activeSessionId);
         setMessage(activeSession ? `Sessione attiva sul nodo ${activeSession.nodeId}.` : 'Sessione didattica aggiornata.');
       }
@@ -608,30 +617,35 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     let outcome = '';
     const report = (text: string) => { outcome = text; setMessage(text); };
 
-    const previous = pendingFocusCommands.current.get(projectId);
-    const command = previous && previous.expectedActivationVersion === version && previous.nodeId === destinationNodeId && previous.sessionId === sessionId && previous.access === access && previous.dontKnowExerciseId === dontKnowExerciseId
-      ? previous
-      : {
-          commandId: newCommandId(),
-          expectedActivationVersion: version,
-          nodeId: destinationNodeId,
-          ...(sessionId ? { sessionId } : {}),
-          ...(access ? { access } : {}),
-          ...(dontKnowExerciseId ? { dontKnowExerciseId } : {}),
-        };
-    pendingFocusCommands.current.set(projectId, command);
+    let attempt = pendingFocusCommands.current.get(projectId);
+    const prior = attempt?.command;
+    if (!attempt || !prior || (expectedActivationVersion !== undefined && prior.expectedActivationVersion !== version)
+      || prior.nodeId !== destinationNodeId || prior.sessionId !== sessionId || prior.access !== access || prior.dontKnowExerciseId !== dontKnowExerciseId) {
+      const left = snapshot.focus.sessions.find((session) => session.status === 'active');
+      const leftTitle = left ? snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === left.nodeId)?.title ?? left.nodeId : null;
+      attempt = {
+        command: {
+          commandId: newCommandId(), expectedActivationVersion: version, nodeId: destinationNodeId,
+          ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), ...(dontKnowExerciseId ? { dontKnowExerciseId } : {}),
+        },
+        confirmation: leftTitle ? `Sessione su ${leftTitle} sospesa: la ritrovi dal suo nodo.` : 'Cambio richiesto; la sessione attiva si aggiorna dal flusso del progetto.',
+        confirmed: false,
+      };
+    }
+    const { command } = attempt;
+    pendingFocusCommands.current.set(projectId, attempt);
     ownFocusCommands.current.add(command.commandId);
     setAway((current) => { if (!current.has(projectId)) return current; const next = new Map(current); next.delete(projectId); return next; });
     setBusy(true);
-    report(`Attivazione del nodo ${destinationNodeId}…`);
+    if (!attempt.confirmed) report(`Attivazione del nodo ${destinationNodeId}…`);
     try {
       await client.activateSession(projectId, command);
       pendingFocusCommands.current.delete(projectId);
-      const left = snapshot.focus.sessions.find((session) => session.status === 'active');
-      const leftTitle = left ? snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === left.nodeId)?.title ?? left.nodeId : null;
-      report(leftTitle ? `Sessione su ${leftTitle} sospesa: la ritrovi dal suo nodo.` : 'Cambio richiesto; la sessione attiva si aggiorna dal flusso del progetto.');
+      report(attempt.confirmation);
     } catch (error) {
-      if (error instanceof MentatApiError && error.code === 'stale') {
+      if (attempt.confirmed) {
+        report(attempt.confirmation);
+      } else if (error instanceof MentatApiError && error.code === 'stale') {
         pendingFocusCommands.current.delete(projectId);
         staleFocusProjects.current.add(projectId);
         report('Questa scheda non era aggiornata. La sessione precedente è in sola lettura; riallineamento in corso.');
@@ -804,7 +818,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       const events = page.events.filter((event) =>
         event.type === 'repository_import_succeeded' || event.type === 'repository_import_failed'
         || event.type === 'repository_import_cancelled' || event.type === 'repository_redirect_required'
-        || event.type === 'repository_reference_selection_required');
+        || event.type === 'repository_reference_selection_required'
+        || event.type === 'repository_update_completed' || event.type === 'repository_update_failed');
       setRepositoryHistory((current) => new Map(current).set(projectId, {
         events: before === undefined ? events : [...(current.get(projectId)?.events ?? []), ...events],
         nextBefore: page.nextBefore,
@@ -941,7 +956,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
             const selectedReason = repositoryReportReasons.get(project.projectId) ?? '';
             const repositoryReport = repositoryReports.get(project.projectId);
             const isPrivate = repositoryPrivate.get(project.projectId) ?? repositoryImport?.private ?? false;
-            const excludedEntries = repositoryReport?.entries ?? repositorySource?.snapshot.importReport.excluded ?? [];
+            const excludedEntries = repositoryReport && repositoryReport.snapshotId === repositorySource?.snapshot.snapshotId
+              ? repositoryReport.entries : repositorySource?.snapshot.importReport.excluded ?? [];
             const provisionals = [...provisionalTurns].filter(([key]) => key.startsWith(`${project.projectId}:`));
             return (
               <li key={project.projectId} id={`project-${project.projectId}`}>
@@ -1053,11 +1069,17 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         <ul>
                           {repositoryHistory.get(project.projectId)?.events.map((event) => (
                             <li key={event.eventId}>
-                              {event.type === 'repository_import_cancelled' ? event.data.repositoryImport?.message ?? 'Annullata dal learner'
-                                : event.type === 'repository_import_succeeded' ? 'Importazione completata'
-                                  : event.type === 'repository_import_failed' ? 'Importazione non riuscita'
-                                    : event.type === 'repository_redirect_required' ? 'Nuovo indirizzo richiesto'
-                                      : 'Scelta del riferimento richiesta'}
+                              {event.type === 'repository_import_cancelled'
+                                ? event.data.repositoryUpdate && event.data.repositoryUpdate.updateId === event.refs.repositoryImportId
+                                  ? event.data.repositoryUpdate.operation === 'exclusions' ? 'Applicazione delle esclusioni annullata' : 'Aggiornamento annullato'
+                                  : event.data.repositoryImport?.message ?? 'Importazione annullata'
+                                : event.type === 'repository_update_completed' || event.type === 'repository_update_failed'
+                                  ? <>{event.type === 'repository_update_failed' ? 'Aggiornamento non riuscito' : 'Aggiornamento completato'}
+                                    {event.data.repositoryUpdate?.message ? `: ${event.data.repositoryUpdate.message.replaceAll('`', '')}` : ''}</>
+                                  : event.type === 'repository_import_succeeded' ? 'Importazione completata'
+                                    : event.type === 'repository_import_failed' ? 'Importazione non riuscita'
+                                      : event.type === 'repository_redirect_required' ? 'Nuovo indirizzo richiesto'
+                                        : 'Scelta del riferimento richiesta'}
                               {' — '}{event.recordedAt}
                             </li>
                           ))}

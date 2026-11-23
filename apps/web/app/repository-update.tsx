@@ -104,7 +104,7 @@ export function RepositoryUpdate({ snapshot, client, onAccepted }: {
       <RepositoryExclusionsEditor key={source.snapshot.snapshotId}
         excludedPaths={source.excludedPaths ?? []} disabled={busy || updating}
         onApply={(excludedPaths) => void run({ excludedPaths })} />
-      {updating && update.operation === 'exclusions' &&
+      {updating &&
         <button type="button" disabled={busy} onClick={() => void run({ cancel: true })}>Annulla</button>}
       {source.snapshot.changeReport && <RepositoryReferenceReport key={source.snapshot.snapshotId}
         projectId={snapshot.projectId} client={client} current={source.snapshot.changeReport} />}

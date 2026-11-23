@@ -6,7 +6,8 @@
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { NextNodeRequest, ProjectSnapshot } from '../packages/contract/src/index';
+import type { NextNodeRequest, NextStep, ProjectSnapshot, ReviewPlanView } from '../packages/contract/src/index';
+import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -20,6 +21,7 @@ let now = new Date('2026-02-02T08:00:00.000Z');
 let followingNodeLocked = false;
 const performanceId = crypto.randomUUID();
 const tutorScript: ScriptedCall[] = [];
+const tutorGates: Promise<void>[] = [];
 const tutorRequests: string[] = [];
 let environment: TestEnvironment;
 let server: Server | undefined;
@@ -52,7 +54,7 @@ const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
-  request.on('end', () => {
+  request.on('end', async () => {
     const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
     let call: ScriptedCall | undefined;
     if (input.model === ROADMAP_MODEL) {
@@ -61,6 +63,7 @@ const provider = createServer((request, response) => {
     } else if (input.model === TUTOR_MODEL) {
       tutorRequests.push(body);
       call = tutorScript.shift();
+      await tutorGates.shift();
     } else if (input.model === SOLVER_MODEL) {
       call = { name: 'submit_solver_feedback', args: { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false } };
     } else if (input.model === EXERCISE_MODEL) {
@@ -340,6 +343,36 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     return (await client.getProject(projectId)).conversation!.nextStep!;
   }
 
+  it('mantiene il passo confermato mentre il messaggio già in coda riceve risposta', async () => {
+    const { projectId, sessionId } = await study('Due turni in coda con proposta');
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    const seen = tutorRequests.length;
+    tutorGates.push(first.promise, second.promise);
+    tutorScript.push(
+      { name: 'next', args: { reason: 'objective_met' } },
+      { name: 'explain', args: { conceptId: 'node-a', intent: 'Riepilogare', presentation: { message: 'Le join collegano le tabelle.' } } },
+    );
+    const send = (text: string) => client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text });
+    try {
+      await send('Il passaggio è chiaro.');
+      await expect.poll(() => tutorRequests.length).toBe(seen + 1);
+      const queued = await send('Aggiungi un dettaglio, per favore.');
+      first.resolve();
+      await expect.poll(() => tutorRequests.length).toBe(seen + 2);
+      const snapshot = (await client.getProject(projectId)).conversation;
+      expect(snapshot).toMatchObject({ status: 'responding', nextStep: { reason: 'objective_met' } });
+      expect(snapshot?.entries.find(({ entryId }) => entryId === queued.refs.entryId)?.delivery).toBe('delivered');
+      const published = (await client.getProjectEventHistory(projectId, undefined, 30)).events.findLast(({ type }) => type === 'conversation_updated');
+      expect(published?.data).toMatchObject({ status: 'responding', nextStep: snapshot?.nextStep });
+    } finally {
+      first.resolve();
+      second.resolve();
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.status).toBe('idle');
+    }
+    expect((await client.getProject(projectId)).conversation?.nextStep).toBeUndefined();
+  });
+
   it('propone soltanto un ripasso facoltativo se il prossimo nodo non è raccomandato; il learner può aprirlo con riserva', async () => {
     followingNodeLocked = true;
     const { projectId, sessionId } = await study('Percorso con un prerequisito');
@@ -398,11 +431,39 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     await client.login({ identifier: 't18@example.test', password: 'a-long-t18-password' });
     const beforeSource = await client.getProject(source.projectId);
     const beforeCurrent = await client.getProject(current.projectId);
-    const plan = await client.getReviewPlan();
+    const { pool } = createDatabase(environment.databaseUrl);
+    const gate = await pool.connect();
+    let reading: Promise<ReviewPlanView> | undefined;
+    let proposing: Promise<NextStep | undefined> | undefined;
+    try {
+      await pool.query(`CREATE FUNCTION hold_review_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN PERFORM pg_advisory_xact_lock(181802); RETURN NEW; END $$;
+        CREATE TRIGGER hold_review_insert BEFORE INSERT ON reviews FOR EACH ROW EXECUTE FUNCTION hold_review_insert()`);
+      await gate.query('BEGIN');
+      await gate.query('SELECT pg_advisory_xact_lock(181802)');
+      const waitForAdvisory = async (pattern: string) => {
+        await expect.poll(async () => (await pool.query(
+          "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event='advisory' AND query LIKE $1",
+          [pattern],
+        )).rowCount).toBeGreaterThan(0);
+      };
+      const planResult = client.getReviewPlan();
+      reading = planResult;
+      void reading.catch(() => undefined);
+      await waitForAdvisory('INSERT INTO reviews%');
+      // Concurrently propose `next` on the same project whose review insertion is paused.
+      proposing = say(source.projectId, source.sessionId, 'Fin qui tutto chiaro.', { name: 'next', args: { reason: 'objective_met' } });
+      void proposing.catch(() => undefined);
+      await waitForAdvisory('SELECT pg_advisory_xact_lock(hashtextextended%');
+    } finally {
+      await gate.query('ROLLBACK');
+      gate.release();
+      await Promise.allSettled([reading, proposing]);
+      await pool.end();
+    }
+    const plan = await reading!;
     expect(plan.projects).toMatchObject([{ projectId: source.projectId, status: 'proposed', items: [{ targetId: 'target-a', reason: 'due' }] }]);
-    expect(await say(current.projectId, current.sessionId, 'Fin qui tutto chiaro.', { name: 'next', args: { reason: 'objective_met' } })).toEqual({
-      reason: 'objective_met', proposal: { kind: 'review' },
-    });
+    expect(await proposing!).toEqual({ reason: 'objective_met', proposal: { kind: 'review' } });
     const priorCalls = tutorRequests.length;
     expect(await say(current.projectId, current.sessionId, 'Passiamo al prossimo nodo?')).toEqual({
       reason: 'learner_request', proposal: { kind: 'choose_node', nodes: [{ conceptId: 'node-b', access: 'recommendation' }] },

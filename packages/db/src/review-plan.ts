@@ -263,15 +263,16 @@ export async function publishReviewPlanFacts(pool: Pool, accountId: string, now:
   }
 }
 
-/** A proposal in the current learner-wide plan, without exposing the other projects to the Tutor. */
-export async function hasPlannedReviewInTransaction(
-  client: PoolClient,
+/** Refresh separately from any transaction holding a project lock: writing proposals takes FK locks on projects. */
+export async function hasPlannedReview(
+  pool: Pool,
   input: { readonly accountId: string; readonly now: Date; readonly settings: ReviewPlanSettings },
 ): Promise<boolean> {
-  const version = await ensureReviewPlanInTransaction(client, input);
-  const proposed = await client.query(
+  await ensureReviewPlan(pool, input);
+  const proposed = await pool.query(
     `SELECT 1 FROM reviews r JOIN review_plans p ON p.id=r.plan_id
-     WHERE p.account_id=$1 AND p.version=$2 AND r.status='proposed' LIMIT 1`, [input.accountId, version],
+     WHERE p.account_id=$1 AND p.version=(SELECT max(version) FROM review_plans WHERE account_id=$1)
+       AND r.status='proposed' LIMIT 1`, [input.accountId],
   );
   return proposed.rowCount === 1;
 }
