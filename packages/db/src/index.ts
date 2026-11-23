@@ -50,6 +50,7 @@ export * from './review-plan';
 export * from './review-sessions';
 export * from './study-activity';
 export * from './reminders';
+export * from './push-configuration';
 export { calculateProjectLearning, persistProjectLearning } from './learning-progress';
 export * from './progress-reading';
 export * from './session-costs';

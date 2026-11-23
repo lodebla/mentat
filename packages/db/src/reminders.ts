@@ -19,8 +19,12 @@ export interface ReminderPreferences {
   readonly timeZone: string;
 }
 
+export type PushPermission = 'default' | 'granted' | 'denied';
+
 export interface ReminderPreferencesSnapshot extends ReminderPreferences {
   readonly availableChannels: ReminderChannel[];
+  /** V08: the browser permission the learner reported and whether a push subscription of theirs is stored. */
+  readonly push: { readonly permission: PushPermission; readonly subscribed: boolean };
   readonly delivery: { readonly lastCheckedAt: string | null; readonly state: 'idle' | 'stopped_until_study'; readonly unansweredCount: number };
 }
 
@@ -54,7 +58,10 @@ export async function availableReminderChannels(client: Queryable, accountId: st
     const verified = await client.query("SELECT 1 FROM accounts WHERE id = $1 AND email <> '' AND email_verified_at IS NOT NULL", [accountId]);
     if (verified.rowCount) channels.push('email');
   }
-  if (services.push) channels.push('push');
+  if (services.push) {
+    const subscribed = await client.query('SELECT 1 FROM learner_push_subscriptions WHERE account_id = $1 AND endpoint IS NOT NULL', [accountId]);
+    if (subscribed.rowCount) channels.push('push');
+  }
   return channels;
 }
 
@@ -77,9 +84,13 @@ export async function readReminderPreferences(
 ): Promise<ReminderPreferencesSnapshot> {
   const row = await preferenceRow(client, input.accountId);
   const { unanswered } = await unansweredReminders(client, input.accountId);
+  const push = (await client.query<{ permission: PushPermission; subscribed: boolean }>(
+    'SELECT permission, endpoint IS NOT NULL AS subscribed FROM learner_push_subscriptions WHERE account_id = $1', [input.accountId],
+  )).rows[0];
   return {
     ...(row ? { enabled: row.enabled, channel: row.channel, localTime: row.local_time, timeZone: row.time_zone } : DEFAULT_PREFERENCES),
     availableChannels: await availableReminderChannels(client, input.accountId, input.services),
+    push: { permission: push?.permission ?? 'default', subscribed: push?.subscribed ?? false },
     delivery: {
       lastCheckedAt: row?.last_checked_at?.toISOString() ?? null,
       state: unanswered >= input.limits.stopAfterUnanswered ? 'stopped_until_study' : 'idle',
@@ -153,7 +164,14 @@ export interface ClaimedReminder {
   readonly deliveryId: string;
   readonly channel: ReminderChannel;
   readonly email: string;
+  /** V08: the learner's own subscription when the channel is push. */
+  readonly push: PushSubscriptionTarget | null;
   readonly localDate: string;
+}
+
+export interface PushSubscriptionTarget {
+  readonly endpoint: string;
+  readonly keys: { readonly p256dh: string; readonly auth: string };
 }
 
 /**
@@ -210,8 +228,13 @@ export async function claimReminder(
        VALUES ($1, $2, $3, $4::date, (SELECT COALESCE(max(ordinal), 0) + 1 FROM reminder_deliveries WHERE account_id = $2 AND local_date = $4::date), 'sending', $5)`,
       [deliveryId, input.accountId, decision.channel, decision.localDate, input.now],
     );
+    const push = decision.channel === 'push'
+      ? (await client.query<{ endpoint: string; p256dh: string; auth: string }>(
+        'SELECT endpoint, p256dh, auth FROM learner_push_subscriptions WHERE account_id = $1 AND endpoint IS NOT NULL', [input.accountId],
+      )).rows.map(({ endpoint, p256dh, auth }) => ({ endpoint, keys: { p256dh, auth } }))[0] ?? null
+      : null;
     await client.query('COMMIT');
-    return { decision, claimed: { deliveryId, channel: decision.channel, email: account.email, localDate: decision.localDate } };
+    return { decision, claimed: { deliveryId, channel: decision.channel, email: account.email, push, localDate: decision.localDate } };
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
     throw error;
@@ -226,4 +249,52 @@ export async function finishReminderDelivery(pool: Pool, input: { readonly deliv
     "UPDATE reminder_deliveries SET status = $2, sent_at = CASE WHEN $2 = 'sent' THEN $3::timestamptz ELSE NULL END WHERE id = $1 AND status = 'sending'",
     [input.deliveryId, input.sent ? 'sent' : 'failed', input.now],
   );
+}
+
+export interface PushSubscriptionReceipt {
+  readonly status: 'completed';
+  readonly commandId: string;
+  readonly completedAt: string;
+  readonly push: { readonly permission: PushPermission; readonly subscribed: boolean };
+}
+
+type PushSubscriptionRefusal = { readonly kind: 'push_unavailable' } | { readonly kind: 'invalid_request'; readonly message: string };
+
+/**
+ * V08: records the browser permission and the learner's own push subscription, once per commandId. Only a granted permission carries a
+ * subscription, and only on a configured service with an allowed endpoint; `subscription: null` removes it, which disables the push
+ * channel and never falls back to email. An endpoint registered again by another account moves to it: a browser serves one account.
+ */
+export async function setPushSubscription(
+  pool: Pool,
+  input: {
+    readonly accountId: string;
+    readonly commandId: string;
+    readonly permission: PushPermission;
+    readonly subscription: PushSubscriptionTarget | null;
+    readonly pushAvailable: boolean;
+    readonly endpointAllowed: boolean;
+    readonly now: Date;
+  },
+): Promise<LearnerCommandResult<PushSubscriptionReceipt, PushSubscriptionRefusal>> {
+  const payload = { permission: input.permission, subscription: input.subscription };
+  return runLearnerCommand<PushSubscriptionReceipt, PushSubscriptionRefusal>(
+    pool, { accountId: input.accountId, commandId: input.commandId, commandType: 'set_push_subscription', payload, now: input.now }, async (client) => {
+      if (input.subscription) {
+        if (input.permission !== 'granted') return { kind: 'invalid_request', message: 'A push subscription needs the permission granted by the browser.' };
+        if (!input.pushAvailable) return { kind: 'push_unavailable' };
+        if (!input.endpointAllowed) return { kind: 'invalid_request', message: 'The push endpoint is not a push service this instance delivers to.' };
+        await client.query('DELETE FROM learner_push_subscriptions WHERE endpoint = $1 AND account_id <> $2', [input.subscription.endpoint, input.accountId]);
+      }
+      await client.query(
+        `INSERT INTO learner_push_subscriptions (account_id, permission, endpoint, p256dh, auth, updated_at) VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (account_id) DO UPDATE SET permission = EXCLUDED.permission, endpoint = EXCLUDED.endpoint, p256dh = EXCLUDED.p256dh,
+           auth = EXCLUDED.auth, updated_at = EXCLUDED.updated_at`,
+        [input.accountId, input.permission, input.subscription?.endpoint ?? null, input.subscription?.keys.p256dh ?? null, input.subscription?.keys.auth ?? null, input.now],
+      );
+      return {
+        kind: 'completed',
+        receipt: { status: 'completed', commandId: input.commandId, completedAt: input.now.toISOString(), push: { permission: input.permission, subscribed: input.subscription !== null } },
+      };
+    });
 }

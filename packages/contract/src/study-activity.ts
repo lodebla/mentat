@@ -39,6 +39,8 @@ export const StudyActivityViewSchema = Type.Object({
 
 export const ReminderChannelSchema = Type.Union([Type.Literal('email'), Type.Literal('push')]);
 
+export const PushPermissionSchema = Type.Union([Type.Literal('default'), Type.Literal('granted'), Type.Literal('denied')]);
+
 /** `GET /api/account/reminder-preferences`: the optional review reminder, off until the learner opts in. */
 export const ReminderPreferencesViewSchema = Type.Object({
   enabled: Type.Boolean(),
@@ -48,6 +50,8 @@ export const ReminderPreferencesViewSchema = Type.Object({
   timeZone: Type.String({ minLength: 1 }),
   /** The channels this instance and account can deliver now; the learner chooses exactly one of them. */
   availableChannels: Type.Array(ReminderChannelSchema),
+  /** V08: the browser permission the learner reported and whether their own push subscription is stored. */
+  push: Type.Object({ permission: PushPermissionSchema, subscribed: Type.Boolean() }, { additionalProperties: false }),
   delivery: Type.Object({
     lastCheckedAt: Type.Union([IsoDateTime, Type.Null()]),
     state: Type.Union([Type.Literal('idle'), Type.Literal('stopped_until_study')]),
@@ -77,6 +81,35 @@ export const ReminderPreferencesReceiptSchema = Type.Object({
   }, { additionalProperties: false }),
 }, { additionalProperties: false });
 
+/** V08 `GET /api/push/configuration`: whether the instance delivers Web Push, and the VAPID key a browser subscribes with. */
+export const PushConfigurationSchema = Type.Object({
+  available: Type.Boolean(),
+  publicKey: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+}, { additionalProperties: false });
+
+/** A browser `PushSubscription` as JSON: the endpoint of its push service and the keys the payload is encrypted for. */
+export const PushSubscriptionSchema = Type.Object({
+  endpoint: Type.String({ minLength: 1, maxLength: 2048 }),
+  keys: Type.Object({
+    p256dh: Type.String({ minLength: 1, maxLength: 256, pattern: '^[A-Za-z0-9_-]+={0,2}$' }),
+    auth: Type.String({ minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_-]+={0,2}$' }),
+  }, { additionalProperties: true }),
+}, { additionalProperties: true });
+
+/** V08 `POST /api/commands/set_push_subscription`: the permission the browser reported and its subscription, or null to remove it. */
+export const SetPushSubscriptionRequestSchema = Type.Object({
+  commandId: UuidV7,
+  permission: PushPermissionSchema,
+  subscription: Type.Union([PushSubscriptionSchema, Type.Null()]),
+}, { additionalProperties: false });
+
+export const PushSubscriptionReceiptSchema = Type.Object({
+  status: Type.Literal('completed'),
+  commandId: UuidV7,
+  completedAt: IsoDateTime,
+  push: Type.Object({ permission: PushPermissionSchema, subscribed: Type.Boolean() }, { additionalProperties: false }),
+}, { additionalProperties: false });
+
 const ServiceAvailabilitySchema = Type.Object({
   available: Type.Boolean(),
   /** Why the service is off, in words for the administrator; null when it is available. */
@@ -96,3 +129,7 @@ export type ReminderPreferencesView = Static<typeof ReminderPreferencesViewSchem
 export type SetReminderPreferencesRequest = Static<typeof SetReminderPreferencesRequestSchema>;
 export type ReminderPreferencesReceipt = Static<typeof ReminderPreferencesReceiptSchema>;
 export type AdminDiagnostics = Static<typeof AdminDiagnosticsSchema>;
+export type PushPermission = Static<typeof PushPermissionSchema>;
+export type PushConfiguration = Static<typeof PushConfigurationSchema>;
+export type SetPushSubscriptionRequest = Static<typeof SetPushSubscriptionRequestSchema>;
+export type PushSubscriptionReceipt = Static<typeof PushSubscriptionReceiptSchema>;
