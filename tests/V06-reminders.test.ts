@@ -371,6 +371,11 @@ describe('V06: study activity across histories, and reminders as background work
       // The worker reads the same state as the page: not stopped, only nothing due today.
       const { decision } = await claimReminder(database.pool, { accountId, now, services: { email: true, push: false }, limits: { maxPerDay: 1, stopAfterUnanswered: 3, retryAfterFailureMinutes: 15 } });
       expect(decision).toEqual({ send: false, reason: 'nothing_due' });
+
+      // An opted-in learner checked every minute with nothing to send leaves no execution row: only a delivery takes a worker slot.
+      await travelTo(new Date(now.getTime() + 60_000));
+      await expect.poll(async () => (await client.getReminderPreferences()).delivery.lastCheckedAt, { timeout: 30_000 }).toBe(now.toISOString());
+      expect((await database.pool.query<{ n: number }>("SELECT count(*)::int AS n FROM worker_executions WHERE work_type = 'review_reminder'")).rows[0]!.n).toBe(0);
     } finally {
       await database.pool.end();
     }
