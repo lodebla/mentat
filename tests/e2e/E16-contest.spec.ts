@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const itemFor = (itemId: string) => ({ itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: `Domanda ${itemId}: quale join conserva tutte le righe a sinistra?`, options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 45, version: 1, status: 'draft',
-  artifacts: [{ type: 'diagram', source: 'flowchart LR\n  A --> B', semanticSummary: 'Due tabelle collegate.' }] });
+  artifacts: [{ type: 'diagram', goal: 'Mostrare le due tabelle', source: 'flowchart LR\n  A --> B', semanticSummary: 'Due tabelle collegate.' }] });
 
 test('a pass contested after a later review stays visible, is excluded from the estimates and is replaced, without revoking anything', async ({ page }) => {
   const performanceId = crypto.randomUUID();
