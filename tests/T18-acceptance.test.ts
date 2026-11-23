@@ -470,7 +470,32 @@ describe('T18 acceptance: il codice decide il passo successivo e «Prossimo nodo
     });
     expect(tutorRequests).toHaveLength(priorCalls);
     expect(await client.getReviewPlan()).toEqual(plan);
-    await client.setReviewDuration({ commandId: newCommandId(), minutes: 1 });
+    // The plan was already published, but changes after `next` refreshes it and before its project transaction starts.
+    const raceDb = createDatabase(environment.databaseUrl);
+    const projectGate = await raceDb.pool.connect();
+    const providerGate = Promise.withResolvers<void>();
+    tutorGates.push(providerGate.promise);
+    let racing: Promise<NextStep | undefined> | undefined;
+    try {
+      racing = say(current.projectId, current.sessionId, 'Ho concluso questo passaggio.', { name: 'next', args: { reason: 'objective_met' } });
+      void racing.catch(() => undefined);
+      await expect.poll(() => tutorRequests.length).toBe(priorCalls + 1);
+      await projectGate.query('BEGIN');
+      await projectGate.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [current.projectId]);
+      providerGate.resolve();
+      await expect.poll(async () => (await raceDb.pool.query(
+        "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'SELECT activation_version FROM projects%FOR UPDATE'",
+      )).rowCount).toBeGreaterThan(0);
+      await client.setReviewDuration({ commandId: newCommandId(), minutes: 1 });
+    } finally {
+      providerGate.resolve();
+      await projectGate.query('ROLLBACK');
+      projectGate.release();
+      await raceDb.pool.end();
+    }
+    expect(await racing).toEqual({
+      reason: 'objective_met', proposal: { kind: 'recommended_nodes', nodes: [{ conceptId: 'node-b', access: 'recommendation' }] },
+    });
     expect((await client.getReviewPlan()).projects).toEqual([]);
     expect(await say(current.projectId, current.sessionId, 'Abbiamo finito questo.', { name: 'next', args: { reason: 'objective_met' } })).toEqual({
       reason: 'objective_met', proposal: { kind: 'recommended_nodes', nodes: [{ conceptId: 'node-b', access: 'recommendation' }] },

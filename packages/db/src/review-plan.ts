@@ -263,16 +263,13 @@ export async function publishReviewPlanFacts(pool: Pool, accountId: string, now:
   }
 }
 
-/** Refresh separately from any transaction holding a project lock: writing proposals takes FK locks on projects. */
-export async function hasPlannedReview(
-  pool: Pool,
-  input: { readonly accountId: string; readonly now: Date; readonly settings: ReviewPlanSettings },
-): Promise<boolean> {
-  await ensureReviewPlan(pool, input);
-  const proposed = await pool.query(
+/** Read-only lookup, safe under the project lock; callers refresh the plan before opening that transaction. */
+export async function hasPlannedReview(client: Queryable, accountId: string, now: Date): Promise<boolean> {
+  const { planDay } = reviewPlanDay(now, null);
+  const proposed = await client.query(
     `SELECT 1 FROM reviews r JOIN review_plans p ON p.id=r.plan_id
      WHERE p.account_id=$1 AND p.version=(SELECT max(version) FROM review_plans WHERE account_id=$1)
-       AND r.status='proposed' LIMIT 1`, [input.accountId],
+       AND p.plan_day=$2::date AND r.mode='ordinary' AND r.status='proposed' LIMIT 1`, [accountId, planDay],
   );
   return proposed.rowCount === 1;
 }
