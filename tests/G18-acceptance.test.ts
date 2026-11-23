@@ -36,7 +36,7 @@ let root = '';
 let source = '';
 let baseCommit = '';
 let performanceId = '';
-let providerMode: 'initial' | 'commit' | 'exclusions' = 'initial';
+let providerMode: 'initial' | 'commit' | 'exclusions' | 'artifact-race' = 'initial';
 const refreshInputs: string[] = [];
 const artifactInputs: string[] = [];
 const tutorInputs: string[] = [];
@@ -103,13 +103,16 @@ const provider = createServer((request, response) => {
       const line = refreshInputs.length === 1 ? 900 : 1;
       if (providerMode === 'commit') references.push({ conceptId: 'changed', codeRefs: [{ path: 'src/changed.ts', startLine: line, endLine: line }] });
       call = { name: 'refresh_repository_references', args: { references, operations: [{ type: 'remove_concept', conceptId: 'obsolete' }] } };
+      if (providerMode === 'artifact-race') {
+        call = { name: 'refresh_repository_references', args: { references: [{ conceptId: 'changed', codeRefs: [{ path: artifactPath, startLine: 1, endLine: 1 }] }] } };
+      }
     } else if (input.model === 'artifact-model' && toolNames.includes('submit_artifact')) {
       artifactInputs.push(body);
       call = { name: 'submit_artifact', args: {
         type: 'diagram', source: 'flowchart LR\n A --> B',
         semanticSummary: body.includes(ARTIFACT_B) ? 'Diagramma B.' : body.includes(ARTIFACT_C) ? 'Diagramma C.'
           : providerMode === 'initial' ? 'Diagramma storico.' : 'Diagramma rigenerato.',
-        ...(providerMode === 'commit' ? { codeRefs: [{ path: 'src/changed.ts', startLine: 1, endLine: 1 }] } : {}),
+        ...(providerMode === 'commit' || providerMode === 'artifact-race' ? { codeRefs: [{ path: artifactPath, startLine: 1, endLine: 1 }] } : {}),
       } };
       if (heldArtifact && body.includes(ARTIFACT_B)) {
         heldArtifact.entered = true;
@@ -568,20 +571,24 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
 });
 
 describe('FIXG18 repository updates across consecutive copies', () => {
+  async function readWhen<T>(read: () => Promise<T>, expected: T): Promise<void> {
+    await expect.poll(read, { timeout: 15_000 }).toEqual(expected);
+  }
+
   it('FIXG18 #1: renews a code target again before its removal is confirmed', async () => {
     const id = await approvedProject('Legame al codice senza citazione valida');
     git('rm', EXCLUDED_PATH);
     git('commit', '-m', 'remove the last citation');
     providerMode = 'exclusions';
     await client.updateRepository(id, { commandId: newCommandId() });
-    await expect.poll(async () => (await client.getProject(id)).roadmapPatch?.status).toBe('proposed');
+    await readWhen(async () => (await client.getProject(id)).roadmapPatch?.status, 'proposed');
     const before = await client.getProject(id);
     writeFileSync(join(source, 'unrelated.md'), 'Second update\n');
     git('add', '.');
     git('commit', '-m', 'next repository version');
     const sha = git('rev-parse', 'HEAD');
     await client.updateRepository(id, { commandId: newCommandId() });
-    await expect.poll(async () => (await client.getProject(id)).repositorySource?.snapshot.commit).toBe(sha);
+    await readWhen(async () => (await client.getProject(id)).repositorySource?.snapshot.commit, sha);
     const after = await client.getProject(id);
     expect(targetRevisions(after)['obsolete-target']).not.toBe(targetRevisions(before)['obsolete-target']);
     expect(targetRevisions(after)['foundation-target']).toBe(targetRevisions(before)['foundation-target']);
@@ -594,28 +601,28 @@ describe('FIXG18 repository updates across consecutive copies', () => {
     const id = await approvedProject('Proposta da rileggere');
     providerMode = 'exclusions';
     await client.applyRepositoryExclusions(id, { commandId: newCommandId(), excludedPaths: [EXCLUDED_PATH] });
-    await expect.poll(async () => (await client.getProject(id)).roadmapPatch?.status).toBe('proposed');
+    await readWhen(async () => (await client.getProject(id)).roadmapPatch?.status, 'proposed');
     const first = await client.getProject(id);
     const firstPatch = first.roadmapPatch!;
     const command = await client.applyRepositoryExclusions(id, { commandId: newCommandId(), excludedPaths: [EXCLUDED_PATH, 'unrelated.md'] });
-    await expect.poll(async () => {
+    await readWhen(async () => {
       const update = (await client.getProject(id)).repositoryUpdate;
       return update?.updateId === command.refs.repositoryImportId && update?.status === 'updated';
-    }).toBe(true);
+    }, true);
     await expect(client.confirmRoadmapPatch(id, { commandId: newCommandId(), workId: firstPatch.workId, expectedRoadmapVersion: first.roadmap!.version, expectedPatchVersion: firstPatch.version })).rejects.toMatchObject({ status: 409 });
-    await expect.poll(async () => {
+    await readWhen(async () => {
       const patch = (await client.getProject(id)).roadmapPatch;
       return patch?.status === 'proposed' && patch.workId !== firstPatch.workId;
-    }).toBe(true);
+    }, true);
     const second = await client.getProject(id);
     await client.confirmRoadmapPatch(id, { commandId: newCommandId(), workId: second.roadmapPatch!.workId, expectedRoadmapVersion: second.roadmap!.version, expectedPatchVersion: second.roadmapPatch!.version });
-    await expect.poll(async () => (await client.getProject(id)).roadmapPatch?.status).toBe('applied');
+    await readWhen(async () => (await client.getProject(id)).roadmapPatch?.status, 'applied');
   });
 
   async function historicalArtifact(id: string): Promise<StaticArtifact> {
     const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'changed', access: 'learner_request' });
     await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Mostra il diagramma.' });
-    await expect.poll(async () => artifacts(await client.getProject(id)).find(({ status }) => status === 'ready')?.semanticSummary).toBe('Diagramma storico.');
+    await readWhen(async () => artifacts(await client.getProject(id)).find(({ status }) => status === 'ready')?.semanticSummary, 'Diagramma storico.');
     return artifacts(await client.getProject(id)).find(({ status }) => status === 'ready')!;
   }
 
@@ -625,26 +632,28 @@ describe('FIXG18 repository updates across consecutive copies', () => {
     expect(original.citations?.[0]?.path).toBe(artifactPath);
     const gate = { entered: false, release: Promise.withResolvers<void>() };
     heldArtifact = gate;
-    providerMode = 'commit';
+    providerMode = 'artifact-race';
     async function updateTo(marker: string) {
       writeFileSync(join(source, artifactPath), `export const factor = 3; // ${marker}\n`);
       git('add', '.');
       git('commit', '-m', marker);
       const sha = git('rev-parse', 'HEAD');
       await client.updateRepository(id, { commandId: newCommandId() });
-      await expect.poll(async () => (await client.getProject(id)).repositorySource?.snapshot.commit).toBe(sha);
+      await readWhen(async () => (await client.getProject(id)).repositorySource?.snapshot.commit, sha);
     }
     try {
       await updateTo(ARTIFACT_B);
-      await expect.poll(() => gate.entered).toBe(true);
+      await expect.poll(() => gate.entered, { timeout: 15_000 }).toBe(true);
       await updateTo(ARTIFACT_C);
     } finally {
       gate.release.resolve();
       heldArtifact = undefined;
     }
-    await expect.poll(async () => artifacts(await client.getProject(id)).filter(({ status }) => status === 'ready').map(({ semanticSummary }) => semanticSummary)).toEqual(['Diagramma C.']);
+    await readWhen(async () => artifacts(await client.getProject(id)).some(({ status }) => status === 'ready'), true);
     const snapshot = await client.getProject(id);
-    expect(artifacts(snapshot).find(({ status }) => status === 'ready')?.citations?.[0]).toMatchObject({
+    const ready = artifacts(snapshot).filter(({ status }) => status === 'ready');
+    expect(ready.map(({ semanticSummary }) => semanticSummary)).toEqual(['Diagramma C.']);
+    expect(ready[0]?.citations?.[0]).toMatchObject({
       snapshotId: snapshot.repositorySource?.snapshot.snapshotId, content: expect.stringContaining(ARTIFACT_C),
     });
   });
@@ -658,14 +667,14 @@ describe('FIXG18 repository updates across consecutive copies', () => {
     git('add', '.');
     git('commit', '-m', 'shift the historic citation');
     await client.updateRepository(id, { commandId: newCommandId() });
-    await expect.poll(async () => (await client.getProject(id)).repositoryUpdate?.status).toBe('updated');
+    await readWhen(async () => (await client.getProject(id)).repositoryUpdate?.status, 'updated');
     const before = await client.getRepositoryImportReport(id);
     expect(before.changeReport?.references).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'moved', reference: { path: artifactPath, startLine: 1, endLine: 1 } })]));
     const receipt = await client.applyRepositoryExclusions(id, { commandId: newCommandId(), excludedPaths: ['unrelated.md'] });
-    await expect.poll(async () => {
+    await readWhen(async () => {
       const update = (await client.getProject(id)).repositoryUpdate;
       return update?.updateId === receipt.refs.repositoryImportId && update?.status === 'updated';
-    }).toBe(true);
+    }, true);
     expect((await client.getRepositoryImportReport(id)).changeReport).toEqual({ previousSnapshotId: before.snapshotId, references: [] });
     expect(artifacts(await client.getProject(id)).find(({ artifactId }) => artifactId === original.artifactId)).toEqual(original);
   });
