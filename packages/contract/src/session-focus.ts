@@ -42,6 +42,8 @@ const PrerequisiteReadinessSchema = Type.Object({
 const NodeAvailabilitySchema = Type.Object({
   conceptId: Type.String(),
   availability: Type.Union([Type.Literal('available'), Type.Literal('available_relaxed'), Type.Literal('locked')]),
+  /** The engine's recommendation, distinct from access already granted by the learner's choice. */
+  recommendation: Type.Optional(Type.Union([Type.Literal('standard'), Type.Literal('relaxed'), Type.Null()])),
   isOpen: Type.Boolean(),
   progress: Type.Union([Type.Literal('unseen'), Type.Literal('learning'), Type.Literal('learned')]),
   targetCount: Type.Integer({ minimum: 0 }),
@@ -85,6 +87,31 @@ export const ActivateSessionRequestSchema = Type.Object(
   },
   { additionalProperties: false },
 );
+
+export const NextNodeRequestSchema = Type.Object({
+  commandId: UuidV7,
+  expectedActivationVersion: Type.Integer({ minimum: 0 }),
+  /** Confirms the learner may answer this exercise «Non lo so» when a destination is selected. */
+  dontKnowExerciseId: Type.Optional(Uuid),
+}, { additionalProperties: false });
+
+const RecommendedNodeSchema = Type.Object({
+  conceptId: Type.String(),
+  access: Type.Literal('recommendation'),
+}, { additionalProperties: false });
+
+export const NextReasonSchema = Type.Union([Type.Literal('objective_met'), Type.Literal('stuck'), Type.Literal('learner_request')]);
+export const NextStepSchema = Type.Object({
+  reason: NextReasonSchema,
+  proposal: Type.Union([
+    Type.Object({ kind: Type.Literal('choose_node'), nodes: Type.Array(RecommendedNodeSchema) }, { additionalProperties: false }),
+    Type.Object({ kind: Type.Literal('review') }, { additionalProperties: false }),
+    Type.Object({ kind: Type.Literal('recommended_nodes'), nodes: Type.Array(RecommendedNodeSchema, { minItems: 1 }) }, { additionalProperties: false }),
+    Type.Object({ kind: Type.Literal('optional_recap') }, { additionalProperties: false }),
+  ]),
+}, { additionalProperties: false });
+export type NextStep = Static<typeof NextStepSchema>;
+export type NextNodeRequest = Static<typeof NextNodeRequestSchema>;
 
 export type LearningSessionStatus = Static<typeof LearningSessionStatusSchema>;
 export type LearningSession = Static<typeof LearningSessionSchema>;
