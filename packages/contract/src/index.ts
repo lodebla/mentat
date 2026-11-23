@@ -1494,9 +1494,12 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('pretest_skipped', PretestViewSchema),
   confirmedProjectEventSchema('pretest_started', PretestViewSchema),
   confirmedProjectEventSchema('pretest_question_requested', PretestViewSchema),
+  /** E20: the run goes on after an evaluation and its next trial comes after two non-pass outcomes; the view carries `explainAgain`. */
+  confirmedProjectEventSchema('pretest_explain_again_offered', PretestViewSchema),
   confirmedProjectEventSchema('pretest_concluded', PretestViewSchema),
   confirmedProjectEventSchema('test_out_started', TestOutViewSchema),
   confirmedProjectEventSchema('test_out_question_requested', TestOutViewSchema),
+  confirmedProjectEventSchema('test_out_explain_again_offered', TestOutViewSchema),
   confirmedProjectEventSchema('test_out_concluded', TestOutViewSchema),
   confirmedProjectEventSchema('exercise_clarification_requested', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_clarification_answered', ExerciseViewSchema),

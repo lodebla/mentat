@@ -10,6 +10,7 @@ import type {
 } from '@mentat/contract';
 import { buildExerciseView, readConversation, readPretestView, readProjectAttachments, readProjectReviewView, readProjectSessionFocus, readTestOutView, type DatabaseConnection } from '@mentat/db';
 import { readLimits } from '../../../../packages/instance/src/limits';
+import { getRuntime } from './runtime';
 
 interface ProjectSnapshotRow {
   id: string;
@@ -222,8 +223,10 @@ export async function readProjectSnapshot(
         WHERE m.project_id = $1 AND EXISTS (SELECT 1 FROM jsonb_array_elements(r.proposal->'targets') t WHERE t->>'id' = m.target_id AND t->>'revision' = m.target_revision)
         ORDER BY m.target_id`, [projectId],
     );
-    const pretest = await readPretestView(client, projectId, new Date());
-    const testOut = await readTestOutView(client, projectId);
+    // The instance clock (fixed in test mode), never the wall clock: the offer counts the outcomes known at that time.
+    const now = (await getRuntime()).clock.now();
+    const pretest = await readPretestView(client, projectId, now);
+    const testOut = await readTestOutView(client, projectId, now);
     const review = await readProjectReviewView(client, projectId);
     const repositorySource = project.source_id && project.source_url && project.source_ref
       && project.snapshot_id && project.snapshot_commit && project.snapshot_ref
