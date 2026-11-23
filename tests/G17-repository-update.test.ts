@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import type { AcceptedReceipt, ProjectEvent, ProjectSnapshot } from '../packages/contract/src/index';
+import type { ProgressReading } from '../packages/engine/src/progress-reading';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -20,6 +21,7 @@ let client: MentatClient;
 let cookie = '';
 let root = '';
 let source = '';
+let now = new Date('2026-01-02T03:04:05.000Z');
 const performanceId = crypto.randomUUID();
 const previousRoot = process.env.MENTAT_REPOSITORY_ROOT;
 
@@ -63,9 +65,11 @@ const roadmap = () => ({
 });
 
 /** Closed items by level (multiple choice at 1, completion at 2) and an open one at 3: `applyLag` is the right answer. */
+// The controlled exercise model cites the repository for code targets, so measured attempts carry their copy ID.
 const poolItem = (request: { itemId: string; knowledgeTarget: string; level: number; targetRevision: string; difficultyBand?: string }): object => ({
   itemId: request.itemId, knowledgeTarget: request.knowledgeTarget, targetRevision: request.targetRevision, memoryMeasurement: 'none',
   difficultyBand: request.difficultyBand ?? 'intermediate', level: request.level, estimatedDurationSeconds: 45, version: 1, status: 'draft',
+  ...(request.knowledgeTarget.startsWith('replica') ? { codeRefs: [{ path: 'src/replica.ts', startLine: 1, endLine: 3 }] } : {}),
   ...(request.level === 1 ? {
     type: 'multiple_choice', prompt: `Domanda ${request.itemId}: quale funzione applica il ritardo della replica?`,
     options: [{ id: 'o1', text: 'applyLag', correct: true }, { id: 'o2', text: 'applyLead', correct: false }],
@@ -166,7 +170,7 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Provider not listening');
 
-    environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true });
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true, clock: { now: () => now } });
     database = createDatabase(environment.databaseUrl);
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 'g17-update@example.test', username: 'learner', password: 'a-long-g17-update-password', birthYear: 1990 });
@@ -369,8 +373,22 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     expect(original.length).toBeGreaterThan(0);
     const general = (await settled(id)).filter((entry) => entry.status === 'admitted' && !entry.targetId.startsWith('replica'));
     const before = await client.getProject(id);
+    const progress = async () => {
+      const result = await authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/progress-reading`);
+      expect(result.status).toBe(200);
+      return result.json() as Promise<ProgressReading>;
+    };
+    const firstMilestones = (await progress()).history;
+    expect(firstMilestones.targets.map(({ targetId, revision }) => [targetId, revision])).toEqual([['replica-1', '1'], ['replica-2', '1']]);
     expect(nodeOf(before, 'replica')).toMatchObject({ progress: 'learned', learnedTargetCount: 2, reconfirmTargetIds: [] });
     expect(nodeOf(before, 'uso').availability).not.toBe('locked');
+
+    // The old version must be in force for a nonzero interval before the update.
+    now = new Date(now.getTime() + 60_000);
+    await environment.restart();
+    cookie = '';
+    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+    await client.login({ identifier: 'g17-update@example.test', password: 'a-long-g17-update-password' });
 
     const newCommit = commitFile(code(10), 'new code');
     // Two concurrent updates: one is accepted, the other finds it in progress; never a second copy or a second revision.
@@ -417,6 +435,8 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     expect(facts).toHaveLength(1);
     const fact = facts[0]!.data as ProjectSnapshot;
     expect(fact.repositorySource!.snapshot.commit).toBe(newCommit);
+    expect(facts[0]?.refs.snapshotId).toBe(after.repositorySource?.snapshot.snapshotId);
+    expect(fact.roadmap?.version).toBe(after.roadmap?.version);
     expect(revisionsOf(fact)).toEqual({ 'replica-1': '2', 'replica-2': '2', 'uso-1': '1', 'base-1': '1' });
     // The new revisions start their own memory at that fact.
     const memory = await database.pool.query<{ target_id: string; target_revision: string }>('SELECT target_id, target_revision FROM memory_snapshots WHERE project_id = $1 AND event_id = $2 ORDER BY target_id', [id, facts[0]!.eventId]);
@@ -430,5 +450,22 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     const replacements = (await settled(id)).filter((entry) => entry.replacesItemId && original.some((item) => item.itemId === entry.replacesItemId));
     expect(replacements.map((entry) => entry.replacesItemId).sort()).toEqual(original.map((item) => item.itemId).sort());
     expect(replacements.every((entry) => entry.targetRevision === '2')).toBe(true);
+
+    await passed(id, 'replica-1');
+    const reconfirmed = await progress();
+    expect(reconfirmed.history).toEqual(firstMilestones);
+    expect(reconfirmed.currentMastery).toEqual(expect.arrayContaining([
+      { targetId: 'replica-1', revision: '2', state: 'mastered' },
+      { targetId: 'replica-2', revision: '2', state: 'to_reconfirm' },
+    ]));
+    expect(reconfirmed.velocity.firstMilestone.completed.firstMilestones).toBe(2);
+    expect(reconfirmed.velocity.context).toMatchObject({
+      roadmapVersions: [before.roadmap!.proposal!.version, after.roadmap!.proposal!.version],
+      targetRevisions: expect.arrayContaining([
+        { targetId: 'replica-1', revision: '1', requiredLevel: 2 },
+        { targetId: 'replica-1', revision: '2', requiredLevel: 2 },
+      ]),
+      repositorySnapshotIds: [before.repositorySource!.snapshot.snapshotId, after.repositorySource!.snapshot.snapshotId].sort(),
+    });
   }, 600_000);
 });
