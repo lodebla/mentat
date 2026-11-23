@@ -23,6 +23,30 @@ export function isProjectSnapshotEventType(type: string): boolean {
     || type === 'project_creation_failed';
 }
 
+const REMOVED_SELECTION_FIELDS = ['recallDue', 'hardCeiling'];
+
+/**
+ * Facts stored before the public selection record dropped the recall and the ceiling still carry them (the tester reads them from the
+ * stored decision now): they are read without, wherever an exercise view sits in the fact, so the history and the stream stay readable.
+ */
+function withoutRemovedSelectionFields(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    const items = value.map(withoutRemovedSelectionFields);
+    return items.some((item, index) => item !== value[index]) ? items : value;
+  }
+  if (value === null || typeof value !== 'object') return value;
+  let changed = false;
+  const entries = Object.entries(value).map(([key, entry]): [string, unknown] => {
+    let next = withoutRemovedSelectionFields(entry);
+    if (key === 'selection' && next !== null && typeof next === 'object' && !Array.isArray(next) && REMOVED_SELECTION_FIELDS.some((field) => field in (next as object))) {
+      next = Object.fromEntries(Object.entries(next).filter(([field]) => !REMOVED_SELECTION_FIELDS.includes(field)));
+    }
+    if (next !== entry) changed = true;
+    return [key, next];
+  });
+  return changed ? Object.fromEntries(entries) : value;
+}
+
 export function projectEventFromRow(row: ProjectEventRow): ProjectEvent | null {
   const event: unknown = {
     v: row.schema_version,
@@ -36,7 +60,7 @@ export function projectEventFromRow(row: ProjectEventRow): ProjectEvent | null {
     ...(row.caused_by ? { causedBy: row.caused_by } : {}),
     refs: row.refs,
     ...(row.support_deleted ? { supportDeletionNote: 'supporto cancellato su richiesta' } : {}),
-    data: row.data,
+    data: withoutRemovedSelectionFields(row.data),
   };
   return Value.Check(ProjectEventSchema, event) ? (event as ProjectEvent) : null;
 }

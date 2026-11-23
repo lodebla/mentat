@@ -61,7 +61,7 @@ describe('model configuration identity', () => {
   it('requires an actual structured tool check for roles with tool contracts', () => {
     expect(roleRequiresToolVerification('reviewer')).toBe(true);
     expect(roleRequiresToolVerification('artifact_generator')).toBe(true);
-    expect(roleRequiresToolVerification('solver')).toBe(false);
+    expect(roleRequiresToolVerification('solver')).toBe(true);
     expect(roleRequiresToolVerification('continuity_summary')).toBe(false);
   });
 });

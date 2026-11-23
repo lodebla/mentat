@@ -47,7 +47,8 @@ export function poolSignal(item: PoolItemObservation, peers: readonly PoolItemOb
   const peerRate = rateOf(peerPasses, peerEvidences);
   let status: PoolSignal['passRateGap']['status'];
   let gapPoints: number | null = null;
-  if (passRate !== null && peerRate !== null) gapPoints = (passRate - peerRate) * 100;
+  // One division of exact integers: a gap that is exactly the threshold is never read a hair under it, nor a gap under it up to it.
+  if (item.evidences > 0 && peerEvidences > 0) gapPoints = ((item.passes * peerEvidences - peerPasses * item.evidences) * 100) / (item.evidences * peerEvidences);
   if (item.evidences < thresholds.minEvidence) status = 'insufficient_evidence';
   else if (peerEvidences === 0) status = 'no_peer_evidence';
   else {

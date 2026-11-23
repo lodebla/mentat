@@ -98,6 +98,14 @@ describe('compareRepositoryCodeRef', () => {
     expect(compareRepositoryCodeRef(previous, identical, reference)).toEqual({ status: 'valid', reference });
     expect(compareRepositoryCodeRef(previous, changed, reference)).toEqual({ status: 'changed', reference });
   });
+
+  it('keeps a ranged reference valid in an unchanged file even if the same line already occurred twice', () => {
+    const entry = file('src/main.ts', 'repeat\nrepeat\n');
+    const previous = importRepositoryContent([entry, file('src/excluded.ts', 'excluded')]);
+    const current = importRepositoryContent([entry, file('src/excluded.ts', 'excluded')], { excludedPaths: ['src/excluded.ts'] });
+    const reference = { path: 'src/main.ts', startLine: 2, endLine: 2 };
+    expect(compareRepositoryCodeRef(previous, current, reference)).toEqual({ status: 'valid', reference });
+  });
   it('moves a unique cited line sequence and tolerates a final carriage return', () => {
     const previous = importRepositoryContent([file('module.ts', 'before\nquoted line\r')]);
     const current = importRepositoryContent([file('module.ts', 'added\nbefore\nquoted line')]);
@@ -108,6 +116,22 @@ describe('compareRepositoryCodeRef', () => {
       reference,
       updatedReference: { path: 'module.ts', startLine: 3, endLine: 3 },
     });
+  });
+
+  it('finds cited lines moved earlier even if the old line number no longer exists', () => {
+    const previous = importRepositoryContent([file('src/a.ts', 'one\ntwo\ntarget\n')]);
+    const next = importRepositoryContent([file('src/a.ts', 'target\n')]);
+    expect(compareRepositoryCodeRef(previous, next, { path: 'src/a.ts', startLine: 3, endLine: 3 }))
+      .toMatchObject({ status: 'moved', updatedReference: { path: 'src/a.ts', startLine: 1, endLine: 1 } });
+  });
+
+  it('does not interpret an existing duplicate as a renamed file', () => {
+    const previous = importRepositoryContent([file('src/old.ts', 'same\n'), file('src/existing.ts', 'same\n')]);
+    const next = importRepositoryContent([file('src/existing.ts', 'same\n')]);
+    expect(compareRepositoryCodeRef(previous, next, { path: 'src/old.ts' })).toMatchObject({ status: 'deleted' });
+    const renamed = importRepositoryContent([file('src/new.ts', 'same\n'), file('src/existing.ts', 'same\n')]);
+    expect(compareRepositoryCodeRef(previous, renamed, { path: 'src/old.ts' }))
+      .toMatchObject({ status: 'renamed', updatedReference: { path: 'src/new.ts' } });
   });
 
   it('marks missing or repeated line sequences changed without choosing a nearby occurrence', () => {

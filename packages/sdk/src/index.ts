@@ -3,6 +3,16 @@ import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import {
   InstanceCapabilitiesSchema,
   type InstanceCapabilities,
+  AdminDiagnosticsSchema,
+  type AdminDiagnostics,
+  ReminderPreferencesReceiptSchema,
+  type ReminderPreferencesReceipt,
+  ReminderPreferencesViewSchema,
+  type ReminderPreferencesView,
+  SetReminderPreferencesRequestSchema,
+  type SetReminderPreferencesRequest,
+  StudyActivityViewSchema,
+  type StudyActivityView,
   AcceptedReceiptSchema,
   ArchiveProjectRequestSchema,
   ClientOutdatedEventSchema,
@@ -32,8 +42,11 @@ import {
   RequestTestOutRequestSchema,
   ApproveRoadmapRequestSchema,
   SetSearchExclusionRequestSchema,
+  ApplyRepositoryExclusionsRequestSchema,
   ImportRepositoryRequestSchema,
   UpdateRepositoryRequestSchema,
+  RefreshArtifactDataRequestSchema,
+  ArtifactVersionSchema,
   CreateLearnMentatProjectRequestSchema,
   LearnMentatStatusSchema,
   LocalRepositoryListSchema,
@@ -46,6 +59,7 @@ import {
   ProjectEventTypeValues,
   ProjectListSchema,
   ActivateSessionRequestSchema,
+  NextNodeRequestSchema,
   SendTutorMessageRequestSchema,
   RephraseTutorEntryRequestSchema,
   StartTutorRequestSchema,
@@ -54,6 +68,8 @@ import {
   RecordArtifactInteractionRequestSchema,
   RecordArtifactInteractionReceiptSchema,
   type RecordArtifactInteractionRequest,
+  type RefreshArtifactDataRequest,
+  type ArtifactVersion,
   type RecordArtifactInteractionReceipt,
   type StopTutorRequest,
   type StopTutorReceipt,
@@ -114,7 +130,9 @@ import {
   type RequestTestOutRequest,
   type ApproveRoadmapRequest,
   type SetSearchExclusionRequest,
+  type ApplyRepositoryExclusionsRequest,
   type ActivateSessionRequest,
+  type NextNodeRequest,
   type SendTutorMessageRequest,
   type StartTutorRequest,
   type RephraseTutorEntryRequest,
@@ -171,11 +189,17 @@ import {
   LearnerCommandReceiptSchema,
   NextReviewRequestSchema,
   ReviewPlanViewSchema,
+  ReviewOfferReceiptSchema,
+  StartQuickReviewRequestSchema,
+  ContinueReviewRequestSchema,
   SetReviewDurationRequestSchema,
   StartReviewRequestSchema,
   type LearnerCommandReceipt,
   type NextReviewRequest,
   type ReviewPlanView,
+  type ReviewOfferReceipt,
+  type StartQuickReviewRequest,
+  type ContinueReviewRequest,
   type SetReviewDurationRequest,
   type StartReviewRequest,
   RetryExerciseEvaluationRequestSchema,
@@ -579,6 +603,12 @@ export class MentatClient {
       AcceptedReceiptSchema,
     );
   }
+
+  async applyRepositoryExclusions(projectId: string, input: ApplyRepositoryExclusionsRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(ApplyRepositoryExclusionsRequestSchema, input)) throw new TypeError('Percorsi da escludere non validi.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/set_search_exclusion`,
+      { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
+  }
   async getLearnMentatStatus(): Promise<LearnMentatStatus> {
     return this.request('/api/learn-mentat', { method: 'GET' }, LearnMentatStatusSchema);
   }
@@ -596,8 +626,11 @@ export class MentatClient {
   }
 
 
-  async getRepositoryImportReport(projectId: string, reason?: string): Promise<RepositoryImportReportView> {
-    const query = reason === undefined ? '' : `?reason=${encodeURIComponent(reason)}`;
+  async getRepositoryImportReport(projectId: string, reason?: string, snapshotId?: string): Promise<RepositoryImportReportView> {
+    const parameters = new URLSearchParams();
+    if (reason !== undefined) parameters.set('reason', reason);
+    if (snapshotId !== undefined) parameters.set('snapshotId', snapshotId);
+    const query = parameters.size ? `?${parameters}` : '';
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/repository/report${query}`,
       { method: 'GET' },
@@ -618,6 +651,14 @@ export class MentatClient {
     if (!Value.Check(ActivateSessionRequestSchema, input)) throw new TypeError('Invalid activate-session command.');
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/commands/activate_session`,
+      { method: 'POST', body: JSON.stringify(input) },
+      CompletedReceiptSchema,
+    );
+  }
+  async nextNode(projectId: string, input: NextNodeRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(NextNodeRequestSchema, input)) throw new TypeError('Invalid next-node command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/next_node`,
       { method: 'POST', body: JSON.stringify(input) },
       CompletedReceiptSchema,
     );
@@ -664,6 +705,22 @@ export class MentatClient {
       `/api/projects/${encodeURIComponent(projectId)}/commands/record_artifact_interaction`,
       { method: 'POST', body: JSON.stringify(input) },
       RecordArtifactInteractionReceiptSchema,
+    );
+  }
+  /** «Aggiorna dati»: `accepted`; the outcome arrives in the chart's `refresh` through the project stream. */
+  async refreshArtifactData(projectId: string, input: RefreshArtifactDataRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(RefreshArtifactDataRequestSchema, input)) throw new TypeError('Invalid chart data refresh command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/refresh_artifact_data`,
+      { method: 'POST', body: JSON.stringify(input) },
+      AcceptedReceiptSchema,
+    );
+  }
+  async getArtifactVersion(projectId: string, artifactId: string, version: number): Promise<ArtifactVersion> {
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(artifactId)}/versions/${version}`,
+      { method: 'GET' },
+      ArtifactVersionSchema,
     );
   }
   async startTutor(projectId: string, input: StartTutorRequest): Promise<AcceptedReceipt> {
@@ -791,10 +848,43 @@ export class MentatClient {
     return this.request('/api/commands/set_review_duration', { method: 'POST', body: JSON.stringify(input) }, LearnerCommandReceiptSchema);
   }
 
+  /** V06: the last effective study activity and the pause measured from it. */
+  async getStudyActivity(): Promise<StudyActivityView> {
+    return this.request('/api/account/study-activity', { method: 'GET' }, StudyActivityViewSchema);
+  }
+
+  /** V06: the optional review reminder, the channels offered and the state of the deliveries. */
+  async getReminderPreferences(): Promise<ReminderPreferencesView> {
+    return this.request('/api/account/reminder-preferences', { method: 'GET' }, ReminderPreferencesViewSchema);
+  }
+
+  /** V06: explicit opt-in, hour, single channel and time zone of the review reminder. */
+  async setReminderPreferences(input: SetReminderPreferencesRequest): Promise<ReminderPreferencesReceipt> {
+    if (!Value.Check(SetReminderPreferencesRequestSchema, input)) throw new TypeError('Invalid set-reminder-preferences command.');
+    return this.request('/api/commands/set_reminder_preferences', { method: 'POST', body: JSON.stringify(input) }, ReminderPreferencesReceiptSchema);
+  }
+
+  /** V06 Diagnostica: the optional services of the instance (administrator only). */
+  async getAdminDiagnostics(): Promise<AdminDiagnostics> {
+    return this.request('/api/admin/diagnostics', { method: 'GET' }, AdminDiagnosticsSchema);
+  }
+
   /** V03: starts, or reopens, today's review of the project. */
   async startReview(projectId: string, input: StartReviewRequest): Promise<CompletedReceipt> {
     if (!Value.Check(StartReviewRequestSchema, input)) throw new TypeError('Invalid start-review command.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/start_review`, { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+
+  /** V04: «Sessione lampo» of the project at the head of the plan. */
+  async startQuickReview(projectId: string, input: StartQuickReviewRequest): Promise<ReviewOfferReceipt> {
+    if (!Value.Check(StartQuickReviewRequestSchema, input)) throw new TypeError('Invalid start-quick-review command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/start_quick_review`, { method: 'POST', body: JSON.stringify(input) }, ReviewOfferReceiptSchema);
+  }
+
+  /** V04: «Ripassa ancora», only after a completed review session and only by this explicit choice. */
+  async continueReview(projectId: string, input: ContinueReviewRequest): Promise<ReviewOfferReceipt> {
+    if (!Value.Check(ContinueReviewRequestSchema, input)) throw new TypeError('Invalid continue-review command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/continue_review`, { method: 'POST', body: JSON.stringify(input) }, ReviewOfferReceiptSchema);
   }
 
   /** V03: «Prossimo ripasso». */

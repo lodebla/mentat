@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
-import type { AcceptedReceipt, ProjectSnapshot, RepositoryUpdateState } from '@mentat/contract';
+import { useId, useState, type ReactNode } from 'react';
+import type { AcceptedReceipt, CompletedReceipt, ProjectSnapshot, RepositoryUpdateState } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
+import { RepositoryReferenceReport } from './repository-reference-report';
 
 const commitPattern = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
@@ -18,7 +19,7 @@ function withCode(text: string): ReactNode[] {
 }
 
 function outcome(update: RepositoryUpdateState): ReactNode {
-  if (update.status === 'updating') return 'Aggiornamento del repository in corso.';
+  if (update.status === 'updating') return update.operation === 'exclusions' ? 'Applicazione delle esclusioni in corso.' : 'Aggiornamento del repository in corso.';
   if (update.message) return withCode(update.message);
   if (update.status === 'up_to_date') return 'Già aggiornato.';
   if (update.status === 'updated' && update.newCommit) {
@@ -35,7 +36,7 @@ function outcome(update: RepositoryUpdateState): ReactNode {
 export function RepositoryUpdate({ snapshot, client, onAccepted }: {
   snapshot: ProjectSnapshot;
   client: MentatClient;
-  onAccepted: (receipt: AcceptedReceipt) => void;
+  onAccepted: (receipt: AcceptedReceipt | CompletedReceipt) => void;
 }) {
   const [choosing, setChoosing] = useState(false);
   const [reference, setReference] = useState('');
@@ -48,18 +49,26 @@ export function RepositoryUpdate({ snapshot, client, onAccepted }: {
   const missing = update?.status === 'reference_missing';
   const fixed = commitPattern.test(source.ref);
 
-  async function run(chosen?: string): Promise<void> {
+  async function run(action: { reference?: string; excludedPaths?: string[]; cancel?: true } = {}): Promise<void> {
     setBusy(true);
     setError(null);
     try {
-      const receipt = await client.updateRepository(snapshot.projectId, { commandId: newCommandId(), ...(chosen ? { reference: chosen } : {}) });
+      const commandId = newCommandId();
+      const receipt = action.cancel
+        ? await client.cancelRepositoryImport(snapshot.projectId, { commandId })
+        : action.excludedPaths
+          ? await client.applyRepositoryExclusions(snapshot.projectId, { commandId, excludedPaths: action.excludedPaths })
+          : await client.updateRepository(snapshot.projectId, { commandId, ...(action.reference ? { reference: action.reference } : {}) });
       setChoosing(false);
       setReference('');
       onAccepted(receipt);
     } catch (failure) {
-      setError(failure instanceof MentatApiError && failure.code === 'conflict'
-        ? 'Un’importazione o un aggiornamento di questo repository è già in corso.'
-        : 'L’aggiornamento non è stato accettato: riprova.');
+      setError(action.cancel ? 'Non è stato possibile annullare l’applicazione. Controlla lo stato della copia.'
+        : failure instanceof MentatApiError && failure.code === 'conflict'
+          ? 'Un’importazione o un aggiornamento di questo repository è già in corso.'
+          : action.excludedPaths && failure instanceof TypeError
+            ? 'Indica percorsi relativi validi, uno per riga.'
+            : 'Il comando non è stato accettato: riprova.');
     } finally {
       setBusy(false);
     }
@@ -75,12 +84,12 @@ export function RepositoryUpdate({ snapshot, client, onAccepted }: {
         )
         : <button type="button" disabled={busy || updating} onClick={() => void run()}>Aggiorna</button>}
       {(choosing || missing) && (
-        <form onSubmit={(event) => { event.preventDefault(); if (reference.trim()) void run(reference.trim()); }}>
+        <form onSubmit={(event) => { event.preventDefault(); if (reference.trim()) void run({ reference: reference.trim() }); }}>
           {missing && update.availableReferences.length > 0 && (
             <ul aria-label="Riferimenti disponibili">
               {update.availableReferences.map((entry) => (
                 <li key={entry.name}>
-                  <button type="button" disabled={busy || updating} onClick={() => void run(entry.name)}>
+                  <button type="button" disabled={busy || updating} onClick={() => void run({ reference: entry.name })}>
                     {shortReference(entry.name)} — {entry.commit.slice(0, 7)}
                   </button>
                 </li>
@@ -92,7 +101,29 @@ export function RepositoryUpdate({ snapshot, client, onAccepted }: {
           <button type="submit" disabled={busy || updating || !reference.trim()}>Aggiorna a questo riferimento</button>
         </form>
       )}
+      <RepositoryExclusionsEditor key={source.snapshot.snapshotId}
+        excludedPaths={source.excludedPaths ?? []} disabled={busy || updating}
+        onApply={(excludedPaths) => void run({ excludedPaths })} />
+      {updating &&
+        <button type="button" disabled={busy} onClick={() => void run({ cancel: true })}>Annulla</button>}
+      {source.snapshot.changeReport && <RepositoryReferenceReport key={source.snapshot.snapshotId}
+        projectId={snapshot.projectId} client={client} current={source.snapshot.changeReport} />}
       {error && <p role="alert">{error}</p>}
     </section>
   );
+}
+
+function RepositoryExclusionsEditor({ excludedPaths, disabled, onApply }: {
+  excludedPaths: readonly string[]; disabled: boolean; onApply: (paths: string[]) => void;
+}) {
+  const [draft, setDraft] = useState(excludedPaths.join('\n'));
+  const id = `repository-exclusions-${useId()}`;
+  const paths = [...new Set(draft.split(/\r?\n/).filter(Boolean))];
+  const unchanged = paths.length === excludedPaths.length && paths.every((path) => excludedPaths.includes(path));
+  return <form onSubmit={(event) => { event.preventDefault(); if (!disabled && !unchanged) onApply(paths); }}>
+    <label htmlFor={id}>Percorsi da escludere</label>
+    <p id={`${id}-hint`}>Un percorso relativo per riga. Applica reimporta il commit corrente, senza chiederti di riconfermare il codice.</p>
+    <textarea id={id} aria-describedby={`${id}-hint`} rows={4} value={draft} disabled={disabled} onChange={(event) => setDraft(event.currentTarget.value)} />
+    <button type="submit" disabled={disabled || unchanged}>Applica</button>
+  </form>;
 }

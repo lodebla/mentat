@@ -11,6 +11,7 @@ export type { NodePgDatabase };
 export type DatabaseEventListener = PoolClient;
 export const projectCreationQueue = 'project.create';
 export const repositoryImportQueue = 'repository.import';
+export const repositoryInteractiveImportQueue = 'repository.import-interactive';
 export const repositoryImportWorkType = 'import_repository';
 export const performanceProposalQueue = 'performance.propose';
 export const roadmapGenerationQueue = 'roadmap.generate';
@@ -18,6 +19,8 @@ export const exercisePreparationQueue = 'exercise.prepare';
 export const exerciseBackgroundPreparationQueue = 'exercise.prepare.background';
 export const artifactGenerationQueue = 'artifact.generate';
 export const secretRotationQueue = 'secret.rotate';
+/** Background jobs that evaluate and deliver one learner's review reminder (V06): never an interactive slot. */
+export const reviewReminderQueue = 'review.reminder';
 export interface DatabaseConnection {
   readonly db: NodePgDatabase<typeof schema>;
   readonly pool: Pool;
@@ -42,8 +45,11 @@ export * from './exercise-retirement';
 export * from './evaluation-contestation';
 export * from './assessment-runs';
 export * from './learning-sessions';
+export * from './review-offers';
 export * from './review-plan';
 export * from './review-sessions';
+export * from './study-activity';
+export * from './reminders';
 export { calculateProjectLearning, persistProjectLearning } from './learning-progress';
 export * from './progress-reading';
 export * from './session-costs';
@@ -52,6 +58,8 @@ export { renewCodeLinkedRevisions } from './repository-update';
 export * from './tutor-conversation';
 export * from './attachments';
 export * from './static-artifacts';
+export * from './tutor-artifact-reuse';
+export * from './artifact-data';
 export * from './tutor-blocks';
 export * from './context-summaries';
 export * from './evaluation-runs';
@@ -73,7 +81,8 @@ export function queueForWorkType(workType: string): string {
   if (workType === 'propose_performances') return performanceProposalQueue;
   if (workType === 'generate_roadmap') return roadmapGenerationQueue;
   if (workType === 'prepare_exercise') return exercisePreparationQueue;
-  if (workType === 'generate_artifact') return artifactGenerationQueue;
+  // «Aggiorna dati» runs on the artifact queue: same interactive slot, same child process for the checks.
+  if (workType === 'generate_artifact' || workType === 'refresh_artifact_data') return artifactGenerationQueue;
   if (workType === repositoryImportWorkType) return repositoryImportQueue;
   return projectCreationQueue;
 }
@@ -88,8 +97,12 @@ export async function deliveryForClaimedWork(client: Pick<PoolClient, 'query'>, 
     const preparation = await client.query<{ priority: string }>('SELECT priority FROM exercise_preparations WHERE work_id=$1', [workId]);
     return preparation.rows[0]?.priority === 'background' ? { queue: exerciseBackgroundPreparationQueue, priority: -1 } : { queue: exercisePreparationQueue, priority: 1 };
   }
-  const queue = queueForWorkType(workType);
-  return { queue, priority: queue === repositoryImportQueue ? -1 : 1 };
+  if (workType === repositoryImportWorkType) {
+    const importing = await client.query<{ purpose: string }>('SELECT purpose FROM repository_imports WHERE work_id=$1', [workId]);
+    return importing.rows[0]?.purpose === 'update'
+      ? { queue: repositoryInteractiveImportQueue, priority: 1 } : { queue: repositoryImportQueue, priority: -1 };
+  }
+  return { queue: queueForWorkType(workType), priority: 1 };
 }
 export * from './attachment-archive';
 export * from './attachment-erasure';

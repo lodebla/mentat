@@ -7,23 +7,28 @@ import { StaticArtifactDisplay } from './static-artifact';
 import { useArtifactState } from './artifact-state';
 import { CodeCitations } from './code-citations';
 import { ArtifactsReadOnly } from './artifact-read-only';
+import { ArtifactReport, useArtifactDisplayOutcome } from './artifact-outcome';
 
 const BLOCK_LABELS = { steps: 'Spiegazione a passi', compare: 'Confronto', predict: 'Previsione' } as const;
 
 /** Mentat components filled with Tutor contents: navigable steps, a complete comparison table, a locked prediction. */
 export function TutorBlockDisplay({ block, projectId }: { block: TutorBlock; projectId: string }) {
+  useArtifactDisplayOutcome(projectId, block.artifactId, block.artifactVersion, block.status === 'ready' ? 'displayed' : undefined);
+  if (block.status === 'reported') return <figure><p role="status">Grazie, non lo userò più</p><figcaption>{block.semanticSummary}</figcaption></figure>;
   return <figure className="tutor-block" style={{ marginInline: 0, maxWidth: '100%' }} aria-label={BLOCK_LABELS[block.type]}>
     {block.type === 'steps' ? <StepsBlock block={block} projectId={projectId} /> : block.type === 'compare' ? <CompareBlock block={block} /> : <PredictBlock block={block} projectId={projectId} />}
     <figcaption><small>Controllato che funzioni, non che sia corretto</small><details><summary>Descrizione testuale</summary><p>{block.semanticSummary}</p></details></figcaption>
+    <ArtifactReport projectId={projectId} artifactId={block.artifactId} version={block.artifactVersion} />
   </figure>;
 }
 
 /** A diagram or chart with the lines of the copy it cites, which the worker verified and the server resolved. */
 function VisualWithCitations({ artifact, projectId }: { artifact: StaticArtifact; projectId: string }) {
-  return <>
+  const content = <>
     <StaticArtifactDisplay artifact={artifact} projectId={projectId} />
     {artifact.citations && <CodeCitations citations={artifact.citations} projectId={projectId} />}
   </>;
+  return artifact.status === 'retired' ? <details><summary>Artefatto ritirato · copia precedente</summary>{content}</details> : content;
 }
 
 /** What a Tutor entry shows besides its text, wherever the entry is displayed: blocks and visuals with their citations. */
@@ -102,7 +107,9 @@ function StepsBlock({ block, projectId }: { block: Extract<TutorBlock, { type: '
     <p aria-live="polite"><strong>Passo {step} di {total}</strong></p>
     <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{current.text}</p>
     {current.citations && <CodeCitations citations={current.citations} projectId={projectId} />}
-    {current.artifacts?.map((artifact) => <VisualWithCitations key={artifact.artifactId} artifact={artifact} projectId={projectId} />)}
+    <ArtifactsReadOnly.Provider value={readOnly || step !== (block.step ?? 1)}>
+      {current.artifacts?.map((artifact) => <VisualWithCitations key={artifact.artifactId} artifact={artifact} projectId={projectId} />)}
+    </ArtifactsReadOnly.Provider>
     <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
       <button type="button" onClick={() => go(state.current() - 1)} disabled={readOnly || step === 1}>Indietro</button>
       <button type="button" onClick={() => go(state.current() + 1)} disabled={readOnly || step === total}>Avanti</button>

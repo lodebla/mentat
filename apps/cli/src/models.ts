@@ -8,13 +8,14 @@ import {
   getModelConfiguration,
   getModelVerification,
   listActiveModelConfigurations,
+  listModelVerificationRuns,
   listProviderAttempts,
   modelVerificationQueue,
   saveModelConfiguration,
   enqueueModelVerification,
 } from '@mentat/db';
-import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type ModelVerificationReceipt } from '@mentat/contract';
-import { createImmutableModelConfiguration, modelVerificationSnapshot } from '@mentat/llm';
+import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type ModelVerificationReceipt, type ProviderRole } from '@mentat/contract';
+import { configurationVerificationView, createImmutableModelConfiguration, declaredVerificationConsumption, modelVerificationSnapshot } from '@mentat/llm';
 import { fixedClock, systemClock } from '@mentat/engine';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { createDatabase } from '@mentat/db';
@@ -71,6 +72,7 @@ async function listModels(): Promise<void> {
       model: configuration.model,
       parameters: configuration.parameters,
       verificationStatus: configuration.verificationStatus,
+      ...configurationVerificationView(configuration.role as ProviderRole, configuration.verificationStatus, configuration.verificationOutcome),
       createdAt: configuration.createdAt.toISOString(),
     }))));
   });
@@ -139,6 +141,7 @@ async function verifyModel(role?: string, modelConfigId?: string): Promise<void>
         role: configuration.role as ModelVerificationReceipt['role'],
         modelConfigId: configuration.modelConfigId,
         acceptedAt: acceptedAt.toISOString(),
+        declaredConsumption: declaredVerificationConsumption(configuration.role as ProviderRole),
       });
     }
 
@@ -166,7 +169,7 @@ async function showStatus(verificationId: string): Promise<void> {
   await withDatabase(async (pool) => {
     const verification = await getModelVerification(pool, verificationId);
     if (!verification) throw new Error('Model verification was not found.');
-    console.log(JSON.stringify(modelVerificationSnapshot(verification, await listProviderAttempts(pool, verificationId))));
+    console.log(JSON.stringify(modelVerificationSnapshot(verification, await listProviderAttempts(pool, verificationId), await listModelVerificationRuns(pool, verificationId))));
   });
 }
 

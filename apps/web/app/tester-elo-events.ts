@@ -6,7 +6,7 @@
  */
 const TESTER_ELO_EVENTS: ReadonlySet<string> = new Set([
   'exercise_administered', 'exercise_evaluation_completed', 'exercise_evaluation_failed', 'exercise_evaluation_retried', 'exercise_evaluation_contested',
-  'session_support_deleted', 'project_support_deleted', 'roadmap_approved', 'roadmap_patch_applied',
+  'session_support_deleted', 'project_support_deleted', 'roadmap_approved', 'roadmap_patch_applied', 'repository_update_completed',
 ]);
 
 export const affectsTesterElo = (eventType: string): boolean => TESTER_ELO_EVENTS.has(eventType);
