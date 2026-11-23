@@ -1208,6 +1208,11 @@ export const ChartControlSchema = Type.Union([
   Type.Object({ kind: Type.Literal('menu'), name: Type.String(), options: Type.Array(Type.Union([Type.Number(), Type.String(), Type.Boolean()])), initial: Type.Union([Type.Number(), Type.String(), Type.Boolean()]) }, { additionalProperties: false }),
 ]);
 export type ChartControlView = Static<typeof ChartControlSchema>;
+export const ArtifactDataSourceSchema = Type.Object({
+  url: Type.String(),
+  retrievedAt: IsoDateTimeSchema,
+  label: Type.String(),
+}, { additionalProperties: false });
 export const StaticArtifactSchema = Type.Object({
   artifactId: UuidSchema,
   type: Type.Union([Type.Literal('diagram'), Type.Literal('chart'), Type.Literal('interactive_chart')]),
@@ -1228,8 +1233,32 @@ export const StaticArtifactSchema = Type.Object({
   /** Interactive charts: values of the latest `ArtifactEvent`, and its version. */
   values: Type.Optional(ChartControlValuesSchema),
   version: Type.Optional(Type.Integer({ minimum: 1 })),
+  /** Charts whose data the worker downloaded from `dataSource`: address and day of the copy shown, «Dati del … · Fonte». */
+  dataSource: Type.Optional(ArtifactDataSourceSchema),
+  /** The latest «Aggiorna dati»: `running` until the worker has published or refused the new version. */
+  refresh: Type.Optional(Type.Object({
+    workId: UuidSchema,
+    status: Type.Union([Type.Literal('running'), Type.Literal('updated'), Type.Literal('up_to_date'), Type.Literal('failed')]),
+    message: Type.Union([Type.String(), Type.Null()]),
+  }, { additionalProperties: false })),
 }, { additionalProperties: false });
 export type StaticArtifact = Static<typeof StaticArtifactSchema>;
+/** «Aggiorna dati»: an asynchronous command whose receipt is `accepted`, never an outcome. */
+export const RefreshArtifactDataRequestSchema = Type.Object({ commandId: UuidV7Schema, artifactId: UuidSchema }, { additionalProperties: false });
+export type RefreshArtifactDataRequest = Static<typeof RefreshArtifactDataRequestSchema>;
+/** One immutable version of a static artifact: the current one or one that «Aggiorna dati» replaced. */
+export const ArtifactVersionSchema = Type.Object({
+  artifactId: UuidSchema,
+  artifactVersion: Type.Integer({ minimum: 1 }),
+  type: Type.Union([Type.Literal('diagram'), Type.Literal('chart'), Type.Literal('interactive_chart')]),
+  source: Type.String(),
+  svg: Type.String(),
+  semanticSummary: Type.String(),
+  controls: Type.Optional(Type.Array(ChartControlSchema)),
+  sampledStates: Type.Optional(Type.Integer({ minimum: 1 })),
+  dataSource: Type.Optional(ArtifactDataSourceSchema),
+}, { additionalProperties: false });
+export type ArtifactVersion = Static<typeof ArtifactVersionSchema>;
 /** A Mentat component whose contents the Tutor wrote; the description is composed by code. */
 export const TutorBlockSchema = Type.Union([
   Type.Object({

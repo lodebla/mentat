@@ -45,6 +45,8 @@ import {
   ApplyRepositoryExclusionsRequestSchema,
   ImportRepositoryRequestSchema,
   UpdateRepositoryRequestSchema,
+  RefreshArtifactDataRequestSchema,
+  ArtifactVersionSchema,
   CreateLearnMentatProjectRequestSchema,
   LearnMentatStatusSchema,
   LocalRepositoryListSchema,
@@ -66,6 +68,8 @@ import {
   RecordArtifactInteractionRequestSchema,
   RecordArtifactInteractionReceiptSchema,
   type RecordArtifactInteractionRequest,
+  type RefreshArtifactDataRequest,
+  type ArtifactVersion,
   type RecordArtifactInteractionReceipt,
   type StopTutorRequest,
   type StopTutorReceipt,
@@ -701,6 +705,22 @@ export class MentatClient {
       `/api/projects/${encodeURIComponent(projectId)}/commands/record_artifact_interaction`,
       { method: 'POST', body: JSON.stringify(input) },
       RecordArtifactInteractionReceiptSchema,
+    );
+  }
+  /** «Aggiorna dati»: `accepted`; the outcome arrives in the chart's `refresh` through the project stream. */
+  async refreshArtifactData(projectId: string, input: RefreshArtifactDataRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(RefreshArtifactDataRequestSchema, input)) throw new TypeError('Invalid chart data refresh command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/refresh_artifact_data`,
+      { method: 'POST', body: JSON.stringify(input) },
+      AcceptedReceiptSchema,
+    );
+  }
+  async getArtifactVersion(projectId: string, artifactId: string, version: number): Promise<ArtifactVersion> {
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(artifactId)}/versions/${version}`,
+      { method: 'GET' },
+      ArtifactVersionSchema,
     );
   }
   async startTutor(projectId: string, input: StartTutorRequest): Promise<AcceptedReceipt> {

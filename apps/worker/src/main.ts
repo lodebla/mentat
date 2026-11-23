@@ -40,6 +40,7 @@ import { processExercisePreparation } from './exercise-preparation';
 import { dispatchPending } from './dispatch';
 import { WorkerSlots } from './worker-slots';
 import { processStaticArtifact } from './static-artifacts';
+import { processArtifactDataRefresh } from './artifact-data-refresh';
 import { artifactGenerationQueue } from '@mentat/db';
 import { readBuildInfo } from '../../../packages/instance/src/build-info';
 import { processReviewReminder, scheduleReviewReminders, type ReviewReminderJob } from './review-reminders';
@@ -351,7 +352,8 @@ async function main(): Promise<void> {
   await boss.createQueue(exercisePreparationQueue);
   await boss.createQueue(exerciseBackgroundPreparationQueue);
   await boss.createQueue(artifactGenerationQueue);
-  await database.pool.query(`UPDATE work_items w SET status='accepted', queued_at=NULL, lease_token=NULL WHERE work_type='generate_artifact' AND status IN ('accepted','running') AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id=w.id AND e.completed_at IS NULL)`);
+  // A refresh interrupted by a restart starts again from the download: nothing of it was published.
+  await database.pool.query(`UPDATE work_items w SET status='accepted', queued_at=NULL, lease_token=NULL WHERE work_type IN ('generate_artifact','refresh_artifact_data') AND status IN ('accepted','running') AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id=w.id AND e.completed_at IS NULL)`);
   await boss.createQueue(secretRotationQueue);
   await boss.createQueue(exerciseEvaluationQueue);
   await boss.createQueue(reviewReminderQueue);
@@ -429,7 +431,10 @@ async function main(): Promise<void> {
   });
   await boss.work<CreateProjectJob>(artifactGenerationQueue, { localConcurrency: slots.capacity }, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
-      await slots.run({ jobId: job.id, type: 'generate_artifact', interactive: true, workId: job.data.workId }, () => processStaticArtifact(database, vault, () => clock.now(), job.data.workId));
+      const { workId } = job.data;
+      const refresh = (await database.pool.query("SELECT 1 FROM work_items WHERE id=$1 AND work_type='refresh_artifact_data'", [workId])).rowCount !== 0;
+      await slots.run({ jobId: job.id, type: refresh ? 'refresh_artifact_data' : 'generate_artifact', interactive: true, workId },
+        () => refresh ? processArtifactDataRefresh(database, vault, () => clock.now(), workId) : processStaticArtifact(database, vault, () => clock.now(), workId));
     }
   });
   await boss.work(secretRotationQueue, { localConcurrency: 1 }, async ([job]) => {
