@@ -107,6 +107,24 @@ test('su telefono «Prossimo nodo» mantiene la scelta del learner anche con una
     await expect(chooser.getByRole('button', { name: 'Query', exact: true })).toBeVisible();
     await expect(chooser.getByRole('button', { name: 'Join avanzate' })).toHaveCount(0);
     expect(tutorCalls).toHaveLength(1);
+
+    // Cancel after visiting the chooser's map. An independent node change must ask again.
+    await chooser.getByRole('button', { name: 'Scegli dalla mappa' }).click();
+    await screen.getByRole('button', { name: 'Indietro', exact: true }).click();
+    await chooser.getByRole('button', { name: 'Torna alla conversazione' }).click();
+    await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
+    await page.getByRole('list', { name: 'Nodi del percorso' }).getByRole('button', { name: 'Query: disponibile' }).click();
+    await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
+    await expect(leaving.getByRole('button', { name: 'Rispondo “Non lo so” e cambio nodo' })).toBeVisible();
+    expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ phase: 'awaiting_answer' });
+    expect((await snapshot()).focus.activeSessionId).toBe(sessionId);
+    await page.keyboard.press('Escape');
+    await screen.getByRole('button', { name: 'Indietro', exact: true }).click();
+    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    await next.click();
+    await leaving.getByRole('button', { name: 'Scegli un nodo e rispondi “Non lo so” al cambio' }).click();
+    await expect.poll(async () => (await nextRequests()).length).toBe(2);
+
     await chooser.getByRole('button', { name: 'Scegli dalla mappa' }).click();
     await screen.getByRole('button', { name: 'Join avanzate', exact: false }).click();
     await screen.getByRole('button', { name: 'Prosegui comunque' }).click();
