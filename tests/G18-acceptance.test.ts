@@ -691,8 +691,7 @@ describe('FIXG18 repository updates across consecutive copies', () => {
     const id = await approvedProject('Cancellazione di un file vuoto rinominato');
     const original = await historicalArtifact(id);
     const initialCopy = (await client.getRepositoryImportReport(id)).snapshotId;
-    expect(original.citations?.[0]).toMatchObject({ path: 'a.txt', snapshotId: initialCopy, content: '' });
-    expect(original.citations?.[0]?.startLine).toBeUndefined();
+    expect(original.citations?.[0]).toMatchObject({ path: 'a.txt', snapshotId: initialCopy, content: '', startLine: 1, endLine: 1 });
 
     async function updateCopy(message: string) {
       git('commit', '-m', message);
@@ -707,14 +706,14 @@ describe('FIXG18 repository updates across consecutive copies', () => {
     git('add', 'z.txt');
     const renamed = await updateCopy('rename the empty file and add an unrelated file');
     expect(renamed.changeReport).toEqual({ previousSnapshotId: initialCopy, references: [
-      { status: 'renamed', reference: { path: 'a.txt' }, updatedReference: { path: 'b.txt' } },
+      { status: 'renamed', reference: { path: 'a.txt', startLine: 1, endLine: 1 }, updatedReference: { path: 'b.txt', startLine: 1, endLine: 1 } },
     ] });
     expect(artifacts(await client.getProject(id)).find(({ artifactId }) => artifactId === original.artifactId)).toEqual(original);
 
     git('rm', 'b.txt');
     const deleted = await updateCopy('delete only the renamed empty file');
     expect(deleted.changeReport).toEqual({ previousSnapshotId: renamed.snapshotId, references: [
-      { status: 'deleted', reference: { path: 'b.txt' } },
+      { status: 'deleted', reference: { path: 'b.txt', startLine: 1, endLine: 1 } },
     ] });
   });
 });
