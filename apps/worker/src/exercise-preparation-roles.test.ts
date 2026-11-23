@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { ModelConfigurationRecord } from '@mentat/db';
+import type { ActiveModelConfigurationRecord } from '@mentat/db';
 import { unsuitableRoleFailure } from './exercise-preparation';
 
-const configuration = (role: 'exercise_generator' | 'solver', modelConfigId: string, verificationStatus: ModelConfigurationRecord['verificationStatus']) =>
-  ({ role, modelConfigId, verificationStatus, verificationOutcome: null }) as unknown as ModelConfigurationRecord;
+const configuration = (role: 'exercise_generator' | 'solver', modelConfigId: string, verificationStatus: string) =>
+  ({ role, modelConfigId, verificationStatus, verificationOutcome: null }) as unknown as ActiveModelConfigurationRecord;
 
 describe('exercise preparation and unsuitable roles', () => {
   const active = [configuration('exercise_generator', 'g1', 'verified'), configuration('solver', 's1', 'unsuitable')];

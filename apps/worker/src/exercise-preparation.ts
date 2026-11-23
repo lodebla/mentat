@@ -4,7 +4,7 @@ import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
 import { ExerciseItemSchema, exerciseCodeRefs, validateExerciseItem, classifyProviderAttempt, costOfInvocation, type CodeRefValidation, type ExerciseItem } from '@mentat/engine';
-import { inactiveSourcePlaceholders, administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, createRepositoryReader, isTargetUnderReview, releaseQueuedAfterUnavailableExercise, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, supersedeActiveTutorTurns, updateProviderAttempt, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
+import { inactiveSourcePlaceholders, administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, createRepositoryReader, isTargetUnderReview, releaseQueuedAfterUnavailableExercise, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, supersedeActiveTutorTurns, updateProviderAttempt, type ActiveModelConfigurationRecord, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
 import { createPiModelSession, createTutorToolRegistry, invokePiAi, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, roleBlockedReason, SOLVER_FEEDBACK_TOOL, SOLVER_SYSTEM_PROMPT, SolverFeedbackSchema, solverInput, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs } from '@mentat/llm';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
@@ -129,7 +129,7 @@ export async function scheduleUnlockedExercisePools(database: DatabaseConnection
  * configuration keeps it.
  */
 export function unsuitableRoleFailure(
-  active: readonly ModelConfigurationRecord[],
+  active: readonly ActiveModelConfigurationRecord[],
   pinned: Readonly<Record<'exercise_generator' | 'solver', string | null>>,
 ): string | null {
   for (const role of ['exercise_generator', 'solver'] as const) {
