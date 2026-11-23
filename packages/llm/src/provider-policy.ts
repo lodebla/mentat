@@ -2,6 +2,7 @@ import { Type } from '@sinclair/typebox';
 import type { Tool } from '@earendil-works/pi-ai';
 import type { ProviderApi, ProviderRole } from '@mentat/contract';
 import { roleRequiresToolVerification } from './model-configurations';
+import { chatgptRequestViolations } from './role-verification';
 
 export const MODEL_VERIFICATION_TOOL_NAME = 'mentat_model_verification';
 
@@ -22,6 +23,10 @@ export const MODEL_VERIFICATION_TOOL: Tool = {
 export interface ProviderRequestCapabilities {
   strictTools: boolean;
   parallelToolCallsDisabled: boolean;
+  /** Sign in with ChatGPT only: the request as sent offered a tool with a namespace. */
+  namespacedTools?: boolean;
+  /** Sign in with ChatGPT only: request fields that endpoint refuses. */
+  disallowedParameters?: string[];
 }
 
 export interface PolicyAppliedPayload {
@@ -93,11 +98,13 @@ export function createModelVerificationPayloadHook(
   api: ProviderApi,
   role: ProviderRole,
   observed: ProviderRequestCapabilities,
+  chatgptSubscription = false,
 ): (payload: unknown) => unknown {
   return (payload) => {
     const result = applyModelVerificationPayloadPolicy(payload, api, role);
     observed.strictTools = result.capabilities.strictTools;
     observed.parallelToolCallsDisabled = result.capabilities.parallelToolCallsDisabled;
+    if (chatgptSubscription) Object.assign(observed, chatgptRequestViolations(result.payload));
     return result.payload;
   };
 }
