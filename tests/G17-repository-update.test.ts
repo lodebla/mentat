@@ -21,6 +21,7 @@ let client: MentatClient;
 let cookie = '';
 let root = '';
 let source = '';
+let now = new Date('2026-01-02T03:04:05.000Z');
 const performanceId = crypto.randomUUID();
 const previousRoot = process.env.MENTAT_REPOSITORY_ROOT;
 
@@ -169,7 +170,7 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Provider not listening');
 
-    environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true });
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true, clock: { now: () => now } });
     database = createDatabase(environment.databaseUrl);
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 'g17-update@example.test', username: 'learner', password: 'a-long-g17-update-password', birthYear: 1990 });
@@ -381,6 +382,13 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     expect(firstMilestones.targets.map(({ targetId, revision }) => [targetId, revision])).toEqual([['replica-1', '1'], ['replica-2', '1']]);
     expect(nodeOf(before, 'replica')).toMatchObject({ progress: 'learned', learnedTargetCount: 2, reconfirmTargetIds: [] });
     expect(nodeOf(before, 'uso').availability).not.toBe('locked');
+
+    // The old version must be in force for a nonzero interval before the update.
+    now = new Date(now.getTime() + 60_000);
+    await environment.restart();
+    cookie = '';
+    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+    await client.login({ identifier: 'g17-update@example.test', password: 'a-long-g17-update-password' });
 
     const newCommit = commitFile(code(10), 'new code');
     // Two concurrent updates: one is accepted, the other finds it in progress; never a second copy or a second revision.
