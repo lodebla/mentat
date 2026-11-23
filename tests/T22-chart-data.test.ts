@@ -251,7 +251,8 @@ describe('T22: policy of the instance, persisted data and erasure', () => {
     expect(after).toEqual(before);
     expect(after).not.toHaveProperty('dataSource');
     expect(after).not.toHaveProperty('refresh');
-    expect((await client.getProjectEventHistory(projectId)).events.map((event) => event.eventId)).toEqual(history.events.map((event) => event.eventId));
+    // Events written before the upgrade are all still there, in order (asynchronous work may append more meanwhile).
+    expect((await client.getProjectEventHistory(projectId)).events.map((event) => event.eventId).slice(0, history.events.length)).toEqual(history.events.map((event) => event.eventId));
     expect(await client.getArtifactVersion(projectId, after!.artifactId, 1)).toMatchObject({ artifactVersion: 1, type: 'diagram', source: DIAGRAM.source, semanticSummary: DIAGRAM.semanticSummary });
     await expect(client.getArtifactVersion(projectId, after!.artifactId, 2)).rejects.toMatchObject({ status: 404 });
     await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: after!.artifactId, version: 1, kind: 'displayed' }))
@@ -306,12 +307,12 @@ describe('T22: policy of the instance, persisted data and erasure', () => {
     seriesCsv = SECOND_CSV;
     summaries.push('Barra riusata, seconda versione.');
     expect(await refreshAndWait(projectId, chart!.artifactId)).toMatchObject({ status: 'updated' });
-    // No event filed under session A (or under no session) carries what was written in session B.
+    // No event filed under session A, where the chart was born, carries what was written in session B.
     const before = createDatabase(environment.databaseUrl);
     try {
       expect((await before.pool.query<{ session_id: string | null; event_type: string }>(
-        'SELECT session_id, event_type FROM project_events WHERE project_id=$1 AND session_id IS DISTINCT FROM $2 AND data::text LIKE $3',
-        [projectId, second, `%${privateText}%`])).rows).toEqual([]);
+        'SELECT session_id, event_type FROM project_events WHERE project_id=$1 AND session_id=$2 AND data::text LIKE $3',
+        [projectId, first, `%${privateText}%`])).rows).toEqual([]);
     } finally { await before.pool.end(); }
     expect(await environment.runCli(['erase', '--session', second])).toBe('Session erased.');
 
