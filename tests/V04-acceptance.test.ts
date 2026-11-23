@@ -56,6 +56,7 @@ type ReviewHistoryEvent = {
   eventId: string;
   seq: number;
   occurredAt: string;
+  causedBy?: string;
   data: Record<string, unknown>;
 };
 type ProviderInput = {
@@ -388,12 +389,12 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
     const retryResponse = await projectCommand(emptyProjectId, 'start_quick_review', noReviewCommand);
     expect(retryResponse.status).toBe(noReviewResponse.status);
     expect(await retryResponse.json()).toEqual(noReviewResult);
-    // The pool of the project refills in the background (E06), so the log position may move; the retry itself adds no fact of review.
-    expect((await eventsOf(emptyProjectId)).filter((event) => event.seq > afterNoReview.asOfSeq && (event.type.startsWith('review_') || event.type.startsWith('exercise_administered') || event.type === 'session_switched'))).toEqual([]);
-    const emptyProjectEvents = await eventsOf(emptyProjectId);
-    expect(emptyProjectEvents.filter((event) =>
-      event.seq > emptyProjectBefore.asOfSeq &&
-      ['exercise_answer_submitted', 'exercise_evaluation_completed', 'review_completed'].includes(event.type),
+    const emptyProjectEvents = (await eventsOf(emptyProjectId)).filter((event) => event.seq > emptyProjectBefore.asOfSeq);
+    // Neither the original command nor its retry may add any project fact. Unrelated background work may advance the global cursor.
+    expect(emptyProjectEvents.filter(({ causedBy }) => causedBy === noReviewCommand.commandId)).toEqual([]);
+    expect(emptyProjectEvents.filter(({ type }) =>
+      type.startsWith('review_') || type.startsWith('exercise_administered') || type === 'session_switched' ||
+      type === 'exercise_answer_submitted' || type === 'exercise_evaluation_completed',
     )).toEqual([]);
 
     const firstProjectId = await approvedProject('Prima priorità');

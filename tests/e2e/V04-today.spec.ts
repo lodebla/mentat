@@ -10,7 +10,7 @@ import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 // The fixture and the clock are those of V03: the recalls are made due by moving their schedule back; the answers go through the API,
 // and every check of the page waits for the confirmed fact first.
 let generated = 0;
-const itemFor = (targetId: string, itemId: string) => ({ itemId, knowledgeTarget: targetId, targetRevision: '1', memoryMeasurement: 'recall', difficultyBand: 'intermediate', level: 2, type: 'completion', prompt: `Domanda ${itemId}: quale join conserva tutte le righe a sinistra?`, ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }], estimatedDurationSeconds: 45, version: 1, status: 'draft' });
+const itemFor = (targetId: string, itemId: string) => ({ itemId, knowledgeTarget: targetId, targetRevision: '1', memoryMeasurement: 'recall', difficultyBand: 'intermediate', level: 2, type: 'completion', prompt: `Domanda ${itemId}: quale join conserva tutte le righe a sinistra?`, ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }], estimatedDurationSeconds: targetId === 't1' ? 45 : 60, version: 1, status: 'draft' });
 
 test('manages the plan from «Oggi»: starts the review, follows it in two tabs, offers the quick session and never reviews more by itself', async ({ page, context }) => {
   const performanceId = crypto.randomUUID();
