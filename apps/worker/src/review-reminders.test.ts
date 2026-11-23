@@ -53,7 +53,7 @@ async function smtpServer(reply: (line: string, socket: Socket) => string | null
 }
 
 const plain = (line: string) => (line.startsWith('DATA') ? '354 go ahead\r\n' : line.startsWith('QUIT') ? '221 bye\r\n' : '250 mentat-test\r\n');
-const environment = (url: string): NodeJS.ProcessEnv => ({ MENTAT_SMTP_URL: url, MENTAT_SMTP_FROM: 'no-reply@example.test' });
+const environment = (url: string): NodeJS.ProcessEnv => ({ ...process.env, MENTAT_SMTP_URL: url, MENTAT_SMTP_FROM: 'no-reply@example.test' });
 
 async function failure(promise: Promise<void>): Promise<unknown> {
   try {
