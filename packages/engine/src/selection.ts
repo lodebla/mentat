@@ -1,4 +1,5 @@
 import { projectEvidenceValidity } from './evidence';
+import { hasPersistentError } from './explain-again';
 import { normalizeCitation } from './exercises';
 import type { ExerciseDifficultyBand, ExerciseItem } from './exercises';
 import type { Evidence, EvidenceValidityEvent } from './evidence';
@@ -208,10 +209,6 @@ function hasHelpSince(input: ExerciseSelectionInput, evidence: Evidence): boolea
   );
 }
 
-function isPersistentError(recent: readonly Evidence[]): boolean {
-  return recent.length >= 2 && recent.slice(-2).every(({ verdict }) => verdict !== 'pass');
-}
-
 function mostRecentlyUsedAt(evidence: readonly Evidence[]): Map<string, number> {
   const byItem = new Map<string, number>();
   for (const fact of evidence) {
@@ -294,7 +291,7 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
   }
 
   const baseBand = latestItem?.item.difficultyBand ?? 'intermediate';
-  const persistentError = isPersistentError(recent);
+  const persistentError = hasPersistentError(recent.map(({ verdict }) => verdict));
   const helped = latest ? hasHelpSince(input, latest) : false;
   const persistentErrorGate = input.source === 'tutor_study' && persistentError;
 

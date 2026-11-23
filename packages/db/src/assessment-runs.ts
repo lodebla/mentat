@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { selectPretestConcept, type PretestOrientation, type RoadmapStructure } from '@mentat/engine';
+import { decideExplainAgain, selectPretestConcept, type PretestOrientation, type RoadmapStructure } from '@mentat/engine';
 import { appendProjectEvent, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { administerExerciseInTransaction } from './exercise-administration';
 import { calculateProjectLearning, readPretestOrientations } from './learning-progress';
@@ -107,17 +107,22 @@ function targetClassifications(roadmap: ApprovedRoadmap, orientations: readonly 
   return result;
 }
 
-/** «Spiegami di nuovo questo» appears before a third attempt, after two consecutive non-pass outcomes on the same target and level. */
+/** «Spiegami di nuovo questo» appears before a third attempt, after two consecutive non-pass outcomes on the same target and level (the engine decides). */
 async function explainAgainOffer(client: Queryable, projectId: string, target: { id: string; revision: string }, level: 1 | 2 | 3) {
-  const outcomes = await client.query<{ outcome: string | null; status: string }>(
-    `SELECT e.outcome, a.evaluation_status AS status FROM exercise_administrations a LEFT JOIN exercise_evidences e ON e.exercise_id = a.id
+  const outcomes = await client.query<{ outcome: 'pass' | 'partial' | 'fail'; evaluated_at: Date }>(
+    `SELECT e.outcome, c.occurred_at AS evaluated_at
+     FROM exercise_administrations a
+     JOIN exercise_evidences e ON e.exercise_id = a.id
+     JOIN project_events c ON c.project_id = a.project_id AND c.event_type = 'exercise_evaluation_completed' AND c.refs->>'exerciseId' = a.id::text
      WHERE a.project_id = $1 AND a.target_id = $2 AND a.target_revision = $3 AND (a.item->>'level')::int = $4 AND a.evaluation_status = 'evaluated'
-     ORDER BY (SELECT max(p.seq) FROM project_events p WHERE p.project_id = a.project_id AND p.event_type = 'exercise_evaluation_completed' AND p.refs->>'exerciseId' = a.id::text) DESC`,
+     ORDER BY c.seq`,
     [projectId, target.id, target.revision, level],
   );
-  const evaluated = outcomes.rows.slice(0, 2);
-  return evaluated.length === 2 && evaluated.every(({ outcome }) => outcome !== 'pass')
-    ? { label: explainAgainLabel, targetId: target.id, targetRevision: target.revision, level } : null;
+  const decision = decideExplainAgain({
+    outcomes: outcomes.rows.map((row) => ({ verdict: row.outcome, evaluatedAt: row.evaluated_at })),
+    source: 'code_selected', trialOpen: false,
+  });
+  return decision.offer ? { label: explainAgainLabel, targetId: target.id, targetRevision: target.revision, level } : null;
 }
 async function proposeNode(client: Queryable, projectId: string, roadmap: ApprovedRoadmap, orientations: readonly PretestOrientation[]): Promise<{ conceptId: string; reason: string } | null> {
   const learning = await calculateProjectLearning(client, projectId, new Date());

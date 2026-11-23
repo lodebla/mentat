@@ -1,5 +1,7 @@
 export { fixedClock, systemClock } from './clock';
 export type { Clock } from './clock';
+export { decideExplainAgain, hasPersistentError } from './explain-again';
+export type { ExplainAgainDecision, ExplainAgainInput, TrialOutcome, TrialSource } from './explain-again';
 export { orderReviewQueue, planReviewQueue, planWithinBudget } from './budget';
 export type { BudgetCandidate, BudgetPlan, OrderedReviewCandidate, ReviewQueueCandidate } from './budget';
 export { composeReviewPlan, DEFAULT_REVIEW_DURATION_MINUTES, REVIEW_PLAN_RULES_VERSION, reviewPlanDay } from './review-plan';
