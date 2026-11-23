@@ -13,14 +13,16 @@ import {
   MAX_REPOSITORY_FILE_BYTES,
   importRepositoryContent,
   type IncludedRepositoryEntry,
+  type RepositoryContentImportResult,
   type RepositoryTreeEntry,
 } from '@mentat/engine';
-import type { ProjectSnapshot, RepositoryImportReport, RepositoryReference } from '@mentat/contract';
+import type { ProjectSnapshot, RepositoryReference } from '@mentat/contract';
 import { appendProjectEvent, recordRevisionMemory, renewCodeLinkedRevisions, type DatabaseConnection, type DatabaseEventListener } from '@mentat/db';
 import type { CredentialVault } from '@mentat/secrets/vault';
 import { readProjectSnapshot as readSharedProjectSnapshot } from '../../web/src/lib/projects';
 import { createRepositorySilenceTimer, type RepositoryTimer } from './repository-silence';
 import { LocalRepositoryError, snapshotLocalRepository } from './local-repository';
+import { compareRepositoryReferences, replaceRepositoryArtifacts, requestRepositoryReferenceRefresh, type RepositoryReferenceUpdate } from './repository-reference-update';
 
 const maximumPostBytes = 16 * 1024 * 1024;
 const maximumTreeOutputBytes = 64 * 1024 * 1024;
@@ -55,6 +57,8 @@ interface ImportRow {
   /** `update` is the learner's «Aggiorna» of the existing source (G17), on the commit it was on when accepted. */
   readonly purpose: 'import' | 'update';
   readonly previous_commit: string | null;
+  readonly excluded_paths: string[] | null;
+  readonly reapply_exclusions: boolean;
 }
 
 
@@ -670,7 +674,8 @@ async function startImportWork(
     }
     const importResult = await client.query<ImportRow>(
       `SELECT i.id, i.account_id, i.project_id, i.command_id, i.work_id, i.url, i.reference, i.available_references, i.status, i.private,
-              i.purpose, i.previous_commit, (SELECT username FROM accounts WHERE id = i.account_id) AS username
+              i.purpose, i.previous_commit, i.excluded_paths, i.reapply_exclusions,
+              (SELECT username FROM accounts WHERE id = i.account_id) AS username
        FROM repository_imports i WHERE i.work_id = $1 FOR UPDATE`,
       [workId],
     );
@@ -711,7 +716,7 @@ async function finishImportWork(
     readonly message?: string;
     readonly references?: readonly RepositoryReference[];
     readonly failure?: BridgeFailure;
-    readonly report?: RepositoryImportReport;
+    readonly report?: Omit<RepositoryContentImportResult, 'included'>;
     readonly source?: {
       readonly id: string;
       readonly url: string;
@@ -720,9 +725,8 @@ async function finishImportWork(
       readonly reference: string;
       readonly snapshotId: string;
       readonly commit: string;
-      readonly report: RepositoryImportReport;
     };
-    readonly entries?: readonly IncludedRepositoryEntry[];
+    readonly entries?: IncludedRepositoryEntry[];
   },
 ): Promise<void> {
   const client = await database.pool.connect();
@@ -757,16 +761,24 @@ async function finishImportWork(
     let sourceId: string | undefined;
     let snapshotId: string | undefined;
     let renewal: Awaited<ReturnType<typeof renewCodeLinkedRevisions>> = { effects: [], queued: [] };
+    let changes: RepositoryReferenceUpdate | undefined;
     if (outcome.source && outcome.report && outcome.entries) {
       snapshotId = outcome.source.snapshotId;
       if (importing.purpose === 'update') {
         // The new copy joins the existing source: the earlier copies stay, the source points to the new one.
-        const existing = await client.query<{ id: string }>(
-          'SELECT id FROM repository_sources WHERE project_id = $1 AND account_id = $2 FOR UPDATE',
+        const existing = await client.query<{ id: string; current_snapshot_id: string }>(
+          'SELECT id, current_snapshot_id FROM repository_sources WHERE project_id = $1 AND account_id = $2 FOR UPDATE',
           [work.project_id, work.account_id],
         );
         sourceId = existing.rows[0]?.id;
         if (!sourceId) throw new RepositoryImportFailure('project_missing', 'La fonte del progetto non è più disponibile.');
+        const prior = existing.rows[0]!;
+        const roadmap = await client.query<{ proposal: NonNullable<ProjectSnapshot['roadmap']>['proposal'] }>(
+          `SELECT proposal FROM project_roadmaps WHERE project_id=$1 AND status='approved'`, [work.project_id]);
+        changes = await compareRepositoryReferences(client, {
+          accountId: work.account_id, projectId: work.project_id, previousSnapshotId: prior.current_snapshot_id,
+          next: { ...outcome.report, included: outcome.entries }, roadmap: roadmap.rows[0]?.proposal ?? null,
+        });
       } else {
         sourceId = outcome.source.id;
         await client.query(
@@ -778,10 +790,11 @@ async function finishImportWork(
       }
       await client.query(
         `INSERT INTO repository_snapshots
-           (id, source_id, account_id, project_id, commit_id, ref, counts, import_report, excluded_paths, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10)`,
+           (id, source_id, account_id, project_id, commit_id, ref, counts, import_report, excluded_paths, created_at, change_report)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, $11::jsonb)`,
         [snapshotId, sourceId, work.account_id, work.project_id, outcome.source.commit, outcome.source.reference,
-          JSON.stringify(outcome.report.counts), JSON.stringify(outcome.report), JSON.stringify(DEFAULT_REPOSITORY_EXCLUSIONS), outcome.now],
+          JSON.stringify(outcome.report.counts), JSON.stringify(outcome.report), JSON.stringify(importing.excluded_paths ?? DEFAULT_REPOSITORY_EXCLUSIONS),
+          outcome.now, changes ? JSON.stringify(changes.report) : null],
       );
       const savedContents = new Set<string>();
       for (const entry of outcome.entries) {
@@ -803,8 +816,12 @@ async function finishImportWork(
       }
       await client.query('UPDATE repository_sources SET current_snapshot_id = $2, ref = $3 WHERE id = $1', [sourceId, snapshotId, outcome.source.reference]);
       // G17: in the same transaction, under the project lock, the code-linked targets move to a new revision with the new copy.
-      if (importing.purpose === 'update') {
+      if (importing.purpose === 'update' && !importing.reapply_exclusions) {
         renewal = await renewCodeLinkedRevisions(client, { accountId: work.account_id, projectId: work.project_id, now: outcome.now, causedBy: work.command_id });
+      }
+      if (changes?.concepts) {
+        await client.query(`UPDATE project_roadmaps SET proposal=jsonb_set(proposal, '{concepts}', $2::jsonb),
+          version=version+$3 WHERE project_id=$1`, [work.project_id, JSON.stringify(changes.concepts), renewal.effects.length ? 0 : 1]);
       }
     }
 
@@ -823,6 +840,13 @@ async function finishImportWork(
       [work.project_id],
     );
     const seq = Number(nextSequence.rows[0]?.seq ?? 1);
+    if (changes && snapshotId) {
+      const change = { accountId: work.account_id, projectId: work.project_id, now: outcome.now, seq, snapshotId };
+      await requestRepositoryReferenceRefresh(client, {
+        ...change, commandId: work.command_id, affectedConcepts: changes.affectedConcepts, maxRestarts: Math.min(1, Math.max(0, readLimits().roadmapRestarts)),
+      });
+      await replaceRepositoryArtifacts(client, { ...change, artifacts: changes.artifacts });
+    }
     const data = await readProjectSnapshot(client, work.project_id, work.account_id, seq);
     const event = await appendProjectEvent(client, {
       projectId: work.project_id,
@@ -850,6 +874,13 @@ async function finishImportWork(
   }
 }
 
+function missingExclusionsCommit(importing: ImportRow): RepositoryImportFailure {
+  const origin = importing.url.startsWith('local:') ? importing.url : new URL(importing.url).host;
+  const host = origin.length <= 350 ? origin : `${origin.slice(0, 349)}…`;
+  return new RepositoryImportFailure('repository_commit_unavailable',
+    `Il commit \`${importing.previous_commit!.slice(0, 7)}\` non è più disponibile su \`${host}\`: usa Aggiorna`);
+}
+
 async function performImport(
   importing: ImportRow,
   token: string | undefined,
@@ -860,8 +891,8 @@ async function performImport(
   | { readonly status: 'up_to_date'; readonly reference: string; readonly commit: string }
   | { readonly status: 'reference_missing'; readonly references: readonly RepositoryReference[]; readonly message: string }
   | {
-    readonly status: 'completed'; readonly reference: string; readonly commit: string; readonly report: RepositoryImportReport;
-    readonly entries: readonly IncludedRepositoryEntry[]; readonly reachedInternalHost: boolean;
+    readonly status: 'completed'; readonly reference: string; readonly commit: string; readonly report: Omit<RepositoryContentImportResult, 'included'>;
+    readonly entries: IncludedRepositoryEntry[]; readonly reachedInternalHost: boolean;
   }
 > {
   const git = gitCapability();
@@ -880,7 +911,7 @@ async function performImport(
     await mkdir(home, { recursive: true });
     await runGit(['init', '--bare', '--quiet', '--template=/dev/null', repositoryDirectory], environment);
     let sourceUrl: string;
-    let requested = importing.reference;
+    let requested = importing.reapply_exclusions ? importing.previous_commit : importing.reference;
     if (importing.url.startsWith('local:')) {
       const root = process.env.MENTAT_REPOSITORY_ROOT;
       if (!root || !importing.username || process.env.MENTAT_DEPLOYMENT_MODE === 'managed') {
@@ -896,6 +927,15 @@ async function performImport(
           error.message.includes('limite di trasferimento') ? 'repository_transfer_limit' : 'local_repository_invalid', error.message,
         );
         throw new RepositoryImportFailure('local_repository_invalid', 'Percorso locale non consentito o non disponibile.');
+      }
+      if (importing.reapply_exclusions && requested && requested !== localSnapshot.reference) {
+        // The local bridge only serves commits reachable from its published refs; leftover objects do not make a commit available.
+        const containing = await runGit(['-C', localSource, 'for-each-ref', '--contains', requested,
+          '--count=1', '--format=%(refname)', 'refs/heads', 'refs/tags'], environment).catch((error: unknown) => {
+          if (error instanceof RepositoryImportFailure && error.code === 'repository_unavailable') throw missingExclusionsCommit(importing);
+          throw error;
+        });
+        if (!containing.length) throw missingExclusionsCommit(importing);
       }
       bridge = await startLocalGitBridge(localSource, environment, signal);
       sourceUrl = bridge.url;
@@ -922,14 +962,21 @@ async function performImport(
     // «Aggiorna» towards the commit the project is already on: «Già aggiornato», nothing to download and no new copy (G17).
     const announced = references.find(({ name }) => name === fullReference)?.commit
       ?? (/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(fullReference) ? fullReference : undefined);
-    if (importing.purpose === 'update' && announced !== undefined && announced === importing.previous_commit) {
+    if (importing.purpose === 'update' && !importing.reapply_exclusions && announced !== undefined && announced === importing.previous_commit) {
       return { status: 'up_to_date', reference: fullReference, commit: announced };
     }
-    await runGit([
-      '-C', repositoryDirectory,
-      'fetch', '--quiet', '--depth=1', '--no-tags', '--no-recurse-submodules', '--filter=blob:limit=1000000',
-      sourceUrl, fullReference,
-    ], environment);
+    try {
+      await runGit([
+        '-C', repositoryDirectory,
+        'fetch', '--quiet', '--depth=1', '--no-tags', '--no-recurse-submodules', '--filter=blob:limit=1000000',
+        sourceUrl, fullReference,
+      ], environment);
+    } catch (error) {
+      if (importing.reapply_exclusions && !bridge.failure() && error instanceof RepositoryImportFailure && error.code === 'repository_unavailable') {
+        throw missingExclusionsCommit(importing);
+      }
+      throw error;
+    }
     const fetchFailure = bridge?.failure();
     if (fetchFailure) throw new RepositoryImportFailure(fetchFailure.code, fetchFailure.message, fetchFailure.redirectUrl);
     const commitOutput = await runGit(['-C', repositoryDirectory, 'rev-parse', 'FETCH_HEAD^{commit}'], environment);
@@ -937,8 +984,9 @@ async function performImport(
     if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) {
       throw new RepositoryImportFailure('repository_unavailable', 'Il commit richiesto non è disponibile.');
     }
+    if (importing.reapply_exclusions && commit !== importing.previous_commit) throw missingExclusionsCommit(importing);
     const tree = await loadRepositoryTree(repositoryDirectory, commit, environment);
-    const content = importRepositoryContent(tree);
+    const content = importRepositoryContent(tree, { excludedPaths: importing.excluded_paths ?? DEFAULT_REPOSITORY_EXCLUSIONS });
     if (content.counts.files > maximumRepositoryFiles || content.counts.bytes > maximumRepositoryTextBytes) {
       const folders = new Map<string, number>();
       for (const entry of content.included) {
@@ -956,7 +1004,7 @@ async function performImport(
     }
     return {
       status: 'completed',
-      reference: fullReference,
+      reference: importing.reapply_exclusions ? importing.reference! : fullReference,
       commit,
       report: {
         counts: content.counts,
@@ -1046,7 +1094,9 @@ async function processLockedRepositoryImport(
       reference: result.reference,
       ...(update ? {
         newCommit: result.commit,
-        message: `\`${shortReference(result.reference)}\`: da \`${(importing.previous_commit ?? '').slice(0, 7)}\` a \`${result.commit.slice(0, 7)}\``,
+        message: importing.reapply_exclusions
+          ? `Esclusioni applicate al commit \`${result.commit.slice(0, 7)}\`.`
+          : `\`${shortReference(result.reference)}\`: da \`${(importing.previous_commit ?? '').slice(0, 7)}\` a \`${result.commit.slice(0, 7)}\``,
       } : {}),
       source: {
         // A first import creates the source (a private one is keyed by the project, like its credential); an update reuses it.
@@ -1056,7 +1106,6 @@ async function processLockedRepositoryImport(
         reference: result.reference,
         snapshotId: randomUUID(),
         commit: result.commit,
-        report: result.report,
       },
       report: result.report,
       entries: result.entries,

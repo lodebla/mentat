@@ -49,7 +49,8 @@ export async function recordAcceptedRepositoryImport(
     readonly reference: string | null;
     readonly private: boolean;
     readonly now: Date;
-    readonly update?: { readonly previousCommit: string };
+    readonly update?: { readonly previousCommit: string; readonly excludedPaths: readonly string[]; readonly reapplyExclusions: boolean };
+    readonly commandType?: 'update_repository' | 'set_search_exclusion';
   },
 ): Promise<{ receipt: AcceptedReceipt; workId: string }> {
   const repositoryImportId = randomUUID();
@@ -71,7 +72,7 @@ export async function recordAcceptedRepositoryImport(
   await client.query(
     `INSERT INTO commands (account_id, command_id, command_type, payload, project_id, work_id, seq, receipt, accepted_at)
      VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8::jsonb, $9)`,
-    [input.accountId, input.commandId, input.update ? 'update_repository' : repositoryImportWorkType, JSON.stringify(input.payload), input.projectId, workId, seq,
+    [input.accountId, input.commandId, input.commandType ?? repositoryImportWorkType, JSON.stringify(input.payload), input.projectId, workId, seq,
       JSON.stringify(receipt), input.now],
   );
   await client.query(
@@ -81,10 +82,11 @@ export async function recordAcceptedRepositoryImport(
   );
   await client.query(
     `INSERT INTO repository_imports
-       (id, account_id, project_id, command_id, work_id, url, reference, status, accepted_at, updated_at, private, purpose, previous_commit)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'accepted', $8, $8, $9, $10, $11)`,
+       (id, account_id, project_id, command_id, work_id, url, reference, status, accepted_at, updated_at, private, purpose, previous_commit, excluded_paths, reapply_exclusions)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'accepted', $8, $8, $9, $10, $11, $12::jsonb, $13)`,
     [repositoryImportId, input.accountId, input.projectId, input.commandId, workId, input.url, input.reference, input.now, input.private,
-      input.update ? 'update' : 'import', input.update?.previousCommit ?? null],
+      input.update ? 'update' : 'import', input.update?.previousCommit ?? null,
+      input.update ? JSON.stringify(input.update.excludedPaths) : null, input.update?.reapplyExclusions ?? false],
   );
   await client.query('UPDATE projects SET updated_at = $2 WHERE id = $1', [input.projectId, input.now]);
   const snapshot = await readProjectSnapshot(client, input.accountId, input.projectId);

@@ -1,10 +1,11 @@
 import { Value } from '@sinclair/typebox/value';
-import { SetSearchExclusionRequestSchema, type CompletedReceipt } from '@mentat/contract';
+import { ApplyRepositoryExclusionsRequestSchema, SetSearchExclusionRequestSchema, type CompletedReceipt } from '@mentat/contract';
 import { appendProjectEvent, canonicalJson } from '@mentat/db';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
 import { getRuntime } from '../../../../../../src/lib/runtime';
 import { readProjectSnapshot } from '../../../../../../src/lib/projects';
+import { acceptRepositoryUpdate } from '../../../../../../src/lib/repository-update-command';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,6 +17,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
   const { projectId } = await context.params;
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(projectId)) return errorResponse('not_found', 'Project not found.', 404);
   const input: unknown = await readJson(request);
+  if (Value.Check(ApplyRepositoryExclusionsRequestSchema, input)) return acceptRepositoryUpdate(state, session.accountId, projectId, input);
   if (!Value.Check(SetSearchExclusionRequestSchema, input)) return errorResponse('invalid_request', 'Provide a valid preference.', 400);
   const payload = { excludeFromOtherProjectsSearch: input.excludeFromOtherProjectsSearch };
   const client = await state.database.pool.connect();
