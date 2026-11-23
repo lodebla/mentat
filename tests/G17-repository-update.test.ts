@@ -257,6 +257,75 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     expect(chosen.repositorySource).toMatchObject({ ref: 'refs/heads/main', snapshot: { commit: later } });
   }, 300_000);
 
+  it('FIXG17 #1: keeps snapshots and history readable for long Git branch names on both terminal outcomes', async () => {
+    git('checkout', '-q', 'main');
+    const name = ['long', ...Array.from({ length: 6 }, (_, index) => `branch-${index}-${'q'.repeat(85)}`)].join('/');
+    const reference = `refs/heads/${name}`;
+    git('branch', name);
+    const id = await imported('Branch dal nome lungo', name);
+    const newer = commitFile(code(12), 'new commit on the long branch');
+    git('branch', '-f', name, newer);
+    const updated = await outcome(id, await client.updateRepository(id, { commandId: newCommandId() }));
+    expect(updated.repositoryUpdate).toMatchObject({ status: 'updated', reference, newCommit: newer });
+    expect(updated.repositoryUpdate!.message!.length).toBeLessThanOrEqual(500);
+    git('branch', '-D', name);
+    const missing = await outcome(id, await client.updateRepository(id, { commandId: newCommandId() }));
+    expect(missing.repositoryUpdate).toMatchObject({ status: 'reference_missing', reference });
+    expect(missing.repositorySource).toEqual(updated.repositorySource);
+    const { events } = await client.getProjectEventHistory(id);
+    expect(events.map(({ type }) => type)).toEqual(expect.arrayContaining(['repository_update_completed', 'repository_update_failed']));
+  });
+
+  it('FIXG17 #2: changes the tracked ref at the same SHA, keeping the entire immutable snapshot', async () => {
+    git('checkout', '-q', 'main');
+    const id = await imported('Cambio riferimento sullo stesso SHA', git('rev-parse', 'HEAD'));
+    const before = (await client.getProject(id)).repositorySource!;
+    const tracked = await outcome(id, await client.updateRepository(id, { commandId: newCommandId(), reference: 'main' }));
+    expect(tracked.repositoryUpdate).toMatchObject({ status: 'up_to_date', reference: 'refs/heads/main' });
+    expect(tracked.repositorySource).toEqual({ ...before, ref: 'refs/heads/main' });
+    const newer = commitFile(code(13), 'advance main');
+    const updated = await outcome(id, await client.updateRepository(id, { commandId: newCommandId() }));
+    expect(updated.repositorySource?.snapshot.commit).toBe(newer);
+  });
+
+  it('FIXG17 #4: remembers the missing reference even when the origin publishes no branch or tag', async () => {
+    const id = await imported('Origine senza riferimenti', 'main');
+    const before = (await client.getProject(id)).repositorySource!;
+    const refs = git('for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/tags').split('\n');
+    git('checkout', '-q', '--detach');
+    try {
+      for (const ref of refs) git('update-ref', '-d', ref.split(' ')[1]!);
+      const missing = await outcome(id, await client.updateRepository(id, { commandId: newCommandId() }));
+      expect(missing.repositoryUpdate).toMatchObject({ status: 'reference_missing', reference: 'refs/heads/main', availableReferences: [] });
+      expect(missing.repositorySource).toEqual(before);
+    } finally {
+      for (const ref of refs) {
+        const [commit, name] = ref.split(' ');
+        git('update-ref', name!, commit!);
+      }
+      git('checkout', '-q', 'main');
+    }
+  });
+
+  it('FIXG17 #10: starts a manual update using a reserved slot when general slots are occupied', async () => {
+    const id = await imported('Aggiornamento interattivo');
+    const before = (await client.getProject(id)).repositorySource!;
+    const slots = await database.pool.connect();
+    try {
+      await slots.query('SELECT pg_advisory_lock(1296389185, slot) FROM generate_series(1, 3) AS slot');
+      const receipt = await client.updateRepository(id, { commandId: newCommandId() });
+      await expect.poll(async () => {
+        const result = await database.pool.query<{ slot: number; priority: number }>(
+          `SELECT slot, priority FROM worker_executions WHERE work_id=$1`, [receipt.workId]);
+        return result.rows[0];
+      }, { timeout: 8000 }).toEqual({ slot: 4, priority: 1 });
+      expect((await outcome(id, receipt)).repositorySource).toEqual(before);
+    } finally {
+      await slots.query('SELECT pg_advisory_unlock_all()');
+      slots.release();
+    }
+  });
+
   it('renews the code-linked targets in the same fact as the new copy, keeping learned targets, access, evidence and memory history; superseded items are retired and regenerated', async () => {
     git('checkout', '-q', 'main');
     const oldCommit = git('rev-parse', 'HEAD');

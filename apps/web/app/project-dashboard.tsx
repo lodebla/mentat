@@ -818,7 +818,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       const events = page.events.filter((event) =>
         event.type === 'repository_import_succeeded' || event.type === 'repository_import_failed'
         || event.type === 'repository_import_cancelled' || event.type === 'repository_redirect_required'
-        || event.type === 'repository_reference_selection_required');
+        || event.type === 'repository_reference_selection_required'
+        || event.type === 'repository_update_completed' || event.type === 'repository_update_failed');
       setRepositoryHistory((current) => new Map(current).set(projectId, {
         events: before === undefined ? events : [...(current.get(projectId)?.events ?? []), ...events],
         nextBefore: page.nextBefore,
@@ -955,7 +956,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
             const selectedReason = repositoryReportReasons.get(project.projectId) ?? '';
             const repositoryReport = repositoryReports.get(project.projectId);
             const isPrivate = repositoryPrivate.get(project.projectId) ?? repositoryImport?.private ?? false;
-            const excludedEntries = repositoryReport?.entries ?? repositorySource?.snapshot.importReport.excluded ?? [];
+            const excludedEntries = repositoryReport && repositoryReport.snapshotId === repositorySource?.snapshot.snapshotId
+              ? repositoryReport.entries : repositorySource?.snapshot.importReport.excluded ?? [];
             const provisionals = [...provisionalTurns].filter(([key]) => key.startsWith(`${project.projectId}:`));
             return (
               <li key={project.projectId} id={`project-${project.projectId}`}>
@@ -1067,11 +1069,17 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         <ul>
                           {repositoryHistory.get(project.projectId)?.events.map((event) => (
                             <li key={event.eventId}>
-                              {event.type === 'repository_import_cancelled' ? event.data.repositoryImport?.message ?? 'Annullata dal learner'
-                                : event.type === 'repository_import_succeeded' ? 'Importazione completata'
-                                  : event.type === 'repository_import_failed' ? 'Importazione non riuscita'
-                                    : event.type === 'repository_redirect_required' ? 'Nuovo indirizzo richiesto'
-                                      : 'Scelta del riferimento richiesta'}
+                              {event.type === 'repository_import_cancelled'
+                                ? event.data.repositoryUpdate && event.data.repositoryUpdate.updateId === event.refs.repositoryImportId
+                                  ? event.data.repositoryUpdate.operation === 'exclusions' ? 'Applicazione delle esclusioni annullata' : 'Aggiornamento annullato'
+                                  : event.data.repositoryImport?.message ?? 'Importazione annullata'
+                                : event.type === 'repository_update_completed' || event.type === 'repository_update_failed'
+                                  ? <>{event.type === 'repository_update_failed' ? 'Aggiornamento non riuscito' : 'Aggiornamento completato'}
+                                    {event.data.repositoryUpdate?.message ? `: ${event.data.repositoryUpdate.message.replaceAll('`', '')}` : ''}</>
+                                  : event.type === 'repository_import_succeeded' ? 'Importazione completata'
+                                    : event.type === 'repository_import_failed' ? 'Importazione non riuscita'
+                                      : event.type === 'repository_redirect_required' ? 'Nuovo indirizzo richiesto'
+                                        : 'Scelta del riferimento richiesta'}
                               {' — '}{event.recordedAt}
                             </li>
                           ))}
