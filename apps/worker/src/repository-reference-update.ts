@@ -11,18 +11,23 @@ type Copy = RepositoryContentImportResult;
 const emptyBytes = new Uint8Array();
 const keyOf = ({ path, startLine, endLine }: CodeRef): string => JSON.stringify([path, startLine, endLine]);
 
-async function previousCopy(client: PoolClient, snapshotId: string, accountId: string, refs: Iterable<CodeRef>): Promise<Copy> {
+async function previousCopy(client: PoolClient, snapshotId: string, accountId: string, refs: Iterable<CodeRef>, historicalCopies: string[] = []): Promise<Copy> {
   const paths = [...new Set(Array.from(refs, ({ path }) => path))];
   const snapshot = await client.query<{ import_report: Omit<Copy, 'included'> }>(
     'SELECT import_report FROM repository_snapshots WHERE id=$1 AND account_id=$2', [snapshotId, accountId]);
   const report = snapshot.rows[0]?.import_report;
   if (!report) throw new Error('Previous repository copy not found.');
-  // Uncited paths only establish directory existence and whether a rename destination is new.
+  // Include just the cited paths and any byte-identical candidates needed to translate a historical rename.
   const files = await client.query<{ path: string; alias_target_path: string | null; content: Buffer | null; text: string | null }>(
-    `SELECT f.path, f.alias_target_path, CASE WHEN f.path=ANY($3::text[]) THEN c.content END AS content,
-            CASE WHEN f.path=ANY($3::text[]) THEN c.search_text END AS text
-     FROM repository_snapshot_files f JOIN repository_contents c ON c.account_id=f.account_id AND c.digest=f.digest
-     WHERE f.snapshot_id=$1 AND f.account_id=$2`, [snapshotId, accountId, paths]);
+    `WITH cited_digests AS (
+       SELECT digest FROM repository_snapshot_files
+       WHERE account_id=$2 AND snapshot_id=ANY($4::uuid[]) AND path=ANY($3::text[])
+     )
+     SELECT f.path, f.alias_target_path, c.content, c.search_text AS text
+     FROM repository_snapshot_files f
+     LEFT JOIN repository_contents c ON c.account_id=f.account_id AND c.digest=f.digest
+       AND (f.path=ANY($3::text[]) OR f.digest IN (SELECT digest FROM cited_digests))
+     WHERE f.snapshot_id=$1 AND f.account_id=$2`, [snapshotId, accountId, paths, historicalCopies]);
   const included = files.rows.map((row): IncludedRepositoryEntry => {
     const text = row.text?.replace(/^\uFEFF/, '').replace(/\r(?=\n|$)/g, '') ?? '';
     let lineCount = 1;
@@ -53,9 +58,10 @@ export async function compareRepositoryReferences(client: PoolClient, input: {
     'SELECT logical_path, status FROM project_attachments WHERE project_id=$1 AND account_id=$2', [projectId, accountId]);
   const attachmentPaths = new Set(attachments.rows.map(({ logical_path }) => logical_path));
   if (attachments.rows.some(({ status }) => status === 'active')) attachmentPaths.add(ATTACHMENTS_FOLDER);
-  const artifactRows = await client.query<{ id: string; citations: CodeCitation[] }>(
-    `SELECT id, citations FROM static_artifacts WHERE project_id=$1 AND retired_at IS NULL
-     AND status IN ('pending','ready') AND citations @? '$[*].snapshotId' ORDER BY id`, [projectId]);
+  const artifactRows = await client.query<{ id: string; citations: CodeCitation[]; unfinished: { affected: RepositoryReferenceChange[] } | null }>(
+    `SELECT id, citations, CASE WHEN status='pending' THEN repository_refresh END AS unfinished
+     FROM static_artifacts WHERE project_id=$1 AND retired_at IS NULL AND status IN ('pending','ready')
+       AND (citations @? '$[*].snapshotId' OR (status='pending' AND repository_refresh IS NOT NULL)) ORDER BY id`, [projectId]);
   const refsByCopy = new Map<string, Map<string, CodeRef>>();
   const collect = (snapshotId: string, ref: CodeRef): void => {
     let refs = refsByCopy.get(snapshotId);
@@ -72,13 +78,23 @@ export async function compareRepositoryReferences(client: PoolClient, input: {
   }
   const comparisons = new Map<string, Map<string, CodeRefComparison>>();
   const reportRefs = new Map<string, RepositoryReferenceChange>();
+  const precedingCopy = refsByCopy.size ? await previousCopy(client, previousSnapshotId, accountId,
+    [...refsByCopy.values()].flatMap((refs) => [...refs.values()]),
+    [...refsByCopy.keys()].filter((id) => id !== previousSnapshotId)) : undefined;
   for (const [snapshotId, refs] of refsByCopy) {
-    const previous = await previousCopy(client, snapshotId, accountId, refs.values());
+    const previous = snapshotId === previousSnapshotId ? precedingCopy! : await previousCopy(client, snapshotId, accountId, refs.values());
     const results = new Map<string, CodeRefComparison>();
     for (const [key, ref] of refs) {
       const comparison = compareRepositoryCodeRef(previous, next, ref);
       results.set(key, comparison);
-      if (comparison.status !== 'valid') reportRefs.set(JSON.stringify(comparison), comparison);
+      let delta = comparison;
+      if (previous !== precedingCopy) {
+        const anchored = compareRepositoryCodeRef(previous, precedingCopy!, ref);
+        if (anchored.status !== 'valid' && !('updatedReference' in anchored)) continue;
+        const currentRef = 'updatedReference' in anchored ? anchored.updatedReference : anchored.reference;
+        delta = compareRepositoryCodeRef(precedingCopy!, next, currentRef);
+      }
+      if (delta.status !== 'valid') reportRefs.set(JSON.stringify(delta), delta);
     }
     comparisons.set(snapshotId, results);
   }
@@ -101,8 +117,9 @@ export async function compareRepositoryReferences(client: PoolClient, input: {
     return adjusted ? { ...concept, codeRefs } : concept;
   });
   const artifacts: RepositoryReferenceUpdate['artifacts'] = [];
-  for (const { id: artifactId, citations } of artifactRows.rows) {
-    const affected: RepositoryReferenceChange[] = [];
+  for (const { id: artifactId, citations, unfinished } of artifactRows.rows) {
+    // Pending derivatives have no citation for each invalidated passage yet. Carry that work to the new copy.
+    const affected = new Map((unfinished?.affected ?? []).map((change) => [keyOf(change.reference), change]));
     const retained: CodeCitation[] = [];
     const repositoryRefs: CodeRef[] = [];
     for (const citation of citations) {
@@ -111,9 +128,9 @@ export async function compareRepositoryReferences(client: PoolClient, input: {
       if (!result) continue;
       if (result.status === 'valid') repositoryRefs.push(result.reference);
       else if ('updatedReference' in result) repositoryRefs.push(result.updatedReference);
-      else affected.push(result);
+      else affected.set(keyOf(result.reference), result);
     }
-    if (affected.length > 0) artifacts.push({ artifactId, retained, repositoryRefs, affected });
+    if (affected.size > 0) artifacts.push({ artifactId, retained, repositoryRefs, affected: [...affected.values()] });
   }
   return { report: { previousSnapshotId, references: [...reportRefs.values()] }, concepts: conceptsChanged ? concepts : undefined, affectedConcepts, artifacts };
 }
@@ -126,7 +143,10 @@ export async function requestRepositoryReferenceRefresh(client: PoolClient, inpu
   const pending = await client.query<{ affected: RepositoryReferenceUpdate['affectedConcepts'] }>(
     `SELECT r.context->'repositoryRefresh'->'affectedConcepts' AS affected
      FROM roadmap_generation_runs r JOIN work_items w ON w.id=r.work_id
-     WHERE r.project_id=$1 AND r.context->>'kind'='repository_refresh' AND w.status IN ('accepted','running')
+     WHERE r.project_id=$1 AND r.context->>'kind'='repository_refresh'
+       AND (w.status IN ('accepted','running') OR r.work_id=(
+         SELECT CASE WHEN status='proposed' THEN work_id END FROM roadmap_patch_proposals
+         WHERE project_id=$1 ORDER BY version DESC LIMIT 1))
      ORDER BY w.accepted_seq DESC LIMIT 1`, [projectId]);
   const repository = createRepositoryReader(client, accountId, projectId);
   const affected = new Map<string, Map<string, RepositoryReferenceChange>>();

@@ -1242,15 +1242,17 @@ export interface CodeLinkedRenewal {
  * on. No validation of the code references: changed or deleted references are the comparison between copies, not a reason to keep the
  * old revision.
  */
-export function renewCodeLinkedTargets(input: { readonly roadmap: RoadmapProposal; readonly now: Date }): CodeLinkedRenewal {
+export function renewCodeLinkedTargets(input: { readonly roadmap: RoadmapProposal; readonly now: Date; readonly retainedTargetIds?: readonly string[] }): CodeLinkedRenewal {
   const codeLinked = new Set(input.roadmap.concepts.filter(({ codeRefs }) => (codeRefs?.length ?? 0) > 0).map(({ id }) => id));
-  if (!input.roadmap.targets.some(({ conceptId }) => codeLinked.has(conceptId))) return { proposal: input.roadmap, effects: [] };
+  const retained = new Set(input.retainedTargetIds);
+  const linked = (target: RoadmapTarget) => codeLinked.has(target.conceptId) || retained.has(target.id);
+  if (!input.roadmap.targets.some(linked)) return { proposal: input.roadmap, effects: [] };
   const supersededAt = input.now.toISOString();
   const candidate = cloneProposal(input.roadmap);
   const effects: RoadmapPatchEffect[] = [];
   const superseded: RoadmapTargetRevision[] = [];
   const targets = candidate.targets.map((target) => {
-    if (!codeLinked.has(target.conceptId)) return target;
+    if (!linked(target)) return target;
     const revision = nextTargetRevision(target.revision);
     effects.push({
       type: 'target_revision_created',

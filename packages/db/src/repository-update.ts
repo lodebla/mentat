@@ -20,7 +20,19 @@ export async function renewCodeLinkedRevisions(
   );
   const current = roadmap.rows[0];
   if (current?.status !== 'approved' || !current.proposal) return { effects: [], queued: [] };
-  const renewed = renewCodeLinkedTargets({ roadmap: current.proposal, now: input.now });
+  // An earlier refresh removed invalid citations, not the objective. A confirmed replacement receives a different target ID.
+  const uncited = new Set(current.proposal.concepts.filter(({ codeRefs }) => !codeRefs?.length).map(({ id }) => id));
+  const uncitedTargetIds = current.proposal.targets.filter(({ conceptId }) => uncited.has(conceptId)).map(({ id }) => id);
+  const retained = uncitedTargetIds.length ? await client.query<{ id: string }>(`
+    SELECT DISTINCT target->>'id' AS id
+    FROM roadmap_generation_runs r
+    CROSS JOIN LATERAL jsonb_array_elements(r.context->'roadmap'->'targets') target
+    WHERE r.project_id=$1 AND r.context->>'kind'='repository_refresh'
+      AND target->>'id'=ANY($2::text[])
+      AND EXISTS (
+        SELECT 1 FROM jsonb_array_elements(r.context->'repositoryRefresh'->'affectedConcepts') affected
+        WHERE affected->>'conceptId'=target->>'conceptId')`, [input.projectId, uncitedTargetIds]) : null;
+  const renewed = renewCodeLinkedTargets({ roadmap: current.proposal, now: input.now, ...(retained ? { retainedTargetIds: retained.rows.map(({ id }) => id) } : {}) });
   if (renewed.effects.length === 0) return { effects: [], queued: [] };
   await client.query('UPDATE project_roadmaps SET version = version + 1, proposal = $2::jsonb WHERE project_id = $1', [input.projectId, JSON.stringify(renewed.proposal)]);
   const queued = await retireItemsForRevisionChange(client, {
