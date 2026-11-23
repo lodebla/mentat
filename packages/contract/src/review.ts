@@ -86,6 +86,8 @@ export const ReviewPlanViewSchema = Type.Object({
   emptyReason: Type.Union([Type.Literal('queue_empty'), Type.Literal('no_exercises'), Type.Null()]),
   /** The quick session can be asked for whenever the learner has a project: with nothing to review it says so. */
   quickReviewAvailable: Type.Boolean(),
+  /** Project for the lampo command: open lampo, queue head, or a live project to explain an empty queue. */
+  quickReviewProjectId: Type.Union([Uuid, Type.Null()]),
   /** Today's review sessions, whatever their mode; the plan above is the ordinary one only. */
   sessions: Type.Array(ReviewSessionSummarySchema),
 }, { additionalProperties: false });

@@ -1,3 +1,7 @@
+---
+lastUpdated: 2026-11-23
+---
+
 # Review (V03)
 
 **Piano.** Ogni learner ha un piano del giorno, unico per tutti i progetti (`review_plans`, `reviews`; `packages/db/src/review-plan.ts`).
@@ -28,7 +32,7 @@
 
 **Tre modi, una tabella.** Ogni sessione di review è una riga di `reviews` con `mode`: `ordinary` (la proposta del piano, l'unica con un posto nel piano e nell'indice «una per progetto e giorno», l'unica che prenota budget), `quick` e `voluntary`. `budget_seconds` e `budget_exceeded` dicono il tempo concesso e se lo supera; `parent_review_id` lega una prosecuzione alla sessione da cui nasce (una sola per sessione).
 
-**Coda.** `readReviewQueue` (`packages/db/src/review-offers.ts`) ricalcola il bisogno reale di tutti i progetti con `composeReviewPlan` a budget illimitato: stesso ordine del piano, nessun arretrato esposto. Un target che una review ordinaria avviata oggi tiene ancora davanti alla sua posizione resta fuori.
+**Coda.** `readReviewQueue` (`packages/db/src/review-plan.ts`) ricalcola il bisogno reale di tutti i progetti con `composeReviewPlan` a budget illimitato: stesso ordine del piano, nessun arretrato esposto. Un target che una review ordinaria avviata oggi tiene ancora davanti alla sua posizione resta fuori.
 
 **Sessione lampo.** `start_quick_review` (project command): `selectQuickReview` prende il progetto in testa alla coda, una o due review in ordine entro 120 s. Una prima review che non entra non cede il posto a una più corta. Richiesta su un altro progetto, o senza review idonea, risponde `outcome: 'no_eligible_review'` con `message` e nessun `refs`: nessuna prova, nessun evento, ricevuta salvata col comando. Se Exercises non serve nessun item, un savepoint annulla l'intero tentativo (anche il «Non lo so»). Una sessione lampo già aperta oggi si riapre, non si duplica.
 
@@ -36,6 +40,6 @@
 
 **Fatti.** `review_plan_versioned` (per progetto e versione del piano; pubblicato dopo la transazione del piano, sotto il lock del progetto, una volta sola: ogni lettura successiva completa ciò che un crash ha lasciato), `review_session_started` (ordinaria e lampo), `review_continuation_started`. Ordinaria, lampo e prosecuzione emettono anche `review_started` (la vista per SSE). Il dato dei fatti di sessione è lo stesso `ReviewSessionSummary` di `GET /api/review-plan` → `sessions[]`.
 
-**Vista del piano.** `GET /api/review-plan` aggiunge `quickReviewAvailable`, `sessions[]` (le sessioni di oggi, di ogni modo) ed `emptyReason` (`queue_empty` | `no_exercises` | null).
+**Vista del piano.** `GET /api/review-plan` espone `quickReviewAvailable`, `quickReviewProjectId`, `sessions[]` (tutte le modalità di oggi) ed `emptyReason` (`queue_empty` | `no_exercises` | null). Per la lampo indica il progetto di una lampo aperta o il progetto in testa alla coda, anche se non ha una proposta ordinaria; a coda vuota indica un progetto attivo che possa spiegare l’esito.
 
 **Interfaccia.** `apps/web/app/today-plan.tsx`, in testa alla dashboard: piano per progetto (review, minuti, «Inizia» / «Riprendi»), «Sessione lampo · 2 min» sul progetto in testa, sessioni aperte o sospese con link, coda vuota e mancanza di esercizi in parole. «Inizia» e «Sessione lampo» portano alla sessione nel progetto (`#review-<projectId>`, con il focus). Si rilegge quando la pagina torna visibile e quando un fatto di un progetto la muove. A fine sessione «Ripassa ancora» (descritto dall'avviso che supera il tempo).

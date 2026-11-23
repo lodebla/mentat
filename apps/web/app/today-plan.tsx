@@ -89,11 +89,9 @@ export function TodayPlan({ client, projects, snapshots, onStarted }: {
     }).then(() => ({})), 'start');
   };
 
-  // The quick session belongs to the project at the head of the plan; with an empty queue the first project answers in words.
-  const quickProjectId = plan?.projects.find((entry) => entry.status === 'proposed' && entry.items.length > 0)?.projectId ?? plan?.projects[0]?.projectId ?? projects[0]?.projectId ?? null;
-  const quick = (dontKnowExerciseId?: string) => {
-    if (!quickProjectId) return;
-    void run(`quick:${quickProjectId}:${dontKnowExerciseId ?? ''}`, quickProjectId, (commandId) => client.startQuickReview(quickProjectId, {
+  const quickProjectId = plan?.quickReviewProjectId;
+  const quick = (projectId: string, dontKnowExerciseId?: string) => {
+    void run(`quick:${projectId}:${dontKnowExerciseId ?? ''}`, projectId, (commandId) => client.startQuickReview(projectId, {
       commandId, ...(dontKnowExerciseId ? { dontKnowExerciseId } : {}),
     }), 'quick');
   };
@@ -136,13 +134,13 @@ export function TodayPlan({ client, projects, snapshots, onStarted }: {
               </ul>
             </>
           )}
-          {plan.quickReviewAvailable && quickProjectId && (
+          {quickProjectId && (
             <p>
-              <button type="button" disabled={busy} onClick={() => quick()}>Sessione lampo · 2 min</button>
+              <button type="button" disabled={busy} onClick={() => quick(quickProjectId)}>Sessione lampo · 2 min</button>
             </p>
           )}
           {openExercise && (
-            <button type="button" disabled={busy} onClick={() => (openExercise.command === 'quick' ? quick(openExercise.exerciseId) : start(openExercise.projectId, openExercise.exerciseId))}>
+            <button type="button" disabled={busy} onClick={() => (openExercise.command === 'quick' ? quick(openExercise.projectId, openExercise.exerciseId) : start(openExercise.projectId, openExercise.exerciseId))}>
               Rispondo «Non lo so» e inizio la review
             </button>
           )}

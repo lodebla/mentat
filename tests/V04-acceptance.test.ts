@@ -38,8 +38,9 @@ type ReviewPlan = {
   budgetSeconds: number;
   timeZone: string;
   totalEstimatedSeconds: number;
-  projects: { projectId: string; items: PlanItem[] }[];
+  projects: { projectId: string; status: 'proposed' | 'started' | 'completed'; items: PlanItem[] }[];
   quickReviewAvailable: boolean;
+  quickReviewProjectId: string | null;
   sessions: ReviewSession[];
 };
 type CommandReply = {
@@ -408,6 +409,7 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
     expect(plan.totalEstimatedSeconds).toBeLessThanOrEqual(plan.budgetSeconds);
     const queuedProjects = plan.projects.filter(({ items }) => items.length > 0);
     const head = queuedProjects[0]!;
+    expect(plan.quickReviewProjectId).toBe(head.projectId);
     expect(head.items.length).toBeGreaterThanOrEqual(3);
     const expectedTargets = head.items.slice(0, 2).map(({ targetId }) => targetId);
     const expectedDuration = head.items.slice(0, 2).reduce((sum, item) => sum + item.estimatedDurationSeconds, 0);
@@ -555,6 +557,8 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
     ).toBe('completed');
     const completedPlan = await planOf();
     expect(completedPlan.sessions.some(({ mode }) => mode === 'voluntary')).toBe(false);
+    expect(completedPlan.projects.every(({ status }) => status !== 'proposed')).toBe(true);
+    expect(completedPlan.quickReviewProjectId).toBe(projectId);
 
     const eventsBeforeChoice = await eventsOf(projectId);
     expect(eventsBeforeChoice.filter((event) => event.type === 'review_continuation_started')).toEqual([]);

@@ -1,36 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { composeReviewPlan, reviewPlanDay, selectContinuationReview, selectQuickReview, QUICK_REVIEW_SECONDS, type ReviewPlanItem, type ReviewSelection } from '@mentat/engine';
+import { reviewPlanDay, selectContinuationReview, selectQuickReview, QUICK_REVIEW_SECONDS, type ReviewPlanItem, type ReviewSelection } from '@mentat/engine';
 import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { answerDontKnowForSwitch, lockActiveSessionForSwitch, readProjectSessionFocus, suspendLearningSession } from './learning-sessions';
-import { ensureReviewPlan, isArchivedProject, projectCandidates, reviewSessionSummary, type ReviewPlanSettings, type StoredReviewItem } from './review-plan';
+import { ensureReviewPlan, readReviewQueue, reviewSessionSummary, type ReviewPlanSettings, type StoredReviewItem } from './review-plan';
 import { advanceReview, appendReviewEvent, appendReviewSessionFact, completeStart, lockReview, reopenReview, reviewColumns, type ReviewRow } from './review-sessions';
 
 type Queryable = Pool | PoolClient;
 type JsonObject = Record<string, unknown>;
-
-/** Enough for a queue nobody budgets: the learner's whole real need, in Fondamenta's order. */
-const UNBOUNDED_SECONDS = 1_000_000_000;
-
-/**
- * The learner's whole queue of reviews, every project, in the order of the plan: the quick session and a voluntary continuation read it
- * beyond the budget. A target a review started today still holds ahead of its position stays out, so it is never offered twice.
- */
-async function readReviewQueue(client: Queryable, accountId: string, now: Date): Promise<ReviewPlanItem[]> {
-  const { planDay } = reviewPlanDay(now, null);
-  const held = new Set<string>();
-  const started = await client.query<{ project_id: string; items: StoredReviewItem[]; position: number }>(
-    "SELECT project_id, items, position FROM reviews WHERE account_id = $1 AND plan_day = $2::date AND mode = 'ordinary' AND status = 'started'", [accountId, planDay],
-  );
-  for (const review of started.rows) for (const item of review.items.slice(Number(review.position))) held.add(`${review.project_id}\u0000${item.targetId}`);
-  const projects = await client.query<{ id: string }>('SELECT id FROM projects WHERE account_id = $1 ORDER BY id', [accountId]);
-  const candidates = [];
-  for (const { id } of projects.rows) {
-    if (await isArchivedProject(client, id)) continue;
-    candidates.push(...(await projectCandidates(client, id, now)).filter((candidate) => !held.has(`${id}\u0000${candidate.targetId}`)));
-  }
-  return composeReviewPlan({ now, timeZone: null, budgetSeconds: UNBOUNDED_SECONDS, reservedSeconds: 0, candidates }).items.slice();
-}
 
 async function currentPlan(client: Queryable, accountId: string): Promise<{ id: string; budgetSeconds: number }> {
   const row = (await client.query<{ id: string; budget_seconds: number }>('SELECT id, budget_seconds FROM review_plans WHERE account_id = $1 ORDER BY version DESC LIMIT 1', [accountId])).rows[0];
@@ -140,7 +117,7 @@ export async function startQuickReview(
        ORDER BY started_at DESC, id DESC LIMIT 1 FOR UPDATE`, [input.projectId, planDay],
     )).rows[0];
     if (open) return reopenReview(scope, open, open.session_id!, input.dontKnowExerciseId, await startedFields(client, open.id));
-    const queue = await readReviewQueue(client, input.accountId, input.now);
+    const { items: queue } = await readReviewQueue(client, input.accountId, input.now);
     const picked = selectQuickReview(queue);
     if (!queue.some((item) => item.projectId === input.projectId)) return noEligibleReview(scope, 'Per questo progetto non c’è nessuna review da fare ora: nessuna prova è stata creata.');
     if (!picked) return noEligibleReview(scope, 'La prima review in coda richiede più di due minuti: la sessione lampo non parte e nessuna prova è stata creata.');
@@ -178,7 +155,8 @@ export async function continueReview(
        WHERE r.project_id = $1 AND r.plan_day = $2::date`, [input.projectId, planDay],
     );
     const plan = await currentPlan(client, input.accountId);
-    const picked = selectContinuationReview(await readReviewQueue(client, input.accountId, input.now), input.projectId, plan.budgetSeconds, done.rows.map((row) => row.target_id));
+    const { items: queue } = await readReviewQueue(client, input.accountId, input.now);
+    const picked = selectContinuationReview(queue, input.projectId, plan.budgetSeconds, done.rows.map((row) => row.target_id));
     if (!picked) return noEligibleReview(scope, 'Per questo progetto non c’è altro da ripassare ora: nessuna prova è stata creata.');
     return openOfferedSession(scope, {
       mode: 'voluntary', selection: picked, budgetSeconds: plan.budgetSeconds, parent, dontKnowExerciseId: input.dontKnowExerciseId,

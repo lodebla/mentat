@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { composeReviewPlan, reviewPlanDay, type ExerciseItem, type ReconstructedMemoryState, type ReviewPlanCandidate, type ReviewReason } from '@mentat/engine';
+import { composeReviewPlan, reviewPlanDay, type ExerciseItem, type ReconstructedMemoryState, type ReviewPlanCandidate, type ReviewPlanItem, type ReviewReason } from '@mentat/engine';
 import { appendProjectEvent, canonicalJson } from './assessment';
 import { calculateProjectLearning } from './learning-progress';
 import { readObjectLifecycleEvent } from './object-lifecycle';
@@ -93,6 +93,29 @@ export async function projectCandidates(client: Queryable, projectId: string, no
       isBeingEvaluated: engagement?.evaluating === true,
     };
   });
+}
+
+/** The unbudgeted queue shared by the learner's lampo choice and the offer commands. */
+export async function readReviewQueue(client: Queryable, accountId: string, now: Date): Promise<{ items: readonly ReviewPlanItem[]; firstLiveProjectId: string | null }> {
+  const { planDay } = reviewPlanDay(now, null);
+  const held = new Set<string>();
+  const started = await client.query<{ project_id: string; items: StoredReviewItem[]; position: number }>(
+    "SELECT project_id, items, position FROM reviews WHERE account_id = $1 AND plan_day = $2::date AND mode = 'ordinary' AND status = 'started'", [accountId, planDay],
+  );
+  // An ordinary review already holds all items after its current position.
+  for (const review of started.rows) for (const item of review.items.slice(Number(review.position))) held.add(`${review.project_id}\u0000${item.targetId}`);
+  const projects = await client.query<{ id: string }>('SELECT id FROM projects WHERE account_id = $1 ORDER BY id', [accountId]);
+  const candidates: ReviewPlanCandidate[] = [];
+  let firstLiveProjectId: string | null = null;
+  for (const { id } of projects.rows) {
+    if (await isArchivedProject(client, id)) continue;
+    firstLiveProjectId ??= id;
+    for (const candidate of await projectCandidates(client, id, now)) {
+      if (!held.has(`${id}\u0000${candidate.targetId}`)) candidates.push(candidate);
+    }
+  }
+  const { items } = composeReviewPlan({ now, timeZone: null, budgetSeconds: Number.MAX_SAFE_INTEGER, reservedSeconds: 0, candidates });
+  return { items, firstLiveProjectId };
 }
 
 interface PlanRow { id: string; version: number; plan_day: string; time_zone: string; budget_seconds: number }
@@ -247,7 +270,7 @@ const publicItem = (item: StoredReviewItem) => ({
 export { publicItem as publicReviewItem };
 
 /** The learner's current plan: the day's started and completed reviews, then the current proposals in queue order. */
-export async function readReviewPlanView(client: Queryable, accountId: string): Promise<Record<string, unknown> | null> {
+export async function readReviewPlanView(client: Queryable, accountId: string, now: Date): Promise<Record<string, unknown> | null> {
   const plan = await client.query<{ id: string; version: number; plan_day: string; time_zone: string; calculated_at: Date; budget_seconds: number }>(
     'SELECT id, version, plan_day::text AS plan_day, time_zone, calculated_at, budget_seconds FROM review_plans WHERE account_id = $1 ORDER BY version DESC LIMIT 1', [accountId],
   );
@@ -275,14 +298,19 @@ export async function readReviewPlanView(client: Queryable, accountId: string): 
     "SELECT id, project_id FROM reviews WHERE account_id = $1 AND plan_day = $2::date AND status IN ('started', 'completed') AND session_id IS NOT NULL ORDER BY started_at, id", [accountId, current.plan_day],
   );
   const sessions = [];
+  let openQuickProjectId: string | null = null;
   for (const review of started.rows) {
     if (await isArchivedProject(client, review.project_id)) continue;
     const summary = await reviewSessionSummary(client, review.id);
-    if (summary) sessions.push(summary);
+    if (!summary) continue;
+    sessions.push(summary);
+    if (summary.mode === 'quick' && summary.status === 'active') openQuickProjectId ??= review.project_id;
   }
-  const live = await client.query<{ id: string }>('SELECT id FROM projects WHERE account_id = $1 ORDER BY id', [accountId]);
-  let quickReviewAvailable = false;
-  for (const { id } of live.rows) if (!(await isArchivedProject(client, id))) { quickReviewAvailable = true; break; }
+  let quickReviewProjectId = openQuickProjectId;
+  if (!quickReviewProjectId) {
+    const queue = await readReviewQueue(client, accountId, now);
+    quickReviewProjectId = queue.items[0]?.projectId ?? queue.firstLiveProjectId;
+  }
   let emptyReason: 'queue_empty' | 'no_exercises' | null = null;
   if (projects.length === 0) {
     const need = (await client.query<{ need: { plannable: boolean }[] }>('SELECT need FROM review_plans WHERE id = $1', [current.id])).rows[0]?.need ?? [];
@@ -297,7 +325,8 @@ export async function readReviewPlanView(client: Queryable, accountId: string): 
     totalEstimatedSeconds: projects.reduce((sum, project) => sum + project.estimatedSeconds, 0),
     projects,
     emptyReason,
-    quickReviewAvailable,
+    quickReviewAvailable: quickReviewProjectId !== null,
+    quickReviewProjectId,
     sessions,
   };
 }
