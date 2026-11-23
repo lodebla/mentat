@@ -85,10 +85,12 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   const exerciseBlocking = exercise !== undefined && exercise.phase !== 'evaluated' && exercise.phase !== 'error';
   const latestTutorEntry = conversation.findLast((entry) => entry.author === 'tutor' && !entry.interrupted);
   useEffect(() => {
-    if (waitingAfter !== null && (snapshot.conversation?.status === 'failed' || conversation.some((entry) => entry.author === 'tutor' && entry.seq > waitingAfter))) setWaitingAfter(null);
-  }, [conversation, snapshot.conversation?.status, waitingAfter]);
+    if (waitingAfter !== null && (snapshot.conversation?.status === 'failed'
+      || (snapshot.asOfSeq > waitingAfter && snapshot.conversation?.nextStep)
+      || conversation.some((entry) => entry.author === 'tutor' && entry.seq > waitingAfter))) setWaitingAfter(null);
+  }, [conversation, snapshot.asOfSeq, snapshot.conversation?.nextStep, snapshot.conversation?.status, waitingAfter]);
   useEffect(() => {
-    if (exerciseBlocking || !sessionId || snapshot.conversation?.sessionId !== sessionId || snapshot.conversation.status !== 'idle' || snapshot.conversation.entries.length || startingSession.current === sessionId) return;
+    if (exerciseBlocking || !sessionId || snapshot.conversation?.sessionId !== sessionId || snapshot.conversation.status !== 'idle' || snapshot.conversation.entries.length || snapshot.conversation.nextStep || startingSession.current === sessionId) return;
     startingSession.current = sessionId;
     setPending(true);
     void client.startTutor(snapshot.projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion })
@@ -270,7 +272,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         : provisional.state === 'revising'
         ? <p key={provisional.turnId} role="status">Il Tutor sta riformulando…</p>
         : provisional.text ? <p key={provisional.turnId} aria-hidden="true"><strong>Tutor:</strong> {provisional.text}</p> : null)}
-      {!away && !exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && latest.options && <div aria-label="Opzioni di risposta">{latest.options.map((option) => <button key={option} type="button" onClick={() => void send(option)}>{option}</button>)}</div>}
+      {!away && !exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && !latest.open && latest.options && <div aria-label="Opzioni di risposta">{latest.options.map((option) => <button key={option} type="button" onClick={() => void send(option)}>{option}</button>)}</div>}
       {responding && <p role="status">Il Tutor sta rispondendo…</p>}
       {earlier.length > 0 && <section data-testid="exercise-history" aria-label="Esiti precedenti">
         <button type="button" aria-expanded={showEarlier} onClick={() => setShowEarlier(!showEarlier)}>Esiti precedenti ({earlier.length})</button>

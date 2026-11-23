@@ -34,7 +34,8 @@ describe('the historical reasons of a selection, read from the stored decision o
     expect(verified.steps.find((step) => step.rule === 'learner_less_load')).toMatchObject({ applied: true, kind: 'band' });
 
     const ignored = explainSelection({ ...base, learnerRequest: { status: 'ignored', kind: 'less_load', quote: 'mai detta', reason: 'quote_not_found' }, notes: ['learner_request_quote_not_found'] });
-    expect(ignored.learnerRequest).toEqual({ status: 'ignored', kind: 'less_load', reason: 'quote_not_found' });
+    // The previous tester client requires a string `quote` here: it gets the empty redaction, never the words of the model.
+    expect(ignored.learnerRequest).toEqual({ status: 'ignored', kind: 'less_load', quote: '', reason: 'quote_not_found' });
     expect(ignored.steps.find((step) => step.kind === 'learner_request')).toMatchObject({ applied: false });
     expect(ignored.steps.find((step) => step.kind === 'learner_request')!.text).toMatch(/non trovata|non c’è/i);
   });
