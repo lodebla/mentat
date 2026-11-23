@@ -167,7 +167,9 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
         const changedFileExcerpts = refresh ? await readChangedRepositoryExcerpts(
           createRepositoryReader(database.pool, work.account_id, work.project_id), refresh.affected) : undefined;
         const session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
-        const updated = await database.pool.query('UPDATE static_artifacts SET attempts=$2 WHERE id=$1 AND retired_at IS NULL RETURNING id', [work.id, consumed + 1]);
+        const updated = await database.pool.query(`UPDATE static_artifacts SET attempts=$2 WHERE id=$1 AND retired_at IS NULL
+          AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM repository_sources WHERE project_id=$4 AND current_snapshot_id=$3))
+          RETURNING id`, [work.id, consumed + 1, refresh?.snapshotId ?? null, work.project_id]);
         if (!updated.rowCount) return;
         const attemptId = randomUUID();
         await database.pool.query(`INSERT INTO provider_attempts (id,artifact_id,work_id,cycle_id,model_config_id,role,attempt_number,status,started_at,cost_provenance) VALUES ($1,$2,$3,$3,$4,'artifact_generator',$5,'sending',$6,'unknown')`, [attemptId, work.id, workId, active.modelConfigId, (last?.attempt_number ?? 0) + 1, now()]);
@@ -217,7 +219,10 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
   try {
     await client.query('BEGIN');
     await client.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [work.project_id]);
-    const current = await client.query(`SELECT w.id FROM work_items w JOIN accounts a ON a.id=w.account_id WHERE w.id=$1 AND w.lease_token=$2 AND w.status='running' AND a.deactivated_at IS NULL FOR UPDATE OF w`, [workId, token]);
+    const current = await client.query(`SELECT w.id FROM work_items w JOIN accounts a ON a.id=w.account_id
+      WHERE w.id=$1 AND w.lease_token=$2 AND w.status='running' AND a.deactivated_at IS NULL
+        AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM repository_sources WHERE project_id=w.project_id AND current_snapshot_id=$3))
+      FOR UPDATE OF w`, [workId, token, work.repository_refresh?.snapshotId ?? null]);
     if (!current.rowCount) { await client.query('ROLLBACK'); return; }
     const updated = await client.query(`UPDATE static_artifacts SET status=$2,source=$3,svg=$4,semantic_summary=$5,reason=$6,citations=$7::jsonb,fixed_fallback=$8,controls=$9::jsonb,sampled_states=$10 WHERE id=$1 RETURNING id`, [work.id, accepted ? 'ready' : 'fallback', accepted?.source ?? null, accepted?.svg ?? null, accepted?.semanticSummary ?? null, reason, JSON.stringify(accepted?.citations ?? work.citations), accepted !== null && work.type === 'interactive_chart' && accepted.type === 'chart', accepted?.type === 'interactive_chart' ? JSON.stringify(accepted.controls) : null, accepted?.type === 'interactive_chart' ? accepted.states : null]);
     if (updated.rowCount) {
