@@ -1,6 +1,6 @@
 ---
 title: Storico ricercabile e domande aperte (T17)
-lastUpdated: 2026-11-20
+lastUpdated: 2026-11-22
 knowledge:
   - observed
 ---
@@ -25,4 +25,10 @@ Le letture non toccano evidenze, progresso, padronanza, memoria o disponibilità
 
 `readConversation` restituisce le ultime 50 voci (`CONVERSATION_PAGE_ENTRIES`) con `olderCursor` (il `seq` della più vecchia) quando ce ne sono di precedenti; lo stesso vale per gli eventi `conversation_updated`. `GET /api/projects/:id/conversation?sessionId&before[&limit]` (SDK `getConversationPage`) legge la pagina precedente. Il contesto del Tutor legge sempre tutto il log (`'all'`).
 
-Una domanda del Tutor (`ask`) è aperta (`open: true` sulla voce) se nessuna voce le risponde e la conversazione è andata oltre: una voce successiva del Tutor la supera, la sessione è stata ripresa dopo di lei o non è più attiva. Il messaggio del learner si collega da solo all'ultima domanda senza risposta; «Rispondi» sceglie esplicitamente una domanda aperta più vecchia. «Rispondi» invia `replyToEntryId`: il server lo accetta solo per una domanda ancora aperta della sessione attiva e lo salva come `reply_to_entry_id`. Nessun promemoria né contatore.
+Una domanda del Tutor (`ask`) è aperta (`open: true` sulla voce) se nessuna voce le risponde e la conversazione è andata oltre: una voce successiva del Tutor la supera, il learner ha scelto «Prossimo nodo», il Tutor ha concluso l’attività, oppure la sessione è stata ripresa dopo di lei o non è più attiva. Il messaggio del learner si collega da solo all'ultima domanda senza risposta; «Rispondi» sceglie esplicitamente una domanda aperta più vecchia. «Rispondi» invia `replyToEntryId`: il server lo accetta solo per una domanda ancora aperta della sessione attiva e lo salva come `reply_to_entry_id`. Nessun promemoria né contatore.
+
+## Fine attività e scelta del nodo
+
+Il Tutor invia `next` solo con `reason` (`objective_met`, `stuck`, `learner_request`). Il commit del turno pubblica `next_step_proposed` e lo snapshot della conversazione mostra la proposta del turno concluso senza un messaggio fittizio del Tutor. Il codice offre prima la scelta del nodo quando il learner l’ha chiesta direttamente; altrimenti consulta il piano Review globale di oggi, poi offre i nodi raccomandati oppure un breve ripasso facoltativo. Nessuna di queste proposte cambia l’attivazione, le evidenze o le scadenze FSRS.
+
+«Prossimo nodo» è il comando `next_node` con `expectedActivationVersion` (SDK `nextNode`), registrato una volta come `next_node_requested` e distinto dall’azione del Tutor. Se c’è una prova senza risposta, si mostra la finestra di cambio; «Non lo so» viene registrato soltanto al cambio effettivo di nodo, attraverso `activate_session`. L’apertura di un nodo non raccomandato conserva le concessioni con riserva senza attribuire padronanza.

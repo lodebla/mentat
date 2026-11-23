@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
-import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
-import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, isProviderDisclosureAcknowledged, listSessions, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, readHistory, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
-import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
+import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type NextStep } from '@mentat/contract';
+import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReviewInTransaction, isProviderDisclosureAcknowledged, listSessions, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, readHistory, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
+import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitNextNodeRequest, recommendedNextNodes, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
 import { configurationUnavailability, observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
@@ -16,6 +16,7 @@ import { REPHRASE_LABELS, type RephraseChoice } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
 import { tutorConversationContext, withoutInactiveSources } from './tutor-context';
 import { summarizeArtifactSpec } from '@mentat/llm';
+import { reviewPlanSettings } from './review';
 
 /** What the Tutor is told when the code refuses an `exercise` action: the reason, and what it may do instead. */
 const EXERCISE_REFUSALS: Record<string, string> = {
@@ -116,6 +117,13 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     held.release();
   };
   try {
+    const messages = await pool.query<{ text: string }>(
+      `SELECT text FROM tutor_entries WHERE turn_id=$1 AND author='learner' AND delivery_status='delivered'
+        AND reply_to_entry_id IS NULL AND explain_again IS NULL ORDER BY seq DESC LIMIT 1`, [turnId]);
+    if (messages.rows[0] && isExplicitNextNodeRequest(messages.rows[0].text)) {
+      outcome = await completeTutorTurn(runtime, turnId, turn, { action: 'next', args: { reason: 'learner_request' } });
+      return;
+    }
     // The disclosure the learner accepted selects the configuration, and a shared lock on it keeps that configuration and its
     // endpoint unchanged until the model has answered: an administrator cannot redirect or replace the Tutor meanwhile.
     const authorization = await pool.connect();
@@ -228,7 +236,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       read_file: (args: unknown) => recordRead(`repository:${(args as ReadFileArgs).path}`, () => repository.readFile(args as ReadFileArgs)),
       search_code: (args: unknown) => recordRead(`repository:Ricerca ${(args as SearchCodeArgs).query}`, () => repository.searchCode(args as SearchCodeArgs)),
     } : historyTools;
-    const validateAction = async (args: TutorAgentAction['args']) => {
+    const validateAction = async (args: Exclude<TutorAgentAction, { action: 'next' }>['args']) => {
       const referenceError = (await repository.resolveReferences(args)).error;
       if (referenceError) return referenceError;
       if ('knowledgeTarget' in args && 'level' in args) {
@@ -304,7 +312,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       history.push({ class: classification.class, ...(classification.cause ? { cause: classification.cause } : {}), ...(classification.unavailability ? { unavailability: classification.unavailability } : {}), ...(validation ? { validation } : {}) });
       const tokenUsage = observed?.input !== undefined && observed.output !== undefined ? { ...observed, input: observed.input, output: observed.output } : undefined;
       const cost = costOfInvocation({ attemptClass: classification.class, accessMode: modelConfiguration.accessMode, ...(tokenUsage ? { usage: tokenUsage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}), ...(reportedUsd === undefined ? {} : { providerReportedUsd: reportedUsd }) });
-      const call = accepted && !failed ? message.content.find((part) => part.type === 'toolCall' && (part.name === 'ask' || part.name === 'explain' || part.name === 'artifact' || part.name === 'exercise')) : undefined;
+      const call = accepted && !failed ? message.content.find((part) => part.type === 'toolCall' && (part.name === 'ask' || part.name === 'explain' || part.name === 'artifact' || part.name === 'exercise' || part.name === 'next')) : undefined;
       const output = call?.type === 'toolCall' ? { action: call.name, args: call.arguments } : null;
       const attemptUpdate = "UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15, rejection_reason=$16, first_token_ms=$17, raw_output=$18::jsonb WHERE id=$1 AND status='sending'";
       const attemptValues = [attemptId, classification.class, classification.cause ?? null, validation ?? null, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities), !accepted && !failed, classification.unavailability ?? null, status ?? null, retryAfterMs ?? null, rejectionReason ?? null, firstTokenMs, output === null ? null : JSON.stringify(output)];
@@ -383,6 +391,17 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
   }
 }
 
+async function nextStep(client: PoolClient, turn: TutorTurn, reason: NextStep['reason'], now: Date): Promise<NextStep> {
+  if (reason !== 'learner_request' && await hasPlannedReviewInTransaction(client, { accountId: turn.account_id, now, settings: reviewPlanSettings() })) {
+    return { reason, proposal: { kind: 'review' } };
+  }
+  const learning = await calculateProjectLearning(client, turn.project_id, now);
+  const progress = new Map(learning?.projections.concepts.map((concept) => [concept.conceptId, concept.progress]));
+  const nodes = recommendedNextNodes(turn.node_id, learning?.projections.availability.map((node) => ({ ...node, progress: progress.get(node.conceptId) })) ?? []);
+  if (reason === 'learner_request') return { reason, proposal: { kind: 'choose_node', nodes } };
+  return { reason, proposal: nodes.length > 0 ? { kind: 'recommended_nodes', nodes } : { kind: 'optional_recap' } };
+}
+
 async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: TutorTurn, action: TutorAgentAction): Promise<'completed' | 'superseded'> {
   const pool = runtime.database.pool;
     const client = await pool.connect();
@@ -399,28 +418,39 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         await client.query('COMMIT');
         return 'superseded';
       }
-      const seq = await client.query<{ seq: number }>('SELECT (COALESCE(max(seq),0)+1)::int AS seq FROM project_events WHERE project_id=$1', [turn.project_id]);
-      const entryId = randomUUID();
-      const options = action.action === 'ask' && 'response' in action.args && action.args.response.kind === 'choice' ? action.args.response.options : null;
-      // Step references are shown inside their step; the message cites only its own references.
-      const resolved = await createRepositoryReader(client, turn.account_id, turn.project_id).resolveReferences(action.action === 'artifact' ? action.args.presentation : action.args);
-      if (resolved.error) throw new Error(resolved.error);
-      // A rephrasing is linked to the entry it redoes; a message queued during the turn is not the one this turn answers.
-      const rephrase = action.action === 'explain' ? await readRephraseIntent(client, turn.session_id) : null;
-      await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations, rephrase_of) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10)", [entryId, turn.session_id, turn.project_id, turnId, seq.rows[0]!.seq, action.args.presentation.message, action.action, options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null]);
-      await requestStaticArtifacts(client, { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: seq.rows[0]!.seq, now: runtime.clock.now(), requests: action.args.presentation.artifacts ?? [] });
-      // An interactive chart is written by the generator from the goal: the request commits with the message, the worker publishes it.
-      if (action.action === 'artifact' && action.args.artifact.type === 'interactive_chart') {
-        await requestStaticArtifacts(client, { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: seq.rows[0]!.seq, now: runtime.clock.now(), requests: [{ type: 'interactive_chart', goal: action.args.artifact.goal }] });
+      const now = runtime.clock.now();
+      let entryId: string | undefined;
+      if (action.action === 'next') {
+        const step = await nextStep(client, turn, action.args.reason, now);
+        await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'next_step_proposed', now,
+          refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId }, data: step });
+      } else {
+        entryId = randomUUID();
+        const seq = await client.query<{ seq: number }>('SELECT (COALESCE(max(seq),0)+1)::int AS seq FROM project_events WHERE project_id=$1', [turn.project_id]);
+        const entrySeq = seq.rows[0]!.seq;
+        const options = action.action === 'ask' && action.args.response.kind === 'choice' ? action.args.response.options : null;
+        // Step references are shown inside their step; the message cites only its own references.
+        const resolved = await createRepositoryReader(client, turn.account_id, turn.project_id).resolveReferences(action.action === 'artifact' ? action.args.presentation : action.args);
+        if (resolved.error) throw new Error(resolved.error);
+        // A rephrasing is linked to the entry it redoes; a message queued during the turn is not the one this turn answers.
+        const rephrase = action.action === 'explain' ? await readRephraseIntent(client, turn.session_id) : null;
+        await client.query("INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action, options, citations, rephrase_of) VALUES ($1,$2,$3,$4,$5,'tutor',$6,$7,$8::jsonb,$9::jsonb,$10)", [entryId, turn.session_id, turn.project_id, turnId, entrySeq, action.args.presentation.message, action.action, options === null ? null : JSON.stringify(options), JSON.stringify(resolved.citations), rephrase?.entryId ?? null]);
+        const artifactEntry = { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: entrySeq, now };
+        await requestStaticArtifacts(client, { ...artifactEntry, requests: action.args.presentation.artifacts ?? [] });
+        if (action.action === 'artifact') {
+          const { artifact } = action.args;
+          if (artifact.type === 'interactive_chart') {
+            await requestStaticArtifacts(client, { ...artifactEntry, requests: [{ type: 'interactive_chart', goal: artifact.goal }] });
+          } else {
+            await publishTutorBlock(client, { ...artifactEntry, block: artifact, semanticSummary: summarizeArtifactSpec(artifact) });
+          }
+        }
       }
-      if (action.action === 'artifact' && action.args.artifact.type !== 'interactive_chart') {
-        await publishTutorBlock(client, { entryId, sessionId: turn.session_id, projectId: turn.project_id, accountId: turn.account_id, seq: seq.rows[0]!.seq, now: runtime.clock.now(), block: action.args.artifact, semanticSummary: summarizeArtifactSpec(action.args.artifact) });
-      }
-      await client.query("UPDATE tutor_turns SET status='completed', completed_at=$2 WHERE id=$1", [turnId, runtime.clock.now()]);
+      await client.query("UPDATE tutor_turns SET status='completed', completed_at=$2 WHERE id=$1", [turnId, now]);
       // A return that waited for this turn starts now (taking the queued messages too); otherwise the queue is drained as a normal turn.
       const nextTurnId = action.action === 'exercise' ? null : await startDeferredExerciseReturn(client, turn.session_id, runtime.clock.now()) ?? await deliverQueuedTutorMessages(client, turn.session_id, runtime.clock.now());
       // The turn that the queue drain created is anchored to this very event: its stream is confirmed from here on.
-      await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, entryId, ...(nextTurnId ? { nextTurnId } : {}) }, data: await readConversation(client, turn.project_id) });
+      await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now, refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId, ...(entryId ? { entryId } : {}), ...(nextTurnId ? { nextTurnId } : {}) }, data: await readConversation(client, turn.project_id) });
       if (action.action === 'exercise') {
         const source = await client.query<{ command_id: string }>(
           `SELECT command_id FROM commands WHERE project_id=$1 AND
@@ -428,7 +458,6 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         // A turn started by an outcome or a failure has no learner command of its own: nothing caused the administration but the Tutor.
         const causedBy = source.rows[0]?.command_id ?? null;
         const commandId = causedBy ?? randomUUID();
-        const now = runtime.clock.now();
         const input = { accountId: turn.account_id, projectId: turn.project_id, commandId, causedBy,
           targetId: action.args.knowledgeTarget, level: action.args.level, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now,
           // The words of a request an erase took away are gone: the placeholder that replaced them is not a quote, whatever a message says.

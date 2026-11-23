@@ -47,6 +47,7 @@ import {
   ProjectEventTypeValues,
   ProjectListSchema,
   ActivateSessionRequestSchema,
+  NextNodeRequestSchema,
   SendTutorMessageRequestSchema,
   RephraseTutorEntryRequestSchema,
   StartTutorRequestSchema,
@@ -117,6 +118,7 @@ import {
   type SetSearchExclusionRequest,
   type ApplyRepositoryExclusionsRequest,
   type ActivateSessionRequest,
+  type NextNodeRequest,
   type SendTutorMessageRequest,
   type StartTutorRequest,
   type RephraseTutorEntryRequest,
@@ -629,6 +631,14 @@ export class MentatClient {
     if (!Value.Check(ActivateSessionRequestSchema, input)) throw new TypeError('Invalid activate-session command.');
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/commands/activate_session`,
+      { method: 'POST', body: JSON.stringify(input) },
+      CompletedReceiptSchema,
+    );
+  }
+  async nextNode(projectId: string, input: NextNodeRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(NextNodeRequestSchema, input)) throw new TypeError('Invalid next-node command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/next_node`,
       { method: 'POST', body: JSON.stringify(input) },
       CompletedReceiptSchema,
     );
