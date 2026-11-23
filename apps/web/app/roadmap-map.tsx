@@ -134,23 +134,36 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
     setOrigin('study');
     setView('study');
   }
+  function leaveStudy() {
+    nextCommand.current = undefined;
+    setNextStatus({ busy: false, message: '' });
+    setView('project');
+  }
   function goBack() {
     if (view === 'next') leaveNextChoice();
+    else if (view === 'study') leaveStudy();
     else setView(backView);
   }
-  async function requestNext(options: NextChoice = { expectedActivationVersion: snapshot.focus.activationVersion }) {
+  async function requestNext(confirmed?: NextChoice) {
     const prior = nextCommand.current;
+    const version = snapshot.focus.activationVersion;
+    const options = confirmed ?? {
+      expectedActivationVersion: version,
+      ...(prior?.expectedActivationVersion === version && prior.dontKnowExerciseId ? { dontKnowExerciseId: prior.dontKnowExerciseId } : {}),
+    };
     const command = prior?.expectedActivationVersion === options.expectedActivationVersion && prior.dontKnowExerciseId === options.dontKnowExerciseId
       ? prior : { commandId: newCommandId(), ...options };
     nextCommand.current = command;
     setNextStatus({ busy: true, message: '' });
     try {
       await client.nextNode(snapshot.projectId, command);
+      if (nextCommand.current !== command) return;
       nextCommand.current = undefined;
       setNextChoice(options);
       setView('next');
       setNextStatus({ busy: false, message: '' });
     } catch (error) {
+      if (nextCommand.current !== command) return;
       if (error instanceof MentatApiError && error.status < 500) nextCommand.current = undefined;
       if (error instanceof MentatApiError && error.code === 'stale') {
         onFollow(true);
@@ -210,9 +223,9 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
       {view === 'resume' && <><button type="button" onClick={() => setView(resuming?.back ?? 'project')}>Indietro</button><h2>{resuming?.archived ? 'Esito di un nodo archiviato' : 'Valutazione da riprendere'}</h2>{resumed
         ? <ExercisePanel key={resumed.exerciseId} exercise={resumed} client={client} providerBusy={providerBusyNotice(provisionals, 'workId' in resumed ? resumed.workId : undefined)} />
         : <p>Questa valutazione non è più disponibile.</p>}</>}
-      {view === 'study' && <>
+      {(view === 'study' || inNextChoice) && <div hidden={view !== 'study'}>
         <header className="roadmap-session-header" aria-label="Azioni della sessione">
-          <button type="button" onClick={() => setView('project')}>Indietro al progetto</button>
+          <button type="button" onClick={leaveStudy}>Indietro al progetto</button>
           {active && !away && <button type="button" disabled={nextStatus.busy} onClick={() => void requestNext()}>Prossimo nodo</button>}
         </header>
         {nextStatus.message && <p role="status">{nextStatus.message}</p>}
@@ -229,7 +242,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
           <RoadmapPatchCard snapshot={snapshot} client={client} onReload={onReload} />
           <button type="button" onClick={() => openMap('study')}>Percorso</button>
         </section><aside className="roadmap-mini"><Graph proposal={displayed} selected={selected} onSelect={(id) => { setSelected(id); openMap('study'); }} states={states} changes={changes} compact /></aside></div>
-      </>}
+      </div>}
       {view === 'next' && <section aria-label="Scelta del prossimo nodo">
         <button type="button" onClick={leaveNextChoice}>Torna alla conversazione</button>
         <h2>Scegli il prossimo nodo</h2>
