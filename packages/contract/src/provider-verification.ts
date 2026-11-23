@@ -120,6 +120,13 @@ export const ModelConfigurationSnapshotSchema = Type.Object(
       Type.Literal('limited'),
       Type.Literal('unsuitable'),
     ]),
+    /** True while the active configuration has never been classified: a new model, prompt or endpoint flags only its own role. */
+    reverificationRequired: Type.Boolean(),
+    /** Shown with an experimental or limited role; null for a suitable one. */
+    warning: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+    /** Why an unsuitable role is blocked; null otherwise. */
+    blockedReason: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+    failedScenarios: Type.Array(Type.String({ minLength: 1 })),
     createdAt: IsoDateTime,
   },
   { additionalProperties: false },
@@ -146,6 +153,12 @@ export const ModelVerificationReceiptSchema = Type.Object(
     modelConfigId: ModelConfigId,
     projectId: Type.Optional(Uuid),
     acceptedAt: IsoDateTime,
+    /** What the approved work may consume: scenarios × runs, and the ceiling of provider invocations including repeated unevaluable runs. */
+    declaredConsumption: Type.Object({
+      scenarios: Type.Integer({ minimum: 1 }),
+      runsPerScenario: Type.Integer({ minimum: 1 }),
+      maxInvocations: Type.Integer({ minimum: 1 }),
+    }, { additionalProperties: false }),
   },
   { additionalProperties: false },
 );
@@ -227,6 +240,16 @@ const ModelVerificationOutcomeSchema = Type.Object({
   textUtf8: Type.Union([Type.Literal('passed'), Type.Literal('failed')]),
 }, { additionalProperties: false });
 
+/** Results of one scenario of a role suite: three evaluable runs, plus the refused or failed provider runs that were repeated. */
+export const ModelVerificationScenarioSchema = Type.Object({
+  scenarioId: Type.String({ minLength: 1 }),
+  /** At least one run missed an eliminatory requirement (strict tools, mandatory call, streaming, UTF-8, ChatGPT request checks). */
+  eliminatory: Type.Boolean(),
+  passedRuns: Type.Integer({ minimum: 0 }),
+  failedRuns: Type.Integer({ minimum: 0 }),
+  unevaluableRuns: Type.Integer({ minimum: 0 }),
+}, { additionalProperties: false });
+
 export const ModelVerificationSnapshotSchema = Type.Object({
   verificationId: Uuid,
   workId: Uuid,
@@ -239,6 +262,7 @@ export const ModelVerificationSnapshotSchema = Type.Object({
     Type.Literal('queued'),
     Type.Literal('running'),
     Type.Literal('passed'),
+    Type.Literal('limited'),
     Type.Literal('unsuitable'),
     Type.Literal('failed'),
     Type.Literal('rejected'),
@@ -252,6 +276,11 @@ export const ModelVerificationSnapshotSchema = Type.Object({
   completedAt: Type.Union([IsoDateTime, Type.Null()]),
   attempts: Type.Array(ProviderAttemptSnapshotSchema),
   outcome: Type.Union([ModelVerificationOutcomeSchema, Type.Null()]),
+  /** Role classification once the verification concluded; null while running or when it could not conclude. */
+  classification: Type.Union([Type.Literal('suitable'), Type.Literal('limited'), Type.Literal('unsuitable'), Type.Null()]),
+  blockedReason: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+  failedScenarios: Type.Array(Type.String({ minLength: 1 })),
+  scenarios: Type.Array(ModelVerificationScenarioSchema),
   interruptedResponse: Type.Union([
     Type.Object({
       workId: Uuid,

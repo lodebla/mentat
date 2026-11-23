@@ -43,6 +43,10 @@ export async function runTutorAgent(input: {
   readonly onInvocationStart?: () => Promise<void>;
   readonly onProvisional?: (text: string) => Promise<void>;
   readonly onFirstToken?: () => Promise<void>;
+  /** A streamed delta of the reasoning summary (the ChatGPT verification checks it arrives). */
+  readonly onReasoningDelta?: () => void;
+  /** The HTTP client of the provider calls; defaults to the global fetch. */
+  readonly fetch?: typeof fetch;
   readonly onMessage?: (message: AssistantMessage, usage: ObservedUsage | undefined, reportedUsd: number | undefined, accepted: boolean, status: number | undefined, retryAfterMs: number | undefined, rejectionReason: string | undefined, transportErrorCode?: string) => Promise<void>;
 }): Promise<TutorAgentAction> {
   const registry = input.registry ?? createTutorToolRegistry();
@@ -105,7 +109,7 @@ export async function runTutorAgent(input: {
       const fetchWithUsage: typeof fetch = async (...args) => {
         let response: Response;
         try {
-          response = await fetch(...args);
+          response = await (input.fetch ?? fetch)(...args);
         } catch (error) {
           transportErrorCode = errorCode(error);
           throw error;
@@ -167,6 +171,7 @@ export async function runTutorAgent(input: {
     if (event.type === 'message_update') {
       armSilence();
       const update = event.assistantMessageEvent;
+      if (update.type === 'thinking_delta') input.onReasoningDelta?.();
       if (!receivedToken && ['text_delta', 'thinking_delta', 'toolcall_delta'].includes(update.type)) {
         receivedToken = true;
         await input.onFirstToken?.();

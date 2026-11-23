@@ -186,9 +186,10 @@ export async function GET(
         }
         const initial = firstWorkPoll;
         const now = runtimeState.clock.now().getTime();
+        // Imports and «Aggiorna dati» have no provisional text: their progress is the elapsed time of the running work.
         const imports = await runtimeState.database.pool.query<{ id: string; accepted_seq: number; started_at: Date }>(
           `SELECT id, accepted_seq, started_at FROM work_items
-           WHERE project_id = $1 AND work_type = 'import_repository' AND status = 'running' AND started_at IS NOT NULL`,
+           WHERE project_id = $1 AND work_type IN ('import_repository', 'refresh_artifact_data') AND status = 'running' AND started_at IS NOT NULL`,
           [projectId],
         );
         for (const importing of imports.rows) {

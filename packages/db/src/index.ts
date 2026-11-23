@@ -60,6 +60,7 @@ export * from './tutor-conversation';
 export * from './attachments';
 export * from './static-artifacts';
 export * from './tutor-artifact-reuse';
+export * from './artifact-data';
 export * from './tutor-blocks';
 export * from './context-summaries';
 export * from './evaluation-runs';
@@ -81,7 +82,8 @@ export function queueForWorkType(workType: string): string {
   if (workType === 'propose_performances') return performanceProposalQueue;
   if (workType === 'generate_roadmap') return roadmapGenerationQueue;
   if (workType === 'prepare_exercise') return exercisePreparationQueue;
-  if (workType === 'generate_artifact') return artifactGenerationQueue;
+  // «Aggiorna dati» runs on the artifact queue: same interactive slot, same child process for the checks.
+  if (workType === 'generate_artifact' || workType === 'refresh_artifact_data') return artifactGenerationQueue;
   if (workType === repositoryImportWorkType) return repositoryImportQueue;
   return projectCreationQueue;
 }

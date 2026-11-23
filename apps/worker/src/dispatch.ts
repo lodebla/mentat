@@ -13,11 +13,11 @@ export async function dispatchPending(database: DatabaseConnection, boss: PgBoss
     `SELECT w.id, w.work_type, ep.priority FROM work_items w LEFT JOIN exercise_preparations ep ON ep.work_id=w.id
      JOIN accounts a ON a.id = w.account_id
      WHERE w.status = 'accepted' AND w.queued_at IS NULL AND a.deactivated_at IS NULL
-       AND w.work_type IN ('create_project', 'import_repository', 'propose_performances', 'generate_roadmap', 'prepare_exercise', 'generate_artifact')
+       AND w.work_type IN ('create_project', 'import_repository', 'propose_performances', 'generate_roadmap', 'prepare_exercise', 'generate_artifact', 'refresh_artifact_data')
      ORDER BY CASE WHEN ep.priority='background' THEN 1 ELSE 0 END, w.accepted_seq, w.accepted_at`,
   );
   for (const { id, work_type } of pending.rows) {
-    if (work_type === 'propose_performances' || work_type === 'import_repository' || work_type === 'generate_roadmap' || work_type === 'prepare_exercise' || work_type === 'generate_artifact') {
+    if (work_type === 'propose_performances' || work_type === 'import_repository' || work_type === 'generate_roadmap' || work_type === 'prepare_exercise' || work_type === 'generate_artifact' || work_type === 'refresh_artifact_data') {
       // The list above is only an order: the queue is decided inside the claim, once a concurrent promotion has committed.
       await claimWorkForQueue(database.pool, id, clock.now(), async (client) => {
         const { queue, priority } = await deliveryForClaimedWork(client, id, work_type);
