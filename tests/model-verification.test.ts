@@ -473,12 +473,12 @@ describe('tracked provider model verification', () => {
   }, 30_000);
   it('streams saved provider text, survives stream reconnection, and recovers interruption via API', async () => {
     const project = await createReadyProject();
-    const configuration = await configureLocalModel('continuity_summary');
+    const configuration = await configureLocalModel('exercise_generator');
     const unknownProject = await fetch(`${baseUrl}/api/models/verify`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: adminCookie },
       body: JSON.stringify({
-        role: 'continuity_summary',
+        role: 'exercise_generator',
         modelConfigId: configuration.modelConfigId,
         approved: true,
         projectId: '123e4567-e89b-42d3-a456-426614174099',
@@ -490,7 +490,7 @@ describe('tracked provider model verification', () => {
     holdNextProviderResponse();
     nextProviderResponse = 'interrupted';
     const receipt = await apiClient().verifyModel({
-      role: 'continuity_summary',
+      role: 'exercise_generator',
       modelConfigId: configuration.modelConfigId,
       approved: true,
       projectId: project.projectId,
