@@ -5,12 +5,12 @@
 // prima che il codice presenti la prova prevista.
 // L’implementer può adattare il test senza indebolire il comportamento, annotando le modifiche.
 //
-// Ipotesi da adattare (e annotare):
+// Ipotesi adattate al contratto effettivo (V03/V04/E20; modifiche in decisions/V05.md):
 // - il piano è esposto da GET /api/review-plan, con projects[].items[] e sessions[], come in V03/V04;
-// - POST /commands/start_review con { commandId } restituisce refs.sessionId; la sessione avviata
+// - POST /commands/start_review con { commandId, expectedPlanVersion } restituisce refs.sessionId; la sessione avviata
 //   usa lo stesso sessionId per esercizi e conversazione Tutor;
-// - POST /commands/next_review con { commandId, reviewSessionId } fa scegliere al codice la prova
-//   successiva ed emette exercise_administered;
+// - POST /commands/next_review con { commandId, reviewId, expectedVersion } (la review della sessione, dallo snapshot)
+//   fa scegliere al codice la prova successiva ed emette exercise_administered; dopo l’ultima prova chiude la review;
 // - la sessione espone explainAgain con la stessa forma di TestOutView.explainAgain; la scelta
 //   passa a sendTutorMessage con explainAgain e il Tutor risponde via explain o artifact;
 // - due non-pass consecutivi nelle sessioni di review dello stesso target e livello attivano
@@ -258,9 +258,13 @@ async function reviewPlan(): Promise<ReviewPlan> {
 }
 
 async function memoryOf(projectId: string): Promise<unknown> {
-  const response = await authenticatedFetch(`${environment!.baseUrl}/api/projects/${projectId}/memory`);
+  // V02/FIXV02: the memory is read at an explicit position of the log; the position moves with any fact, the memory must not.
+  const lastSeq = Math.max(0, ...(await allEvents(projectId)).map((event) => event.seq));
+  const response = await authenticatedFetch(`${environment!.baseUrl}/api/projects/${projectId}/memory?atSeq=${lastSeq}`);
   expect(response.status).toBe(200);
-  return await response.json();
+  const memory = await response.json() as Record<string, unknown>;
+  delete memory.atSeq;
+  return memory;
 }
 
 async function projectCommand(projectId: string, command: string, body: object): Promise<Response> {
@@ -276,7 +280,7 @@ async function projectCommand(projectId: string, command: string, body: object):
 
 async function startReview(projectId: string): Promise<string> {
   const before = await client.getProject(projectId);
-  const response = await projectCommand(projectId, 'start_review', { commandId: newCommandId() });
+  const response = await projectCommand(projectId, 'start_review', { commandId: newCommandId(), expectedPlanVersion: (await reviewPlan()).version });
   expect(response.status).toBeLessThan(300);
 
   const result = await response.json() as { refs?: { sessionId?: string } };
@@ -290,12 +294,32 @@ async function startReview(projectId: string): Promise<string> {
   return sessionId;
 }
 
+/** The review row of a review session, as the snapshot shows it while that session is the project's latest. */
+async function reviewOfSession(projectId: string, reviewSessionId: string): Promise<NonNullable<ProjectSnapshot['review']>> {
+  const review = (await client.getProject(projectId)).review;
+  if (review?.sessionId !== reviewSessionId) throw new Error(`The snapshot does not show the review of session ${reviewSessionId}.`);
+  return review;
+}
+
+/** «Prossimo ripasso» after the last planned trial: the code closes the review (V03: a review closes only through this command). */
+async function finishReview(projectId: string, reviewSessionId: string): Promise<void> {
+  const review = await reviewOfSession(projectId, reviewSessionId);
+  const response = await projectCommand(projectId, 'next_review', {
+    commandId: newCommandId(),
+    reviewId: review.reviewId,
+    expectedVersion: review.version,
+  });
+  expect(response.status).toBeLessThan(300);
+}
+
 async function nextReview(projectId: string, reviewSessionId: string): Promise<ExerciseView> {
   const before = await client.getProject(projectId);
   const previousIds = new Set(exercisesInSession(before, reviewSessionId).map((exercise) => exercise.exerciseId));
+  const review = await reviewOfSession(projectId, reviewSessionId);
   const response = await projectCommand(projectId, 'next_review', {
     commandId: newCommandId(),
-    reviewSessionId,
+    reviewId: review.reviewId,
+    expectedVersion: review.version,
   });
   expect(response.status).toBeLessThan(300);
 
@@ -735,6 +759,7 @@ describe('V05 acceptance: conversazione e aiuto non alterano il piano né valuta
     expect(firstExercise.targetId).toBe('t1');
     expect(reviewSession(await reviewPlan(), firstSessionId).explainAgain ?? null).toBeNull();
     expect((await answerExercise(projectId, firstExercise, false)).evidence.outcome).toBe('fail');
+    await finishReview(projectId, firstSessionId);
     await expect.poll(async () =>
       reviewSession(await reviewPlan(), firstSessionId).status,
     ).toBe('completed');
@@ -745,6 +770,7 @@ describe('V05 acceptance: conversazione e aiuto non alterano il piano né valuta
     expect(secondExercise.targetId).toBe('t1');
     expect(reviewSession(await reviewPlan(), secondSessionId).explainAgain ?? null).toBeNull();
     expect((await answerExercise(projectId, secondExercise, false)).evidence.outcome).toBe('fail');
+    await finishReview(projectId, secondSessionId);
     await expect.poll(async () =>
       reviewSession(await reviewPlan(), secondSessionId).status,
     ).toBe('completed');
