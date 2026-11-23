@@ -812,4 +812,73 @@ describe('E19 policy over the real signals of the trial', () => {
     await delay(1_000);
     expect((await preparations(id, 'hard')).length).toBe(queued);
   }, 900_000);
+
+  const tutorEntryBarrierKey = 190_020;
+
+  it('FIX3E19: a request whose quote was not found leaves no placeholder a recovery after a restart could verify against a message with the same words', async () => {
+    const { id } = await newProject('Segnaposto al riavvio');
+    // The learner has written the words of the placeholder, and the Tutor then cites a quote that is nowhere in the project.
+    await converse(id, 'Scrivo cancellato su richiesta apposta.', ask);
+    tutorScript.length = 0;
+    tutorScript.push({ name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 1, intent: 'Verificare', presentation: { message: 'Una prova.' }, learnerRequest: { kind: 'less_load', quote: 'qualcosa di molto più leggero' } } }, ask);
+    const known = await exerciseCount(id);
+    // The turn dies between its saved output and its completion: the entry of the Tutor cannot be written until the barrier goes.
+    await database.pool.query(`CREATE OR REPLACE FUNCTION fix3e19_barrier() RETURNS trigger AS $$ BEGIN IF NEW.author = 'tutor' THEN PERFORM pg_advisory_lock(${tutorEntryBarrierKey}); PERFORM pg_advisory_unlock(${tutorEntryBarrierKey}); END IF; RETURN NEW; END $$ LANGUAGE plpgsql`);
+    await database.pool.query('CREATE TRIGGER fix3e19_barrier BEFORE INSERT ON tutor_entries FOR EACH ROW EXECUTE FUNCTION fix3e19_barrier()');
+    const holder = await database.pool.connect();
+    await holder.query('SELECT pg_advisory_lock($1)', [tutorEntryBarrierKey]);
+    const focus = await focusOf(id);
+    const command = { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion, text: 'Provo ancora una volta.' };
+    try {
+      await client.sendTutorMessage(id, command);
+      await eventually(async () => Number((await database.pool.query<{ count: string }>("SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted AND objid=$1", [tutorEntryBarrierKey])).rows[0]!.count), (count) => count >= 1, 'The completion did not reach the entry of the Tutor.');
+      const saved = await database.pool.query<{ raw_output: { args: { learnerRequest?: { quote: string } } } }>("SELECT raw_output FROM provider_attempts WHERE validation='accepted' AND tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id=$1 AND status='running')", [id]);
+      expect(saved.rows[0]?.raw_output.args.learnerRequest?.quote).toBe('cancellato su richiesta');
+      await environment.killWeb();
+    } finally {
+      await holder.query('SELECT pg_advisory_unlock($1)', [tutorEntryBarrierKey]);
+      holder.release();
+      await database.pool.query('DROP TRIGGER IF EXISTS fix3e19_barrier ON tutor_entries');
+      await database.pool.query('DROP FUNCTION IF EXISTS fix3e19_barrier()');
+    }
+    await environment.restart();
+    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+    // The same command recovers the turn from the saved output, without asking the provider again.
+    await client.sendTutorMessage(id, command);
+    await eventually(async () => (await client.getProject(id)).conversation?.status, (status) => status === 'idle', 'The turn did not recover.');
+    await eventually(() => exerciseCount(id), (count) => count === known + 1, 'The recovered turn did not administer its exercise.');
+    const decision = (await database.pool.query<{ decision: { ruleApplied: string; learnerRequest: { status: string } } }>('SELECT selection_decision AS decision FROM exercise_administrations WHERE project_id=$1 ORDER BY shown_at DESC LIMIT 1', [id])).rows[0]!.decision;
+    // The request was never verified: the placeholder is not a quote, whatever message holds the same words.
+    expect(decision.learnerRequest.status).not.toBe('verified');
+    expect(decision.ruleApplied).toBe('initial_intermediate');
+  }, 900_000);
+
+  it('FIX3E19: a refused preparation of one session does not cancel the Tutor turn of another', async () => {
+    // The preparation held for the first session loses its request (its source session is erased): at the end it administers nothing.
+    const { id, release } = await requestLostWhilePreparing('Turno di un’altra sessione', null);
+    const other = await newSession(id);
+    const hold = gate();
+    tutorGate = hold.promise;
+    tutorHeld = 0;
+    tutorScript.length = 0;
+    tutorScript.push(ask);
+    try {
+      const focus = await focusOf(id);
+      expect(focus.activeSessionId).toBe(other);
+      await client.startTutor(id, { commandId: newCommandId(), sessionId: other, expectedActivationVersion: focus.activationVersion });
+      await eventually(async () => tutorHeld, (held) => held >= 1, 'The reply of the other session was not held.');
+      release();
+      await eventually(() => pendingPreparations(id), (pending) => pending === 0, 'The preparation did not settle.');
+    } finally {
+      tutorGate = null;
+      hold.open();
+    }
+    await eventually(async () => (await client.getProject(id)).conversation?.status, (status) => status === 'idle', 'The turn of the other session did not settle.');
+    // Nothing was administered, and the reply of the other session was published, once.
+    expect(await exerciseCount(id)).toBe(2);
+    const turns = await database.pool.query<{ status: string }>('SELECT status FROM tutor_turns WHERE session_id=$1', [other]);
+    expect(turns.rows.map((row) => row.status)).toEqual(['completed']);
+    const entries = await database.pool.query<{ count: string }>("SELECT count(*) FROM tutor_entries WHERE session_id=$1 AND author='tutor'", [other]);
+    expect(Number(entries.rows[0]!.count)).toBe(1);
+  }, 900_000);
 });

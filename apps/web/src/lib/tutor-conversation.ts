@@ -431,7 +431,8 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         const now = runtime.clock.now();
         const input = { accountId: turn.account_id, projectId: turn.project_id, commandId, causedBy,
           targetId: action.args.knowledgeTarget, level: action.args.level, conceptId: turn.node_id, sessionId: turn.session_id, tutorTurnId: turnId, now,
-          ...(action.args.learnerRequest ? { learnerRequest: action.args.learnerRequest } : {}) };
+          // The words of a request an erase took away are gone: the placeholder that replaced them is not a quote, whatever a message says.
+          ...(action.args.learnerRequest && !(action.args.learnerRequest as { erased?: boolean }).erased ? { learnerRequest: action.args.learnerRequest } : {}) };
         const administration = await administerExerciseInTransaction({ client, accountId: turn.account_id, projectId: turn.project_id,
           commandId, commandType: 'administer_exercise', payload: { targetId: input.targetId, level: input.level }, now }, input, false);
         if (administration.kind !== 'completed' && administration.kind !== 'accepted') throw new Error('The requested exercise is unavailable.');

@@ -172,12 +172,14 @@ function findUniqueLineSequence(text: string, sequence: string): number | undefi
 
 function findRenamedPath(
   previousEntry: IncludedRepositoryEntry,
+  previousSnapshot: RepositoryContentImportResult,
   currentSnapshot: RepositoryContentImportResult,
 ): string | undefined {
   if (previousEntry.kind !== 'file') return undefined;
   let matchingPath: string | undefined;
   for (const candidate of currentSnapshot.included) {
-    if (candidate.path === previousEntry.path || !sameBytes(previousEntry.bytes, candidate.bytes)) continue;
+    if (candidate.kind !== 'file' || !sameBytes(previousEntry.bytes, candidate.bytes)
+      || previousSnapshot.included.some(({ path }) => path === candidate.path)) continue;
     if (matchingPath !== undefined) return undefined;
     matchingPath = candidate.path;
   }
@@ -199,7 +201,7 @@ export function compareRepositoryCodeRef(
   if (currentValidation.status === 'not-found') {
     const previous = resolveCodeRef(previousSnapshot, reference.path);
     if (previous.kind !== 'file') return { status: 'deleted', reference };
-    const renamedPath = findRenamedPath(previous.entry, currentSnapshot);
+    const renamedPath = findRenamedPath(previous.entry, previousSnapshot, currentSnapshot);
     if (renamedPath === undefined) return { status: 'deleted', reference };
     return {
       status: 'renamed',
@@ -207,9 +209,12 @@ export function compareRepositoryCodeRef(
       updatedReference: { ...reference, path: renamedPath },
     };
   }
-  if (currentValidation.status !== 'valid') return { status: 'changed', reference };
-  if (previousValidation.kind !== currentValidation.kind) return { status: 'changed', reference };
-  if (previousValidation.kind === 'directory') return { status: 'valid', reference };
+  if (currentValidation.status === 'valid') {
+    if (previousValidation.kind !== currentValidation.kind) return { status: 'changed', reference };
+    if (previousValidation.kind === 'directory') return { status: 'valid', reference };
+  } else if (currentValidation.status !== 'invalid-range' || currentValidation.reason !== 'out-of-bounds') {
+    return { status: 'changed', reference };
+  }
 
   const previous = resolveCodeRef(previousSnapshot, reference.path);
   const current = resolveCodeRef(currentSnapshot, reference.path);
@@ -220,11 +225,8 @@ export function compareRepositoryCodeRef(
     return { status: 'changed', reference };
   }
 
-  if (!hasLineRange(reference)) {
-    return sameBytes(previous.entry.bytes, current.entry.bytes)
-      ? { status: 'valid', reference }
-      : { status: 'changed', reference };
-  }
+  if (sameBytes(previous.entry.bytes, current.entry.bytes)) return { status: 'valid', reference };
+  if (!hasLineRange(reference)) return { status: 'changed', reference };
 
   const startLine = reference.startLine ?? 1;
   const endLine = reference.endLine ?? previous.entry.lineCount;

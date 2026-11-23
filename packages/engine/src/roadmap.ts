@@ -1229,3 +1229,47 @@ export function calculateRoadmapPatch(input: CalculateRoadmapPatchInput): Roadma
     effects,
   };
 }
+
+export interface CodeLinkedRenewal {
+  readonly proposal: RoadmapProposal;
+  readonly effects: readonly RoadmapPatchEffect[];
+}
+
+/**
+ * «Aggiorna» moved the project to a new copy of its repository: every target of a concept citing code gets the next revision to
+ * reconfirm, with the same statement and level, even when its references are identical, moved or renamed; general targets stay as they
+ * are. The superseded revisions join the history like a `same_objective` patch, so evidence stays bound to the revision it was collected
+ * on. No validation of the code references: changed or deleted references are the comparison between copies, not a reason to keep the
+ * old revision.
+ */
+export function renewCodeLinkedTargets(input: { readonly roadmap: RoadmapProposal; readonly now: Date }): CodeLinkedRenewal {
+  const codeLinked = new Set(input.roadmap.concepts.filter(({ codeRefs }) => (codeRefs?.length ?? 0) > 0).map(({ id }) => id));
+  if (!input.roadmap.targets.some(({ conceptId }) => codeLinked.has(conceptId))) return { proposal: input.roadmap, effects: [] };
+  const supersededAt = input.now.toISOString();
+  const candidate = cloneProposal(input.roadmap);
+  const effects: RoadmapPatchEffect[] = [];
+  const superseded: RoadmapTargetRevision[] = [];
+  const targets = candidate.targets.map((target) => {
+    if (!codeLinked.has(target.conceptId)) return target;
+    const revision = nextTargetRevision(target.revision);
+    effects.push({
+      type: 'target_revision_created',
+      targetId: target.id,
+      previousRevision: target.revision,
+      currentRevision: revision,
+      requiresReconfirmation: true,
+      historicalEvidencePreserved: true,
+    });
+    superseded.push({ target: cloneTarget(target), supersededAt, supersededByRevision: revision });
+    return { ...target, revision };
+  });
+  return {
+    proposal: {
+      ...candidate,
+      version: nextRoadmapVersion(input.roadmap.version),
+      targets,
+      targetRevisionHistory: [...(candidate.targetRevisionHistory ?? []), ...superseded],
+    },
+    effects,
+  };
+}

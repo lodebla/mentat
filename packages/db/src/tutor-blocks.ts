@@ -83,6 +83,7 @@ export async function recordArtifactInteraction(pool: Pool, input: { accountId: 
       const chart = await scope.client.query<{ session_id: string; type: string; status: string; fixed_fallback: boolean; controls: StoredControl[] | null }>(
         `SELECT s.session_id, s.type, s.status, s.fixed_fallback, s.controls FROM static_artifacts s
          JOIN projects p ON p.id=s.project_id WHERE s.id=$1 AND s.project_id=$2 AND p.account_id=$3
+           AND s.retired_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM tutor_blocks b WHERE b.id=s.block_id AND b.type='predict'
              AND NOT EXISTS (SELECT 1 FROM artifact_events c WHERE c.artifact_id=b.id AND c.kind='prediction_chosen'))
          FOR UPDATE OF s`, [artifactId, projectId, accountId]);

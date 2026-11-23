@@ -96,13 +96,14 @@ export type { CompactionEntry, RelevanceNote, SummaryAttachment, SummaryAttachme
 export { historyExcerpt, searchTerms } from './history-search';
 export { compareRepositoryCodeRef, validateRepositoryCodeRef } from './repository-references';
 export type { CodeRef, CodeRefComparison, CodeRefValidation } from './repository-references';
-export { calculateRoadmapPatch, performanceConcepts, validateRoadmap } from './roadmap';
+export { calculateRoadmapPatch, performanceConcepts, renewCodeLinkedTargets, validateRoadmap } from './roadmap';
 export { layoutRoadmapMap } from './roadmap-map';
 export type { MapConcept } from './roadmap-map';
 export type {
   ArchivedRoadmapConcept,
   ArchivedRoadmapTarget,
   CalculateRoadmapPatchInput,
+  CodeLinkedRenewal,
   RoadmapCodeRefFact,
   RoadmapConceptDraft,
   RoadmapIssue,
@@ -262,12 +263,14 @@ export { aggregateCosts, costOfInvocation } from './invocation-cost';
 export type { CatalogPrice, CostAggregate, CostProvenance, InvocationCost, InvocationCostInput, TokenUsage } from './invocation-cost';
 export { memoryChronology, RETENTION_WINDOWS } from './retention';
 export type { MemoryEvidence, MemoryStep, RetentionCounts, RetentionWindowBounds } from './retention';
-export { calculateProgressReading, MEASURE_DEFINITIONS } from './progress-reading';
+export { calculateProgressReading, MEASURE_DEFINITIONS, UnsupportedPeriodError } from './progress-reading';
 export type { Measure, MeasureContext, MeasureDeclaration, MeasureDefinition, ProgressReading, ProgressReadingInput, ReadingObservation, RecallObservation, RetentionWindowReading } from './progress-reading';
 export { eloRatingStatus, explainEloAdministration } from './elo-explanation';
 export { explainSelection, normalizeStoredSelection } from './selection-explanation';
 export type { SelectionExplainable, SelectionExplanation, SelectionStep, SelectionStepKind } from './selection-explanation';
 export type { EloAdministrationFact, EloAdministrationRow, EloAdministrationState, EloRatingStatus, EloUpdateView } from './elo-explanation';
+export { costOfRecordedCall, summariseProjectCosts } from './session-costs';
+export type { CallCostView, CallTokens, CostAccessMode, CostBreakdown, ModelUse, ProjectCosts, RecordedCall, RoleCost, SessionCost, TokenTotals } from './session-costs';
 export { poolSignal } from './pool-signals';
 export type { PoolItemObservation, PoolSignal, PoolSignalThresholds } from './pool-signals';
 export { calibrationCaseOf, compareEloPredictions, DEFAULT_MIN_CALIBRATION_SAMPLE, ELO_CALIBRATION_VERSION } from './elo-calibration';

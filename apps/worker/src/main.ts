@@ -14,6 +14,7 @@ import {
   performanceProposalQueue,
   roadmapGenerationQueue,
   repositoryImportQueue,
+  repositoryInteractiveImportQueue,
   secretRotationQueue,
   type DatabaseConnection,
 } from '@mentat/db';
@@ -342,6 +343,7 @@ async function main(): Promise<void> {
   await boss.start();
   await boss.createQueue(projectCreationQueue);
   await boss.createQueue(repositoryImportQueue);
+  await boss.createQueue(repositoryInteractiveImportQueue);
   await boss.createQueue(performanceProposalQueue);
   await boss.createQueue(roadmapGenerationQueue);
   await boss.createQueue(exercisePreparationQueue);
@@ -379,11 +381,13 @@ async function main(): Promise<void> {
       await slots.run({ jobId: job.id, type: 'create_project', interactive: true, workId: job.data.workId }, () => runWork(database, clock, job.data.workId));
     }
   });
-  await boss.work<CreateProjectJob>(repositoryImportQueue, { localConcurrency: slots.capacity }, async ([job]) => {
-    if (job?.data && typeof job.data.workId === 'string') {
-      await slots.run({ jobId: job.id, type: 'import_repository', interactive: false, workId: job.data.workId }, () => processRepositoryImport(database, vault, () => clock.now(), job.data.workId));
-    }
-  });
+  for (const queue of [repositoryImportQueue, repositoryInteractiveImportQueue]) {
+    await boss.work<CreateProjectJob>(queue, { localConcurrency: slots.capacity }, async ([job]) => {
+      if (job?.data && typeof job.data.workId === 'string') {
+        await slots.run({ jobId: job.id, type: 'import_repository', interactive: queue === repositoryInteractiveImportQueue, workId: job.data.workId }, () => processRepositoryImport(database, vault, () => clock.now(), job.data.workId));
+      }
+    });
+  }
   await boss.work<ModelVerificationJob>(modelVerificationQueue, { localConcurrency: slots.capacity }, async ([job]) => {
     if (job?.data && typeof job.data.verificationId === 'string') {
       await slots.run({ jobId: job.id, type: 'model_verification', interactive: false, verificationId: job.data.verificationId }, () => processProviderVerification(providerVerifications, job.data.verificationId));

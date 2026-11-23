@@ -435,6 +435,15 @@ export const ImportRepositoryRequestSchema = Type.Object(
   { additionalProperties: false },
 );
 
+/** G17 «Aggiorna»: the commit the source's reference points to now, or the one of the reference the learner chooses instead. */
+export const UpdateRepositoryRequestSchema = Type.Object(
+  {
+    commandId: UuidV7Schema,
+    reference: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
+  },
+  { additionalProperties: false },
+);
+
 export const LearnMentatStatusSchema = Type.Object(
   {
     repositoryUrl: Type.String({ minLength: 1, maxLength: 2048 }),
@@ -502,6 +511,27 @@ export const RepositoryImportReportSchema = Type.Object(
   { additionalProperties: false },
 );
 
+const RepositoryExcludedPathsSchema = Type.Array(
+  Type.String({ minLength: 1, pattern: '^(?!.*(?:^|/)\\.{1,2}(?:/|$))[^/\\\\\\x00-\\x1f\\x7f]+(?:/[^/\\\\\\x00-\\x1f\\x7f]+)*$' }),
+  { uniqueItems: true },
+);
+export const CodeRefSchema = Type.Object({
+  path: Type.String({ minLength: 1 }),
+  startLine: Type.Optional(Type.Integer({ minimum: 1 })),
+  endLine: Type.Optional(Type.Integer({ minimum: 1 })),
+}, { additionalProperties: false });
+const RepositoryReferenceChangeSchema = Type.Union([
+  Type.Object({ reference: CodeRefSchema, status: Type.Union([Type.Literal('moved'), Type.Literal('renamed')]), updatedReference: CodeRefSchema }, { additionalProperties: false }),
+  Type.Object({ reference: CodeRefSchema, status: Type.Literal('changed') }, { additionalProperties: false }),
+  Type.Object({ reference: CodeRefSchema, status: Type.Literal('deleted'), reason: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })) }, { additionalProperties: false }),
+]);
+export type RepositoryReferenceChange = Static<typeof RepositoryReferenceChangeSchema>;
+const RepositoryChangeReportSchema = Type.Object({
+  previousSnapshotId: UuidSchema,
+  references: Type.Array(RepositoryReferenceChangeSchema),
+}, { additionalProperties: false });
+export type RepositoryChangeReport = Static<typeof RepositoryChangeReportSchema>;
+
 export const RepositorySnapshotSchema = Type.Object(
   {
     snapshotId: UuidSchema,
@@ -510,6 +540,8 @@ export const RepositorySnapshotSchema = Type.Object(
     createdAt: IsoDateTimeSchema,
     counts: RepositoryImportCountsSchema,
     importReport: RepositoryImportReportSchema,
+    excludedPaths: Type.Optional(RepositoryExcludedPathsSchema),
+    changeReport: Type.Optional(RepositoryChangeReportSchema),
   },
   { additionalProperties: false },
 );
@@ -528,6 +560,7 @@ export const RepositorySourceSchema = Type.Object(
     credential: Type.Optional(Type.Union([RepositoryCredentialSchema, Type.Null()])),
     isPrivate: Type.Optional(Type.Boolean()),
     ref: Type.String({ minLength: 1, maxLength: 1024 }),
+    excludedPaths: Type.Optional(RepositoryExcludedPathsSchema),
     snapshot: RepositorySnapshotSchema,
   },
   { additionalProperties: false },
@@ -555,10 +588,37 @@ export const RepositoryImportStateSchema = Type.Object(
   { additionalProperties: false },
 );
 
+/** The latest «Aggiorna» of the project's source (G17); the first import keeps its own view. */
+export const RepositoryUpdateStateSchema = Type.Object(
+  {
+    updateId: UuidSchema,
+    status: Type.Union([
+      Type.Literal('updating'),
+      Type.Literal('up_to_date'),
+      Type.Literal('updated'),
+      Type.Literal('reference_missing'),
+      Type.Literal('failed'),
+      Type.Literal('cancelled'),
+    ]),
+    reference: Type.String({ minLength: 1, maxLength: 1024 }),
+    previousCommit: Type.String({ minLength: 40, maxLength: 64 }),
+    operation: Type.Optional(Type.Literal('exclusions')),
+    newCommit: Type.Union([Type.String({ minLength: 40, maxLength: 64 }), Type.Null()]),
+    availableReferences: Type.Array(RepositoryReferenceSchema),
+    errorCode: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+    message: Type.Optional(Type.String({ minLength: 1, maxLength: 500 })),
+    requestedAt: IsoDateTimeSchema,
+    completedAt: Type.Union([IsoDateTimeSchema, Type.Null()]),
+  },
+  { additionalProperties: false },
+);
+
 export const RepositoryImportReportViewSchema = Type.Object(
   {
     snapshotId: UuidSchema,
     commit: Type.String({ pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' }),
+    excludedPaths: Type.Optional(RepositoryExcludedPathsSchema),
+    changeReport: Type.Optional(RepositoryChangeReportSchema),
     counts: RepositoryImportCountsSchema,
     excludedByReason: Type.Record(Type.String({ minLength: 1 }), Type.Integer({ minimum: 0 })),
     entries: Type.Array(RepositoryExcludedEntrySchema),
@@ -604,12 +664,6 @@ export const ProposePerformancesRequestSchema = Type.Object({
     question: Type.String({ minLength: 1, maxLength: 1000, pattern: '\\S' }),
     answer: Type.String({ minLength: 1, maxLength: 5000, pattern: '\\S' }),
   }, { additionalProperties: false }), { maxItems: 5 }),
-}, { additionalProperties: false });
-
-export const CodeRefSchema = Type.Object({
-  path: Type.String({ minLength: 1 }),
-  startLine: Type.Optional(Type.Integer({ minimum: 1 })),
-  endLine: Type.Optional(Type.Integer({ minimum: 1 })),
 }, { additionalProperties: false });
 
 export const RoadmapProposalSchema = Type.Object({
@@ -736,6 +790,11 @@ export const SetSearchExclusionRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   excludeFromOtherProjectsSearch: Type.Boolean(),
 }, { additionalProperties: false });
+export const ApplyRepositoryExclusionsRequestSchema = Type.Object({
+  commandId: UuidV7Schema,
+  excludedPaths: RepositoryExcludedPathsSchema,
+}, { additionalProperties: false });
+export type ApplyRepositoryExclusionsRequest = Static<typeof ApplyRepositoryExclusionsRequestSchema>;
 
 export const PrepareExerciseRequestSchema = Type.Object({
   commandId: UuidV7Schema,
@@ -1135,7 +1194,8 @@ export type ChartControlView = Static<typeof ChartControlSchema>;
 export const StaticArtifactSchema = Type.Object({
   artifactId: UuidSchema,
   type: Type.Union([Type.Literal('diagram'), Type.Literal('chart'), Type.Literal('interactive_chart')]),
-  status: Type.Union([Type.Literal('pending'), Type.Literal('ready'), Type.Literal('fallback')]),
+  status: Type.Union([Type.Literal('pending'), Type.Literal('ready'), Type.Literal('fallback'), Type.Literal('retired')]),
+  replacesArtifactId: Type.Optional(UuidSchema),
   source: Type.Optional(Type.String()),
   svg: Type.Optional(Type.String()),
   semanticSummary: Type.Optional(Type.String()),
@@ -1249,6 +1309,7 @@ export const ProjectSnapshotSchema = Type.Object(
     updatedAt: IsoDateTimeSchema,
     repositorySource: Type.Union([RepositorySourceSchema, Type.Null()]),
     repositoryImport: Type.Union([RepositoryImportStateSchema, Type.Null()]),
+    repositoryUpdate: Type.Optional(Type.Union([RepositoryUpdateStateSchema, Type.Null()])),
     /** Present only on the «Impara Mentat» project. */
     learnMentat: Type.Optional(LearnMentatViewSchema),
     performances: Type.Optional(PerformanceSelectionSchema),
@@ -1344,6 +1405,11 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('repository_credential_disconnected', ProjectSnapshotSchema),
   confirmedProjectEventSchema('repository_credential_connected', ProjectSnapshotSchema),
   confirmedProjectEventSchema('repository_import_cancelled', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('repository_update_accepted', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('repository_update_completed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('repository_update_failed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('repository_references_refreshed', ProjectSnapshotSchema),
+  confirmedProjectEventSchema('repository_reference_refresh_failed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('performances_confirmed', ProjectSnapshotSchema),
   confirmedProjectEventSchema('performance_proposal_accepted', ProjectSnapshotSchema),
   confirmedProjectEventSchema('performance_proposal_completed', ProjectSnapshotSchema),
@@ -1389,6 +1455,8 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('review_advanced', ReviewSessionViewSchema),
   confirmedProjectEventSchema('review_completed', ReviewSessionViewSchema),
   confirmedProjectEventSchema('conversation_updated', ConversationSchema),
+  /** The consumption of a session (or of the project, when `sessionId` is null) changed after a call that no other fact announces: a summary of the conversation (I09). */
+  confirmedProjectEventSchema('costs_updated', Type.Object({ sessionId: Type.Union([UuidSchema, Type.Null()]) }, { additionalProperties: false })),
   confirmedProjectEventSchema(
     'session_support_deleted',
     Type.Object({ status: Type.Literal('redacted') }, { additionalProperties: false }),
@@ -1565,6 +1633,8 @@ export type TargetPerformance = Static<typeof TargetPerformanceSchema>;
 export type EmailTokenRequest = Static<typeof EmailTokenRequestSchema>;
 export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
 export type ImportRepositoryRequest = Static<typeof ImportRepositoryRequestSchema>;
+export type UpdateRepositoryRequest = Static<typeof UpdateRepositoryRequestSchema>;
+export type RepositoryUpdateState = Static<typeof RepositoryUpdateStateSchema>;
 export type LearnMentatStatus = Static<typeof LearnMentatStatusSchema>;
 export type CreateLearnMentatProjectRequest = Static<typeof CreateLearnMentatProjectRequestSchema>;
 export type RepositoryReference = Static<typeof RepositoryReferenceSchema>;
