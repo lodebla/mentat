@@ -152,7 +152,7 @@ test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilit�
   expect(opened.focus.access.find((grant) => grant.conceptId === 'windows')).toMatchObject({ mode: 'relaxed', reasons: [expect.objectContaining({ prerequisiteId: 'query', reason: 'learner_request', learnedTargetCount: 0 })] });
   expect(opened.focus.availability.find((entry) => entry.conceptId === 'query')).toMatchObject({ learnedTargetCount: 0 });
   sessions.windows = opened.focus.activeSessionId!;
-  await expect(screen.getByRole('status')).toHaveText(`Sessione su ${titles[start]} sospesa: la ritrovi dal suo nodo.`);
+  await expect(screen.getByRole('status').filter({ hasText: 'sospesa' })).toHaveText(`Sessione su ${titles[start]} sospesa: la ritrovi dal suo nodo.`);
   await expect(screen.getByText(/Disponibilità: aperto con riserva/)).toBeVisible();
   await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
   await expect(screen.getByTestId('study-active-node')).toHaveText('Nodo attivo: Finestre');
@@ -164,7 +164,7 @@ test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilit�
   await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
   await expect.poll(activeNode).toBe(other);
   sessions[other] = (await snapshot()).focus.activeSessionId!;
-  await expect(screen.getByRole('status')).toHaveText('Sessione su Finestre sospesa: la ritrovi dal suo nodo.');
+  await expect(screen.getByRole('status').filter({ hasText: 'sospesa' })).toHaveText('Sessione su Finestre sospesa: la ritrovi dal suo nodo.');
   await screen.getByRole('button', { name: 'Indietro', exact: true }).click();
 
   // The suspended session of the proposed node is resumed, not duplicated.
