@@ -513,13 +513,17 @@ function shortReference(reference: string): string {
   return reference;
 }
 
+function briefGitLabel(label: string): string {
+  return label.length <= 200 ? label : `${label.slice(0, 199)}…`;
+}
+
 /** G17: why an update cannot follow its reference, in the learner's words; the origin is the host, or the local folder. */
 function missingReferenceMessage(reference: string, url: string, ambiguous: boolean): string {
-  const origin = url.startsWith('local:') ? url : new URL(url).host;
-  if (ambiguous) return `Il riferimento \`${reference}\` indica più branch o tag su \`${origin}\`: scegline uno.`;
-  if (reference.startsWith('refs/heads/')) return `Il branch \`${shortReference(reference)}\` non esiste più su \`${origin}\`.`;
-  if (reference.startsWith('refs/tags/')) return `Il tag \`${shortReference(reference)}\` non esiste più su \`${origin}\`.`;
-  return `Il riferimento \`${reference}\` non esiste su \`${origin}\`.`;
+  const origin = briefGitLabel(url.startsWith('local:') ? url : new URL(url).host);
+  if (ambiguous) return `Il riferimento \`${briefGitLabel(reference)}\` indica più branch o tag su \`${origin}\`: scegline uno.`;
+  if (reference.startsWith('refs/heads/')) return `Il branch \`${briefGitLabel(shortReference(reference))}\` non esiste più su \`${origin}\`.`;
+  if (reference.startsWith('refs/tags/')) return `Il tag \`${briefGitLabel(shortReference(reference))}\` non esiste più su \`${origin}\`.`;
+  return `Il riferimento \`${briefGitLabel(reference)}\` non esiste su \`${origin}\`.`;
 }
 
 function parseTree(output: Buffer): GitTreeRecord[] {
@@ -823,6 +827,9 @@ async function finishImportWork(
         await client.query(`UPDATE project_roadmaps SET proposal=jsonb_set(proposal, '{concepts}', $2::jsonb),
           version=version+$3 WHERE project_id=$1`, [work.project_id, JSON.stringify(changes.concepts), renewal.effects.length ? 0 : 1]);
       }
+    } else if (outcome.status === 'up_to_date' && outcome.reference) {
+      await client.query('UPDATE repository_sources SET ref=$3 WHERE project_id=$1 AND account_id=$2 AND ref<>$3',
+        [work.project_id, work.account_id, outcome.reference]);
     }
 
     await client.query(
@@ -947,12 +954,12 @@ async function performImport(
     const bridgeFailure = bridge?.failure();
     if (bridgeFailure) throw new RepositoryImportFailure(bridgeFailure.code, bridgeFailure.message, bridgeFailure.redirectUrl);
     const references = parseReferences(remoteRefsOutput);
-    if (references.length === 0 && !requested?.match(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)) {
-      throw new RepositoryImportFailure('no_references', 'Il repository non pubblica branch o tag importabili.');
-    }
     const selected = resolveRequestedReference(requested, references);
     if (importing.purpose === 'update' && requested !== null && (selected.choices || !selected.selected)) {
       return { status: 'reference_missing', references: selected.choices ?? references, message: missingReferenceMessage(requested, importing.url, selected.choices !== undefined) };
+    }
+    if (references.length === 0 && !requested?.match(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)) {
+      throw new RepositoryImportFailure('no_references', 'Il repository non pubblica branch o tag importabili.');
     }
     if (selected.choices) return { status: 'awaiting_reference', references: selected.choices };
     if (!selected.selected) {
@@ -1096,7 +1103,7 @@ async function processLockedRepositoryImport(
         newCommit: result.commit,
         message: importing.reapply_exclusions
           ? `Esclusioni applicate al commit \`${result.commit.slice(0, 7)}\`.`
-          : `\`${shortReference(result.reference)}\`: da \`${(importing.previous_commit ?? '').slice(0, 7)}\` a \`${result.commit.slice(0, 7)}\``,
+          : `\`${briefGitLabel(shortReference(result.reference))}\`: da \`${(importing.previous_commit ?? '').slice(0, 7)}\` a \`${result.commit.slice(0, 7)}\``,
       } : {}),
       source: {
         // A first import creates the source (a private one is keyed by the project, like its credential); an update reuses it.

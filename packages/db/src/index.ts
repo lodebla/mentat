@@ -90,8 +90,8 @@ export async function deliveryForClaimedWork(client: Pick<PoolClient, 'query'>, 
     return preparation.rows[0]?.priority === 'background' ? { queue: exerciseBackgroundPreparationQueue, priority: -1 } : { queue: exercisePreparationQueue, priority: 1 };
   }
   if (workType === repositoryImportWorkType) {
-    const importing = await client.query<{ reapply_exclusions: boolean }>('SELECT reapply_exclusions FROM repository_imports WHERE work_id=$1', [workId]);
-    return importing.rows[0]?.reapply_exclusions
+    const importing = await client.query<{ purpose: string }>('SELECT purpose FROM repository_imports WHERE work_id=$1', [workId]);
+    return importing.rows[0]?.purpose === 'update'
       ? { queue: repositoryInteractiveImportQueue, priority: 1 } : { queue: repositoryImportQueue, priority: -1 };
   }
   return { queue: queueForWorkType(workType), priority: 1 };
