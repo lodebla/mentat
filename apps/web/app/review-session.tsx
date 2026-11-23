@@ -31,7 +31,7 @@ const refusalMessages: Record<string, string> = {
  * «Review · 2 di 4 · circa 4 min», the reduced map with the current concept, the current exercise and «Prossimo ripasso»; at the end
  * «Review di oggi fatte», in words. Every command carries its commandId and the state shown is the confirmed one, never assumed.
  */
-export function ReviewSession({ snapshot, client, onReload }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void }) {
+export function ReviewSession({ snapshot, client, onReload, focusPlan }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; focusPlan?: ReviewPlanView | undefined }) {
   const projectId = snapshot.projectId;
   const [plan, setPlan] = useState<ReviewPlanView | null>(null);
   const [busy, setBusy] = useState(false);
@@ -39,12 +39,15 @@ export function ReviewSession({ snapshot, client, onReload }: { snapshot: Projec
   const [openExerciseId, setOpenExerciseId] = useState<string | null>(null);
   // A command whose answer was lost is sent again with the same commandId; a refused one is settled.
   const pending = useRef<{ readonly key: string; readonly commandId: string } | null>(null);
+  const panel = useRef<HTMLElement>(null);
   const review = snapshot.review;
   const activeReview = review && review.sessionId === snapshot.focus.activeSessionId ? review : null;
   const loadPlan = useCallback(() => {
     void client.getReviewPlan().then(setPlan).catch(() => setPlan(null));
   }, [client]);
   useEffect(loadPlan, [loadPlan, snapshot.focus.activationVersion, review?.version]);
+  useEffect(() => { if (focusPlan) setPlan(focusPlan); }, [focusPlan]);
+  useEffect(() => { if (focusPlan && plan === focusPlan) panel.current?.focus(); }, [focusPlan, plan]);
 
   const run = async (key: string, send: (commandId: string) => Promise<unknown>, refused: (conflictType: string | null, factId: string | null, code: string) => string) => {
     const commandId = pending.current?.key === key ? pending.current.commandId : newCommandId();
@@ -147,7 +150,7 @@ export function ReviewSession({ snapshot, client, onReload }: { snapshot: Projec
   }
   if (!body && !message) return null;
   return (
-    <section aria-label={`Review di ${snapshot.topic}`} data-testid={`review-${projectId}`}>
+    <section ref={panel} tabIndex={-1} aria-label={`Review di ${snapshot.topic}`} data-testid={`review-${projectId}`}>
       {body}
       {activeReview?.resumeSession && (
         <button type="button" disabled={busy} onClick={() => resume(activeReview)}>Riprendi la sessione su {title(activeReview.resumeSession.nodeId)}</button>

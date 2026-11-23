@@ -195,6 +195,19 @@ export async function ensureReviewPlan(pool: Pool, input: { readonly accountId: 
   }
 }
 
+/** A proposal in the current learner-wide plan, without exposing the other projects to the Tutor. */
+export async function hasPlannedReviewInTransaction(
+  client: PoolClient,
+  input: { readonly accountId: string; readonly now: Date; readonly settings: ReviewPlanSettings },
+): Promise<boolean> {
+  const version = await ensureReviewPlanInTransaction(client, input);
+  const proposed = await client.query(
+    `SELECT 1 FROM reviews r JOIN review_plans p ON p.id=r.plan_id
+     WHERE p.account_id=$1 AND p.version=$2 AND r.status='proposed' LIMIT 1`, [input.accountId, version],
+  );
+  return proposed.rowCount === 1;
+}
+
 const publicItem = (item: StoredReviewItem) => ({
   targetId: item.targetId, targetRevision: item.targetRevision, conceptId: item.conceptId, level: item.level,
   reason: item.reason, estimatedDurationSeconds: item.estimatedDurationSeconds,
