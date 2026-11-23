@@ -127,6 +127,12 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
       if (!view) throw new Error('A session activity disappeared while reading its snapshot.');
       activities.push(view);
     }
+    // Outcomes concluded on the suspended session do not move the focus: its node shows them as «da vedere» until it is resumed.
+    const outcomesToSee = session.status === 'suspended' && session.suspended_at ? (await client.query<{ id: string }>(
+      `SELECT a.id FROM exercise_administrations a JOIN exercise_evidences e ON e.exercise_id = a.id
+       WHERE a.session_id = $1 AND e.created_at >= $2 ORDER BY a.shown_at, a.id`,
+      [session.id, session.suspended_at],
+    )).rows.map((row) => row.id) : [];
     views.push({
       sessionId: session.id,
       nodeId: session.node_id,
@@ -136,6 +142,7 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
       startedAt: session.started_at.toISOString(),
       activatedAt: session.activated_at.toISOString(),
       ...(session.suspended_at ? { suspendedAt: session.suspended_at.toISOString() } : {}),
+      ...(outcomesToSee.length > 0 ? { outcomesToSee } : {}),
       activities,
     });
   }
