@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 
 const itemFor = (itemId: string) => ({ itemId, knowledgeTarget: 't1', targetRevision: '1', memoryMeasurement: 'none', difficultyBand: 'intermediate', level: 1, type: 'multiple_choice', prompt: `Domanda ${itemId}: quale join conserva tutte le righe a sinistra?`, options: [{ id: 'left', text: 'LEFT JOIN', correct: true }, { id: 'inner', text: 'INNER JOIN', correct: false }], estimatedDurationSeconds: 45, version: 1, status: 'draft',
-  artifacts: [{ type: 'diagram', goal: 'Mostrare le due tabelle', source: 'flowchart LR\n  A --> B', semanticSummary: 'Due tabelle collegate.' }] });
+  artifacts: [{ type: 'diagram', goal: 'Mostrare le due tabelle', source: 'flowchart LR\n  Cliente --> Ordine', semanticSummary: 'Due tabelle collegate.' }] });
 
 test('a pass contested after a later review stays visible, is excluded from the estimates and is replaced, without revoking anything', async ({ page }) => {
   const performanceId = crypto.randomUUID();
@@ -69,7 +69,9 @@ test('a pass contested after a later review stays visible, is excluded from the 
     const ids: string[] = [];
     for (let round = 0; round < 2; round += 1) {
       await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
-      await expect.poll(async () => ((await client.getProject(projectId)).exercisePreparations ?? []).filter((entry) => entry.status === 'admitted' && !ids.includes(entry.itemId ?? '')).length).toBeGreaterThan(0);
+      // Fixed diagrams are checked in an isolated renderer for both draft and decision.
+      await expect.poll(async () => ((await client.getProject(projectId)).exercisePreparations ?? []).filter((entry) => !ids.includes(entry.itemId ?? '')).map((entry) => entry.status),
+        { timeout: 15_000 }).toContain('admitted');
       await client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 1 });
       // The pool decides which ready item is administered: the item is read from the exercise itself.
       await expect.poll(async () => (await client.getProject(projectId)).exercises?.length).toBe(round + 1);
