@@ -10,9 +10,11 @@ export interface ReminderLimits {
   readonly maxPerDay: number;
   /** Sends without any study activity in between after which reminders stop. */
   readonly stopAfterUnanswered: number;
+  /** Minutes to wait after a handover that certainly failed before trying the channel again. */
+  readonly retryAfterFailureMinutes: number;
 }
 
-export const DEFAULT_REMINDER_LIMITS: ReminderLimits = { maxPerDay: 1, stopAfterUnanswered: 3 };
+export const DEFAULT_REMINDER_LIMITS: ReminderLimits = { maxPerDay: 1, stopAfterUnanswered: 3, retryAfterFailureMinutes: 15 };
 
 export interface ReminderInput {
   readonly accountActive: boolean;
@@ -27,8 +29,12 @@ export interface ReminderInput {
   readonly timeZone: string;
   /** Reviews whose memory deadline has passed at `now`. */
   readonly dueReviewCount: number;
-  /** Instants of the reminders already sent, any order. */
+  /** Instants of the reminders the channel confirmed, any order. */
   readonly sentAt: readonly Date[];
+  /** Instants of the reminders handed to the channel whose outcome is unknown: they spend the day's slot, never count as unanswered. */
+  readonly inFlightAt: readonly Date[];
+  /** The latest handover that certainly failed, if any. */
+  readonly lastFailedAt: Date | undefined;
   /** Last effective study activity (an answer or a didactic interaction), not a login or page load. */
   readonly lastStudyActivityAt: Date | undefined;
 }
@@ -45,7 +51,8 @@ export type ReminderDecision =
         | 'before_chosen_time'
         | 'nothing_due'
         | 'already_sent_today'
-        | 'stopped_until_study';
+        | 'stopped_until_study'
+        | 'retry_later';
     };
 
 function localClock(instant: Date, timeZone: string): { date: string; minutes: number } {
@@ -76,8 +83,9 @@ export function decideReminder(input: ReminderInput, now: Date, limits: Reminder
 
   const local = localClock(now, input.timeZone);
   if (local.minutes < Number(time[1]) * 60 + Number(time[2])) return { send: false, reason: 'before_chosen_time' };
-  const sentToday = input.sentAt.filter((sent) => localClock(sent, input.timeZone).date === local.date).length;
+  const sentToday = [...input.sentAt, ...input.inFlightAt].filter((sent) => localClock(sent, input.timeZone).date === local.date).length;
   if (sentToday >= limits.maxPerDay) return { send: false, reason: 'already_sent_today' };
+  if (input.lastFailedAt && now.getTime() - input.lastFailedAt.getTime() < limits.retryAfterFailureMinutes * 60_000) return { send: false, reason: 'retry_later' };
   if (input.dueReviewCount <= 0) return { send: false, reason: 'nothing_due' };
   return { send: true, channel: input.channel, localDate: local.date };
 }

@@ -446,7 +446,7 @@ async function main(): Promise<void> {
   await applyTechnicalRetention(database.pool, clock.now());
   await eraseExpiredAttachments(database.pool, { now: clock.now(), restoreWindowDays: readLimits().attachments.restoreWindowDays });
   await dispatchPending(database, boss, clock);
-  await scheduleReviewReminders(database, boss);
+  await scheduleReviewReminders(database, boss, clock.now());
   let stopping = false;
   let dispatchRunning = false;
   let dispatchInProgress: Promise<void> = Promise.resolve();
@@ -479,7 +479,7 @@ async function main(): Promise<void> {
   const dispatchTimer = setInterval(dispatch, 5_000);
   dispatchTimer.unref();
   const reminderTimer = setInterval(() => {
-    if (!stopping) scheduleReviewReminders(database, boss).catch((error: unknown) => { console.error('Review reminder scheduling failed:', error instanceof Error ? error.message : 'unknown'); });
+    if (!stopping) scheduleReviewReminders(database, boss, clock.now()).catch((error: unknown) => { console.error('Review reminder scheduling failed:', error instanceof Error ? error.message : 'unknown'); });
   }, 60_000);
   reminderTimer.unref();
   console.log('WORKER_READY');
