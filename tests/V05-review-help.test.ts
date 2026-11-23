@@ -1,0 +1,335 @@
+// V05: what the Tutor knows and may address during a review, an explicit change of node from a review, facts written before V05,
+// and the targeted erasure of a review session with the conversation held between its trials. Public API, Postgres and worker real;
+// the provider is controlled at the pi-ai boundary and its tutor calls are told apart by model.
+import { once } from 'node:events';
+import { createServer, type Server } from 'node:http';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { ExerciseView, ProjectEvent, ProjectSnapshot } from '../packages/contract/src/index';
+import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
+import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+
+type ScriptedTool = { name: string; args: object };
+type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
+
+// basics (z1) is a prerequisite of joins (a1); other (o1) stands apart. Target names order the queue: a1, o1, z1.
+const CONCEPTS = [
+  { id: 'basics', title: 'Basi', estimatedMinutes: 30, prerequisiteIds: [] },
+  { id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: ['basics'] },
+  { id: 'other', title: 'Altro', estimatedMinutes: 30, prerequisiteIds: [] },
+];
+const TARGETS = [
+  { id: 'a1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 },
+  { id: 'o1', conceptId: 'other', revision: '1', statement: 'Spiegare altro', requiredLevel: 2 },
+  { id: 'z1', conceptId: 'basics', revision: '1', statement: 'Spiegare le basi', requiredLevel: 2 },
+];
+const LEARNER_WORDS = 'parola-unica-v05-fra-le-prove';
+const TUTOR_WORDS = 'spiegazione-unica-v05-fra-le-prove';
+const performanceId = crypto.randomUUID();
+const tutorScript: ScriptedTool[] = [];
+const tutorCalls: { name: string; context: Record<string, unknown> }[] = [];
+
+let now = new Date('2026-11-17T10:00:00.000Z');
+let environment: TestEnvironment;
+let database: DatabaseConnection;
+let server: Server;
+let client: MentatClient;
+let cookie = '';
+let generated = 0;
+let projectId = '';
+let firstReview = { sessionId: '', reviewId: '' };
+let secondReview = { sessionId: '', reviewId: '' };
+
+const authenticatedFetch: typeof fetch = async (input, init = {}) => {
+  const headers = new Headers(init.headers);
+  if (cookie) headers.set('cookie', cookie);
+  const response = await fetch(input, { ...init, headers });
+  const setCookie = response.headers.get('set-cookie');
+  if (setCookie) cookie = setCookie.split(';', 1)[0] ?? '';
+  return response;
+};
+
+const explain = (conceptId: string, message: string): ScriptedTool => ({ name: 'explain', args: { conceptId, intent: 'Ripassare senza valutare', presentation: { message } } });
+
+function text(content: string | { text?: string }[]): string {
+  return typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
+}
+
+const provider = createServer((request, response) => {
+  let body = '';
+  request.setEncoding('utf8');
+  request.on('data', (chunk: string) => { body += chunk; });
+  request.on('end', () => {
+    const input = JSON.parse(body) as ProviderInput;
+    let name = input.tools[0]!.function.name;
+    const last = text(input.messages.findLast((message) => message.role === 'user')?.content ?? '');
+    const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
+      ? JSON.parse(last) as { itemId?: string; targetId?: string; targetRevision?: string; level?: number; draft?: object } : {};
+    let output: unknown;
+    if (input.model === 'tutor') {
+      const next = tutorScript.shift() ?? explain('joins', 'Una join collega due tabelle.');
+      name = next.name;
+      output = next.args;
+      // The context of the turn is the first user message: structured data between the untrusted-data markers.
+      const first = text(input.messages.find((message) => message.role === 'user')?.content ?? '');
+      const json = first.slice(first.indexOf('{'), first.lastIndexOf('}') + 1);
+      tutorCalls.push({ name, context: JSON.parse(json) as Record<string, unknown> });
+    } else if (name === 'propose_roadmap') {
+      output = { version: '1', concepts: CONCEPTS, targets: TARGETS, performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: CONCEPTS.map(({ id }) => id) }] };
+    } else if (name === 'submit_exercise_draft') {
+      const targetId = preparation.targetId ?? 'a1';
+      output = { item: {
+        itemId: preparation.itemId ?? `v05-help-${++generated}`, knowledgeTarget: targetId, targetRevision: preparation.targetRevision ?? '1',
+        memoryMeasurement: 'recall', difficultyBand: 'intermediate', level: preparation.level ?? 2, type: 'completion',
+        prompt: `Quale join conserva le righe di sinistra? (${targetId} ${generated})`, ordered: true,
+        spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }], estimatedDurationSeconds: 45, version: 1, status: 'draft',
+      } };
+    } else if (name === 'submit_solver_feedback') {
+      output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
+    } else {
+      output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
+    }
+    response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+    response.write(`data: ${JSON.stringify({ id: 'v05', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta: {
+      tool_calls: [{ index: 0, id: 'call-1', type: 'function', function: { name, arguments: JSON.stringify(output) } }] }, finish_reason: null }] })}\n\n`);
+    response.write('data: {"id":"v05","object":"chat.completion.chunk","created":1,"model":"v05","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n');
+    response.end('data: [DONE]\n\n');
+  });
+});
+
+async function allEvents(): Promise<ProjectEvent[]> {
+  const events: ProjectEvent[] = [];
+  for (let before: number | undefined; ;) {
+    const page = await client.getProjectEventHistory(projectId, before, 100);
+    events.push(...page.events);
+    if (page.nextBefore === null) return events;
+    before = page.nextBefore;
+  }
+}
+
+/** The SSE replay from the start of the log, read until `name` arrives. */
+async function replayUntil(name: string): Promise<string> {
+  const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/events?after=0&protocol=1`, { signal: AbortSignal.timeout(60_000) });
+  expect(response.status).toBe(200);
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  let transcript = '';
+  try {
+    while (!transcript.includes(`event: ${name}`)) {
+      const next = await reader.read();
+      if (next.done) throw new Error(`Event stream closed before ${name}: ${transcript.slice(-500)}`);
+      transcript += decoder.decode(next.value, { stream: true });
+    }
+    return transcript;
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
+async function answer(exercise: ExerciseView, correct: boolean): Promise<void> {
+  await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId,
+    answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: correct ? 'LEFT JOIN' : 'INNER JOIN' }] } } });
+  await expect.poll(async () => (await client.getExercise(projectId, exercise.exerciseId)).phase).toBe('difficulty_pending');
+  await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId: exercise.exerciseId, choice: 'effortful' });
+  await expect.poll(async () => (await client.getExercise(projectId, exercise.exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
+}
+
+async function openExercise(sessionId: string): Promise<ExerciseView> {
+  let exercise: ExerciseView | undefined;
+  await expect.poll(async () => {
+    exercise = ((await client.getProject(projectId)).exercises ?? []).find((entry) => entry.sessionId === sessionId && entry.phase === 'awaiting_answer');
+    return exercise?.phase ?? null;
+  }, { timeout: 60_000 }).toBe('awaiting_answer');
+  return exercise!;
+}
+
+async function startReview(): Promise<{ sessionId: string; reviewId: string }> {
+  const receipt = await client.startReview(projectId, { commandId: newCommandId(), expectedPlanVersion: (await client.getReviewPlan()).version });
+  return { sessionId: receipt.refs.sessionId!, reviewId: receipt.refs.reviewId! };
+}
+
+/** One learner message and the Tutor's reply: the turn settles idle with exactly one new Tutor entry. */
+async function talk(sessionId: string, words: string, script: readonly ScriptedTool[]): Promise<ProjectSnapshot> {
+  const before = await client.getProject(projectId);
+  const known = new Set((before.conversation?.entries ?? []).map((entry) => entry.entryId));
+  tutorScript.push(...script);
+  await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: before.focus.activationVersion, text: words });
+  await expect.poll(async () => {
+    const conversation = (await client.getProject(projectId)).conversation;
+    return conversation?.status === 'idle' && conversation.entries.some((entry) => entry.author === 'tutor' && !known.has(entry.entryId));
+  }, { timeout: 60_000 }).toBe(true);
+  return client.getProject(projectId);
+}
+
+async function travel(days: number): Promise<void> {
+  now = new Date(now.getTime() + days * 86_400_000);
+  await environment.restart();
+  cookie = '';
+  client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  await client.login({ identifier: 'v05-help@example.test', password: 'a-long-v05-help-password' });
+}
+
+describe('V05: help and conversation between review trials', () => {
+  beforeAll(async () => {
+    server = provider;
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Controlled provider did not bind.');
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => new Date(now) } });
+    database = createDatabase(environment.databaseUrl);
+    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+    await client.bootstrap({ code: await createBootstrapCode(environment), email: 'v05-help@example.test', password: 'a-long-v05-help-password', birthYear: 1990 });
+    await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `http://127.0.0.1:${address.port}/v1\n`);
+    const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
+    const endpointCredentialId = credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId;
+    for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer'], ['tutor', 'tutor'], ['continuity_summary', 'summary']] as const) {
+      await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
+    }
+    for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+
+    projectId = (await client.createProject({ commandId: newCommandId(), topic: 'Aiuto fra le prove', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } })).projectId;
+    await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+    await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
+    await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version! });
+    await expect.poll(async () => {
+      const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
+      return preparations.length > 0 && preparations.every((entry) => entry.status !== 'pending');
+    }, { timeout: 120_000 }).toBe(true);
+    // A second ready item per target, so that each review finds one besides the item the target was learned with.
+    const preparations = await Promise.all(TARGETS.map(({ id }) => client.prepareExercise(projectId, { commandId: newCommandId(), targetId: id, level: 2 })));
+    await expect.poll(async () => {
+      const snapshot = await client.getProject(projectId);
+      return preparations.every((preparation) => snapshot.exercisePreparations?.some((entry) => entry.workId === preparation.workId && entry.status === 'admitted'));
+    }, { timeout: 120_000 }).toBe(true);
+    // Every target learned with one pass at its required level: basics, joins and other are learned.
+    for (const { id } of TARGETS) {
+      const receipt = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: id, level: 2 });
+      await expect.poll(async () => (await client.getExercise(projectId, receipt.refs.exerciseId!)).phase).toBe('awaiting_answer');
+      await answer(await client.getExercise(projectId, receipt.refs.exerciseId!), true);
+    }
+    await travel(10);
+  }, 600_000);
+
+  afterAll(async () => {
+    await database?.pool.end();
+    await environment?.close();
+    if (server?.listening) {
+      const closed = once(server, 'close');
+      server.close();
+      await closed;
+    }
+  }, 60_000);
+
+  it('gives the Tutor the planned reviews and the learned prerequisites to review, which it may address, and no other node', async () => {
+    // One minute holds a1 only: basics (z1) is due, learned and a prerequisite of joins, but outside today's plan.
+    await client.setReviewDuration({ commandId: newCommandId(), minutes: 1 });
+    expect((await client.getReviewPlan()).projects.find((entry) => entry.projectId === projectId)?.items.map(({ targetId }) => targetId)).toEqual(['a1']);
+    firstReview = await startReview();
+    const exercise = await openExercise(firstReview.sessionId);
+    expect(exercise.targetId).toBe('a1');
+
+    // During the trial the conversation stays closed: no help while a trial is open.
+    const during = await client.getProject(projectId);
+    await expect(client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: firstReview.sessionId, expectedActivationVersion: during.focus.activationVersion, text: 'Aiutami.' }))
+      .rejects.toMatchObject({ code: 'conflict', details: { conflictType: 'exercise_answer_required' } });
+    await answer(exercise, false);
+    const exercisesBefore = ((await client.getProject(projectId)).exercises ?? []).map((entry) => entry.exerciseId);
+
+    const calls = tutorCalls.length;
+    const after = await talk(firstReview.sessionId, 'Ripassiamo le basi che servono qui.', [
+      explain('other', 'Parliamo di un altro nodo.'),
+      explain('basics', 'Le basi: una tabella ha righe e colonne.'),
+    ]);
+    // The unrelated node is refused before any effect; the learned prerequisite to review is explained.
+    expect(tutorCalls.slice(calls).map(({ name }) => name)).toEqual(['explain', 'explain']);
+    const added = (after.conversation?.entries ?? []).filter((entry) => entry.author === 'tutor');
+    expect(added.map((entry) => [entry.action, entry.text])).toEqual([['explain', 'Le basi: una tabella ha righe e colonne.']]);
+    const context = tutorCalls[calls]!.context as { review?: { items?: { targetId: string; state: string }[] }; prerequisiti_da_ripassare?: unknown };
+    expect(context.review?.items?.map(({ targetId, state }) => [targetId, state])).toEqual([['a1', 'verified']]);
+    expect(context.prerequisiti_da_ripassare).toEqual([
+      { conceptId: 'basics', targets: [expect.objectContaining({ targetId: 'z1', targetRevision: '1', reason: 'due' })] },
+    ]);
+    // Nothing was administered or graded by the conversation.
+    expect(((await client.getProject(projectId)).exercises ?? []).map((entry) => entry.exerciseId)).toEqual(exercisesBefore);
+    await client.setReviewDuration({ commandId: newCommandId(), minutes: 10 });
+  }, 600_000);
+
+  it('an explicit request to change node from a review takes the atomic session switch and leaves the remaining reviews not completed', async () => {
+    await travel(10);
+    const plan = await client.getReviewPlan();
+    const planned = plan.projects.find((entry) => entry.projectId === projectId)!.items.map(({ targetId }) => targetId);
+    expect(planned.length).toBeGreaterThan(1);
+    secondReview = await startReview();
+    const first = await openExercise(secondReview.sessionId);
+    await answer(first, true);
+    const talked = await talk(secondReview.sessionId, LEARNER_WORDS, [explain((await client.getProject(projectId)).focus.sessions
+      .find((session) => session.sessionId === secondReview.sessionId)!.nodeId, TUTOR_WORDS)]);
+    expect(talked.conversation?.entries.map((entry) => entry.text)).toEqual(expect.arrayContaining([LEARNER_WORDS, TUTOR_WORDS]));
+
+    // The code recognizes the request, with no provider call, and proposes the choice of node.
+    const calls = tutorCalls.length;
+    const before = await client.getProject(projectId);
+    const receipt = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: secondReview.sessionId, expectedActivationVersion: before.focus.activationVersion, text: 'Passiamo al prossimo nodo' });
+    await expect.poll(async () => {
+      const snapshot = await client.getProject(projectId);
+      return snapshot.asOfSeq > receipt.seq && snapshot.conversation?.status === 'idle' ? snapshot.conversation.nextStep?.reason ?? null : null;
+    }, { timeout: 60_000 }).toBe('learner_request');
+    expect(tutorCalls).toHaveLength(calls);
+    const proposed = await client.getProject(projectId);
+    await client.nextNode(projectId, { commandId: newCommandId(), expectedActivationVersion: proposed.focus.activationVersion });
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: proposed.focus.activationVersion, nodeId: 'other', access: 'learner_request' });
+
+    const switched = await client.getProject(projectId);
+    const study = switched.focus.sessions.find((session) => session.sessionId === switched.focus.activeSessionId)!;
+    expect(study).toMatchObject({ nodeId: 'other', kind: 'study', status: 'active' });
+    expect(switched.focus.sessions.find((session) => session.sessionId === secondReview.sessionId)).toMatchObject({ kind: 'review', status: 'suspended' });
+    expect(switched.review).toMatchObject({ reviewId: secondReview.reviewId, status: 'started', endReason: null });
+    expect(switched.review!.items.filter((item) => item.state === 'pending').length).toBe(planned.length - 1);
+    const events = await allEvents();
+    expect(events.filter((event) => event.type === 'review_completed' && event.refs.reviewId === secondReview.reviewId)).toEqual([]);
+    expect(events.some((event) => event.type === 'session_switched' && event.refs.previousSessionId === secondReview.sessionId)).toBe(true);
+  }, 600_000);
+
+  it('reads the review facts written before V05, without the offer, in the history and in the SSE replay', async () => {
+    // Facts stored before V05 carry no `explainAgain` in the review view.
+    const stripped = await database.pool.query(
+      "UPDATE project_events SET data = data - 'explainAgain' WHERE project_id = $1 AND event_type IN ('review_started', 'review_advanced', 'review_completed') AND data ? 'explainAgain'",
+      [projectId],
+    );
+    expect(stripped.rowCount).toBeGreaterThan(0);
+    const events = await allEvents();
+    const reviewFacts = events.filter((event) => event.type === 'review_started' || event.type === 'review_advanced' || event.type === 'review_completed');
+    expect(reviewFacts.length).toBe(stripped.rowCount);
+    expect(reviewFacts.every((event) => !('explainAgain' in (event.data as object)))).toBe(true);
+    expect(await replayUntil('review_completed')).toContain(`"reviewId":"${firstReview.reviewId}"`);
+    // The current views still carry it.
+    expect((await client.getReviewPlan()).sessions.every((session) => 'explainAgain' in session)).toBe(true);
+  }, 300_000);
+
+  it('erasing a review session takes away the conversation held between its trials', async () => {
+    const turns = (await database.pool.query<{ id: string }>('SELECT id FROM tutor_turns WHERE session_id = $1', [secondReview.sessionId])).rows.map(({ id }) => id);
+    expect(turns.length).toBeGreaterThan(0);
+    expect(await environment.runCli(['erase', '--session', secondReview.sessionId])).toBe('Session erased.');
+
+    for (const [table, column] of [['tutor_entries', 'session_id'], ['tutor_turns', 'session_id'], ['learning_sessions', 'id'], ['project_events', 'session_id']] as const) {
+      expect((await database.pool.query(`SELECT 1 FROM ${table} WHERE ${column} = $1`, [secondReview.sessionId])).rowCount, table).toBe(0);
+    }
+    expect((await database.pool.query('SELECT 1 FROM provider_attempts WHERE tutor_turn_id = ANY($1::uuid[])', [turns])).rowCount).toBe(0);
+    // No copy of the learner's words or of the Tutor's reply survives anywhere in the database.
+    const tables = await database.pool.query<{ table_name: string }>("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'");
+    for (const { table_name: table } of tables.rows) {
+      for (const words of [LEARNER_WORDS, TUTOR_WORDS]) {
+        const found = await database.pool.query(`SELECT 1 FROM "${table}" t WHERE t::text LIKE $1 LIMIT 1`, [`%${words}%`]);
+        expect(found.rowCount, `${table} keeps «${words}»`).toBe(0);
+      }
+    }
+    const snapshot = await client.getProject(projectId);
+    expect(JSON.stringify(snapshot)).not.toContain(secondReview.sessionId);
+    expect(JSON.stringify(await allEvents())).not.toContain(LEARNER_WORDS);
+    // The first review session, with its own conversation, is untouched.
+    expect((await database.pool.query('SELECT 1 FROM tutor_entries WHERE session_id = $1', [firstReview.sessionId])).rowCount).toBeGreaterThan(0);
+  }, 300_000);
+});
