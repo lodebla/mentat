@@ -103,7 +103,7 @@ const activeNode = async () => {
 const screenOf = (page: Page) => page.getByRole('dialog', { name: 'Vista del percorso' });
 const nodeList = (page: Page) => page.getByRole('list', { name: 'Nodi del percorso' });
 
-test('«Parti da qui» apre lo studio sul nodo proposto quando lo conferma il flusso, anche senza la risposta HTTP', async ({ page }) => {
+test('il pretest interrotto propone un nodo di partenza', async () => {
   await client.choosePretest(projectId, { commandId: newCommandId(), choice: 'start' });
   await expect.poll(async () => {
     const current = await snapshot();
@@ -117,8 +117,9 @@ test('«Parti da qui» apre lo studio sul nodo proposto quando lo conferma il fl
   start = (await snapshot()).pretest!.proposal!.conceptId;
   other = start === 'joins' ? 'query' : 'joins';
   expect(['joins', 'query']).toContain(start);
+});
 
-  await page.reload();
+test('«Parti da qui» apre lo studio sul nodo proposto quando lo conferma il flusso, anche senza la risposta HTTP', async ({ page }) => {
   const pretest = page.getByRole('region', { name: 'Pretest' });
   await expect(pretest.getByTestId('pretest-proposal')).toContainText(titles[start]!);
   // The server commits the change but its answer is lost: only the stream's confirmed fact opens the study view.
@@ -178,11 +179,16 @@ test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilit�
   expect((await snapshot()).focus.activationVersion).toBe(4);
 });
 
-test('«Prossimo nodo» con una prova aperta: «Non lo so» al cambio, esito segnalato sul nodo lasciato e ritrovato dopo il ricaricamento', async ({ page }) => {
+let exerciseId = '';
+
+test('una prova resta aperta sul nodo di partenza', async () => {
   const { workId } = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: `${start}-target`, level: 1 });
   await expect.poll(async () => (await snapshot()).exercisePreparations?.find((entry) => entry.workId === workId)?.status, { timeout: 30_000 }).toBe('admitted');
-  const { refs: { exerciseId } } = await client.administerExercise(projectId, { commandId: newCommandId(), targetId: `${start}-target`, level: 1 });
-  await page.reload();
+  exerciseId = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: `${start}-target`, level: 1 })).refs.exerciseId!;
+  expect((await client.getExercise(projectId, exerciseId)).phase).toBe('awaiting_answer');
+});
+
+test('«Prossimo nodo» con la prova aperta: «Non lo so» al cambio e segno discreto sul nodo lasciato', async ({ page }) => {
   await page.getByRole('button', { name: 'Apri conversazione' }).click();
   const screen = screenOf(page);
   await expect(screen.getByTestId('study-active-node')).toHaveText(`Nodo attivo: ${titles[start]}`);
@@ -196,7 +202,7 @@ test('«Prossimo nodo» con una prova aperta: «Non lo so» al cambio, esito seg
   expect((await snapshot()).focus.activationVersion).toBe(5);
 
   // The «Non lo so» outcome concludes on the suspended session: the focus stays, the left node gets a discreet mark.
-  await expect.poll(async () => (await client.getExercise(projectId, exerciseId!)).phase, { timeout: 30_000 }).toBe('evaluated');
+  await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 30_000 }).toBe('evaluated');
   await expect.poll(async () => (await snapshot()).focus.sessions.find((session) => session.sessionId === sessions[start])?.outcomesToSee).toEqual([exerciseId]);
   expect((await snapshot()).focus.activeSessionId).toBe(sessions[other]);
   const mini = screen.getByRole('region', { name: 'Mappa ridotta' });
@@ -204,9 +210,10 @@ test('«Prossimo nodo» con una prova aperta: «Non lo so» al cambio, esito seg
   await expect(screen.getByTestId('study-active-node')).toHaveText(`Nodo attivo: ${titles[other]}`);
   await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
   await expect(nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile, 1 esito da vedere` })).toBeVisible();
+});
 
-  // Recovery from the snapshot shows the same confirmed state.
-  await page.reload();
+test('dopo il ricaricamento lo snapshot mostra lo stesso nodo attivo e il segno sparisce alla ripresa', async ({ page }) => {
+  const screen = screenOf(page);
   await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo ${other}.`);
   await expect(nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile, 1 esito da vedere` })).toBeVisible();
   await nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile, 1 esito da vedere` }).click();
