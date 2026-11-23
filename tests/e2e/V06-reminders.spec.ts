@@ -11,6 +11,7 @@ test('offers the reminder only on an available channel and explains in Diagnosti
   await page.getByTestId('bootstrap-submit').click();
   await page.waitForURL('/');
   await page.getByTestId('telemetry-choice-submit').click();
+  await expect(page.getByRole('heading', { name: 'Inizia un progetto' })).toBeVisible();
 
   const preferences = async () => page.evaluate(async () => (await fetch('/api/account/reminder-preferences')).json() as Promise<{ enabled: boolean; availableChannels: string[] }>);
   await expect.poll(preferences).toMatchObject({ enabled: false, availableChannels: [] });
