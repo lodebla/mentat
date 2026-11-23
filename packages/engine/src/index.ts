@@ -2,8 +2,8 @@ export { fixedClock, systemClock } from './clock';
 export type { Clock } from './clock';
 export { orderReviewQueue, planReviewQueue, planWithinBudget } from './budget';
 export type { BudgetCandidate, BudgetPlan, OrderedReviewCandidate, ReviewQueueCandidate } from './budget';
-export { composeReviewPlan, DEFAULT_REVIEW_DURATION_MINUTES, REVIEW_PLAN_RULES_VERSION, reviewPlanDay } from './review-plan';
-export type { ComposedReviewPlan, ComposeReviewPlanInput, ReviewNeedFact, ReviewPlanCandidate, ReviewPlanItem, ReviewReason } from './review-plan';
+export { composeReviewPlan, DEFAULT_REVIEW_DURATION_MINUTES, QUICK_REVIEW_SECONDS, REVIEW_PLAN_RULES_VERSION, reviewPlanDay, selectContinuationReview, selectQuickReview } from './review-plan';
+export type { ComposedReviewPlan, ComposeReviewPlanInput, ReviewNeedFact, ReviewPlanCandidate, ReviewPlanItem, ReviewReason, ReviewSelection } from './review-plan';
 export { calculateReturnPlan, RETURN_PLAN_VERSION } from './pause';
 export type {
   CalculateReturnPlanInput,
@@ -95,7 +95,7 @@ export { attachmentPlaceholder, planCompaction, renderSummaryText, summaryProse 
 export type { CompactionEntry, RelevanceNote, SummaryAttachment, SummaryAttachmentStatus, SummaryKind } from './context-summary';
 export { historyExcerpt, searchTerms } from './history-search';
 export { compareRepositoryCodeRef, validateRepositoryCodeRef } from './repository-references';
-export type { CodeRef, CodeRefComparison, CodeRefValidation } from './repository-references';
+export type { CodeRef, CodeRefComparison, CodeRefValidation, RepositoryReferenceSnapshot } from './repository-references';
 export { calculateRoadmapPatch, performanceConcepts, renewCodeLinkedTargets, validateRoadmap } from './roadmap';
 export { layoutRoadmapMap } from './roadmap-map';
 export type { MapConcept } from './roadmap-map';
