@@ -1143,6 +1143,16 @@ export const RephraseTutorEntryRequestSchema = Type.Object({
 export type RephraseTutorEntryRequest = Static<typeof RephraseTutorEntryRequestSchema>;
 /** Control values of an interactive chart: the learner's slider positions and menu choices. */
 export const ChartControlValuesSchema = Type.Record(Type.String({ minLength: 1, maxLength: 100 }), Type.Union([Type.Number(), Type.String({ maxLength: 200 }), Type.Boolean()]), { minProperties: 1, maxProperties: 3 });
+export const ArtifactReportReasonSchema = Type.Union([Type.Literal('wrong'), Type.Literal('not_working')]);
+export type ArtifactReportReason = Static<typeof ArtifactReportReasonSchema>;
+const ArtifactOutcomeInput = { commandId: UuidV7Schema, artifactId: UuidSchema, version: Type.Integer({ minimum: 1 }) };
+
+/** Future Quality telemetry may copy counts, never a report's optional pedagogical text. */
+export const ArtifactReportCountsSchema = Type.Object({
+  wrong: Type.Integer({ minimum: 0 }),
+  notWorking: Type.Integer({ minimum: 0 }),
+}, { additionalProperties: false });
+
 export const RecordArtifactInteractionRequestSchema = Type.Union([
   Type.Object({
     commandId: UuidV7Schema,
@@ -1162,12 +1172,18 @@ export const RecordArtifactInteractionRequestSchema = Type.Union([
     /** The option chosen in a prediction, counted from 1. The first confirmed choice is final. */
     choice: Type.Integer({ minimum: 1, maximum: 5 }),
   }, { additionalProperties: false }),
+  Type.Object({ ...ArtifactOutcomeInput, kind: Type.Literal('displayed') }, { additionalProperties: false }),
+  Type.Object({ ...ArtifactOutcomeInput, kind: Type.Literal('browser_failure') }, { additionalProperties: false }),
+  Type.Object({ ...ArtifactOutcomeInput, kind: Type.Literal('report'),
+    value: Type.Object({ reason: ArtifactReportReasonSchema, text: Type.Optional(Type.String({ maxLength: 2_000 })) }, { additionalProperties: false }),
+  }, { additionalProperties: false }),
 ]);
 export const RecordArtifactInteractionReceiptSchema = Type.Object({
   ...CompletedReceiptSchema.properties,
   step: Type.Optional(Type.Integer({ minimum: 1 })),
   choice: Type.Optional(Type.Integer({ minimum: 1 })),
   values: Type.Optional(ChartControlValuesSchema),
+  message: Type.Optional(Type.String()),
   /** Version of the `ArtifactEvent` that now holds the artifact state. */
   version: Type.Integer({ minimum: 1 }),
 }, { additionalProperties: false });
@@ -1194,7 +1210,8 @@ export type ChartControlView = Static<typeof ChartControlSchema>;
 export const StaticArtifactSchema = Type.Object({
   artifactId: UuidSchema,
   type: Type.Union([Type.Literal('diagram'), Type.Literal('chart'), Type.Literal('interactive_chart')]),
-  status: Type.Union([Type.Literal('pending'), Type.Literal('ready'), Type.Literal('fallback'), Type.Literal('retired')]),
+  status: Type.Union([Type.Literal('pending'), Type.Literal('ready'), Type.Literal('fallback'), Type.Literal('retired'), Type.Literal('broken'), Type.Literal('reported')]),
+  artifactVersion: Type.Optional(Type.Integer({ minimum: 1 })),
   replacesArtifactId: Type.Optional(UuidSchema),
   source: Type.Optional(Type.String()),
   svg: Type.Optional(Type.String()),
@@ -1217,7 +1234,8 @@ export const TutorBlockSchema = Type.Union([
   Type.Object({
     artifactId: UuidSchema,
     type: Type.Literal('steps'),
-    status: Type.Literal('ready'),
+    status: Type.Union([Type.Literal('ready'), Type.Literal('reported')]),
+    artifactVersion: Type.Optional(Type.Integer({ minimum: 1 })),
     semanticSummary: Type.String(),
     steps: Type.Array(Type.Object({
       text: Type.String(),
@@ -1230,7 +1248,8 @@ export const TutorBlockSchema = Type.Union([
   Type.Object({
     artifactId: UuidSchema,
     type: Type.Literal('compare'),
-    status: Type.Literal('ready'),
+    status: Type.Union([Type.Literal('ready'), Type.Literal('reported')]),
+    artifactVersion: Type.Optional(Type.Integer({ minimum: 1 })),
     semanticSummary: Type.String(),
     alternatives: Type.Array(Type.String(), { minItems: 2, maxItems: 4 }),
     criteria: Type.Array(Type.String(), { minItems: 2, maxItems: 6 }),
@@ -1240,7 +1259,8 @@ export const TutorBlockSchema = Type.Union([
   Type.Object({
     artifactId: UuidSchema,
     type: Type.Literal('predict'),
-    status: Type.Literal('ready'),
+    status: Type.Union([Type.Literal('ready'), Type.Literal('reported')]),
+    artifactVersion: Type.Optional(Type.Integer({ minimum: 1 })),
     /** Before the choice the description covers only question and options; the result is never in it. */
     semanticSummary: Type.String(),
     question: Type.String(),

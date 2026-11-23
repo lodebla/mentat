@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import type { RecordArtifactInteractionRequest } from '@mentat/contract';
 import type { CodeRef } from '@mentat/engine';
 import { isSliderPosition } from '../../artifacts/src/slider-grid';
 import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { createRepositoryReader } from './repository-tools';
 import { requestStaticArtifacts } from './static-artifacts';
 import { readConversation } from './tutor-conversation';
+import { ARTIFACT_CONTENT_VERSION } from './tutor-artifact-reuse';
 
 type DiagramRequest = { type: 'diagram' | 'chart' | 'interactive_chart'; goal: string; codeRefs?: readonly CodeRef[] };
 /** The contents of a Mentat block as the Tutor wrote them, already checked against the catalogue limits. */
@@ -72,7 +74,59 @@ export type ArtifactInteraction = { step: number; values?: undefined; choice?: u
  * the Tutor and never evidence. The first confirmed choice of a prediction is final: the same choice again is
  * acknowledged without a new event, a different one is refused with a conflict and never overwrites it.
  */
-export async function recordArtifactInteraction(pool: Pool, input: { accountId: string; projectId: string; commandId: string; artifactId: string; now: Date } & ArtifactInteraction): Promise<CommandOutcome> {
+type OutcomeInput = Extract<RecordArtifactInteractionRequest, { kind: string }>;
+type InteractionScope = { accountId: string; projectId: string; now: Date };
+const REPORT_ACKNOWLEDGEMENT = 'Grazie, non lo userò più';
+
+async function recordDisplayOutcome(pool: Pool, input: InteractionScope & OutcomeInput): Promise<CommandOutcome> {
+  const { accountId, projectId, commandId, artifactId, now, kind, version } = input;
+  const value = kind === 'report' ? { reason: input.value.reason, ...(input.value.text?.trim() ? { text: input.value.text.trim() } : {}) } : {};
+  return runCommand(pool, { accountId, projectId, commandId, commandType: 'record_artifact_interaction', payload: { artifactId, kind, version, value }, now }, async (scope) => {
+    if (version !== ARTIFACT_CONTENT_VERSION) return { kind: 'invalid_request', message: 'This artifact version was not published.' };
+    const found = await scope.client.query<{ session_id: string; visual: boolean }>(
+      `WITH active AS (
+         SELECT id FROM learning_sessions WHERE project_id=$2 AND account_id=$3 AND status='active'
+       ), uses AS (
+         SELECT r.static_id, r.block_id FROM tutor_artifact_reuses r JOIN tutor_entries e ON e.id=r.entry_id JOIN active a ON a.id=e.session_id
+       )
+       SELECT a.id AS session_id, true AS visual FROM static_artifacts s CROSS JOIN active a
+       WHERE s.id=$1 AND s.project_id=$2 AND s.status='ready' AND s.retired_at IS NULL
+         AND (s.session_id=a.id OR EXISTS (SELECT 1 FROM uses WHERE static_id=s.id OR block_id=s.block_id))
+         AND NOT EXISTS (SELECT 1 FROM tutor_blocks b WHERE b.id=s.block_id AND (
+           b.type='predict' AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='prediction_chosen')
+           OR b.type='steps' AND s.step_index IS DISTINCT FROM COALESCE((SELECT (x.value->>'step')::int-1
+             FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='step_reached' ORDER BY x.version DESC LIMIT 1), 0)))
+       UNION ALL
+       SELECT a.id, false FROM tutor_blocks b CROSS JOIN active a
+       WHERE b.id=$1 AND b.project_id=$2 AND (b.session_id=a.id OR EXISTS (SELECT 1 FROM uses WHERE block_id=b.id))`,
+      [artifactId, projectId, accountId]);
+    const artifact = found.rows[0];
+    if (!artifact) return { kind: 'not_found' };
+    if (!artifact.visual && kind === 'browser_failure') return { kind: 'invalid_request', message: 'Only a graphic can fail to render.' };
+    const column = artifact.visual ? 'chart_id' : 'artifact_id';
+    const prior = await scope.client.query<{ kind: string; version: number }>(
+      `SELECT kind, version FROM artifact_events WHERE ${column}=$1 AND
+        (kind IN ('report','browser_failure') OR (kind=$2 AND presentation_session_id=$3)) ORDER BY version DESC LIMIT 1`,
+      [artifactId, kind, artifact.session_id]);
+    const existing = prior.rows[0];
+    if (existing && existing.kind !== kind) return { kind: 'invalid_request', message: 'This artifact can no longer be used.' };
+    const recorded = existing ?? (await scope.client.query<{ version: number }>(
+      `INSERT INTO artifact_events (id, ${column}, project_id, version, kind, value, created_at, content_version, presentation_session_id, display_state)
+       SELECT $1,$2,$3,COALESCE(max(version),0)+1,$4,$5::jsonb,$6,$7,$8,$9 FROM artifact_events WHERE ${column}=$2 RETURNING version`,
+      [randomUUID(), artifactId, projectId, kind, JSON.stringify(value), now, version, artifact.session_id,
+        kind === 'browser_failure' ? 'not_displayed' : 'displayed'])).rows[0]!;
+    const refs = { projectId, sessionId: artifact.session_id, artifactId };
+    const appended = await appendProjectEvent(scope.client, { projectId, sessionId: artifact.session_id, type: 'conversation_updated', now, causedBy: commandId,
+      refs, data: await readConversation(scope.client, projectId, artifact.session_id) });
+    const receipt = { status: 'completed', commandId, projectId, refs, seq: appended.seq, completedAt: now.toISOString(), version: recorded.version,
+      ...(kind === 'report' ? { message: REPORT_ACKNOWLEDGEMENT } : {}) };
+    await storeCommand(scope, receipt, appended.seq, null);
+    return { kind: 'completed', receipt, queueWorkId: null };
+  });
+}
+
+export async function recordArtifactInteraction(pool: Pool, input: InteractionScope & (OutcomeInput | ({ commandId: string; artifactId: string } & ArtifactInteraction))): Promise<CommandOutcome> {
+  if ('kind' in input) return recordDisplayOutcome(pool, input);
   const { accountId, projectId, commandId, artifactId, now } = input;
   const payload = input.values !== undefined ? { artifactId, values: input.values } : input.choice !== undefined ? { artifactId, choice: input.choice } : { artifactId, step: input.step };
   return runCommand(pool, { accountId, projectId, commandId, commandType: 'record_artifact_interaction', payload, now }, async (scope) => {
@@ -84,6 +138,7 @@ export async function recordArtifactInteraction(pool: Pool, input: { accountId: 
         `SELECT s.session_id, s.type, s.status, s.fixed_fallback, s.controls FROM static_artifacts s
          JOIN projects p ON p.id=s.project_id WHERE s.id=$1 AND s.project_id=$2 AND p.account_id=$3
            AND s.retired_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.chart_id=s.id AND x.kind IN ('report','browser_failure'))
            AND NOT EXISTS (SELECT 1 FROM tutor_blocks b WHERE b.id=s.block_id AND b.type='predict'
              AND NOT EXISTS (SELECT 1 FROM artifact_events c WHERE c.artifact_id=b.id AND c.kind='prediction_chosen'))
          FOR UPDATE OF s`, [artifactId, projectId, accountId]);
@@ -100,7 +155,8 @@ export async function recordArtifactInteraction(pool: Pool, input: { accountId: 
                 (e.value->>'choice')::int AS chosen, e.version AS chosen_version
          FROM tutor_blocks b JOIN projects p ON p.id=b.project_id
          LEFT JOIN artifact_events e ON e.artifact_id=b.id AND e.kind='prediction_chosen'
-         WHERE b.id=$1 AND b.project_id=$2 AND p.account_id=$3 FOR UPDATE OF b`, [artifactId, projectId, accountId]);
+         WHERE b.id=$1 AND b.project_id=$2 AND p.account_id=$3
+           AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='report') FOR UPDATE OF b`, [artifactId, projectId, accountId]);
       const row = block.rows[0];
       if (!row) return { kind: 'not_found' };
       sessionId = row.session_id;
@@ -119,9 +175,9 @@ export async function recordArtifactInteraction(pool: Pool, input: { accountId: 
     if ('existing' in event) version = event.existing;
     else {
       const recorded = await scope.client.query<{ version: number }>(
-        `INSERT INTO artifact_events (id, ${event.column}, project_id, version, kind, value, created_at)
-         SELECT $1, $2, $3, COALESCE(max(version),0)+1, $6::text, $4::jsonb, $5 FROM artifact_events WHERE ${event.column}=$2 RETURNING version`,
-        [randomUUID(), artifactId, projectId, JSON.stringify(event.value), now, event.kind]);
+        `INSERT INTO artifact_events (id, ${event.column}, project_id, version, kind, value, created_at, presentation_session_id)
+         SELECT $1, $2, $3, COALESCE(max(version),0)+1, $6::text, $4::jsonb, $5, $7 FROM artifact_events WHERE ${event.column}=$2 RETURNING version`,
+        [randomUUID(), artifactId, projectId, JSON.stringify(event.value), now, event.kind, sessionId]);
       version = recorded.rows[0]!.version;
     }
     // Every recording leaves an event of the session, so a targeted erasure also reaches the command receipt.
