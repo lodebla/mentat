@@ -46,9 +46,9 @@ test('asks for the push permission on request, states a refusal, and offers push
   await pushControl.getByRole('button', { name: 'Attiva le notifiche push' }).click();
   await expect.poll(preferences).toMatchObject({ availableChannels: ['push'], push: { permission: 'granted', subscribed: true } });
   await expect(pushControl.getByText('Notifiche push attive per il tuo account.')).toBeVisible();
+  await reminder.getByRole('checkbox', { name: 'Ricordamelo alle' }).check();
   const pushChoice = reminder.getByRole('radio', { name: 'Notifica push' });
   await expect(pushChoice).toBeEnabled();
-  await reminder.getByRole('checkbox', { name: 'Ricordamelo alle' }).check();
   await pushChoice.check();
   await reminder.getByRole('button', { name: 'Salva il promemoria' }).click();
   await expect.poll(preferences).toMatchObject({ enabled: true, channel: 'push' });
