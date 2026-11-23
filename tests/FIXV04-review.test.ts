@@ -366,6 +366,8 @@ describe('FIXV04: review facts stay readable and public, offers have no effect b
     expect(removed.rowCount).toBe(1);
     expect(Number(removed.rows[0]!.seq)).toBe((await client.getProject(projectId)).asOfSeq + 1);
     const planId = removed.rows[0]!.refs.planId;
+    // The version was never marked published either: the stop came before its facts.
+    await database!.pool.query('UPDATE review_plans SET facts_published_at = NULL WHERE id = $1', [planId]);
 
     await travel(1);
     await planOf();

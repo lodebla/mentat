@@ -148,28 +148,36 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan }: { snaps
       {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} />}
       <button type="button" disabled={busy || current?.state === 'current'} onClick={() => next(activeReview)}>Prossimo ripasso</button>
     </>;
-  } else if (activeReview) {
-    const group = (state: string) => activeReview.items.filter((item) => item.state === state);
-    const groups = [['Verificati', group('verified')], ['Non misurati', group('not_measured')], ['Non fatti', group('not_done')]] as const;
-    body = <section aria-label="Review di oggi fatte">
-      <h3>Review di oggi fatte</h3>
-      {groups.map(([label, items]) => items.length > 0 && <div key={label}>
-        <h4>{label}</h4>
-        <ul aria-label={label}>{items.map((item) => <li key={item.targetId}>{statement(item.targetId)}</li>)}</ul>
-      </div>)}
-      {group('verified').length === 0 && <p>Nessun obiettivo verificato in questa review.</p>}
-      <p id={`review-more-note-${projectId}`}>Ripassare ancora supera il tempo di review di oggi: lo scegli tu, nulla parte da solo.</p>
-      <button type="button" disabled={busy} aria-describedby={`review-more-note-${projectId}`} onClick={() => reviewMore(activeReview)}>Ripassa ancora</button>
-    </section>;
-  } else if (proposal?.status === 'proposed' || proposal?.status === 'started') {
-    body = <>
+  } else {
+    // The plan's own review of the project can start whenever none of its reviews is going: also after a quick session or a
+    // continuation, which hold no share of the plan.
+    const planStart = proposal?.status === 'proposed' || proposal?.status === 'started' ? <>
       <button type="button" disabled={busy} onClick={() => start()}>
         {proposal.status === 'started' ? 'Riprendi la review di oggi' : `Inizia la review · circa ${Math.max(1, Math.ceil(proposal.estimatedSeconds / 60))} min`}
       </button>
       {openExerciseId && <button type="button" disabled={busy} onClick={() => start(openExerciseId)}>Rispondo «Non lo so» e inizio la review</button>}
-    </>;
-  } else if (proposal?.status === 'completed') {
-    body = <p>Review di oggi fatte.</p>;
+    </> : null;
+    if (activeReview) {
+      const group = (state: string) => activeReview.items.filter((item) => item.state === state);
+      const groups = [['Verificati', group('verified')], ['Non misurati', group('not_measured')], ['Non fatti', group('not_done')]] as const;
+      body = <>
+        <section aria-label="Review di oggi fatte">
+          <h3>Review di oggi fatte</h3>
+          {groups.map(([label, items]) => items.length > 0 && <div key={label}>
+            <h4>{label}</h4>
+            <ul aria-label={label}>{items.map((item) => <li key={item.targetId}>{statement(item.targetId)}</li>)}</ul>
+          </div>)}
+          {group('verified').length === 0 && <p>Nessun obiettivo verificato in questa review.</p>}
+          <p id={`review-more-note-${projectId}`}>Ripassare ancora supera il tempo di review di oggi: lo scegli tu, nulla parte da solo.</p>
+          <button type="button" disabled={busy} aria-describedby={`review-more-note-${projectId}`} onClick={() => reviewMore(activeReview)}>Ripassa ancora</button>
+        </section>
+        {activeReview.mode !== 'ordinary' && planStart}
+      </>;
+    } else if (planStart) {
+      body = planStart;
+    } else if (proposal?.status === 'completed') {
+      body = <p>Review di oggi fatte.</p>;
+    }
   }
   if (!body && !message) return null;
   return (

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ProjectSnapshot, ReviewPlanView } from '@mentat/contract';
+import type { ProjectSnapshot, ReviewMode, ReviewPlanView } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 
 interface TodayProject {
@@ -9,8 +9,21 @@ interface TodayProject {
   readonly topic: string;
 }
 
+/** A command «Oggi» sends to open a review session: the plan's start, the quick session, or the continuation of a parent session. */
+type ReviewCommand =
+  | { readonly kind: 'start' }
+  | { readonly kind: 'quick' }
+  | { readonly kind: 'continue'; readonly parentSessionId: string };
+
 const minutes = (seconds: number): number => Math.max(1, Math.ceil(seconds / 60));
 const reviewCount = (count: number): string => (count === 1 ? '1 review' : `${count} review`);
+
+/** How a review session of each mode is named in the list of open sessions, and in the name of its «Riprendi». */
+const modeNames: Record<ReviewMode, { readonly noun: string; readonly suspended: string; readonly active: string; readonly resume: string }> = {
+  ordinary: { noun: 'review', active: 'attiva', suspended: 'sospesa', resume: 'la review sospesa' },
+  quick: { noun: 'sessione lampo', active: 'attiva', suspended: 'sospesa', resume: 'la sessione lampo' },
+  voluntary: { noun: 'ripasso in più', active: 'attivo', suspended: 'sospeso', resume: 'il ripasso in più' },
+};
 
 function refusal(error: unknown): { readonly code: string; readonly conflictType: string | null; readonly factId: string | null } | null {
   if (!(error instanceof MentatApiError)) return null;
@@ -20,9 +33,10 @@ function refusal(error: unknown): { readonly code: string; readonly conflictType
 
 /**
  * V04, «Oggi»: the plan of the day within the budget, grouped by project in the plan's order, with the number of reviews, the estimate
- * and «Inizia»; the quick session of two minutes on the project at the head of the plan; the sessions open or suspended, reachable; the
- * empty queue and the missing exercises said in words. No backlog, debt, score or streak. It reads the learner's plan and reads it
- * again when the page turns visible or a project fact moves; the session itself runs in the project, which both «Inizia» lead to.
+ * and «Inizia»; the quick session of two minutes on the project at the head of the plan; the sessions open or suspended, reachable, a
+ * suspended review session resumed by the command of its mode; the empty queue, the reviews longer than the day's time and the missing
+ * exercises said in words. No backlog, debt, score or streak. It reads the learner's plan and reads it again when the page turns visible
+ * or a project fact moves, keeping only the latest reading; the session itself runs in the project, which every start leads to.
  */
 export function TodayPlan({ client, projects, snapshots, onStarted }: {
   client: MentatClient;
@@ -35,14 +49,19 @@ export function TodayPlan({ client, projects, snapshots, onStarted }: {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   // The exercise of the session being left, when the learner must choose «Non lo so» before a review can start.
-  const [openExercise, setOpenExercise] = useState<{ readonly projectId: string; readonly exerciseId: string; readonly command: 'start' | 'quick' } | null>(null);
+  const [openExercise, setOpenExercise] = useState<{ readonly projectId: string; readonly exerciseId: string; readonly command: ReviewCommand } | null>(null);
   const pending = useRef<{ readonly key: string; readonly commandId: string } | null>(null);
   const topicOf = useCallback((projectId: string) => projects.find((project) => project.projectId === projectId)?.topic ?? 'Progetto', [projects]);
   // The facts of every project move the plan: its reading follows the sum of what the tab knows of them.
   const revision = [...snapshots.values()].reduce((sum, snapshot) => sum + snapshot.asOfSeq, 0);
 
+  // Readings may answer out of order: only the latest one asked for is shown, so an older plan never replaces a newer one.
+  const latestRequest = useRef(0);
   const load = useCallback(() => {
-    void client.getReviewPlan().then((next) => { setPlan(next); setUnavailable(false); }).catch(() => setUnavailable(true));
+    const request = ++latestRequest.current;
+    void client.getReviewPlan()
+      .then((next) => { if (request === latestRequest.current) { setPlan(next); setUnavailable(false); } })
+      .catch(() => { if (request === latestRequest.current) setUnavailable(true); });
   }, [client]);
   useEffect(load, [load, revision]);
   useEffect(() => {
@@ -51,18 +70,23 @@ export function TodayPlan({ client, projects, snapshots, onStarted }: {
     return () => document.removeEventListener('visibilitychange', visible);
   }, [load]);
 
-  const run = async (
-    key: string,
-    projectId: string,
-    send: (commandId: string) => Promise<{ readonly outcome?: string; readonly message?: string }>,
-    command: 'start' | 'quick',
-  ) => {
+  const send = (projectId: string, command: ReviewCommand, commandId: string, dontKnowExerciseId: string | undefined): Promise<{ readonly outcome?: string; readonly message?: string }> => {
+    const consent = dontKnowExerciseId ? { dontKnowExerciseId } : {};
+    if (command.kind === 'quick') return client.startQuickReview(projectId, { commandId, ...consent });
+    if (command.kind === 'continue') return client.continueReview(projectId, { commandId, reviewSessionId: command.parentSessionId, ...consent });
+    return client.startReview(projectId, { commandId, expectedPlanVersion: plan!.version, ...consent }).then(() => ({}));
+  };
+
+  const run = async (projectId: string, command: ReviewCommand, dontKnowExerciseId?: string) => {
+    if (!plan) return;
+    const target = command.kind === 'continue' ? command.parentSessionId : command.kind === 'start' ? String(plan.version) : '';
+    const key = `${command.kind}:${projectId}:${target}:${dontKnowExerciseId ?? ''}`;
     const commandId = pending.current?.key === key ? pending.current.commandId : newCommandId();
     pending.current = { key, commandId };
     setBusy(true);
     setMessage('');
     try {
-      const receipt = await send(commandId);
+      const receipt = await send(projectId, command, commandId, dontKnowExerciseId);
       pending.current = null;
       setOpenExercise(null);
       if (receipt.outcome === 'no_eligible_review') setMessage(receipt.message ?? 'Nessuna review da fare ora.');
@@ -82,25 +106,20 @@ export function TodayPlan({ client, projects, snapshots, onStarted }: {
     }
   };
 
-  const start = (projectId: string, dontKnowExerciseId?: string) => {
-    if (!plan) return;
-    void run(`start:${projectId}:${plan.version}:${dontKnowExerciseId ?? ''}`, projectId, (commandId) => client.startReview(projectId, {
-      commandId, expectedPlanVersion: plan.version, ...(dontKnowExerciseId ? { dontKnowExerciseId } : {}),
-    }).then(() => ({})), 'start');
-  };
-
   const quickProjectId = plan?.quickReviewProjectId;
-  const quick = (projectId: string, dontKnowExerciseId?: string) => {
-    void run(`quick:${projectId}:${dontKnowExerciseId ?? ''}`, projectId, (commandId) => client.startQuickReview(projectId, {
-      commandId, ...(dontKnowExerciseId ? { dontKnowExerciseId } : {}),
-    }), 'quick');
-  };
 
-  // Sessions the learner can reach: the active and the suspended ones; a review session only while its review is still going.
-  const open = [...snapshots.values()].flatMap((snapshot) => snapshot.focus.sessions
-    .filter((session) => (session.status === 'active' || session.status === 'suspended')
-      && (session.kind !== 'review' || (snapshot.review?.sessionId === session.sessionId && snapshot.review.status === 'started')))
-    .map((session) => ({ projectId: snapshot.projectId, topic: snapshot.topic, nodeId: session.nodeId, kind: session.kind, status: session.status, sessionId: session.sessionId })));
+  // Sessions the learner can reach: the study sessions active or suspended, and the review sessions of the day still going, whatever
+  // their mode, with the command that resumes a suspended one (a continuation through its parent session).
+  const open = [...snapshots.values()].flatMap((snapshot) => snapshot.focus.sessions.flatMap((session) => {
+    if (session.status !== 'active' && session.status !== 'suspended') return [];
+    const base = { projectId: snapshot.projectId, topic: snapshot.topic, nodeId: session.nodeId, status: session.status, sessionId: session.sessionId };
+    if (session.kind !== 'review') return [{ ...base, mode: null, command: null }];
+    const summary = plan?.sessions.find((entry) => entry.sessionId === session.sessionId && entry.status === 'active');
+    if (!summary) return [];
+    const command: ReviewCommand | null = summary.mode === 'ordinary' ? { kind: 'start' } : summary.mode === 'quick' ? { kind: 'quick' }
+      : summary.parentSessionId ? { kind: 'continue', parentSessionId: summary.parentSessionId } : null;
+    return [{ ...base, mode: summary.mode, command }];
+  }));
 
   return (
     <section aria-label="Oggi" data-testid="today-plan">
@@ -112,35 +131,40 @@ export function TodayPlan({ client, projects, snapshots, onStarted }: {
             <p data-testid="today-empty">
               {plan.emptyReason === 'no_exercises'
                 ? 'Oggi nessuna review è pronta: mancano esercizi per gli obiettivi da ripassare.'
-                : 'Oggi non c’è nessuna review da fare: la coda è vuota.'}
+                : plan.emptyReason === 'over_budget'
+                  ? 'Oggi nessuna review entra nel tempo che hai scelto per le review.'
+                  : 'Oggi non c’è nessuna review da fare: la coda è vuota.'}
             </p>
           ) : (
             <>
               <p>{`Piano di oggi: circa ${minutes(plan.totalEstimatedSeconds)} min su ${minutes(plan.budgetSeconds)} min di tempo per le review.`}</p>
               <ul aria-label="Piano di oggi per progetto">
-                {plan.projects.map((entry) => (
-                  <li key={entry.projectId} data-testid={`today-project-${entry.projectId}`}>
-                    <strong>{topicOf(entry.projectId)}</strong>
-                    {entry.status === 'completed'
-                      ? ' — review di oggi fatte'
-                      : ` — ${reviewCount(entry.items.length)} · circa ${minutes(entry.estimatedSeconds)} min`}
-                    {entry.status !== 'completed' && (
-                      <button type="button" disabled={busy} aria-label={`Inizia la review di ${topicOf(entry.projectId)}`} onClick={() => start(entry.projectId)}>
-                        {entry.status === 'started' ? 'Riprendi' : 'Inizia'}
-                      </button>
-                    )}
-                  </li>
-                ))}
+                {plan.projects.map((entry) => {
+                  const verb = entry.status === 'started' ? 'Riprendi' : 'Inizia';
+                  return (
+                    <li key={entry.projectId} data-testid={`today-project-${entry.projectId}`}>
+                      <strong>{topicOf(entry.projectId)}</strong>
+                      {entry.status === 'completed'
+                        ? ' — review di oggi fatte'
+                        : ` — ${reviewCount(entry.items.length)} · circa ${minutes(entry.estimatedSeconds)} min`}
+                      {entry.status !== 'completed' && (
+                        <button type="button" disabled={busy} aria-label={`${verb} la review di ${topicOf(entry.projectId)}`} onClick={() => void run(entry.projectId, { kind: 'start' })}>
+                          {verb}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </>
           )}
           {quickProjectId && (
             <p>
-              <button type="button" disabled={busy} onClick={() => quick(quickProjectId)}>Sessione lampo · 2 min</button>
+              <button type="button" disabled={busy} onClick={() => void run(quickProjectId, { kind: 'quick' })}>Sessione lampo · 2 min</button>
             </p>
           )}
           {openExercise && (
-            <button type="button" disabled={busy} onClick={() => (openExercise.command === 'quick' ? quick(openExercise.projectId, openExercise.exerciseId) : start(openExercise.projectId, openExercise.exerciseId))}>
+            <button type="button" disabled={busy} onClick={() => void run(openExercise.projectId, openExercise.command, openExercise.exerciseId)}>
               Rispondo «Non lo so» e inizio la review
             </button>
           )}
@@ -148,12 +172,21 @@ export function TodayPlan({ client, projects, snapshots, onStarted }: {
             <>
               <h3>Sessioni aperte</h3>
               <ul aria-label="Sessioni aperte o sospese">
-                {open.map((session) => (
-                  <li key={session.sessionId}>
-                    {`${session.topic} — ${session.kind === 'review' ? 'review' : 'sessione di studio'} ${session.status === 'active' ? 'attiva' : 'sospesa'} sul nodo ${session.nodeId} `}
-                    <a href={`#project-${session.projectId}`} aria-label={`Apri ${session.topic}`}>Apri</a>
-                  </li>
-                ))}
+                {open.map((session) => {
+                  const names = session.mode ? modeNames[session.mode] : null;
+                  const described = names
+                    ? `${names.noun} ${session.status === 'active' ? names.active : names.suspended}`
+                    : `sessione di studio ${session.status === 'active' ? 'attiva' : 'sospesa'}`;
+                  const command = session.status === 'suspended' ? session.command : null;
+                  return (
+                    <li key={session.sessionId}>
+                      {`${session.topic} — ${described} sul nodo ${session.nodeId} `}
+                      {names && command
+                        ? <button type="button" disabled={busy} aria-label={`Riprendi ${names.resume} di ${session.topic}`} onClick={() => void run(session.projectId, command)}>Riprendi</button>
+                        : <a href={`#project-${session.projectId}`} aria-label={`Apri ${session.topic}`}>Apri</a>}
+                    </li>
+                  );
+                })}
               </ul>
             </>
           )}
