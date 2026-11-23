@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, ReviewPlanView, Session, TesterViewState } from '@mentat/contract';
+import type { NextNodeRequest, ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, ReviewPlanView, Session, TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
@@ -134,6 +134,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [resumeRequest, setResumeRequest] = useState<{ projectId: string; exerciseId: string; nonce: number } | null>(null);
   const [reviewFocus, setReviewFocus] = useState<{ projectId: string; plan: ReviewPlanView }>();
   const [leaving, setLeaving] = useState<{ projectId: string; nodeId: string; sessionId?: string; access?: 'recommendation' | 'learner_request'; exerciseId: string; expectedActivationVersion: number } | null>(null);
+  // «Parti da qui» opens the study view when the confirmed focus reaches `atVersion` on that node, never from the command's answer.
+  const [studyRequest, setStudyRequest] = useState<{ projectId: string; nodeId: string; atVersion: number } | null>(null);
   const [topic, setTopic] = useState('');
   const [expectedKnowledge, setExpectedKnowledge] = useState('');
   const [expectedCapabilities, setExpectedCapabilities] = useState('');
@@ -678,6 +680,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     return outcome;
   }
 
+  /** The one entry of every Roadmap action into the shared node change: a suspended study session of the node is resumed, never duplicated. */
+  function chooseNode(snapshot: ProjectSnapshot, nodeId: string, access?: 'recommendation' | 'learner_request', next?: Omit<NextNodeRequest, 'commandId'>, onConfirmation?: (message: string) => void): Promise<string> {
+    const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended' && session.kind === 'study');
+    return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access, next?.dontKnowExerciseId, next?.expectedActivationVersion, onConfirmation);
+  }
+
   function submitNodeFocus(event: FormEvent<HTMLFormElement>, projectId: string) {
     event.preventDefault();
     void changeFocus(projectId, nodeIds.get(projectId) ?? '');
@@ -977,14 +985,19 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
-                    <PretestPanel snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} client={client} onReload={applySnapshot} onChoose={(nodeId, access) => {
-                      const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
-                      return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
+                    <PretestPanel snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} client={client} onReload={applySnapshot} onChoose={(nodeId, access, startHere, onConfirmation) => {
+                      const { activationVersion, activeSessionId, sessions } = snapshot.focus;
+                      // The node already being studied is not activated again: its study view opens.
+                      if (sessions.find((session) => session.sessionId === activeSessionId)?.nodeId === nodeId) {
+                        setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: activationVersion });
+                        return Promise.resolve('');
+                      }
+                      if (startHere) setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: activationVersion + 1 });
+                      return chooseNode(snapshot, nodeId, access, undefined, onConfirmation);
                     }} />
-                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null} onChoose={(nodeId, access, next, onConfirmation) => {
-                      const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended' && session.kind === 'study');
-                      return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access, next?.dontKnowExerciseId, next?.expectedActivationVersion, onConfirmation);
-                    }} onReview={setReviewFocus} />
+                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null}
+                      study={studyRequest?.projectId === snapshot.projectId ? studyRequest : null} onStudyHandled={() => setStudyRequest(null)}
+                      onChoose={(nodeId, access, next, onConfirmation) => chooseNode(snapshot, nodeId, access, next, onConfirmation)} onReview={setReviewFocus} />
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
                       <h3>Informazioni sul percorso</h3>
