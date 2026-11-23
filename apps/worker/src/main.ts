@@ -384,7 +384,12 @@ async function main(): Promise<void> {
   for (const queue of [repositoryImportQueue, repositoryInteractiveImportQueue]) {
     await boss.work<CreateProjectJob>(queue, { localConcurrency: slots.capacity }, async ([job]) => {
       if (job?.data && typeof job.data.workId === 'string') {
-        await slots.run({ jobId: job.id, type: 'import_repository', interactive: queue === repositoryInteractiveImportQueue, workId: job.data.workId }, () => processRepositoryImport(database, vault, () => clock.now(), job.data.workId));
+        const { workId } = job.data;
+        // Updates already delivered before the queue split still need interactive slots.
+        const interactive = queue === repositoryInteractiveImportQueue || (await database.pool.query(
+          "SELECT 1 FROM repository_imports WHERE work_id=$1 AND purpose='update'", [workId],
+        )).rows.length !== 0;
+        await slots.run({ jobId: job.id, type: 'import_repository', interactive, workId }, () => processRepositoryImport(database, vault, () => clock.now(), workId));
       }
     });
   }
