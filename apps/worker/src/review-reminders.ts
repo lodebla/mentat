@@ -42,7 +42,7 @@ let transport: { readonly url: string; readonly transporter: Transporter } | nul
  */
 const SMTP_TIMEOUTS = { connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 60_000 } as const;
 
-async function sendReminderEmail(to: string, environment: NodeJS.ProcessEnv): Promise<void> {
+export async function sendReminderEmail(to: string, environment: NodeJS.ProcessEnv): Promise<void> {
   const smtp = smtpConfiguration(environment);
   if (!smtp) throw new Error('Email delivery is not configured.');
   if (transport?.url !== smtp.url) transport = { url: smtp.url, transporter: createTransport({ url: smtp.url, ...SMTP_TIMEOUTS }) };
@@ -67,7 +67,7 @@ export async function scheduleReviewReminders(database: DatabaseConnection, boss
  * (name not resolved, connection refused or unreachable, connection or greeting timeout). Any other failure, such as a connection
  * closed or silent after the message was written, may follow a message the server already took.
  */
-function certainlyNotDelivered(error: unknown): boolean {
+export function certainlyNotDelivered(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
   const { code, responseCode, timeoutType, originalCode } = error as { code?: unknown; responseCode?: unknown; timeoutType?: unknown; originalCode?: unknown };
   if (typeof responseCode === 'number' && responseCode >= 400) return true;
