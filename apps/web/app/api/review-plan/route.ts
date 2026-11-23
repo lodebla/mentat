@@ -16,6 +16,7 @@ export async function GET(request: Request): Promise<Response> {
   const session = await authenticatedSession(runtimeState, request);
   if (!session) return errorResponse('unauthorized', 'Sign in to continue.', 401);
   const pool = runtimeState.database.pool;
-  await ensureReviewPlan(pool, { accountId: session.accountId, now: runtimeState.clock.now(), settings: reviewPlanSettings() });
-  return jsonResponse(await readReviewPlanView(pool, session.accountId));
+  const now = runtimeState.clock.now();
+  await ensureReviewPlan(pool, { accountId: session.accountId, now, settings: reviewPlanSettings() });
+  return jsonResponse(await readReviewPlanView(pool, session.accountId, now));
 }
