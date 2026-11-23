@@ -44,6 +44,7 @@ const ARTIFACT_B = 'snapshotB_05c8';
 const ARTIFACT_C = 'snapshotC_739b';
 let heldArtifact: { entered: boolean; release: PromiseWithResolvers<void> } | undefined;
 let artifactPath = 'src/changed.ts';
+let wholeArtifactFile = false;
 const previousRepositoryRoot = process.env.MENTAT_REPOSITORY_ROOT;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
@@ -125,7 +126,8 @@ const provider = createServer((request, response) => {
           ? { name: 'explain', args: { conceptId: 'foundation', intent: 'Spiegare', presentation: { message: 'La copia corrente contiene di nuovo il file.' } } }
           : { name: 'read_file', args: { path: EXCLUDED_PATH, startLine: 1, endLine: 1 } }
         : { name: 'explain', args: { conceptId: 'changed', intent: 'Spiegare', presentation: { message: 'Ecco il fattore.', artifacts: [{
-          type: 'diagram', goal: 'Spiega il calcolo aggiornato', codeRefs: [{ path: artifactPath, startLine: 1, endLine: 1 }],
+          type: 'diagram', goal: 'Spiega il calcolo aggiornato',
+          codeRefs: [wholeArtifactFile ? { path: artifactPath } : { path: artifactPath, startLine: 1, endLine: 1 }],
         }] } } };
     } else if (input.model === 'roadmap-model' && toolNames.includes('propose_roadmap')) {
       call = { name: 'propose_roadmap', args: roadmapProposal() };
@@ -322,6 +324,7 @@ beforeEach(() => {
   artifactInputs.length = 0;
   tutorInputs.length = 0;
   artifactPath = 'src/changed.ts';
+  wholeArtifactFile = false;
 });
 
 afterAll(async () => {
@@ -677,5 +680,41 @@ describe('FIXG18 repository updates across consecutive copies', () => {
     }, true);
     expect((await client.getRepositoryImportReport(id)).changeReport).toEqual({ previousSnapshotId: before.snapshotId, references: [] });
     expect(artifacts(await client.getProject(id)).find(({ artifactId }) => artifactId === original.artifactId)).toEqual(original);
+  });
+
+  it('FIX2G18: reports deletion of a renamed empty file even when another new file was not read', async () => {
+    artifactPath = 'a.txt';
+    wholeArtifactFile = true;
+    writeFileSync(join(source, artifactPath), '');
+    git('add', artifactPath);
+    git('commit', '-m', 'add an empty cited file');
+    const id = await approvedProject('Cancellazione di un file vuoto rinominato');
+    const original = await historicalArtifact(id);
+    const initialCopy = (await client.getRepositoryImportReport(id)).snapshotId;
+    expect(original.citations?.[0]).toMatchObject({ path: 'a.txt', snapshotId: initialCopy, content: '' });
+    expect(original.citations?.[0]?.startLine).toBeUndefined();
+
+    async function updateCopy(message: string) {
+      git('commit', '-m', message);
+      const commit = git('rev-parse', 'HEAD');
+      await client.updateRepository(id, { commandId: newCommandId() });
+      await readWhen(async () => (await client.getProject(id)).repositorySource?.snapshot.commit, commit);
+      return client.getRepositoryImportReport(id);
+    }
+
+    git('mv', 'a.txt', 'b.txt');
+    writeFileSync(join(source, 'z.txt'), 'This file is not empty.\n');
+    git('add', 'z.txt');
+    const renamed = await updateCopy('rename the empty file and add an unrelated file');
+    expect(renamed.changeReport).toEqual({ previousSnapshotId: initialCopy, references: [
+      { status: 'renamed', reference: { path: 'a.txt' }, updatedReference: { path: 'b.txt' } },
+    ] });
+    expect(artifacts(await client.getProject(id)).find(({ artifactId }) => artifactId === original.artifactId)).toEqual(original);
+
+    git('rm', 'b.txt');
+    const deleted = await updateCopy('delete only the renamed empty file');
+    expect(deleted.changeReport).toEqual({ previousSnapshotId: renamed.snapshotId, references: [
+      { status: 'deleted', reference: { path: 'b.txt' } },
+    ] });
   });
 });
