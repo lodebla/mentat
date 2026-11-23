@@ -74,8 +74,7 @@ async function openStudy(page: Page) {
   await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
   const dialog = page.getByRole('dialog', { name: 'Vista del percorso' });
   await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
-  await dialog.getByRole('button', { name: 'Indietro', exact: true }).click();
-  await page.getByRole('button', { name: 'Apri conversazione' }).click();
+  // R13: «Studia questo nodo» opens the study view at once.
   return page.getByRole('region', { name: 'Conversazione di studio' });
 }
 
