@@ -6,6 +6,7 @@ const messages: Record<string, string> = {
   misconfigured: 'Il servizio non è configurato correttamente. Contatta l’amministratore.',
   interrupted: 'La richiesta è stata interrotta. Riprova.',
   performances_changed: 'Le prestazioni sono cambiate durante la generazione. Riprova.',
+  repository_changed: 'La copia del repository è cambiata. Genera la roadmap dalla nuova copia.',
   stale: 'I dati sono cambiati in un’altra scheda. Aggiorna la pagina e riprova.',
   conflict: 'La richiesta è in conflitto con lo stato attuale. Aggiorna la pagina e riprova.',
   address_blocked: 'L’indirizzo del repository non è consentito.',

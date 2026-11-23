@@ -26,6 +26,7 @@ import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from
 
 type ScriptedCall = { name: string; args: unknown; beforeReply?: () => Promise<void> };
 type ProviderRequest = {
+  model: string;
   messages: { role: string; content?: unknown }[];
   tools: { function: { name: string } }[];
 };
@@ -86,7 +87,9 @@ const provider = createServer((request, response) => {
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
   request.on('end', async () => {
-    providerRequests.push(JSON.parse(body) as ProviderRequest);
+    const input = JSON.parse(body) as ProviderRequest;
+    if (input.model !== 'r12-model') { response.writeHead(500).end(); return; }
+    providerRequests.push(input);
     const call: ScriptedCall = scriptedCalls.shift() ?? { name: 'propose_roadmap', args: proposal() };
     await call.beforeReply?.();
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -162,7 +165,7 @@ describe('R12 acceptance: roadmaps use verified references from the learner’s 
         provider: 'openai-compatible',
         api: 'openai-completions',
         accessMode: 'local',
-        model: 'r12-model',
+        model: role === 'roadmap_generator' ? 'r12-model' : 'r12-tutor',
         endpointCredentialId: endpoint.credentialId,
         apiKeyCredentialId: null,
         parameters: {},
@@ -272,6 +275,8 @@ describe('R12 acceptance: roadmaps use verified references from the learner’s 
     const copiedFile = await client.readRepositoryFile(projectId, 'src/replica.ts');
     expect(copiedFile).toMatchObject({ path: 'src/replica.ts', kind: 'file' });
     expect(copiedFile.content).toBe(SOURCE_FILE);
+    const generated = (await client.getProjectEventHistory(projectId)).events.find(({ type }) => type === 'roadmap_generation_completed');
+    expect(generated?.refs.snapshotId).toBe(copy.snapshotId);
   }, 180_000);
 
   it('returns invalid references for correction and removes and reports them if they remain', async () => {
@@ -328,7 +333,7 @@ describe('R12 acceptance: roadmaps use verified references from the learner’s 
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     try {
       await atSecondRequest.promise;
-      writeFileSync(join(source, 'src', 'replica.ts'), `export const applyLag = '${newMarker}';\n`);
+      writeFileSync(join(source, 'src', 'replica.ts'), SOURCE_FILE.replace(SOURCE_MARKER, newMarker).replace('* 2', '* 99'));
       git('add', 'src/replica.ts');
       git('commit', '-m', 'advance while generation is blocked');
       const commit = git('rev-parse', 'HEAD');
@@ -349,5 +354,45 @@ describe('R12 acceptance: roadmaps use verified references from the learner’s 
     await expect.poll(async () => (await client.getProject(projectId)).roadmap, { timeout: 30_000 })
       .toMatchObject({ status: 'failed', failure: 'repository_changed' });
     expect((await client.getProject(projectId)).roadmap?.proposal).toBeNull();
+    const failed = (await client.getProjectEventHistory(projectId)).events.find(({ type }) => type === 'roadmap_generation_failed');
+    expect(failed?.refs.snapshotId).toBe(original.snapshotId);
+  }, 120_000);
+
+  it('invalidates an unapproved proposal on a new copy and reconfirms all approved targets even when the code is unchanged', async () => {
+    const projectId = await createProject();
+    await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
+    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+    const originalCode = (await client.readRepositoryFile(projectId, 'src/replica.ts')).content;
+    const generate = async () => {
+      await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+      await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 30_000 }).toBe('proposed');
+      return client.getProject(projectId);
+    };
+    const update = async () => {
+      git('commit', '--allow-empty', '-m', 'advance without changing the referenced bytes');
+      const commit = git('rev-parse', 'HEAD');
+      await client.updateRepository(projectId, { commandId: newCommandId() });
+      await expect.poll(async () => (await client.getProject(projectId)).repositorySource?.snapshot.commit, { timeout: 30_000 }).toBe(commit);
+      expect((await client.readRepositoryFile(projectId, 'src/replica.ts')).content).toBe(originalCode);
+      return client.getProject(projectId);
+    };
+    const original = await generate();
+    const replaced = await update();
+    expect(replaced.roadmap).toMatchObject({ status: 'failed', failure: 'repository_changed', proposal: null });
+    await expect(client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: original.roadmap!.version }))
+      .rejects.toMatchObject({ status: 409 });
+
+    const regenerated = await generate();
+    await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: regenerated.roadmap!.version });
+    const renewed = await update();
+    const roadmap = renewed.roadmap!;
+    expect(renewed.repositorySource?.snapshot.snapshotId).not.toBe(regenerated.repositorySource?.snapshot.snapshotId);
+    expect(roadmap).toMatchObject({ status: 'approved', version: regenerated.roadmap!.version + 1 });
+    expect(roadmap.proposal?.concepts[0]?.codeRefs).toEqual(regenerated.roadmap?.proposal?.concepts[0]?.codeRefs);
+    expect(roadmap.proposal?.targets.map(({ id, revision }) => [id, revision]))
+      .toEqual([['replica-1', '2'], ['replica-2', '2'], ['replica-3', '2']]);
+    expect(roadmap.proposal?.targetRevisionHistory?.map(({ target }) => target))
+      .toEqual(regenerated.roadmap?.proposal?.targets);
+    expect(renewed.focus.availability.every(({ learnedTargetCount }) => learnedTargetCount === 0)).toBe(true);
   }, 120_000);
 });
