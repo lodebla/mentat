@@ -15,6 +15,17 @@ type ReviewCommand =
   | { readonly kind: 'quick' }
   | { readonly kind: 'continue'; readonly parentSessionId: string };
 
+/** A session «Oggi» lists as open or suspended; a review session carries its mode and, when it can be resumed, the command that does. */
+interface OpenSession {
+  readonly projectId: string;
+  readonly topic: string;
+  readonly nodeId: string;
+  readonly status: 'active' | 'suspended';
+  readonly sessionId: string;
+  readonly mode: ReviewMode | null;
+  readonly command: ReviewCommand | null;
+}
+
 const minutes = (seconds: number): number => Math.max(1, Math.ceil(seconds / 60));
 const reviewCount = (count: number): string => (count === 1 ? '1 review' : `${count} review`);
 
@@ -110,7 +121,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted }: {
 
   // Sessions the learner can reach: the study sessions active or suspended, and the review sessions of the day still going, whatever
   // their mode, with the command that resumes a suspended one (a continuation through its parent session).
-  const open = [...snapshots.values()].flatMap((snapshot) => snapshot.focus.sessions.flatMap((session) => {
+  const open = [...snapshots.values()].flatMap((snapshot) => snapshot.focus.sessions.flatMap((session): readonly OpenSession[] => {
     if (session.status !== 'active' && session.status !== 'suspended') return [];
     const base = { projectId: snapshot.projectId, topic: snapshot.topic, nodeId: session.nodeId, status: session.status, sessionId: session.sessionId };
     if (session.kind !== 'review') return [{ ...base, mode: null, command: null }];

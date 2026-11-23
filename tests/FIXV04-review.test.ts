@@ -138,7 +138,7 @@ describe('FIXV04: review facts stay readable and public, offers have no effect b
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
-    const works: string[] = [];
+    const works: (string | undefined)[] = [];
     for (const targetId of TARGET_IDS) works.push((await client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 2 })).workId);
     await expect.poll(async () => {
       const snapshot = await client.getProject(projectId);
