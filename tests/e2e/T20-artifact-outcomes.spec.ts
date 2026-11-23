@@ -22,19 +22,25 @@ let cookie = '';
 let projectId: string;
 let chartRequested = false;
 let nextTutorInput = '';
+let listResult = '';
+type ProviderMessage = { role: string; content: string | { text?: string }[] };
 const provider = createServer(async (request, response) => {
   let body = '';
   for await (const chunk of request) body += chunk;
-  const payload = JSON.parse(body) as { model: string; tools: { function: { name: string } }[] };
+  const payload = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages?: ProviderMessage[] };
   const checking = payload.model === 'tutor' && body.includes('Verifica gli esiti già registrati');
-  if (checking) nextTutorInput = body;
-  const name = payload.model === 'roadmap_generator' ? 'propose_roadmap' : payload.model === 'artifact_generator' ? 'submit_artifact' : chartRequested && !checking ? 'artifact' : 'explain';
+  const listed = checking ? payload.messages?.findLast(({ role }) => role === 'tool')?.content : undefined;
+  if (checking && !listed) nextTutorInput = body;
+  if (listed) listResult = JSON.stringify(listed);
+  const name = payload.model === 'roadmap_generator' ? 'propose_roadmap' : payload.model === 'artifact_generator' ? 'submit_artifact'
+    : checking && !listed ? 'list_artifacts' : chartRequested && !checking ? 'artifact' : 'explain';
   if (!payload.tools.some((tool) => tool.function.name === name)) { response.writeHead(400).end(); return; }
   const args = name === 'propose_roadmap' ? {
     version: '1', concepts: [{ id: 'replica', title: 'Replica', estimatedMinutes: 25, prerequisiteIds: [] }],
     targets: [{ id: 'lag', conceptId: 'replica', revision: '1', statement: 'Leggere il ritardo', requiredLevel: 2 }],
     performances: [{ id: performanceId, description: 'Leggere il flusso', conceptIds: ['replica'] }],
   } : name === 'submit_artifact' ? chartRequested ? chart : diagram
+    : name === 'list_artifacts' ? { conceptId: 'replica' }
     : name === 'artifact' ? { conceptId: 'replica', intent: 'Esplorare', presentation: { message: 'Esploriamo il ritardo.' }, artifact: { type: 'interactive_chart', goal: 'Mostrare il ritardo rispetto al carico' } }
       : { conceptId: 'replica', intent: 'Spiegare', presentation: checking ? { message: 'Ho ricevuto gli esiti dei grafici.' }
         : { message: 'Seguiamo il flusso.', artifacts: [{ type: 'diagram', goal: 'Mostrare il flusso' }] } };
@@ -121,10 +127,14 @@ test('Segnala un diagramma e sostituisce automaticamente un grafico che non può
   const broken = (await getArtifact('interactive_chart'))!;
   await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: focus.activeSessionId!, expectedActivationVersion: focus.activationVersion, text: 'Verifica gli esiti già registrati.' });
   await expect.poll(() => nextTutorInput).toContain('browser_failure');
-  const payload = JSON.parse(nextTutorInput) as { messages: { role: string; content: string | { text?: string }[] }[] };
+  const payload = JSON.parse(nextTutorInput) as { messages: ProviderMessage[] };
   const userMessage = payload.messages.find(({ role }) => role === 'user')!.content;
   const contextText = typeof userMessage === 'string' ? userMessage : userMessage.map(({ text }) => text ?? '').join('');
-  expect(contextText).toContain(broken.artifactId);
-  expect(contextText).toContain('not_displayed');
-  expect(contextText).toContain('Direzione invertita.');
+  const context = JSON.parse(contextText.split('\n')[1]!) as { esiti_artefatti: { artifactId: string; kind: string }[] };
+  expect(context.esiti_artefatti.filter(({ artifactId }) => artifactId === broken.artifactId)).toEqual([
+    expect.objectContaining({ kind: 'browser_failure', displayState: 'not_displayed', version: broken.artifactVersion }),
+  ]);
+  expect(context.esiti_artefatti).toContainEqual(expect.objectContaining({ kind: 'report', value: { reason: 'wrong', text: 'Direzione invertita.' } }));
+  await expect.poll(() => listResult.length).toBeGreaterThan(0);
+  expect(listResult).not.toContain(broken.artifactId);
 });

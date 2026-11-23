@@ -82,7 +82,7 @@ export function InteractiveChartDisplay({ artifact, projectId }: { artifact: Sta
           </select>
         </label>)}
     </div>
-    {safe ? <div role="img" aria-label={description} style={{ maxWidth: '100%', overflowX: 'auto' }} dangerouslySetInnerHTML={{ __html: safe }} /> : <p role="status">Sto preparando il grafico…</p>}
+    {ready && safe ? <div role="img" aria-label={description} style={{ maxWidth: '100%', overflowX: 'auto' }} dangerouslySetInnerHTML={{ __html: safe }} /> : <p role="status">Sto preparando il grafico…</p>}
     <figcaption><p id={labelId}>{artifact.semanticSummary}</p><small>{artifact.note}</small>{unsaved && <p role="status">Le ultime scelte non sono state salvate: le ritroverai dall’ultimo salvataggio.</p>}</figcaption>
     {ready && safe && <ArtifactReport projectId={projectId} artifactId={artifact.artifactId} version={artifact.artifactVersion} />}
   </figure>;

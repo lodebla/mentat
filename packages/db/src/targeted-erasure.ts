@@ -53,6 +53,12 @@ async function eraseReusedArtifactCopies(client: PoolClient, sessionId: string, 
     `UPDATE provider_attempts a SET raw_output=NULL FROM tutor_turns t
      WHERE t.id=a.tutor_turn_id AND t.project_id=ANY($1::uuid[]) AND t.session_id<>$2
        AND a.raw_output#>>'{args,artifact,artifactId}'=ANY($3::text[])`, [projectIds, sessionId, [...ids]]);
+  await client.query(
+    `UPDATE project_events SET refs=refs-'artifactId' WHERE project_id=ANY($1::uuid[])
+       AND session_id IS DISTINCT FROM $2 AND refs->>'artifactId'=ANY($3::text[])`, [projectIds, sessionId, [...ids]]);
+  await client.query(
+    `DELETE FROM commands WHERE project_id=ANY($1::uuid[]) AND command_type='record_artifact_interaction'
+       AND payload->>'artifactId'=ANY($2::text[])`, [projectIds, [...ids]]);
 }
 
 function redactEvidenceReferences(value: unknown, deleted: ReadonlySet<string>, field = ''): { value: unknown; changed: boolean } {

@@ -107,7 +107,9 @@ function StepsBlock({ block, projectId }: { block: Extract<TutorBlock, { type: '
     <p aria-live="polite"><strong>Passo {step} di {total}</strong></p>
     <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{current.text}</p>
     {current.citations && <CodeCitations citations={current.citations} projectId={projectId} />}
-    {current.artifacts?.map((artifact) => <VisualWithCitations key={artifact.artifactId} artifact={artifact} projectId={projectId} />)}
+    <ArtifactsReadOnly.Provider value={readOnly || step !== (block.step ?? 1)}>
+      {current.artifacts?.map((artifact) => <VisualWithCitations key={artifact.artifactId} artifact={artifact} projectId={projectId} />)}
+    </ArtifactsReadOnly.Provider>
     <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
       <button type="button" onClick={() => go(state.current() - 1)} disabled={readOnly || step === 1}>Indietro</button>
       <button type="button" onClick={() => go(state.current() + 1)} disabled={readOnly || step === total}>Avanti</button>
