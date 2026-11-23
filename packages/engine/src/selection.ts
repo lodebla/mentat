@@ -1,5 +1,4 @@
-import { projectEvidenceValidity } from './evidence';
-import { hasPersistentError } from './explain-again';
+import { hasPersistentError, validTrials } from './explain-again';
 import { normalizeCitation } from './exercises';
 import type { ExerciseDifficultyBand, ExerciseItem } from './exercises';
 import type { Evidence, EvidenceValidityEvent } from './evidence';
@@ -172,12 +171,6 @@ function compareIds(left: string, right: string): number {
   return left < right ? -1 : 1;
 }
 
-function compareEvidence(left: Evidence, right: Evidence): number {
-  return Date.parse(left.answeredAt) - Date.parse(right.answeredAt) ||
-    left.sequence - right.sequence ||
-    compareIds(left.id, right.id);
-}
-
 function verifiedLearnerRequest(input: ExerciseSelectionInput): ExerciseSelectionRequestDecision {
   const request = input.learnerRequest;
   if (!request) return { status: 'none' };
@@ -245,21 +238,7 @@ function nearestAvailableBand(
 }
 
 export function selectProductiveExercise(input: ExerciseSelectionInput): ExerciseSelectionResult {
-  const validityById = new Map(
-    projectEvidenceValidity(input.evidence, input.validityEvents)
-      .map(({ evidenceId, validity }) => [evidenceId, validity]),
-  );
-  const recent = input.evidence
-    .filter((evidence) =>
-      evidence.targetId === input.targetId &&
-      evidence.targetRevision === input.targetRevision &&
-      evidence.level === input.level &&
-      validityById.get(evidence.id) === 'active' &&
-      !evidence.afterClarification &&
-      evidence.verdict !== 'technical_failure',
-    )
-    .sort(compareEvidence)
-    .slice(-3);
+  const recent = validTrials(input).slice(-3);
   const latest = recent.at(-1);
   const request = verifiedLearnerRequest(input);
   const notes: ExerciseSelectionNote[] = [];
@@ -291,7 +270,7 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
   }
 
   const baseBand = latestItem?.item.difficultyBand ?? 'intermediate';
-  const persistentError = hasPersistentError(recent.map(({ verdict }) => verdict));
+  const persistentError = hasPersistentError(recent);
   const helped = latest ? hasHelpSince(input, latest) : false;
   const persistentErrorGate = input.source === 'tutor_study' && persistentError;
 
