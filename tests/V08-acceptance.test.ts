@@ -486,6 +486,8 @@ describe('V08 acceptance: push reminders for a learner without a usable email', 
     now = new Date('2026-02-02T09:05:00.000Z');
     await environment!.restart();
     cookie = '';
+    // The web server comes back on a new port after a restart.
+    client = new MentatClient({ baseUrl: environment!.baseUrl!, fetch: authenticatedFetch });
     await client.login({ identifier: ADMIN_EMAIL, password: PASSWORD });
     await expect.poll(() => smtp!.messages.length, { timeout: 30_000 }).toBe(1);
     expect(smtp.messages[0]).toMatch(/^To: .*v08-admin@example\.test/mi);

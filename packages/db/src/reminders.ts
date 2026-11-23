@@ -275,6 +275,17 @@ export interface PushSubscriptionReceipt {
 type PushSubscriptionRefusal = { readonly kind: 'push_unavailable' } | { readonly kind: 'invalid_request'; readonly message: string };
 
 /**
+ * V08: a subscription the push service reports gone (404/410) is removed, so push stops being offered; the permission stays as the
+ * browser reported it, and nothing falls back to email. A newer subscription of the learner is left alone.
+ */
+export async function dropExpiredPushSubscription(client: Queryable, input: { readonly accountId: string; readonly endpoint: string; readonly now: Date }): Promise<void> {
+  await client.query(
+    'UPDATE learner_push_subscriptions SET endpoint = NULL, p256dh = NULL, auth = NULL, updated_at = $3 WHERE account_id = $1 AND endpoint = $2',
+    [input.accountId, input.endpoint, input.now],
+  );
+}
+
+/**
  * V08: records the browser permission and the learner's own push subscription, once per commandId. Only a granted permission carries a
  * subscription, and only on a configured service with an allowed endpoint; `subscription: null` removes it, which disables the push
  * channel and never falls back to email. An endpoint registered again by another account moves to it: a browser serves one account.

@@ -36,21 +36,33 @@ export function vapidAuthorization(endpoint: string, configuration: PushConfigur
   return `vapid t=${header}.${claims}.${signature}, k=${configuration.publicKey}`;
 }
 
-/** Hands one notification to the browser's push service; throws with only the HTTP status, never the endpoint. */
+/** Network failures that happen before any request reaches the push service. */
+const CONNECT_FAILURES: Readonly<Record<string, true>> = { ECONNREFUSED: true, ENOTFOUND: true, EAI_AGAIN: true, EHOSTUNREACH: true, ENETUNREACH: true };
+
+/**
+ * Hands one notification to the browser's push service; throws with only a code, never the endpoint: `HTTP_<status>` when the service
+ * answered without accepting it, `PUSH_UNREACHABLE` when no request reached it, `PUSH_NO_RESPONSE` when the outcome is unknown.
+ */
 export async function sendWebPush(subscription: PushSubscriptionTarget, payload: string, configuration: PushConfiguration): Promise<void> {
-  const response = await fetch(subscription.endpoint, {
-    method: 'POST',
-    headers: {
-      authorization: vapidAuthorization(subscription.endpoint, configuration),
-      'content-encoding': 'aes128gcm',
-      'content-type': 'application/octet-stream',
-      ttl: '86400',
-      urgency: 'normal',
-    },
-    body: new Uint8Array(encryptPushPayload(payload, subscription)),
-    redirect: 'error',
-    signal: AbortSignal.timeout(30_000),
-  });
+  let response: Response;
+  try {
+    response = await fetch(subscription.endpoint, {
+      method: 'POST',
+      headers: {
+        authorization: vapidAuthorization(subscription.endpoint, configuration),
+        'content-encoding': 'aes128gcm',
+        'content-type': 'application/octet-stream',
+        ttl: '86400',
+        urgency: 'normal',
+      },
+      body: new Uint8Array(encryptPushPayload(payload, subscription)),
+      redirect: 'error',
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (error) {
+    const cause = error instanceof Error && error.cause && typeof error.cause === 'object' && 'code' in error.cause ? error.cause.code : null;
+    throw Object.assign(new Error('Push delivery did not complete.'), { code: typeof cause === 'string' && Object.hasOwn(CONNECT_FAILURES, cause) ? 'PUSH_UNREACHABLE' : 'PUSH_NO_RESPONSE' });
+  }
   await response.body?.cancel();
   if (!response.ok) throw Object.assign(new Error('Push delivery refused.'), { code: `HTTP_${response.status}` });
 }

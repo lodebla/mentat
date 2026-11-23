@@ -1,7 +1,7 @@
 import { createTransport, type Transporter } from 'nodemailer';
 import type { PgBoss } from 'pg-boss';
 import { reminderMessage, type ReminderLimits } from '@mentat/engine';
-import { claimReminder, finishReminderDelivery, isAllowedPushEndpoint, listReminderAccounts, pushConfiguration, recordOptedOutReminderChecks, reviewReminderQueue, type ClaimedReminder, type DatabaseConnection, type ReminderServices } from '@mentat/db';
+import { claimReminder, dropExpiredPushSubscription, finishReminderDelivery, isAllowedPushEndpoint, listReminderAccounts, pushConfiguration, recordOptedOutReminderChecks, reviewReminderQueue, type ClaimedReminder, type DatabaseConnection, type ReminderServices } from '@mentat/db';
 import { sendWebPush } from './web-push';
 
 export interface ReviewReminderJob {
@@ -78,6 +78,14 @@ export function certainlyNotDelivered(error: unknown): boolean {
   return code === 'ESOCKET' && (originalCode === 'ECONNREFUSED' || originalCode === 'EHOSTUNREACH' || originalCode === 'ENETUNREACH');
 }
 
+/** Push codes that mean the notification was never handed over (see `sendWebPush`); a timeout or a reset stays uncertain. */
+const PUSH_NOT_HANDED_OVER: Readonly<Record<string, true>> = { PUSH_UNAVAILABLE: true, PUSH_ENDPOINT_NOT_ALLOWED: true, PUSH_UNREACHABLE: true };
+
+/** True when the push service answered without accepting the notification, or no request reached it. */
+function pushCertainlyNotDelivered(code: string): boolean {
+  return code.startsWith('HTTP_') || Object.hasOwn(PUSH_NOT_HANDED_OVER, code);
+}
+
 /**
  * Evaluates one learner's reminder and hands it to the chosen channel when the rule allows it. The evaluation is a short transaction
  * outside any worker slot; only a delivery runs in `inSlot`, so a check with nothing to send leaves no execution row. The address never
@@ -99,8 +107,12 @@ export async function processReviewReminder(
       if (claimed.channel === 'push') await sendReminderPush(claimed, environment);
       else await sendReminderEmail(claimed.email, environment);
     } catch (error) {
-      if (certainlyNotDelivered(error)) await finishReminderDelivery(database.pool, { deliveryId: claimed.deliveryId, sent: false, now: now() });
       const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : 'unknown';
+      const certain = claimed.channel === 'push' ? pushCertainlyNotDelivered(code) : certainlyNotDelivered(error);
+      if (certain) await finishReminderDelivery(database.pool, { deliveryId: claimed.deliveryId, sent: false, now: now() });
+      if (claimed.push && (code === 'HTTP_404' || code === 'HTTP_410')) {
+        await dropExpiredPushSubscription(database.pool, { accountId, endpoint: claimed.push.endpoint, now: now() });
+      }
       throw new Error(`Review reminder delivery failed with code: ${code}`);
     }
     await finishReminderDelivery(database.pool, { deliveryId: claimed.deliveryId, sent: true, now: now() });
