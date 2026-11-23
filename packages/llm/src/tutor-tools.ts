@@ -1,7 +1,7 @@
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import type { PedagogicalAction, TutorToolCall } from '@mentat/engine';
-import { CodeRefSchema } from '@mentat/contract';
+import { CodeRefSchema, NextReasonSchema } from '@mentat/contract';
 
 /**
  * The Tutor's tools (product spec §12): the tool name is the action. Schemas and registry
@@ -91,7 +91,7 @@ export const ExerciseArgsSchema = Type.Object(
   { additionalProperties: false },
 );
 export const NextArgsSchema = Type.Object(
-  { reason: Type.Union([Type.Literal('objective_met'), Type.Literal('stuck'), Type.Literal('learner_request')]) },
+  { reason: NextReasonSchema },
   { additionalProperties: false },
 );
 export const ReadNodeArgsSchema = Type.Object({ conceptId: Text }, { additionalProperties: false });

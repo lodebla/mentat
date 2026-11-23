@@ -1,8 +1,8 @@
 import './formats';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
-import { ProjectSessionFocusSchema } from './session-focus';
-import { ReviewSessionViewSchema } from './review';
+import { ReviewPlanVersionedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
+import { NextStepSchema, ProjectSessionFocusSchema } from './session-focus';
 
 const CapabilitySchema = Type.Union([
   Type.Object({ available: Type.Literal(true), reason: Type.Null() }, { additionalProperties: false }),
@@ -1285,6 +1285,7 @@ export const ConversationSchema = Type.Object({
   turnId: Type.Optional(UuidSchema),
   unavailability: Type.Optional(Type.Union([Type.Literal('provider_busy'), Type.Literal('quota_exhausted'), Type.Literal('reconnect_required')])),
   message: Type.Optional(Type.String()),
+  nextStep: Type.Optional(NextStepSchema),
   reads: Type.Optional(Type.Array(Type.Object({ turnId: UuidSchema, sources: Type.Array(Type.String()) }, { additionalProperties: false }))),
   // Where a suspended session was resumed: the separator sits after the entries with a smaller `seq`.
   resumptions: Type.Optional(Type.Array(Type.Object({ seq: Type.Integer({ minimum: 1 }), suspendedAt: Type.String(), label: Type.String() }, { additionalProperties: false }))),
@@ -1454,7 +1455,12 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('review_started', ReviewSessionViewSchema),
   confirmedProjectEventSchema('review_advanced', ReviewSessionViewSchema),
   confirmedProjectEventSchema('review_completed', ReviewSessionViewSchema),
+  confirmedProjectEventSchema('review_plan_versioned', ReviewPlanVersionedDataSchema),
+  confirmedProjectEventSchema('review_session_started', ReviewSessionSummarySchema),
+  confirmedProjectEventSchema('review_continuation_started', ReviewSessionSummarySchema),
   confirmedProjectEventSchema('conversation_updated', ConversationSchema),
+  confirmedProjectEventSchema('next_node_requested', Type.Object({ activationVersion: Type.Integer({ minimum: 1 }) }, { additionalProperties: false })),
+  confirmedProjectEventSchema('next_step_proposed', NextStepSchema),
   /** The consumption of a session (or of the project, when `sessionId` is null) changed after a call that no other fact announces: a summary of the conversation (I09). */
   confirmedProjectEventSchema('costs_updated', Type.Object({ sessionId: Type.Union([UuidSchema, Type.Null()]) }, { additionalProperties: false })),
   confirmedProjectEventSchema(
