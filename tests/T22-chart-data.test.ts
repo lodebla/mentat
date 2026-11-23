@@ -306,6 +306,13 @@ describe('T22: policy of the instance, persisted data and erasure', () => {
     seriesCsv = SECOND_CSV;
     summaries.push('Barra riusata, seconda versione.');
     expect(await refreshAndWait(projectId, chart!.artifactId)).toMatchObject({ status: 'updated' });
+    // No event filed under session A (or under no session) carries what was written in session B.
+    const before = createDatabase(environment.databaseUrl);
+    try {
+      expect((await before.pool.query<{ session_id: string | null; event_type: string }>(
+        'SELECT session_id, event_type FROM project_events WHERE project_id=$1 AND session_id IS DISTINCT FROM $2 AND data::text LIKE $3',
+        [projectId, second, `%${privateText}%`])).rows).toEqual([]);
+    } finally { await before.pool.end(); }
     expect(await environment.runCli(['erase', '--session', second])).toBe('Session erased.');
 
     const database = createDatabase(environment.databaseUrl);
