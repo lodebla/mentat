@@ -28,7 +28,7 @@ describe('T23 role verification on data stored before it', () => {
     const verifications: Record<string, string> = {};
     try {
       for (const [role, status, roleStatus] of [['tutor', 'passed', 'verified'], ['reviewer', 'unsuitable', 'unsuitable'], ['solver', null, 'experimental']] as const) {
-        const config = role.padEnd(64, '0');
+        const config = { tutor: 'a', reviewer: 'b', solver: 'c' }[role].repeat(64);
         await database.pool.query(
           `INSERT INTO model_configurations (model_config_id, role, provider, api, access_mode, model, parameters, prompt_version, pi_ai_version, created_at)
            VALUES ($1, $2, 'openai-compatible', 'openai-completions', 'local', 'old-model', '{}', 'provider-verification-v1', '1', $3)`,
