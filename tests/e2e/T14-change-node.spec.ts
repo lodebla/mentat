@@ -121,11 +121,13 @@ test('a node change meets an unanswered exercise: the window opens without recor
     if (await screen.isVisible()) await page.keyboard.press('Escape');
     await expect(screen).toBeHidden();
     const sentIds: string[] = [];
+    let loseReply = true;
     await page.route('**/commands/activate_session', async (route) => {
       const payload: unknown = route.request().postDataJSON();
       if (!payload || typeof payload !== 'object' || !('commandId' in payload) || typeof payload.commandId !== 'string') throw new Error('Missing activation commandId');
       sentIds.push(payload.commandId);
-      if (sentIds.length > 1) return route.continue();
+      if (!loseReply) return route.continue();
+      loseReply = false;
       const committed = await route.fetch();
       expect(committed.ok()).toBe(true);
       await route.abort('failed');
@@ -143,6 +145,38 @@ test('a node change meets an unanswered exercise: the window opens without recor
     await expect(activate).toBeEnabled();
     expect(sentIds[1]).toBe(sentIds[0]);
     expect((await client.getProject(projectId)).focus.activationVersion).toBe(version + 1);
+
+    // Lose a second reply, then let another tab change the active node before retrying the form.
+    loseReply = true;
+    await page.getByLabel('ID del nodo per SQL ritorno').fill('subquery');
+    await activate.click();
+    await expect(page.getByTestId(`activation-version-${projectId}`)).toHaveText(String(version + 2));
+    await expect(activate).toBeEnabled();
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: version + 2, nodeId: 'joins' });
+    await expect(page.getByTestId(`activation-version-${projectId}`)).toHaveText(String(version + 3));
+    await activate.click();
+    await expect.poll(() => sentIds.length).toBe(4);
+    expect.soft(sentIds[3]).not.toBe(sentIds[2]);
+    await expect.soft.poll(async () => (await client.getProject(projectId)).focus.activationVersion, { timeout: 2500 }).toBe(version + 4);
+    await page.unroute('**/commands/activate_session');
+
+    // Start from Join regardless of the preceding assertion. Simulate a dropped HTTP response, then
+    // commit precisely that request through the API so the dialog receives the matching SSE after the catch.
+    const live = (await client.getProject(projectId)).focus;
+    if ((await state()).active[0] !== 'joins') {
+      await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: live.activationVersion, nodeId: 'joins' });
+      await expect(page.getByTestId(`activation-version-${projectId}`)).toHaveText(String(live.activationVersion + 1));
+    }
+    const delayed = Promise.withResolvers<Parameters<MentatClient['activateSession']>[1]>();
+    await page.route('**/commands/activate_session', async (route) => {
+      delayed.resolve(route.request().postDataJSON() as Parameters<MentatClient['activateSession']>[1]);
+      await route.abort('failed');
+    });
+    await askToChange();
+    await expect(screen.getByRole('status').filter({ hasText: 'Il cambio non è stato confermato.' })).toBeVisible();
+    await client.activateSession(projectId, await delayed.promise);
+    await expect(screen.getByRole('status').filter({ hasText: 'Sessione su Join sospesa: la ritrovi dal suo nodo.' })).toBeVisible();
+    await expect(screen.getByRole('status').filter({ hasText: 'Il cambio non è stato confermato.' })).toHaveCount(0);
   } finally {
     
     provider.closeAllConnections();

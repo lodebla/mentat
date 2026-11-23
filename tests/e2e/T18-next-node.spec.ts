@@ -29,7 +29,7 @@ test('su telefono «Prossimo nodo» mantiene la scelta del learner anche con una
         tutorCalls.push(body);
         name = askChoice ? 'ask' : 'next';
         args = askChoice
-          ? { conceptId: 'advanced', intent: 'Verificare una frase', presentation: { message: 'Quale frase invita a continuare?' }, response: { kind: 'choice', options: ['Andiamo avanti', 'Rimaniamo qui'] } }
+          ? { conceptId: 'advanced', intent: 'Verificare una frase', presentation: { message: 'Quale frase chiede di cambiare nodo?' }, response: { kind: 'choice', options: ['Passiamo al prossimo nodo', 'Rimaniamo qui'] } }
           : { reason: 'objective_met' };
         askChoice = false;
       } else if (input.model === 'solver') args = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
@@ -169,15 +169,54 @@ test('su telefono «Prossimo nodo» mantiene la scelta del learner anche con una
     await expect.poll(async () => (await snapshot()).conversation?.entries.at(-1)?.action).toBe('ask');
     const ask = (await snapshot()).conversation!.entries.at(-1)!;
     const prior = tutorCalls.length;
-    await screen.getByRole('button', { name: 'Andiamo avanti', exact: true }).click();
+    await screen.getByRole('button', { name: 'Passiamo al prossimo nodo', exact: true }).click();
     await expect.poll(async () => (await snapshot()).conversation?.status).toBe('idle');
-    await expect.poll(async () => (await snapshot()).conversation?.entries.findLast(({ author }) => author === 'learner')?.text).toBe('Andiamo avanti');
+    await expect.poll(async () => (await snapshot()).conversation?.entries.findLast(({ author }) => author === 'learner')?.text).toBe('Passiamo al prossimo nodo');
     expect.soft((await snapshot()).conversation?.entries.findLast(({ author }) => author === 'learner')).toMatchObject({ sessionId: newSession, replyToEntryId: ask.entryId });
     expect.soft(tutorCalls).toHaveLength(prior + 1);
-    await composer.fill('Andiamo avanti');
+    await composer.fill('Passiamo al prossimo nodo');
     await screen.getByRole('button', { name: 'Invia', exact: true }).click();
     await expect.poll(async () => (await snapshot()).conversation?.nextStep?.reason).toBe('learner_request');
     expect.soft(tutorCalls).toHaveLength(prior + 1);
+
+    // A choice whose POST committed but whose response was lost is replayed as the original linked command.
+    askChoice = true;
+    await composer.fill('Ripeti la domanda.');
+    await screen.getByRole('button', { name: 'Invia', exact: true }).click();
+    const stay = screen.getByRole('button', { name: 'Rimaniamo qui', exact: true });
+    await expect(stay).toBeVisible();
+    const sentChoices: { commandId: string; replyToEntryId?: string }[] = [];
+    await page.route('**/commands/send_tutor_message', async (route) => {
+      sentChoices.push(route.request().postDataJSON() as (typeof sentChoices)[number]);
+      if (sentChoices.length > 1) return route.continue();
+      expect((await route.fetch()).ok()).toBe(true);
+      await route.abort('failed');
+    });
+    await stay.click();
+    await expect(screen.getByText('Il messaggio non è stato inviato. Riprova.')).toBeVisible();
+    const resend = screen.getByRole('button', { name: 'Reinvia il messaggio: Rimaniamo qui' });
+    await expect.soft(resend).toBeVisible({ timeout: 2500 });
+    if (await resend.isVisible()) await resend.click(); else await screen.getByRole('button', { name: 'Invia', exact: true }).click();
+    await expect.poll(() => sentChoices.length).toBe(2);
+    expect.soft(sentChoices[1]).toEqual(sentChoices[0]);
+    expect.soft(sentChoices[0]?.replyToEntryId).toBeDefined();
+    await expect.poll(async () => (await snapshot()).conversation?.status).toBe('idle');
+    expect.soft((await snapshot()).conversation?.entries.filter(({ author, text }) => author === 'learner' && text === 'Rimaniamo qui')).toHaveLength(1);
+    await page.unroute('**/commands/send_tutor_message');
+
+    // The retained Study view keeps its draft on cancel, but a real activation gets a fresh composer.
+    await composer.fill('Bozza riservata alle Join avanzate');
+    const attachment = screen.getByLabel('Allega file di testo');
+    await attachment.setInputFiles({ name: 'bozza.txt', mimeType: 'text/plain', buffer: Buffer.from('Bozza') });
+    await next.click();
+    await chooser.getByRole('button', { name: 'Torna alla conversazione' }).click();
+    await expect.soft(composer).toHaveValue('Bozza riservata alle Join avanzate');
+    await expect.soft(screen.getByRole('list', { name: 'File da inviare' })).toContainText('bozza.txt');
+    await next.click();
+    await chooser.getByRole('button', { name: 'Query', exact: true }).click();
+    await expect.poll(async () => (await snapshot()).focus.sessions.find((session) => session.status === 'active')?.nodeId).toBe('query');
+    await expect.soft(composer).toHaveValue('', { timeout: 2500 });
+    await expect.soft(screen.getByRole('list', { name: 'File da inviare' })).toHaveCount(0, { timeout: 2500 });
   } finally {
     server.closeAllConnections();
     const closed = once(server, 'close');
