@@ -182,11 +182,13 @@ export async function readConversation(client: Queryable, projectId: string, req
           : 'Il Tutor non è riuscito a rispondere';
   const behindExercise = sessionId ? await exerciseInFlight(client, projectId, sessionId) : false;
   const resumptions = sessionId ? await client.query<{ seq: number; suspended_at: Date }>('SELECT seq, suspended_at FROM tutor_resumptions WHERE session_id=$1 ORDER BY seq', [sessionId]) : { rows: [] };
-  const nextStep = status === 'completed' && before === null ? (await client.query<{ data: unknown }>(
-    `SELECT data FROM project_events
-     WHERE project_id=$1 AND session_id=$2 AND event_type='next_step_proposed' AND refs->>'turnId'=$3
-       AND seq > COALESCE((SELECT max(seq) FROM tutor_resumptions WHERE session_id=$2), 0)
-     ORDER BY seq DESC LIMIT 1`, [projectId, sessionId, latest.rows[0]!.id],
+  // A pending turn does not replace the last confirmed teaching step.
+  const nextStep = sessionId && before === null ? (await client.query<{ data: unknown }>(
+    `SELECT step.data FROM project_events step
+     WHERE step.project_id=$1 AND step.session_id=$2 AND step.event_type='next_step_proposed'
+       AND step.seq > COALESCE((SELECT max(seq) FROM tutor_resumptions WHERE session_id=$2), 0)
+       AND NOT EXISTS (SELECT 1 FROM tutor_entries e WHERE e.session_id=$2 AND e.author='tutor' AND NOT e.interrupted AND e.seq>step.seq)
+     ORDER BY step.seq DESC LIMIT 1`, [projectId, sessionId],
   )).rows[0]?.data : undefined;
   return { sessionId, ...(latest.rows[0] ? { turnId: latest.rows[0].id } : {}),
     status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle',
