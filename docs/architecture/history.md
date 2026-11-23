@@ -35,9 +35,10 @@ Il Tutor invia `next` solo con `reason` (`objective_met`, `stuck`, `learner_requ
 
 ## I quattro ingressi Roadmap
 
-«Parti da qui» (proposta del pretest), «Studia questo nodo», «Prosegui comunque» (nodo `locked`, `access: 'learner_request'`) e la destinazione scelta dopo «Prossimo nodo» passano tutti da `chooseNode` della dashboard e quindi da un solo `activate_session`: la sessione di studio sospesa del nodo viene ripresa, mai duplicata, e finestra «Non lo so», retry e annunci restano quelli del cambio nodo. «Parti da qui» apre la vista di studio quando il focus confermato (snapshot o `session_switched`) raggiunge la versione attesa su quel nodo, non alla risposta HTTP. La vista di studio mostra «Nodo attivo» dallo snapshot.
+«Parti da qui» (proposta del pretest), «Studia questo nodo», «Prosegui comunque» (nodo `locked`, `access: 'learner_request'`) e la destinazione scelta dopo «Prossimo nodo» passano tutti da `chooseNode` della dashboard e quindi da un solo `activate_session`: la sessione di studio sospesa del nodo viene ripresa, mai duplicata, e finestra «Non lo so», retry e annunci restano quelli del cambio nodo. Tutti e quattro aprono la vista di studio quando il focus confermato (snapshot o `session_switched`) raggiunge la versione attesa su quel nodo, non alla risposta HTTP; l'esito del cambio resta leggibile nella vista di studio. «Torna all’esercizio» o un rifiuto definitivo del comando (stale, conflitto, altro 4xx) cancellano la richiesta di aprire lo studio; un esito sconosciuto (rete, 5xx) la conserva per il retry con la stessa identità. La vista di studio mostra «Nodo attivo» dallo snapshot.
 
 Una sessione sospesa espone `outcomesToSee`: le somministrazioni la cui prova è registrata dopo la sospensione. Il nodo mostra «● N esiti da vedere» (mappe, lista dei nodi, dettaglio, nome accessibile), senza annunci; alla ripresa il campo sparisce e l’esito resta `arrivedWhileAway`.
+
 ## Presentazioni ed esiti degli artefatti
 
 `list_artifacts` offre al Tutor gli artefatti riutilizzabili del nodo nel progetto corrente. Un'azione `artifact` può presentare la coppia `artifactId`/`version` senza nuovo lavoro di generazione. Il server la ricontrolla al commit del turno e collega la voce all'artefatto originale; la versione del contenuto (`artifactVersion` nella vista) è distinta dal cursore delle interazioni.
