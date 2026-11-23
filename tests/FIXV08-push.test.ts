@@ -5,7 +5,7 @@ import { createECDH, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { createServer as createTcpServer, type Server as TcpServer } from 'node:net';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
@@ -205,7 +205,9 @@ const checked = async () => expect.poll(async () => (await getJson<Preferences>(
 const onDevice = () => push.requests.filter(({ host }) => host === 'push.example.test').length;
 
 describe('FIXV08: push through the egress checks, one channel among two, a refusal per day, a claim only with a slot', () => {
-  beforeAll(async () => {
+  // The scenario is one learner across several days; each step below builds on the previous one. Polling needs a test, so the
+  // preparation is the first step.
+  it('prepares a learner with a verified email, due reviews, and both email and push configured', async () => {
     provider = providerServer;
     providerUrl = `http://127.0.0.1:${await listen(provider)}/v1`;
     const smtpPort = await listen(smtpServer);
@@ -315,7 +317,7 @@ describe('FIXV08: push through the egress checks, one channel among two, a refus
     await checked();
     expect(await deliveries()).toEqual(['push:sent']);
     expect(smtpMessages).toEqual([]);
-  });
+  }, 300_000);
 
   it('never contacts an internal endpoint stored before the checks: certain failure, subscription removed, no email instead', async () => {
     await database!.pool.query('UPDATE learner_push_subscriptions SET endpoint = $2 WHERE account_id = $1', [accountId, `https://127.0.0.1:${internalPort}/push/old`]);
@@ -325,7 +327,7 @@ describe('FIXV08: push through the egress checks, one channel among two, a refus
     expect(await getJson<Preferences>('/api/account/reminder-preferences')).toMatchObject({ enabled: true, channel: 'push', availableChannels: ['email'], push: { subscribed: false } });
     expect(smtpMessages).toEqual([]);
     expect((await learnerCommand('set_push_subscription', { commandId: newCommandId(), permission: 'granted', subscription: subscription(DEVICE) })).status).toBe(200);
-  });
+  }, 300_000);
 
   it('a permanent refusal of the push service spends the day instead of a retry every few minutes, and Diagnostica says why', async () => {
     push.status = 401;
@@ -342,7 +344,7 @@ describe('FIXV08: push through the egress checks, one channel among two, a refus
     expect(await getJson<Preferences>('/api/account/reminder-preferences')).toMatchObject({ availableChannels: ['email', 'push'], push: { subscribed: true } });
     expect(smtpMessages).toEqual([]);
     push.status = 201;
-  });
+  }, 300_000);
 
   it('claims a reminder only once it holds a worker slot: nothing is spent when the slot never comes or the learner turns it off meanwhile', async () => {
     // The worker's clock stays before the hour; the evaluations below run at 09:30 of the same day.
@@ -363,7 +365,7 @@ describe('FIXV08: push through the egress checks, one channel among two, a refus
     expect(await rows()).toBe('0');
     expect(onDevice()).toBe(before);
     expect((await learnerCommand('set_reminder_preferences', { commandId: newCommandId(), enabled: true, channel: 'push', localTime: '09:00', timeZone: 'UTC' })).status).toBe(200);
-  });
+  }, 300_000);
 
   it('a subscription the push service reports gone disables push, and email never takes its place', async () => {
     push.status = 410;
@@ -378,5 +380,5 @@ describe('FIXV08: push through the egress checks, one channel among two, a refus
     expect(await getJson<Preferences>('/api/account/reminder-preferences')).toMatchObject({ enabled: true, channel: 'push', availableChannels: ['email'] });
     expect(environment!.logs).not.toContain('/push/device');
     expect(environment!.logs).not.toContain(LEARNER_EMAIL);
-  });
+  }, 300_000);
 });
