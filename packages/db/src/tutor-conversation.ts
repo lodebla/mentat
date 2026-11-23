@@ -316,10 +316,17 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
       return { kind: 'conflict', conflictType: 'node_archived', factId: session.rows[0].node_id, message: 'This node was archived by a roadmap patch: its conversation stays readable, new turns are not possible.' };
     }
     if (replyToEntryId) {
-      // «Rispondi»: the question must still be open in this very session, and a message that answers one is not a «Riformula» choice or a restart.
-      if (rephrase || text === undefined || retry) return { kind: 'invalid_request', message: 'Only a message can answer an open question.' };
-      const open = await scope.client.query(`SELECT 1 FROM tutor_entries a JOIN learning_sessions s ON s.id = a.session_id WHERE a.id = $1 AND a.session_id = $2 AND ${OPEN_QUESTION}`, [replyToEntryId, sessionId]);
-      if (!open.rowCount) return { kind: 'conflict', conflictType: 'question_not_open', factId: replyToEntryId, message: 'The question is no longer open.' };
+      // Historical replies target an open question; a choice can also answer the current unanswered ask.
+      if (rephrase || text === undefined || retry) return { kind: 'invalid_request', message: 'Only a message can answer a question.' };
+      const question = await scope.client.query(
+        `SELECT 1 FROM tutor_entries a JOIN learning_sessions s ON s.id = a.session_id
+         WHERE a.id=$1 AND a.session_id=$2 AND (
+           (${OPEN_QUESTION}) OR
+           (a.author='tutor' AND a.action='ask' AND NOT a.interrupted AND a.options ? $3
+             AND NOT EXISTS (SELECT 1 FROM tutor_entries e WHERE e.session_id=a.session_id AND e.seq>a.seq)))`,
+        [replyToEntryId, sessionId, text],
+      );
+      if (!question.rowCount) return { kind: 'conflict', conflictType: 'question_not_open', factId: replyToEntryId, message: 'The question is no longer open.' };
     }
     if (rephrase) {
       const target = await scope.client.query("SELECT 1 FROM tutor_entries WHERE id=$1 AND session_id=$2 AND author='tutor' AND NOT interrupted", [rephrase.entryId, sessionId]);

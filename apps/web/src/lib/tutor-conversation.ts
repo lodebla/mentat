@@ -117,10 +117,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     held.release();
   };
   try {
-    const messages = await pool.query<{ text: string }>(
-      `SELECT text FROM tutor_entries WHERE turn_id=$1 AND author='learner' AND delivery_status='delivered'
-        AND reply_to_entry_id IS NULL AND explain_again IS NULL ORDER BY seq DESC LIMIT 1`, [turnId]);
-    if (messages.rows[0] && isExplicitNextNodeRequest(messages.rows[0].text)) {
+    const messages = await pool.query<{ text: string; reply_to_entry_id: string | null; explain_again: unknown }>(
+      `SELECT text, reply_to_entry_id, explain_again FROM tutor_entries
+       WHERE turn_id=$1 AND author='learner' AND delivery_status='delivered' ORDER BY seq DESC LIMIT 1`, [turnId]);
+    const latestMessage = messages.rows[0];
+    if (latestMessage && latestMessage.reply_to_entry_id === null && latestMessage.explain_again === null && isExplicitNextNodeRequest(latestMessage.text)) {
       outcome = await completeTutorTurn(runtime, turnId, turn, { action: 'next', args: { reason: 'learner_request' } });
       return;
     }
