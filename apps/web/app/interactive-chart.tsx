@@ -5,6 +5,7 @@ import type { StaticArtifact } from '@mentat/contract';
 import { MentatClient, newCommandId } from '@mentat/sdk';
 import { useArtifactState } from './artifact-state';
 import { ArtifactsReadOnly } from './artifact-read-only';
+import { ArtifactReport, useArtifactDisplayOutcome } from './artifact-outcome';
 
 type Values = Record<string, number | string | boolean>;
 type Handle = { svg(): Promise<string>; set(values: Values): Promise<string>; close(): void };
@@ -62,23 +63,27 @@ export function InteractiveChartDisplay({ artifact, projectId }: { artifact: Sta
   const change = (name: string, value: number | string | boolean) => readOnly ? undefined : state.change((current) => ({ ...current, [name]: value }));
 
   const safe = svg && !/<(?:a|image|script|foreignObject)\b|\bon\w+\s*=/i.test(svg) ? svg : null;
+  const cannotDraw = failed || !artifact.source || (!!svg && !safe);
+  useArtifactDisplayOutcome(projectId, artifact.artifactId, artifact.artifactVersion,
+    cannotDraw ? 'browser_failure' : ready && safe ? 'displayed' : undefined);
   const description = `${artifact.semanticSummary ?? ''} ${controls.map((control) => `${control.name}: ${String(values[control.name])}`).join(', ')}`.trim();
-  if (failed) return <figure className="interactive-chart" style={{ marginInline: 0, maxWidth: '100%' }}><p>Il grafico non si è potuto mostrare.</p><figcaption><p>{artifact.semanticSummary}</p></figcaption></figure>;
+  if (cannotDraw) return <figure className="interactive-chart" style={{ marginInline: 0, maxWidth: '100%' }}><p role="status">Il grafico non si è potuto mostrare.</p><figcaption>{artifact.semanticSummary}</figcaption></figure>;
   return <figure className="interactive-chart" style={{ marginInline: 0, maxWidth: '100%' }} aria-labelledby={labelId}>
     <div role="group" aria-label="Controlli del grafico" style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
       {controls.map((control) => control.kind === 'slider'
         ? <label key={control.name} style={{ display: 'grid', gap: '0.25rem' }}>
           <span>{control.name}: {String(values[control.name])}</span>
-          <input type="range" disabled={readOnly} min={control.min} max={control.max} step={control.step} value={Number(values[control.name])} onChange={(event) => change(control.name, Number(event.target.value))} />
+          <input type="range" disabled={readOnly || !ready || !safe} min={control.min} max={control.max} step={control.step} value={Number(values[control.name])} onChange={(event) => change(control.name, Number(event.target.value))} />
         </label>
         : <label key={control.name} style={{ display: 'grid', gap: '0.25rem' }}>
           <span>{control.name}</span>
-          <select disabled={readOnly} value={String(control.options.findIndex((option) => option === values[control.name]))} onChange={(event) => { const option = control.options[Number(event.target.value)]; if (option !== undefined) change(control.name, option); }}>
+          <select disabled={readOnly || !ready || !safe} value={String(control.options.findIndex((option) => option === values[control.name]))} onChange={(event) => { const option = control.options[Number(event.target.value)]; if (option !== undefined) change(control.name, option); }}>
             {control.options.map((option, index) => <option key={String(option)} value={String(index)}>{String(option)}</option>)}
           </select>
         </label>)}
     </div>
-    {safe ? <div role="img" aria-label={description} style={{ maxWidth: '100%', overflowX: 'auto' }} dangerouslySetInnerHTML={{ __html: safe }} /> : <p role="status">Sto preparando il grafico…</p>}
+    {ready && safe ? <div role="img" aria-label={description} style={{ maxWidth: '100%', overflowX: 'auto' }} dangerouslySetInnerHTML={{ __html: safe }} /> : <p role="status">Sto preparando il grafico…</p>}
     <figcaption><p id={labelId}>{artifact.semanticSummary}</p><small>{artifact.note}</small>{unsaved && <p role="status">Le ultime scelte non sono state salvate: le ritroverai dall’ultimo salvataggio.</p>}</figcaption>
+    {ready && safe && <ArtifactReport projectId={projectId} artifactId={artifact.artifactId} version={artifact.artifactVersion} />}
   </figure>;
 }

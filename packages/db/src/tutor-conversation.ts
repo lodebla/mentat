@@ -6,6 +6,7 @@ import type { CodeCitation } from '@mentat/contract';
 import { DEFAULT_ATTACHMENT_LIMITS, isExplicitNextNodeRequest, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
 import { isArchivedNode } from './learning-progress';
+import { ARTIFACT_CONTENT_VERSION } from './tutor-artifact-reuse';
 
 type Queryable = Pool | PoolClient;
 
@@ -110,26 +111,40 @@ export async function readConversation(client: Queryable, projectId: string, req
   const reads = sessionId ? await client.query<{ id: string; read_sources: string[] }>(
     "SELECT id, read_sources FROM tutor_turns WHERE session_id=$1 AND jsonb_array_length(read_sources)>0 ORDER BY started_at, id", [sessionId],
   ) : { rows: [] };
-  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; retired_at: Date | null; replaces_artifact_id: string | null; reason: string | null; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null }>(
+  const reuses = sessionId ? await client.query<{ entry_id: string; static_id: string | null; block_id: string | null }>(
+    'SELECT entry_id, static_id, block_id FROM tutor_artifact_reuses WHERE entry_id=ANY($1::uuid[])', [entryIds],
+  ) : { rows: [] };
+  const reusedByEntry = new Map(reuses.rows.map((reuse) => [reuse.entry_id, reuse]));
+  const reusedStatic = reuses.rows.flatMap(({ static_id }) => static_id ? [static_id] : []);
+  const reusedBlocks = reuses.rows.flatMap(({ block_id }) => block_id ? [block_id] : []);
+  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; retired_at: Date | null; replaces_artifact_id: string | null; reason: string | null; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null; outcome: string | null }>(
     `SELECT s.id, s.entry_id, s.type, s.status, s.retired_at, s.replaces_artifact_id, s.reason, s.source, s.svg, s.semantic_summary, s.citations,
-            s.block_id, s.step_index, s.fixed_fallback, s.controls, s.sampled_states, e.value, e.version
-     FROM static_artifacts s LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE chart_id=s.id ORDER BY version DESC LIMIT 1) e ON true
-     WHERE s.session_id=$1 AND s.entry_id = ANY($2::uuid[]) AND (NOT $3::boolean OR s.retired_at IS NULL)
-     ORDER BY s.reveal_index, s.retired_at NULLS LAST, s.id`, [sessionId, entryIds, window === 'all'],
+            s.block_id, s.step_index, s.fixed_fallback, s.controls, s.sampled_states, e.value, e.version, o.kind AS outcome
+     FROM static_artifacts s
+     LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE chart_id=s.id AND kind='controls_set' ORDER BY version DESC LIMIT 1) e ON true
+     LEFT JOIN LATERAL (SELECT kind FROM artifact_events WHERE chart_id=s.id AND kind IN ('report','browser_failure') ORDER BY version DESC LIMIT 1) o ON true
+     WHERE ((s.session_id=$1 AND s.entry_id=ANY($2::uuid[])) OR s.id=ANY($4::uuid[]) OR s.block_id=ANY($5::uuid[]))
+       AND (NOT $3::boolean OR s.retired_at IS NULL)
+     ORDER BY s.reveal_index, s.retired_at NULLS LAST, s.id`, [sessionId, entryIds, window === 'all', reusedStatic, reusedBlocks],
   ) : { rows: [] };
   const view = (artifact: (typeof artifacts.rows)[number]) => {
     const ready = artifact.status === 'ready';
-    const interactive = artifact.type === 'interactive_chart' && ready && !artifact.fixed_fallback && !artifact.retired_at;
+    const active = ready && !artifact.outcome;
+    const interactive = artifact.type === 'interactive_chart' && active && !artifact.fixed_fallback && !artifact.retired_at;
     return {
-      artifactId: artifact.id, type: ready && artifact.fixed_fallback ? 'chart' : artifact.type, status: artifact.retired_at ? 'retired' : artifact.status,
+      artifactId: artifact.id, type: ready && artifact.fixed_fallback ? 'chart' : artifact.type,
+      status: artifact.retired_at ? 'retired' : artifact.outcome === 'browser_failure' ? 'broken' : artifact.outcome === 'report' ? 'reported' : artifact.status,
+      ...(ready ? { artifactVersion: ARTIFACT_CONTENT_VERSION } : {}),
       ...(artifact.replaces_artifact_id ? { replacesArtifactId: artifact.replaces_artifact_id } : {}),
       ...(artifact.citations.length ? { citations: artifact.citations } : {}),
       // The state that asks the learner to read the generator's information first, distinct from a failed generation.
       ...(artifact.status === 'fallback' && artifact.reason === 'provider_disclosure_required' ? { requires: 'provider_disclosure' } : {}),
-      ...(ready ? { source: artifact.source, svg: artifact.svg, semanticSummary: artifact.semantic_summary } : {}),
+      ...(ready ? { semanticSummary: artifact.semantic_summary, ...(active ? { source: artifact.source, svg: artifact.svg } : {}) } : {}),
       // Interactive charts claim only what the checks proved: the deterministic sample, never correctness.
       ...(interactive ? { controls: artifact.controls ?? [], sampledStates: artifact.sampled_states ?? 1, ...(artifact.value ? { values: artifact.value.values, version: artifact.version } : {}) } : {}),
       note: artifact.retired_at ? 'Artefatto ritirato: si riferisce a una copia precedente del codice.'
+        : artifact.outcome === 'browser_failure' ? 'Il grafico non si è potuto mostrare.'
+        : artifact.outcome === 'report' ? 'Grazie, non lo userò più'
         : interactive ? `Supera il campione deterministico di ${artifact.sampled_states ?? 1} stati: controllato che funzioni, non che sia corretto`
         : ready ? (artifact.fixed_fallback ? 'Il grafico interattivo non è riuscito: ecco una versione fissa. Controllato che funzioni, non che sia corretto' : 'Controllato che funzioni, non che sia corretto')
           : artifact.status === 'fallback' ? (artifact.reason === 'provider_disclosure_required' ? 'Per preparare questo artefatto devi prima leggere e confermare l’informativa del generatore di artefatti (Impostazioni dell’account), poi chiedilo di nuovo. Prosegui con il testo.' : artifact.type === 'interactive_chart' ? 'Non è stato possibile preparare il grafico, nemmeno in versione fissa. Prosegui con il testo.' : 'Non è stato possibile preparare l’artefatto dopo i tentativi disponibili. Prosegui con il testo.')
@@ -137,13 +152,15 @@ export async function readConversation(client: Queryable, projectId: string, req
     };
   };
   // A block's state is its latest ArtifactEvent: there is no separate state table.
-  const blocks = sessionId ? await client.query<{ id: string; entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { step: number } | { choice: number } | null; version: number | null }>(
-    `SELECT b.id, b.entry_id, b.type, b.content, b.semantic_summary, e.value, e.version FROM tutor_blocks b
-     LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE artifact_id=b.id ORDER BY version DESC LIMIT 1) e ON true
-     WHERE b.session_id=$1 AND b.entry_id = ANY($2::uuid[]) ORDER BY b.id`, [sessionId, entryIds],
+  const blocks = sessionId ? await client.query<{ id: string; entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { step: number } | { choice: number } | null; version: number | null; reported: boolean }>(
+    `SELECT b.id, b.entry_id, b.type, b.content, b.semantic_summary, e.value, e.version,
+            EXISTS (SELECT 1 FROM artifact_events WHERE artifact_id=b.id AND kind='report') AS reported
+     FROM tutor_blocks b
+     LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE artifact_id=b.id AND kind IN ('step_reached','prediction_chosen') ORDER BY version DESC LIMIT 1) e ON true
+     WHERE (b.session_id=$1 AND b.entry_id = ANY($2::uuid[])) OR b.id=ANY($3::uuid[]) ORDER BY b.id`, [sessionId, entryIds, reusedBlocks],
   ) : { rows: [] };
   const blockView = (block: (typeof blocks.rows)[number]) => {
-    const base = { artifactId: block.id, type: block.type, status: 'ready', semanticSummary: block.semantic_summary };
+    const base = { artifactId: block.id, type: block.type, status: block.reported ? 'reported' : 'ready', semanticSummary: block.semantic_summary, artifactVersion: ARTIFACT_CONTENT_VERSION };
     const belonging = artifacts.rows.filter((artifact) => artifact.block_id === block.id);
     if (block.type === 'steps') {
       return { ...base,
@@ -205,9 +222,14 @@ export async function readConversation(client: Queryable, projectId: string, req
       ...(attachmentIds.has(entry.id) ? { attachmentIds: attachmentIds.get(entry.id) } : {}),
       ...(entry.citations.length ? { citations: entry.citations } : {}),
       ...(() => {
+        const reuse = reusedByEntry.get(entry.id);
+        const reusedVisual = reuse?.static_id ? artifacts.rows.find(({ id }) => id === reuse.static_id) : undefined;
+        const reusedBlock = reuse?.block_id ? blocks.rows.find(({ id }) => id === reuse.block_id) : undefined;
         const shown = [
           ...blocks.rows.filter((block) => block.entry_id === entry.id).map(blockView),
           ...artifacts.rows.filter((artifact) => artifact.entry_id === entry.id && artifact.block_id === null).map(view),
+          ...(reusedVisual ? [view(reusedVisual)] : []),
+          ...(reusedBlock ? [blockView(reusedBlock)] : []),
         ];
         return shown.length ? { artifacts: shown } : {};
       })() })) };
