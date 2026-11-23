@@ -4,6 +4,7 @@ import type { ExerciseItem } from '@mentat/engine';
 import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL, type ExerciseSelectionRecord } from '@mentat/contract';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { readObjectLifecycleEvent } from './object-lifecycle';
+import { recordStudyActivity } from './study-activity';
 
 /**
  * Transactional contracts for evaluative work.
@@ -431,6 +432,11 @@ export async function recordExerciseAnswer(
     causedBy: input.commandId,
     refs: { exerciseId: exercise.id, workId, evaluationRunId: runId },
     data: view,
+  });
+  // A saved answer, «Non lo so» included, is effective study: a lampo or review answer takes the same path.
+  await recordStudyActivity(client, {
+    projectId: input.projectId, sessionId: exercise.session_id, commandId: input.commandId, kind: 'exercise_answered',
+    targetIds: [exercise.target_id], refs: { exerciseId: exercise.id }, now: input.now,
   });
   return { workId, runId, seq };
 }

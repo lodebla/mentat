@@ -18,10 +18,14 @@ export interface StoredReviewItem {
   readonly estimatedDurationSeconds: number;
 }
 
-export type LearnerCommandOutcome =
-  | { readonly kind: 'completed'; readonly receipt: { status: 'completed'; commandId: string; planVersion: number; completedAt: string } }
+/** A command of the learner outside any project: its receipt, a refusal of its own (`F`), a reused id or a blocked account. */
+export type LearnerCommandResult<R, F = never> =
+  | { readonly kind: 'completed'; readonly receipt: R }
   | { readonly kind: 'command_id_reused' }
-  | { readonly kind: 'account_blocked'; readonly error: 'account_deactivated' | 'password_change_required' };
+  | { readonly kind: 'account_blocked'; readonly error: 'account_deactivated' | 'password_change_required' }
+  | F;
+
+export type LearnerCommandOutcome = LearnerCommandResult<{ status: 'completed'; commandId: string; planVersion: number; completedAt: string }>;
 
 export interface ReviewPlanSettings {
   /** The instance's «Durata preferita delle review» before the learner chooses one. */
@@ -344,13 +348,13 @@ export async function readReviewPlanView(client: Queryable, accountId: string, n
 
 /**
  * Runs a command of the learner that belongs to no project, once per commandId: a retry replays the receipt, another payload under the
- * same commandId is refused. The commandId is shared with the project commands.
+ * same commandId is refused. The commandId is shared with the project commands. A refusal of the body leaves nothing behind.
  */
-async function runLearnerCommand(
+export async function runLearnerCommand<R, F extends { readonly kind: string } = never>(
   pool: Pool,
   input: { readonly accountId: string; readonly commandId: string; readonly commandType: string; readonly payload: Record<string, unknown>; readonly now: Date },
-  body: (client: PoolClient) => Promise<Extract<LearnerCommandOutcome, { kind: 'completed' }>>,
-): Promise<LearnerCommandOutcome> {
+  body: (client: PoolClient) => Promise<{ readonly kind: 'completed'; readonly receipt: R } | F>,
+): Promise<LearnerCommandResult<R, F>> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -362,7 +366,7 @@ async function runLearnerCommand(
       return { kind: 'account_blocked', error: !account || account.deactivated_at ? 'account_deactivated' : 'password_change_required' };
     }
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`assessment-command:${input.accountId}:${input.commandId}`]);
-    const prior = await client.query<{ command_type: string; payload: Record<string, unknown>; receipt: Extract<LearnerCommandOutcome, { kind: 'completed' }>['receipt'] }>(
+    const prior = await client.query<{ command_type: string; payload: Record<string, unknown>; receipt: R }>(
       'SELECT command_type, payload, receipt FROM learner_commands WHERE account_id = $1 AND command_id = $2', [input.accountId, input.commandId],
     );
     const usedByProject = await client.query('SELECT 1 FROM commands WHERE account_id = $1 AND command_id = $2', [input.accountId, input.commandId]);
@@ -374,13 +378,18 @@ async function runLearnerCommand(
         : { kind: 'command_id_reused' };
     }
     const outcome = await body(client);
+    if (outcome.kind !== 'completed') {
+      await client.query('ROLLBACK');
+      return outcome;
+    }
+    const completed = outcome as { readonly kind: 'completed'; readonly receipt: R };
     await client.query(
       `INSERT INTO learner_commands (account_id, command_id, command_type, payload, receipt, completed_at)
        VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6)`,
-      [input.accountId, input.commandId, input.commandType, JSON.stringify(input.payload), JSON.stringify(outcome.receipt), input.now],
+      [input.accountId, input.commandId, input.commandType, JSON.stringify(input.payload), JSON.stringify(completed.receipt), input.now],
     );
     await client.query('COMMIT');
-    return outcome;
+    return completed;
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -394,7 +403,7 @@ export async function setReviewDuration(
   pool: Pool,
   input: { readonly accountId: string; readonly commandId: string; readonly minutes: number; readonly now: Date; readonly settings: ReviewPlanSettings },
 ): Promise<LearnerCommandOutcome> {
-  return runLearnerCommand(pool, { ...input, commandType: 'set_review_duration', payload: { minutes: input.minutes } }, async (client) => {
+  return runLearnerCommand<Extract<LearnerCommandOutcome, { kind: 'completed' }>['receipt']>(pool, { ...input, commandType: 'set_review_duration', payload: { minutes: input.minutes } }, async (client) => {
     await client.query(
       `INSERT INTO learner_review_preferences (account_id, duration_minutes, updated_at) VALUES ($1, $2, $3)
        ON CONFLICT (account_id) DO UPDATE SET duration_minutes = EXCLUDED.duration_minutes, updated_at = EXCLUDED.updated_at`,
