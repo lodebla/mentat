@@ -227,7 +227,7 @@ async function configureLocalModel(role: ModelConfigurationRequest['role']) {
     model: 'local-test-model',
     endpointCredentialId: endpoint.credentialId,
     apiKeyCredentialId: null,
-    parameters: { reasoningEffort: role === 'solver' ? 'medium' : 'high' },
+    parameters: { reasoningEffort: role === 'continuity_summary' ? 'medium' : 'high' },
   });
 }
 
@@ -263,7 +263,7 @@ describe('tracked provider model verification', () => {
     if (!endpoint) throw new Error('The endpoint credential was not persisted.');
     expect(endpoint.conditionsSummary).toBe('Retention terms are not known for this controlled provider.');
     const configuration: ModelConfigurationRequest = {
-      role: 'reviewer',
+      role: 'artifact_generator',
       provider: 'openai-compatible',
       api: 'openai-completions',
       accessMode: 'local',
@@ -280,7 +280,7 @@ describe('tracked provider model verification', () => {
     const unapproved = await fetch(`${baseUrl}/api/models/verify`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: adminCookie },
-      body: JSON.stringify({ role: 'reviewer', approved: false }),
+      body: JSON.stringify({ role: 'artifact_generator', approved: false }),
     });
     expect(unapproved.status).toBe(400);
 
@@ -337,10 +337,10 @@ describe('tracked provider model verification', () => {
 
   it('persists rejected counters and Retry-After across a worker restart before requeueing', async () => {
     const active = await apiClient().listModelConfigurations();
-    const modelConfigId = active.find((configuration) => configuration.role === 'reviewer')?.modelConfigId;
-    if (!modelConfigId) throw new Error('The reviewer configuration was not linked.');
+    const modelConfigId = active.find((configuration) => configuration.role === 'artifact_generator')?.modelConfigId;
+    if (!modelConfigId) throw new Error('The artifact generator configuration was not linked.');
     nextProviderResponse = 'busy';
-    const receipt = await apiClient().verifyModel({ role: 'reviewer', modelConfigId, approved: true });
+    const receipt = await apiClient().verifyModel({ role: 'artifact_generator', modelConfigId, approved: true });
     const rejected = await eventually(
       () => getSnapshot(receipt.verificationId),
       (value) => Array.isArray(value.attempts) && (value.attempts as Array<Record<string, unknown>>).some((attempt) => attempt.class === 'rejected'),
@@ -404,7 +404,7 @@ describe('tracked provider model verification', () => {
     const apiKey = credentials.find((credential) => credential.kind === 'provider_api_key');
     if (!endpoint || !apiKey) throw new Error('The provider credentials were not stored.');
     const configuration = await apiClient().configureModel({
-      role: 'reviewer',
+      role: 'artifact_generator',
       provider: 'openai-compatible',
       api: 'openai-completions',
       accessMode: 'api_key',
@@ -415,7 +415,7 @@ describe('tracked provider model verification', () => {
     });
 
     nextProviderResponse = 'invalid_tool';
-    const receipt = await apiClient().verifyModel({ role: 'reviewer', modelConfigId: configuration.modelConfigId, approved: true });
+    const receipt = await apiClient().verifyModel({ role: 'artifact_generator', modelConfigId: configuration.modelConfigId, approved: true });
     const snapshot = await eventually(
       () => getSnapshot(receipt.verificationId),
       (value) => value.status === 'passed',
@@ -431,11 +431,11 @@ describe('tracked provider model verification', () => {
 
   it('keeps reconnect, exhausted quota and provider failure outcomes distinct', async () => {
     const active = await apiClient().listModelConfigurations();
-    const modelConfigId = active.find((configuration) => configuration.role === 'reviewer')?.modelConfigId;
-    if (!modelConfigId) throw new Error('The reviewer configuration was not linked.');
+    const modelConfigId = active.find((configuration) => configuration.role === 'artifact_generator')?.modelConfigId;
+    if (!modelConfigId) throw new Error('The artifact generator configuration was not linked.');
 
     nextProviderResponse = 'unauthorized';
-    const reconnectReceipt = await apiClient().verifyModel({ role: 'reviewer', modelConfigId, approved: true });
+    const reconnectReceipt = await apiClient().verifyModel({ role: 'artifact_generator', modelConfigId, approved: true });
     const reconnect = await eventually(
       () => getSnapshot(reconnectReceipt.verificationId),
       (value) => value.status === 'configuration_error',
@@ -448,7 +448,7 @@ describe('tracked provider model verification', () => {
     expect(providerRequests).toHaveLength(6);
 
     nextProviderResponse = 'quota';
-    const quotaReceipt = await apiClient().verifyModel({ role: 'reviewer', modelConfigId, approved: true });
+    const quotaReceipt = await apiClient().verifyModel({ role: 'artifact_generator', modelConfigId, approved: true });
     const quota = await eventually(
       () => getSnapshot(quotaReceipt.verificationId),
       (value) => value.status === 'quota_exhausted',
@@ -462,23 +462,23 @@ describe('tracked provider model verification', () => {
     expect(providerRequests).toHaveLength(7);
 
     nextProviderResponse = 'server_error';
-    const failedReceipt = await apiClient().verifyModel({ role: 'reviewer', modelConfigId, approved: true });
+    const failedReceipt = await apiClient().verifyModel({ role: 'artifact_generator', modelConfigId, approved: true });
     const recovered = await eventually(
       () => getSnapshot(failedReceipt.verificationId),
       (value) => value.status === 'passed',
-      'The configured reviewer retry did not finish.',
+      'The configured artifact generator retry did not finish.',
     );
     expect((recovered.attempts as Array<Record<string, unknown>>).map((attempt) => attempt.class)).toEqual(['failed', 'received']);
     expect(providerRequests).toHaveLength(9);
   }, 30_000);
   it('streams saved provider text, survives stream reconnection, and recovers interruption via API', async () => {
     const project = await createReadyProject();
-    const configuration = await configureLocalModel('solver');
+    const configuration = await configureLocalModel('continuity_summary');
     const unknownProject = await fetch(`${baseUrl}/api/models/verify`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie: adminCookie },
       body: JSON.stringify({
-        role: 'solver',
+        role: 'continuity_summary',
         modelConfigId: configuration.modelConfigId,
         approved: true,
         projectId: '123e4567-e89b-42d3-a456-426614174099',
@@ -490,7 +490,7 @@ describe('tracked provider model verification', () => {
     holdNextProviderResponse();
     nextProviderResponse = 'interrupted';
     const receipt = await apiClient().verifyModel({
-      role: 'solver',
+      role: 'continuity_summary',
       modelConfigId: configuration.modelConfigId,
       approved: true,
       projectId: project.projectId,
@@ -545,14 +545,14 @@ describe('tracked provider model verification', () => {
 
   it('withdraws rejected provider text before accepting a corrected verification', async () => {
     const project = await createReadyProject();
-    const reviewer = (await apiClient().listModelConfigurations()).find((configuration) => configuration.role === 'reviewer');
-    if (!reviewer) throw new Error('The reviewer configuration was not linked.');
+    const artifactGenerator = (await apiClient().listModelConfigurations()).find((configuration) => configuration.role === 'artifact_generator');
+    if (!artifactGenerator) throw new Error('The artifact generator configuration was not linked.');
     const stream = await openProjectStream(project.projectId, project.afterSeq);
     holdNextProviderResponse();
     nextProviderResponse = 'invalid_tool_text';
     const receipt = await apiClient().verifyModel({
-      role: 'reviewer',
-      modelConfigId: reviewer.modelConfigId,
+      role: 'artifact_generator',
+      modelConfigId: artifactGenerator.modelConfigId,
       approved: true,
       projectId: project.projectId,
     });
@@ -585,13 +585,13 @@ describe('tracked provider model verification', () => {
   it('recovers an interrupted provider invocation as uncertain without evidence or automatic reissue', async () => {
     providerRequests = [];
     const project = await createReadyProject();
-    const configuration = await configureLocalModel('solver');
+    const configuration = await configureLocalModel('continuity_summary');
     const stream = await openProjectStream(project.projectId, project.afterSeq);
     let persistedStream: ProjectProvisionalReader | undefined;
     holdNextProviderResponse();
     nextProviderResponse = 'interrupted';
     const receipt = await apiClient().verifyModel({
-      role: 'solver',
+      role: 'continuity_summary',
       modelConfigId: configuration.modelConfigId,
       approved: true,
       projectId: project.projectId,
@@ -641,11 +641,11 @@ describe('tracked provider model verification', () => {
 
   it('waits for an in-flight provider response on SIGTERM without acquiring new jobs', async () => {
     providerRequests = [];
-    const configuration = await configureLocalModel('reviewer');
+    const configuration = await configureLocalModel('artifact_generator');
     holdNextProviderResponse();
     nextProviderResponse = 'delayed_success';
     const receipt = await apiClient().verifyModel({
-      role: 'reviewer',
+      role: 'artifact_generator',
       modelConfigId: configuration.modelConfigId,
       approved: true,
     });
@@ -660,9 +660,9 @@ describe('tracked provider model verification', () => {
       expect(environment.logs).toContain('WORKER_DRAINING');
       expect(stopped).toBe(false);
 
-      const queuedConfiguration = await configureLocalModel('tutor');
+      const queuedConfiguration = await configureLocalModel('exercise_generator');
       const queuedReceipt = await apiClient().verifyModel({
-        role: 'tutor',
+        role: 'exercise_generator',
         modelConfigId: queuedConfiguration.modelConfigId,
         approved: true,
       });
@@ -698,9 +698,9 @@ describe('tracked provider model verification', () => {
   }, 60_000);
 
   it('does not invent token counts when the provider omits usage', async () => {
-    const config = await configureLocalModel('reviewer');
+    const config = await configureLocalModel('artifact_generator');
     nextProviderResponse = 'missing_usage';
-    const receipt = await apiClient().verifyModel({ role: 'reviewer', modelConfigId: config.modelConfigId, approved: true });
+    const receipt = await apiClient().verifyModel({ role: 'artifact_generator', modelConfigId: config.modelConfigId, approved: true });
     const finished = await eventually(() => getSnapshot(receipt.verificationId), (value) => value.status === 'passed', 'Verification did not finish.');
     expect((finished.attempts as Array<Record<string, unknown>>)[0]).toMatchObject({
       usage: null,
@@ -708,9 +708,9 @@ describe('tracked provider model verification', () => {
     });
   }, 30_000);
   it('records an amount communicated by the provider without treating pi-ai estimates as reported', async () => {
-    const config = await configureLocalModel('reviewer');
+    const config = await configureLocalModel('artifact_generator');
     nextProviderResponse = 'reported_cost';
-    const receipt = await apiClient().verifyModel({ role: 'reviewer', modelConfigId: config.modelConfigId, approved: true });
+    const receipt = await apiClient().verifyModel({ role: 'artifact_generator', modelConfigId: config.modelConfigId, approved: true });
     const finished = await eventually(() => getSnapshot(receipt.verificationId), (value) => value.status === 'passed', 'Verification did not finish.');
     expect((finished.attempts as Array<Record<string, unknown>>)[0]).toMatchObject({
       providerReportedUsd: 0.123,
@@ -720,10 +720,10 @@ describe('tracked provider model verification', () => {
   }, 30_000);
 
   it('retains observed usage and provider cost when a stream fails', async () => {
-    const config = await configureLocalModel('reviewer');
+    const config = await configureLocalModel('artifact_generator');
     holdNextProviderResponse();
     nextProviderResponse = 'usage_interrupted';
-    const receipt = await apiClient().verifyModel({ role: 'reviewer', modelConfigId: config.modelConfigId, approved: true });
+    const receipt = await apiClient().verifyModel({ role: 'artifact_generator', modelConfigId: config.modelConfigId, approved: true });
     await controlledResponseStarted;
     releaseControlledResponse();
     const finished = await eventually(() => getSnapshot(receipt.verificationId), (value) => value.status === 'failed' || value.status === 'passed', 'Interrupted verification did not finish.');
@@ -735,7 +735,7 @@ describe('tracked provider model verification', () => {
   }, 30_000);
 
   it('reserves one worker slot for interactive project creation while three background verifications run', async () => {
-    const roles = ['reviewer', 'solver', 'artifact_generator', 'roadmap_generator'] as const;
+    const roles = ['exercise_generator', 'continuity_summary', 'artifact_generator', 'roadmap_generator'] as const;
     const configurations = await Promise.all(roles.map((role) => configureLocalModel(role)));
     const previousRequests = providerRequests.length;
     holdNextProviderResponse();
@@ -759,7 +759,7 @@ describe('tracked provider model verification', () => {
   }, 60_000);
 
   it('recovers a verification acquired from the queue while waiting for a worker slot', async () => {
-    const roles = ['reviewer', 'solver', 'artifact_generator', 'roadmap_generator'] as const;
+    const roles = ['exercise_generator', 'continuity_summary', 'artifact_generator', 'roadmap_generator'] as const;
     const configurations = await Promise.all(roles.map((role) => configureLocalModel(role)));
     const previousRequests = providerRequests.length;
     holdNextProviderResponse();
@@ -784,7 +784,7 @@ describe('tracked provider model verification', () => {
   }, 60_000);
 
   it('versions a replaced endpoint and invalidates the previous model verification', async () => {
-    const original = await configureLocalModel('reviewer');
+    const original = await configureLocalModel('artifact_generator');
     const before = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as Array<{ credentialId: string; kind: string }>;
     const oldEndpoint = before.find((entry) => entry.kind === 'provider_endpoint');
     if (!oldEndpoint) throw new Error('Missing original endpoint.');
@@ -794,7 +794,7 @@ describe('tracked provider model verification', () => {
     const after = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as Array<{ credentialId: string; kind: string }>;
     const newEndpoint = after.find((entry) => entry.kind === 'provider_endpoint');
     expect(newEndpoint?.credentialId).not.toBe(oldEndpoint.credentialId);
-    const active = (await apiClient().listModelConfigurations()).find((entry) => entry.role === 'reviewer');
+    const active = (await apiClient().listModelConfigurations()).find((entry) => entry.role === 'artifact_generator');
     expect(active?.modelConfigId).not.toBe(original.modelConfigId);
     expect(active?.verificationStatus).toBe('experimental');
   }, 60_000);

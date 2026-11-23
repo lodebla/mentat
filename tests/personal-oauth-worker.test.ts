@@ -79,10 +79,10 @@ describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => 
   it('records a subscription estimate as equivalent consumption rather than a charge', async () => {
     const client = adminClient();
     const config = await client.configureModel({
-      role: 'solver', provider: 'openai', api: 'openai-responses', accessMode: 'subscription',
+      role: 'continuity_summary', provider: 'openai', api: 'openai-responses', accessMode: 'subscription',
       model: 'gpt-4o', endpointCredentialId: null, apiKeyCredentialId: null, parameters: {},
     });
-    const receipt = await client.verifyModel({ role: 'solver', modelConfigId: config.modelConfigId, approved: true });
+    const receipt = await client.verifyModel({ role: 'continuity_summary', modelConfigId: config.modelConfigId, approved: true });
     const events = [
       { type: 'response.output_item.added', output_index: 0, item: { type: 'message', id: 'msg-1', role: 'assistant', content: [] } },
       { type: 'response.output_text.delta', output_index: 0, delta: 'Ready.' },

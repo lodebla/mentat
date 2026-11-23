@@ -46,6 +46,7 @@ const verificationStatusLabels: Record<ModelVerificationSnapshot['status'], stri
   queued: 'In coda',
   running: 'In corso',
   passed: 'Verifica superata',
+  limited: 'Limitato',
   unsuitable: 'Non adatto',
   failed: 'Verifica non riuscita',
   rejected: 'Richiesta rifiutata',
@@ -682,6 +683,7 @@ export default function AdminPage() {
                   <dd>{modelConfiguration.model} — ragionamento {modelConfiguration.parameters.reasoningEffort ?? 'non specificato'}</dd>
                   <dt>Stato di compatibilità effettivo</dt>
                   <dd><strong>{compatibilityStatusLabels[modelConfiguration.verificationStatus]}</strong> — {statusDescription}</dd>
+                  {(modelConfiguration.blockedReason ?? modelConfiguration.warning) && <dd>{modelConfiguration.blockedReason ?? modelConfiguration.warning}</dd>}
                 </dl>
                 <label htmlFor={`approve-model-${entry.role}`}>
                   <input

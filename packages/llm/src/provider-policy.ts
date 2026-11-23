@@ -26,7 +26,7 @@ export interface ProviderRequestCapabilities {
   /** Sign in with ChatGPT only: the request as sent offered a tool with a namespace. */
   namespacedTools?: boolean;
   /** Sign in with ChatGPT only: request fields that endpoint refuses. */
-  disallowedParameters?: string[];
+  disallowedParameters?: readonly string[];
 }
 
 export interface PolicyAppliedPayload {

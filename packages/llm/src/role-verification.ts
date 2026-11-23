@@ -1,7 +1,7 @@
 import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import type { ModelVerificationScenarioSchema, ProviderRole } from '@mentat/contract';
-import type { Static } from '@sinclair/typebox';
+import type { Static, TSchema } from '@sinclair/typebox';
 import { DEFAULT_TUTOR_TURN_LIMITS, normalizeCitation, ROLE_INVOCATION_LIMITS, ReviewerVerdictSchema, type ExerciseItem, type ReviewerVerdict } from '@mentat/engine';
 import type { ReviewerPromptInput } from './reviewer-tool';
 import { SolverFeedbackSchema, type SolverFeedback } from './solver-tool';
@@ -451,7 +451,8 @@ export function invocationEliminatoryFailure(input: InvocationRequirementsInput)
   const [call] = calls;
   const tool = input.tools.find(({ name }) => name === call!.name);
   if (!tool) return 'mandatory_tool_call';
-  if (call!.args === undefined || !Value.Check(tool.parameters, call!.args)) return 'strict_tools';
+  // pi-ai types tool parameters as a plain object; every Mentat tool declares a TypeBox schema.
+  if (call!.args === undefined || !Value.Check(tool.parameters as TSchema, call!.args)) return 'strict_tools';
   if (input.reasoningSummaryExpected && !input.reasoningSummaryObserved) return 'reasoning_summary_streaming';
   return null;
 }
