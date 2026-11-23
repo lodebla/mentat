@@ -3,8 +3,9 @@ import type { Pool, PoolClient } from 'pg';
 /** Columns of `static_artifacts s` and of its latest «Aggiorna dati» `r`, for the conversation view. */
 export const ARTIFACT_DATA_COLUMNS = `s.content_version, s.data_source, s.data_retrieved_at,
             r.work_id AS refresh_work_id, r.status AS refresh_status, r.message AS refresh_message`;
-export const ARTIFACT_DATA_REFRESH_JOIN = `LEFT JOIN LATERAL (SELECT work_id, status, message FROM artifact_data_refreshes
-       WHERE artifact_id=s.id ORDER BY accepted_at DESC, work_id LIMIT 1) r ON true`;
+// The latest refresh is the last one accepted in the project's history: the clock may give two refreshes the same instant.
+export const ARTIFACT_DATA_REFRESH_JOIN = `LEFT JOIN LATERAL (SELECT r.work_id, r.status, r.message FROM artifact_data_refreshes r JOIN work_items w ON w.id = r.work_id
+       WHERE r.artifact_id=s.id ORDER BY w.accepted_seq DESC, r.accepted_at DESC LIMIT 1) r ON true`;
 
 export interface ArtifactDataColumns {
   content_version: number;

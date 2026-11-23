@@ -39,4 +39,4 @@ CREATE TABLE artifact_data_refreshes (
 );
 -- One refresh at a time per artifact.
 CREATE UNIQUE INDEX artifact_data_refreshes_one_active ON artifact_data_refreshes(artifact_id) WHERE status IN ('accepted', 'running');
-CREATE INDEX artifact_data_refreshes_latest ON artifact_data_refreshes(artifact_id, accepted_at DESC);
+CREATE INDEX artifact_data_refreshes_artifact ON artifact_data_refreshes(artifact_id);
