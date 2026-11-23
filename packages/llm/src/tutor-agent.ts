@@ -153,7 +153,7 @@ export async function runTutorAgent(input: {
       }
       const args = registry.parse(toolCall.name, toolCall.arguments).args as Exclude<TutorAgentAction, { action: 'next' }>['args'] | undefined;
       if (decision.action === 'next') return undefined;
-      if (!inScope(args?.conceptId)) return { block: true, reason: 'Usa il nodo attivo.' };
+      if (!args || !inScope(args.conceptId)) return { block: true, reason: 'Usa il nodo attivo.' };
       actionRefusal = await input.validateAction?.(args);
       if (actionRefusal) return { block: true, reason: actionRefusal };
       return undefined;

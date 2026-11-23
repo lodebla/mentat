@@ -254,6 +254,11 @@ describe('V05: help and conversation between review trials', () => {
     ]);
     // Nothing was administered or graded by the conversation.
     expect(((await client.getProject(projectId)).exercises ?? []).map((entry) => entry.exerciseId)).toEqual(exercisesBefore);
+    // The conversation neither completes nor advances the review: «Prossimo ripasso» does, and with the plan done it closes it.
+    const open = (await client.getProject(projectId)).review!;
+    expect(open).toMatchObject({ reviewId: firstReview.reviewId, status: 'started', position: 1 });
+    await client.nextReview(projectId, { commandId: newCommandId(), reviewId: open.reviewId, expectedVersion: open.version });
+    expect((await client.getProject(projectId)).review).toMatchObject({ reviewId: firstReview.reviewId, status: 'completed', endReason: 'plan_completed' });
     await client.setReviewDuration({ commandId: newCommandId(), minutes: 10 });
   }, 600_000);
 

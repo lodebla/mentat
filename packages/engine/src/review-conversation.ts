@@ -43,8 +43,8 @@ export function reviewConversationScope(input: ReviewConversationInput): ReviewC
   const learned = new Set(input.concepts.filter((concept) => concept.progress === 'learned').map((concept) => concept.conceptId));
   const toReconfirm = new Set(input.targets.filter((target) => target.needsVerification).map((target) => target.targetId));
   const time = input.now.getTime();
-  const prerequisites = input.roadmap.concepts.filter((concept) => reached.has(concept.id) && learned.has(concept.id)).flatMap((concept) => {
-    const targets = input.roadmap.targets.filter((target) => target.conceptId === concept.id).flatMap((target) => {
+  const prerequisites = input.roadmap.concepts.filter((concept) => reached.has(concept.id) && learned.has(concept.id)).flatMap((concept): PrerequisiteToRevisit[] => {
+    const targets = input.roadmap.targets.filter((target) => target.conceptId === concept.id).flatMap((target): PrerequisiteToRevisit['targets'] => {
       if (toReconfirm.has(target.id)) return [{ targetId: target.id, targetRevision: target.revision, reason: 'needs_verification' as const, dueAt: null }];
       const memory = input.memory.find((entry) => entry.targetId === target.id && entry.targetRevision === target.revision);
       return memory?.dueAt && Date.parse(memory.dueAt) <= time

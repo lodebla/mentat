@@ -95,7 +95,7 @@ async function openOfferedSession(scope: CommandScope, offer: SessionOffer): Pro
     await client.query('ROLLBACK TO SAVEPOINT review_offer');
     return noEligibleReview(scope, offer.unavailable);
   }
-  const trial = advanced.exerciseId ? { exerciseId: advanced.exerciseId } : {};
+  const trial: Record<string, string> = advanced.exerciseId ? { exerciseId: advanced.exerciseId } : {};
   const started = await appendReviewEvent(scope, reviewId, 'review_started', trial);
   await appendReviewSessionFact(scope, reviewId, offer.mode === 'quick' ? 'review_session_started' : 'review_continuation_started', trial);
   return completeStart(scope, { reviewId, sessionId, ...trial, ...(previous ? { previousSessionId: previous.id } : {}) }, started.seq, dontKnowWorkId, await startedFields(client, reviewId));
