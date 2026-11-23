@@ -58,7 +58,8 @@ export interface SelectionExplanation {
   readonly learnerRequest:
     | { readonly status: 'none' }
     | { readonly status: 'verified'; readonly kind: string; readonly quote: string }
-    | { readonly status: 'ignored'; readonly kind: string; readonly reason: 'quote_not_found' };
+    /** The words of an unverified quote are the model's: the previous tester client still requires a string here, so it is the empty redaction. */
+    | { readonly status: 'ignored'; readonly kind: string; readonly quote: ''; readonly reason: 'quote_not_found' };
   readonly notes: readonly string[];
   readonly steps: readonly SelectionStep[];
 }
@@ -185,7 +186,7 @@ export function explainSelection(decision: SelectionExplainable): SelectionExpla
     ...(availability ? { availability } : {}),
     ...(decision.candidateItemId ? { candidateItemId: decision.candidateItemId } : {}),
     ...(decision.blockedReason ? { blockedReason: decision.blockedReason } : {}),
-    learnerRequest: learnerRequest.status === 'ignored' ? { status: 'ignored', kind: learnerRequest.kind, reason: learnerRequest.reason } : learnerRequest, notes, steps,
+    learnerRequest: learnerRequest.status === 'ignored' ? { status: 'ignored', kind: learnerRequest.kind, quote: '', reason: learnerRequest.reason } : learnerRequest, notes, steps,
   };
 }
 

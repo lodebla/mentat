@@ -192,9 +192,56 @@ describe('FIXI06: the selection record keeps protocol 1, the tester reads old de
     await answerEasily(id, exerciseId);
     const ignored = await nextExercise(id, sessionId, 'Va bene.', { kind: 'less_load', quote: 'mai detta' });
     const detail = await explanationOf(id, ignored);
-    expect(detail.learnerRequest).toEqual({ status: 'ignored', kind: 'less_load', reason: 'quote_not_found' });
+    expect(detail.learnerRequest).toEqual({ status: 'ignored', kind: 'less_load', quote: '', reason: 'quote_not_found' });
     expect(JSON.stringify(detail)).not.toContain('mai detta');
     const listed = (await client.getTesterSelections(id)).selections.find((entry) => entry.exerciseId === ignored)!;
     expect(JSON.stringify(listed)).not.toContain('mai detta');
+    // FIX2I06 R2: a tester tab still running the client before the fix validates `learnerRequest` with the schema it had: a string `quote`
+    // for both the verified and the ignored request. The list and the detail must stay readable by it.
+    const acceptedByPreviousClient = (request: { status: string } & Record<string, unknown>): boolean => {
+      const keys = Object.keys(request).sort().join(',');
+      if (request.status === 'none') return keys === 'status';
+      if (request.status === 'verified') return keys === 'kind,quote,status' && typeof request.quote === 'string';
+      return request.status === 'ignored' && keys === 'kind,quote,reason,status' && typeof request.quote === 'string';
+    };
+    await answerEasily(id, ignored);
+    const verified = await nextExercise(id, sessionId, 'qualcosa di più leggero', { kind: 'less_load', quote: 'qualcosa di più leggero' });
+    const all = (await client.getTesterSelections(id)).selections;
+    for (const exerciseOfInterest of [ignored, verified]) {
+      expect(acceptedByPreviousClient((await explanationOf(id, exerciseOfInterest)).learnerRequest)).toBe(true);
+      expect(acceptedByPreviousClient(all.find((entry) => entry.exerciseId === exerciseOfInterest)!.learnerRequest)).toBe(true);
+    }
+    expect((await explanationOf(id, verified)).learnerRequest).toMatchObject({ status: 'verified', quote: 'qualcosa di più leggero' });
+  }, 400_000);
+
+  it('R1 (FIX2I06): a fact stored with the selection fields of the earlier version is still read, in the history and in the stream, without them', async () => {
+    const { id, exerciseId } = await administered('Fatto precedente');
+    const history = await client.getProjectEventHistory(id, undefined, 100);
+    const fact = history.events.find((event) => event.type === 'exercise_administered' && (event.data as { exerciseId?: string }).exerciseId === exerciseId)!;
+    expect(fact).toBeDefined();
+    // The version that wrote it kept the recall and the ceiling in the public selection record.
+    await database.pool.query(
+      `UPDATE project_events SET data = jsonb_set(data, '{selection}', (data->'selection') || '{"recallDue": false, "hardCeiling": false}'::jsonb) WHERE project_id = $1 AND seq = $2`,
+      [id, fact.seq],
+    );
+    const reread = await client.getProjectEventHistory(id, undefined, 100);
+    const stored = reread.events.find((event) => event.seq === fact.seq)!;
+    expect(stored.type).toBe('exercise_administered');
+    expect(Object.keys((stored.data as { selection: object }).selection)).not.toEqual(expect.arrayContaining(['recallDue']));
+    expect(JSON.stringify(stored)).not.toMatch(/hardCeiling|recallDue/);
+    // The stream from the cursor just before it delivers the fact itself, not a resync.
+    const controller = new AbortController();
+    const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/events?after=${fact.seq - 1}`, { signal: controller.signal });
+    const reader = response.body!.getReader();
+    let text = '';
+    const deadline = Date.now() + 30_000;
+    while (!text.includes(`id: ${fact.seq}\n`) && !text.includes('event: resync') && Date.now() < deadline) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      text += new TextDecoder().decode(chunk.value);
+    }
+    controller.abort();
+    expect(text).toContain(`id: ${fact.seq}\nevent: exercise_administered`);
+    expect(text).not.toMatch(/hardCeiling|recallDue/);
   }, 400_000);
 });
