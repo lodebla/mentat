@@ -24,6 +24,8 @@ type ProviderMessage = {
 
 const TUTOR_MODEL = 't20-tutor-model';
 const ARTIFACT_MODEL = 't20-artifact-model';
+const ROADMAP_MODEL = 't20-roadmap-model';
+const PERFORMANCE_ID = '6c5ffa8c-8993-4821-abd9-2f77669493ed';
 const ORIGINAL_SUMMARY = 'Il primario invia le scritture alla replica.';
 const REPLACEMENT_SUMMARY = 'Il diagramma sostitutivo mostra il flusso corretto.';
 const REPORT_TEXT = 'Il passaggio tra primario e replica è invertito.';
@@ -91,7 +93,20 @@ const provider = createServer((request, response) => {
         return;
       }
       call = { name: 'submit_artifact', args };
-    } else if (input.model === TUTOR_MODEL && toolNames.includes('list_artifacts')) {
+    } else if (input.model === ROADMAP_MODEL && toolNames.includes('propose_roadmap')) {
+      call = { name: 'propose_roadmap', args: {
+        version: '1',
+        concepts: [
+          { id: 'node-a', title: 'Replica', estimatedMinutes: 25, prerequisiteIds: [] },
+          { id: 'node-b', title: 'Controllo', estimatedMinutes: 25, prerequisiteIds: [] },
+        ],
+        targets: [
+          { id: 'target-a', conceptId: 'node-a', revision: '1', statement: 'Capire la replica', requiredLevel: 2 },
+          { id: 'target-b', conceptId: 'node-b', revision: '1', statement: 'Controllare il flusso', requiredLevel: 2 },
+        ],
+        performances: [{ id: PERFORMANCE_ID, description: 'Descrivere il flusso', conceptIds: ['node-a', 'node-b'] }],
+      } };
+    } else if (input.model === TUTOR_MODEL && toolNames.includes('explain')) {
       tutorRequests.push(body);
       const script = tutorScripts.shift();
       if (!script || script.length !== 1) {
@@ -133,29 +148,11 @@ const provider = createServer((request, response) => {
   });
 });
 
-function configureModelRoles(account: MentatClient): Promise<unknown>[] {
-  return [
-    account.configureModel({
-      role: 'tutor',
-      provider: 'openai-compatible',
-      api: 'openai-completions',
-      accessMode: 'local',
-      model: TUTOR_MODEL,
-      endpointCredentialId,
-      apiKeyCredentialId: null,
-      parameters: {},
-    }),
-    account.configureModel({
-      role: 'artifact_generator',
-      provider: 'openai-compatible',
-      api: 'openai-completions',
-      accessMode: 'local',
-      model: ARTIFACT_MODEL,
-      endpointCredentialId,
-      apiKeyCredentialId: null,
-      parameters: {},
-    }),
-  ];
+async function configureModelRoles(account: MentatClient): Promise<void> {
+  for (const [role, model] of [['tutor', TUTOR_MODEL], ['artifact_generator', ARTIFACT_MODEL], ['roadmap_generator', ROADMAP_MODEL]] as const) {
+    await account.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model,
+      endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
+  }
 }
 
 async function acknowledgeAllProviderDisclosures(account: MentatClient): Promise<void> {
@@ -177,6 +174,10 @@ async function startStudy(
     goal: { expectedKnowledge: 'Capire il flusso della replica', expectedCapabilities: 'Usare gli artefatti del nodo' },
   });
   await expect.poll(async () => (await account.getProject(project.projectId)).status).toBe('ready');
+  await account.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: PERFORMANCE_ID, statement: 'Descrivere il flusso' }] });
+  await account.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+  await expect.poll(async () => (await account.getProject(project.projectId)).roadmap?.status).toBe('proposed');
+  await account.approveRoadmap(project.projectId, { commandId: newCommandId(), expectedVersion: (await account.getProject(project.projectId)).roadmap!.version });
 
   const activation = await account.activateSession(project.projectId, {
     commandId: newCommandId(),
@@ -254,20 +255,9 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
 
     environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true });
     baseUrl = environment.baseUrl!;
-    const bootstrap = await fetch(`${baseUrl}/api/auth/bootstrap`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        code: await createBootstrapCode(environment),
-        email: 't20@example.test',
-        username: 'learner',
-        password: 'a-long-t20-password',
-        birthYear: 1990,
-      }),
-    });
-    expect(bootstrap.status).toBe(201);
-    mainCookie = bootstrap.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
     client = new MentatClient({ baseUrl, fetch: authenticatedFetch });
+    await client.bootstrap({ code: await createBootstrapCode(environment), email: 't20@example.test', username: 'learner',
+      password: 'a-long-t20-password', birthYear: 1990 });
 
     await environment.runCli(
       ['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'],
@@ -281,7 +271,7 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
     if (!endpoint) throw new Error('Missing provider endpoint credential.');
     endpointCredentialId = endpoint.credentialId;
 
-    await Promise.all(configureModelRoles(client));
+    await configureModelRoles(client);
     await acknowledgeAllProviderDisclosures(client);
   }, 120_000);
 
@@ -362,6 +352,7 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
       baseUrl,
       fetch: fetchWithCookie(() => otherCookie, (cookie) => { otherCookie = cookie; }),
     });
+    await configureModelRoles(otherClient);
     await acknowledgeAllProviderDisclosures(otherClient);
 
     const otherStudy = await startStudy(otherClient, 'Nessun riuso fra learner');
