@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type NextStep } from '@mentat/contract';
-import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, isProviderDisclosureAcknowledged, listSessions, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, readHistory, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
+import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, isProviderDisclosureAcknowledged, listSessions, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, readHistory, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
 import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitNextNodeRequest, recommendedNextNodes, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
@@ -404,8 +404,8 @@ async function nextStep(client: PoolClient, turn: TutorTurn, reason: NextStep['r
 async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: TutorTurn, action: TutorAgentAction): Promise<'completed' | 'superseded'> {
   const pool = runtime.database.pool;
   // The learner plan can insert proposals referencing this project. Refresh it before holding any project lock.
-  const reviewAvailable = action.action === 'next' && action.args.reason !== 'learner_request'
-    && await hasPlannedReview(pool, { accountId: turn.account_id, now: runtime.clock.now(), settings: reviewPlanSettings() });
+  const maySuggestReview = action.action === 'next' && action.args.reason !== 'learner_request';
+  if (maySuggestReview) await ensureReviewPlan(pool, { accountId: turn.account_id, now: runtime.clock.now(), settings: reviewPlanSettings() });
     const client = await pool.connect();
     let preparationWorkId: string | null = null;
     try {
@@ -423,6 +423,7 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       const now = runtime.clock.now();
       let entryId: string | undefined;
       if (action.action === 'next') {
+        const reviewAvailable = maySuggestReview && await hasPlannedReview(client, turn.account_id, now);
         const step = await nextStep(client, turn, action.args.reason, now, reviewAvailable);
         await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'next_step_proposed', now,
           refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId }, data: step });

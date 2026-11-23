@@ -136,8 +136,9 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       setMessage('Non è stato possibile caricare i messaggi precedenti. Riprova.');
     } finally { setLoadingOlder(false); }
   }
-  async function send(value: string, replyToEntryId = replyTo?.entryId) {
+  async function send(value: string, optionFor?: string) {
     if (exerciseBlocking || !sessionId || !value.trim()) return;
+    const replyToEntryId = optionFor ?? replyTo?.entryId;
     setPending(true);
     setMessage('');
     const selected = files;
@@ -153,7 +154,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       setPending(false);
       return;
     }
-    await deliver(command, value, selected.length > 0, true);
+    await deliver(command, value, selected.length > 0, optionFor === undefined);
   }
   async function resend(entry: UnsentMessage) {
     if (exerciseBlocking) return;
