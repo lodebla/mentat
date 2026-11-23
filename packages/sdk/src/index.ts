@@ -3,6 +3,16 @@ import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import {
   InstanceCapabilitiesSchema,
   type InstanceCapabilities,
+  AdminDiagnosticsSchema,
+  type AdminDiagnostics,
+  ReminderPreferencesReceiptSchema,
+  type ReminderPreferencesReceipt,
+  ReminderPreferencesViewSchema,
+  type ReminderPreferencesView,
+  SetReminderPreferencesRequestSchema,
+  type SetReminderPreferencesRequest,
+  StudyActivityViewSchema,
+  type StudyActivityView,
   AcceptedReceiptSchema,
   ArchiveProjectRequestSchema,
   ClientOutdatedEventSchema,
@@ -816,6 +826,27 @@ export class MentatClient {
   async setReviewDuration(input: SetReviewDurationRequest): Promise<LearnerCommandReceipt> {
     if (!Value.Check(SetReviewDurationRequestSchema, input)) throw new TypeError('Invalid set-review-duration command.');
     return this.request('/api/commands/set_review_duration', { method: 'POST', body: JSON.stringify(input) }, LearnerCommandReceiptSchema);
+  }
+
+  /** V06: the last effective study activity and the pause measured from it. */
+  async getStudyActivity(): Promise<StudyActivityView> {
+    return this.request('/api/account/study-activity', { method: 'GET' }, StudyActivityViewSchema);
+  }
+
+  /** V06: the optional review reminder, the channels offered and the state of the deliveries. */
+  async getReminderPreferences(): Promise<ReminderPreferencesView> {
+    return this.request('/api/account/reminder-preferences', { method: 'GET' }, ReminderPreferencesViewSchema);
+  }
+
+  /** V06: explicit opt-in, hour, single channel and time zone of the review reminder. */
+  async setReminderPreferences(input: SetReminderPreferencesRequest): Promise<ReminderPreferencesReceipt> {
+    if (!Value.Check(SetReminderPreferencesRequestSchema, input)) throw new TypeError('Invalid set-reminder-preferences command.');
+    return this.request('/api/commands/set_reminder_preferences', { method: 'POST', body: JSON.stringify(input) }, ReminderPreferencesReceiptSchema);
+  }
+
+  /** V06 Diagnostica: the optional services of the instance (administrator only). */
+  async getAdminDiagnostics(): Promise<AdminDiagnostics> {
+    return this.request('/api/admin/diagnostics', { method: 'GET' }, AdminDiagnosticsSchema);
   }
 
   /** V03: starts, or reopens, today's review of the project. */

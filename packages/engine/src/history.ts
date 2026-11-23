@@ -28,7 +28,7 @@ export interface LearningHistoryEventMetadata {
 
 export interface StudyActivityFact {
   readonly activityId: string;
-  readonly kind: 'exercise_answered' | 'review_completed' | 'tutor_interaction';
+  readonly kind: 'exercise_answered' | 'exercise_clarification' | 'review_completed' | 'tutor_interaction' | 'artifact_interaction';
   readonly occurredAt: string;
   readonly targetIds: readonly string[];
 }

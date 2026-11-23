@@ -13,6 +13,7 @@ import { createServer, type Server } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
 
 const EMAIL = 'v06-learner@example.test';
@@ -187,6 +188,15 @@ describe('V06 acceptance: effective study activity and opt-in email reminders', 
     environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => now }, ...options });
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({ code: await createBootstrapCode(environment), email: EMAIL, password: PASSWORD, birthYear: 1990 });
+    if (smtp) {
+      // With SMTP the bootstrap account signs in only after verifying its address; the capture then starts empty.
+      await expect.poll(() => smtp!.messages.length).toBeGreaterThan(0);
+      const token = smtp.messages[0]?.match(/[?&]token=([A-Za-z0-9_-]+)/)?.[1];
+      if (!token) throw new Error('The verification email did not contain its one-time token.');
+      await client.verifyEmail({ token });
+      await client.login({ identifier: EMAIL, password: PASSWORD });
+      smtp.messages.length = 0;
+    }
     await environment.runCli(
       ['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'],
       `${providerUrl}\n`,
@@ -245,7 +255,7 @@ describe('V06 acceptance: effective study activity and opt-in email reminders', 
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
-    const preparations = [];
+    const preparations: AcceptedReceipt[] = [];
     for (const targetId of TARGET_IDS) preparations.push(await client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 2 }));
     await expect.poll(async () => {
       const snapshot = await client.getProject(projectId);

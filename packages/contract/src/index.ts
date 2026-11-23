@@ -3,6 +3,7 @@ import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
 import { ReviewPlanVersionedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
 import { NextStepSchema, ProjectSessionFocusSchema } from './session-focus';
+import { StudyActivityRecordedDataSchema } from './study-activity';
 
 const CapabilitySchema = Type.Union([
   Type.Object({ available: Type.Literal(true), reason: Type.Null() }, { additionalProperties: false }),
@@ -1478,6 +1479,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('review_plan_versioned', ReviewPlanVersionedDataSchema),
   confirmedProjectEventSchema('review_session_started', ReviewSessionSummarySchema),
   confirmedProjectEventSchema('review_continuation_started', ReviewSessionSummarySchema),
+  confirmedProjectEventSchema('study_activity_recorded', StudyActivityRecordedDataSchema),
   confirmedProjectEventSchema('conversation_updated', ConversationSchema),
   confirmedProjectEventSchema('next_node_requested', Type.Object({ activationVersion: Type.Integer({ minimum: 1 }) }, { additionalProperties: false })),
   confirmedProjectEventSchema('next_step_proposed', NextStepSchema),
@@ -1627,6 +1629,7 @@ export * from './exercise-assessment';
 export * from './tester-elo';
 export * from './tester-selection';
 export * from './provider-status';
+export * from './study-activity';
 export * from './provider-disclosure';
 
 

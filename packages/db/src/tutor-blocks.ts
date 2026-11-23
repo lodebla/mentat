@@ -4,6 +4,7 @@ import type { RecordArtifactInteractionRequest } from '@mentat/contract';
 import type { CodeRef } from '@mentat/engine';
 import { isSliderPosition } from '../../artifacts/src/slider-grid';
 import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome } from './assessment';
+import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import { createRepositoryReader } from './repository-tools';
 import { requestStaticArtifacts } from './static-artifacts';
 import { readConversation } from './tutor-conversation';
@@ -190,6 +191,10 @@ export async function recordArtifactInteraction(pool: Pool, input: InteractionSc
     const refs = { projectId, sessionId, artifactId };
     const appended = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs,
       data: await readConversation(scope.client, projectId, sessionId) });
+    // Moving through steps, setting a chart's controls or choosing a prediction is a didactic interaction; repeating a locked choice is not.
+    if (!('existing' in event)) {
+      await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'artifact_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { artifactId }, now });
+    }
     const done = input.values !== undefined ? { values: input.values } : input.choice !== undefined ? { choice: input.choice } : { step: input.step };
     const receipt = { status: 'completed', commandId, projectId, refs, seq: appended.seq, completedAt: now.toISOString(), ...done, version };
     await storeCommand(scope, receipt, appended.seq, null);

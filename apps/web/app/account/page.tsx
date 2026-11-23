@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import type { AccountSecurity, AccountSecurityEvent, CredentialMetadata, PersonalProviderStatus, ProviderDisclosure, ProviderRole, Session } from '@mentat/contract';
 import { MentatApiError, MentatClient } from '@mentat/sdk';
+import { ReminderSettings } from '../reminder-settings';
 
 const eventLabels: Record<AccountSecurityEvent['eventType'], string> = {
   operator_password_reset: 'Password reimpostata dall’operatore',
@@ -366,6 +367,7 @@ export default function AccountPage() {
         <p>Claude non si collega tramite questo flusso OAuth: l’accesso a Claude è solo tramite chiave API. Questo avviso è informativo, non è una scelta o un consenso alla telemetria.</p>
         <p>La presa visione è legata a provider, ruolo e condizioni correnti; un cambiamento richiede una nuova lettura prima dell’invio. Non registra né modifica preferenze o consenso alla telemetria.</p>
       </section>
+      {!session.passwordChangeRequired && <ReminderSettings client={client} />}
       <h2>Cambia password</h2>
       <p>La modifica chiude tutti gli altri accessi; questo browser resta collegato.</p>
       <form onSubmit={changePassword}>
