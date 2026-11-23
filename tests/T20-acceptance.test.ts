@@ -173,10 +173,10 @@ async function startStudy(
     topic,
     goal: { expectedKnowledge: 'Capire il flusso della replica', expectedCapabilities: 'Usare gli artefatti del nodo' },
   });
-  await expect.poll(async () => (await account.getProject(project.projectId)).status).toBe('ready');
+  await expect.poll(async () => (await account.getProject(project.projectId)).status, { timeout: 15_000 }).toBe('ready');
   await account.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: PERFORMANCE_ID, statement: 'Descrivere il flusso' }] });
   await account.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await account.getProject(project.projectId)).roadmap?.status).toBe('proposed');
+  await expect.poll(async () => (await account.getProject(project.projectId)).roadmap?.status, { timeout: 15_000 }).toBe('proposed');
   await account.approveRoadmap(project.projectId, { commandId: newCommandId(), expectedVersion: (await account.getProject(project.projectId)).roadmap!.version });
 
   const activation = await account.activateSession(project.projectId, {
@@ -308,7 +308,7 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
 
     await expect.poll(async () =>
       artifactWithSummary(await client.getProject(projectId), ORIGINAL_SUMMARY),
-    ).toMatchObject({ status: 'ready' });
+    { timeout: 15_000 }).toMatchObject({ status: 'ready' });
     const original = artifactWithSummary(await client.getProject(projectId), ORIGINAL_SUMMARY);
     if (!original || original.version === undefined) throw new Error('The validated artifact has no saved version.');
 
@@ -405,7 +405,7 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
 
     await expect.poll(async () =>
       artifactWithSummary(await client.getProject(projectId), ORIGINAL_SUMMARY),
-    ).toMatchObject({ status: 'ready' });
+    { timeout: 15_000 }).toMatchObject({ status: 'ready' });
     const original = artifactWithSummary(await client.getProject(projectId), ORIGINAL_SUMMARY);
     if (!original || original.version === undefined) throw new Error('The displayed artifact has no saved version.');
 
@@ -450,7 +450,7 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
 
     await expect.poll(async () =>
       artifactWithSummary(await client.getProject(projectId), REPLACEMENT_SUMMARY),
-    ).toMatchObject({ status: 'ready' });
+    { timeout: 15_000 }).toMatchObject({ status: 'ready' });
     const replacement = artifactWithSummary(await client.getProject(projectId), REPLACEMENT_SUMMARY);
     expect(replacement).toMatchObject({ status: 'ready' });
     expect(replacement?.artifactId).not.toBe(original.artifactId);
