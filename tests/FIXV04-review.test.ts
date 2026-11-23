@@ -326,10 +326,11 @@ describe('FIXV04: review facts stay readable and public, offers have no effect b
     const quickReview = (await client.getProject(projectId)).review!;
     expect(quickReview.sessionId).toBe(quickSessionId);
     expect((await command(projectId, 'next_review', { commandId: newCommandId(), reviewId: quickReview.reviewId, expectedVersion: quickReview.version })).status).toBe(200);
+    // The clock stands still in the test: the administrations share `shown_at`, so they are compared as a set, each target once.
     const shown = await shownSince(projectId, since);
-    expect(shown.map(({ target_id: targetId, session_id: sessionId }) => [targetId, sessionId === quickSessionId ? 'quick' : 'ordinary'])).toEqual([
+    expect(shown.map(({ target_id: targetId, session_id: sessionId }) => [targetId, sessionId === quickSessionId ? 'quick' : 'ordinary']).sort()).toEqual([
       [first, 'quick'], [third, 'ordinary'], [second, 'quick'],
-    ]);
+    ].sort());
   }, 600_000);
 
   it('writes nothing for an offer that does not start, nor for its replay on another day (finding 4)', async () => {
@@ -410,6 +411,7 @@ describe('FIXV04: review facts stay readable and public, offers have no effect b
 
     // Every ready item is retired and no replacement is admitted yet: the proposals do not change (none before, none now), the need does.
     holdDrafts = true;
+    await client.setTesterView({ active: true });
     const ready = ((await client.getProject(projectId)).exercisePreparations ?? []).filter((entry) => entry.status === 'admitted' && entry.itemId && !entry.retirement);
     expect(ready.length).toBeGreaterThanOrEqual(TARGET_IDS.length);
     for (const preparation of ready) await client.retireExerciseItem(projectId, { commandId: newCommandId(), itemId: preparation.itemId!, note: 'Ritirato per la prova del piano vuoto' });
