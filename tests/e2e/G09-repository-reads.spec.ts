@@ -61,6 +61,7 @@ test.beforeAll(async () => {
   await expect.poll(async () => (await client.getProject(project.projectId)).status).toBe('ready');
   await client.importRepository(project.projectId, { commandId: newCommandId(), url: 'local:repo' });
   await expect.poll(async () => (await client.getProject(project.projectId)).repositoryImport?.status).toBe('completed');
+  writeFileSync(join(source, 'src', 'replica.ts'), 'export const replicaLag = 999;\n');
   performanceId = newCommandId();
   await client.confirmPerformances(project.projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Modificare il ritardo' }] });
   await client.generateRoadmap(project.projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
@@ -115,4 +116,13 @@ test('shows the code the roadmap ties to a concept, in the roadmap and in the no
   await page.getByRole('button', { name: /^Panoramica: / }).click();
   await expect(dialog.getByRole('heading', { name: 'Panoramica' })).toBeVisible();
   await expect(dialog.getByRole('region', { name: 'Riferimenti al codice' })).toHaveCount(0);
+
+  await dialog.getByRole('button', { name: 'Indietro', exact: true }).click();
+  await page.getByRole('button', { name: /^Replica: / }).click();
+  await dialog.getByRole('link', { name: 'src/replica.ts:1–2' }).click();
+  await expect(page).toHaveURL(/\/repository\?path=src%2Freplica\.ts#L1$/);
+  await expect(page.getByRole('heading', { name: 'src/replica.ts' })).toBeVisible();
+  await expect(page.locator('#L1')).toHaveText('export const replicaLag = 20;');
+  await expect(page.locator('#L2')).toHaveText('export const replicaRetry = 3;');
+  await expect(page.getByText('export const replicaLag = 999;', { exact: true })).toHaveCount(0);
 });

@@ -24,7 +24,7 @@ import type { ProjectSnapshot } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
-type ScriptedCall = { name: string; args: unknown };
+type ScriptedCall = { name: string; args: unknown; beforeReply?: () => Promise<void> };
 type ProviderRequest = {
   messages: { role: string; content?: unknown }[];
   tools: { function: { name: string } }[];
@@ -85,9 +85,10 @@ const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
-  request.on('end', () => {
+  request.on('end', async () => {
     providerRequests.push(JSON.parse(body) as ProviderRequest);
-    const call = scriptedCalls.shift() ?? { name: 'propose_roadmap', args: proposal() };
+    const call: ScriptedCall = scriptedCalls.shift() ?? { name: 'propose_roadmap', args: proposal() };
+    await call.beforeReply?.();
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
     response.write(`data: ${JSON.stringify({
       id: 'controlled',
@@ -305,4 +306,48 @@ describe('R12 acceptance: roadmaps use verified references from the learner’s 
     expect(JSON.stringify(generationRequests)).toContain('invalid_code_reference');
     expect(generationRequests.length).toBeGreaterThan(1);
   }, 300_000);
+
+  it('keeps list, file and search reads on the accepted copy when an update finishes between tool calls', async () => {
+    const projectId = await createProject();
+    await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
+    await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
+    const original = (await client.getProject(projectId)).repositorySource!.snapshot;
+    const atSecondRequest = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const newMarker = 'r12_next_copy_c7ad';
+    scriptedCalls.push(
+      { name: 'list_files', args: { path: '' } },
+      {
+        name: 'read_file',
+        args: { path: 'src/replica.ts' },
+        beforeReply: () => { atSecondRequest.resolve(); return release.promise; },
+      },
+      { name: 'search_code', args: { query: 'applyLag' } },
+    );
+    const firstRequest = providerRequests.length;
+    await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    try {
+      await atSecondRequest.promise;
+      writeFileSync(join(source, 'src', 'replica.ts'), `export const applyLag = '${newMarker}';\n`);
+      git('add', 'src/replica.ts');
+      git('commit', '-m', 'advance while generation is blocked');
+      const commit = git('rev-parse', 'HEAD');
+      await client.updateRepository(projectId, { commandId: newCommandId() });
+      await expect.poll(async () => (await client.getProject(projectId)).repositorySource?.snapshot.commit, { timeout: 30_000 }).toBe(commit);
+      expect((await client.getProject(projectId)).repositorySource?.snapshot.snapshotId).not.toBe(original.snapshotId);
+      expect((await client.readRepositoryFile(projectId, 'src/replica.ts')).content).toContain(newMarker);
+    } finally {
+      release.resolve();
+    }
+
+    await expect.poll(() => providerRequests.length - firstRequest, { timeout: 30_000 }).toBeGreaterThanOrEqual(4);
+    const transcript = JSON.stringify(providerRequests.slice(firstRequest));
+    expect(transcript).toContain(original.snapshotId);
+    expect(transcript).toContain(SOURCE_MARKER);
+    expect(transcript).toContain('return ms * 2');
+    expect(transcript).not.toContain(newMarker);
+    await expect.poll(async () => (await client.getProject(projectId)).roadmap, { timeout: 30_000 })
+      .toMatchObject({ status: 'failed', failure: 'repository_changed' });
+    expect((await client.getProject(projectId)).roadmap?.proposal).toBeNull();
+  }, 120_000);
 });
