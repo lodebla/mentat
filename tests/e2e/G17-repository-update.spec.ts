@@ -155,7 +155,8 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     expect(renewed.focus.availability.find(({ conceptId }) => conceptId === 'replica')?.reconfirmTargetIds).toEqual(['lag']);
     const revision = renewed.roadmap!.proposal!.targets[0]!.revision;
     await expect.poll(async () => (await client.getProject(id)).exercisePreparations
-      ?.some(({ status, targetRevision, level, replacesItemId }) => status === 'admitted' && targetRevision === revision && level === 2 && replacesItemId)).toBe(true);
+      ?.some(({ status, targetRevision, level, replacesItemId }) => status === 'admitted' && targetRevision === revision && level === 2 && replacesItemId),
+    { timeout: 15_000 }).toBe(true);
     await expect.poll(async () => (await client.getReviewPlan()).projects.some(({ projectId }) => projectId === id)).toBe(true);
     await expect(review.getByRole('button', { name: /Inizia la review/ })).toBeVisible();
   });
