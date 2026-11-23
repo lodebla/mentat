@@ -162,8 +162,11 @@ test('the second tab keeps the latest plan it read and names «Riprendi» as it 
     held.push({ route, request: route.request(), body: await response.body(), status: response.status(), headers: response.headers() });
   });
   await other.goto('/');
-  await expect.poll(() => held.length).toBeGreaterThan(0);
   const otherToday = other.getByRole('region', { name: 'Oggi', exact: true });
+  // «Oggi» and the project's panel are both on the page: each has asked for the plan, and both readings are held.
+  await expect(otherToday.getByRole('heading', { name: 'Oggi', exact: true })).toBeVisible();
+  await expect(other.getByRole('region', { name: 'Review di SQL ripasso' })).toBeVisible();
+  await expect.poll(() => held.length).toBeGreaterThanOrEqual(2);
 
   await review().getByRole('button', { name: 'Inizia la review · circa 1 min' }).click();
   await expect.poll(async () => (await client.getProject(projectId)).review?.mode).toBe('ordinary');
