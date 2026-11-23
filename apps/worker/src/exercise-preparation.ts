@@ -4,7 +4,7 @@ import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
 import { ExerciseItemSchema, exerciseCodeRefs, validateExerciseItem, classifyProviderAttempt, costOfInvocation, type CodeRefValidation, type ExerciseItem } from '@mentat/engine';
-import { inactiveSourcePlaceholders, administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, createRepositoryReader, isTargetUnderReview, releaseQueuedAfterUnavailableExercise, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, supersedeActiveTutorTurns, updateProviderAttempt, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
+import { inactiveSourcePlaceholders, administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, createRepositoryReader, isTargetUnderReview, releaseQueuedAfterUnavailableExercise, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, supersedeActiveTutorTurns, updateProviderAttempt, type ActiveModelConfigurationRecord, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
 import { createPiModelSession, createTutorToolRegistry, invokePiAi, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, roleBlockedReason, SOLVER_FEEDBACK_TOOL, SOLVER_SYSTEM_PROMPT, SolverFeedbackSchema, solverInput, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs } from '@mentat/llm';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
@@ -123,6 +123,23 @@ export async function scheduleUnlockedExercisePools(database: DatabaseConnection
   }
 }
 
+/**
+ * An unsuitable role blocks its functions at once, as a configuration error with its reason: no other model stands in for it.
+ * That includes a preparation already pinned to the configuration that became unsuitable; one pinned to an older
+ * configuration keeps it.
+ */
+export function unsuitableRoleFailure(
+  active: readonly ActiveModelConfigurationRecord[],
+  pinned: Readonly<Record<'exercise_generator' | 'solver', string | null>>,
+): string | null {
+  for (const role of ['exercise_generator', 'solver'] as const) {
+    const configured = active.find((entry) => entry.role === role);
+    if (configured?.verificationStatus !== 'unsuitable') continue;
+    if (!pinned[role] || pinned[role] === configured.modelConfigId) return roleBlockedReason(role, configured.verificationOutcome);
+  }
+  return null;
+}
+
 export async function processExercisePreparation(database: DatabaseConnection, vault: WorkerCredentialVault, now: () => Date, workId: string): Promise<void> {
   const token = randomUUID();
   const claimed = await database.pool.query<Work>(`UPDATE work_items w SET status = 'running', lease_token = $2, started_at = COALESCE(started_at, $3), attempt_count = attempt_count + 1 FROM exercise_preparations p, accounts a WHERE w.id = $1 AND p.work_id = w.id AND a.id = w.account_id AND a.deactivated_at IS NULL AND w.status = 'accepted' AND p.status = 'pending' RETURNING w.id, w.account_id, w.project_id, w.command_id, p.target_id, p.target_revision, p.target_statement, p.level, p.roadmap_version, p.difficulty_band, p.unlock_ordinal, p.replaces_item_id, p.generator_config_id, p.solver_config_id`, [workId, token, now()]);
@@ -134,12 +151,8 @@ export async function processExercisePreparation(database: DatabaseConnection, v
   let admitted: ExerciseItem | null = null;
   try {
     const active = await listActiveModelConfigurations(database.pool);
-    // An unsuitable role blocks its functions at once, as a configuration error with its reason: no other model stands in for it.
-    for (const role of ['exercise_generator', 'solver'] as const) {
-      const pinned = role === 'solver' ? work.solver_config_id : work.generator_config_id;
-      const configured = active.find((entry) => entry.role === role);
-      if (!pinned && configured?.verificationStatus === 'unsuitable') throw new Error(roleBlockedReason(role, configured.verificationOutcome));
-    }
+    const blocked = unsuitableRoleFailure(active, { exercise_generator: work.generator_config_id, solver: work.solver_config_id });
+    if (blocked) throw new Error(blocked);
     const generator = work.generator_config_id ? await getModelConfiguration(database.pool, 'exercise_generator', work.generator_config_id) : active.find((entry) => entry.role === 'exercise_generator' && entry.verificationStatus !== 'unsuitable');
     const solver = work.solver_config_id ? await getModelConfiguration(database.pool, 'solver', work.solver_config_id) : active.find((entry) => entry.role === 'solver' && entry.verificationStatus !== 'unsuitable');
     if (!generator || !solver || (generator.provider === solver.provider && generator.model === solver.model)) throw new Error('independent_models_required');
