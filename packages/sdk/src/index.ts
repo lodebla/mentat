@@ -11,6 +11,12 @@ import {
   type ReminderPreferencesView,
   SetReminderPreferencesRequestSchema,
   type SetReminderPreferencesRequest,
+  PushConfigurationSchema,
+  type PushConfiguration,
+  PushSubscriptionReceiptSchema,
+  type PushSubscriptionReceipt,
+  SetPushSubscriptionRequestSchema,
+  type SetPushSubscriptionRequest,
   StudyActivityViewSchema,
   type StudyActivityView,
   AcceptedReceiptSchema,
@@ -842,6 +848,17 @@ export class MentatClient {
   async setReminderPreferences(input: SetReminderPreferencesRequest): Promise<ReminderPreferencesReceipt> {
     if (!Value.Check(SetReminderPreferencesRequestSchema, input)) throw new TypeError('Invalid set-reminder-preferences command.');
     return this.request('/api/commands/set_reminder_preferences', { method: 'POST', body: JSON.stringify(input) }, ReminderPreferencesReceiptSchema);
+  }
+
+  /** V08: whether this instance delivers push reminders, and the VAPID key a browser subscribes with. */
+  async getPushConfiguration(): Promise<PushConfiguration> {
+    return this.request('/api/push/configuration', { method: 'GET' }, PushConfigurationSchema);
+  }
+
+  /** V08: the browser permission and the learner's own push subscription, or `subscription: null` to remove it. */
+  async setPushSubscription(input: SetPushSubscriptionRequest): Promise<PushSubscriptionReceipt> {
+    if (!Value.Check(SetPushSubscriptionRequestSchema, input)) throw new TypeError('Invalid set-push-subscription command.');
+    return this.request('/api/commands/set_push_subscription', { method: 'POST', body: JSON.stringify(input) }, PushSubscriptionReceiptSchema);
   }
 
   /** V06 Diagnostica: the optional services of the instance (administrator only). */

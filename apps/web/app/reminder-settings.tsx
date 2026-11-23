@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { AdminDiagnostics, ReminderChannel, ReminderPreferencesView } from '@mentat/contract';
+import type { AdminDiagnostics, PushConfiguration, ReminderChannel, ReminderPreferencesView } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 
 const channelLabels: Record<ReminderChannel, string> = { email: 'Email', push: 'Notifica push' };
@@ -12,6 +12,113 @@ function browserTimeZone(): string {
   } catch {
     return 'UTC';
   }
+}
+
+function pushSupported(): boolean {
+  return typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+
+/** The VAPID public key (base64url) as the bytes `PushManager.subscribe` expects. */
+function applicationServerKey(publicKey: string): Uint8Array<ArrayBuffer> {
+  const base64 = publicKey.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(publicKey.length / 4) * 4, '=');
+  return Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+}
+
+/**
+ * V08, push on this browser: the permission is asked only when the learner chooses to, a refused or dismissed permission is stated and
+ * never stores a subscription, and removing it disables the push channel without falling back to email.
+ */
+function PushChannelControl({ client, push, onChange }: {
+  client: MentatClient;
+  push: ReminderPreferencesView['push'];
+  onChange: () => Promise<void>;
+}) {
+  const [configuration, setConfiguration] = useState<PushConfiguration | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    client.getPushConfiguration()
+      .then((value) => { if (active) setConfiguration(value); })
+      .catch(() => { if (active) setConfiguration({ available: false, publicKey: null }); });
+    return () => { active = false; };
+  }, [client]);
+
+  async function record(permission: NotificationPermission, subscription: PushSubscriptionJSON | null) {
+    const keys = subscription?.keys;
+    await client.setPushSubscription({
+      commandId: newCommandId(),
+      permission,
+      subscription: subscription?.endpoint && keys?.p256dh && keys.auth ? { endpoint: subscription.endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } } : null,
+    });
+    await onChange();
+  }
+
+  async function enable() {
+    if (!configuration?.publicKey) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') {
+        await record(permission, null);
+        setMessage(permission === 'denied' ? 'Permesso negato: nessuna notifica push.' : 'Permesso non concesso: nessuna notifica push.');
+        return;
+      }
+      let subscription: PushSubscription;
+      try {
+        const registration = await navigator.serviceWorker.register('/push-worker.js');
+        await navigator.serviceWorker.ready;
+        subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: applicationServerKey(configuration.publicKey) });
+      } catch {
+        await record('granted', null);
+        setMessage('Il browser non è riuscito ad attivare le notifiche push.');
+        return;
+      }
+      await record('granted', subscription.toJSON());
+      setMessage('Notifiche push attive su questo browser.');
+    } catch (error) {
+      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile salvare le notifiche push.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function disable() {
+    setBusy(true);
+    setMessage('');
+    try {
+      const registration = await navigator.serviceWorker.getRegistration('/push-worker.js');
+      await (await registration?.pushManager.getSubscription())?.unsubscribe();
+      await record(Notification.permission, null);
+      setMessage('Notifiche push disattivate.');
+    } catch (error) {
+      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile disattivare le notifiche push.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!configuration) return null;
+  return (
+    <div role="group" aria-label="Notifiche push">
+      {!configuration.available && <p>Notifiche push non configurate in questa istanza.</p>}
+      {configuration.available && !pushSupported() && <p>Questo browser non supporta le notifiche push.</p>}
+      {configuration.available && pushSupported() && (push.subscribed ? (
+        <>
+          <p>Notifiche push attive per il tuo account.</p>
+          <button type="button" disabled={busy} onClick={() => void disable()}>Disattiva le notifiche push</button>
+        </>
+      ) : (
+        <>
+          {push.permission === 'denied' && <p>Hai negato il permesso delle notifiche: puoi concederlo dalle impostazioni del browser.</p>}
+          <button type="button" disabled={busy} onClick={() => void enable()}>Attiva le notifiche push</button>
+        </>
+      ))}
+      <p role="status">{message}</p>
+    </div>
+  );
 }
 
 /**
@@ -75,6 +182,7 @@ export function ReminderSettings({ client }: { client: MentatClient }) {
       {available.length === 0 && (
         <p>Nessun canale disponibile: l’istanza non ha un servizio email o push configurato per il tuo account. Lo studio funziona comunque.</p>
       )}
+      <PushChannelControl client={client} push={preferences.push} onChange={async () => adopt(await client.getReminderPreferences())} />
       <form onSubmit={(event) => void save(event)}>
         <label>
           <input type="checkbox" checked={enabled} disabled={busy || (available.length === 0 && !enabled)} onChange={(event) => setEnabled(event.target.checked)} />

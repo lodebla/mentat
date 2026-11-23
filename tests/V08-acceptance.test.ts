@@ -292,6 +292,13 @@ describe('V08 acceptance: push reminders for a learner without a usable email', 
       });
     }
     await client.createAccount({ email: LEARNER_EMAIL, username: USERNAME, password: PASSWORD, birthYear: 1995 });
+    if (smtp) {
+      // With SMTP configured an unverified address cannot sign in (F/G): the learner confirms it from the captured email first.
+      await expect.poll(() => smtp!.messages.length).toBeGreaterThan(0);
+      const token = smtp.messages.at(-1)?.match(/[?&]token=([A-Za-z0-9_-]+)/)?.[1];
+      if (!token) throw new Error('The learner verification email did not contain its one-time token.');
+      await client.verifyEmail({ token });
+    }
     adminCookie = cookie;
     await signInLearner();
     for (const disclosure of await client.getProviderDisclosures()) {
@@ -461,7 +468,8 @@ describe('V08 acceptance: push reminders for a learner without a usable email', 
     expect(await getJson('/api/push/configuration')).toEqual({ available: false, publicKey: null });
     const browser = browserSubscription('https://push.example.test/v08-device');
     expect((await learnerCommand('set_push_subscription', { commandId: newCommandId(), permission: 'granted', subscription: browser.subscription })).status).toBe(409);
-    expect(await getJson<PushPreferences>('/api/account/reminder-preferences')).toMatchObject({ availableChannels: [], push: { subscribed: false } });
+    // Push is never offered; the learner's verified address keeps the email channel, the only one.
+    expect(await getJson<PushPreferences>('/api/account/reminder-preferences')).toMatchObject({ availableChannels: ['email'], push: { subscribed: false } });
     const diagnostics = await getJson<{ reminders: { push: { available: boolean; reason: string | null } } }>('/api/admin/diagnostics', adminCookie);
     expect(diagnostics.reminders.push.available).toBe(false);
     expect(diagnostics.reminders.push.reason).toEqual(expect.any(String));
