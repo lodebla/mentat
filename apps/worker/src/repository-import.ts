@@ -819,6 +819,9 @@ async function finishImportWork(
         );
       }
       await client.query('UPDATE repository_sources SET current_snapshot_id = $2, ref = $3 WHERE id = $1', [sourceId, snapshotId, outcome.source.reference]);
+      // An unapproved proposal cites the previous copy. Do not let it be approved or link into the new one.
+      await client.query(`UPDATE project_roadmaps SET version=version+1, status='failed', proposal=NULL,
+        issues='[]'::jsonb, failure='repository_changed' WHERE project_id=$1 AND status='proposed'`, [work.project_id]);
       // G17: in the same transaction, under the project lock, the code-linked targets move to a new revision with the new copy.
       if (importing.purpose === 'update' && !importing.reapply_exclusions) {
         renewal = await renewCodeLinkedRevisions(client, { accountId: work.account_id, projectId: work.project_id, now: outcome.now, causedBy: work.command_id });
