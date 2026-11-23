@@ -90,6 +90,16 @@ interface SmtpCapture {
   /** Messages received whose acknowledgement is held while `hold` is on. */
   readonly held: string[];
   hold: boolean;
+  /**
+   * `silent`: accepts the connection and never answers, as a server that hangs would. `drop`: receives the whole message, then
+   * closes the connection without acknowledging it, so the sender cannot know whether it was delivered.
+   */
+  mode: 'answer' | 'silent' | 'drop';
+  /** Connections opened while `silent`, and how many of them the client gave up on. */
+  silentConnections: number;
+  abandoned: number;
+  /** Messages received while `drop`, never acknowledged. */
+  readonly dropped: string[];
   release(): void;
   close(): Promise<void>;
 }
@@ -102,6 +112,10 @@ async function createSmtpCapture(): Promise<SmtpCapture> {
     messages: [],
     held: [],
     hold: false,
+    mode: 'answer',
+    silentConnections: 0,
+    abandoned: 0,
+    dropped: [],
     release() {
       capture.hold = false;
       for (const { socket, message } of waiting.splice(0)) {
@@ -115,6 +129,12 @@ async function createSmtpCapture(): Promise<SmtpCapture> {
   const server = createTcpServer((socket) => {
     let buffer = '';
     let receiving = false;
+    if (capture.mode === 'silent') {
+      capture.silentConnections += 1;
+      socket.on('error', () => undefined);
+      socket.on('close', () => { capture.abandoned += 1; });
+      return;
+    }
     socket.write('220 mentat-test ESMTP\r\n');
     socket.on('error', () => undefined);
     socket.on('data', (chunk: Buffer) => {
@@ -126,6 +146,11 @@ async function createSmtpCapture(): Promise<SmtpCapture> {
           const message = buffer.slice(0, end).replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/gi, (_m, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
           buffer = buffer.slice(end + 5);
           receiving = false;
+          if (capture.mode === 'drop') {
+            capture.dropped.push(message);
+            socket.destroy();
+            return;
+          }
           if (capture.hold) {
             capture.held.push(message);
             waiting.push({ socket, message });
@@ -318,5 +343,81 @@ describe('V06: study activity across histories, and reminders as background work
     expect((await client.getReminderPreferences()).delivery).toMatchObject({ state: 'stopped_until_study', unansweredCount: 2 });
     expect(smtp!.messages).toHaveLength(3);
     expect(environment!.logs).not.toContain(EMAIL);
+  }, 900_000);
+
+  it('evaluates an opt-out without a job, and counts a reminder of unknown outcome for its day but never as unanswered', async () => {
+    await start({ reminders: { maxPerDay: 1, stopAfterUnanswered: 3 } });
+    await client.setReminderPreferences({ commandId: newCommandId(), enabled: false, channel: null, localTime: null, timeZone: 'UTC' });
+    await travelTo(new Date(now.getTime() + HOUR));
+    await expect.poll(async () => (await client.getReminderPreferences()).delivery.lastCheckedAt, { timeout: 30_000 }).toBe(now.toISOString());
+    const database = createDatabase(environment!.databaseUrl);
+    try {
+      // An opt-out sends nothing: its check takes no job, no worker slot and no execution row.
+      expect((await database.pool.query<{ n: number }>("SELECT count(*)::int AS n FROM worker_executions WHERE work_type = 'review_reminder'")).rows[0]!.n).toBe(0);
+      // The fallback for histories written before V06 reads the learner's answers through an index, not a scan of every administration.
+      expect((await database.pool.query("SELECT 1 FROM pg_indexes WHERE tablename = 'exercise_administrations' AND indexdef LIKE '%(account_id)%'")).rowCount).toBe(1);
+
+      // Two reminders delivered and one whose delivery never reported back, none answered by study, with a stop after three.
+      await client.setReminderPreferences({ commandId: newCommandId(), enabled: true, channel: 'email', localTime: '00:00', timeZone: 'UTC' });
+      const accountId = (await database.pool.query<{ id: string }>('SELECT id FROM accounts WHERE email = $1', [EMAIL])).rows[0]!.id;
+      for (const [localDate, status] of [['2025-12-30', 'sent'], ['2025-12-31', 'sent'], ['2026-01-01', 'sending']] as const) {
+        await database.pool.query(
+          `INSERT INTO reminder_deliveries (id, account_id, channel, local_date, ordinal, status, scheduled_at, sent_at)
+           VALUES ($1, $2, 'email', $3::date, 1, $4, $5, CASE WHEN $4 = 'sent' THEN $5::timestamptz END)`,
+          [crypto.randomUUID(), accountId, localDate, status, `${localDate}T09:00:00.000Z`],
+        );
+      }
+      expect((await client.getReminderPreferences()).delivery).toMatchObject({ state: 'idle', unansweredCount: 2 });
+      // The worker reads the same state as the page: not stopped, only nothing due today.
+      const { decision } = await claimReminder(database.pool, { accountId, now, services: { email: true, push: false }, limits: { maxPerDay: 1, stopAfterUnanswered: 3, retryAfterFailureMinutes: 15 } });
+      expect(decision).toEqual({ send: false, reason: 'nothing_due' });
+    } finally {
+      await database.pool.end();
+    }
+  }, 600_000);
+
+  it('gives up quickly on an SMTP server that never answers, waits before trying again, and never resends a message of unknown outcome', async () => {
+    await start({ workerConcurrency: 2, workerInteractiveReserved: 1 });
+    const projectId = await approvedProject();
+    await answer(projectId, 't1');
+    await answer(projectId, 't2');
+    await client.setReminderPreferences({ commandId: newCommandId(), enabled: true, channel: 'email', localTime: '09:00', timeZone: 'UTC' });
+
+    // A month later, past the hour, the server accepts the connection and never greets: the attempt holds the only general slot.
+    const day = Date.parse('2026-02-02T00:00:00.000Z');
+    smtp!.mode = 'silent';
+    await travelTo(new Date(day + 9 * HOUR + 5 * 60_000));
+    await expect.poll(() => smtp!.silentConnections, { timeout: 30_000 }).toBe(1);
+    // The worker gives up within seconds, not nodemailer's default minutes, and frees the slot.
+    await expect.poll(() => smtp!.abandoned, { timeout: 15_000 }).toBe(1);
+    const database = createDatabase(environment!.databaseUrl);
+    // The claim and the check are written together: once the check is visible, so is every delivery it claimed.
+    const deliveries = async () => (await database.pool.query<{ status: string }>('SELECT status FROM reminder_deliveries ORDER BY scheduled_at')).rows.map(({ status }) => status);
+    try {
+      await expect.poll(deliveries, { timeout: 30_000 }).toEqual(['failed']);
+
+      // A minute later the failure is too recent: the learner is checked, the server is not tried again.
+      await travelTo(new Date(now.getTime() + 60_000));
+      await expect.poll(async () => (await client.getReminderPreferences()).delivery.lastCheckedAt, { timeout: 30_000 }).toBe(now.toISOString());
+      expect(await deliveries()).toEqual(['failed']);
+      expect(smtp!.silentConnections).toBe(1);
+
+      // Past the wait the server takes the message and drops the connection before acknowledging it: delivered or not, nobody knows.
+      smtp!.mode = 'drop';
+      await travelTo(new Date(now.getTime() + 20 * 60_000));
+      await expect.poll(() => smtp!.dropped.length, { timeout: 30_000 }).toBe(1);
+      // At most once: the day's reminder stays spent, so no second copy later that day.
+      await expect.poll(deliveries, { timeout: 30_000 }).toEqual(['failed', 'sending']);
+      smtp!.mode = 'answer';
+      await travelTo(new Date(now.getTime() + 60 * 60_000));
+      await expect.poll(async () => (await client.getReminderPreferences()).delivery.lastCheckedAt, { timeout: 30_000 }).toBe(now.toISOString());
+      expect(await deliveries()).toEqual(['failed', 'sending']);
+      expect(smtp!.dropped).toHaveLength(1);
+      expect(smtp!.messages).toEqual([]);
+      expect((await client.getReminderPreferences()).delivery).toMatchObject({ state: 'idle', unansweredCount: 0 });
+      expect(environment!.logs).not.toContain(EMAIL);
+    } finally {
+      await database.pool.end();
+    }
   }, 900_000);
 });
