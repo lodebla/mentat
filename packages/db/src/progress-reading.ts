@@ -34,18 +34,33 @@ async function readInSnapshot(client: PoolClient, input: ReadingInput): Promise<
   if (!row) return null;
   const period = { from: input.from ?? row.created_at.toISOString(), to: input.to ?? input.now.toISOString() };
   const roadmap = await client.query<{ proposal: RoadmapStructure; approved_at: Date | null }>(`SELECT proposal, approved_at FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [input.projectId]);
-  // Each applied patch kept the structure it replaced: a closed period is read on the versions in force then. Two patches confirmed at the
-  // same instant keep the order they were applied in, the version each one applied.
+  // Applied patches and repository renewals replace the structure in force; a closed period keeps its own versions.
   const replaced = await client.query<{ previous_roadmap: RoadmapStructure; applied_at: Date; applied_roadmap_version: number }>(
-    `SELECT previous_roadmap, applied_at, applied_roadmap_version FROM roadmap_patch_proposals WHERE project_id = $1 AND status = 'applied' ORDER BY applied_at, applied_roadmap_version`, [input.projectId]);
+    `SELECT previous_roadmap, applied_at, applied_roadmap_version
+     FROM roadmap_patch_proposals WHERE project_id = $1 AND status = 'applied'
+     UNION ALL
+     SELECT prior.proposal, updated.occurred_at, (updated.data #>> '{roadmap,version}')::integer
+     FROM project_events updated
+     CROSS JOIN LATERAL (
+       SELECT earlier.data #> '{roadmap,proposal}' AS proposal
+       FROM project_events earlier
+       WHERE earlier.project_id = updated.project_id AND earlier.seq < updated.seq
+         AND earlier.data #>> '{roadmap,status}' = 'approved'
+       ORDER BY earlier.seq DESC LIMIT 1
+     ) prior
+     WHERE updated.project_id = $1 AND updated.event_type = 'repository_update_completed'
+       AND updated.data #>> '{roadmap,status}' = 'approved'
+       AND updated.data #>> '{roadmap,proposal,version}' <> prior.proposal->>'version'
+     ORDER BY applied_at, applied_roadmap_version`, [input.projectId]);
   const learning = await calculateProjectLearning(client, input.projectId, input.now);
   const proposal = roadmap.rows[0]?.proposal ?? { version: '0', concepts: [], targets: [] };
   const replacedRoadmaps = replaced.rows.map((entry) => ({ roadmap: entry.previous_roadmap, replacedAt: entry.applied_at.toISOString(), appliedVersion: Number(entry.applied_roadmap_version) }));
   const conceptOf = new Map([...replacedRoadmaps.map(({ roadmap: version }) => version), proposal].flatMap(({ targets }) => targets.map((target) => [target.id, target.conceptId] as const)));
   // A pretest or test-out answer, in a run or in a direct `testOut` administration, shows knowledge the learner already had. The recall
   // outcome comes with the observation, from the same evidence row as the FSRS rating it was persisted with, never derived again from the verdict.
-  const administrations = await client.query<{ id: string; assessment: boolean; type: string | null; level: 1 | 2 | 3; model_config_id: string | null }>(
-    `SELECT e.id, (a.assessment_run_id IS NOT NULL OR a.test_out) AS assessment, a.item->>'type' AS type, (a.item->>'level')::int AS level, r.reviewer_model_config_id AS model_config_id
+  const administrations = await client.query<{ id: string; assessment: boolean; type: string | null; level: 1 | 2 | 3; model_config_id: string | null; snapshot_id: string | null }>(
+    `SELECT e.id, (a.assessment_run_id IS NOT NULL OR a.test_out) AS assessment, a.item->>'type' AS type, (a.item->>'level')::int AS level,
+            r.reviewer_model_config_id AS model_config_id, a.snapshot_id
      FROM exercise_evidences e JOIN exercise_administrations a ON a.id = e.exercise_id LEFT JOIN exercise_evaluation_runs r ON r.id = e.evaluation_run_id
      WHERE e.project_id = $1`, [input.projectId]);
   const byEvidence = new Map(administrations.rows.map((entry) => [entry.id, entry]));
@@ -54,6 +69,7 @@ async function readInSnapshot(client: PoolClient, input: ReadingInput): Promise<
     return {
       ...observation, conceptId: conceptOf.get(observation.targetId) ?? null, level: administration?.level ?? observation.level,
       verdict: observation.verdict, assessment: administration?.assessment ?? false, exerciseType: administration?.type ?? null,
+      repositorySnapshotId: administration?.snapshot_id ?? null,
       reviewerVersion: observation.reviewerVersion, modelConfigId: administration?.model_config_id ?? null,
       policyVersion: observation.policyVersion, engineVersion: observation.engineVersion,
     };
