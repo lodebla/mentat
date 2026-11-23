@@ -72,6 +72,9 @@ services:
       MENTAT_LIMITS_FILE: ${MENTAT_LIMITS_FILE:-/app/config/limits.json}
       MENTAT_WORKER_SLOTS: ${MENTAT_WORKER_SLOTS:-}
       MENTAT_WORKER_RESERVED_INTERACTIVE: ${MENTAT_WORKER_RESERVED_INTERACTIVE:-}
+      MENTAT_SMTP_URL: ${MENTAT_SMTP_URL:-}
+      MENTAT_SMTP_FROM: ${MENTAT_SMTP_FROM:-}
+      MENTAT_PUBLIC_URL: ${MENTAT_PUBLIC_URL:-}
     volumes:
       - mentat-keyring:/var/lib/mentat/keys
     command: ["pnpm", "--filter", "@mentat/worker", "start"]
