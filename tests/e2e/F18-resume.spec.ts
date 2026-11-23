@@ -180,7 +180,7 @@ test('an owner resumes an uncertain project command and persisted provider text'
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          role: 'continuity_summary',
+          role: 'exercise_generator',
           provider: 'openai-compatible',
           api: 'openai-completions',
           accessMode: 'local',
@@ -197,7 +197,7 @@ test('an owner resumes an uncertain project command and persisted provider text'
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          role: 'continuity_summary',
+          role: 'exercise_generator',
           modelConfigId: configuration.modelConfigId,
           approved: true,
           projectId,

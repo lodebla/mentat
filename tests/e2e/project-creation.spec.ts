@@ -287,7 +287,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          role: 'continuity_summary',
+          role: 'exercise_generator',
           provider: 'openai-compatible',
           api: 'openai-completions',
           accessMode: 'local',
@@ -304,7 +304,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          role: 'continuity_summary',
+          role: 'exercise_generator',
           modelConfigId: configuration.modelConfigId,
           approved: true,
           projectId,
@@ -433,12 +433,12 @@ test('a self-hosted administrator manages an account and only an enabled owner s
 
     await page.goto('/account');
     await expect(page.getByRole('heading', { name: 'Informazioni sui dati condivisi con i provider' })).toBeVisible();
-    await expect(page.getByText('Categorie previste: testo delle sessioni precedenti necessario al riassunto.')).toBeVisible();
+    await expect(page.getByText('Categorie previste: obiettivi di apprendimento, esercizi e contesto richiesto.')).toBeVisible();
     await expect(page.getByText(/non dichiarate o non note per questo endpoint personalizzato/)).toBeVisible();
-    await page.getByRole('button', { name: 'Ho letto l’informativa per Riassunto di continuità' }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Informativa per Riassunto di continuità presa visione.' }))
-      .toContainText('Informativa per Riassunto di continuità presa visione.');
-    await expect(page.getByRole('status').filter({ hasText: 'Informativa per Riassunto di continuità presa visione.' }))
+    await page.getByRole('button', { name: 'Ho letto l’informativa per Generatore di esercizi' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Informativa per Generatore di esercizi presa visione.' }))
+      .toContainText('Informativa per Generatore di esercizi presa visione.');
+    await expect(page.getByRole('status').filter({ hasText: 'Informativa per Generatore di esercizi presa visione.' }))
       .toContainText('Non è una scelta di consenso alla telemetria.');
 
     await page.getByRole('button', { name: 'Collega ChatGPT' }).click();
