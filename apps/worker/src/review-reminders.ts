@@ -37,10 +37,11 @@ async function sendReminderPush(claimed: ClaimedReminder, environment: NodeJS.Pr
 let transport: { readonly url: string; readonly transporter: Transporter } | null = null;
 
 /**
- * An unreachable or silent server must not hold a worker slot for nodemailer's defaults (2 minutes to connect, 10 of silence): the
- * handover gives up within seconds, and a server slow to acknowledge a message it received still gets a minute.
+ * An unreachable or silent server must not hold a worker slot for nodemailer's defaults (2 minutes to connect, 30 seconds to greet):
+ * connecting and greeting give up within seconds. A server that took the message keeps the 10 minutes RFC 5321 allows it to
+ * acknowledge, so a slow filter still ends in a confirmed delivery.
  */
-const SMTP_TIMEOUTS = { connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 60_000 } as const;
+const SMTP_TIMEOUTS = { connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 10 * 60_000 } as const;
 
 export async function sendReminderEmail(to: string, environment: NodeJS.ProcessEnv): Promise<void> {
   const smtp = smtpConfiguration(environment);
@@ -63,22 +64,24 @@ export async function scheduleReviewReminders(database: DatabaseConnection, boss
 }
 
 /**
- * True when the server certainly did not take the message: it answered with a refusal, or the session never reached its greeting
- * (name not resolved, connection refused or unreachable, connection or greeting timeout). Any other failure, such as a connection
- * closed or silent after the message was written, may follow a message the server already took.
+ * True when the server certainly did not take the message: it answered with a refusal, the session never reached its greeting (name
+ * not resolved, connection refused or unreachable, connection or greeting timeout), or it failed in the TLS upgrade or the
+ * authentication, both before any envelope. Any other failure, such as a connection closed or silent after the message was written,
+ * may follow a message the server already took.
  */
 export function certainlyNotDelivered(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
   const { code, responseCode, timeoutType, originalCode } = error as { code?: unknown; responseCode?: unknown; timeoutType?: unknown; originalCode?: unknown };
   if (typeof responseCode === 'number' && responseCode >= 400) return true;
-  if (code === 'EDNS') return true;
+  if (code === 'EDNS' || code === 'ETLS' || code === 'EAUTH') return true;
   if (code === 'ETIMEDOUT') return timeoutType === 'CONNECT_TIMEOUT' || timeoutType === 'GREETING_TIMEOUT';
   return code === 'ESOCKET' && (originalCode === 'ECONNREFUSED' || originalCode === 'EHOSTUNREACH' || originalCode === 'ENETUNREACH');
 }
 
 /**
- * Evaluates one learner's reminder and hands it to the chosen channel when the rule allows it. The address never reaches a log: a
- * failed handover reports only the transport's error code. A certain failure frees the day's slot, tried again after
+ * Evaluates one learner's reminder and hands it to the chosen channel when the rule allows it. The evaluation is a short transaction
+ * outside any worker slot; only a delivery runs in `inSlot`, so a check with nothing to send leaves no execution row. The address never
+ * reaches a log: a failed handover reports only the transport's error code. A certain failure frees the day's slot, tried again after
  * `retryAfterFailureMinutes`; an unknown outcome keeps the reminder spent, so it is delivered at most once.
  */
 export async function processReviewReminder(
@@ -86,17 +89,20 @@ export async function processReviewReminder(
   now: () => Date,
   accountId: string,
   limits: ReminderLimits,
+  inSlot: (delivery: () => Promise<void>) => Promise<void>,
   environment: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
   const { claimed } = await claimReminder(database.pool, { accountId, now: now(), services: workerReminderServices(environment), limits });
   if (!claimed) return;
-  try {
-    if (claimed.channel === 'push') await sendReminderPush(claimed, environment);
-    else await sendReminderEmail(claimed.email, environment);
-  } catch (error) {
-    if (certainlyNotDelivered(error)) await finishReminderDelivery(database.pool, { deliveryId: claimed.deliveryId, sent: false, now: now() });
-    const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : 'unknown';
-    throw new Error(`Review reminder delivery failed with code: ${code}`);
-  }
-  await finishReminderDelivery(database.pool, { deliveryId: claimed.deliveryId, sent: true, now: now() });
+  await inSlot(async () => {
+    try {
+      if (claimed.channel === 'push') await sendReminderPush(claimed, environment);
+      else await sendReminderEmail(claimed.email, environment);
+    } catch (error) {
+      if (certainlyNotDelivered(error)) await finishReminderDelivery(database.pool, { deliveryId: claimed.deliveryId, sent: false, now: now() });
+      const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : 'unknown';
+      throw new Error(`Review reminder delivery failed with code: ${code}`);
+    }
+    await finishReminderDelivery(database.pool, { deliveryId: claimed.deliveryId, sent: true, now: now() });
+  });
 }

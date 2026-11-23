@@ -435,11 +435,12 @@ async function main(): Promise<void> {
   await boss.work(secretRotationQueue, { localConcurrency: 1 }, async ([job]) => {
     if (job) await slots.run({ jobId: job.id, type: 'secret_rotation', interactive: false }, () => runCredentialRotation(vault));
   });
-  // Reminders are background work: they never take the slot reserved for interactive jobs.
+  // A reminder is evaluated without a slot; its delivery is background work that never takes the slot reserved for interactive jobs.
   await boss.work<ReviewReminderJob>(reviewReminderQueue, { localConcurrency: slots.capacity }, async ([job]) => {
     if (job?.data && typeof job.data.accountId === 'string') {
       const { accountId } = job.data;
-      await slots.run({ jobId: job.id, type: 'review_reminder', interactive: false }, () => processReviewReminder(database, () => clock.now(), accountId, readLimits().reminders));
+      await processReviewReminder(database, () => clock.now(), accountId, readLimits().reminders,
+        (delivery) => slots.run({ jobId: job.id, type: 'review_reminder', interactive: false }, delivery));
     }
   });
   if (vaultStatus.rotationInProgress) await enqueueCredentialRotation(boss);
