@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, Session, TesterViewState } from '@mentat/contract';
+import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, ReviewPlanView, Session, TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
@@ -24,6 +24,7 @@ import { LeaveExerciseDialog } from './leave-exercise-dialog';
 import { providerRecipients } from './attachments-view';
 import { refreshesSnapshot } from './dashboard-events';
 import { ReviewSession } from './review-session';
+import { TodayPlan } from './today-plan';
 import { RepositoryUpdate } from './repository-update';
 
 interface PendingCommand {
@@ -124,7 +125,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const ownFocusCommands = useRef(new Set<string>());
   const [provisionalTurns, setProvisionalTurns] = useState<ReadonlyMap<string, ProvisionalDisplay>>(() => new Map());
   const [resumeRequest, setResumeRequest] = useState<{ projectId: string; exerciseId: string; nonce: number } | null>(null);
-  const [leaving, setLeaving] = useState<{ projectId: string; nodeId: string; sessionId?: string; access?: 'recommendation' | 'learner_request'; exerciseId: string } | null>(null);
+  const [reviewFocus, setReviewFocus] = useState<{ projectId: string; plan: ReviewPlanView }>();
+  const [leaving, setLeaving] = useState<{ projectId: string; nodeId: string; sessionId?: string; access?: 'recommendation' | 'learner_request'; exerciseId: string; expectedActivationVersion: number } | null>(null);
   const [topic, setTopic] = useState('');
   const [expectedKnowledge, setExpectedKnowledge] = useState('');
   const [expectedCapabilities, setExpectedCapabilities] = useState('');
@@ -195,6 +197,19 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     setProvisionalTurns((current) => reconcileProvisionals(current, snapshot));
   }, []);
 
+  // «Inizia» and «Sessione lampo» of «Oggi» lead to the session in the project: its snapshot is read again and the review gets the focus.
+  const startedFromToday = useCallback(async (projectId: string) => {
+    applySnapshot(await client.getProject(projectId));
+    // The review section renders once the snapshot is applied: the focus waits for it, for a few frames.
+    let frames = 0;
+    const focusReview = () => {
+      const section = document.getElementById(`review-${projectId}`);
+      if (section) section.focus();
+      else if (++frames < 60) window.requestAnimationFrame(focusReview);
+    };
+    window.requestAnimationFrame(focusReview);
+  }, [applySnapshot, client]);
+
   const reloadTesterReadings = useCallback((signal: EloReadingSignal) => {
     setEloRevisions((current) => nextEloRevisions(current, signal));
     setPoolRevisions((current) => nextPoolRevisions(current, signal));
@@ -256,6 +271,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       || event.type === 'repository_update_accepted'
       || event.type === 'repository_update_completed'
       || event.type === 'repository_update_failed'
+      || event.type === 'repository_references_refreshed'
+      || event.type === 'repository_reference_refresh_failed'
       || event.type === 'repository_credential_disconnected'
       || event.type === 'repository_credential_connected'
       || event.type === 'performances_confirmed'
@@ -303,12 +320,17 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         setMessage('Il repository si è spostato. Scegli se usare il nuovo indirizzo.');
       } else if (event.type === 'repository_import_failed') {
         setMessage(learnerError(event.data.repositoryImport?.errorCode, event.data.repositoryImport?.message));
+      } else if (event.type === 'repository_import_cancelled' && event.data.repositoryUpdate?.operation === 'exclusions'
+        && event.data.repositoryUpdate.updateId === event.refs.repositoryImportId) {
+        setMessage('Applicazione delle esclusioni annullata dal learner.');
       } else if (event.type === 'repository_import_cancelled') {
         setMessage(event.data.repositoryImport?.message ?? 'Importazione annullata dal learner.');
       } else if (event.type === 'repository_update_accepted') {
         setMessage('Aggiornamento del repository accettato.');
       } else if (event.type === 'repository_update_completed' || event.type === 'repository_update_failed') {
         setMessage((event.data.repositoryUpdate?.message ?? 'Aggiornamento del repository concluso.').replaceAll('`', ''));
+      } else if (event.type === 'repository_reference_refresh_failed') {
+        setMessage('Non è stato possibile verificare i nuovi riferimenti. Il resoconto della copia resta disponibile.');
       } else if (event.type === 'performances_confirmed') {
         setMessage('Prestazioni confermate.');
       } else if (event.type === 'performance_proposal_accepted') {
@@ -368,7 +390,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         if (!existing || existing.asOfSeq > event.seq) return current;
         return new Map(current).set(event.projectId, { ...existing, ...(event.data.sessionId === existing.focus.activeSessionId ? { conversation: event.data } : {}), asOfSeq: event.seq });
       });
-      if (event.refs.turnId && (event.data.status !== 'responding' || event.data.entries.some((entry) => entry.entryId === event.refs.entryId && entry.author === 'tutor'))) {
+      if (event.refs.turnId && (event.data.status !== 'responding' || event.refs.nextTurnId || event.data.entries.some((entry) => entry.entryId === event.refs.entryId && entry.author === 'tutor'))) {
         const turnId = event.refs.turnId;
         setProvisionalTurns((current) => {
           const next = new Map(current);
@@ -383,8 +405,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     if (event.type === 'session_switched') {
       const shown = snapshotsRef.current.get(event.projectId);
       const shownSession = shown?.focus.sessions.find((session) => session.sessionId === shown.focus.activeSessionId);
+      const ownFocus = event.causedBy && ownFocusCommands.current.has(event.causedBy);
       if (shown?.conversation && shownSession && shown.conversation.sessionId === shownSession.sessionId && event.data.activeSessionId !== shownSession.sessionId
-          && !(event.causedBy && ownFocusCommands.current.has(event.causedBy))) {
+          && !ownFocus) {
         const left = { sessionId: shownSession.sessionId, nodeId: shownSession.nodeId, conversation: shown.conversation };
         setAway((current) => current.has(event.projectId) ? current : new Map(current).set(event.projectId, left));
       } else {
@@ -409,8 +432,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       }).catch(() => {
         if (active.current) setMessage('Ricarica il progetto per ritrovare la conversazione.');
       });
-      const activeSession = event.data.sessions.find((session) => session.sessionId === event.data.activeSessionId);
-      if (!staleFocusProjects.current.has(event.projectId)) {
+      // The initiating tab already announces the suspended session when its command completes.
+      if (!ownFocus && !staleFocusProjects.current.has(event.projectId)) {
+        const activeSession = event.data.sessions.find((session) => session.sessionId === event.data.activeSessionId);
         setMessage(activeSession ? `Sessione attiva sul nodo ${activeSession.nodeId}.` : 'Sessione didattica aggiornata.');
       }
       return;
@@ -575,20 +599,21 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }
 
   /** Requests a node change and resolves with the last outcome shown to the learner. */
-  async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request', dontKnowExerciseId?: string): Promise<string> {
+  async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request', dontKnowExerciseId?: string, expectedActivationVersion?: number): Promise<string> {
     const snapshot = projectSnapshots.get(projectId);
     const destinationNodeId = nodeId.trim();
     if (!snapshot || !destinationNodeId) return '';
+    const version = expectedActivationVersion ?? snapshot.focus.activationVersion;
     staleFocusProjects.current.delete(projectId);
     let outcome = '';
     const report = (text: string) => { outcome = text; setMessage(text); };
 
     const previous = pendingFocusCommands.current.get(projectId);
-    const command = previous && previous.nodeId === destinationNodeId && previous.sessionId === sessionId && previous.access === access && previous.dontKnowExerciseId === dontKnowExerciseId
+    const command = previous && previous.expectedActivationVersion === version && previous.nodeId === destinationNodeId && previous.sessionId === sessionId && previous.access === access && previous.dontKnowExerciseId === dontKnowExerciseId
       ? previous
       : {
           commandId: newCommandId(),
-          expectedActivationVersion: snapshot.focus.activationVersion,
+          expectedActivationVersion: version,
           nodeId: destinationNodeId,
           ...(sessionId ? { sessionId } : {}),
           ...(access ? { access } : {}),
@@ -621,7 +646,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         const exerciseId = error.details && 'factId' in error.details ? error.details.factId : null;
         if (conflictType === 'exercise_answer_required' && typeof exerciseId === 'string') {
           // Opening the window records nothing: the learner decides there.
-          setLeaving({ projectId, nodeId: destinationNodeId, ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), exerciseId });
+          setLeaving({ projectId, nodeId: destinationNodeId, ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), exerciseId, expectedActivationVersion: version });
         }
         report(conflictType === 'exercise_answer_required'
           ? 'Rispondi all’esercizio aperto o scegli «Non lo so» prima di cambiare nodo.'
@@ -779,7 +804,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       const events = page.events.filter((event) =>
         event.type === 'repository_import_succeeded' || event.type === 'repository_import_failed'
         || event.type === 'repository_import_cancelled' || event.type === 'repository_redirect_required'
-        || event.type === 'repository_reference_selection_required');
+        || event.type === 'repository_reference_selection_required'
+        || event.type === 'repository_update_completed' || event.type === 'repository_update_failed');
       setRepositoryHistory((current) => new Map(current).set(projectId, {
         events: before === undefined ? events : [...(current.get(projectId)?.events ?? []), ...events],
         nextBefore: page.nextBefore,
@@ -805,7 +831,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         <LeaveExerciseDialog
           busy={busy}
           onBack={() => { setResumeRequest({ projectId: leaving.projectId, exerciseId: leaving.exerciseId, nonce: Date.now() }); setLeaving(null); }}
-          onDontKnow={() => { const choice = leaving; setLeaving(null); void changeFocus(choice.projectId, choice.nodeId, choice.sessionId, choice.access, choice.exerciseId); }}
+          onDontKnow={() => { const choice = leaving; setLeaving(null); void changeFocus(choice.projectId, choice.nodeId, choice.sessionId, choice.access, choice.exerciseId, choice.expectedActivationVersion); }}
         />
       )}
       <h1>Mentat</h1>
@@ -814,6 +840,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       <p><a href="/telemetry">Preferenze telemetriche</a></p>
       <p><a href="/account">Account e accessi</a></p>
       {account.isAdmin && <p><a href="/admin">Amministrazione</a></p>}
+      <TodayPlan client={client} projects={projects} snapshots={projectSnapshots} onStarted={startedFromToday} />
 
       {testerView && (
         <section aria-label="Vista tester" data-testid="tester-view-panel">
@@ -915,10 +942,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
             const selectedReason = repositoryReportReasons.get(project.projectId) ?? '';
             const repositoryReport = repositoryReports.get(project.projectId);
             const isPrivate = repositoryPrivate.get(project.projectId) ?? repositoryImport?.private ?? false;
-            const excludedEntries = repositoryReport?.entries ?? repositorySource?.snapshot.importReport.excluded ?? [];
+            const excludedEntries = repositoryReport && repositoryReport.snapshotId === repositorySource?.snapshot.snapshotId
+              ? repositoryReport.entries : repositorySource?.snapshot.importReport.excluded ?? [];
             const provisionals = [...provisionalTurns].filter(([key]) => key.startsWith(`${project.projectId}:`));
             return (
-              <li key={project.projectId}>
+              <li key={project.projectId} id={`project-${project.projectId}`}>
                 <strong>{project.topic}</strong> — {project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}
                 {snapshot?.learnMentat?.follow === 'installed_version' && <> — Segue la versione installata</>}
                 {snapshot && (
@@ -935,10 +963,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
                       return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
                     }} />
-                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null} onChoose={(nodeId, access) => {
-                      const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
-                      return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
-                    }} />
+                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null} onChoose={(nodeId, access, next) => {
+                      const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended' && session.kind === 'study');
+                      return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access, next?.dontKnowExerciseId, next?.expectedActivationVersion);
+                    }} onReview={setReviewFocus} />
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
                       <h3>Informazioni sul percorso</h3>
@@ -946,7 +974,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       {!snapshot.roadmapPatch && <p>Patch pendenti: nessuna.</p>}
                       <p>Memoria e piano di review: non ancora disponibili.</p>
                     </section>
-                    <ReviewSession snapshot={snapshot} client={client} onReload={applySnapshot} />
+                    <ReviewSession snapshot={snapshot} client={client} onReload={applySnapshot} focusPlan={reviewFocus?.projectId === snapshot.projectId ? reviewFocus.plan : undefined} />
                     <ProgressReadingPanel projectId={snapshot.projectId} topic={snapshot.topic} version={snapshot.asOfSeq} />
                     <CostsPanel snapshot={snapshot} />
                     <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
@@ -1027,11 +1055,17 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         <ul>
                           {repositoryHistory.get(project.projectId)?.events.map((event) => (
                             <li key={event.eventId}>
-                              {event.type === 'repository_import_cancelled' ? event.data.repositoryImport?.message ?? 'Annullata dal learner'
-                                : event.type === 'repository_import_succeeded' ? 'Importazione completata'
-                                  : event.type === 'repository_import_failed' ? 'Importazione non riuscita'
-                                    : event.type === 'repository_redirect_required' ? 'Nuovo indirizzo richiesto'
-                                      : 'Scelta del riferimento richiesta'}
+                              {event.type === 'repository_import_cancelled'
+                                ? event.data.repositoryUpdate && event.data.repositoryUpdate.updateId === event.refs.repositoryImportId
+                                  ? event.data.repositoryUpdate.operation === 'exclusions' ? 'Applicazione delle esclusioni annullata' : 'Aggiornamento annullato'
+                                  : event.data.repositoryImport?.message ?? 'Importazione annullata'
+                                : event.type === 'repository_update_completed' || event.type === 'repository_update_failed'
+                                  ? <>{event.type === 'repository_update_failed' ? 'Aggiornamento non riuscito' : 'Aggiornamento completato'}
+                                    {event.data.repositoryUpdate?.message ? `: ${event.data.repositoryUpdate.message.replaceAll('`', '')}` : ''}</>
+                                  : event.type === 'repository_import_succeeded' ? 'Importazione completata'
+                                    : event.type === 'repository_import_failed' ? 'Importazione non riuscita'
+                                      : event.type === 'repository_redirect_required' ? 'Nuovo indirizzo richiesto'
+                                        : 'Scelta del riferimento richiesta'}
                               {' — '}{event.recordedAt}
                             </li>
                           ))}
@@ -1059,7 +1093,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                           <RepositoryUpdate
                             snapshot={snapshot}
                             client={client}
-                            onAccepted={(receipt) => { setMessage('Aggiornamento accettato. Attendo la conferma del worker.'); subscribeProject(receipt.projectId, receipt.seq - 1); }}
+                            onAccepted={(receipt) => {
+                              setMessage(receipt.status === 'completed' ? 'Annullamento registrato.' : 'Aggiornamento accettato. Attendo la conferma del worker.');
+                              subscribeProject(receipt.projectId, receipt.seq - 1);
+                            }}
                           />
                         )}
                         <p>

@@ -49,10 +49,13 @@ const CALLS = `
   WHERE owner.project_id = $1
   UNION ALL
   SELECT c.id, c.session_id, 'continuity_summary', mc.model, mc.pi_ai_version, mc.access_mode,
-         CASE c.outcome WHEN 'failed' THEN 'failed' ELSE 'received' END, c.cost_provenance, c.cost_usd::text, c.token_usage, c.started_at
+         CASE WHEN c.outcome <> 'failed' THEN 'received' WHEN c.cost_provenance = 'not_executed' THEN 'rejected' ELSE 'failed' END, c.cost_provenance, c.cost_usd::text, c.token_usage, c.started_at
   FROM context_summary_attempts c
   LEFT JOIN model_configurations mc ON mc.model_config_id = c.model_config_id
   WHERE c.project_id = $1 AND c.outcome <> 'unavailable'
+    -- A summary of a session is read with its session. The attempts written before the session was recorded (I09) say only «a session», never which one, and the old schema does not
+    -- allow an exact backfill: they are neither costs outside the sessions nor costs that outlive the erasure of their session, so they are not read at all.
+    AND (c.kind = 'chat' OR c.session_id IS NOT NULL)
   ORDER BY started_at, call_id`;
 
 /**

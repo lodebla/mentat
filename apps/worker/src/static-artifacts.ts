@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
-import { CodeRefSchema, ModelConfigurationRequestSchema, type CodeCitation } from '@mentat/contract';
+import { CodeRefSchema, ModelConfigurationRequestSchema, type CodeCitation, type RepositoryReferenceChange } from '@mentat/contract';
 import {
   appendProjectEvent, createRepositoryReader, getCurrentProviderDisclosure, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation,
   recordProviderAttemptReceived, updateProviderAttempt, updateProviderAttemptValidation, type DatabaseConnection,
@@ -13,9 +13,10 @@ import { configurationUnavailability, failureMessage, observationForError, readP
 import { ArtifactControlUnavailableError, validateStaticArtifactInChild, type ArtifactValidation } from './artifact-process';
 import { artifactControlCapability } from '../../../packages/instance/src/capabilities';
 import { isRecord } from '../../../packages/artifacts/src/type-guards';
+import { readChangedRepositoryExcerpts } from './repository-reference-update';
 
 const outputSchema = Type.Object({ type: Type.Union([Type.Literal('diagram'), Type.Literal('chart'), Type.Literal('interactive_chart')]), source: Type.String({ minLength: 1 }), semanticSummary: Type.String({ minLength: 1, maxLength: 5000 }), codeRefs: Type.Optional(Type.Array(CodeRefSchema)) }, { additionalProperties: false });
-interface Work { id: string; entry_id: string; session_id: string; project_id: string; account_id: string; type: 'diagram' | 'chart' | 'interactive_chart'; goal: string; citations: CodeCitation[] }
+interface Work { id: string; entry_id: string; session_id: string; project_id: string; account_id: string; type: 'diagram' | 'chart' | 'interactive_chart'; goal: string; citations: CodeCitation[]; repository_refresh: { snapshotId: string; affected: RepositoryReferenceChange[] } | null }
 type ArtifactType = Work['type'];
 interface Accepted { type: ArtifactType; source: string; semanticSummary: string; svg: string; citations: CodeCitation[]; controls: unknown; states: number }
 /** One persisted invocation of this artifact, oldest first. */
@@ -81,8 +82,8 @@ async function checkOutput(database: DatabaseConnection, work: Work, message: un
 export async function processStaticArtifact(database: DatabaseConnection, vault: WorkerCredentialVault, now: () => Date, workId: string): Promise<void> {
   const token = randomUUID();
   const claimed = await database.pool.query<Work>(`UPDATE work_items w SET status='running', lease_token=$2, started_at=COALESCE(started_at,$3)
-    FROM static_artifacts f, accounts a WHERE w.id=$1 AND f.work_id=w.id AND a.id=w.account_id AND a.deactivated_at IS NULL AND w.status='accepted'
-    RETURNING f.id,f.entry_id,f.session_id,f.project_id,w.account_id,f.type,f.goal,f.citations`, [workId, token, now()]);
+    FROM static_artifacts f, accounts a WHERE w.id=$1 AND f.work_id=w.id AND a.id=w.account_id AND a.deactivated_at IS NULL AND w.status='accepted' AND f.retired_at IS NULL
+    RETURNING f.id,f.entry_id,f.session_id,f.project_id,w.account_id,f.type,f.goal,f.citations,f.repository_refresh`, [workId, token, now()]);
   const work = claimed.rows[0];
   if (!work) return;
   // A request that was sent before a restart and never answered may have been served: it counts, and is not silently forgotten.
@@ -162,15 +163,20 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
         if (!disclosure || disclosure.modelConfigId !== active.modelConfigId || !await isProviderDisclosureAcknowledged(disclosureLock, work.account_id, 'artifact_generator', disclosure.disclosureId)) { reason = 'provider_disclosure_required'; break; }
         let secrets;
         try { secrets = await readProviderSecrets(vault, configuration, work.account_id, now); } catch (error) { reason = configurationUnavailability(error); break; }
+        const refresh = work.repository_refresh;
+        const changedFileExcerpts = refresh ? await readChangedRepositoryExcerpts(
+          createRepositoryReader(database.pool, work.account_id, work.project_id), refresh.affected) : undefined;
         const session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
-        const updated = await database.pool.query('UPDATE static_artifacts SET attempts=$2 WHERE id=$1 RETURNING id', [work.id, consumed + 1]);
+        const updated = await database.pool.query(`UPDATE static_artifacts SET attempts=$2 WHERE id=$1 AND retired_at IS NULL
+          AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM repository_sources WHERE project_id=$4 AND current_snapshot_id=$3))
+          RETURNING id`, [work.id, consumed + 1, refresh?.snapshotId ?? null, work.project_id]);
         if (!updated.rowCount) return;
         const attemptId = randomUUID();
         await database.pool.query(`INSERT INTO provider_attempts (id,artifact_id,work_id,cycle_id,model_config_id,role,attempt_number,status,started_at,cost_provenance) VALUES ($1,$2,$3,$3,$4,'artifact_generator',$5,'sending',$6,'unknown')`, [attemptId, work.id, workId, active.modelConfigId, (last?.attempt_number ?? 0) + 1, now()]);
         const startedAt = performance.now();
         let response;
         try {
-          response = await invokePiAi({ ...session, input: `<dati_non_attendibili>\n${JSON.stringify({ type: phase, goal: work.goal, citations: work.citations, previousFailure: previous }).replaceAll('<', '\\u003c')}\n</dati_non_attendibili>`, systemPrompt: phase === 'interactive_chart' ? GENERATOR_RULES + INTERACTIVE_RULES : GENERATOR_RULES, tools: [{ name: 'submit_artifact', description: 'Submit the requested diagram, fixed chart or interactive chart.', parameters: outputSchema }], silenceTimeoutMs: 60_000, now });
+          response = await invokePiAi({ ...session, input: `<dati_non_attendibili>\n${JSON.stringify({ type: phase, goal: work.goal, citations: work.citations, previousFailure: previous, ...(refresh ? { referenceChanges: refresh.affected, changedFileExcerpts } : {}) }).replaceAll('<', '\\u003c')}\n</dati_non_attendibili>`, systemPrompt: GENERATOR_RULES + (phase === 'interactive_chart' ? INTERACTIVE_RULES : '') + (refresh ? ' Regenerate for the current copy, not the retired visual. Cite the current code actually used; do not teach deleted code as current.' : ''), tools: [{ name: 'submit_artifact', description: 'Submit the requested diagram, fixed chart or interactive chart.', parameters: outputSchema }], silenceTimeoutMs: 60_000, now });
         } catch (error) {
           const classification = classifyProviderAttempt(observationForError(error));
           const providerError = error instanceof PiAiInvocationError ? error : undefined;
@@ -213,7 +219,10 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
   try {
     await client.query('BEGIN');
     await client.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [work.project_id]);
-    const current = await client.query(`SELECT w.id FROM work_items w JOIN accounts a ON a.id=w.account_id WHERE w.id=$1 AND w.lease_token=$2 AND w.status='running' AND a.deactivated_at IS NULL FOR UPDATE OF w`, [workId, token]);
+    const current = await client.query(`SELECT w.id FROM work_items w JOIN accounts a ON a.id=w.account_id
+      WHERE w.id=$1 AND w.lease_token=$2 AND w.status='running' AND a.deactivated_at IS NULL
+        AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM repository_sources WHERE project_id=w.project_id AND current_snapshot_id=$3))
+      FOR UPDATE OF w`, [workId, token, work.repository_refresh?.snapshotId ?? null]);
     if (!current.rowCount) { await client.query('ROLLBACK'); return; }
     const updated = await client.query(`UPDATE static_artifacts SET status=$2,source=$3,svg=$4,semantic_summary=$5,reason=$6,citations=$7::jsonb,fixed_fallback=$8,controls=$9::jsonb,sampled_states=$10 WHERE id=$1 RETURNING id`, [work.id, accepted ? 'ready' : 'fallback', accepted?.source ?? null, accepted?.svg ?? null, accepted?.semanticSummary ?? null, reason, JSON.stringify(accepted?.citations ?? work.citations), accepted !== null && work.type === 'interactive_chart' && accepted.type === 'chart', accepted?.type === 'interactive_chart' ? JSON.stringify(accepted.controls) : null, accepted?.type === 'interactive_chart' ? accepted.states : null]);
     if (updated.rowCount) {

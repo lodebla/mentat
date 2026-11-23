@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { appendProjectEvent, buildExerciseView, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import type { CodeCitation } from '@mentat/contract';
-import { DEFAULT_ATTACHMENT_LIMITS, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
+import { DEFAULT_ATTACHMENT_LIMITS, isExplicitNextNodeRequest, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
 import { isArchivedNode } from './learning-progress';
 
@@ -71,7 +71,9 @@ const OPEN_QUESTION = `a.author = 'tutor' AND a.action = 'ask' AND NOT a.interru
   AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.reply_to_entry_id = a.id)
   AND (s.status <> 'active'
     OR EXISTS (SELECT 1 FROM tutor_resumptions u WHERE u.session_id = a.session_id AND u.seq > a.seq)
-    OR EXISTS (SELECT 1 FROM tutor_entries t WHERE t.session_id = a.session_id AND t.author = 'tutor' AND NOT t.interrupted AND t.seq > a.seq))`;
+    OR EXISTS (SELECT 1 FROM tutor_entries t WHERE t.session_id = a.session_id AND t.author = 'tutor' AND NOT t.interrupted AND t.seq > a.seq)
+    OR EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=a.project_id AND e.session_id=a.session_id
+      AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq > a.seq))`;
 
 /** What of the log to read: all of it (the Tutor's own context), or one page of it, ending before the entry with sequence `before`. */
 export type ConversationWindow = 'all' | { readonly before?: number; readonly limit?: number };
@@ -108,23 +110,27 @@ export async function readConversation(client: Queryable, projectId: string, req
   const reads = sessionId ? await client.query<{ id: string; read_sources: string[] }>(
     "SELECT id, read_sources FROM tutor_turns WHERE session_id=$1 AND jsonb_array_length(read_sources)>0 ORDER BY started_at, id", [sessionId],
   ) : { rows: [] };
-  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; reason: string | null; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null }>(
-    `SELECT s.id, s.entry_id, s.type, s.status, s.reason, s.source, s.svg, s.semantic_summary, s.citations, s.block_id, s.step_index, s.fixed_fallback, s.controls, s.sampled_states, e.value, e.version
+  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; retired_at: Date | null; replaces_artifact_id: string | null; reason: string | null; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null }>(
+    `SELECT s.id, s.entry_id, s.type, s.status, s.retired_at, s.replaces_artifact_id, s.reason, s.source, s.svg, s.semantic_summary, s.citations,
+            s.block_id, s.step_index, s.fixed_fallback, s.controls, s.sampled_states, e.value, e.version
      FROM static_artifacts s LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE chart_id=s.id ORDER BY version DESC LIMIT 1) e ON true
-     WHERE s.session_id=$1 AND s.entry_id = ANY($2::uuid[]) ORDER BY s.reveal_index, s.id`, [sessionId, entryIds],
+     WHERE s.session_id=$1 AND s.entry_id = ANY($2::uuid[]) AND (NOT $3::boolean OR s.retired_at IS NULL)
+     ORDER BY s.reveal_index, s.retired_at NULLS LAST, s.id`, [sessionId, entryIds, window === 'all'],
   ) : { rows: [] };
   const view = (artifact: (typeof artifacts.rows)[number]) => {
-    const interactive = artifact.type === 'interactive_chart' && artifact.status === 'ready' && !artifact.fixed_fallback;
     const ready = artifact.status === 'ready';
+    const interactive = artifact.type === 'interactive_chart' && ready && !artifact.fixed_fallback && !artifact.retired_at;
     return {
-      artifactId: artifact.id, type: ready && artifact.fixed_fallback ? 'chart' : artifact.type, status: artifact.status,
+      artifactId: artifact.id, type: ready && artifact.fixed_fallback ? 'chart' : artifact.type, status: artifact.retired_at ? 'retired' : artifact.status,
+      ...(artifact.replaces_artifact_id ? { replacesArtifactId: artifact.replaces_artifact_id } : {}),
       ...(artifact.citations.length ? { citations: artifact.citations } : {}),
       // The state that asks the learner to read the generator's information first, distinct from a failed generation.
       ...(artifact.status === 'fallback' && artifact.reason === 'provider_disclosure_required' ? { requires: 'provider_disclosure' } : {}),
       ...(ready ? { source: artifact.source, svg: artifact.svg, semanticSummary: artifact.semantic_summary } : {}),
       // Interactive charts claim only what the checks proved: the deterministic sample, never correctness.
       ...(interactive ? { controls: artifact.controls ?? [], sampledStates: artifact.sampled_states ?? 1, ...(artifact.value ? { values: artifact.value.values, version: artifact.version } : {}) } : {}),
-      note: interactive ? `Supera il campione deterministico di ${artifact.sampled_states ?? 1} stati: controllato che funzioni, non che sia corretto`
+      note: artifact.retired_at ? 'Artefatto ritirato: si riferisce a una copia precedente del codice.'
+        : interactive ? `Supera il campione deterministico di ${artifact.sampled_states ?? 1} stati: controllato che funzioni, non che sia corretto`
         : ready ? (artifact.fixed_fallback ? 'Il grafico interattivo non è riuscito: ecco una versione fissa. Controllato che funzioni, non che sia corretto' : 'Controllato che funzioni, non che sia corretto')
           : artifact.status === 'fallback' ? (artifact.reason === 'provider_disclosure_required' ? 'Per preparare questo artefatto devi prima leggere e confermare l’informativa del generatore di artefatti (Impostazioni dell’account), poi chiedilo di nuovo. Prosegui con il testo.' : artifact.type === 'interactive_chart' ? 'Non è stato possibile preparare il grafico, nemmeno in versione fissa. Prosegui con il testo.' : 'Non è stato possibile preparare l’artefatto dopo i tentativi disponibili. Prosegui con il testo.')
             : artifact.type === 'interactive_chart' ? 'Sto preparando il grafico interattivo…' : 'Sto preparando il diagramma…',
@@ -176,9 +182,16 @@ export async function readConversation(client: Queryable, projectId: string, req
           : 'Il Tutor non è riuscito a rispondere';
   const behindExercise = sessionId ? await exerciseInFlight(client, projectId, sessionId) : false;
   const resumptions = sessionId ? await client.query<{ seq: number; suspended_at: Date }>('SELECT seq, suspended_at FROM tutor_resumptions WHERE session_id=$1 ORDER BY seq', [sessionId]) : { rows: [] };
+  const nextStep = status === 'completed' && before === null ? (await client.query<{ data: unknown }>(
+    `SELECT data FROM project_events
+     WHERE project_id=$1 AND session_id=$2 AND event_type='next_step_proposed' AND refs->>'turnId'=$3
+       AND seq > COALESCE((SELECT max(seq) FROM tutor_resumptions WHERE session_id=$2), 0)
+     ORDER BY seq DESC LIMIT 1`, [projectId, sessionId, latest.rows[0]!.id],
+  )).rows[0]?.data : undefined;
   return { sessionId, ...(latest.rows[0] ? { turnId: latest.rows[0].id } : {}),
     status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle',
     ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message } : {}),
+    ...(nextStep ? { nextStep } : {}),
     ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}),
     ...(resumptions.rows.length ? { resumptions: resumptions.rows.map((row) => ({ seq: Number(row.seq), suspendedAt: row.suspended_at.toISOString(), label: `Ripresa · sospesa il ${resumptionDate.format(row.suspended_at)}` })) } : {}),
     ...(hasOlder ? { olderCursor: Number(entries.rows[0]!.seq) } : {}),
@@ -268,6 +281,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
   const { accountId, projectId, commandId, sessionId, expectedActivationVersion, explainAgain, rephrase, replyToEntryId, attachments = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, retry = false, now } = input;
   // A «Riformula» choice is a learner message in the words of the button.
   const text = rephrase ? `↻ ${REPHRASE_LABELS[rephrase.choice]}` : input.text;
+  const explicitlyMoving = text !== undefined && !replyToEntryId && !explainAgain && isExplicitNextNodeRequest(text);
   // The command identity covers the files through their digests, not their contents.
   const payload = { sessionId, expectedActivationVersion, ...(text === undefined ? {} : { text }), ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}),
     ...(attachments.length ? { attachments: attachments.map((file) => ({ name: file.name, byteSize: file.bytes.byteLength, sha256: createHash('sha256').update(file.bytes).digest('hex') })) } : {}) };
@@ -277,9 +291,11 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
        AND evaluation_status IN ('awaiting_answer', 'pending') ORDER BY shown_at DESC LIMIT 1`, [projectId, sessionId],
     );
     if (exercise.rows[0]) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: exercise.rows[0].id, message: 'The tutor cannot provide help during an exercise.' };
-    const disclosure = await getCurrentProviderDisclosure(scope.client, 'tutor', true);
-    if (!disclosure) return { kind: 'invalid_request', message: 'Configure a tutor model first.' };
-    if (!await isProviderDisclosureAcknowledged(scope.client, accountId, 'tutor', disclosure.disclosureId)) return { kind: 'provider_disclosure_required', role: 'tutor', disclosureId: disclosure.disclosureId };
+    if (!explicitlyMoving) {
+      const disclosure = await getCurrentProviderDisclosure(scope.client, 'tutor', true);
+      if (!disclosure) return { kind: 'invalid_request', message: 'Configure a tutor model first.' };
+      if (!await isProviderDisclosureAcknowledged(scope.client, accountId, 'tutor', disclosure.disclosureId)) return { kind: 'provider_disclosure_required', role: 'tutor', disclosureId: disclosure.disclosureId };
+    }
     if (text !== undefined && new TextDecoder('utf-8', { fatal: true }).decode(new TextEncoder().encode(text)) !== text) return { kind: 'invalid_request', message: 'Text must be valid UTF-8.' };
     if (explainAgain) {
       const known = await scope.client.query("SELECT 1 FROM project_roadmaps r, jsonb_array_elements(r.proposal->'targets') target WHERE r.project_id=$1 AND r.status='approved' AND target->>'id'=$2 AND target->>'revision'=$3", [projectId, explainAgain.targetId, explainAgain.targetRevision]);
@@ -318,8 +334,10 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
       accepted = decision.attachments;
     }
     const active = await scope.client.query<{ id: string }>("SELECT id FROM tutor_turns WHERE session_id = $1 AND status IN ('accepted', 'running')", [sessionId]);
+    // A direct request to change node must win over an unfinished Tutor action, before it can open another exercise.
+    if (active.rows[0] && explicitlyMoving) await supersedeActiveTutorTurns(scope.client, projectId, now);
     // An exercise the Tutor chose is still being prepared: no ordinary turn may start before its outcome, so the message waits.
-    const holdingTurn = active.rows[0] ?? (text !== undefined && !retry && await exerciseInFlight(scope.client, projectId, sessionId)
+    const holdingTurn = (explicitlyMoving ? undefined : active.rows[0]) ?? (text !== undefined && !retry && await exerciseInFlight(scope.client, projectId, sessionId)
       ? (await scope.client.query<{ id: string }>('SELECT id FROM tutor_turns WHERE session_id=$1 ORDER BY started_at DESC, id LIMIT 1', [sessionId])).rows[0] : undefined);
     if (holdingTurn) {
       if (!retry && text === undefined) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: holdingTurn.id, message: 'The tutor is responding.' };
@@ -378,10 +396,13 @@ async function insertLearnerMessage(client: PoolClient, input: { projectId: stri
   await client.query(
     `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, delivery_status, reply_to_entry_id, explain_again, rephrase_of, rephrase_choice, rephrase_at)
      VALUES ($1,$2,$3,$4,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$3),'learner',$5,$6,
-       COALESCE($11::uuid, (SELECT a.id FROM tutor_entries a WHERE a.session_id=$2 AND a.action='ask'
-        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id=a.session_id AND r.author='learner' AND r.seq>a.seq) ORDER BY a.seq DESC LIMIT 1)),$7::jsonb,$8,$9,$10)`,
+       COALESCE($11::uuid, (SELECT a.id FROM tutor_entries a WHERE a.session_id=$2 AND a.action='ask' AND NOT $12::boolean
+        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id=a.session_id AND r.author='learner' AND r.seq>a.seq)
+        AND NOT EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=$3 AND e.session_id=$2
+          AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq>a.seq)
+        ORDER BY a.seq DESC LIMIT 1)),$7::jsonb,$8,$9,$10)`,
     [entryId, input.sessionId, input.projectId, input.turnId, input.text, input.delivery, input.explainAgain ? JSON.stringify(input.explainAgain) : null,
-      input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null, input.replyToEntryId ?? null]);
+      input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null, input.replyToEntryId ?? null, !input.explainAgain && isExplicitNextNodeRequest(input.text)]);
   return entryId;
 }
 

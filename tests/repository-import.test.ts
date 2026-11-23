@@ -21,6 +21,7 @@ let repositoryUrl: string;
 let repositoryCommit: string;
 let redirectPath: string | null = null;
 let fixtureProtocol = 'version=0';
+let advertisementRace: (() => void) | undefined;
 let redirectTarget: string | null = null;
 let expectedAuthorization: string | null = null;
 let authorizationSeen: string[] = [];
@@ -153,6 +154,7 @@ beforeAll(async () => {
         return;
       }
       if (request.method === 'GET' && pathname.includes('/info/refs?service=git-upload-pack')) {
+        if (pathname.startsWith('/race.git/')) advertisementRace?.();
         const protocolHeader = request.headers['git-protocol'];
         const protocol = (Array.isArray(protocolHeader) ? protocolHeader[0] : protocolHeader) ?? 'version=0';
         fixtureProtocol = protocol;
@@ -574,6 +576,41 @@ describe('repository import public API', () => {
       gate.release.resolve();
     }
   }, 90_000);
+
+  it('FIXG17 #3: does not install a duplicate copy if the ref returns to the current SHA between announcement and fetch', async () => {
+    const client = clientAtCurrentAddress();
+    if (!cookie) await client.bootstrap({ code: await createBootstrapCode(environment), email: 'repository-race@example.test', password: 'a-long-race-password', birthYear: 1990 });
+    const project = await client.createProject({
+      commandId: newCommandId(), topic: 'Repository ref race',
+      goal: { expectedKnowledge: 'Understand commit pinning.', expectedCapabilities: 'Compare two fetches.' },
+    });
+    await awaitProjectEvent(project.projectId, project.seq - 1, 'project_created');
+    const request = await client.importRepository(project.projectId, { commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/race.git'), reference: 'refs/heads/main' });
+    await awaitProjectEvent(project.projectId, request.seq, 'repository_import_succeeded');
+    const before = (await client.getProject(project.projectId)).repositorySource!;
+    const source = join(fixtureDirectory, 'source');
+    const bare = join(fixtureDirectory, 'repository.git');
+    writeFileSync(join(source, 'README.md'), 'Temporary branch tip\n');
+    git(['add', '.'], source);
+    git(['commit', '-m', 'Temporary branch tip'], source);
+    git(['push', 'origin', 'refs/heads/main'], source);
+    let advertisements = 0;
+    advertisementRace = () => {
+      if (++advertisements === 2) git(['update-ref', 'refs/heads/main', before.snapshot.commit], bare);
+    };
+    try {
+      const update = await client.updateRepository(project.projectId, { commandId: newCommandId() });
+      await awaitProjectEvent(project.projectId, update.seq, 'repository_update_completed');
+      const after = await client.getProject(project.projectId);
+      expect(advertisements).toBeGreaterThanOrEqual(2);
+      expect(after.repositoryUpdate).toMatchObject({ status: 'up_to_date', newCommit: before.snapshot.commit });
+      expect(after.repositorySource).toEqual(before);
+    } finally {
+      advertisementRace = undefined;
+      git(['update-ref', 'refs/heads/main', before.snapshot.commit], bare);
+      git(['reset', '--hard', before.snapshot.commit], source);
+    }
+  });
 
   it('invalidates active imports for account closure before a late result can publish', async () => {
     const client = clientAtCurrentAddress();

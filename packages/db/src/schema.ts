@@ -1,4 +1,5 @@
 import {
+  type AnyPgColumn,
   bigint,
   bigserial,
   boolean,
@@ -455,9 +456,13 @@ export const repositorySnapshots = pgTable(
       excludedByReason: Record<string, number>;
     }>().notNull(),
     excludedPaths: jsonb('excluded_paths').$type<readonly string[]>().notNull(),
+    changeReport: jsonb('change_report'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
   },
-  (table) => [index('repository_snapshots_source_created_idx').on(table.sourceId, table.createdAt)],
+  (table) => [
+    index('repository_snapshots_source_created_idx').on(table.sourceId, table.createdAt),
+    check('repository_snapshots_change_report_check', sql`jsonb_typeof(${table.changeReport}) = 'object'`),
+  ],
 );
 
 export const repositoryContents = pgTable(
@@ -530,13 +535,24 @@ export const repositoryImports = pgTable(
     acceptedAt: timestamp('accepted_at', { withTimezone: true, mode: 'date' }).notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull(),
     completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }),
+    purpose: text('purpose').notNull().default('import'),
+    previousCommit: text('previous_commit'),
+    newCommit: text('new_commit'),
+    excludedPaths: jsonb('excluded_paths').$type<readonly string[]>(),
+    reapplyExclusions: boolean('reapply_exclusions').notNull().default(false),
   },
   (table) => [
     uniqueIndex('repository_imports_command_unique').on(table.accountId, table.commandId),
     check(
       'repository_imports_status_check',
-      sql`${table.status} in ('accepted', 'running', 'awaiting_reference', 'completed', 'failed', 'redirect_required', 'replaced', 'cancelled')`,
+      sql`${table.status} in ('accepted', 'running', 'awaiting_reference', 'completed', 'failed', 'redirect_required', 'replaced', 'cancelled', 'up_to_date')`,
     ),
+    check('repository_imports_purpose_check', sql`${table.purpose} in ('import', 'update')`),
+    check('repository_imports_previous_commit_check', sql`${table.previousCommit} ~ '^(?:[0-9a-f]{40}|[0-9a-f]{64})$'`),
+    check('repository_imports_new_commit_check', sql`${table.newCommit} ~ '^(?:[0-9a-f]{40}|[0-9a-f]{64})$'`),
+    check('repository_imports_update_commit_check', sql`${table.purpose} = 'import' OR ${table.previousCommit} IS NOT NULL`),
+    check('repository_imports_excluded_paths_check', sql`jsonb_typeof(${table.excludedPaths}) = 'array'`),
+    check('repository_imports_reapply_exclusions_check', sql`NOT ${table.reapplyExclusions} OR (${table.purpose} = 'update' AND ${table.excludedPaths} IS NOT NULL)`),
     index('repository_imports_project_latest_idx').on(table.projectId, table.acceptedAt),
   ],
 );
@@ -915,10 +931,16 @@ export const reviews = pgTable('reviews', {
   startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }),
   completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }),
   endReason: text('end_reason'),
+  mode: text('mode').notNull().default('ordinary'),
+  budgetSeconds: integer('budget_seconds'),
+  budgetExceeded: boolean('budget_exceeded').notNull().default(false),
+  parentReviewId: uuid('parent_review_id').references((): AnyPgColumn => reviews.id, { onDelete: 'set null' }),
 }, (table) => [
   check('reviews_status_check', sql`${table.status} in ('proposed', 'started', 'completed', 'superseded')`),
-  uniqueIndex('reviews_plan_project_unique').on(table.planId, table.projectId),
-  uniqueIndex('reviews_one_taken_per_project_day').on(table.projectId, table.planDay).where(sql`${table.status} in ('started', 'completed')`),
+  check('reviews_mode_check', sql`${table.mode} in ('ordinary', 'quick', 'voluntary')`),
+  uniqueIndex('reviews_plan_project_unique').on(table.planId, table.projectId).where(sql`${table.mode} = 'ordinary'`),
+  uniqueIndex('reviews_one_taken_per_project_day').on(table.projectId, table.planDay).where(sql`${table.mode} = 'ordinary' and ${table.status} in ('started', 'completed')`),
+  uniqueIndex('reviews_one_continuation_per_parent').on(table.parentReviewId).where(sql`${table.mode} = 'voluntary'`),
   index('reviews_account_day_idx').on(table.accountId, table.planDay),
   index('reviews_session_idx').on(table.sessionId),
 ]);

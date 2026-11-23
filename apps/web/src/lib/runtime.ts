@@ -16,6 +16,7 @@ import {
   finishExerciseClarification,
   listOpenExerciseClarifications,
   repositoryImportQueue,
+  repositoryInteractiveImportQueue,
   secretRotationQueue,
   type DatabaseConnection,
   type DatabaseEventListener,
@@ -100,6 +101,7 @@ async function startRuntime(): Promise<WebRuntime> {
     await boss.start();
     await boss.createQueue(projectCreationQueue);
     await boss.createQueue(repositoryImportQueue);
+    await boss.createQueue(repositoryInteractiveImportQueue);
     await boss.createQueue(performanceProposalQueue);
     await boss.createQueue(roadmapGenerationQueue);
     await boss.createQueue(exercisePreparationQueue);

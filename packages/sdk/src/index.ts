@@ -32,6 +32,7 @@ import {
   RequestTestOutRequestSchema,
   ApproveRoadmapRequestSchema,
   SetSearchExclusionRequestSchema,
+  ApplyRepositoryExclusionsRequestSchema,
   ImportRepositoryRequestSchema,
   UpdateRepositoryRequestSchema,
   CreateLearnMentatProjectRequestSchema,
@@ -46,6 +47,7 @@ import {
   ProjectEventTypeValues,
   ProjectListSchema,
   ActivateSessionRequestSchema,
+  NextNodeRequestSchema,
   SendTutorMessageRequestSchema,
   RephraseTutorEntryRequestSchema,
   StartTutorRequestSchema,
@@ -114,7 +116,9 @@ import {
   type RequestTestOutRequest,
   type ApproveRoadmapRequest,
   type SetSearchExclusionRequest,
+  type ApplyRepositoryExclusionsRequest,
   type ActivateSessionRequest,
+  type NextNodeRequest,
   type SendTutorMessageRequest,
   type StartTutorRequest,
   type RephraseTutorEntryRequest,
@@ -171,11 +175,17 @@ import {
   LearnerCommandReceiptSchema,
   NextReviewRequestSchema,
   ReviewPlanViewSchema,
+  ReviewOfferReceiptSchema,
+  StartQuickReviewRequestSchema,
+  ContinueReviewRequestSchema,
   SetReviewDurationRequestSchema,
   StartReviewRequestSchema,
   type LearnerCommandReceipt,
   type NextReviewRequest,
   type ReviewPlanView,
+  type ReviewOfferReceipt,
+  type StartQuickReviewRequest,
+  type ContinueReviewRequest,
   type SetReviewDurationRequest,
   type StartReviewRequest,
   RetryExerciseEvaluationRequestSchema,
@@ -579,6 +589,12 @@ export class MentatClient {
       AcceptedReceiptSchema,
     );
   }
+
+  async applyRepositoryExclusions(projectId: string, input: ApplyRepositoryExclusionsRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(ApplyRepositoryExclusionsRequestSchema, input)) throw new TypeError('Percorsi da escludere non validi.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/set_search_exclusion`,
+      { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
+  }
   async getLearnMentatStatus(): Promise<LearnMentatStatus> {
     return this.request('/api/learn-mentat', { method: 'GET' }, LearnMentatStatusSchema);
   }
@@ -596,8 +612,11 @@ export class MentatClient {
   }
 
 
-  async getRepositoryImportReport(projectId: string, reason?: string): Promise<RepositoryImportReportView> {
-    const query = reason === undefined ? '' : `?reason=${encodeURIComponent(reason)}`;
+  async getRepositoryImportReport(projectId: string, reason?: string, snapshotId?: string): Promise<RepositoryImportReportView> {
+    const parameters = new URLSearchParams();
+    if (reason !== undefined) parameters.set('reason', reason);
+    if (snapshotId !== undefined) parameters.set('snapshotId', snapshotId);
+    const query = parameters.size ? `?${parameters}` : '';
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/repository/report${query}`,
       { method: 'GET' },
@@ -618,6 +637,14 @@ export class MentatClient {
     if (!Value.Check(ActivateSessionRequestSchema, input)) throw new TypeError('Invalid activate-session command.');
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/commands/activate_session`,
+      { method: 'POST', body: JSON.stringify(input) },
+      CompletedReceiptSchema,
+    );
+  }
+  async nextNode(projectId: string, input: NextNodeRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(NextNodeRequestSchema, input)) throw new TypeError('Invalid next-node command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/next_node`,
       { method: 'POST', body: JSON.stringify(input) },
       CompletedReceiptSchema,
     );
@@ -795,6 +822,18 @@ export class MentatClient {
   async startReview(projectId: string, input: StartReviewRequest): Promise<CompletedReceipt> {
     if (!Value.Check(StartReviewRequestSchema, input)) throw new TypeError('Invalid start-review command.');
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/start_review`, { method: 'POST', body: JSON.stringify(input) }, CompletedReceiptSchema);
+  }
+
+  /** V04: «Sessione lampo» of the project at the head of the plan. */
+  async startQuickReview(projectId: string, input: StartQuickReviewRequest): Promise<ReviewOfferReceipt> {
+    if (!Value.Check(StartQuickReviewRequestSchema, input)) throw new TypeError('Invalid start-quick-review command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/start_quick_review`, { method: 'POST', body: JSON.stringify(input) }, ReviewOfferReceiptSchema);
+  }
+
+  /** V04: «Ripassa ancora», only after a completed review session and only by this explicit choice. */
+  async continueReview(projectId: string, input: ContinueReviewRequest): Promise<ReviewOfferReceipt> {
+    if (!Value.Check(ContinueReviewRequestSchema, input)) throw new TypeError('Invalid continue-review command.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/continue_review`, { method: 'POST', body: JSON.stringify(input) }, ReviewOfferReceiptSchema);
   }
 
   /** V03: «Prossimo ripasso». */

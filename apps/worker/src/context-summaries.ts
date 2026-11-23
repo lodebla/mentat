@@ -96,7 +96,7 @@ async function refreshSummary(input: EnsureSummaryInput): Promise<SummaryResult>
   if (fold.length === 0) return { summary: await confirmSummary(pool, previous), outcome: 'current' };
   const startedAt = input.now();
   const unavailable = async (failure: string): Promise<SummaryResult> => {
-    await recordSummaryAttempt(pool, { accountId: input.accountId, projectId: input.projectId, kind, sessionId, attemptNumber: 1, modelConfigId: null, outcome: 'unavailable', failure, startedAt, durationMs: null });
+    await recordSummaryAttempt(pool, { accountId: input.accountId, projectId: input.projectId, kind, sessionId, attemptNumber: 1, modelConfigId: null, outcome: 'unavailable', failure, startedAt, durationMs: null, recordedAt: input.now() });
     return { summary: await confirmSummary(pool, previous), outcome: 'unavailable' };
   };
   const active = (await listActiveModelConfigurations(pool)).find((entry) => entry.role === 'continuity_summary' && entry.verificationStatus !== 'unsuitable');
@@ -128,7 +128,7 @@ async function refreshSummary(input: EnsureSummaryInput): Promise<SummaryResult>
     const attemptStart = input.now();
     const clock = performance.now();
     const settle = (outcome: 'stored' | 'discarded' | 'failed', extra: { failure?: string; tokenUsage?: Record<string, number> | null; costUsd?: number | null; costProvenance?: string | null } = {}) => recordSummaryAttempt(pool, {
-      accountId: input.accountId, projectId: input.projectId, kind, sessionId, attemptNumber, modelConfigId: active.modelConfigId, outcome, startedAt: attemptStart, durationMs: Math.round(performance.now() - clock), ...extra,
+      accountId: input.accountId, projectId: input.projectId, kind, sessionId, attemptNumber, modelConfigId: active.modelConfigId, outcome, startedAt: attemptStart, durationMs: Math.round(performance.now() - clock), recordedAt: input.now(), ...extra,
     });
     try {
       const response = await invokePiAi({ ...session, input: body, systemPrompt: PROMPTS[kind] + COMMON, tools: [summaryTool], silenceTimeoutMs: readLimits().modelSilenceMs, ...(input.signal ? { signal: input.signal } : {}), now: input.now });
@@ -163,7 +163,14 @@ async function refreshSummary(input: EnsureSummaryInput): Promise<SummaryResult>
     } catch (error) {
       if (input.signal?.aborted) throw error;
       const classification = classifyProviderAttempt(observationForError(error));
-      await settle('failed', { failure: error instanceof PiAiInvocationError ? `${error.kind}${error.status === undefined ? '' : `_${error.status}`}` : 'error' });
+      // What the call itself was (a rejection is not executed, a stream cut after some tokens keeps what it returned) is kept with the outcome of the attempt, as for every other role.
+      const observed = error instanceof PiAiInvocationError ? error.observedUsage : undefined;
+      const reported = error instanceof PiAiInvocationError ? error.providerReportedUsd : undefined;
+      const usage = usageForCost(observed);
+      const cost = reported === undefined
+        ? costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode, ...(usage ? { usage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}) })
+        : costOfInvocation({ attemptClass: classification.class, accessMode: configuration.accessMode, providerReportedUsd: reported });
+      await settle('failed', { failure: error instanceof PiAiInvocationError ? `${error.kind}${error.status === undefined ? '' : `_${error.status}`}` : 'error', tokenUsage: storedUsage(observed), costUsd: cost.usd, costProvenance: cost.provenance });
       history.push({ class: classification.class, ...(classification.cause ? { cause: classification.cause } : {}), ...(classification.unavailability ? { unavailability: classification.unavailability } : {}) });
     }
     // One automatic repetition after a failed attempt; a rejection or a configuration fault is not worth waiting for here.

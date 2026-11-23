@@ -113,6 +113,19 @@ describe('importRepositoryContent', () => {
     expect(result.excluded).toEqual([{ path: 'src/private', reason: 'excluded-directory' }]);
     expect(result.counts).toEqual({ files: 1, bytes: 8, excluded: 1 });
   });
+
+  it('excludes an exact file and its aliases without excluding files with the same basename elsewhere', () => {
+    const text = (path: string) => ({ path: pathBytes(path), kind: 'file' as const, bytes: encoder.encode(path) });
+    const result = importRepositoryContent([
+      text('src/one.ts'), text('other/one.ts'), symlink('src/link.ts', './one.ts'),
+    ], { excludedPaths: ['src/one.ts'] });
+    expect(result.included.map(({ path }) => path)).toEqual(['other/one.ts']);
+    expect(result.excluded).toEqual(expect.arrayContaining([
+      { path: 'src/one.ts', reason: 'excluded-path' },
+      { path: 'src/link.ts', reason: 'alias-target-excluded' },
+    ]));
+    expect(result.counts.excluded).toBe(2);
+  });
   it('resolves only in-repository file aliases and reports excluded targets precisely', () => {
     const bytes = encoder.encode('one\r\ntwo\r');
     const result = importRepositoryContent([

@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-11-17
+lastUpdated: 2026-11-22
 knowledge:
   - intent
   - observed
@@ -405,6 +405,9 @@ Gli import Git interrotti sono rimessi in coda dal worker mantenendo la stessa i
 - Nella transazione che installa la copia, sotto il lock del progetto, tutti i target dei concetti con `codeRefs` della roadmap approvata ricevono una nuova revisione da riconfermare (`renewCodeLinkedTargets` nel motore, `renewCodeLinkedRevisions` nel db).
   - Restano invariati `learned`, gli accessi e le evidenze.
   - Gli item delle revisioni superate sono ritirati con `revision_changed` e rigenerati.
+- «Applica» invia `set_search_exclusion { commandId, excludedPaths }`, distinto dalla preferenza fra progetti. Il worker interattivo reimporta lo SHA della copia corrente senza seguire uno spostamento del branch; soltanto la riuscita cambia le esclusioni effettive. La copia precedente e le revisioni dei target restano intatte.
+- `repositorySource.snapshot.changeReport` (anche nel fatto `repository_update_completed`) conserva l'ID della copia precedente e gli esiti del confronto di percorsi e righe. `GET …/repository/report?snapshotId=…` permette di consultare i resoconti immutabili della fonte. I riferimenti spostati o rinominati seguono la copia; la rilettura di quelli cambiati o cancellati può aggiungere solo riferimenti verificati. Il generatore può suggerire una patch, che resta inattiva fino al comando di conferma.
+- Gli artefatti con citazioni non più valide restano leggibili nello storico come ritirati. Il worker crea un altro artefatto per lo stesso scopo, con `replacesArtifactId` e citazioni dalla nuova copia; non modifica il disegno originale o la sua interazione.
 
 Per un repository privato, il client collega prima il token personale al progetto tramite `PUT /api/account/git-credentials`, con `sourceId` uguale all'ID del progetto prima della prima importazione e all'ID della fonte successivamente; `origin` è l'origine HTTPS esatta. Il comando `import_repository` indica `private: true`, anche quando riprende dopo la scelta di un riferimento. La credenziale è cifrata nel vault, non nel comando o nella cronologia; il worker la usa soltanto per il protocollo Git sull'origine collegata. Il campo `private` sulla fonte identifica contenuto riservato. `DELETE /api/account/git-credentials/{sourceId}` è idempotente, elimina la credenziale e invalida atomicamente l'eventuale importazione privata attiva; fonte e copia già pubblicate restano disponibili. Il learner deve revocare il token anche presso il servizio Git.
 
