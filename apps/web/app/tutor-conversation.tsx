@@ -136,7 +136,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       setMessage('Non è stato possibile caricare i messaggi precedenti. Riprova.');
     } finally { setLoadingOlder(false); }
   }
-  async function send(value: string) {
+  async function send(value: string, replyToEntryId = replyTo?.entryId) {
     if (exerciseBlocking || !sessionId || !value.trim()) return;
     setPending(true);
     setMessage('');
@@ -146,8 +146,8 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       const attachments = await Promise.all(selected.map(async (file) => ({ name: file.name, contentBase64: toBase64(new Uint8Array(await file.arrayBuffer())) })));
       // A failed command is reused (same commandId) only for the very same request: same text and the same files, by name and by content.
       const previous = failedMessages.current.find((entry) => entry.sessionId === sessionId && entry.expectedActivationVersion === snapshot.focus.activationVersion && entry.text === value
-        && JSON.stringify(entry.attachments ?? []) === JSON.stringify(attachments) && entry.replyToEntryId === replyTo?.entryId);
-      command = previous ?? { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value, ...(attachments.length ? { attachments } : {}), ...(replyTo ? { replyToEntryId: replyTo.entryId } : {}) };
+        && JSON.stringify(entry.attachments ?? []) === JSON.stringify(attachments) && entry.replyToEntryId === replyToEntryId);
+      command = previous ?? { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text: value, ...(attachments.length ? { attachments } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) };
     } catch {
       setMessage('Non è stato possibile leggere i file allegati.');
       setPending(false);
@@ -272,7 +272,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         : provisional.state === 'revising'
         ? <p key={provisional.turnId} role="status">Il Tutor sta riformulando…</p>
         : provisional.text ? <p key={provisional.turnId} aria-hidden="true"><strong>Tutor:</strong> {provisional.text}</p> : null)}
-      {!away && !exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && !latest.open && latest.options && <div aria-label="Opzioni di risposta">{latest.options.map((option) => <button key={option} type="button" onClick={() => void send(option)}>{option}</button>)}</div>}
+      {!away && !exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && !latest.open && latest.options && <div aria-label="Opzioni di risposta">{latest.options.map((option) => <button key={option} type="button" onClick={() => void send(option, latest.entryId)}>{option}</button>)}</div>}
       {responding && <p role="status">Il Tutor sta rispondendo…</p>}
       {earlier.length > 0 && <section data-testid="exercise-history" aria-label="Esiti precedenti">
         <button type="button" aria-expanded={showEarlier} onClick={() => setShowEarlier(!showEarlier)}>Esiti precedenti ({earlier.length})</button>

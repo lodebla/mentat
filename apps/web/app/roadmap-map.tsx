@@ -94,7 +94,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
   const [leaveToChoose, setLeaveToChoose] = useState<NextChoice>();
   const [nextStatus, setNextStatus] = useState({ busy: false, message: '' });
   const nextCommand = useRef<NextNodeRequest>(undefined);
-  const inNextChoice = view === 'next' || ((view === 'map' || view === 'detail') && origin === 'next');
+  const inNextChoice = view === 'next' || (origin === 'next' && (view === 'map' || (view === 'detail' && detailBack === 'map')));
   useEffect(() => { if (view !== 'project' && dialog.current && !dialog.current.open) dialog.current.showModal(); }, [view]);
   useEffect(() => { setSelected(initial); }, [initial]);
   useEffect(() => {
@@ -129,19 +129,41 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
   const nextStep = !away && snapshot.conversation?.sessionId === snapshot.focus.activeSessionId ? snapshot.conversation?.nextStep?.proposal : undefined;
   const recommendations = recommendedNextNodes(active ?? '', snapshot.focus.availability);
   const backView = view === 'detail' ? detailBack : view === 'map' ? origin : view === 'resume' ? resuming?.back ?? 'project' : view === 'next' ? 'study' : 'project';
-  async function requestNext(options: NextChoice = { expectedActivationVersion: snapshot.focus.activationVersion }) {
+  function leaveNextChoice() {
+    setNextChoice(undefined);
+    setOrigin('study');
+    setView('study');
+  }
+  function leaveStudy() {
+    nextCommand.current = undefined;
+    setNextStatus({ busy: false, message: '' });
+    setView('project');
+  }
+  function goBack() {
+    if (view === 'next') leaveNextChoice();
+    else if (view === 'study') leaveStudy();
+    else setView(backView);
+  }
+  async function requestNext(confirmed?: NextChoice) {
     const prior = nextCommand.current;
+    const version = snapshot.focus.activationVersion;
+    const options = confirmed ?? {
+      expectedActivationVersion: version,
+      ...(prior?.expectedActivationVersion === version && prior.dontKnowExerciseId ? { dontKnowExerciseId: prior.dontKnowExerciseId } : {}),
+    };
     const command = prior?.expectedActivationVersion === options.expectedActivationVersion && prior.dontKnowExerciseId === options.dontKnowExerciseId
       ? prior : { commandId: newCommandId(), ...options };
     nextCommand.current = command;
     setNextStatus({ busy: true, message: '' });
     try {
       await client.nextNode(snapshot.projectId, command);
+      if (nextCommand.current !== command) return;
       nextCommand.current = undefined;
       setNextChoice(options);
       setView('next');
       setNextStatus({ busy: false, message: '' });
     } catch (error) {
+      if (nextCommand.current !== command) return;
       if (error instanceof MentatApiError && error.status < 500) nextCommand.current = undefined;
       if (error instanceof MentatApiError && error.code === 'stale') {
         onFollow(true);
@@ -197,13 +219,13 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
       })}</ul></li>)}</ul></section>}
       {resumable.length > 0 && <section aria-label="Valutazioni da riprendere" data-testid="evaluations-to-resume"><h3>{resumable.length} {resumable.length === 1 ? 'valutazione' : 'valutazioni'} da riprendere</h3>{resumeList(resumable, 'project')}</section>}
     </div>}
-    {view !== 'project' && <dialog ref={dialog} className="roadmap-screen" aria-label="Vista del percorso" onCancel={(event) => { event.preventDefault(); setView(backView); }}>
+    {view !== 'project' && <dialog ref={dialog} className="roadmap-screen" aria-label="Vista del percorso" onCancel={(event) => { event.preventDefault(); goBack(); }}>
       {view === 'resume' && <><button type="button" onClick={() => setView(resuming?.back ?? 'project')}>Indietro</button><h2>{resuming?.archived ? 'Esito di un nodo archiviato' : 'Valutazione da riprendere'}</h2>{resumed
         ? <ExercisePanel key={resumed.exerciseId} exercise={resumed} client={client} providerBusy={providerBusyNotice(provisionals, 'workId' in resumed ? resumed.workId : undefined)} />
         : <p>Questa valutazione non è più disponibile.</p>}</>}
-      {view === 'study' && <>
+      {(view === 'study' || inNextChoice) && <div hidden={view !== 'study'}>
         <header className="roadmap-session-header" aria-label="Azioni della sessione">
-          <button type="button" onClick={() => setView('project')}>Indietro al progetto</button>
+          <button type="button" onClick={leaveStudy}>Indietro al progetto</button>
           {active && !away && <button type="button" disabled={nextStatus.busy} onClick={() => void requestNext()}>Prossimo nodo</button>}
         </header>
         {nextStatus.message && <p role="status">{nextStatus.message}</p>}
@@ -220,9 +242,9 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
           <RoadmapPatchCard snapshot={snapshot} client={client} onReload={onReload} />
           <button type="button" onClick={() => openMap('study')}>Percorso</button>
         </section><aside className="roadmap-mini"><Graph proposal={displayed} selected={selected} onSelect={(id) => { setSelected(id); openMap('study'); }} states={states} changes={changes} compact /></aside></div>
-      </>}
+      </div>}
       {view === 'next' && <section aria-label="Scelta del prossimo nodo">
-        <button type="button" onClick={() => setView('study')}>Torna alla conversazione</button>
+        <button type="button" onClick={leaveNextChoice}>Torna alla conversazione</button>
         <h2>Scegli il prossimo nodo</h2>
         {recommendations.length > 0 ? <ul aria-label="Nodi consigliati">{recommendations.map(({ conceptId, access }) => <li key={conceptId}>
           <button type="button" disabled={choice.busy} onClick={() => pickNode(conceptId, access)}>{proposal.concepts.find((node) => node.id === conceptId)?.title ?? conceptId}</button>
@@ -251,7 +273,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
       </div>)}
       {snapshot.focus.access.filter((grant) => grant.conceptId === node.id && grant.mode === 'relaxed').map((grant) => <p key={grant.requestId}>Accesso con riserva: {grant.reasons.map((reason) => `${proposal.concepts.find((item) => item.id === reason.prerequisiteId)?.title ?? reason.prerequisiteId}: ${reason.reason === 'learner_request' ? 'scelta del learner' : reason.reason === 'first_pass' ? 'prima esplorazione' : 'pretest'} (${reason.attemptedTargetCount}/${reason.targetCount} affrontati, ${reason.learnedTargetCount}/${reason.requiredLearnedTargetCount} appresi)`).join('; ')}.</p>)}
       {activeNode && <><button type="button" disabled={choice.busy} onClick={() => {
-        if (node.id === active) { setView('study'); return; }
+        if (node.id === active) { if (inNextChoice) leaveNextChoice(); else setView('study'); return; }
         pickNode(node.id, states[node.id]!.availability === 'non ancora raccomandato' ? 'learner_request' : 'recommendation');
       }}>{states[node.id]!.availability === 'non ancora raccomandato' ? 'Prosegui comunque' : 'Studia questo nodo'}</button><p role="status" aria-live="polite">{choice.busy ? 'Cambio del nodo in corso…' : choice.message}</p></>}</section>}</>}
     </dialog>}
