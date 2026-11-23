@@ -33,6 +33,9 @@ async function reusableArtifacts(client: Pick<Pool, 'query'>, scope: ArtifactSco
        FROM tutor_blocks b JOIN sources s ON s.id=b.session_id JOIN tutor_entries e ON e.id=b.entry_id
        WHERE ($4::uuid IS NULL OR b.id=$4)
          AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind IN ('report','browser_failure'))
+         AND NOT EXISTS (SELECT 1 FROM jsonb_path_query(b.content, '$.steps[*].citations[*]') c
+           WHERE c#>>'{source,attachmentId}' IS NOT NULL AND NOT EXISTS (
+             SELECT 1 FROM project_attachments f WHERE f.id::text=c#>>'{source,attachmentId}' AND f.status='active'))
      ) SELECT id, type, semantic_summary, static FROM available ORDER BY seq DESC, id LIMIT 30`,
     [scope.accountId, scope.projectId, scope.conceptId, artifactId ?? null]);
   return result.rows;

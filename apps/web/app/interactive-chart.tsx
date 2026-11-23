@@ -73,11 +73,11 @@ export function InteractiveChartDisplay({ artifact, projectId }: { artifact: Sta
       {controls.map((control) => control.kind === 'slider'
         ? <label key={control.name} style={{ display: 'grid', gap: '0.25rem' }}>
           <span>{control.name}: {String(values[control.name])}</span>
-          <input type="range" disabled={readOnly} min={control.min} max={control.max} step={control.step} value={Number(values[control.name])} onChange={(event) => change(control.name, Number(event.target.value))} />
+          <input type="range" disabled={readOnly || !ready || !safe} min={control.min} max={control.max} step={control.step} value={Number(values[control.name])} onChange={(event) => change(control.name, Number(event.target.value))} />
         </label>
         : <label key={control.name} style={{ display: 'grid', gap: '0.25rem' }}>
           <span>{control.name}</span>
-          <select disabled={readOnly} value={String(control.options.findIndex((option) => option === values[control.name]))} onChange={(event) => { const option = control.options[Number(event.target.value)]; if (option !== undefined) change(control.name, option); }}>
+          <select disabled={readOnly || !ready || !safe} value={String(control.options.findIndex((option) => option === values[control.name]))} onChange={(event) => { const option = control.options[Number(event.target.value)]; if (option !== undefined) change(control.name, option); }}>
             {control.options.map((option, index) => <option key={String(option)} value={String(index)}>{String(option)}</option>)}
           </select>
         </label>)}

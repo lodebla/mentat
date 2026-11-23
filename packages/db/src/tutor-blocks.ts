@@ -135,12 +135,17 @@ export async function recordArtifactInteraction(pool: Pool, input: InteractionSc
     if (input.values !== undefined) {
       // The visuals of a prediction's result are not reachable before its choice.
       const chart = await scope.client.query<{ session_id: string; type: string; status: string; fixed_fallback: boolean; controls: StoredControl[] | null }>(
-        `SELECT s.session_id, s.type, s.status, s.fixed_fallback, s.controls FROM static_artifacts s
-         JOIN projects p ON p.id=s.project_id WHERE s.id=$1 AND s.project_id=$2 AND p.account_id=$3
+        `SELECT a.id AS session_id, s.type, s.status, s.fixed_fallback, s.controls FROM static_artifacts s
+         JOIN learning_sessions a ON a.project_id=s.project_id AND a.account_id=$3 AND a.status='active'
+         WHERE s.id=$1 AND s.project_id=$2 AND (s.session_id=a.id OR EXISTS (
+           SELECT 1 FROM tutor_artifact_reuses r JOIN tutor_entries e ON e.id=r.entry_id
+           WHERE e.session_id=a.id AND (r.static_id=s.id OR r.block_id=s.block_id)))
            AND s.retired_at IS NULL
            AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.chart_id=s.id AND x.kind IN ('report','browser_failure'))
-           AND NOT EXISTS (SELECT 1 FROM tutor_blocks b WHERE b.id=s.block_id AND b.type='predict'
-             AND NOT EXISTS (SELECT 1 FROM artifact_events c WHERE c.artifact_id=b.id AND c.kind='prediction_chosen'))
+           AND NOT EXISTS (SELECT 1 FROM tutor_blocks b WHERE b.id=s.block_id AND (
+             b.type='predict' AND NOT EXISTS (SELECT 1 FROM artifact_events c WHERE c.artifact_id=b.id AND c.kind='prediction_chosen')
+             OR b.type='steps' AND s.step_index IS DISTINCT FROM COALESCE((SELECT (x.value->>'step')::int-1
+               FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='step_reached' ORDER BY x.version DESC LIMIT 1), 0)))
          FOR UPDATE OF s`, [artifactId, projectId, accountId]);
       const row = chart.rows[0];
       if (!row) return { kind: 'not_found' };
@@ -151,11 +156,12 @@ export async function recordArtifactInteraction(pool: Pool, input: InteractionSc
       event = { column: 'chart_id', kind: 'controls_set', value: { values: input.values } };
     } else {
       const block = await scope.client.query<{ session_id: string; type: string; steps: number | null; options: number | null; chosen: number | null; chosen_version: number | null }>(
-        `SELECT b.session_id, b.type, jsonb_array_length(b.content->'steps') AS steps, jsonb_array_length(b.content->'options') AS options,
+        `SELECT a.id AS session_id, b.type, jsonb_array_length(b.content->'steps') AS steps, jsonb_array_length(b.content->'options') AS options,
                 (e.value->>'choice')::int AS chosen, e.version AS chosen_version
-         FROM tutor_blocks b JOIN projects p ON p.id=b.project_id
+         FROM tutor_blocks b JOIN learning_sessions a ON a.project_id=b.project_id AND a.account_id=$3 AND a.status='active'
          LEFT JOIN artifact_events e ON e.artifact_id=b.id AND e.kind='prediction_chosen'
-         WHERE b.id=$1 AND b.project_id=$2 AND p.account_id=$3
+         WHERE b.id=$1 AND b.project_id=$2 AND (b.session_id=a.id OR EXISTS (
+           SELECT 1 FROM tutor_artifact_reuses r JOIN tutor_entries e ON e.id=r.entry_id WHERE e.session_id=a.id AND r.block_id=b.id))
            AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='report') FOR UPDATE OF b`, [artifactId, projectId, accountId]);
       const row = block.rows[0];
       if (!row) return { kind: 'not_found' };

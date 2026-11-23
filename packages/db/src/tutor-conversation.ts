@@ -134,7 +134,7 @@ export async function readConversation(client: Queryable, projectId: string, req
     return {
       artifactId: artifact.id, type: ready && artifact.fixed_fallback ? 'chart' : artifact.type,
       status: artifact.retired_at ? 'retired' : artifact.outcome === 'browser_failure' ? 'broken' : artifact.outcome === 'report' ? 'reported' : artifact.status,
-      ...(ready ? { artifactVersion: ARTIFACT_CONTENT_VERSION, version: ARTIFACT_CONTENT_VERSION } : {}),
+      ...(ready ? { artifactVersion: ARTIFACT_CONTENT_VERSION } : {}),
       ...(artifact.replaces_artifact_id ? { replacesArtifactId: artifact.replaces_artifact_id } : {}),
       ...(artifact.citations.length ? { citations: artifact.citations } : {}),
       // The state that asks the learner to read the generator's information first, distinct from a failed generation.

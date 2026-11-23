@@ -29,6 +29,32 @@ interface SessionFactRow {
 
 const historicalFactTypes = ['target_learned', 'concept_learned', 'access_granted', 'relaxed_unlock'];
 
+function dropErasedArtifacts(value: unknown, ids: ReadonlySet<string>): unknown {
+  if (Array.isArray(value)) return value.filter((entry: unknown) => !(entry && typeof entry === 'object' &&
+    'artifactId' in entry && typeof entry.artifactId === 'string' && ids.has(entry.artifactId))).map((entry) => dropErasedArtifacts(entry, ids));
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, dropErasedArtifacts(entry, ids)]));
+}
+
+/** Reuse shares live identity by FK, but published snapshots in other sessions carry copies. */
+async function eraseReusedArtifactCopies(client: PoolClient, sessionId: string, projectIds: string[]): Promise<void> {
+  const owned = await client.query<{ id: string }>(
+    'SELECT id FROM static_artifacts WHERE session_id=$1 UNION ALL SELECT id FROM tutor_blocks WHERE session_id=$1', [sessionId]);
+  const ids = new Set(owned.rows.map(({ id }) => id));
+  if (ids.size === 0) return;
+  const patterns = [...ids].map((id) => `%${id}%`);
+  const events = await client.query<{ event_id: string; data: unknown }>(
+    `SELECT event_id, data FROM project_events WHERE project_id=ANY($1::uuid[])
+       AND session_id IS DISTINCT FROM $2 AND data::text LIKE ANY($3::text[])`, [projectIds, sessionId, patterns]);
+  for (const { event_id, data } of events.rows) {
+    await client.query('UPDATE project_events SET data=$2::jsonb WHERE event_id=$1', [event_id, JSON.stringify(dropErasedArtifacts(data, ids))]);
+  }
+  await client.query(
+    `UPDATE provider_attempts a SET raw_output=NULL FROM tutor_turns t
+     WHERE t.id=a.tutor_turn_id AND t.project_id=ANY($1::uuid[]) AND t.session_id<>$2
+       AND a.raw_output#>>'{args,artifact,artifactId}'=ANY($3::text[])`, [projectIds, sessionId, [...ids]]);
+}
+
 function redactEvidenceReferences(value: unknown, deleted: ReadonlySet<string>, field = ''): { value: unknown; changed: boolean } {
   if (typeof value === 'string') {
     const isEvidenceReference = field === 'evidenceId' || field === 'firstEvidenceId' || field.endsWith('EvidenceIds');
@@ -958,6 +984,7 @@ async function eraseSession(
     [projectIds, sessionId],
   );
   await eraseSelectionCopies(client, projectIds, new Set(deletedEvidenceIds), erasedMessages.rows.map((row) => row.text));
+  await eraseReusedArtifactCopies(client, sessionId, projectIds);
   await client.query('DELETE FROM tutor_entries WHERE session_id=$1', [sessionId]);
   // Confirmed node reads can copy evidence from the erased session into another turn.
   await client.query("UPDATE tutor_turns SET confirmed_reads='[]'::jsonb WHERE project_id=ANY($1::uuid[])", [projectIds]);

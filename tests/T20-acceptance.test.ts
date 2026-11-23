@@ -310,32 +310,37 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
       artifactWithSummary(await client.getProject(projectId), ORIGINAL_SUMMARY),
     { timeout: 15_000 }).toMatchObject({ status: 'ready' });
     const original = artifactWithSummary(await client.getProject(projectId), ORIGINAL_SUMMARY);
-    if (!original || original.version === undefined) throw new Error('The validated artifact has no saved version.');
+    if (!original || original.artifactVersion === undefined) throw new Error('The validated artifact has no saved version.');
 
     const reuseStart = tutorRequests.length;
     await sendTurn(client, projectId, sessionId, 'Riusa il diagramma validato di questo nodo.', [
       [{ name: 'list_artifacts', args: { conceptId: 'node-b' } }],
       [{ name: 'list_artifacts', args: { conceptId: 'node-a' } }],
+      [{ name: 'artifact', args: {
+        conceptId: 'node-a', intent: 'Provare la versione errata', presentation: { message: 'Versione inesistente.' },
+        artifact: { artifactId: original.artifactId, version: original.artifactVersion + 1 },
+      } }],
       [{
         name: 'artifact',
         args: {
           conceptId: 'node-a',
           intent: 'Riutilizzare il diagramma validato',
           presentation: { message: REUSED_MESSAGE },
-          artifact: { artifactId: original.artifactId, version: original.version },
+          artifact: { artifactId: original.artifactId, version: original.artifactVersion },
         },
       }],
     ]);
 
     expect(listArtifactsResult(tutorRequests[reuseStart + 1]!)).not.toContain(original.artifactId);
     expect(listArtifactsResult(tutorRequests[reuseStart + 2]!)).toContain(original.artifactId);
-    expect(listArtifactsResult(tutorRequests[reuseStart + 2]!)).toContain(String(original.version));
+    expect(listArtifactsResult(tutorRequests[reuseStart + 2]!)).toContain(String(original.artifactVersion));
     await expect.poll(async () =>
       (await client.getProject(projectId)).conversation?.entries.some((entry) => entry.text === REUSED_MESSAGE) ?? false,
     ).toBe(true);
 
     const reusedEntry = (await client.getProject(projectId)).conversation?.entries.find((entry) => entry.text === REUSED_MESSAGE);
     expect(reusedEntry?.artifacts?.[0]).toEqual(original);
+    expect((await client.getProject(projectId)).conversation?.entries.some((entry) => entry.text === 'Versione inesistente.')).toBe(false);
     expect(generatorRequests).toHaveLength(1);
 
     const otherEmail = 't20-other@example.test';
@@ -352,7 +357,6 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
       baseUrl,
       fetch: fetchWithCookie(() => otherCookie, (cookie) => { otherCookie = cookie; }),
     });
-    await configureModelRoles(otherClient);
     await acknowledgeAllProviderDisclosures(otherClient);
 
     const otherStudy = await startStudy(otherClient, 'Nessun riuso fra learner');
@@ -365,7 +369,7 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
           conceptId: 'node-a',
           intent: 'Provare un riferimento non autorizzato',
           presentation: { message: 'Tentativo di riuso non autorizzato.' },
-          artifact: { artifactId: original.artifactId, version: original.version },
+          artifact: { artifactId: original.artifactId, version: original.artifactVersion },
         },
       }],
       [{
@@ -407,14 +411,14 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
       artifactWithSummary(await client.getProject(projectId), ORIGINAL_SUMMARY),
     { timeout: 15_000 }).toMatchObject({ status: 'ready' });
     const original = artifactWithSummary(await client.getProject(projectId), ORIGINAL_SUMMARY);
-    if (!original || original.version === undefined) throw new Error('The displayed artifact has no saved version.');
+    if (!original || original.artifactVersion === undefined) throw new Error('The displayed artifact has no saved version.');
 
     const before = await client.getProject(projectId);
     const historyBefore = await client.getProjectEventHistory(projectId);
     const reportResponse = await postProjectCommand(projectId, 'record_artifact_interaction', {
       commandId: newCommandId(),
       artifactId: original.artifactId,
-      version: original.version,
+      version: original.artifactVersion,
       kind: 'report',
       value: { reason: 'not_working', text: REPORT_TEXT },
     });
@@ -426,11 +430,16 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
     ).toContain(REPORT_ACKNOWLEDGEMENT);
 
     const afterReport = await client.getProject(projectId);
+    expect(artifactWithSummary(afterReport, ORIGINAL_SUMMARY)?.status).toBe('reported');
     expect(afterReport.learning).toEqual(before.learning);
 
     const nextTurnStart = tutorRequests.length;
     await sendTurn(client, projectId, sessionId, 'Mostrami ora una versione utilizzabile.', [
       [{ name: 'list_artifacts', args: { conceptId: 'node-a' } }],
+      [{ name: 'artifact', args: {
+        conceptId: 'node-a', intent: 'Provare un riuso escluso', presentation: { message: 'Artefatto segnalato da non mostrare.' },
+        artifact: { artifactId: original.artifactId, version: original.artifactVersion },
+      } }],
       [{
         name: 'explain',
         args: {
@@ -457,8 +466,14 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
     expect(generatorRequests).toHaveLength(2);
 
     const after = await client.getProject(projectId);
+    expect(after.conversation?.entries.some((entry) => entry.text === 'Artefatto segnalato da non mostrare.')).toBe(false);
     expect(after.learning).toEqual(before.learning);
     const historyAfter = await client.getProjectEventHistory(projectId);
     expect(evidenceFacts(historyAfter.events)).toEqual(evidenceFacts(historyBefore.events));
+
+    expect(await environment.runCli(['erase', '--session', sessionId])).toBe('Session erased.');
+    const erased = JSON.stringify(await client.getProject(projectId)) + JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100));
+    expect(erased).not.toContain(REPORT_TEXT);
+    expect(erased).not.toContain(original.artifactId);
   });
 });
