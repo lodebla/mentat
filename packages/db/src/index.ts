@@ -54,6 +54,7 @@ export { renewCodeLinkedRevisions } from './repository-update';
 export * from './tutor-conversation';
 export * from './attachments';
 export * from './static-artifacts';
+export * from './tutor-artifact-reuse';
 export * from './tutor-blocks';
 export * from './context-summaries';
 export * from './evaluation-runs';
