@@ -126,7 +126,7 @@ const provider = createServer((request, response) => {
       call = body.includes(LIST_UPDATED_ARTIFACTS)
         ? input.messages.some(({ role }) => role === 'tool')
           ? { name: 'explain', args: { conceptId: 'changed', intent: 'Elencare', presentation: { message: 'Ho controllato i diagrammi disponibili.' } } }
-          : { name: 'list_artifacts', args: {} }
+          : { name: 'list_artifacts', args: { conceptId: 'changed' } }
         : providerMode === 'exclusions'
         ? body.includes(DELETED_MARKER)
           ? { name: 'explain', args: { conceptId: 'foundation', intent: 'Spiegare', presentation: { message: 'La copia corrente contiene di nuovo il file.' } } }
