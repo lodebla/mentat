@@ -58,9 +58,10 @@ export async function compareRepositoryReferences(client: PoolClient, input: {
     'SELECT logical_path, status FROM project_attachments WHERE project_id=$1 AND account_id=$2', [projectId, accountId]);
   const attachmentPaths = new Set(attachments.rows.map(({ logical_path }) => logical_path));
   if (attachments.rows.some(({ status }) => status === 'active')) attachmentPaths.add(ATTACHMENTS_FOLDER);
-  const artifactRows = await client.query<{ id: string; citations: CodeCitation[] }>(
-    `SELECT id, citations FROM static_artifacts WHERE project_id=$1 AND retired_at IS NULL
-     AND status IN ('pending','ready') AND citations @? '$[*].snapshotId' ORDER BY id`, [projectId]);
+  const artifactRows = await client.query<{ id: string; citations: CodeCitation[]; unfinished: { affected: RepositoryReferenceChange[] } | null }>(
+    `SELECT id, citations, CASE WHEN status='pending' THEN repository_refresh END AS unfinished
+     FROM static_artifacts WHERE project_id=$1 AND retired_at IS NULL AND status IN ('pending','ready')
+       AND (citations @? '$[*].snapshotId' OR (status='pending' AND repository_refresh IS NOT NULL)) ORDER BY id`, [projectId]);
   const refsByCopy = new Map<string, Map<string, CodeRef>>();
   const collect = (snapshotId: string, ref: CodeRef): void => {
     let refs = refsByCopy.get(snapshotId);
@@ -116,8 +117,9 @@ export async function compareRepositoryReferences(client: PoolClient, input: {
     return adjusted ? { ...concept, codeRefs } : concept;
   });
   const artifacts: RepositoryReferenceUpdate['artifacts'] = [];
-  for (const { id: artifactId, citations } of artifactRows.rows) {
-    const affected: RepositoryReferenceChange[] = [];
+  for (const { id: artifactId, citations, unfinished } of artifactRows.rows) {
+    // Pending derivatives have no citation for each invalidated passage yet. Carry that work to the new copy.
+    const affected = new Map((unfinished?.affected ?? []).map((change) => [keyOf(change.reference), change]));
     const retained: CodeCitation[] = [];
     const repositoryRefs: CodeRef[] = [];
     for (const citation of citations) {
@@ -126,9 +128,9 @@ export async function compareRepositoryReferences(client: PoolClient, input: {
       if (!result) continue;
       if (result.status === 'valid') repositoryRefs.push(result.reference);
       else if ('updatedReference' in result) repositoryRefs.push(result.updatedReference);
-      else affected.push(result);
+      else affected.set(keyOf(result.reference), result);
     }
-    if (affected.length > 0) artifacts.push({ artifactId, retained, repositoryRefs, affected });
+    if (affected.size > 0) artifacts.push({ artifactId, retained, repositoryRefs, affected: [...affected.values()] });
   }
   return { report: { previousSnapshotId, references: [...reportRefs.values()] }, concepts: conceptsChanged ? concepts : undefined, affectedConcepts, artifacts };
 }
