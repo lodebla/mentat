@@ -280,8 +280,8 @@ describe('V06: study activity across histories, and reminders as background work
     expect((await client.getStudyActivity()).pause.state).toBe('significant_pause');
   }, 600_000);
 
-  it('keeps the interactive slot free while a reminder is being delivered, and honours a configured daily limit', async () => {
-    await start({ workerConcurrency: 2, workerInteractiveReserved: 1, reminders: { maxPerDay: 2, stopAfterUnanswered: 3 } });
+  it('keeps the interactive slot free while a reminder is being delivered, and honours configured daily and unanswered limits', async () => {
+    await start({ workerConcurrency: 2, workerInteractiveReserved: 1, reminders: { maxPerDay: 2, stopAfterUnanswered: 2 } });
     const projectId = await approvedProject();
     await answer(projectId, 't1');
     await answer(projectId, 't2');
@@ -308,6 +308,15 @@ describe('V06: study activity across histories, and reminders as background work
     await travelTo(new Date(day + 11 * HOUR));
     await expect.poll(async () => (await client.getReminderPreferences()).delivery.lastCheckedAt, { timeout: 30_000 }).toBe(now.toISOString());
     expect(smtp!.messages).toHaveLength(2);
+
+    // The answer during the first delivery answered it; the 10:00 reminder and the next day's are unanswered: with a configured stop of
+    // two, the third day sends nothing until real study.
+    await travelTo(new Date(day + 24 * HOUR + 9 * HOUR + 5 * 60_000));
+    await expect.poll(() => smtp!.messages.length, { timeout: 30_000 }).toBe(3);
+    await travelTo(new Date(day + 48 * HOUR + 9 * HOUR + 5 * 60_000));
+    await expect.poll(async () => (await client.getReminderPreferences()).delivery.lastCheckedAt, { timeout: 30_000 }).toBe(now.toISOString());
+    expect((await client.getReminderPreferences()).delivery).toMatchObject({ state: 'stopped_until_study', unansweredCount: 2 });
+    expect(smtp!.messages).toHaveLength(3);
     expect(environment!.logs).not.toContain(EMAIL);
   }, 900_000);
 });
