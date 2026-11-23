@@ -40,7 +40,7 @@ let internalService: TcpServer | undefined;
 let internalPort = 0;
 let database: DatabaseConnection | undefined;
 let accountId = '';
-let pushEnvironment: NodeJS.ProcessEnv = {};
+let pushEnvironment: NodeJS.ProcessEnv = { ...process.env };
 const vapid = keyPair();
 const browserKey = keyPair();
 const browserAuth = randomBytes(16).toString('base64url');

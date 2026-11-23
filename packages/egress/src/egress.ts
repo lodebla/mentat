@@ -242,7 +242,8 @@ export async function egressRequest(input: string | URL, request: EgressRequest)
     }
     if (!response) {
       if (request.signal?.aborted) throw new EgressError('aborted', current, 'The request was aborted.');
-      throw new EgressError('connect_failed', current, `The host could not be reached: ${failure instanceof Error ? failure.message : String(failure)}`);
+      // The cause (its `code`, such as ECONNREFUSED) tells a consumer whether the request could have been sent.
+      throw Object.assign(new EgressError('connect_failed', current, `The host could not be reached: ${failure instanceof Error ? failure.message : String(failure)}`), { cause: failure });
     }
     hops.push({ url: current, address: used });
 

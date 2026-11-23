@@ -20,3 +20,5 @@ export {
   type HostPolicyContext,
   type Resolver,
 } from './egress';
+export { approvePushEndpoint, pushEndpointPolicy } from './push-policy';
+export { testEgressBoundary } from './test-boundary';
