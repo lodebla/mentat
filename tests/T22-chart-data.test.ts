@@ -177,7 +177,7 @@ async function refreshAndWait(projectId: string, artifactId: string): Promise<No
   const receipt = await client.refreshArtifactData(projectId, { commandId: newCommandId(), artifactId });
   await expect.poll(async () => {
     const refresh = staticArtifacts(await client.getProject(projectId)).find((artifact) => artifact.artifactId === artifactId)?.refresh;
-    return refresh?.workId === receipt.workId && refresh.status !== 'running';
+    return refresh !== undefined && refresh.workId === receipt.workId && refresh.status !== 'running';
   }, { timeout: 30_000 }).toBe(true);
   return staticArtifacts(await client.getProject(projectId)).find((artifact) => artifact.artifactId === artifactId)!.refresh!;
 }
