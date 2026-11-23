@@ -4,7 +4,7 @@ import { reviewPlanDay, selectContinuationReview, selectQuickReview, QUICK_REVIE
 import { appendProjectEvent, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { answerDontKnowForSwitch, lockActiveSessionForSwitch, readProjectSessionFocus, suspendLearningSession } from './learning-sessions';
 import { ensureReviewPlan, readReviewQueue, reviewSessionSummary, type ReviewPlanSettings, type StoredReviewItem } from './review-plan';
-import { advanceReview, appendReviewEvent, appendReviewSessionFact, completeStart, lockReview, reopenReview, reviewColumns, type ReviewRow } from './review-sessions';
+import { appendReviewEvent, appendReviewSessionFact, beginReview, completeStart, lockReview, reopenReview, reviewColumns, type ReviewRow } from './review-sessions';
 
 type Queryable = Pool | PoolClient;
 type JsonObject = Record<string, unknown>;
@@ -89,14 +89,16 @@ async function openOfferedSession(scope: CommandScope, offer: SessionOffer): Pro
     projectId: scope.projectId, sessionId, type: 'session_switched', now: scope.now, causedBy: scope.commandId,
     refs: { projectId: scope.projectId, sessionId, ...(previous ? { previousSessionId: previous.id } : {}) }, data: await readProjectSessionFocus(client, scope.projectId),
   });
-  const advanced = await advanceReview(scope, (await lockReview(client, reviewId))!, sessionId, 0);
-  if (!advanced.exerciseId) {
+  // A first trial that deserves «Spiegami di nuovo questo» is served, then held back behind the offer: the session starts all the same.
+  const advanced = await beginReview(scope, (await lockReview(client, reviewId))!, sessionId);
+  if (!advanced.exerciseId && !advanced.offered) {
     await client.query('ROLLBACK TO SAVEPOINT review_offer');
     return noEligibleReview(scope, offer.unavailable);
   }
-  const started = await appendReviewEvent(scope, reviewId, 'review_started', { exerciseId: advanced.exerciseId });
-  await appendReviewSessionFact(scope, reviewId, offer.mode === 'quick' ? 'review_session_started' : 'review_continuation_started', { exerciseId: advanced.exerciseId });
-  return completeStart(scope, { reviewId, sessionId, exerciseId: advanced.exerciseId, ...(previous ? { previousSessionId: previous.id } : {}) }, started.seq, dontKnowWorkId, await startedFields(client, reviewId));
+  const trial = advanced.exerciseId ? { exerciseId: advanced.exerciseId } : {};
+  const started = await appendReviewEvent(scope, reviewId, 'review_started', trial);
+  await appendReviewSessionFact(scope, reviewId, offer.mode === 'quick' ? 'review_session_started' : 'review_continuation_started', trial);
+  return completeStart(scope, { reviewId, sessionId, ...trial, ...(previous ? { previousSessionId: previous.id } : {}) }, started.seq, dontKnowWorkId, await startedFields(client, reviewId));
 }
 
 /**

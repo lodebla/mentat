@@ -55,6 +55,20 @@ export const ReviewSessionSummarySchema = Type.Object({
   parentSessionId: Type.Optional(Uuid),
 }, { additionalProperties: false });
 
+/** «Spiegami di nuovo questo»: before the next trial the code chose, after two non-pass outcomes on the same target and level (E20, V05). */
+export const ExplainAgainOfferSchema = Type.Object({
+  label: Type.Literal('Spiegami di nuovo questo'),
+  targetId: Type.String(),
+  targetRevision: Type.String(),
+  level: Level,
+}, { additionalProperties: false });
+
+/** A session of today's plan, with the offer that stands before its next trial (null while a trial is open, or with no offer). */
+export const ReviewPlanSessionSchema = Type.Object({
+  ...ReviewSessionSummarySchema.properties,
+  explainAgain: Type.Union([ExplainAgainOfferSchema, Type.Null()]),
+}, { additionalProperties: false });
+
 /** The persistent fact of one plan version for a project: its proposed targets and estimates, the budget and the zone. */
 export const ReviewPlanVersionedDataSchema = Type.Object({
   version: Type.Integer({ minimum: 1 }),
@@ -89,7 +103,7 @@ export const ReviewPlanViewSchema = Type.Object({
   /** Project for the lampo command: open lampo, queue head, or a live project to explain an empty queue. */
   quickReviewProjectId: Type.Union([Uuid, Type.Null()]),
   /** Today's review sessions, whatever their mode; the plan above is the ordinary one only. */
-  sessions: Type.Array(ReviewSessionSummarySchema),
+  sessions: Type.Array(ReviewPlanSessionSchema),
 }, { additionalProperties: false });
 
 export const SetReviewDurationRequestSchema = Type.Object({
@@ -187,7 +201,7 @@ export const ReviewSessionViewSchema = Type.Object({
   planDay: CalendarDay,
   status: Type.Union([Type.Literal('started'), Type.Literal('completed')]),
   version: Type.Integer({ minimum: 1 }),
-  /** Planned items reached so far; the current one while started. */
+  /** Planned items reached so far; the current one while started. A review that starts on an offer has not reached its first trial yet. */
   position: Type.Integer({ minimum: 0 }),
   estimatedSeconds: Type.Integer({ minimum: 0 }),
   currentExerciseId: Type.Union([Uuid, Type.Null()]),
@@ -195,6 +209,11 @@ export const ReviewSessionViewSchema = Type.Object({
   items: Type.Array(ReviewSessionItemSchema),
   /** The study session the review interrupted: «Riprendi la sessione su X». */
   resumeSession: Type.Union([Type.Object({ sessionId: Uuid, nodeId: Type.String({ minLength: 1 }) }, { additionalProperties: false }), Type.Null()]),
+  /**
+   * V05: the offer before the next planned trial, while no trial is open. Absent in the facts recorded before V05, which stay readable;
+   * the current view always carries it (null without an offer).
+   */
+  explainAgain: Type.Optional(Type.Union([ExplainAgainOfferSchema, Type.Null()])),
 }, { additionalProperties: false });
 
 export type ReviewReason = Static<typeof ReviewReasonSchema>;
@@ -213,3 +232,5 @@ export type NextReviewRequest = Static<typeof NextReviewRequestSchema>;
 export type ReviewItemState = Static<typeof ReviewItemStateSchema>;
 export type ReviewSessionItem = Static<typeof ReviewSessionItemSchema>;
 export type ReviewSessionView = Static<typeof ReviewSessionViewSchema>;
+export type ExplainAgainOffer = Static<typeof ExplainAgainOfferSchema>;
+export type ReviewPlanSession = Static<typeof ReviewPlanSessionSchema>;

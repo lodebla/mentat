@@ -227,7 +227,7 @@ export async function readProjectSnapshot(
     const now = (await getRuntime()).clock.now();
     const pretest = await readPretestView(client, projectId, now);
     const testOut = await readTestOutView(client, projectId, now);
-    const review = await readProjectReviewView(client, projectId);
+    const review = await readProjectReviewView(client, projectId, now);
     const repositorySource = project.source_id && project.source_url && project.source_ref
       && project.snapshot_id && project.snapshot_commit && project.snapshot_ref
       && project.snapshot_created_at && project.snapshot_counts && project.snapshot_report
