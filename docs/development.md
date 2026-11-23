@@ -1,6 +1,6 @@
 ---
 title: Sviluppo
-lastUpdated: 2026-11-17
+lastUpdated: 2026-11-22
 knowledge:
   - intent
   - observed
@@ -395,6 +395,20 @@ Gli import Git interrotti sono rimessi in coda dal worker mantenendo la stessa i
 
 `POST /api/projects/{projectId}/commands/cancel_repository_import` riceve un `commandId` e conferma atomicamente l'annullamento; il worker interrompe la connessione Git e scarta gli eventuali risultati tardivi. La cronologia usa il fatto `repository_import_cancelled`, distinto dai resoconti delle copie, mentre `work_progress` è solo provvisorio. La futura chiusura account deve chiamare `invalidateAccountRepositoryImports` nella propria transazione prima della cancellazione dei dati.
 
+«Aggiorna» (G17) è `POST /api/projects/{projectId}/commands/update_repository` con `commandId` e `reference` facoltativo: senza `reference` il worker legge il commit a cui punta ora il riferimento della fonte, con `reference` passa al riferimento scelto dal learner. Il progetto non cambia commit senza questo comando.
+- È una riga di `repository_imports` con `purpose = 'update'` e lo stesso lavoro `import_repository`: una sola importazione o un solo aggiornamento attivo per fonte, altrimenti 409 `repository_import_in_progress`; senza fonte 409 `repository_source_missing`.
+- Esiti:
+  - stesso commit: `up_to_date`, «Già aggiornato.», nessuna copia;
+  - commit diverso, anche dopo un force push o un tag spostato: una nuova copia della stessa fonte, con il messaggio «`main`: da `a1b2c3d` a `e4f5a6b`»;
+  - riferimento sparito: errore `reference_missing`, con i riferimenti pubblicati ora, e la copia corrente resta.
+- Lo snapshot espone l'ultimo aggiornamento in `repositoryUpdate`; `repositoryImport` resta la prima importazione. I fatti sono `repository_update_accepted`, `repository_update_completed` e `repository_update_failed`.
+- Nella transazione che installa la copia, sotto il lock del progetto, tutti i target dei concetti con `codeRefs` della roadmap approvata ricevono una nuova revisione da riconfermare (`renewCodeLinkedTargets` nel motore, `renewCodeLinkedRevisions` nel db).
+  - Restano invariati `learned`, gli accessi e le evidenze.
+  - Gli item delle revisioni superate sono ritirati con `revision_changed` e rigenerati.
+- «Applica» invia `set_search_exclusion { commandId, excludedPaths }`, distinto dalla preferenza fra progetti. Il worker interattivo reimporta lo SHA della copia corrente senza seguire uno spostamento del branch; soltanto la riuscita cambia le esclusioni effettive. La copia precedente e le revisioni dei target restano intatte.
+- `repositorySource.snapshot.changeReport` (anche nel fatto `repository_update_completed`) conserva l'ID della copia precedente e gli esiti del confronto di percorsi e righe. `GET …/repository/report?snapshotId=…` permette di consultare i resoconti immutabili della fonte. I riferimenti spostati o rinominati seguono la copia; la rilettura di quelli cambiati o cancellati può aggiungere solo riferimenti verificati. Il generatore può suggerire una patch, che resta inattiva fino al comando di conferma.
+- Gli artefatti con citazioni non più valide restano leggibili nello storico come ritirati. Il worker crea un altro artefatto per lo stesso scopo, con `replacesArtifactId` e citazioni dalla nuova copia; non modifica il disegno originale o la sua interazione.
+
 Per un repository privato, il client collega prima il token personale al progetto tramite `PUT /api/account/git-credentials`, con `sourceId` uguale all'ID del progetto prima della prima importazione e all'ID della fonte successivamente; `origin` è l'origine HTTPS esatta. Il comando `import_repository` indica `private: true`, anche quando riprende dopo la scelta di un riferimento. La credenziale è cifrata nel vault, non nel comando o nella cronologia; il worker la usa soltanto per il protocollo Git sull'origine collegata. Il campo `private` sulla fonte identifica contenuto riservato. `DELETE /api/account/git-credentials/{sourceId}` è idempotente, elimina la credenziale e invalida atomicamente l'eventuale importazione privata attiva; fonte e copia già pubblicate restano disponibili. Il learner deve revocare il token anche presso il servizio Git.
 
 La futura importazione di cartelle locali può montare un'unica radice nel solo worker, in sola lettura, con `MENTAT_REPOSITORY_ROOT=/percorso docker compose -f compose.yaml -f compose.local-repositories.yaml up`; deve applicare l'isolamento per sottocartella prima di abilitare la funzione. La policy per i futuri dati dei grafici è configurata con `MENTAT_CHART_DATA_ENABLED=false` per disattivarli, o con `MENTAT_CHART_DATA_HOSTS=uno.example,due.example` per limitarne i siti; senza lista resta valido qualsiasi host HTTPS pubblico. Ogni redirect deve riapplicare la policy e i controlli di rete condivisi.
@@ -412,6 +426,9 @@ Pele è fissato a `1.13.0` per web e worker; verificare il changelog prima di ag
 
 Il codice non ha ancora una licenza: tutti i diritti sono riservati.
 L'operatore self-hosted può leggere i soli aggregati di costo con `docker compose exec -T app pnpm mentat measurements costs`. `spentUsd` somma importi comunicati dai provider e stime a consumo; `subscriptionEquivalentUsd` è un equivalente a consumo, non un addebito. `byProvenance` e `withoutKnownCost` distinguono le chiamate senza costo noto. Gli importi sono in USD, senza conversioni o costi infrastrutturali; la risposta non contiene modelli, richieste o contenuti individuali.
+
+Consumo per sessione e ruolo (I09): `GET /api/projects/:id/costs` (solo il titolare; `readProjectCosts` in `packages/db/src/session-costs.ts`, regole pure in `packages/engine/src/session-costs.ts`) legge le invocazioni già registrate (`provider_attempts`, `context_summary_attempts`) e le aggrega per sessione e ruolo. Ogni chiamata sta sotto una sola provenienza (`provider_reported`, `catalog_estimate`, `subscription_equivalent`, `not_executed`, `unavailable`, `unknown`) e conserva modello, versione di pi-ai e modalità di accesso. `knownTotalUsd` somma importi comunicati e stime a consumo; `null` se nessuna chiamata ha un costo noto; l'abbonamento è a parte in `subscriptionEquivalentUsd` («equivalente a consumo», non una spesa); `callsWithoutKnownCost` conta `unknown` e `unavailable`, che non diventano mai zero. I token di cache restano separati da input e output. Le chiamate senza sessione (pool, roadmap, proposte) stanno in `outsideSessions`; il pannello «Consumo» (`apps/web/app/costs-reading.tsx`) le mostra a parte. Nessuna conversione di valuta, costo dell'infrastruttura, tetto o allarme. La colonna `context_summary_attempts.session_id` (migrazione `0040`) lega i riassunti alla sessione e se ne va con essa nell'erase.
+
 
 `docker compose exec -T app pnpm mentat measurements jobs` restituisce conteggi per tipo, occupazione, attesa e durate medie; nessun contenuto o identificativo individuale. `worker_executions` conserva per ogni consegna identità lavoro e ciclo, tipo, priorità (`1` interattivo, `-1` background), accodamento, acquisizione, posto, avvio, fine ed esito. La prima acquisizione può precedere l'avvio effettivo in attesa di un posto. Un riavvio marca interrotte le consegne la cui connessione PostgreSQL è scomparsa. Queste misure sono di prodotto e non dipendono dal consenso alla telemetria.
 Il campo `repositoryImports` conta separatamente gli arresti per limite di contenuto, limite di trasferimento e silenzio del server, senza percorsi o contenuti del repository. `repositoryMaxTransferBytes` in `config/limits.json` cambia il tetto dei byte ricevuti.

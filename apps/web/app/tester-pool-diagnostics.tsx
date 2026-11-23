@@ -1,30 +1,17 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import type { PoolItemDiagnostic, PoolSignalView, ProjectSnapshot, TesterPoolDiagnosticsView } from '@mentat/contract';
+import type { PoolItemDiagnostic, ProjectSnapshot, TesterPoolDiagnosticsView } from '@mentat/contract';
 import type { MentatClient } from '@mentat/sdk';
+import { signalText } from './tester-pool-signal-text';
 
 const reasonText = { revision_changed: 'cambio di revisione del target', contested: 'contestazione del voto', manual: 'ritiro a mano', source_archived: 'fonte archiviata' } as const;
 const bandText = { easy: 'facile', intermediate: 'intermedia', hard: 'difficile' } as const;
 
 /** Rounding is presentation only: the API carries the exact values. */
 const percent = (value: number | null) => value === null ? 'nessuna evidenza' : `${Math.round(value * 100)}%`;
-const points = (value: number) => `${value > 0 ? '+' : value < 0 ? '−' : '±'}${Math.abs(Math.round(value))} punti`;
 const keyText = (entry: { targetId: string; targetRevision: string; level: number; band: PoolItemDiagnostic['band'] }) =>
   `target ${entry.targetId}, revisione ${entry.targetRevision}, livello ${entry.level}, fascia ${entry.band === null ? 'sconosciuta' : bandText[entry.band]}`;
-
-/** The reading in words, with the thresholds it was compared with: a figure and its sample are always together, and nothing in it is a decision. */
-function signalText(signal: PoolSignalView, thresholds: TesterPoolDiagnosticsView['thresholds']): string[] {
-  const gap = signal.passRateGap;
-  return [
-    gap.status === 'insufficient_evidence' ? `Tasso di superamento non confrontato: ${signal.evidences} ${signal.evidences === 1 ? 'evidenza' : 'evidenze'} su almeno ${thresholds.minEvidence}.`
-      : gap.status === 'no_peer_evidence' ? 'Tasso di superamento non confrontato: i pari non hanno evidenze.'
-      : gap.status === 'flagged' ? `Segnalazione: scarto di ${points(gap.gapPoints!)} dai pari, soglia ${thresholds.minGapPoints} punti.`
-      : `Nessuna segnalazione sul tasso: scarto di ${points(gap.gapPoints!)} dai pari, soglia ${thresholds.minGapPoints} punti.`,
-    signal.requestedOpenings.status === 'flagged' ? `Segnalazione: ${signal.requestedOpenings.count} aperture su richiesta successive a errori, soglia ${thresholds.minRequestedOpenings}.`
-      : `Aperture su richiesta successive a errori: ${signal.requestedOpenings.count} su almeno ${thresholds.minRequestedOpenings}.`,
-  ];
-}
 
 function Clarifications({ item }: { item: PoolItemDiagnostic }) {
   if (item.clarifications.count === 0) return <>nessuno</>;

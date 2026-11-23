@@ -136,28 +136,56 @@ export function generationProvenance(input: {
 /** What the preparation recorded of the attachments its generator and solver read on demand (ids only): any later write of the provenance appends it, so it is never lost. */
 export const KEPT_READS = "CASE WHEN provenance ? 'readAttachmentIds' THEN jsonb_build_object('readAttachmentIds', provenance->'readAttachmentIds') ELSE '{}'::jsonb END";
 
-/** The attachments a result of a read names (a file read, each hit of a search), wherever the result puts its `source`. */
-export function attachmentIdsIn(value: unknown): string[] {
-  const found = new Set<string>();
-  const visit = (node: unknown): void => {
-    if (Array.isArray(node)) { for (const entry of node) visit(entry); return; }
-    if (node === null || typeof node !== 'object') return;
-    for (const [key, entry] of Object.entries(node)) {
-      if (key === 'attachmentId' && typeof entry === 'string') found.add(entry);
-      else visit(entry);
-    }
-  };
-  visit(value);
-  return [...found];
+/** What a read on demand answers when the attachment it reached has been archived or erased meanwhile: no text, so nothing of the file is forwarded. */
+const SOURCE_NO_LONGER_ACTIVE = { error: 'Fonte non più disponibile' };
+
+/**
+ * The attachments a read reached, told only by what the code itself returned: the `source` of the result of a `read_file`, and of each hit of a `search_code`, when it is an
+ * attachment. The arguments of the call are the model's word (a refused call can name any id), and a `list_files` or an error returns no content.
+ */
+export function attachmentIdsIn(read: unknown): string[] {
+  if (read === null || typeof read !== 'object' || !('name' in read) || !('result' in read)) return [];
+  const { name, result } = read;
+  if (result === null || typeof result !== 'object') return [];
+  const sources: unknown[] = name === 'read_file' ? ('source' in result ? [result.source] : [])
+    : name === 'search_code' && 'results' in result && Array.isArray(result.results) ? result.results.map((hit: unknown) => hit !== null && typeof hit === 'object' && 'source' in hit ? hit.source : undefined)
+    : [];
+  const ids = sources.flatMap((source) => source !== null && typeof source === 'object' && 'sourceKind' in source && source.sourceKind === 'attachment' && 'attachmentId' in source && typeof source.attachmentId === 'string' ? [source.attachmentId] : []);
+  return [...new Set(ids)];
 }
 
-/** Adds the attachments a read reached to the preparation's provenance: ids only, no text. The row may be gone (an erasure took the preparation): nothing is recorded then. */
-export async function recordReadAttachments(pool: Pool, workId: string, attachmentIds: readonly string[]): Promise<void> {
-  await pool.query(
-    `UPDATE exercise_preparations SET provenance = jsonb_set(COALESCE(provenance, '{}'::jsonb), '{readAttachmentIds}',
-       (SELECT COALESCE(jsonb_agg(DISTINCT id ORDER BY id), '[]'::jsonb) FROM jsonb_array_elements_text(COALESCE(provenance->'readAttachmentIds', '[]'::jsonb) || $2::jsonb) id), true)
-     WHERE work_id = $1`,
-    [workId, JSON.stringify(attachmentIds)]);
+/**
+ * Accepts the result of a read on demand: in one transaction on the project (the lock the erasure of an attachment takes), it checks that every attachment the result reached is
+ * still active, keeps the result in the attempt that asked for it (`attemptId`, none when a stored one is replayed) and records the ids in the provenance of the preparation. An
+ * erasure either ran first, and then nothing of the file is accepted or forwarded (the read answers «fonte non più disponibile»), or runs after and finds the ids it must follow.
+ * The row of the preparation may be gone (an erasure took it): nothing is recorded then. Returns the read to use.
+ */
+export async function acceptRepositoryRead<T extends { name: string; args: unknown; result: unknown }>(pool: Pool, input: { projectId: string; workId: string; attemptId: string | null; read: T }): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT id FROM projects WHERE id = $1 FOR UPDATE', [input.projectId]);
+    let read = input.read;
+    let ids = attachmentIdsIn(read);
+    if (ids.length > 0) {
+      const active = (await client.query<{ active: number }>(`SELECT count(*)::int AS active FROM project_attachments WHERE id = ANY($1::uuid[]) AND project_id = $2 AND status = 'active'`, [ids, input.projectId])).rows[0]?.active;
+      if (active !== ids.length) { read = { ...read, result: SOURCE_NO_LONGER_ACTIVE }; ids = []; }
+    }
+    if (input.attemptId !== null) await client.query("UPDATE provider_attempts SET raw_output = raw_output || $2::jsonb, validation = 'accepted' WHERE id = $1", [input.attemptId, JSON.stringify({ repositoryRead: read })]);
+    if (ids.length > 0) {
+      await client.query(
+        `UPDATE exercise_preparations SET provenance = jsonb_set(COALESCE(provenance, '{}'::jsonb), '{readAttachmentIds}',
+           (SELECT COALESCE(jsonb_agg(DISTINCT id ORDER BY id), '[]'::jsonb) FROM jsonb_array_elements_text(COALESCE(provenance->'readAttachmentIds', '[]'::jsonb) || $2::jsonb) id), true)
+         WHERE work_id = $1`, [input.workId, JSON.stringify(ids)]);
+    }
+    await client.query('COMMIT');
+    return read;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 /** The retired item a replacement is made from, as the generator is told about it, and the privacy reasons the replacement inherits. */

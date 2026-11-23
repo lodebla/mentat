@@ -13,14 +13,21 @@ interface PreparationRow {
 
 const keyOf = (row: { target_id: string; target_revision: string; level: number; band: unknown }) => JSON.stringify([row.target_id, row.target_revision, row.level, row.band]);
 
-/** The openings on the learner's request that followed an error on each item: the grants whose recorded support names a valid non-pass evidence of it. */
-async function requestedOpeningsAfterErrors(client: PoolClient, projectId: string, errorEvidenceItem: ReadonlyMap<string, string>): Promise<Map<string, number>> {
-  const grants = await client.query<{ fact: { support?: { attemptedEvidenceIds?: string[] } } }>(
+interface ErrorEvidence { readonly itemId: string; readonly targetId: string; readonly targetRevision: string; readonly answeredAt: number }
+
+/**
+ * The openings on the learner's request that followed an error on each item. A grant records the prerequisite targets (and revisions) it was asked on and when it was
+ * granted; what it follows are the valid, non-pass evidences of those targets answered by then, on whichever item. The evidences it cites as support are not the measure: the
+ * producer cites the first valid attempt of each target, which can be a pass at a lower level followed by the errors that made the learner ask. One grant counts once for an item.
+ */
+async function requestedOpeningsAfterErrors(client: PoolClient, projectId: string, errors: readonly ErrorEvidence[]): Promise<Map<string, number>> {
+  const grants = await client.query<{ fact: { grantedAt?: string; scope?: { prerequisiteTargetRevisions?: { targetId: string; revision: string }[] } } }>(
     `SELECT fact FROM learning_concessions WHERE project_id = $1 AND fact_type = 'RelaxedUnlock' AND fact->>'reason' = 'learner_request'`, [projectId]);
   const counts = new Map<string, number>();
   for (const { fact } of grants.rows) {
-    // One grant counts once for an item, however many errors on it the grant rests on.
-    const items = new Set((fact.support?.attemptedEvidenceIds ?? []).flatMap((id) => errorEvidenceItem.has(id) ? [errorEvidenceItem.get(id)!] : []));
+    const grantedAt = Date.parse(fact.grantedAt ?? '');
+    const scope = fact.scope?.prerequisiteTargetRevisions ?? [];
+    const items = new Set(errors.filter((error) => error.answeredAt <= grantedAt && scope.some(({ targetId, revision }) => targetId === error.targetId && revision === error.targetRevision)).map((error) => error.itemId));
     for (const itemId of items) counts.set(itemId, (counts.get(itemId) ?? 0) + 1);
   }
   return counts;
@@ -45,8 +52,8 @@ export async function readTesterPoolDiagnostics(pool: Pool, accountId: string, p
     const valid = evidence.filter((entry) => (validity.get(entry.id) ?? 'active') === 'active');
     const evidencesOf = new Map<string, typeof valid>();
     for (const entry of valid) evidencesOf.set(entry.poolItemId, [...(evidencesOf.get(entry.poolItemId) ?? []), entry]);
-    const errorEvidenceItem = new Map(valid.filter((entry) => entry.verdict !== 'pass').map((entry) => [entry.id, entry.poolItemId]));
-    const openings = await requestedOpeningsAfterErrors(client, projectId, errorEvidenceItem);
+    const errors = valid.filter((entry) => entry.verdict !== 'pass').map((entry): ErrorEvidence => ({ itemId: entry.poolItemId, targetId: entry.targetId, targetRevision: entry.targetRevision, answeredAt: Date.parse(entry.answeredAt) }));
+    const openings = await requestedOpeningsAfterErrors(client, projectId, errors);
 
     const clarifications = await client.query<{ item_id: string; exercise_id: string; round: number; question: string; asked_at: Date }>(
       `SELECT a.item->>'itemId' AS item_id, c.exercise_id, c.round, c.question, c.asked_at FROM exercise_clarifications c JOIN exercise_administrations a ON a.id = c.exercise_id
@@ -89,7 +96,8 @@ export async function readTesterPoolDiagnostics(pool: Pool, accountId: string, p
       'SELECT target_id, target_revision, level, chain, marked_at FROM target_reviews WHERE project_id = $1 ORDER BY marked_at, target_id', [projectId]);
     const targetReviews: TargetReview[] = reviews.rows.map((row) => ({ targetId: row.target_id, targetRevision: row.target_revision, level: row.level, threshold: row.chain.length, chain: row.chain, markedAt: row.marked_at.toISOString() }));
 
-    return { thresholds: { calibrated: false, ...thresholds }, items, failedReplacements, targetReviews };
+    // Only the three public thresholds cross the boundary: the configuration may carry other fields, and the contract admits no more.
+    return { thresholds: { calibrated: false, minEvidence: thresholds.minEvidence, minGapPoints: thresholds.minGapPoints, minRequestedOpenings: thresholds.minRequestedOpenings }, items, failedReplacements, targetReviews };
   });
   return outcome.kind === 'ok' ? { kind: 'ok', view: outcome.value } : outcome;
 }

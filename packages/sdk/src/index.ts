@@ -32,7 +32,9 @@ import {
   RequestTestOutRequestSchema,
   ApproveRoadmapRequestSchema,
   SetSearchExclusionRequestSchema,
+  ApplyRepositoryExclusionsRequestSchema,
   ImportRepositoryRequestSchema,
+  UpdateRepositoryRequestSchema,
   CreateLearnMentatProjectRequestSchema,
   LearnMentatStatusSchema,
   LocalRepositoryListSchema,
@@ -73,6 +75,7 @@ import {
   ModelVerificationSnapshotSchema,
   TelemetryPreferencesSchema,
   type ImportRepositoryRequest,
+  type UpdateRepositoryRequest,
   type CreateLearnMentatProjectRequest,
   type LearnMentatStatus,
   type RepositoryFile,
@@ -112,6 +115,7 @@ import {
   type RequestTestOutRequest,
   type ApproveRoadmapRequest,
   type SetSearchExclusionRequest,
+  type ApplyRepositoryExclusionsRequest,
   type ActivateSessionRequest,
   type SendTutorMessageRequest,
   type StartTutorRequest,
@@ -574,6 +578,21 @@ export class MentatClient {
       AcceptedReceiptSchema,
     );
   }
+  /** G17 «Aggiorna»: accepted at once; the worker records «Già aggiornato», the new copy or the missing reference in `repositoryUpdate`. */
+  async updateRepository(projectId: string, input: UpdateRepositoryRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(UpdateRepositoryRequestSchema, input)) throw new TypeError('Invalid repository-update command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/update_repository`,
+      { method: 'POST', body: JSON.stringify(input) },
+      AcceptedReceiptSchema,
+    );
+  }
+
+  async applyRepositoryExclusions(projectId: string, input: ApplyRepositoryExclusionsRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(ApplyRepositoryExclusionsRequestSchema, input)) throw new TypeError('Percorsi da escludere non validi.');
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/commands/set_search_exclusion`,
+      { method: 'POST', body: JSON.stringify(input) }, AcceptedReceiptSchema);
+  }
   async getLearnMentatStatus(): Promise<LearnMentatStatus> {
     return this.request('/api/learn-mentat', { method: 'GET' }, LearnMentatStatusSchema);
   }
@@ -591,8 +610,11 @@ export class MentatClient {
   }
 
 
-  async getRepositoryImportReport(projectId: string, reason?: string): Promise<RepositoryImportReportView> {
-    const query = reason === undefined ? '' : `?reason=${encodeURIComponent(reason)}`;
+  async getRepositoryImportReport(projectId: string, reason?: string, snapshotId?: string): Promise<RepositoryImportReportView> {
+    const parameters = new URLSearchParams();
+    if (reason !== undefined) parameters.set('reason', reason);
+    if (snapshotId !== undefined) parameters.set('snapshotId', snapshotId);
+    const query = parameters.size ? `?${parameters}` : '';
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/repository/report${query}`,
       { method: 'GET' },
