@@ -379,25 +379,32 @@ describe('FIXV04: review facts stay readable and public, offers have no effect b
     expect(await published()).toHaveLength(1);
   }, 600_000);
 
-  it('tells the project whose proposal a new version removes, and names an empty plan by what the queue holds now (findings 6 and 7)', async () => {
+  /** A project whose three 90-second reviews are due, proposed in today's plan; then a day of one minute, which holds none of them. */
+  async function proposalRemovedByDuration(topic: string) {
     durationSeconds = 90;
-    const projectId = await approvedProject('Proposta tolta dal piano');
+    const projectId = await approvedProject(topic);
     await studied(projectId);
-    const self = (await client.listAccounts()).find((account) => account.email === EMAIL)!;
-    await client.updateAccount(self.accountId, { testerViewEnabled: true });
     await travel(30);
     const plan = await planOf();
     expect(plan.projects.map((entry) => entry.projectId)).toEqual([projectId]);
     const before = await client.getProject(projectId);
-
-    // One minute holds none of the 90-second reviews: the project's share of the new version is empty, and the project is told so.
     const narrowed = await client.setReviewDuration({ commandId: newCommandId(), minutes: 1 });
     const emptied = await planOf();
     expect(emptied).toMatchObject({ version: narrowed.planVersion, projects: [] });
-    const fact = (await eventsOf(projectId)).find((event) => event.type === 'review_plan_versioned' && event.seq > before.asOfSeq);
-    expect(fact?.data).toMatchObject({ version: narrowed.planVersion, budgetSeconds: 60, trigger: 'duration_changed', estimatedSeconds: 0, items: [] });
-    expect(await streamFrom(projectId, before.asOfSeq, 'review_plan_versioned')).toContain('event: review_plan_versioned\n');
+    return { projectId, before, emptied };
+  }
 
+  it('tells the project whose proposal a new version removes, in its history and its stream (finding 6)', async () => {
+    const { projectId, before, emptied } = await proposalRemovedByDuration('Proposta tolta dal piano');
+    const fact = (await eventsOf(projectId)).find((event) => event.type === 'review_plan_versioned' && event.seq > before.asOfSeq);
+    expect(fact?.data).toMatchObject({ version: emptied.version, budgetSeconds: 60, trigger: 'duration_changed', estimatedSeconds: 0, items: [] });
+    expect(await streamFrom(projectId, before.asOfSeq, 'review_plan_versioned')).toContain('event: review_plan_versioned\n');
+  }, 600_000);
+
+  it('names an empty plan by what the queue holds now: reviews longer than the day, then no exercise ready (finding 7)', async () => {
+    const self = (await client.listAccounts()).find((account) => account.email === EMAIL)!;
+    await client.updateAccount(self.accountId, { testerViewEnabled: true });
+    const { projectId, emptied } = await proposalRemovedByDuration('Piano vuoto spiegato');
     // The reviews are ready, only longer than the day's time: the queue is not empty.
     expect(emptied.emptyReason).toBe('over_budget');
 
