@@ -992,6 +992,9 @@ async function performImport(
       throw new RepositoryImportFailure('repository_unavailable', 'Il commit richiesto non è disponibile.');
     }
     if (importing.reapply_exclusions && commit !== importing.previous_commit) throw missingExclusionsCommit(importing);
+    if (importing.purpose === 'update' && !importing.reapply_exclusions && commit === importing.previous_commit) {
+      return { status: 'up_to_date', reference: fullReference, commit };
+    }
     const tree = await loadRepositoryTree(repositoryDirectory, commit, environment);
     const content = importRepositoryContent(tree, { excludedPaths: importing.excluded_paths ?? DEFAULT_REPOSITORY_EXCLUSIONS });
     if (content.counts.files > maximumRepositoryFiles || content.counts.bytes > maximumRepositoryTextBytes) {

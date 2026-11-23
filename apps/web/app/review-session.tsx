@@ -42,10 +42,15 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan }: { snaps
   const panel = useRef<HTMLElement>(null);
   const review = snapshot.review;
   const activeReview = review && review.sessionId === snapshot.focus.activeSessionId ? review : null;
+  const copy = snapshot.repositorySource?.snapshot.snapshotId;
+  const admitted = copy ? snapshot.exercisePreparations?.filter(({ status }) => status === 'admitted').map(({ workId }) => workId).join(',') : undefined;
+  const planRequest = useRef(0);
   const loadPlan = useCallback(() => {
-    void client.getReviewPlan().then(setPlan).catch(() => setPlan(null));
+    const request = ++planRequest.current;
+    void client.getReviewPlan().then((loaded) => { if (request === planRequest.current) setPlan(loaded); })
+      .catch(() => { if (request === planRequest.current) setPlan(null); });
   }, [client]);
-  useEffect(loadPlan, [loadPlan, snapshot.focus.activationVersion, review?.version]);
+  useEffect(loadPlan, [loadPlan, snapshot.focus.activationVersion, review?.version, copy, admitted]);
   useEffect(() => { if (focusPlan) setPlan(focusPlan); }, [focusPlan]);
   useEffect(() => { if (focusPlan && plan === focusPlan) panel.current?.focus(); }, [focusPlan, plan]);
 

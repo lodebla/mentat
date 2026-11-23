@@ -19,6 +19,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
   let cookie = '';
   let provider: Server | undefined;
   const performanceId = crypto.randomUUID();
+  let fixtureProjects: string[] = [];
   const git = (...args: string[]): string => execFileSync('git', args, { cwd: repository, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
   const commit = (content: string, message: string): string => {
     writeFileSync(join(repository, 'replica.ts'), content);
@@ -49,6 +50,12 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     await client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: true, quality: false, content: false } });
   });
 
+
+  test.afterEach(async () => {
+    // Keeping old projects on the dashboard leaves their SSE connections open and can starve later requests.
+    for (const id of fixtureProjects) await client.archiveProject(id, { commandId: newCommandId() });
+    fixtureProjects = [];
+  });
   test.afterAll(async () => {
     if (provider) { const closed = once(provider, 'close'); provider.close(); await closed; }
     await environment?.close();
@@ -58,6 +65,7 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
 
   async function imported(topic: string, reference?: string): Promise<string> {
     const { projectId } = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Il ritardo della replica', expectedCapabilities: 'Leggere il codice' } });
+    fixtureProjects.push(projectId);
     await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
     await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo', ...(reference === undefined ? {} : { reference }) });
     await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
@@ -80,18 +88,21 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
       provider = createServer(async (request, response) => {
         let body = '';
         for await (const chunk of request) body += chunk;
-        const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string }[] };
+        const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
         const name = input.tools[0]!.function.name;
+        const content = input.messages.findLast(({ role }) => role === 'user')?.content ?? '';
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
-          ? JSON.parse(input.messages.findLast(({ role }) => role === 'user')!.content) as { itemId: string; targetId: string; targetRevision: string; difficultyBand: string; draft?: object } : undefined;
+          ? JSON.parse(typeof content === 'string' ? content : content.map(({ text }) => text ?? '').join('')) as { itemId: string; targetId: string; targetRevision: string; level: number; difficultyBand?: string; draft?: object } : undefined;
+        const item = preparation && { itemId: preparation.itemId, knowledgeTarget: preparation.targetId, targetRevision: preparation.targetRevision,
+          level: preparation.level, difficultyBand: preparation.difficultyBand ?? 'intermediate', estimatedDurationSeconds: 45, version: 1, status: 'draft' };
         const output = input.model === 'roadmap_generator' && name === 'propose_roadmap' ? {
           version: '1', concepts: [{ id: 'replica', title: 'Replica', estimatedMinutes: 25, prerequisiteIds: [], codeRefs: [{ path: 'replica.ts', startLine: 1, endLine: 1 }] }],
           targets: [{ id: 'lag', conceptId: 'replica', revision: '1', statement: 'Leggere il ritardo', requiredLevel: 2 }],
           performances: [{ id: performanceId, description: 'Leggere il codice', conceptIds: ['replica'] }],
         } : input.model === 'roadmap_generator' && name === 'refresh_repository_references' ? {
           references: [{ conceptId: 'replica', codeRefs: [{ path: 'replica.ts', startLine: 1, endLine: 1 }] }],
-        } : input.model === 'exercise_generator' && preparation ? {
-          item: { itemId: preparation.itemId, knowledgeTarget: preparation.targetId, targetRevision: preparation.targetRevision, memoryMeasurement: 'recall', difficultyBand: preparation.difficultyBand, level: 2, type: 'completion', prompt: `Prova ${preparation.itemId}: quale variabile misura il ritardo?`, ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['lag'], measurement: 'recall' }], estimatedDurationSeconds: 45, version: 1, status: 'draft' },
+        } : input.model === 'exercise_generator' && name === 'submit_exercise_draft' && preparation ? {
+          item: { ...item, memoryMeasurement: 'recall', type: 'completion', prompt: `Prova ${preparation.itemId}: quale variabile misura il ritardo?`, ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['lag'], measurement: 'recall' }] },
         } : input.model === 'solver' ? { answer: 'lag', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false }
           : { decision: 'keep', rationale: 'Domanda determinabile.', unresolvedSubstantialIssue: false, item: preparation?.draft };
         response.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -178,7 +189,9 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     try {
       await view.getByRole('button', { name: 'Aggiorna', exact: true }).click();
       await settled(projectId, 'updating');
-      await view.getByRole('button', { name: 'Annulla', exact: true }).click();
+      const cancel = view.getByRole('button', { name: 'Annulla', exact: true });
+      await expect(cancel).toBeVisible();
+      await cancel.click();
       await settled(projectId, 'cancelled');
     } finally {
       await environment.startWorker();

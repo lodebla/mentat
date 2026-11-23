@@ -579,6 +579,7 @@ describe('repository import public API', () => {
 
   it('FIXG17 #3: does not install a duplicate copy if the ref returns to the current SHA between announcement and fetch', async () => {
     const client = clientAtCurrentAddress();
+    if (!cookie) await client.bootstrap({ code: await createBootstrapCode(environment), email: 'repository-race@example.test', password: 'a-long-race-password', birthYear: 1990 });
     const project = await client.createProject({
       commandId: newCommandId(), topic: 'Repository ref race',
       goal: { expectedKnowledge: 'Understand commit pinning.', expectedCapabilities: 'Compare two fetches.' },
@@ -587,6 +588,8 @@ describe('repository import public API', () => {
     const request = await client.importRepository(project.projectId, { commandId: newCommandId(), url: repositoryUrl.replace('/repository.git', '/race.git'), reference: 'refs/heads/main' });
     await awaitProjectEvent(project.projectId, request.seq, 'repository_import_succeeded');
     const before = (await client.getProject(project.projectId)).repositorySource!;
+    const source = join(fixtureDirectory, 'source');
+    const bare = join(fixtureDirectory, 'repository.git');
     writeFileSync(join(source, 'README.md'), 'Temporary branch tip\n');
     git(['add', '.'], source);
     git(['commit', '-m', 'Temporary branch tip'], source);
