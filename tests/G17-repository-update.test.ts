@@ -326,6 +326,29 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     }
   });
 
+  it('FIX2G17: processes an accepted update already queued by the previous worker version', async () => {
+    const id = await imported('Aggiornamento già accodato');
+    const before = (await client.getProject(id)).repositorySource!;
+    await environment.stopWorkersGracefully();
+    let receipt: AcceptedReceipt;
+    try {
+      receipt = await client.updateRepository(id, { commandId: newCommandId() });
+      // A pre-upgrade producer persisted this exact payload and queue claim on repository.import.
+      const job = await database.pool.query(
+        `UPDATE pgboss.job SET name='repository.import', priority=-1
+         WHERE name='repository.import-interactive' AND state='created' AND data->>'workId'=$1`, [receipt.workId]);
+      expect(job.rowCount).toBe(1);
+    } finally {
+      await environment.startWorker();
+    }
+    await expect.poll(async () => (await database.pool.query<{ slot: number | null; priority: number }>(
+      'SELECT slot, priority FROM worker_executions WHERE work_id=$1', [receipt.workId])).rows[0],
+    { timeout: 8_000 }).toMatchObject({ slot: expect.any(Number), priority: 1 });
+    const finished = await outcome(id, receipt);
+    expect(finished.repositoryUpdate?.status).toBe('up_to_date');
+    expect(finished.repositorySource).toEqual(before);
+  });
+
   it('renews the code-linked targets in the same fact as the new copy, keeping learned targets, access, evidence and memory history; superseded items are retired and regenerated', async () => {
     git('checkout', '-q', 'main');
     const oldCommit = git('rev-parse', 'HEAD');
