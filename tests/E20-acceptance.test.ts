@@ -97,9 +97,10 @@ async function allEvents(projectId: string): Promise<ProjectEvent[]> {
   }
 }
 
+// E20 change (decisions/E20.md): `refs.exerciseId` is optional in the event type; an evaluation event always carries it.
 async function evaluationExerciseIds(projectId: string): Promise<string[]> {
   return (await allEvents(projectId)).flatMap((event) =>
-    event.type === 'exercise_evaluation_completed' ? [event.refs.exerciseId] : [],
+    event.type === 'exercise_evaluation_completed' ? [event.refs.exerciseId ?? 'missing exerciseId'] : [],
   );
 }
 
@@ -123,7 +124,8 @@ async function memoryOf(projectId: string): Promise<unknown> {
   const lastSeq = Math.max(0, ...(await allEvents(projectId)).map((event) => event.seq));
   const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/memory?atSeq=${lastSeq}`);
   expect(response.status).toBe(200);
-  const { atSeq: _atSeq, ...memory } = await response.json() as { atSeq: number };
+  const memory = await response.json() as Record<string, unknown>;
+  delete memory.atSeq;
   return memory;
 }
 
