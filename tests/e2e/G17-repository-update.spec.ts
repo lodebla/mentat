@@ -254,13 +254,22 @@ test.describe('G17: «Aggiorna» from the repository view', () => {
     await client.submitExerciseAnswer(id, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'completion', answers: [{ spaceId: 's1', value: 'lag' }] } } });
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await expect.poll(async () => (await client.getExercise(id, exerciseId)).phase).toBe('evaluated');
+    expect((await client.getProject(id)).focus.availability.find(({ conceptId }) => conceptId === 'replica')?.progress).toBe('learned');
     expect((await client.getReviewPlan()).projects.some(({ projectId }) => projectId === id)).toBe(false);
     await open(page);
     const review = page.getByRole('region', { name: `Review di ${topic}` });
     await expect(review.getByRole('button', { name: /Inizia la review/ })).toHaveCount(0);
-    commit('export const lag = 8;\n', 'review refresh');
+    // A new commit renews the target even though its cited passage is identical.
+    writeFileSync(join(repository, 'review-note.md'), 'Follow-up\n');
+    git('add', 'review-note.md');
+    git('commit', '-m', 'review refresh');
     await page.getByTestId(`repository-update-${id}`).getByRole('button', { name: 'Aggiorna', exact: true }).click();
     await settled(id, 'updated');
+    const renewed = await client.getProject(id);
+    expect(renewed.focus.availability.find(({ conceptId }) => conceptId === 'replica')?.reconfirmTargetIds).toEqual(['lag']);
+    const revision = renewed.roadmap!.proposal!.targets[0]!.revision;
+    await expect.poll(async () => (await client.getProject(id)).exercisePreparations
+      ?.find(({ targetRevision, level, replacesItemId }) => targetRevision === revision && level === 2 && replacesItemId)?.status).toBe('admitted');
     await expect.poll(async () => (await client.getReviewPlan()).projects.some(({ projectId }) => projectId === id)).toBe(true);
     await expect(review.getByRole('button', { name: /Inizia la review/ })).toBeVisible();
   });
