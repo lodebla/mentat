@@ -117,6 +117,32 @@ test('a node change meets an unanswered exercise: the window opens without recor
     await expect(page.getByText('Sessione su Join sospesa: la ritrovi dal suo nodo.').first()).toBeVisible();
     const joins = (await client.getProject(projectId)).focus.sessions.find((session) => session.sessionId === activation.refs.sessionId);
     expect(joins).toMatchObject({ status: 'suspended', nodeId: 'joins' });
+
+    if (await screen.isVisible()) await page.keyboard.press('Escape');
+    await expect(screen).toBeHidden();
+    const sentIds: string[] = [];
+    await page.route('**/commands/activate_session', async (route) => {
+      const payload: unknown = route.request().postDataJSON();
+      if (!payload || typeof payload !== 'object' || !('commandId' in payload) || typeof payload.commandId !== 'string') throw new Error('Missing activation commandId');
+      sentIds.push(payload.commandId);
+      if (sentIds.length > 1) return route.continue();
+      const committed = await route.fetch();
+      expect(committed.ok()).toBe(true);
+      await route.abort('failed');
+    });
+    const version = (await client.getProject(projectId)).focus.activationVersion;
+    const activate = page.getByTestId(`activate-node-${projectId}`);
+    await page.getByLabel('ID del nodo per SQL ritorno').fill('joins');
+    await activate.click();
+    await expect.poll(async () => (await client.getProject(projectId)).focus.activationVersion).toBe(version + 1);
+    await expect(page.getByTestId(`activation-version-${projectId}`)).toHaveText(String(version + 1));
+    await expect(activate).toBeEnabled();
+    await expect.soft(page.getByText('Sessione su Subquery sospesa: la ritrovi dal suo nodo.').first()).toBeVisible();
+    await activate.click();
+    await expect.poll(() => sentIds.length).toBe(2);
+    await expect(activate).toBeEnabled();
+    expect(sentIds[1]).toBe(sentIds[0]);
+    expect((await client.getProject(projectId)).focus.activationVersion).toBe(version + 1);
   } finally {
     
     provider.closeAllConnections();
