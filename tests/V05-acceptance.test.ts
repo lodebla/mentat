@@ -720,7 +720,7 @@ describe('V05 acceptance: conversazione e aiuto non alterano il piano né valuta
       ],
     );
     expect(rejectedNext.conversation?.entries.some((entry) =>
-      entry.author === 'tutor' && entry.action === 'next',
+      entry.author === 'tutor' && String(entry.action) === 'next',
     )).toBe(false);
     expect(tutorToolCalls.slice(callsBeforeRejectedActions)).toContain('exercise');
     expect(tutorToolCalls.slice(callsBeforeRejectedActions)).toContain('next');
