@@ -19,6 +19,8 @@ function refusal(error: unknown): { readonly code: string; readonly conflictType
   return { code: error.code, conflictType: typeof details.conflictType === 'string' ? details.conflictType : null, factId: typeof details.factId === 'string' ? details.factId : null };
 }
 
+const modeTitles = { ordinary: 'Review', quick: 'Sessione lampo', voluntary: 'Ripasso in più' } as const;
+
 const refusalMessages: Record<string, string> = {
   exercise_difficulty_required: 'Chiudi la domanda sulla difficoltà prima di passare al prossimo ripasso.',
   review_completed: 'La review di oggi di questo progetto è già fatta.',
@@ -55,8 +57,10 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan }: { snaps
     setBusy(true);
     setMessage('');
     try {
-      await send(commandId);
+      const result = await send(commandId);
       pending.current = null;
+      // An offer with nothing eligible is no failure: it says so in words and creates nothing.
+      if (typeof result === 'object' && result !== null && 'outcome' in result && result.outcome === 'no_eligible_review' && 'message' in result) setMessage(String(result.message));
     } catch (error) {
       const outcome = refusal(error);
       if (outcome) pending.current = null;
@@ -93,6 +97,16 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan }: { snaps
       return (conflictType && refusalMessages[conflictType]) ?? 'Il prossimo ripasso non è partito: riprova.';
     });
 
+  // «Ripassa ancora»: more review than the plan holds, started only by this choice.
+  const reviewMore = (current: ReviewSessionView) => void run(`more:${current.sessionId}`,
+    (commandId) => client.continueReview(projectId, { commandId, reviewSessionId: current.sessionId }),
+    (conflictType, _factId, code) => {
+      if (conflictType === 'exercise_answer_required') return 'Rispondi all’esercizio aperto, oppure scegli «Non lo so», prima di ripassare ancora.';
+      if (conflictType === 'continuation_completed') return 'Hai già ripassato ancora da questa sessione: continua dall’ultima.';
+      if (code === 'not_found') return 'Questa sessione di review non c’è più.';
+      return 'Il ripasso in più non è partito: riprova.';
+    });
+
   const resume = (current: ReviewSessionView) => {
     const target = current.resumeSession;
     if (!target) return;
@@ -111,12 +125,14 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan }: { snaps
   const announcement = activeReview
     ? activeReview.status === 'completed' ? 'Review di oggi fatte.' : `Ripasso ${activeReview.position} di ${activeReview.items.length}.`
     : '';
+  const notice = activeReview ? plan?.sessions.find((entry) => entry.sessionId === activeReview.sessionId)?.budgetNotice ?? null : null;
   let body: ReactNode = null;
   if (activeReview?.status === 'started') {
     const current = activeReview.items[activeReview.position - 1];
     const exercise = activeReview.currentExerciseId ? snapshot.exercises?.find((entry) => entry.exerciseId === activeReview.currentExerciseId) : undefined;
     body = <>
-      <h3>{`Review · ${activeReview.position} di ${activeReview.items.length} · circa ${remainingMinutes(activeReview)} min`}</h3>
+      <h3>{`${modeTitles[activeReview.mode]} · ${activeReview.position} di ${activeReview.items.length} · circa ${remainingMinutes(activeReview)} min`}</h3>
+      {notice && <p>{notice}</p>}
       <ol aria-label="Mappa ridotta della review">
         {[...new Set(activeReview.items.map((item) => item.conceptId))].map((conceptId) => (
           <li key={conceptId} aria-current={conceptId === current?.conceptId ? 'step' : undefined}>
@@ -137,6 +153,8 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan }: { snaps
         <ul aria-label={label}>{items.map((item) => <li key={item.targetId}>{statement(item.targetId)}</li>)}</ul>
       </div>)}
       {group('verified').length === 0 && <p>Nessun obiettivo verificato in questa review.</p>}
+      <p id={`review-more-note-${projectId}`}>Ripassare ancora supera il tempo di review di oggi: lo scegli tu, nulla parte da solo.</p>
+      <button type="button" disabled={busy} aria-describedby={`review-more-note-${projectId}`} onClick={() => reviewMore(activeReview)}>Ripassa ancora</button>
     </section>;
   } else if (proposal?.status === 'proposed' || proposal?.status === 'started') {
     body = <>
@@ -150,7 +168,7 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan }: { snaps
   }
   if (!body && !message) return null;
   return (
-    <section ref={panel} tabIndex={-1} aria-label={`Review di ${snapshot.topic}`} data-testid={`review-${projectId}`}>
+    <section ref={panel} id={`review-${projectId}`} tabIndex={-1} aria-label={`Review di ${snapshot.topic}`} data-testid={`review-${projectId}`}>
       {body}
       {activeReview?.resumeSession && (
         <button type="button" disabled={busy} onClick={() => resume(activeReview)}>Riprendi la sessione su {title(activeReview.resumeSession.nodeId)}</button>

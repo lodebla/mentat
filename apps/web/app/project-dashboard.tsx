@@ -24,6 +24,7 @@ import { LeaveExerciseDialog } from './leave-exercise-dialog';
 import { providerRecipients } from './attachments-view';
 import { refreshesSnapshot } from './dashboard-events';
 import { ReviewSession } from './review-session';
+import { TodayPlan } from './today-plan';
 import { RepositoryUpdate } from './repository-update';
 
 interface PendingCommand {
@@ -195,6 +196,19 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     });
     setProvisionalTurns((current) => reconcileProvisionals(current, snapshot));
   }, []);
+
+  // «Inizia» and «Sessione lampo» of «Oggi» lead to the session in the project: its snapshot is read again and the review gets the focus.
+  const startedFromToday = useCallback(async (projectId: string) => {
+    applySnapshot(await client.getProject(projectId));
+    // The review section renders once the snapshot is applied: the focus waits for it, for a few frames.
+    let frames = 0;
+    const focusReview = () => {
+      const section = document.getElementById(`review-${projectId}`);
+      if (section) section.focus();
+      else if (++frames < 60) window.requestAnimationFrame(focusReview);
+    };
+    window.requestAnimationFrame(focusReview);
+  }, [applySnapshot, client]);
 
   const reloadTesterReadings = useCallback((signal: EloReadingSignal) => {
     setEloRevisions((current) => nextEloRevisions(current, signal));
@@ -825,6 +839,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       <p><a href="/telemetry">Preferenze telemetriche</a></p>
       <p><a href="/account">Account e accessi</a></p>
       {account.isAdmin && <p><a href="/admin">Amministrazione</a></p>}
+      <TodayPlan client={client} projects={projects} snapshots={projectSnapshots} onStarted={startedFromToday} />
 
       {testerView && (
         <section aria-label="Vista tester" data-testid="tester-view-panel">
@@ -929,7 +944,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
             const excludedEntries = repositoryReport?.entries ?? repositorySource?.snapshot.importReport.excluded ?? [];
             const provisionals = [...provisionalTurns].filter(([key]) => key.startsWith(`${project.projectId}:`));
             return (
-              <li key={project.projectId}>
+              <li key={project.projectId} id={`project-${project.projectId}`}>
                 <strong>{project.topic}</strong> — {project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}
                 {snapshot?.learnMentat?.follow === 'installed_version' && <> — Segue la versione installata</>}
                 {snapshot && (

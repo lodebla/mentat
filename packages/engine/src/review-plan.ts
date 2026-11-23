@@ -156,3 +156,50 @@ export function composeReviewPlan(input: ComposeReviewPlanInput): ComposedReview
     })),
   };
 }
+
+/** The quick session: «una sessione lampo di due minuti». */
+export const QUICK_REVIEW_SECONDS = 120;
+const QUICK_REVIEW_MAX_ITEMS = 2;
+
+export interface ReviewSelection {
+  readonly projectId: string;
+  readonly items: readonly ReviewPlanItem[];
+  readonly estimatedSeconds: number;
+}
+
+function selection(projectId: string, items: readonly ReviewPlanItem[]): ReviewSelection | null {
+  return items.length === 0 ? null : { projectId, items, estimatedSeconds: items.reduce((sum, item) => sum + item.estimatedDurationSeconds, 0) };
+}
+
+/**
+ * The quick session picks from the head of the queue of the first project only: one or two reviews, in queue order, within two
+ * minutes. A first review that does not fit leaves nothing: a shorter one of lower priority never jumps the queue.
+ */
+export function selectQuickReview(queue: readonly ReviewPlanItem[]): ReviewSelection | null {
+  const head = queue[0]?.projectId;
+  if (head === undefined) return null;
+  const taken: ReviewPlanItem[] = [];
+  let seconds = 0;
+  for (const item of queue.filter((entry) => entry.projectId === head)) {
+    if (taken.length >= QUICK_REVIEW_MAX_ITEMS || seconds + item.estimatedDurationSeconds > QUICK_REVIEW_SECONDS) break;
+    taken.push(item);
+    seconds += item.estimatedDurationSeconds;
+  }
+  return selection(head, taken);
+}
+
+/**
+ * «Ripassa ancora»: after the plan within the budget the learner chooses more of the same project. The first review not yet done is
+ * always taken, the next ones while the day budget holds; the session says it passes the budget.
+ */
+export function selectContinuationReview(queue: readonly ReviewPlanItem[], projectId: string, budgetSeconds: number, doneTargetIds: readonly string[]): ReviewSelection | null {
+  const done = new Set(doneTargetIds);
+  const taken: ReviewPlanItem[] = [];
+  let seconds = 0;
+  for (const item of queue.filter((entry) => entry.projectId === projectId && !done.has(entry.targetId))) {
+    if (taken.length > 0 && seconds + item.estimatedDurationSeconds > budgetSeconds) break;
+    taken.push(item);
+    seconds += item.estimatedDurationSeconds;
+  }
+  return selection(projectId, taken);
+}
