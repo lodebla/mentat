@@ -12,6 +12,7 @@ const base: ReminderInput = {
   dueReviewCount: 4,
   sentAt: [],
   inFlightAt: [],
+  lastFailedAt: undefined,
   lastStudyActivityAt: undefined,
 };
 // 18:30 in Rome on 2026-11-12 (CET, UTC+1) is 17:30Z.
@@ -69,9 +70,16 @@ describe('decideReminder', () => {
     expect(decideReminder({ ...base, inFlightAt: [at('2026-11-12T17:00:00Z')] }, due)).toEqual({ send: false, reason: 'already_sent_today' });
   });
 
+  it('waits the configured minutes after a handover that certainly failed before trying again', () => {
+    const failed = { ...base, lastFailedAt: at('2026-11-12T17:30:00Z') };
+    expect(decideReminder(failed, at('2026-11-12T17:44:59Z'))).toEqual({ send: false, reason: 'retry_later' });
+    expect(decideReminder(failed, at('2026-11-12T17:45:00Z'))).toMatchObject({ send: true });
+    expect(decideReminder(failed, at('2026-11-12T17:35:00Z'), { maxPerDay: 1, stopAfterUnanswered: 3, retryAfterFailureMinutes: 5 })).toMatchObject({ send: true });
+  });
+
   it('honours configured limits and rejects a malformed time', () => {
     const one = [at('2026-11-11T17:30:00Z')];
-    expect(decideReminder({ ...base, sentAt: one }, due, { maxPerDay: 1, stopAfterUnanswered: 1 })).toEqual({ send: false, reason: 'stopped_until_study' });
+    expect(decideReminder({ ...base, sentAt: one }, due, { maxPerDay: 1, stopAfterUnanswered: 1, retryAfterFailureMinutes: 15 })).toEqual({ send: false, reason: 'stopped_until_study' });
     expect(() => decideReminder({ ...base, localTime: '25:00' }, due)).toThrow(RangeError);
   });
 });

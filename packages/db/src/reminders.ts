@@ -58,16 +58,23 @@ export async function availableReminderChannels(client: Queryable, accountId: st
   return channels;
 }
 
-/** Reminders delivered since the last effective study activity: what stops them, never a login or a received reminder. */
-async function unansweredReminders(client: Queryable, accountId: string): Promise<{ sentAt: Date[]; unanswered: number; lastStudyActivityAt: Date | undefined }> {
+/**
+ * The learner's reminders as the rule reads them: the confirmed ones (unanswered until effective study, never a login or a received
+ * reminder), the ones of unknown outcome (they spend their day, never count as unanswered) and the latest certain failure.
+ */
+async function reminderHistory(client: Queryable, accountId: string): Promise<{
+  sentAt: Date[]; inFlightAt: Date[]; lastFailedAt: Date | undefined; unanswered: number; lastStudyActivityAt: Date | undefined;
+}> {
   const activity = await readLastStudyActivity(client, accountId);
   const lastStudyActivityAt = activity ? new Date(activity.occurredAt) : undefined;
-  const sent = await client.query<{ scheduled_at: Date; status: string }>(
+  const deliveries = await client.query<{ scheduled_at: Date; status: string }>(
     "SELECT scheduled_at, status FROM reminder_deliveries WHERE account_id = $1 AND status IN ('sending', 'sent') ORDER BY scheduled_at", [accountId],
   );
-  const sentAt = sent.rows.map(({ scheduled_at }) => scheduled_at);
-  const unanswered = sent.rows.filter(({ scheduled_at, status }) => status === 'sent' && (!lastStudyActivityAt || scheduled_at.getTime() > lastStudyActivityAt.getTime())).length;
-  return { sentAt, unanswered, lastStudyActivityAt };
+  const sentAt = deliveries.rows.flatMap(({ scheduled_at, status }) => (status === 'sent' ? [scheduled_at] : []));
+  const inFlightAt = deliveries.rows.flatMap(({ scheduled_at, status }) => (status === 'sending' ? [scheduled_at] : []));
+  const failed = await client.query<{ at: Date | null }>("SELECT max(scheduled_at) AS at FROM reminder_deliveries WHERE account_id = $1 AND status = 'failed'", [accountId]);
+  const unanswered = sentAt.filter((sent) => !lastStudyActivityAt || sent.getTime() > lastStudyActivityAt.getTime()).length;
+  return { sentAt, inFlightAt, lastFailedAt: failed.rows[0]?.at ?? undefined, unanswered, lastStudyActivityAt };
 }
 
 /** `GET /api/account/reminder-preferences`: the learner's choice, the channels offered and the state of the deliveries. */
@@ -76,7 +83,7 @@ export async function readReminderPreferences(
   input: { readonly accountId: string; readonly services: ReminderServices; readonly limits: ReminderLimits },
 ): Promise<ReminderPreferencesSnapshot> {
   const row = await preferenceRow(client, input.accountId);
-  const { unanswered } = await unansweredReminders(client, input.accountId);
+  const { unanswered } = await reminderHistory(client, input.accountId);
   return {
     ...(row ? { enabled: row.enabled, channel: row.channel, localTime: row.local_time, timeZone: row.time_zone } : DEFAULT_PREFERENCES),
     availableChannels: await availableReminderChannels(client, input.accountId, input.services),
@@ -143,9 +150,14 @@ export async function setReminderPreferences(
     });
 }
 
-/** The learners whose reminder a job must evaluate: everyone who ever set a preference (an opt-out is checked, and sends nothing). */
+/** The learners whose reminder a job must evaluate: those who opted in. */
 export async function listReminderAccounts(client: Queryable): Promise<string[]> {
-  return (await client.query<{ account_id: string }>('SELECT account_id FROM learner_reminder_preferences ORDER BY account_id')).rows.map(({ account_id }) => account_id);
+  return (await client.query<{ account_id: string }>('SELECT account_id FROM learner_reminder_preferences WHERE enabled ORDER BY account_id')).rows.map(({ account_id }) => account_id);
+}
+
+/** Records the check of every learner who opted out, in one statement: their reminder is never sent, so it needs no job. */
+export async function recordOptedOutReminderChecks(client: Queryable, now: Date): Promise<void> {
+  await client.query('UPDATE learner_reminder_preferences SET last_checked_at = GREATEST(COALESCE(last_checked_at, $1), $1) WHERE NOT enabled', [now]);
 }
 
 /** A reminder to hand to its channel: the address stays in memory, never in a log. */
@@ -159,7 +171,7 @@ export interface ClaimedReminder {
 /**
  * Evaluates one learner's reminder now, serialized per learner so concurrent jobs and redeliveries never exceed the daily limit: the
  * check is recorded, and a delivery is claimed only when the rule allows it. The caller hands the claimed reminder to its channel and
- * then calls `finishReminderDelivery`.
+ * records a known outcome with `finishReminderDelivery`; a delivery of unknown outcome stays `sending`.
  */
 export async function claimReminder(
   pool: Pool,
@@ -186,7 +198,7 @@ export async function claimReminder(
       decision = account.deactivated_at ? { send: false, reason: 'account_inactive' } : { send: false, reason: 'not_opted_in' };
     } else {
       const available = await availableReminderChannels(client, input.accountId, input.services);
-      const { sentAt, lastStudyActivityAt } = await unansweredReminders(client, input.accountId);
+      const { sentAt, inFlightAt, lastFailedAt, lastStudyActivityAt } = await reminderHistory(client, input.accountId);
       decision = decideReminder({
         accountActive: account.deactivated_at === null,
         optedIn: true,
@@ -197,6 +209,8 @@ export async function claimReminder(
         // Only reviews the learner can actually do now count as due: never a number shown to the learner.
         dueReviewCount: account.deactivated_at === null ? (await readReviewQueue(client, input.accountId, input.now)).items.length : 0,
         sentAt,
+        inFlightAt,
+        lastFailedAt,
         lastStudyActivityAt,
       }, input.now, input.limits);
     }
