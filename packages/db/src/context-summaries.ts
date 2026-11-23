@@ -138,7 +138,8 @@ export async function readSummarySources(client: Queryable, input: { projectId: 
   const cited = await readAttachmentsById(client, input.projectId, [...new Set(entries.rows.flatMap((row) => citedAttachmentIds(row.citations)))]);
   const blocks = ids.length === 0 ? [] : (await client.query<{ entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { choice?: number } | null }>(
     `SELECT b.entry_id, b.type, b.content, b.semantic_summary, e.value FROM tutor_blocks b
-     LEFT JOIN LATERAL (SELECT value FROM artifact_events WHERE artifact_id = b.id AND kind = 'prediction_chosen' ORDER BY version DESC LIMIT 1) e ON true
+     LEFT JOIN LATERAL (SELECT value FROM artifact_events WHERE artifact_id = b.id AND kind = 'prediction_chosen'
+       AND presentation_session_id = b.session_id ORDER BY version DESC LIMIT 1) e ON true
      WHERE b.entry_id = ANY($1::uuid[]) ORDER BY b.id`, [ids])).rows;
   return entries.rows.map((row) => {
     const own = attachments.get(row.id) ?? [];

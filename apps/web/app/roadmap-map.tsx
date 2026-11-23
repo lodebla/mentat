@@ -117,11 +117,16 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
     setView('resume');
   }, [resume]);
   // The study view opens on the node the confirmed focus shows at the requested version; a different confirmed outcome drops the request.
+  // A change asked from the detail keeps its outcome readable there: the study view shows it, and any later outcome of the same attempt.
+  const studyOutcome = useRef<symbol | undefined>(undefined);
   useEffect(() => {
     if (!study || snapshot.focus.activationVersion < study.atVersion) return;
     onStudyHandled?.();
-    if (snapshot.focus.activationVersion === study.atVersion && active === study.nodeId) setView('study');
-  }, [active, onStudyHandled, snapshot.focus.activationVersion, study]);
+    if (snapshot.focus.activationVersion !== study.atVersion || active !== study.nodeId) return;
+    studyOutcome.current = choiceAttempt.current;
+    setNextStatus({ busy: false, message: choice.message });
+    setView('study');
+  }, [active, choice.message, onStudyHandled, snapshot.focus.activationVersion, study]);
   useEffect(() => {
     choiceAttempt.current = undefined;
     setChoice({ busy: false, message: '' });
@@ -161,6 +166,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
   }
   function leaveStudy() {
     nextCommand.current = undefined;
+    studyOutcome.current = undefined;
     setNextStatus({ busy: false, message: '' });
     setView('project');
   }
@@ -221,7 +227,8 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
     choiceAttempt.current = attempt;
     setChoice({ busy: true, message: '' });
     const showOutcome = (message: string) => {
-      if (choiceAttempt.current === attempt) setChoice({ busy: false, message });
+      if (studyOutcome.current === attempt) setNextStatus({ busy: false, message });
+      else if (choiceAttempt.current === attempt) setChoice({ busy: false, message });
     };
     let confirmed = false;
     void onChoose(nodeId, access, inNextChoice ? nextChoice : undefined, (message) => {

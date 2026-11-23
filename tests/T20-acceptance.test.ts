@@ -193,13 +193,14 @@ async function sendTurn(
   sessionId: string,
   text: string,
   calls: readonly ScriptedCall[][],
+  expectedActivationVersion = 1,
 ): Promise<void> {
   const firstRequest = tutorRequests.length;
   tutorScripts.push(...calls);
   await account.sendTutorMessage(projectId, {
     commandId: newCommandId(),
     sessionId,
-    expectedActivationVersion: 1,
+    expectedActivationVersion,
     text,
   });
   await expect.poll(() => tutorRequests.length - firstRequest).toBe(calls.length);
@@ -475,5 +476,82 @@ describe('T20 acceptance: il riuso resta autorizzato e le segnalazioni escludono
     const erased = JSON.stringify(await client.getProject(projectId)) + JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 100));
     expect(erased).not.toContain(REPORT_TEXT);
     expect(erased).not.toContain(original.artifactId);
+  });
+
+  // FIXT20: the state of a block (chosen prediction, reached step) belongs to the session that shows it.
+  it('un blocco riusato in un’altra sessione non porta con sé la previsione scelta né i passi raggiunti', async () => {
+    const { projectId, sessionId } = await startStudy(client, 'Riuso di blocchi interattivi');
+    const options = ['Nessuno', 'Circa 200 ms', 'Diversi secondi'];
+    const predict = { type: 'predict', question: 'Quanto ritardo vedrà la replica?', options, reveal: { text: 'La replica resta indietro di circa 200 ms.' } };
+    const steps = { type: 'steps', steps: [{ text: 'Il primario riceve la scrittura.' }, { text: 'La replica applica il log.' }] };
+    const entryArtifact = async (message: string) => {
+      await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.some((entry) => entry.text === message) ?? false).toBe(true);
+      return (await client.getProject(projectId)).conversation!.entries.find((entry) => entry.text === message)!.artifacts![0]!;
+    };
+    await sendTurn(client, projectId, sessionId, 'Fammi prevedere.', [[{ name: 'artifact', args: { conceptId: 'node-a', intent: 'Prevedere', presentation: { message: 'Prevedi il ritardo.' }, artifact: predict } }]]);
+    await sendTurn(client, projectId, sessionId, 'Spiegami a passi.', [[{ name: 'artifact', args: { conceptId: 'node-a', intent: 'Spiegare', presentation: { message: 'Seguiamo i passi.' }, artifact: steps } }]]);
+    const predictBlock = await entryArtifact('Prevedi il ritardo.');
+    const stepsBlock = await entryArtifact('Seguiamo i passi.');
+    await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: predictBlock.artifactId, choice: 2 });
+    await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: stepsBlock.artifactId, step: 2 });
+    expect(await entryArtifact('Prevedi il ritardo.')).toMatchObject({ choice: 2 });
+    expect(await entryArtifact('Seguiamo i passi.')).toMatchObject({ step: 2 });
+
+    // A new session on the same node reuses both blocks: they appear as never touched.
+    const second = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-a' })).refs.sessionId!;
+    expect(second).not.toBe(sessionId);
+    await sendTurn(client, projectId, second, 'Riprendi la previsione.', [
+      [{ name: 'list_artifacts', args: { conceptId: 'node-a' } }],
+      [{ name: 'artifact', args: { conceptId: 'node-a', intent: 'Riusare la previsione', presentation: { message: 'Prevedi di nuovo.' }, artifact: { artifactId: predictBlock.artifactId, version: predictBlock.artifactVersion } } }],
+    ], 2);
+    await sendTurn(client, projectId, second, 'Riprendi i passi.', [
+      [{ name: 'artifact', args: { conceptId: 'node-a', intent: 'Riusare i passi', presentation: { message: 'Ripercorriamo i passi.' }, artifact: { artifactId: stepsBlock.artifactId, version: stepsBlock.artifactVersion } } }],
+    ], 2);
+    const reusedPredict = await entryArtifact('Prevedi di nuovo.');
+    expect(reusedPredict).toMatchObject({ artifactId: predictBlock.artifactId, type: 'predict' });
+    expect(reusedPredict).not.toHaveProperty('choice');
+    expect(reusedPredict).not.toHaveProperty('reveal');
+    const reusedSteps = await entryArtifact('Ripercorriamo i passi.');
+    expect(reusedSteps).toMatchObject({ artifactId: stepsBlock.artifactId, type: 'steps' });
+    expect(reusedSteps).not.toHaveProperty('step');
+    const nextTurn = tutorRequests.length;
+    await sendTurn(client, projectId, second, 'Che cosa ho scelto finora?', [[{ name: 'explain', args: { conceptId: 'node-a', intent: 'Rispondere', presentation: { message: 'Non hai ancora scelto in questa sessione.' } } }]], 2);
+    expect(tutorRequests[nextTurn]).not.toContain(`Hai scelto: ${options[1]}`);
+
+    // The prediction is still open here, and the choice made here does not reach the first session.
+    expect(await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: predictBlock.artifactId, choice: 1 })).toMatchObject({ choice: 1 });
+    expect(await entryArtifact('Prevedi di nuovo.')).toMatchObject({ choice: 1 });
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 2, nodeId: 'node-a', sessionId });
+    expect(await entryArtifact('Prevedi il ritardo.')).toMatchObject({ choice: 2 });
+    expect(await entryArtifact('Seguiamo i passi.')).toMatchObject({ step: 2 });
+  });
+
+  // FIXT20: reports and missed displays reach the next turn however many other interactions follow them.
+  it('passa al Tutor la segnalazione anche dopo più di trenta interazioni successive', async () => {
+    const { projectId, sessionId } = await startStudy(client, 'Segnalazione fra molte interazioni');
+    generatedArtifacts.push(originalDiagram);
+    await sendTurn(client, projectId, sessionId, 'Mostrami il diagramma.', [[{ name: 'explain', args: {
+      conceptId: 'node-a', intent: 'Mostrare il flusso', presentation: { message: 'Ecco il flusso.', artifacts: [{ type: 'diagram', goal: 'Mostra il flusso della replica' }] },
+    } }]]);
+    await expect.poll(async () => artifactWithSummary(await client.getProject(projectId), ORIGINAL_SUMMARY), { timeout: 15_000 }).toMatchObject({ status: 'ready' });
+    const original = artifactWithSummary(await client.getProject(projectId), ORIGINAL_SUMMARY)!;
+    const reported = await postProjectCommand(projectId, 'record_artifact_interaction', {
+      commandId: newCommandId(), artifactId: original.artifactId, version: original.artifactVersion, kind: 'report', value: { reason: 'wrong', text: REPORT_TEXT },
+    });
+    expect(reported.ok, await reported.clone().text()).toBe(true);
+
+    await sendTurn(client, projectId, sessionId, 'Spiegami a passi.', [[{ name: 'artifact', args: {
+      conceptId: 'node-a', intent: 'Spiegare', presentation: { message: 'Passo per passo.' },
+      artifact: { type: 'steps', steps: [{ text: 'Il primario riceve la scrittura.' }, { text: 'La replica applica il log.' }] },
+    } }]]);
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.some((entry) => entry.text === 'Passo per passo.') ?? false).toBe(true);
+    const block = (await client.getProject(projectId)).conversation!.entries.find((entry) => entry.text === 'Passo per passo.')!.artifacts![0]!;
+    for (let index = 0; index < 31; index += 1) {
+      await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, step: (index % 2) + 1 });
+    }
+
+    const nextTurn = tutorRequests.length;
+    await sendTurn(client, projectId, sessionId, 'Continuiamo.', [[{ name: 'explain', args: { conceptId: 'node-a', intent: 'Continuare', presentation: { message: 'Continuiamo.' } } }]]);
+    expect(tutorRequests[nextTurn]).toContain(REPORT_TEXT);
   });
 });
