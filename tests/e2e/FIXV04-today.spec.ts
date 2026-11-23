@@ -167,6 +167,10 @@ test('the second tab keeps the latest plan it read and names «Riprendi» as it 
   await expect(otherToday.getByRole('heading', { name: 'Oggi', exact: true })).toBeVisible();
   await expect(other.getByRole('region', { name: 'Review di SQL ripasso' })).toBeVisible();
   await expect.poll(() => held.length).toBeGreaterThanOrEqual(2);
+  // Only «Oggi» reads the plan again when the page turns visible: one held reading is certainly its own.
+  const heldBefore = held.length;
+  await other.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect.poll(() => held.length).toBeGreaterThan(heldBefore);
 
   await review().getByRole('button', { name: 'Inizia la review · circa 1 min' }).click();
   await expect.poll(async () => (await client.getProject(projectId)).review?.mode).toBe('ordinary');
