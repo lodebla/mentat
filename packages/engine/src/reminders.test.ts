@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decideReminder, type ReminderInput } from './reminders';
+import { decideReminder, reminderMessage, type ReminderInput } from './reminders';
 
 const at = (iso: string) => new Date(iso);
 const base: ReminderInput = {
@@ -66,5 +66,20 @@ describe('decideReminder', () => {
     const one = [at('2026-11-11T17:30:00Z')];
     expect(decideReminder({ ...base, sentAt: one }, due, { maxPerDay: 1, stopAfterUnanswered: 1 })).toEqual({ send: false, reason: 'stopped_until_study' });
     expect(() => decideReminder({ ...base, localTime: '25:00' }, due)).toThrow(RangeError);
+  });
+});
+
+describe('reminderMessage', () => {
+  it('repeats the «se… allora» plan when there is one, without points, streaks or counts', () => {
+    const withPlan = reminderMessage({ returnPlan: 'Quando finisco il caffè del mattino, faccio le review', appUrl: 'https://mentat.example.test' });
+    expect(withPlan.text).toContain('Quando finisco il caffè del mattino, faccio le review');
+    expect(withPlan.text).toContain('https://mentat.example.test');
+    const withoutPlan = reminderMessage({ returnPlan: null, appUrl: null });
+    expect(withoutPlan.text).not.toContain('piano');
+    for (const message of [withPlan, withoutPlan]) {
+      const all = `${message.subject}\n${message.text}`;
+      expect(all).not.toMatch(/streak|\bpunti\b|\bpunteggio\b|arretrat/i);
+      expect(all.replace('https://mentat.example.test', '')).not.toMatch(/\d/);
+    }
   });
 });

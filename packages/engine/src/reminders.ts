@@ -81,3 +81,22 @@ export function decideReminder(input: ReminderInput, now: Date, limits: Reminder
   if (input.dueReviewCount <= 0) return { send: false, reason: 'nothing_due' };
   return { send: true, channel: input.channel, localDate: local.date };
 }
+
+export interface ReminderMessageInput {
+  /** The learner's «se… allora» plan, repeated verbatim when saved; null otherwise. */
+  readonly returnPlan: string | null;
+  /** Where the instance is reachable, when configured. */
+  readonly appUrl: string | null;
+}
+
+/**
+ * The words of a review reminder, the same on every channel: an invitation, the learner's own plan when there is one, and the way to
+ * change it. Never points, streaks, the number of reviews or a backlog.
+ */
+export function reminderMessage(input: ReminderMessageInput): { readonly subject: string; readonly text: string } {
+  const lines = ['Ci sono delle review pronte per te su Mentat: bastano pochi minuti.'];
+  if (input.returnPlan) lines.push('', `Il tuo piano: ${input.returnPlan}`);
+  if (input.appUrl) lines.push('', `Apri Mentat: ${input.appUrl}`);
+  lines.push('', "Hai scelto tu questo promemoria: puoi cambiarne l'ora o disattivarlo dalle impostazioni dell'account.");
+  return { subject: 'Le tue review su Mentat', text: `${lines.join('\n')}\n` };
+}
