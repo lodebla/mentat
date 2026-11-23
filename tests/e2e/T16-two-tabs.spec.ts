@@ -120,7 +120,8 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     await second.getByRole('button', { name: 'Subquery: disponibile' }).click();
     await second.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect.poll(activeNodes).toEqual(['subquery']);
-    await second.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Indietro', exact: true }).click();
+    // R13: «Studia questo nodo» opened the study view of the new node.
+    await second.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Indietro al progetto' }).click();
     await expect(page.getByRole('alert').filter({ hasText: 'La sessione è passata a Subquery in un’altra scheda.' })).toBeVisible();
     await expect(composer(page)).toBeDisabled();
     await expect(send(page)).toBeDisabled();
@@ -143,9 +144,8 @@ test('two tabs mirror one conversation: streaming, queue, notice with read-only 
     await page.getByRole('button', { name: /^Join: / }).click();
     await page.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect.poll(activeNodes).toEqual(['joins']);
-    await page.getByRole('dialog', { name: 'Vista del percorso' }).getByRole('button', { name: 'Indietro', exact: true }).click();
+    // R13: the resumed node opens its study view at once.
     await expect.poll(async () => (await client.getProject(projectId)).focus.activeSessionId).toBe(first.refs.sessionId);
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
     await expect(chat1.getByRole('separator')).toContainText(/^Ripresa · sospesa il /);
     await expect(chat1.getByText('Riprendiamo da dove eravamo.', { exact: true })).toBeVisible();
     await expect(chat1.getByText('in coda', { exact: true })).toHaveCount(0);
