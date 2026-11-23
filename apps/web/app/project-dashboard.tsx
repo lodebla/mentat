@@ -256,6 +256,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       || event.type === 'repository_update_accepted'
       || event.type === 'repository_update_completed'
       || event.type === 'repository_update_failed'
+      || event.type === 'repository_references_refreshed'
+      || event.type === 'repository_reference_refresh_failed'
       || event.type === 'repository_credential_disconnected'
       || event.type === 'repository_credential_connected'
       || event.type === 'performances_confirmed'
@@ -303,12 +305,17 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         setMessage('Il repository si è spostato. Scegli se usare il nuovo indirizzo.');
       } else if (event.type === 'repository_import_failed') {
         setMessage(learnerError(event.data.repositoryImport?.errorCode, event.data.repositoryImport?.message));
+      } else if (event.type === 'repository_import_cancelled' && event.data.repositoryUpdate?.operation === 'exclusions'
+        && event.data.repositoryUpdate.updateId === event.refs.repositoryImportId) {
+        setMessage('Applicazione delle esclusioni annullata dal learner.');
       } else if (event.type === 'repository_import_cancelled') {
         setMessage(event.data.repositoryImport?.message ?? 'Importazione annullata dal learner.');
       } else if (event.type === 'repository_update_accepted') {
         setMessage('Aggiornamento del repository accettato.');
       } else if (event.type === 'repository_update_completed' || event.type === 'repository_update_failed') {
         setMessage((event.data.repositoryUpdate?.message ?? 'Aggiornamento del repository concluso.').replaceAll('`', ''));
+      } else if (event.type === 'repository_reference_refresh_failed') {
+        setMessage('Non è stato possibile verificare i nuovi riferimenti. Il resoconto della copia resta disponibile.');
       } else if (event.type === 'performances_confirmed') {
         setMessage('Prestazioni confermate.');
       } else if (event.type === 'performance_proposal_accepted') {
@@ -1059,7 +1066,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                           <RepositoryUpdate
                             snapshot={snapshot}
                             client={client}
-                            onAccepted={(receipt) => { setMessage('Aggiornamento accettato. Attendo la conferma del worker.'); subscribeProject(receipt.projectId, receipt.seq - 1); }}
+                            onAccepted={(receipt) => {
+                              setMessage(receipt.status === 'completed' ? 'Annullamento registrato.' : 'Aggiornamento accettato. Attendo la conferma del worker.');
+                              subscribeProject(receipt.projectId, receipt.seq - 1);
+                            }}
                           />
                         )}
                         <p>

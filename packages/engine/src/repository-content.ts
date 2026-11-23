@@ -25,6 +25,7 @@ export type RepositoryExclusionReason =
   | 'anomalous-path'
   | 'git-internal-path'
   | 'excluded-directory'
+  | 'excluded-path'
   | 'alias-cycle'
   | 'alias-chain-too-long'
   | 'alias-outside-repository'
@@ -57,7 +58,7 @@ export type IncludedRepositoryAlias = {
 export type IncludedRepositoryEntry = IncludedRepositoryFile | IncludedRepositoryAlias;
 
 export interface RepositoryContentImportOptions {
-  /** A slash-containing value selects one path; a bare name selects that directory anywhere. */
+  /** Exact files and directories; a bare name also selects directories with that name anywhere. */
   excludedPaths?: readonly string[];
 }
 
@@ -185,13 +186,10 @@ function addDirectoryCandidate(candidates: Map<string, DirectoryCandidate>, raw:
   if (!candidates.has(key)) candidates.set(key, { raw, path: parsePath(raw), depth });
 }
 
-function findExcludedDirectory(path: ParsedPath, exclusions: readonly string[]): boolean {
+function findExcludedDirectory(path: ParsedPath, exclusions: ReadonlySet<string>): boolean {
   const { value, components } = path;
-  if (value === undefined || components === undefined) return false;
-  return exclusions.some((excludedPath) => {
-    if (excludedPath.includes('/')) return value === excludedPath;
-    return components.at(-1) === excludedPath;
-  });
+  const basename = components?.at(-1);
+  return value !== undefined && (exclusions.has(value) || (basename !== undefined && exclusions.has(basename)));
 }
 
 function validateFile(bytes: Uint8Array): { text: string; lineCount: number } | { reason: RepositoryExclusionReason } {
@@ -277,7 +275,7 @@ export function importRepositoryContent(
     if (entry.kind === 'directory') addDirectoryCandidate(directories, entry.path, depth);
   }
 
-  const exclusions = options.excludedPaths ?? DEFAULT_REPOSITORY_EXCLUSIONS;
+  const exclusions = new Set(options.excludedPaths ?? DEFAULT_REPOSITORY_EXCLUSIONS);
   const excluded: ExcludedRepositoryEntry[] = [];
   const excludedRootKeys = new Set<string>();
   const excludedRootPaths = new Set<string>();
@@ -308,6 +306,12 @@ export function importRepositoryContent(
       continue;
     }
     if (entry.kind === 'directory' || path.value === undefined) continue;
+
+    if (exclusions.has(path.value)) {
+      excluded.push({ path: path.display, reason: 'excluded-path' });
+      nodes.set(path.value, { kind: 'excluded' });
+      continue;
+    }
 
     if (entry.kind === 'oversized') {
       excluded.push({ path: path.display, reason: 'file-too-large' });

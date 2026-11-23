@@ -2,6 +2,7 @@ import type {
   ProjectSnapshot,
   ProjectSummary,
   RepositoryImportCounts,
+  RepositoryChangeReport,
   RepositoryImportReport,
   RepositoryImportState,
   RepositoryReference,
@@ -33,6 +34,8 @@ interface ProjectSnapshotRow {
   snapshot_created_at: Date | null;
   snapshot_counts: RepositoryImportCounts | null;
   snapshot_report: RepositoryImportReport | null;
+  snapshot_excluded_paths: string[] | null;
+  snapshot_change_report: RepositoryChangeReport | null;
   import_id: string | null;
   import_status: string | null;
   import_url: string | null;
@@ -47,6 +50,7 @@ interface ProjectSnapshotRow {
   update_previous_commit: string | null;
   update_new_commit: string | null;
   update_available_references: RepositoryReference[] | null;
+  update_reapply_exclusions: boolean | null;
   update_error_code: string | null;
   update_message: string | null;
   update_requested_at: Date | null;
@@ -131,12 +135,14 @@ export async function readProjectSnapshot(
               snapshot.id AS snapshot_id, snapshot.commit_id AS snapshot_commit, snapshot.ref AS snapshot_ref,
               snapshot.created_at AS snapshot_created_at, snapshot.counts AS snapshot_counts,
               snapshot.import_report AS snapshot_report,
+              snapshot.excluded_paths AS snapshot_excluded_paths, snapshot.change_report AS snapshot_change_report,
               latest.id AS import_id, latest.status AS import_status, latest.url AS import_url,
               latest.reference AS import_reference, latest.available_references AS import_available_references,
               latest.redirect_url AS import_redirect_url, latest.error_code AS import_error_code,
               latest.message AS import_message,
               latest_update.id AS update_id, latest_update.status AS update_status, latest_update.reference AS update_reference,
               latest_update.previous_commit AS update_previous_commit, latest_update.new_commit AS update_new_commit,
+              latest_update.reapply_exclusions AS update_reapply_exclusions,
               latest_update.available_references AS update_available_references, latest_update.error_code AS update_error_code,
               latest_update.message AS update_message, latest_update.accepted_at AS update_requested_at,
               latest_update.completed_at AS update_completed_at, performances.version AS performance_version,
@@ -228,6 +234,7 @@ export async function readProjectSnapshot(
           isPrivate: project.source_is_private ?? false,
           ...(project.source_private ? { private: true, credential: project.git_credential } : {}),
           ref: project.source_ref,
+          excludedPaths: project.snapshot_excluded_paths ?? [],
           snapshot: {
             snapshotId: project.snapshot_id,
             commit: project.snapshot_commit,
@@ -235,6 +242,8 @@ export async function readProjectSnapshot(
             createdAt: project.snapshot_created_at.toISOString(),
             counts: project.snapshot_counts,
             importReport: project.snapshot_report,
+            excludedPaths: project.snapshot_excluded_paths ?? [],
+            ...(project.snapshot_change_report ? { changeReport: project.snapshot_change_report } : {}),
           },
         }
       : null;
@@ -279,6 +288,7 @@ export async function readProjectSnapshot(
           status: updateStatus,
           reference: project.update_reference,
           previousCommit: project.update_previous_commit,
+          ...(project.update_reapply_exclusions ? { operation: 'exclusions' as const } : {}),
           newCommit: project.update_new_commit,
           availableReferences: project.update_available_references ?? [],
           ...(project.update_error_code ? { errorCode: project.update_error_code } : {}),
