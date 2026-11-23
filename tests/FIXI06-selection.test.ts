@@ -204,6 +204,7 @@ describe('FIXI06: the selection record keeps protocol 1, the tester reads old de
       if (request.status === 'verified') return keys === 'kind,quote,status' && typeof request.quote === 'string';
       return request.status === 'ignored' && keys === 'kind,quote,reason,status' && typeof request.quote === 'string';
     };
+    await answerEasily(id, ignored);
     const verified = await nextExercise(id, sessionId, 'qualcosa di più leggero', { kind: 'less_load', quote: 'qualcosa di più leggero' });
     const all = (await client.getTesterSelections(id)).selections;
     for (const exerciseOfInterest of [ignored, verified]) {
