@@ -27,8 +27,11 @@ export interface InstanceLimits {
   poolSignals: { minEvidence: number; minGapPoints: number; minRequestedOpenings: number };
   /** Hours without effective study beyond which a pause is significant (exactly at the threshold it is not), measured in UTC. */
   significantPauseHours: number;
-  /** Review reminders: at most `maxPerDay` per local day, stopped after `stopAfterUnanswered` sends without study in between. */
-  reminders: { maxPerDay: number; stopAfterUnanswered: number };
+  /**
+   * Review reminders: at most `maxPerDay` per local day, stopped after `stopAfterUnanswered` sends without study in between, tried
+   * again `retryAfterFailureMinutes` after a handover that certainly failed.
+   */
+  reminders: { maxPerDay: number; stopAfterUnanswered: number; retryAfterFailureMinutes: number };
 }
 
 export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE || new URL('../../../config/limits.json', import.meta.url)): InstanceLimits {
@@ -57,7 +60,7 @@ export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE |
     || !Number.isFinite(signals.minGapPoints) || signals.minGapPoints < 0 || signals.minGapPoints > 100) throw new Error('Invalid pool signal thresholds.');
   limits.significantPauseHours ??= 48;
   if (!Number.isFinite(limits.significantPauseHours) || (limits.significantPauseHours as number) <= 0) throw new Error('Invalid resource limit: significantPauseHours.');
-  limits.reminders = { maxPerDay: 1, stopAfterUnanswered: 3, ...(limits.reminders && typeof limits.reminders === 'object' ? limits.reminders : {}) };
+  limits.reminders = { maxPerDay: 1, stopAfterUnanswered: 3, retryAfterFailureMinutes: 15, ...(limits.reminders && typeof limits.reminders === 'object' ? limits.reminders : {}) };
   if (Object.values(limits.reminders as object).some((value) => !Number.isSafeInteger(value) || value < 1)) throw new Error('Invalid reminder limits.');
   if (!Number.isSafeInteger(limits.compactionThresholdEntries) || (limits.compactionThresholdEntries as number) < 2) throw new Error('Invalid resource limit: compactionThresholdEntries.');
   if (!Number.isSafeInteger(limits.rephraseWindowDays) || (limits.rephraseWindowDays as number) < 1) throw new Error('Invalid resource limit: rephraseWindowDays.');
