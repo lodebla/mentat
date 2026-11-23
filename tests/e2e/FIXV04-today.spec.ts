@@ -11,6 +11,14 @@ import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 // for the confirmed fact first. One minute a day: the plan proposes one 60-second review, the quick session takes the two at the head.
 test.describe.configure({ mode: 'serial' });
 
+// Markers the second tab keeps for the late readings of finding 10: how many it has parsed, and whether the older plan ever showed.
+declare global {
+  interface Window {
+    heldPlanReadings: number;
+    staleShown: boolean;
+  }
+}
+
 const TARGETS = [
   { id: 't1', conceptId: 'joins', statement: 'Riconoscere una LEFT JOIN' },
   { id: 't2', conceptId: 'joins', statement: 'Riconoscere una INNER JOIN' },
@@ -161,6 +169,16 @@ test('the second tab keeps the latest plan it read and names «Riprendi» as it 
     const response = await route.fetch();
     held.push({ route, request: route.request(), body: await response.body(), status: response.status(), headers: response.headers() });
   });
+  // The page counts the held readings it has parsed: once counted, the component has them in hand.
+  await other.addInitScript(() => {
+    const parse = Response.prototype.json;
+    window.heldPlanReadings = 0;
+    Response.prototype.json = async function json(this: Response) {
+      const value: unknown = await parse.call(this);
+      if (this.headers.get('x-fixv04-held') === '1') window.heldPlanReadings += 1;
+      return value;
+    };
+  });
   await other.goto('/');
   const otherToday = other.getByRole('region', { name: 'Oggi', exact: true });
   // «Oggi» and the project's panel are both on the page: each has asked for the plan, and both readings are held.
@@ -178,11 +196,17 @@ test('the second tab keeps the latest plan it read and names «Riprendi» as it 
   const resume = otherToday.getByRole('button', { name: 'Riprendi la review di SQL ripasso' });
   await expect(resume).toHaveText('Riprendi');
 
-  // The readings from before the start arrive now: the tab keeps the later one.
-  const delivered = held.map(({ request }) => other.waitForEvent('requestfinished', (finished) => finished === request));
-  for (const { route, body, status, headers } of held) await route.fulfill({ body, status, headers });
-  await Promise.all(delivered);
+  // The readings from before the start arrive now: the tab keeps the later one, never showing the older one even for a moment.
+  await other.evaluate(() => {
+    window.staleShown = false;
+    new MutationObserver(() => {
+      if (document.querySelector('[aria-label="Inizia la review di SQL ripasso"]')) window.staleShown = true;
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  for (const { route, body, status, headers } of held) await route.fulfill({ body, status, headers: { ...headers, 'x-fixv04-held': '1' } });
+  await expect.poll(() => other.evaluate(() => window.heldPlanReadings)).toBe(held.length);
   await other.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(await other.evaluate(() => window.staleShown)).toBe(false);
   await expect(resume).toHaveText('Riprendi');
   await expect(otherToday.getByRole('button', { name: 'Inizia la review di SQL ripasso' })).toHaveCount(0);
   await other.close();
