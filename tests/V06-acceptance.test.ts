@@ -92,6 +92,10 @@ const providerServer = createServer((request, response) => {
         targets: TARGET_IDS.map((id) => ({ id, conceptId: 'joins', revision: '1', statement: `Spiegare ${id}`, requiredLevel: 2 })),
         performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }],
       };
+    } else if (input.model === 'generator' && name === 'submit_exercise_decision') {
+      // The exercise generator itself takes the final decision after the solver's feedback (apps/worker/src/exercise-preparation.ts).
+      const preparation = JSON.parse(userText(input)) as { draft?: object };
+      output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
     } else if (input.model === 'generator') {
       const preparation = JSON.parse(userText(input)) as { itemId?: string; targetId?: string; targetRevision?: string };
       name = 'submit_exercise_draft';
@@ -99,10 +103,6 @@ const providerServer = createServer((request, response) => {
     } else if (input.model === 'solver') {
       name = 'submit_solver_feedback';
       output = { answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
-    } else if (input.model === 'reviewer') {
-      const preparation = JSON.parse(userText(input)) as { draft?: object };
-      name = 'submit_exercise_decision';
-      output = { decision: 'keep', rationale: 'Il risolutore concorda.', unresolvedSubstantialIssue: false, item: preparation.draft };
     } else {
       response.writeHead(500).end();
       return;

@@ -235,6 +235,12 @@ describe('T13: the result of a prediction, its visuals and the locked choice', (
     expect(again).toMatchObject({ choice: 2, version: 1 });
     await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: block.artifactId, choice: 1 })).rejects.toMatchObject({ status: 409 });
     expect(await blockOf(projectId, 'Scegli una volta.')).toMatchObject({ choice: 2, version: 1 });
+    // V06: the Tutor message and the first choice are effective study; a replay, a repeated locked choice or a refusal is not.
+    expect((await client.getStudyActivity()).lastStudyActivity).toMatchObject({ kind: 'artifact_interaction', projectId, occurredAt: expect.any(String) });
+    const activities = (await client.getProjectEventHistory(projectId, undefined, 100)).events
+      .flatMap((event) => (event.type === 'study_activity_recorded' ? [event] : [])).sort((left, right) => left.seq - right.seq);
+    expect(activities.map((event) => event.data.kind)).toEqual(['tutor_interaction', 'artifact_interaction']);
+    expect(activities[1]).toMatchObject({ causedBy: commandId, sessionId, refs: { artifactId: block.artifactId } });
     const database = createDatabase(environment.databaseUrl);
     try {
       expect((await database.pool.query('SELECT count(*)::int AS n FROM artifact_events WHERE artifact_id=$1', [block.artifactId])).rows[0]).toEqual({ n: 1 });
