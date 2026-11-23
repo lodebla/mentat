@@ -1,5 +1,6 @@
 import type {
-  IncludedRepositoryEntry,
+  IncludedRepositoryAlias,
+  IncludedRepositoryFile,
   RepositoryContentImportResult,
   RepositoryExclusionReason,
 } from './repository-content.js';
@@ -24,14 +25,22 @@ export type CodeRefValidation =
       lineCount?: number;
     };
 
+type ReferenceEntry = (
+  | Omit<IncludedRepositoryFile, 'bytes'>
+  | Omit<IncludedRepositoryAlias, 'bytes'>
+) & { bytes: Uint8Array | null };
+
+/** Keeps all paths for lookup; null bytes mean that a file's content was not loaded. */
+export type RepositoryReferenceSnapshot = Pick<RepositoryContentImportResult, 'excluded'> & { readonly included: readonly ReferenceEntry[] };
+
 type ResolvedCodeRef =
-  | { kind: 'file'; entry: IncludedRepositoryEntry }
+  | { kind: 'file'; entry: ReferenceEntry }
   | { kind: 'directory' }
   | { kind: 'excluded'; reason: RepositoryExclusionReason }
   | { kind: 'not-found' };
 
 function findExcludedPath(
-  snapshot: RepositoryContentImportResult,
+  snapshot: RepositoryReferenceSnapshot,
   path: string,
 ): RepositoryExclusionReason | undefined {
   let matchingPathLength = -1;
@@ -48,7 +57,7 @@ function findExcludedPath(
   return matchingReason;
 }
 
-function resolveCodeRef(snapshot: RepositoryContentImportResult, path: string): ResolvedCodeRef {
+function resolveCodeRef(snapshot: RepositoryReferenceSnapshot, path: string): ResolvedCodeRef {
   const excludedReason = findExcludedPath(snapshot, path);
   if (excludedReason !== undefined) return { kind: 'excluded', reason: excludedReason };
 
@@ -71,7 +80,7 @@ function isPositiveInteger(value: number | undefined): value is number {
 }
 
 export function validateRepositoryCodeRef(
-  snapshot: RepositoryContentImportResult,
+  snapshot: RepositoryReferenceSnapshot,
   reference: CodeRef,
 ): CodeRefValidation {
   const resolved = resolveCodeRef(snapshot, reference.path);
@@ -171,14 +180,14 @@ function findUniqueLineSequence(text: string, sequence: string): number | undefi
 }
 
 function findRenamedPath(
-  previousEntry: IncludedRepositoryEntry,
-  previousSnapshot: RepositoryContentImportResult,
-  currentSnapshot: RepositoryContentImportResult,
+  previousEntry: ReferenceEntry,
+  previousSnapshot: RepositoryReferenceSnapshot,
+  currentSnapshot: RepositoryReferenceSnapshot,
 ): string | undefined {
-  if (previousEntry.kind !== 'file') return undefined;
+  if (previousEntry.kind !== 'file' || previousEntry.bytes === null) return undefined;
   let matchingPath: string | undefined;
   for (const candidate of currentSnapshot.included) {
-    if (candidate.kind !== 'file' || !sameBytes(previousEntry.bytes, candidate.bytes)
+    if (candidate.kind !== 'file' || candidate.bytes === null || !sameBytes(previousEntry.bytes, candidate.bytes)
       || previousSnapshot.included.some(({ path }) => path === candidate.path)) continue;
     if (matchingPath !== undefined) return undefined;
     matchingPath = candidate.path;
@@ -187,8 +196,8 @@ function findRenamedPath(
 }
 
 export function compareRepositoryCodeRef(
-  previousSnapshot: RepositoryContentImportResult,
-  currentSnapshot: RepositoryContentImportResult,
+  previousSnapshot: RepositoryReferenceSnapshot,
+  currentSnapshot: RepositoryReferenceSnapshot,
   reference: CodeRef,
 ): CodeRefComparison {
   const previousValidation = validateRepositoryCodeRef(previousSnapshot, reference);
@@ -225,6 +234,7 @@ export function compareRepositoryCodeRef(
     return { status: 'changed', reference };
   }
 
+  if (previous.entry.bytes === null || current.entry.bytes === null) return { status: 'changed', reference };
   if (sameBytes(previous.entry.bytes, current.entry.bytes)) return { status: 'valid', reference };
   if (!hasLineRange(reference)) return { status: 'changed', reference };
 

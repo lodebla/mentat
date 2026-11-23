@@ -42,6 +42,13 @@ interface PendingFocusCommand {
   readonly dontKnowExerciseId?: string;
 }
 
+interface FocusAttempt {
+  readonly command: PendingFocusCommand;
+  readonly confirmation: string;
+  confirmed: boolean;
+  onConfirmation?: (message: string) => void;
+}
+
 function isPendingCommand(value: unknown): value is PendingCommand {
   if (typeof value !== 'object' || value === null) return false;
   const candidate = value as Record<string, unknown>;
@@ -152,7 +159,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [repositoryTokens, setRepositoryTokens] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [providerDisclosures, setProviderDisclosures] = useState<readonly ProviderDisclosure[] | null>(null);
   const [repositoryHistory, setRepositoryHistory] = useState<ReadonlyMap<string, { events: readonly ProjectEvent[]; nextBefore: number | null }>>(() => new Map());
-  const pendingFocusCommands = useRef(new Map<string, PendingFocusCommand>());
+  const pendingFocusCommands = useRef(new Map<string, FocusAttempt>());
   const staleFocusProjects = useRef(new Set<string>());
   const active = useRef(false);
   /** Attachments the loaded snapshots already list, or whose refresh is on its way. */
@@ -432,8 +439,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       }).catch(() => {
         if (active.current) setMessage('Ricarica il progetto per ritrovare la conversazione.');
       });
-      // The initiating tab already announces the suspended session when its command completes.
-      if (!ownFocus && !staleFocusProjects.current.has(event.projectId)) {
+      const attempt = pendingFocusCommands.current.get(event.projectId);
+      if (attempt && event.causedBy === attempt.command.commandId) {
+        attempt.confirmed = true;
+        setMessage(attempt.confirmation);
+        attempt.onConfirmation?.(attempt.confirmation);
+      } else if (!ownFocus && !staleFocusProjects.current.has(event.projectId)) {
         const activeSession = event.data.sessions.find((session) => session.sessionId === event.data.activeSessionId);
         setMessage(activeSession ? `Sessione attiva sul nodo ${activeSession.nodeId}.` : 'Sessione didattica aggiornata.');
       }
@@ -599,7 +610,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   }
 
   /** Requests a node change and resolves with the last outcome shown to the learner. */
-  async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request', dontKnowExerciseId?: string, expectedActivationVersion?: number): Promise<string> {
+  async function changeFocus(projectId: string, nodeId: string, sessionId?: string, access?: 'recommendation' | 'learner_request', dontKnowExerciseId?: string, expectedActivationVersion?: number, onConfirmation?: (message: string) => void): Promise<string> {
     const snapshot = projectSnapshots.get(projectId);
     const destinationNodeId = nodeId.trim();
     if (!snapshot || !destinationNodeId) return '';
@@ -608,30 +619,37 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     let outcome = '';
     const report = (text: string) => { outcome = text; setMessage(text); };
 
-    const previous = pendingFocusCommands.current.get(projectId);
-    const command = previous && previous.expectedActivationVersion === version && previous.nodeId === destinationNodeId && previous.sessionId === sessionId && previous.access === access && previous.dontKnowExerciseId === dontKnowExerciseId
-      ? previous
-      : {
-          commandId: newCommandId(),
-          expectedActivationVersion: version,
-          nodeId: destinationNodeId,
-          ...(sessionId ? { sessionId } : {}),
-          ...(access ? { access } : {}),
-          ...(dontKnowExerciseId ? { dontKnowExerciseId } : {}),
-        };
-    pendingFocusCommands.current.set(projectId, command);
+    let attempt = pendingFocusCommands.current.get(projectId);
+    const prior = attempt?.command;
+    if (!attempt || !prior || (expectedActivationVersion !== undefined && prior.expectedActivationVersion !== version)
+      || snapshot.focus.activationVersion > prior.expectedActivationVersion + 1
+      || prior.nodeId !== destinationNodeId || prior.sessionId !== sessionId || prior.access !== access || prior.dontKnowExerciseId !== dontKnowExerciseId) {
+      const left = snapshot.focus.sessions.find((session) => session.status === 'active');
+      const leftTitle = left ? snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === left.nodeId)?.title ?? left.nodeId : null;
+      attempt = {
+        command: {
+          commandId: newCommandId(), expectedActivationVersion: version, nodeId: destinationNodeId,
+          ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), ...(dontKnowExerciseId ? { dontKnowExerciseId } : {}),
+        },
+        confirmation: leftTitle ? `Sessione su ${leftTitle} sospesa: la ritrovi dal suo nodo.` : 'Cambio richiesto; la sessione attiva si aggiorna dal flusso del progetto.',
+        confirmed: false,
+      };
+    }
+    if (onConfirmation) attempt.onConfirmation = onConfirmation;
+    const { command } = attempt;
+    pendingFocusCommands.current.set(projectId, attempt);
     ownFocusCommands.current.add(command.commandId);
     setAway((current) => { if (!current.has(projectId)) return current; const next = new Map(current); next.delete(projectId); return next; });
     setBusy(true);
-    report(`Attivazione del nodo ${destinationNodeId}…`);
+    if (!attempt.confirmed) report(`Attivazione del nodo ${destinationNodeId}…`);
     try {
       await client.activateSession(projectId, command);
       pendingFocusCommands.current.delete(projectId);
-      const left = snapshot.focus.sessions.find((session) => session.status === 'active');
-      const leftTitle = left ? snapshot.roadmap?.proposal?.concepts.find((concept) => concept.id === left.nodeId)?.title ?? left.nodeId : null;
-      report(leftTitle ? `Sessione su ${leftTitle} sospesa: la ritrovi dal suo nodo.` : 'Cambio richiesto; la sessione attiva si aggiorna dal flusso del progetto.');
+      report(attempt.confirmation);
     } catch (error) {
-      if (error instanceof MentatApiError && error.code === 'stale') {
+      if (attempt.confirmed) {
+        report(attempt.confirmation);
+      } else if (error instanceof MentatApiError && error.code === 'stale') {
         pendingFocusCommands.current.delete(projectId);
         staleFocusProjects.current.add(projectId);
         report('Questa scheda non era aggiornata. La sessione precedente è in sola lettura; riallineamento in corso.');
@@ -963,9 +981,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
                       return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
                     }} />
-                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null} onChoose={(nodeId, access, next) => {
+                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null} onChoose={(nodeId, access, next, onConfirmation) => {
                       const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended' && session.kind === 'study');
-                      return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access, next?.dontKnowExerciseId, next?.expectedActivationVersion);
+                      return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access, next?.dontKnowExerciseId, next?.expectedActivationVersion, onConfirmation);
                     }} onReview={setReviewFocus} />
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>

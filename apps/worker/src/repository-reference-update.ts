@@ -4,20 +4,18 @@ import type { CodeCitation, RepositoryChangeReport, RepositoryReferenceChange } 
 import { createRepositoryReader, type RepositoryReader } from '@mentat/db';
 import {
   ATTACHMENTS_FOLDER, compareRepositoryCodeRef, type CodeRef, type CodeRefComparison,
-  type IncludedRepositoryEntry, type RepositoryContentImportResult, type RoadmapProposal,
+  type RepositoryContentImportResult, type RepositoryReferenceSnapshot, type RoadmapProposal,
 } from '@mentat/engine';
 
-type Copy = RepositoryContentImportResult;
-const emptyBytes = new Uint8Array();
 const keyOf = ({ path, startLine, endLine }: CodeRef): string => JSON.stringify([path, startLine, endLine]);
 
-async function previousCopy(client: PoolClient, snapshotId: string, accountId: string, refs: Iterable<CodeRef>, historicalCopies: string[] = []): Promise<Copy> {
+async function previousCopy(client: PoolClient, snapshotId: string, accountId: string, refs: Iterable<CodeRef>, historicalCopies: string[] = []): Promise<RepositoryReferenceSnapshot> {
   const paths = [...new Set(Array.from(refs, ({ path }) => path))];
-  const snapshot = await client.query<{ import_report: Omit<Copy, 'included'> }>(
+  const snapshot = await client.query<{ import_report: Omit<RepositoryContentImportResult, 'included'> }>(
     'SELECT import_report FROM repository_snapshots WHERE id=$1 AND account_id=$2', [snapshotId, accountId]);
   const report = snapshot.rows[0]?.import_report;
   if (!report) throw new Error('Previous repository copy not found.');
-  // Include just the cited paths and any byte-identical candidates needed to translate a historical rename.
+  // Keep all paths, but load content only for cited paths and historical rename candidates.
   const files = await client.query<{ path: string; alias_target_path: string | null; content: Buffer | null; text: string | null }>(
     `WITH cited_digests AS (
        SELECT digest FROM repository_snapshot_files
@@ -28,11 +26,11 @@ async function previousCopy(client: PoolClient, snapshotId: string, accountId: s
      LEFT JOIN repository_contents c ON c.account_id=f.account_id AND c.digest=f.digest
        AND (f.path=ANY($3::text[]) OR f.digest IN (SELECT digest FROM cited_digests))
      WHERE f.snapshot_id=$1 AND f.account_id=$2`, [snapshotId, accountId, paths, historicalCopies]);
-  const included = files.rows.map((row): IncludedRepositoryEntry => {
+  const included = files.rows.map((row): RepositoryReferenceSnapshot['included'][number] => {
     const text = row.text?.replace(/^\uFEFF/, '').replace(/\r(?=\n|$)/g, '') ?? '';
     let lineCount = 1;
     for (let index = text.indexOf('\n'); index !== -1; index = text.indexOf('\n', index + 1)) lineCount += 1;
-    const file = { path: row.path, bytes: row.content ?? emptyBytes, text, lineCount };
+    const file = { path: row.path, bytes: row.content, text, lineCount };
     return row.alias_target_path === null ? { ...file, kind: 'file' } : { ...file, kind: 'alias', targetPath: row.alias_target_path };
   });
   return { ...report, included };
@@ -51,7 +49,7 @@ export interface RepositoryReferenceUpdate {
 }
 
 export async function compareRepositoryReferences(client: PoolClient, input: {
-  accountId: string; projectId: string; previousSnapshotId: string; next: Copy; roadmap: RoadmapProposal | null;
+  accountId: string; projectId: string; previousSnapshotId: string; next: RepositoryContentImportResult; roadmap: RoadmapProposal | null;
 }): Promise<RepositoryReferenceUpdate> {
   const { accountId, projectId, previousSnapshotId, next, roadmap } = input;
   const attachments = await client.query<{ logical_path: string; status: string }>(

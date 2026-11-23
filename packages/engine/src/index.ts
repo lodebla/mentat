@@ -95,7 +95,7 @@ export { attachmentPlaceholder, planCompaction, renderSummaryText, summaryProse 
 export type { CompactionEntry, RelevanceNote, SummaryAttachment, SummaryAttachmentStatus, SummaryKind } from './context-summary';
 export { historyExcerpt, searchTerms } from './history-search';
 export { compareRepositoryCodeRef, validateRepositoryCodeRef } from './repository-references';
-export type { CodeRef, CodeRefComparison, CodeRefValidation } from './repository-references';
+export type { CodeRef, CodeRefComparison, CodeRefValidation, RepositoryReferenceSnapshot } from './repository-references';
 export { calculateRoadmapPatch, performanceConcepts, renewCodeLinkedTargets, validateRoadmap } from './roadmap';
 export { layoutRoadmapMap } from './roadmap-map';
 export type { MapConcept } from './roadmap-map';
