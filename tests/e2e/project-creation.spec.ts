@@ -141,7 +141,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
       seq: number;
     };
     expect(receipt).toMatchObject({ status: 'accepted', refs: { projectId: receipt.projectId }, seq: 1 });
-    await expect(page.getByRole('status')).toContainText('Comando accettato. Creazione del progetto in corso.');
+    await expect(page.getByRole('status').filter({ hasText: 'Comando accettato. Creazione del progetto in corso.' })).toContainText('Comando accettato. Creazione del progetto in corso.');
     await expect(page.getByRole('listitem')).toHaveCount(0);
 
     openProjectEvents();
@@ -197,7 +197,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     await expect(page.getByLabel('URL HTTPS del repository')).toHaveValue(movedRepositoryUrl);
     expect(importCommands).toHaveLength(0);
     await repositoryPanel.getByRole('button', { name: 'Importa repository' }).click();
-    await expect(page.getByRole('status')).toContainText('Importazione accettata.');
+    await expect(page.getByRole('status').filter({ hasText: 'Importazione accettata.' })).toContainText('Importazione accettata.');
     expect(importCommands).toHaveLength(1);
     expect(importCommands[0]?.url).toBe(movedRepositoryUrl);
     await page.unroute(`**/api/projects/${receipt.projectId}`);
@@ -249,7 +249,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
     expect([pageResponse.status(), mirrorResponse.status()].sort()).toEqual([200, 409]);
     const winnerNode = pageResponse.status() === 200 ? 'node-b' : 'node-c';
     const losingPage = pageResponse.status() === 409 ? page : mirrorPage;
-    await expect(losingPage.getByRole('status')).toContainText('Questa scheda non era aggiornata.');
+    await expect(losingPage.getByRole('status').filter({ hasText: 'Questa scheda non era aggiornata.' })).toContainText('Questa scheda non era aggiornata.');
     await expect(page.getByTestId(focusVersionTestId)).toHaveText('2');
     await expect(mirrorPage.getByTestId(focusVersionTestId)).toHaveText('2');
     await expect(page.getByTestId(activeFocusTestId)).toContainText(winnerNode);
