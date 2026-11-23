@@ -40,6 +40,8 @@ let providerMode: 'initial' | 'commit' | 'exclusions' | 'artifact-race' = 'initi
 const refreshInputs: string[] = [];
 const artifactInputs: string[] = [];
 const tutorInputs: string[] = [];
+const LIST_UPDATED_ARTIFACTS = 'Elenca i diagrammi con i riferimenti aggiornati.';
+type ProviderInput = { model: string; tools?: { function: { name: string } }[]; messages: { role: string; content: unknown }[] };
 const ARTIFACT_B = 'snapshotB_05c8';
 const ARTIFACT_C = 'snapshotC_739b';
 let heldArtifact: { entered: boolean; release: PromiseWithResolvers<void> } | undefined;
@@ -95,7 +97,7 @@ const provider = createServer((request, response) => {
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
   request.on('end', async () => {
-    const input = JSON.parse(body) as { model: string; tools?: { function: { name: string } }[] };
+    const input: ProviderInput = JSON.parse(body);
     const toolNames = (input.tools ?? []).map((tool) => tool.function.name);
     let call: { name: string; args: object };
     if (input.model === 'roadmap-model' && toolNames.includes('refresh_repository_references')) {
@@ -121,7 +123,11 @@ const provider = createServer((request, response) => {
       }
     } else if (input.model === 'tutor-model' && toolNames.includes('explain')) {
       tutorInputs.push(body);
-      call = providerMode === 'exclusions'
+      call = body.includes(LIST_UPDATED_ARTIFACTS)
+        ? input.messages.some(({ role }) => role === 'tool')
+          ? { name: 'explain', args: { conceptId: 'changed', intent: 'Elencare', presentation: { message: 'Ho controllato i diagrammi disponibili.' } } }
+          : { name: 'list_artifacts', args: {} }
+        : providerMode === 'exclusions'
         ? body.includes(DELETED_MARKER)
           ? { name: 'explain', args: { conceptId: 'foundation', intent: 'Spiegare', presentation: { message: 'La copia corrente contiene di nuovo il file.' } } }
           : { name: 'read_file', args: { path: EXCLUDED_PATH, startLine: 1, endLine: 1 } }
@@ -413,6 +419,15 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     });
     expect(artifactInputs[1]).toContain(CHANGED_MARKER);
     expect(artifactInputs[1]).not.toContain(PREVIOUS_FACTOR);
+
+    const firstListCall = tutorInputs.length;
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: LIST_UPDATED_ARTIFACTS });
+    await expect.poll(() => tutorInputs.length, { timeout: 20_000 }).toBe(firstListCall + 2);
+    const listed: ProviderInput = JSON.parse(tutorInputs[firstListCall + 1]!);
+    const toolResult = listed.messages.findLast(({ role }) => role === 'tool');
+    expect(toolResult).toBeDefined();
+    expect(JSON.stringify(toolResult?.content)).not.toContain(originalArtifact.artifactId);
+    expect(JSON.stringify(toolResult?.content)).toContain(activeArtifacts.find(({ replacesArtifactId }) => replacesArtifactId === originalArtifact.artifactId)!.artifactId);
 
     const patch = proposed.roadmapPatch;
     const roadmap = proposed.roadmap;
