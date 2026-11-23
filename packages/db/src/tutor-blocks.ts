@@ -83,14 +83,14 @@ async function recordDisplayOutcome(pool: Pool, input: InteractionScope & Outcom
   const { accountId, projectId, commandId, artifactId, now, kind, version } = input;
   const value = kind === 'report' ? { reason: input.value.reason, ...(input.value.text?.trim() ? { text: input.value.text.trim() } : {}) } : {};
   return runCommand(pool, { accountId, projectId, commandId, commandType: 'record_artifact_interaction', payload: { artifactId, kind, version, value }, now }, async (scope) => {
-    if (version !== ARTIFACT_CONTENT_VERSION) return { kind: 'invalid_request', message: 'This artifact version was not published.' };
-    const found = await scope.client.query<{ session_id: string; visual: boolean }>(
+    // Every published version is immutable: an outcome names the one the browser showed, even if a newer one followed.
+    const found = await scope.client.query<{ session_id: string; visual: boolean; content_version: number }>(
       `WITH active AS (
          SELECT id FROM learning_sessions WHERE project_id=$2 AND account_id=$3 AND status='active'
        ), uses AS (
          SELECT r.static_id, r.block_id FROM tutor_artifact_reuses r JOIN tutor_entries e ON e.id=r.entry_id JOIN active a ON a.id=e.session_id
        )
-       SELECT a.id AS session_id, true AS visual FROM static_artifacts s CROSS JOIN active a
+       SELECT a.id AS session_id, true AS visual, s.content_version FROM static_artifacts s CROSS JOIN active a
        WHERE s.id=$1 AND s.project_id=$2 AND s.status='ready' AND s.retired_at IS NULL
          AND (s.session_id=a.id OR EXISTS (SELECT 1 FROM uses WHERE static_id=s.id OR block_id=s.block_id))
          AND NOT EXISTS (SELECT 1 FROM tutor_blocks b WHERE b.id=s.block_id AND (
@@ -98,10 +98,11 @@ async function recordDisplayOutcome(pool: Pool, input: InteractionScope & Outcom
            OR b.type='steps' AND s.step_index IS DISTINCT FROM COALESCE((SELECT (x.value->>'step')::int-1
              FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind='step_reached' AND x.presentation_session_id=a.id ORDER BY x.version DESC LIMIT 1), 0)))
        UNION ALL
-       SELECT a.id, false FROM tutor_blocks b CROSS JOIN active a
+       SELECT a.id, false, ${ARTIFACT_CONTENT_VERSION} FROM tutor_blocks b CROSS JOIN active a
        WHERE b.id=$1 AND b.project_id=$2 AND (b.session_id=a.id OR EXISTS (SELECT 1 FROM uses WHERE block_id=b.id))`,
       [artifactId, projectId, accountId]);
     const artifact = found.rows[0];
+    if (artifact && version > artifact.content_version) return { kind: 'invalid_request', message: 'This artifact version was not published.' };
     if (!artifact) return { kind: 'not_found' };
     if (!artifact.visual && kind === 'browser_failure') return { kind: 'invalid_request', message: 'Only a graphic can fail to render.' };
     const column = artifact.visual ? 'chart_id' : 'artifact_id';
@@ -132,11 +133,11 @@ export async function recordArtifactInteraction(pool: Pool, input: InteractionSc
   const payload = input.values !== undefined ? { artifactId, values: input.values } : input.choice !== undefined ? { artifactId, choice: input.choice } : { artifactId, step: input.step };
   return runCommand(pool, { accountId, projectId, commandId, commandType: 'record_artifact_interaction', payload, now }, async (scope) => {
     let sessionId: string;
-    let event: { column: 'artifact_id' | 'chart_id'; kind: 'step_reached' | 'controls_set' | 'prediction_chosen'; value: object } | { existing: number };
+    let event: { column: 'artifact_id' | 'chart_id'; kind: 'step_reached' | 'controls_set' | 'prediction_chosen'; value: object; contentVersion: number } | { existing: number };
     if (input.values !== undefined) {
       // The visuals of a prediction's result are not reachable before its choice.
-      const chart = await scope.client.query<{ session_id: string; type: string; status: string; fixed_fallback: boolean; controls: StoredControl[] | null }>(
-        `SELECT a.id AS session_id, s.type, s.status, s.fixed_fallback, s.controls FROM static_artifacts s
+      const chart = await scope.client.query<{ session_id: string; type: string; status: string; fixed_fallback: boolean; controls: StoredControl[] | null; content_version: number }>(
+        `SELECT a.id AS session_id, s.type, s.status, s.fixed_fallback, s.controls, s.content_version FROM static_artifacts s
          JOIN learning_sessions a ON a.project_id=s.project_id AND a.account_id=$3 AND a.status='active'
          WHERE s.id=$1 AND s.project_id=$2 AND (s.session_id=a.id OR EXISTS (
            SELECT 1 FROM tutor_artifact_reuses r JOIN tutor_entries e ON e.id=r.entry_id
@@ -154,7 +155,7 @@ export async function recordArtifactInteraction(pool: Pool, input: InteractionSc
       const problem = controlValuesProblem(row.controls, input.values);
       if (problem) return { kind: 'invalid_request', message: problem };
       sessionId = row.session_id;
-      event = { column: 'chart_id', kind: 'controls_set', value: { values: input.values } };
+      event = { column: 'chart_id', kind: 'controls_set', value: { values: input.values }, contentVersion: row.content_version };
     } else {
       const block = await scope.client.query<{ session_id: string; type: string; steps: number | null; options: number | null; chosen: number | null; chosen_version: number | null }>(
         `SELECT a.id AS session_id, b.type, jsonb_array_length(b.content->'steps') AS steps, jsonb_array_length(b.content->'options') AS options,
@@ -171,20 +172,20 @@ export async function recordArtifactInteraction(pool: Pool, input: InteractionSc
         if (row.type !== 'predict' || row.options === null) return { kind: 'invalid_request', message: 'Only a prediction records a choice.' };
         if (input.choice > row.options) return { kind: 'invalid_request', message: `The prediction has ${row.options} options.` };
         if (row.chosen !== null && row.chosen !== input.choice) return { kind: 'conflict', conflictType: 'prediction_locked', factId: artifactId, message: 'The prediction was already chosen and cannot be changed.' };
-        event = row.chosen === null ? { column: 'artifact_id', kind: 'prediction_chosen', value: { choice: input.choice } } : { existing: row.chosen_version! };
+        event = row.chosen === null ? { column: 'artifact_id', kind: 'prediction_chosen', value: { choice: input.choice }, contentVersion: ARTIFACT_CONTENT_VERSION } : { existing: row.chosen_version! };
       } else {
         if (row.type !== 'steps' || row.steps === null) return { kind: 'invalid_request', message: 'Only step blocks record a reached step.' };
         if (input.step > row.steps) return { kind: 'invalid_request', message: `The block has ${row.steps} steps.` };
-        event = { column: 'artifact_id', kind: 'step_reached', value: { step: input.step } };
+        event = { column: 'artifact_id', kind: 'step_reached', value: { step: input.step }, contentVersion: ARTIFACT_CONTENT_VERSION };
       }
     }
     let version: number;
     if ('existing' in event) version = event.existing;
     else {
       const recorded = await scope.client.query<{ version: number }>(
-        `INSERT INTO artifact_events (id, ${event.column}, project_id, version, kind, value, created_at, presentation_session_id)
-         SELECT $1, $2, $3, COALESCE(max(version),0)+1, $6::text, $4::jsonb, $5, $7 FROM artifact_events WHERE ${event.column}=$2 RETURNING version`,
-        [randomUUID(), artifactId, projectId, JSON.stringify(event.value), now, event.kind, sessionId]);
+        `INSERT INTO artifact_events (id, ${event.column}, project_id, version, kind, value, created_at, presentation_session_id, content_version)
+         SELECT $1, $2, $3, COALESCE(max(version),0)+1, $6::text, $4::jsonb, $5, $7, $8 FROM artifact_events WHERE ${event.column}=$2 RETURNING version`,
+        [randomUUID(), artifactId, projectId, JSON.stringify(event.value), now, event.kind, sessionId, event.contentVersion]);
       version = recorded.rows[0]!.version;
     }
     // Every recording leaves an event of the session, so a targeted erasure also reaches the command receipt.

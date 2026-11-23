@@ -7,9 +7,10 @@ interface ArtifactScope {
 }
 
 interface ArtifactReference { readonly artifactId: string; readonly version: number }
-interface ReusableRow { id: string; type: string; semantic_summary: string; static: boolean }
+interface ReusableRow { id: string; type: string; semantic_summary: string; static: boolean; version: number }
 
-// An artifact's content is immutable for its identity; repository refreshes create a new identity.
+// Tutor blocks are immutable for their identity; repository refreshes create a new identity, and «Aggiorna dati»
+// a new content version of the same chart (`static_artifacts.content_version`).
 export const ARTIFACT_CONTENT_VERSION = 1;
 
 async function reusableArtifacts(client: Pick<Pool, 'query'>, scope: ArtifactScope, artifactId?: string): Promise<ReusableRow[]> {
@@ -19,7 +20,7 @@ async function reusableArtifacts(client: Pick<Pool, 'query'>, scope: ArtifactSco
        WHERE p.account_id=$1 AND p.id=$2 AND s.node_id=$3
      ), available AS (
        SELECT a.id, CASE WHEN a.fixed_fallback THEN 'chart' ELSE a.type END AS type, a.semantic_summary,
-              true AS static, e.seq
+              true AS static, a.content_version AS version, e.seq
        FROM static_artifacts a JOIN sources s ON s.id=a.session_id JOIN tutor_entries e ON e.id=a.entry_id
        WHERE a.status='ready' AND a.retired_at IS NULL AND ($4::uuid IS NULL OR a.id=$4)
          AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.chart_id=a.id AND x.kind IN ('report','browser_failure'))
@@ -29,25 +30,25 @@ async function reusableArtifacts(client: Pick<Pool, 'query'>, scope: ArtifactSco
            WHERE c#>>'{source,attachmentId}' IS NOT NULL AND NOT EXISTS (
              SELECT 1 FROM project_attachments f WHERE f.id::text=c#>>'{source,attachmentId}' AND f.status='active'))
        UNION ALL
-       SELECT b.id, b.type, b.semantic_summary, false, e.seq
+       SELECT b.id, b.type, b.semantic_summary, false, ${ARTIFACT_CONTENT_VERSION}, e.seq
        FROM tutor_blocks b JOIN sources s ON s.id=b.session_id JOIN tutor_entries e ON e.id=b.entry_id
        WHERE ($4::uuid IS NULL OR b.id=$4)
          AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id=b.id AND x.kind IN ('report','browser_failure'))
          AND NOT EXISTS (SELECT 1 FROM jsonb_path_query(b.content, '$.steps[*].citations[*]') c
            WHERE c#>>'{source,attachmentId}' IS NOT NULL AND NOT EXISTS (
              SELECT 1 FROM project_attachments f WHERE f.id::text=c#>>'{source,attachmentId}' AND f.status='active'))
-     ) SELECT id, type, semantic_summary, static FROM available ORDER BY seq DESC, id LIMIT 30`,
+     ) SELECT id, type, semantic_summary, static, version FROM available ORDER BY seq DESC, id LIMIT 30`,
     [scope.accountId, scope.projectId, scope.conceptId, artifactId ?? null]);
   return result.rows;
 }
 
 export async function listReusableTutorArtifacts(client: Pick<Pool, 'query'>, scope: ArtifactScope) {
-  return (await reusableArtifacts(client, scope)).map((row) => ({ artifactId: row.id, version: ARTIFACT_CONTENT_VERSION, type: row.type, semanticSummary: row.semantic_summary }));
+  return (await reusableArtifacts(client, scope)).map((row) => ({ artifactId: row.id, version: row.version, type: row.type, semanticSummary: row.semantic_summary }));
 }
 
 async function reusableReference(client: Pick<Pool, 'query'>, scope: ArtifactScope, reference: ArtifactReference): Promise<ReusableRow | undefined> {
-  if (reference.version !== ARTIFACT_CONTENT_VERSION) return undefined;
-  return (await reusableArtifacts(client, scope, reference.artifactId))[0];
+  const found = (await reusableArtifacts(client, scope, reference.artifactId))[0];
+  return found?.version === reference.version ? found : undefined;
 }
 
 export async function canReuseTutorArtifact(client: Pick<Pool, 'query'>, scope: ArtifactScope, reference: ArtifactReference): Promise<boolean> {
