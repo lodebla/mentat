@@ -217,7 +217,9 @@ describe('I15 acceptance: un caso contestato diventa riferimento solo dopo una v
     // Not eligible: an exercise with a clarification, and one whose item was retired `manual`.
     const clarified = await exercise(admin, own);
     await admin.client.askExerciseClarification(own.projectId, { commandId: newCommandId(), exerciseId: clarified, question: 'Che cosa intendi per cliente?', draft: '' });
-    await expect.poll(async () => JSON.stringify(await admin.client.getExercise(own.projectId, clarified)), { timeout: 60_000 }).toContain('Che cosa intendi per cliente?');
+    // The answer can only follow the Tutor's explanation: a pending clarification refuses it.
+    await expect.poll(async () => (await admin.client.getExercise(own.projectId, clarified)).clarifications?.[0], { timeout: 60_000 })
+      .toMatchObject({ question: 'Che cosa intendi per cliente?', status: 'explained' });
     await answered(admin, own, clarified);
     const retired = await exercise(admin, own);
     await answered(admin, own, retired);
