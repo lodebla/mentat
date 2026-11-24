@@ -34,7 +34,7 @@ describe('personal data minimization (controlled cases)', () => {
   });
 
   it('in doubt removes a capitalized word inside a sentence: a technology or a place goes too (accepted false positive)', () => {
-    expect(minimizePersonalData('Studio Python a Roma')).toBe('Studio [nome] a [nome]');
+    expect(minimizePersonalData('Studio con Python a Roma')).toBe('Studio con [nome] a [nome]');
   });
 
   it('declares its limits: a lower-case name and a name opening a sentence without a cue are not recognized', () => {
