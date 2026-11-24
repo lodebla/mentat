@@ -35,6 +35,7 @@ describe('reference cases of the Reviewer (I15)', () => {
     expect(labelReferenceCase(['c1', 'c2'], [], label([{ id: 'c1', met: true }]))).toMatchObject({ status: 'rejected' });
     expect(labelReferenceCase(['c1'], [], label([{ id: 'c1', met: true }, { id: 'c1', met: false }]))).toMatchObject({ status: 'rejected' });
     expect(labelReferenceCase(['c1'], [], label([{ id: 'c1', met: true }], { labeler: '  ' }))).toMatchObject({ status: 'rejected' });
+    expect(labelReferenceCase(['c1'], [], label([{ id: 'c1', met: true }], { labeler: 'x'.repeat(121) }))).toMatchObject({ status: 'rejected', error: expect.stringContaining('120 caratteri') });
   });
 
   it('lists the categories a set still lacks', () => {
