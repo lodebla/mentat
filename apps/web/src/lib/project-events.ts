@@ -98,6 +98,9 @@ const isStoredObject = (value: unknown): value is StoredObject => value !== null
 function inCurrentShape(object: StoredObject): StoredObject {
   let next = object;
   if ('conceptId' in next && 'isOpen' in next && 'availability' in next && !('reconfirmTargetIds' in next)) next = { ...next, reconfirmTargetIds: [] };
+  if ('workId' in next && 'baseVersion' in next && 'operations' in next && (!('appliedAt' in next) || !('appliedRoadmapVersion' in next))) {
+    next = { ...next, appliedAt: next.appliedAt ?? null, appliedRoadmapVersion: next.appliedRoadmapVersion ?? null };
+  }
   if ('exerciseId' in next && 'phase' in next) {
   }
   return next;

@@ -34,11 +34,6 @@ function objectsIn(value: unknown): JsonObject[] {
  */
 const KNOWN_UNREADABLE: readonly { readonly id: string; readonly reference: string; holds(data: unknown): boolean }[] = [
   {
-    id: 'CORPUS-2',
-    reference: 'R10 (718b6122) requires roadmapPatch.appliedAt and appliedRoadmapVersion: snapshot copies stored from R08 to T16 lack them',
-    holds: (data) => objectsIn(data).some((object) => isObject(object.roadmapPatch) && !('appliedAt' in object.roadmapPatch)),
-  },
-  {
     id: 'CORPUS-3',
     reference: 'E10 (252126c8) requires failure.message and failure.retryLabel in the error view: exercise views stored from F14 to E11 hold failure { reason } only',
     holds: (data) => objectsIn(data).some((object) => object.phase === 'error' && isObject(object.failure) && !('message' in object.failure)),
