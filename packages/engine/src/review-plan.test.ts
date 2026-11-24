@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composeReviewPlan, conceptPrerequisites, QUICK_REVIEW_SECONDS, reviewPlanDay, selectContinuationReview, selectQuickReview } from './index.js';
+import { composeReviewPlan, conceptPrerequisites, QUICK_REVIEW_SECONDS, REENTRY_SAMPLE_SECONDS, reviewPlanDay, selectContinuationReview, selectQuickReview } from './index.js';
 import type { ReviewPlanCandidate, ReviewPlanItem } from './index.js';
 
 const now = new Date('2026-03-10T09:00:00.000Z');
@@ -190,6 +190,34 @@ describe('composeReviewPlan at a return after a significant pause (V07)', () => 
     });
     expect(plan.items.map(({ targetId }) => targetId)).toEqual(['m1']);
     expect(plan.samplesWithoutItem).toEqual([{ projectId: 'p', targetId: 'z1', targetRevision: '1', conceptId: 'basics', level: 2, recallOnly: true }]);
+  });
+
+  it('asks Exercises only for the samples the budget lets in: a sample without an item takes the place of the shortest ready estimate', () => {
+    const plan = composeReviewPlan({
+      now, timeZone: null, budgetSeconds: 120, reservedSeconds: 0,
+      reentry: { projectId: 'p', prerequisiteConceptIds: [] },
+      candidates: [
+        candidate('p', 'a1', { ...equal, conceptId: 'alpha', estimatedDurationSeconds: null }),
+        candidate('p', 'b1', { ...equal, conceptId: 'beta', estimatedDurationSeconds: 45 }),
+        candidate('p', 'c1', { ...equal, conceptId: 'gamma', estimatedDurationSeconds: null }),
+        candidate('p', 'd1', { ...equal, conceptId: 'delta', estimatedDurationSeconds: null }),
+      ],
+    });
+    // a1 (45 s placed) + b1 (45 s) fit 120 s; c1 and d1 would not: no generation is asked for them.
+    expect(plan.items.map(({ targetId }) => targetId)).toEqual(['b1']);
+    expect(plan.samplesWithoutItem.map(({ targetId }) => targetId)).toEqual(['a1']);
+    expect(plan.need.find((entry) => entry.targetId === 'a1')).toMatchObject({ plannable: false, proposed: false });
+  });
+
+  it('places a sample at REENTRY_SAMPLE_SECONDS when no ready item gives an estimate', () => {
+    const plan = composeReviewPlan({
+      now, timeZone: null, budgetSeconds: 90, reservedSeconds: 0,
+      reentry: { projectId: 'p', prerequisiteConceptIds: [] },
+      candidates: ['a1', 'b1', 'c1'].map((id, index) => candidate('p', id, { ...equal, conceptId: `c${index}`, estimatedDurationSeconds: null })),
+    });
+    expect(REENTRY_SAMPLE_SECONDS).toBe(60);
+    expect(plan.items).toEqual([]);
+    expect(plan.samplesWithoutItem.map(({ targetId }) => targetId)).toEqual(['a1']);
   });
 
   it('stays within the budget left: the prerequisites first, then what still fits in the ordinary order', () => {

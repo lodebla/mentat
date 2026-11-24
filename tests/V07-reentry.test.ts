@@ -3,6 +3,8 @@
 //   readable; the return is recorded only at the learner's first access, never published afterwards by a migration or a restart.
 // - A sampled priority target with no ready item goes through the real generation and validation of Exercises, once: a `hold` gives no
 //   outcome and no new request, no other target of the concept replaces it, and the admitted item joins the same day's plan.
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -328,6 +330,36 @@ describe('V07: the return on earlier histories and the sampled item Exercises ge
     expect(ofType(history, 'review_plan_versioned').filter(({ data }) => data.trigger === 'reentry')).toHaveLength(1);
     // Waiting, generating and holding produced no outcome: the memory is the one before the pause.
     expect(await memoryOf(projectId)).toEqual(memoryBefore);
+  }, 900_000);
+
+  it('asks Exercises only for the samples the budget lets in, and never for a target held for review (E18)', async () => {
+    await start();
+    const projectId = await approvedProject('Join SQL', ROADMAP_SAMPLES);
+    for (const targetId of ['z1', 'z2', 's1', 'j1']) await passTarget(projectId, targetId);
+    await settledPool(projectId);
+    // Only z2 keeps a ready item (45 s): the samples s1, z1 and j1 have none, and s1, first in the plan, is held for review.
+    await database!.pool.query(
+      `INSERT INTO exercise_item_retirements (project_id, item_id, work_id, reason, note, target_id, target_revision, level, retired_at)
+       SELECT p.project_id, p.item_id, p.work_id, 'manual', 'Ritirato dal test', p.target_id, p.target_revision, p.level, $2
+       FROM exercise_preparations p WHERE p.project_id = $1 AND p.status = 'admitted' AND p.target_id IN ('z1', 's1', 'j1') AND p.item_id IS NOT NULL
+       ON CONFLICT DO NOTHING`, [projectId, now],
+    );
+    await database!.pool.query(
+      `INSERT INTO target_reviews (project_id, target_id, target_revision, level, chain, event_id, marked_at) VALUES ($1, 's1', '1', 2, '[]'::jsonb, $2, $3)`,
+      [projectId, randomUUID(), now],
+    );
+    await client.setReviewDuration({ commandId: newCommandId(), minutes: 1 });
+    const before = Object.fromEntries(await Promise.all(['s1', 'z1', 'j1'].map(async (id) => [id, (await preparationsOf(projectId, id)).length] as const)));
+
+    await travel(10);
+    const plan = await reviewPlan();
+    expect(plan.reentry).toMatchObject({ referenceProjectId: projectId, referenceNodeId: 'joins' });
+    // s1 takes the minute (45 s placed); z1 and j1 would pass the budget. Nothing is asked: s1 is held for review, the others do not fit.
+    expect(plan.projects).toEqual([]);
+    await reviewPlan();
+    await delay(6_000);
+    for (const id of ['s1', 'z1', 'j1']) expect((await preparationsOf(projectId, id)).length).toBe(before[id]);
+    expect((await database!.pool.query('SELECT target_id, work_id FROM review_reentry_preparations')).rows).toEqual([{ target_id: 's1', work_id: null }]);
   }, 900_000);
 
   it('records the return of a learner whose last study was in a project archived since, with no fact in that project and no reason shown', async () => {

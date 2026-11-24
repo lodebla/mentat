@@ -4,7 +4,7 @@ export { decideExplainAgain } from './explain-again';
 export type { ExplainAgainDecision, ExplainAgainInput, TrialSource } from './explain-again';
 export { orderReviewQueue, planReviewQueue, planWithinBudget } from './budget';
 export type { BudgetCandidate, BudgetPlan, OrderedReviewCandidate, ReviewQueueCandidate } from './budget';
-export { composeReviewPlan, conceptPrerequisites, DEFAULT_REVIEW_DURATION_MINUTES, QUICK_REVIEW_SECONDS, REVIEW_PLAN_RULES_VERSION, reviewPlanDay, selectContinuationReview, selectQuickReview } from './review-plan';
+export { composeReviewPlan, conceptPrerequisites, DEFAULT_REVIEW_DURATION_MINUTES, QUICK_REVIEW_SECONDS, REENTRY_SAMPLE_SECONDS, REVIEW_PLAN_RULES_VERSION, reviewPlanDay, selectContinuationReview, selectQuickReview } from './review-plan';
 export type { ComposedReviewPlan, ComposeReviewPlanInput, ReviewNeedFact, ReviewPlanCandidate, ReviewPlanItem, ReviewReason, ReviewReentryOrder, ReviewSampleWithoutItem, ReviewSelection } from './review-plan';
 export { reviewConversationScope } from './review-conversation';
 export type { PrerequisiteToRevisit, ReviewConversationInput, ReviewConversationScope } from './review-conversation';

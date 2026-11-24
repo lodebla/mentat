@@ -542,7 +542,7 @@ describe('V05 acceptance: conversazione e aiuto non alterano il piano né valuta
     providerUrl = `http://127.0.0.1:${address.port}/v1`;
   });
 
-  beforeEach(async () => {
+  beforeEach(async ({ task }) => {
     cookie = '';
     generated = 0;
     tutorScript.length = 0;
@@ -553,8 +553,9 @@ describe('V05 acceptance: conversazione e aiuto non alterano il piano né valuta
       startWeb: true,
       startWorker: true,
       clock: { now: () => new Date(now) },
-      // The days travelled make recalls due; they are not a return after a pause (V07), so this instance's pause is beyond them.
-      limits: { significantPauseHours: 24 * 3650 },
+      // The days travelled make recalls due; they are not a return after a pause (V07), so this instance's pause is beyond them. The
+      // offer before the third trial runs with the default pause instead: its sessions follow real returns (V07 review F2).
+      ...(task.name.startsWith('offre il ripasso prima della terza prova') ? {} : { limits: { significantPauseHours: 24 * 3650 } }),
     });
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({
@@ -783,6 +784,8 @@ describe('V05 acceptance: conversazione e aiuto non alterano il piano né valuta
     await travel(10);
     const beforeOffer = await client.getProject(projectId);
     const planBeforeOffer = await reviewPlan();
+    // V07: ten days after the last answer, the plan the offer is made against is a real return's.
+    expect((planBeforeOffer as { reentry?: unknown }).reentry).toBeTruthy();
     const evaluationsBeforeOffer = evaluationViews(beforeOffer);
     const evaluationIdsBeforeOffer = evaluationExerciseIds(await allEvents(projectId));
     const memoryBeforeOffer = await memoryOf(projectId);

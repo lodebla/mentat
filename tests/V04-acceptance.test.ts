@@ -185,7 +185,7 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
     providerUrl = `http://127.0.0.1:${address.port}/v1`;
   });
 
-  beforeEach(async () => {
+  beforeEach(async ({ task }) => {
     cookie = '';
     now = new Date('2026-01-02T03:04:05.000Z');
     environment = await createTestEnvironment({
@@ -193,7 +193,8 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
       startWorker: true,
       clock: { now: () => now },
       // The days travelled make recalls due; they are not a return after a pause (V07), so this instance's pause is beyond them.
-      limits: { significantPauseHours: 24 * 3650 },
+      // «Ripassa ancora» runs with the default pause instead: its plan is a real return's (V07 review F2).
+      ...(task.name.startsWith('finishes the ordinary plan without auto-continuing') ? {} : { limits: { significantPauseHours: 24 * 3650 } }),
     });
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({
@@ -522,6 +523,8 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
 
     const plan = await planOf();
     expect(plan.budgetSeconds).toBe(60);
+    // V07: thirty days after the study, today's plan is a real return's.
+    expect((plan as { reentry?: unknown }).reentry).toBeTruthy();
     const projectPlan = plan.projects.find(({ projectId: id }) => id === projectId)!;
     expect(projectPlan.items).toHaveLength(1);
     const ordinaryItem = projectPlan.items[0]!;

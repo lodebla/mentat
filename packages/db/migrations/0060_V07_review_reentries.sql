@@ -31,6 +31,8 @@ CREATE TABLE review_reentry_preparations (
   requested_at timestamptz,
   PRIMARY KEY (reentry_id, project_id, target_id, target_revision, level)
 );
+-- The worker looks a completed preparation up here to know it was asked by a return (no learner command as its cause).
+CREATE INDEX review_reentry_preparations_work ON review_reentry_preparations (work_id) WHERE work_id IS NOT NULL;
 
 ALTER TABLE review_plans DROP CONSTRAINT review_plans_trigger_check;
 ALTER TABLE review_plans ADD CONSTRAINT review_plans_trigger_check CHECK (trigger IN ('new_day', 'facts_changed', 'duration_changed', 'reentry'));
