@@ -8,6 +8,7 @@ import type { ExerciseView, ProjectEvent, ProjectSnapshot } from '../packages/co
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { isProjectSnapshotEventType, projectEventFromRow, type ProjectEventRow } from '../apps/web/src/lib/project-events';
 
 type ScriptedTool = { name: string; args: object };
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
@@ -336,6 +337,12 @@ describe('V05: help and conversation between review trials', () => {
     }
     const snapshot = await client.getProject(projectId);
     expect(JSON.stringify(snapshot)).not.toContain(secondReview.sessionId);
+    // Every fact of the log keeps the public contract after the erasure (named here, so that a broken one is readable).
+    const rows = await database.pool.query<ProjectEventRow>(
+      `SELECT seq, event_id, project_id, schema_version, session_id, event_type, occurred_at, recorded_at, caused_by, refs, support_deleted, data
+       FROM project_events WHERE project_id = $1 ORDER BY seq`, [projectId]);
+    expect(rows.rows.filter((row) => !isProjectSnapshotEventType(row.event_type) && projectEventFromRow(row) === null)
+      .map((row) => ({ seq: row.seq, type: row.event_type, refs: row.refs, data: row.data }))).toEqual([]);
     expect(JSON.stringify(await allEvents())).not.toContain(LEARNER_WORDS);
     // The first review session, with its own conversation, is untouched.
     expect((await database.pool.query('SELECT 1 FROM tutor_entries WHERE session_id = $1', [firstReview.sessionId])).rowCount).toBeGreaterThan(0);
@@ -384,7 +391,9 @@ describe('V05: help and conversation between review trials', () => {
     // The trial closed: the offer for the next planned target stands, in the snapshot and in the plan, and administers nothing.
     const between = await client.getProject(projectId);
     const offer = { label: 'Spiegami di nuovo questo', targetId: planned[1], targetRevision: '1', level: 2 };
-    expect(between.review).toMatchObject({ reviewId, status: 'started', position: 1, currentExerciseId: null, explainAgain: offer });
+    // currentExerciseId still names the closed trial: no trial of the session is open.
+    expect(between.review).toMatchObject({ reviewId, status: 'started', position: 1, currentExerciseId: first.exerciseId, explainAgain: offer });
+    expect((between.exercises ?? []).filter((entry) => entry.sessionId === sessionId && entry.phase !== 'evaluated')).toEqual([]);
     expect((await client.getReviewPlan()).sessions.find((session) => session.sessionId === sessionId)?.explainAgain).toEqual(offer);
     const administered = 'SELECT id FROM exercise_administrations WHERE project_id = $1 ORDER BY id';
     const administeredBetween = (await database.pool.query(administered, [projectId])).rows;
