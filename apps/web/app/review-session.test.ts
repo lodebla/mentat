@@ -7,7 +7,7 @@ const reviewSessionId = '00000000-0000-4000-8000-0000000000b1';
 const studySessionId = '00000000-0000-4000-8000-0000000000c1';
 const item = { targetId: 't1', targetRevision: '1', conceptId: 'joins', level: 2 as const, reason: 'due' as const, estimatedDurationSeconds: 45 };
 const review = (planDay: string, status: ReviewSessionView['status']): ReviewSessionView => ({
-  reviewId: '00000000-0000-4000-8000-0000000000d1', sessionId: reviewSessionId, planDay, status, version: 3, position: 1, estimatedSeconds: 45,
+  reviewId: '00000000-0000-4000-8000-0000000000d1', sessionId: reviewSessionId, planDay, mode: 'ordinary', status, version: 3, position: 1, estimatedSeconds: 45,
   currentExerciseId: null, endReason: status === 'completed' ? 'plan_completed' : null,
   items: [{ ...item, state: status === 'completed' ? 'verified' : 'current', exerciseId: '00000000-0000-4000-8000-0000000000e1' }],
   resumeSession: { sessionId: studySessionId, nodeId: 'joins' },
@@ -15,6 +15,7 @@ const review = (planDay: string, status: ReviewSessionView['status']): ReviewSes
 const plan = (planDay: string, status: ReviewPlanView['projects'][number]['status'] | null): ReviewPlanView => ({
   version: 7, planDay, calculatedAt: `${planDay}T08:00:00.000Z`, budgetSeconds: 600, timeZone: 'UTC', totalEstimatedSeconds: status ? 45 : 0,
   projects: status ? [{ projectId, reviewId: '00000000-0000-4000-8000-0000000000d2', status, estimatedSeconds: 45, items: [item] }] : [],
+  emptyReason: status ? null : 'queue_empty', quickReviewAvailable: true, quickReviewProjectId: projectId, sessions: [],
 });
 
 // FIXV03, finding 11: the closing summary belongs to the review of the current plan day; driving a review needs its session to be active.

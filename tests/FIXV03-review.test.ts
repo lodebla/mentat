@@ -275,6 +275,13 @@ describe('FIXV03: the corrections of the V03 review', () => {
     // Y: t1 has a ready item that is not the last exercise (t2 was checked after it).
     const y = await studiedProject('Un esercizio pronto', ['t1', 't2'], 0);
     await makeDue(y.projectId, ['t1'], 1);
+    // The premise, read where the plan reads it: X's ready items of t1 are exactly the item of its last administration.
+    const readyOfX = await database.pool.query<{ item_id: string | null; final_item_id: string | null; level: number; measurement: string | null; status: string | null }>(
+      `SELECT p.item_id, p.final_item->>'itemId' AS final_item_id, (p.final_item->>'level')::int AS level, p.final_item->>'memoryMeasurement' AS measurement, p.final_item->>'status' AS status
+       FROM exercise_preparations p WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item->>'knowledgeTarget' = 't1'`, [x.projectId]);
+    const lastOfX = await database.pool.query<{ item_id: string }>(
+      "SELECT a.item->>'itemId' AS item_id FROM exercise_administrations a WHERE a.project_id = $1 ORDER BY a.shown_at DESC LIMIT 1", [x.projectId]);
+    expect({ ready: readyOfX.rows, last: lastOfX.rows }).toEqual({ ready: [expect.objectContaining({ final_item_id: lastOfX.rows[0]?.item_id })], last: [expect.anything()] });
 
     expect(proposals(await planOf())).toEqual([{ projectId: y.projectId, targetIds: ['t1'] }]);
     expect((await setDuration({ commandId: newCommandId(), minutes: 60 })).status).toBe(200);
