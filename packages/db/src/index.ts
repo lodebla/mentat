@@ -51,6 +51,7 @@ export * from './review-plan';
 export * from './review-sessions';
 export * from './study-activity';
 export * from './reminders';
+export * from './return-plans';
 export * from './push-configuration';
 export { calculateProjectLearning, persistProjectLearning } from './learning-progress';
 export * from './progress-reading';
@@ -110,3 +111,4 @@ export async function deliveryForClaimedWork(client: Pick<PoolClient, 'query'>, 
 export * from './attachment-archive';
 export * from './attachment-erasure';
 export * from './content-telemetry';
+export * from './quality-telemetry';

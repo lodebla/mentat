@@ -4,9 +4,9 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AdminDiagnostics, PushConfiguration, ReminderChannel, ReminderPreferencesView } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 
-const channelLabels: Record<ReminderChannel, string> = { email: 'Email', push: 'Notifica push' };
+export const channelLabels: Record<ReminderChannel, string> = { email: 'Email', push: 'Notifica push' };
 
-function browserTimeZone(): string {
+export function browserTimeZone(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   } catch {

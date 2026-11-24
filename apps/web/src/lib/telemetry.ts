@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { SaveTelemetryPreferencesRequest, TelemetryDecision, TelemetryPreferences } from '@mentat/contract';
+import { TELEMETRY_DECISIONS_LOCK } from '@mentat/db';
 import { isMinorBirthYear, telemetryConsent, type TelemetryDecisionState } from '@mentat/engine';
 import { telemetryInformationVersion } from '../../../../packages/instance/src/telemetry';
 import type { WebRuntime } from './runtime.js';
@@ -111,6 +112,9 @@ export async function saveTelemetryPreferences(
   const now = runtime.clock.now();
   try {
     await client.query('BEGIN');
+    // The decisions lock first, then the row of the account: the order every holder of both follows. The Quality work holds it (shared)
+    // around its consent checks, so a revocation committed here is seen by every later reservation and confirmation (I14).
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [TELEMETRY_DECISIONS_LOCK]);
     const result = await client.query<{
       birth_year: number | null;
       is_test: boolean;

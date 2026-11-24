@@ -33,7 +33,8 @@ interface UnsentMessage { command: SendTutorMessageRequest; retryable: boolean }
 /** The session a tab keeps showing after another tab moved the project elsewhere: its conversation as last seen, kept up to date, read-only. */
 export interface AwayView { readonly sessionId: string; readonly nodeId: string; readonly conversation: NonNullable<ProjectSnapshot['conversation']> }
 
-export function TutorConversation({ snapshot, provisionals: projectProvisionals, away, onFollow }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; away: AwayView | null; onFollow: (stale: boolean) => void }) {
+/** `holdStart` keeps the Tutor's first turn from starting (V10: the «se… allora» box comes first when it is due). */
+export function TutorConversation({ snapshot, provisionals: projectProvisionals, away, onFollow, holdStart = false }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; away: AwayView | null; onFollow: (stale: boolean) => void; holdStart?: boolean }) {
   // What is being written belongs to the active session, never to the one this tab keeps showing read-only.
   const provisionals = away ? [] : projectProvisionals;
   const client = useMemo(() => new MentatClient(), []);
@@ -90,7 +91,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
       || conversation.some((entry) => entry.author === 'tutor' && entry.seq > waitingAfter))) setWaitingAfter(null);
   }, [conversation, snapshot.asOfSeq, snapshot.conversation?.nextStep, snapshot.conversation?.status, waitingAfter]);
   useEffect(() => {
-    if (exerciseBlocking || !sessionId || snapshot.conversation?.sessionId !== sessionId || snapshot.conversation.status !== 'idle' || snapshot.conversation.entries.length || snapshot.conversation.nextStep || startingSession.current === sessionId) return;
+    if (holdStart || exerciseBlocking || !sessionId || snapshot.conversation?.sessionId !== sessionId || snapshot.conversation.status !== 'idle' || snapshot.conversation.entries.length || snapshot.conversation.nextStep || startingSession.current === sessionId) return;
     startingSession.current = sessionId;
     setPending(true);
     void client.startTutor(snapshot.projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: snapshot.focus.activationVersion })
@@ -102,7 +103,7 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
           : 'Non è stato possibile avviare il Tutor.');
       })
       .finally(() => setPending(false));
-  }, [client, exerciseBlocking, sessionId, snapshot.conversation, snapshot.focus.activationVersion, snapshot.projectId]);
+  }, [client, exerciseBlocking, holdStart, sessionId, snapshot.conversation, snapshot.focus.activationVersion, snapshot.projectId]);
   useEffect(() => { setWaitingAfter(null); setMessage(''); setUnsent([]); setReplyTo(null); }, [sessionId]);
   // Each snapshot replaces the latest page: what it pushed out is kept, as long as the pages touch (otherwise the log would have a hole).
   useEffect(() => {

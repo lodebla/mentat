@@ -157,6 +157,8 @@ export const ReviewPlanViewSchema = Type.Object({
   sessions: Type.Array(ReviewPlanSessionSchema),
   /** V07: the return after a significant pause that ordered today's plan; null on every other day. */
   reentry: Type.Union([ReviewPlanReentrySchema, Type.Null()]),
+  /** V10: the learner's saved «se… allora» plan, shown in one line with «Modifica»; null when there is none (also after «Non ora»). */
+  returnPlan: Type.Union([Type.Object({ text: Type.String({ minLength: 1, maxLength: 200 }), updatedAt: IsoDateTime }, { additionalProperties: false }), Type.Null()]),
 }, { additionalProperties: false });
 
 export const SetReviewDurationRequestSchema = Type.Object({

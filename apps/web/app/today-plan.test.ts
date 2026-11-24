@@ -18,7 +18,7 @@ const yesterdays: ReviewSessionView = {
 // Today's plan: its sessions are today's only.
 const today: ReviewPlanView = {
   version: 9, planDay: '2026-02-02', calculatedAt: '2026-02-02T08:00:00.000Z', budgetSeconds: 600, timeZone: 'UTC', totalEstimatedSeconds: 0, projects: [],
-  emptyReason: 'queue_empty', quickReviewAvailable: true, quickReviewProjectId: projectId, sessions: [], reentry: null,
+  emptyReason: 'queue_empty', quickReviewAvailable: true, quickReviewProjectId: projectId, sessions: [], reentry: null, returnPlan: null,
 };
 const snapshot = (status: LearningSession['status']) => ({
   projectId, topic: 'SQL ripasso', review: yesterdays,
