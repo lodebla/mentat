@@ -75,14 +75,18 @@ CREATE TABLE quality_reports (
 CREATE INDEX quality_reports_expiry_idx ON quality_reports (expires_at);
 
 -- The facts the Quality work has seen: waiting below the threshold (`pending`, at most 90 days from `first_seen_at`, then `expired`),
--- `reserved` by a report in flight, `reported`. A fact reported or expired never leaves again. Only identifiers, no content; no foreign key
--- to accounts or projects, so that nothing here waits for their rows.
+-- `reserved` by a report in flight, `reported`. A fact reported or expired never leaves again. A fact is marked the first time it is
+-- read, with the group it counts in, so that the threshold is evaluated on every waiting fact and no reading stops behind them: `group_key`
+-- is the key of its group for the kinds that name no project (unlock reason, «Riformula» choice, artifact type, role and status of a
+-- verification, level, policy and band of a prediction), null for the facts of a project. Only identifiers and these keys, no content; no
+-- foreign key to accounts or projects, so that nothing here waits for their rows.
 CREATE TABLE quality_telemetry_sources (
   source_kind text NOT NULL CHECK (source_kind IN ('evidence', 'prediction', 'contestation', 'rephrase', 'unlock', 'learned', 'artifact_report', 'verification', 'retirement')),
   source_id text NOT NULL,
   account_id uuid NOT NULL,
   project_id uuid,
   seq bigint NOT NULL,
+  group_key text,
   first_seen_at timestamptz NOT NULL,
   state text NOT NULL CHECK (state IN ('pending', 'reserved', 'reported', 'expired')),
   report_id uuid REFERENCES quality_reports(id) ON DELETE SET NULL,
@@ -91,4 +95,4 @@ CREATE TABLE quality_telemetry_sources (
 );
 CREATE INDEX quality_telemetry_sources_project_idx ON quality_telemetry_sources (project_id);
 CREATE INDEX quality_telemetry_sources_report_idx ON quality_telemetry_sources (report_id);
-CREATE INDEX quality_telemetry_sources_pending_idx ON quality_telemetry_sources (account_id, first_seen_at) WHERE state = 'pending';
+CREATE INDEX quality_telemetry_sources_pending_idx ON quality_telemetry_sources (source_kind, group_key, account_id, seq) WHERE state = 'pending';
