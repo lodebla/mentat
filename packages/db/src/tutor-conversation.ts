@@ -4,10 +4,12 @@ import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from '
 import { appendProjectEvent, buildExerciseView, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import type { CodeCitation } from '@mentat/contract';
-import { DEFAULT_ATTACHMENT_LIMITS, isExplicitNextNodeRequest, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
+import { DEFAULT_ATTACHMENT_LIMITS, isExplicitSessionChangeRequest, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
 import { isArchivedNode } from './learning-progress';
+import { reviewTrialOpen } from './review-explain-again';
 import { ARTIFACT_CONTENT_VERSION } from './tutor-artifact-reuse';
+import { artifactDataView, ARTIFACT_DATA_COLUMNS, ARTIFACT_DATA_REFRESH_JOIN, type ArtifactDataColumns } from './artifact-data';
 
 type Queryable = Pool | PoolClient;
 
@@ -118,12 +120,14 @@ export async function readConversation(client: Queryable, projectId: string, req
   const reusedByEntry = new Map(reuses.rows.map((reuse) => [reuse.entry_id, reuse]));
   const reusedStatic = reuses.rows.flatMap(({ static_id }) => static_id ? [static_id] : []);
   const reusedBlocks = reuses.rows.flatMap(({ block_id }) => block_id ? [block_id] : []);
-  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; retired_at: Date | null; replaces_artifact_id: string | null; reason: string | null; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null; outcome: string | null }>(
+  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; retired_at: Date | null; replaces_artifact_id: string | null; reason: string | null; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null; outcome: string | null } & ArtifactDataColumns>(
     `SELECT s.id, s.entry_id, s.type, s.status, s.retired_at, s.replaces_artifact_id, s.reason, s.source, s.svg, s.semantic_summary, s.citations,
-            s.block_id, s.step_index, s.fixed_fallback, s.controls, s.sampled_states, e.value, e.version, o.kind AS outcome
+            s.block_id, s.step_index, s.fixed_fallback, s.controls, s.sampled_states, e.value, e.version, o.kind AS outcome,
+            ${ARTIFACT_DATA_COLUMNS}
      FROM static_artifacts s
      LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE chart_id=s.id AND kind='controls_set' ORDER BY version DESC LIMIT 1) e ON true
      LEFT JOIN LATERAL (SELECT kind FROM artifact_events WHERE chart_id=s.id AND kind IN ('report','browser_failure') ORDER BY version DESC LIMIT 1) o ON true
+     ${ARTIFACT_DATA_REFRESH_JOIN}
      WHERE ((s.session_id=$1 AND s.entry_id=ANY($2::uuid[])) OR s.id=ANY($4::uuid[]) OR s.block_id=ANY($5::uuid[]))
        AND (NOT $3::boolean OR s.retired_at IS NULL)
      ORDER BY s.reveal_index, s.retired_at NULLS LAST, s.id`, [sessionId, entryIds, window === 'all', reusedStatic, reusedBlocks],
@@ -135,7 +139,7 @@ export async function readConversation(client: Queryable, projectId: string, req
     return {
       artifactId: artifact.id, type: ready && artifact.fixed_fallback ? 'chart' : artifact.type,
       status: artifact.retired_at ? 'retired' : artifact.outcome === 'browser_failure' ? 'broken' : artifact.outcome === 'report' ? 'reported' : artifact.status,
-      ...(ready ? { artifactVersion: ARTIFACT_CONTENT_VERSION } : {}),
+      ...(ready ? { artifactVersion: artifact.content_version, ...artifactDataView(artifact, active && !artifact.retired_at) } : {}),
       ...(artifact.replaces_artifact_id ? { replacesArtifactId: artifact.replaces_artifact_id } : {}),
       ...(artifact.citations.length ? { citations: artifact.citations } : {}),
       // The state that asks the learner to read the generator's information first, distinct from a failed generation.
@@ -307,7 +311,6 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
   const { accountId, projectId, commandId, sessionId, expectedActivationVersion, explainAgain, rephrase, replyToEntryId, attachments = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, retry = false, now } = input;
   // A «Riformula» choice is a learner message in the words of the button.
   const text = rephrase ? `↻ ${REPHRASE_LABELS[rephrase.choice]}` : input.text;
-  const explicitlyMoving = text !== undefined && !replyToEntryId && !explainAgain && isExplicitNextNodeRequest(text);
   // The command identity covers the files through their digests, not their contents.
   const payload = { sessionId, expectedActivationVersion, ...(text === undefined ? {} : { text }), ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}),
     ...(attachments.length ? { attachments: attachments.map((file) => ({ name: file.name, byteSize: file.bytes.byteLength, sha256: createHash('sha256').update(file.bytes).digest('hex') })) } : {}) };
@@ -317,6 +320,9 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
        AND evaluation_status IN ('awaiting_answer', 'pending') ORDER BY shown_at DESC LIMIT 1`, [projectId, sessionId],
     );
     if (exercise.rows[0]) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: exercise.rows[0].id, message: 'The tutor cannot provide help during an exercise.' };
+    // T21: in a review session the learner may also ask to study; the kind of the session decides which words the code takes.
+    const kind = (await scope.client.query<{ kind: 'study' | 'review' }>('SELECT kind FROM learning_sessions WHERE id = $1 AND project_id = $2', [sessionId, projectId])).rows[0]?.kind ?? 'study';
+    const explicitlyMoving = text !== undefined && !replyToEntryId && !explainAgain && isExplicitSessionChangeRequest(text, kind);
     if (!explicitlyMoving) {
       const disclosure = await getCurrentProviderDisclosure(scope.client, 'tutor', true);
       if (!disclosure) return { kind: 'invalid_request', message: 'Configure a tutor model first.' };
@@ -333,9 +339,9 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (version !== expectedActivationVersion) return { kind: 'stale', currentVersion: version };
     const session = await scope.client.query<{ node_id: string; kind: 'study' | 'review' }>("SELECT node_id, kind FROM learning_sessions WHERE id = $1 AND project_id = $2 AND account_id = $3 AND status = 'active'", [sessionId, projectId, accountId]);
     if (!session.rows[0]) return { kind: 'not_found' };
-    // A review session follows its plan: the Tutor does not converse there (V05 adds the conversation between review prompts).
-    if (session.rows[0].kind === 'review') {
-      return { kind: 'conflict', conflictType: 'review_in_progress', factId: sessionId, message: 'A review session has no Tutor conversation: resume a study session to talk with the Tutor.' };
+    // V05: a review session converses between its trials, never during one: until the learner closes its difficulty the trial is the plan's.
+    if (session.rows[0].kind === 'review' && !explicitlyMoving && await reviewTrialOpen(scope.client, sessionId)) {
+      return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: sessionId, message: 'The tutor cannot provide help during a review trial.' };
     }
     // The conversation of an archived node stays readable; it takes no new turn.
     if (await isArchivedNode(scope.client, projectId, session.rows[0].node_id)) {
@@ -375,7 +381,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (holdingTurn) {
       if (!retry && text === undefined) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: holdingTurn.id, message: 'The tutor is responding.' };
       if (text !== undefined) {
-        const entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId: holdingTurn.id, text, delivery: 'queued', now, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
+        const entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId: holdingTurn.id, text, delivery: 'queued', now, explicitlyMoving, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
         await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
         const refs = { projectId, sessionId, turnId: holdingTurn.id, entryId };
         const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
@@ -412,7 +418,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     await scope.client.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at, confirmed_reads, exercise_id, trigger_key) VALUES ($1,$2,$3,$4,$5,'accepted',$6,$7::jsonb,$8,$9)", [turnId, sessionId, projectId, accountId, version, now, JSON.stringify(confirmedReads), retriedReturn?.exerciseId ?? null, retriedReturn ? `${retriedReturn.kind}:retry:${turnId}` : null]);
     await scope.client.query("UPDATE tutor_entries SET turn_id=$2, delivery_status='delivered' WHERE session_id=$1 AND delivery_status='queued'", [sessionId, turnId]);
     if (text !== undefined) {
-      entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: 'delivered', now, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
+      entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: 'delivered', now, explicitlyMoving, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
       await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
     }
     const refs = { projectId, sessionId, turnId, ...(entryId ? { entryId } : {}) };
@@ -427,7 +433,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
   });
 }
 
-async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; now: Date }): Promise<string> {
+async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explicitlyMoving: boolean; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; now: Date }): Promise<string> {
   const entryId = randomUUID();
   await client.query(
     `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, delivery_status, reply_to_entry_id, explain_again, rephrase_of, rephrase_choice, rephrase_at)
@@ -438,7 +444,7 @@ async function insertLearnerMessage(client: PoolClient, input: { projectId: stri
           AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq>a.seq)
         ORDER BY a.seq DESC LIMIT 1)),$7::jsonb,$8,$9,$10)`,
     [entryId, input.sessionId, input.projectId, input.turnId, input.text, input.delivery, input.explainAgain ? JSON.stringify(input.explainAgain) : null,
-      input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null, input.replyToEntryId ?? null, !input.explainAgain && isExplicitNextNodeRequest(input.text)]);
+      input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null, input.replyToEntryId ?? null, input.explicitlyMoving]);
   return entryId;
 }
 
@@ -538,7 +544,7 @@ export async function startDeferredExerciseReturn(client: PoolClient, sessionId:
  * turn until its outcome. Otherwise the oldest outcome that arrived while the learner was elsewhere is commented (the others
  * wait their turn) or, with none, the turn is a plain resumption. Without an acknowledged Tutor model no turn starts.
  */
-export async function resumeTutorSession(client: PoolClient, input: { projectId: string; accountId: string; sessionId: string; suspendedAt: Date | null; activationVersion: number; now: Date }): Promise<string | null> {
+export async function resumeTutorSession(client: PoolClient, input: { projectId: string; accountId: string; sessionId: string; suspendedAt: Date | null; activationVersion: number; now: Date; kind?: 'study' | 'review' }): Promise<string | null> {
   const { projectId, accountId, sessionId, now } = input;
   const resumptionId = randomUUID();
   await client.query(
@@ -553,6 +559,13 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
     `SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR session_id IS NULL)
        AND (evaluation_status IN ('awaiting_answer','pending') OR (evaluation_status='evaluated' AND difficulty_status='pending'))`, [projectId, sessionId]);
   if (open.rowCount || await exerciseInFlight(client, projectId, sessionId)) return null;
+  // T21: a review resumes in the same conversation with its separator, without an opening of the Tutor (the code leads its rhythm,
+  // V05); the messages left queued when the learner went elsewhere are read now, by one ordinary turn.
+  if (input.kind === 'review') {
+    const queued = await deliverQueuedTutorMessages(client, sessionId, now);
+    if (queued) await publishStartedTurn(client, projectId, sessionId, queued, now, false);
+    return queued;
+  }
   const row: ReturnTarget = { project_id: projectId, account_id: accountId, session_id: sessionId, activation_version: input.activationVersion };
   // An outcome is commented once: a turn that was closed by a break before it answered did not comment it, so it is due again under a new key.
   const late = await client.query<{ id: string; attempted: boolean }>(

@@ -61,6 +61,7 @@ import { readLimits } from '../../../packages/instance/src/limits';
 import {
   asConfiguration,
   configurationUnavailability,
+  CONNECTION_LOST,
   failureMessage,
   observationForError,
   readProviderSecrets,
@@ -89,6 +90,7 @@ interface PreparedSession {
 interface RunContext extends PreparedSession {
   readonly input: ProviderVerificationWorkInput;
   readonly verification: ModelVerificationRecord;
+  readonly role: SuiteRole;
   readonly runId: string;
   /** Next attempt number of the verification: one numbering across its runs. */
   attemptNumber: number;
@@ -245,7 +247,7 @@ async function singleInvocationRun(context: RunContext, tool: Tool, systemPrompt
       },
     });
     const eliminatory = invocationEliminatoryFailure({
-      capabilities, firstTokenMs: result.firstTokenMs, message: result.message, tools: [tool],
+      role: context.role, capabilities, firstTokenMs: result.firstTokenMs, message: result.message, tools: [tool],
       reasoningSummaryExpected: reasoningSummaryExpected(context.configuration), reasoningSummaryObserved: reasoningObserved,
     });
     await recordReceived(context, attemptId, {
@@ -278,6 +280,8 @@ function tutorObservation(message: AssistantMessage, status: number | undefined,
   if (message.stopReason === 'aborted') return { kind: 'stopped_by_mentat', reason: 'silence' };
   if (status !== undefined && status >= 400) return { kind: 'http_error', status, quotaExhausted: QUOTA_MESSAGE.test(message.errorMessage ?? '') };
   if (transportErrorCode && CONNECTION_NOT_ESTABLISHED.test(transportErrorCode)) return { kind: 'connection_not_established' };
+  // As `observationForError`: no status and a fallen socket is a connection lost before any response (I12).
+  if (status === undefined && message.stopReason === 'error' && CONNECTION_LOST.test(`${transportErrorCode ?? ''} ${message.errorMessage ?? ''}`)) return { kind: 'connection_lost_before_response' };
   return { kind: 'interrupted_after_send' };
 }
 
@@ -371,7 +375,7 @@ async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<R
           return;
         }
         const missed = invocationEliminatoryFailure({
-          capabilities, firstTokenMs, message, tools: offered,
+          role: context.role, capabilities, firstTokenMs, message, tools: offered,
           reasoningSummaryExpected: reasoningSummaryExpected(context.configuration), reasoningSummaryObserved: reasoningObserved,
         });
         eliminatory ??= missed;
@@ -397,8 +401,11 @@ function scenarioRun(context: RunContext, role: SuiteRole, scenarioId: string): 
       (message) => evaluateReviewerScenario(scenario, validReviewerVerdict(message)!));
   }
   const scenario = SOLVER_SCENARIOS.find(({ id }) => id === scenarioId)!;
-  return singleInvocationRun(context, SOLVER_FEEDBACK_TOOL, SOLVER_SYSTEM_PROMPT, JSON.stringify(solverInput(scenario.item)),
-    (message) => scenario.evaluate(validSolverFeedback(message)!));
+  return singleInvocationRun(context, SOLVER_FEEDBACK_TOOL, SOLVER_SYSTEM_PROMPT, JSON.stringify(solverInput(scenario.item)), (message) => {
+    // Without strict mode (Anthropic) the arguments may miss the schema: the scenario fails, the role is not unsuitable.
+    const feedback = validSolverFeedback(message);
+    return feedback ? scenario.evaluate(feedback) : 'La risposta non rispetta lo schema del feedback del risolutore.';
+  });
 }
 
 export async function runRoleVerificationSuite(input: ProviderVerificationWorkInput, verification: ModelVerificationRecord, role: SuiteRole): Promise<void> {
@@ -445,7 +452,7 @@ export async function runRoleVerificationSuite(input: ProviderVerificationWorkIn
     }
     const runId = randomUUID();
     await startModelVerificationRun(pool, { runId, verificationId: verification.verificationId, scenarioId: next.scenarioId, now: input.now() });
-    const context: RunContext = { input, verification, ...prepared, runId, attemptNumber };
+    const context: RunContext = { input, verification, role, ...prepared, runId, attemptNumber };
     const result = await scenarioRun(context, role, next.scenarioId);
     attemptNumber = context.attemptNumber;
     if (result.kind === 'requeued') return;

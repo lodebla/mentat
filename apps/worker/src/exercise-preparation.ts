@@ -4,7 +4,7 @@ import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
 import { ExerciseItemSchema, exerciseCodeRefs, validateExerciseItem, classifyProviderAttempt, costOfInvocation, type CodeRefValidation, type ExerciseItem } from '@mentat/engine';
-import { inactiveSourcePlaceholders, administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, createRepositoryReader, isTargetUnderReview, releaseQueuedAfterUnavailableExercise, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, supersedeActiveTutorTurns, updateProviderAttempt, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
+import { inactiveSourcePlaceholders, administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, createRepositoryReader, isTargetUnderReview, releaseQueuedAfterUnavailableExercise, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, settleAssessmentRunAfterPreparation, supersedeActiveTutorTurns, updateProviderAttempt, type ActiveModelConfigurationRecord, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
 import { createPiModelSession, createTutorToolRegistry, invokePiAi, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, roleBlockedReason, SOLVER_FEEDBACK_TOOL, SOLVER_SYSTEM_PROMPT, SolverFeedbackSchema, solverInput, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs } from '@mentat/llm';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
@@ -123,6 +123,23 @@ export async function scheduleUnlockedExercisePools(database: DatabaseConnection
   }
 }
 
+/**
+ * An unsuitable role blocks its functions at once, as a configuration error with its reason: no other model stands in for it.
+ * That includes a preparation already pinned to the configuration that became unsuitable; one pinned to an older
+ * configuration keeps it.
+ */
+export function unsuitableRoleFailure(
+  active: readonly ActiveModelConfigurationRecord[],
+  pinned: Readonly<Record<'exercise_generator' | 'solver', string | null>>,
+): string | null {
+  for (const role of ['exercise_generator', 'solver'] as const) {
+    const configured = active.find((entry) => entry.role === role);
+    if (configured?.verificationStatus !== 'unsuitable') continue;
+    if (!pinned[role] || pinned[role] === configured.modelConfigId) return roleBlockedReason(role, configured.verificationOutcome);
+  }
+  return null;
+}
+
 export async function processExercisePreparation(database: DatabaseConnection, vault: WorkerCredentialVault, now: () => Date, workId: string): Promise<void> {
   const token = randomUUID();
   const claimed = await database.pool.query<Work>(`UPDATE work_items w SET status = 'running', lease_token = $2, started_at = COALESCE(started_at, $3), attempt_count = attempt_count + 1 FROM exercise_preparations p, accounts a WHERE w.id = $1 AND p.work_id = w.id AND a.id = w.account_id AND a.deactivated_at IS NULL AND w.status = 'accepted' AND p.status = 'pending' RETURNING w.id, w.account_id, w.project_id, w.command_id, p.target_id, p.target_revision, p.target_statement, p.level, p.roadmap_version, p.difficulty_band, p.unlock_ordinal, p.replaces_item_id, p.generator_config_id, p.solver_config_id`, [workId, token, now()]);
@@ -134,12 +151,8 @@ export async function processExercisePreparation(database: DatabaseConnection, v
   let admitted: ExerciseItem | null = null;
   try {
     const active = await listActiveModelConfigurations(database.pool);
-    // An unsuitable role blocks its functions at once, as a configuration error with its reason: no other model stands in for it.
-    for (const role of ['exercise_generator', 'solver'] as const) {
-      const pinned = role === 'solver' ? work.solver_config_id : work.generator_config_id;
-      const configured = active.find((entry) => entry.role === role);
-      if (!pinned && configured?.verificationStatus === 'unsuitable') throw new Error(roleBlockedReason(role, configured.verificationOutcome));
-    }
+    const blocked = unsuitableRoleFailure(active, { exercise_generator: work.generator_config_id, solver: work.solver_config_id });
+    if (blocked) throw new Error(blocked);
     const generator = work.generator_config_id ? await getModelConfiguration(database.pool, 'exercise_generator', work.generator_config_id) : active.find((entry) => entry.role === 'exercise_generator' && entry.verificationStatus !== 'unsuitable');
     const solver = work.solver_config_id ? await getModelConfiguration(database.pool, 'solver', work.solver_config_id) : active.find((entry) => entry.role === 'solver' && entry.verificationStatus !== 'unsuitable');
     if (!generator || !solver || (generator.provider === solver.provider && generator.model === solver.model)) throw new Error('independent_models_required');
@@ -310,13 +323,19 @@ export async function processExercisePreparation(database: DatabaseConnection, v
       const request = abandoned.rows[0]?.administration_request;
       if (request?.tutorTurnId && request.sessionId) await releaseQueuedAfterUnavailableExercise(client, request.sessionId, now());
     }
+    // A pretest or test-out question that ended without a trial: its run concludes, or records the offer for its next trial (an open trial settles nothing).
+    const run = await client.query<{ run_id: string | null }>("SELECT administration_request->>'assessmentRunId' AS run_id FROM exercise_preparations WHERE work_id=$1", [workId]);
+    if (run.rows[0]?.run_id) await settleAssessmentRunAfterPreparation(client, run.rows[0].run_id, now());
     const next = await readProjectSnapshot(client, work.account_id, work.project_id);
     if (!next) throw new Error('Project unavailable');
     // A preparation requested by a Tutor turn that no learner command started (a return turn) has no cause but the Tutor: its technical
-    // command id is not a learner command and must not be published as `causedBy`.
-    const origin = await client.query<{ administration_request: { tutorTurnId?: string; causedBy?: string | null } | null }>('SELECT administration_request FROM exercise_preparations WHERE work_id=$1', [workId]);
+    // command id is not a learner command and must not be published as `causedBy`. Neither has one requested for a sampled recall of a
+    // return after a pause (V07): the plan asked for it, not a command.
+    const origin = await client.query<{ administration_request: { tutorTurnId?: string; causedBy?: string | null } | null; for_reentry: boolean }>(
+      'SELECT administration_request, EXISTS (SELECT 1 FROM review_reentry_preparations WHERE work_id = $1) AS for_reentry FROM exercise_preparations WHERE work_id=$1', [workId],
+    );
     const originRequest = origin.rows[0]?.administration_request;
-    const causedBy = originRequest?.tutorTurnId ? originRequest.causedBy ?? undefined : work.unlock_ordinal === null ? work.command_id : undefined;
+    const causedBy = originRequest?.tutorTurnId ? originRequest.causedBy ?? undefined : work.unlock_ordinal === null && !origin.rows[0]?.for_reentry ? work.command_id : undefined;
     const event = await appendProjectEvent(client, { projectId: work.project_id, type: status === 'failed' ? 'exercise_preparation_failed' : 'exercise_preparation_completed', now: now(), causedBy, refs: { projectId: work.project_id, workId }, data: { ...next, asOfSeq: next.asOfSeq + 1 } });
     await client.query('UPDATE work_items SET status = $2, completed_seq = $3, completed_at = $4, outcome = $5::jsonb WHERE id = $1', [workId, status === 'failed' ? 'failed' : 'completed', event.seq, now(), JSON.stringify({ status, ...(failure ? { reason: failure } : {}) })]);
     await client.query('COMMIT');

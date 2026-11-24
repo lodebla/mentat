@@ -1,0 +1,11 @@
+{"commit":"0be5a7a9301d51591db36ae14fe013ba532d2a6c","subject":"Merge fix/FIXI09: I09 review fixes (erase during summary, failed summaries, historical attempts, panel refresh, session titles)","date":"2026-11-22","dataMigrations":["0003_public_event_delivery.sql","0015_R07_learning_concessions.sql","0016_FIXM_focus_projections.sql"],
+ "data":{
+  "5cc44d48b6563013":{"sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000009"},
+  "2e2d861d7e48ffce":{"sessionId":null},
+  "e5995eae8f4e5c39":{"sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000007"}
+ },
+ "events":[
+  {"type":"costs_updated","variant":"full","sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000003","causedBy":"0190f3a2-7b1c-7d4e-8f00-000000000006","refs":{"corpus":"0190f3a2-7b1c-7d4e-8f00-000000000008"},"supportDeleted":true,"data":"5cc44d48b6563013"},
+  {"type":"costs_updated","variant":"branch-1","sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000003","causedBy":"0190f3a2-7b1c-7d4e-8f00-000000000006","refs":{"corpus":"0190f3a2-7b1c-7d4e-8f00-000000000008"},"supportDeleted":true,"data":"2e2d861d7e48ffce"},
+  {"type":"costs_updated","variant":"lean","refs":{"corpus":"0190f3a2-7b1c-7d4e-8f00-000000000006"},"data":"e5995eae8f4e5c39"}
+ ]}

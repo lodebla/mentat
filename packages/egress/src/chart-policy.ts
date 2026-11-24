@@ -1,5 +1,8 @@
 import type { HostPolicy } from './egress';
 
+export const CHART_DATA_DISABLED = 'Chart data from the internet is disabled on this instance.';
+export const CHART_DATA_SITE_NOT_ALLOWED = 'This site is not among the chart data sites allowed on this instance.';
+
 /** Policy for every hop of chart data downloads; egress still enforces public HTTPS addresses. */
 export function chartDataPolicy(environment: Record<string, string | undefined> = process.env): HostPolicy {
   const enabled = environment.MENTAT_CHART_DATA_ENABLED ?? 'true';
@@ -13,7 +16,7 @@ export function chartDataPolicy(environment: Record<string, string | undefined> 
     }
     return url.hostname;
   })) : null;
-  return (url) => enabled === 'true' && (!hosts || hosts.has(url.hostname.toLowerCase()))
-    ? { allow: true }
-    : { allow: false, reason: 'Chart data from this site is disabled.' };
+  return (url) => enabled !== 'true' ? { allow: false, reason: CHART_DATA_DISABLED }
+    : !hosts || hosts.has(url.hostname.toLowerCase()) ? { allow: true }
+      : { allow: false, reason: CHART_DATA_SITE_NOT_ALLOWED };
 }

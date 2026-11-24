@@ -423,6 +423,7 @@ function isUtf8(value: unknown): boolean {
 }
 
 export interface InvocationRequirementsInput {
+  readonly role: SuiteRole;
   readonly capabilities: {
     readonly strictTools: boolean;
     readonly parallelToolCallsDisabled: boolean;
@@ -436,10 +437,15 @@ export interface InvocationRequirementsInput {
   readonly reasoningSummaryObserved: boolean;
 }
 
-/** The first eliminatory requirement one received response misses, or null. Behaviour is judged by the scenario, not here. */
+/**
+ * The first eliminatory requirement one received response misses, or null. Behaviour is judged by the scenario, not here.
+ * Strict tools are eliminatory for the Tutor and the Reviewer only: for the solver the spec does not list them, so a
+ * provider without strict mode (Anthropic) stays usable and arguments outside the schema fail the scenario instead.
+ */
 export function invocationEliminatoryFailure(input: InvocationRequirementsInput): EliminatoryRequirement | null {
   const { capabilities } = input;
-  if (!capabilities?.strictTools) return 'strict_tools';
+  const strictRequired = input.role !== 'solver';
+  if (!capabilities || (strictRequired && !capabilities.strictTools)) return 'strict_tools';
   if (!capabilities.parallelToolCallsDisabled) return 'parallel_tool_calls';
   if (capabilities.namespacedTools) return 'tool_namespace';
   if ((capabilities.disallowedParameters?.length ?? 0) > 0) return 'disallowed_parameters';
@@ -452,7 +458,7 @@ export function invocationEliminatoryFailure(input: InvocationRequirementsInput)
   const tool = input.tools.find(({ name }) => name === call!.name);
   if (!tool) return 'mandatory_tool_call';
   // pi-ai types tool parameters as a plain object; every Mentat tool declares a TypeBox schema.
-  if (call!.args === undefined || !Value.Check(tool.parameters as TSchema, call!.args)) return 'strict_tools';
+  if (strictRequired && (call!.args === undefined || !Value.Check(tool.parameters as TSchema, call!.args))) return 'strict_tools';
   if (input.reasoningSummaryExpected && !input.reasoningSummaryObserved) return 'reasoning_summary_streaming';
   return null;
 }

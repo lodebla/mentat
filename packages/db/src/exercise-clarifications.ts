@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import type { ExerciseItem } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, learnerItem, runCommand, storeCommand, type CommandOutcome } from './assessment';
+import { isProjectArchived } from './object-lifecycle';
 import { recordStudyActivity } from './study-activity';
 
 /**
@@ -154,6 +155,12 @@ export async function finishExerciseClarification(
     const round = found.rows[0];
     if (!round) { await client.query('ROLLBACK'); return false; }
     await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [round.project_id]);
+    // A late explanation or failure of an archived project is discarded: the round closes without a fact (R14).
+    if (await isProjectArchived(client, round.project_id)) {
+      await client.query(`UPDATE exercise_clarifications SET status = 'failed', failure_reason = 'project_archived' WHERE id = $1 AND status IN ('pending', 'running')`, [clarificationId]);
+      await client.query('COMMIT');
+      return false;
+    }
     const account = await client.query<{ deactivated_at: Date | null }>('SELECT deactivated_at FROM accounts WHERE id = $1 FOR SHARE', [round.account_id]);
     if (!account.rows[0] || account.rows[0].deactivated_at) {
       if ('explanation' in result) await client.query(`UPDATE exercise_clarifications SET status = 'pending' WHERE id = $1 AND status = 'running'`, [clarificationId]);

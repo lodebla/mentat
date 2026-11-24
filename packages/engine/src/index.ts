@@ -1,9 +1,13 @@
 export { fixedClock, systemClock } from './clock';
 export type { Clock } from './clock';
+export { decideExplainAgain } from './explain-again';
+export type { ExplainAgainDecision, ExplainAgainInput, TrialSource } from './explain-again';
 export { orderReviewQueue, planReviewQueue, planWithinBudget } from './budget';
 export type { BudgetCandidate, BudgetPlan, OrderedReviewCandidate, ReviewQueueCandidate } from './budget';
-export { composeReviewPlan, DEFAULT_REVIEW_DURATION_MINUTES, QUICK_REVIEW_SECONDS, REVIEW_PLAN_RULES_VERSION, reviewPlanDay, selectContinuationReview, selectQuickReview } from './review-plan';
-export type { ComposedReviewPlan, ComposeReviewPlanInput, ReviewNeedFact, ReviewPlanCandidate, ReviewPlanItem, ReviewReason, ReviewSelection } from './review-plan';
+export { composeReviewPlan, conceptPrerequisites, DEFAULT_REVIEW_DURATION_MINUTES, distributeReentryReviews, planDayAfter, QUICK_REVIEW_SECONDS, REENTRY_SAMPLE_SECONDS, reentryDistributionOnDay, REVIEW_PLAN_RULES_VERSION, reviewPlanDay, selectContinuationReview, selectQuickReview } from './review-plan';
+export type { ComposedReviewPlan, ComposeReviewPlanInput, DistributedReview, DistributeReentryReviewsInput, ReentryDistribution, ReentryDistributionDay, ReentryDistributionOnDay, ReentrySampleOutcome, ReviewNeedFact, ReviewPlanCandidate, ReviewPlanItem, ReviewReason, ReviewReentryOrder, ReviewSampleWithoutItem, ReviewSelection } from './review-plan';
+export { reviewConversationScope } from './review-conversation';
+export type { PrerequisiteToRevisit, ReviewConversationInput, ReviewConversationScope } from './review-conversation';
 export { calculateReturnPlan, classifyPause, RETURN_PLAN_VERSION } from './pause';
 export type {
   CalculateReturnPlanInput,
@@ -258,7 +262,7 @@ export type {
   TutorTurnMode,
   TutorTurnState,
 } from './tutor-turn';
-export { isExplicitNextNodeRequest, recommendedNextNodes } from './tutor-next';
+export { isExplicitNextNodeRequest, isExplicitSessionChangeRequest, recommendedNextNodes } from './tutor-next';
 export { decideReminder, DEFAULT_REMINDER_LIMITS, reminderMessage } from './reminders';
 export type { ReminderChannel, ReminderDecision, ReminderInput, ReminderLimits, ReminderMessageInput } from './reminders';
 export { aggregateCosts, costOfInvocation } from './invocation-cost';
@@ -282,3 +286,9 @@ export type { AdherenceReading, CoverageReading, HistoricalPlanDay, Rate, Return
 export { diagnosticMeasurement, DiagnosticMeasurementSchema } from './diagnostics';
 export type { DiagnosticMeasurement } from './diagnostics';
 export { TECHNICAL_RETENTION_MS } from './technical-retention';
+export { artifactCheckOf, operationalCode, summariseLatency } from './operations';
+export type { ArtifactCheckReading, LatencySummary } from './operations';
+export { isMinorBirthYear, telemetryConsent } from './telemetry-consent';
+export type { TelemetryConsent, TelemetryConsentInput, TelemetryDecisionState } from './telemetry-consent';
+export { minimizePersonalData, minimizePersonalDataIn } from './personal-data';
+export type { PersonalDataOptions } from './personal-data';
