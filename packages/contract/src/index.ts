@@ -423,6 +423,24 @@ export const ProjectArchiveResponseSchema = Type.Object(
   { additionalProperties: false },
 );
 
+/** What the single archive confirmation tells before archiving: kept, excluded, distinct from erasure. */
+export const ProjectArchiveImpactSchema = Type.Object(
+  {
+    projectId: UuidSchema,
+    topic: Type.String(),
+    action: Type.Literal('Archivia'),
+    retained: Type.Array(Type.Union([
+      Type.Literal('roadmap'), Type.Literal('patches'), Type.Literal('archived_nodes'), Type.Literal('history'),
+      Type.Literal('repository_copy'), Type.Literal('answers'),
+    ])),
+    excludedFromOrdinaryUse: Type.Literal(true),
+    hasRepositoryCopy: Type.Boolean(),
+    pendingWork: Type.Integer({ minimum: 0 }),
+    notice: Type.String({ minLength: 1 }),
+  },
+  { additionalProperties: false },
+);
+
 
 export const CommandReceiptSchema = Type.Union([AcceptedReceiptSchema, CompletedReceiptSchema]);
 
@@ -1736,6 +1754,7 @@ export type ObjectLifecycleTransition = Static<typeof ObjectLifecycleTransitionS
 export type ObjectLifecycleEvent = Static<typeof ObjectLifecycleEventSchema>;
 export type ArchiveProjectRequest = Static<typeof ArchiveProjectRequestSchema>;
 export type ProjectArchiveResponse = Static<typeof ProjectArchiveResponseSchema>;
+export type ProjectArchiveImpact = Static<typeof ProjectArchiveImpactSchema>;
 
 export type CommandReceipt = Static<typeof CommandReceiptSchema>;
 export type ProjectEventRefs = Static<typeof ProjectEventRefsSchema>;

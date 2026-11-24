@@ -3,10 +3,10 @@
 // - `GET /api/projects/:id/archive-impact` → `{ action: 'Archivia' | 'Rimuovi dalla vista', retained: string[], excludedFromOrdinaryUse: true }`:
 //   è il riepilogo dell'unica conferma, con `retained` che comprende 'repository_copy' e 'answers';
 // - i comandi su un progetto archiviato rispondono 409 `{ conflictType: 'project_archived' }` (vincolo di dominio);
-// - cancellazione dell'account dal titolare: `POST /api/account/deletion { password, confirmation: true, immediate: true }`
-//   («Cancella subito») → 202; accessi, lavori e commit sono bloccati subito.
+// - cancellazione: la cancellazione dell'account è di F23 (non ancora disponibile); qui si usa la cancellazione mirata esistente
+//   `mentat erase --project <id>`, che invalida i lavori del progetto (vedi decisions/R14.md).
 // L'assenza di commit tardivi si verifica dopo che la risposta trattenuta è stata consegnata al worker e dopo un breve margine
-// (stesso schema di tests/E15-recovery.test.ts); dopo la cancellazione dell'account la si osserva sulle tabelle con `project_id`.
+// (stesso schema di tests/E15-recovery.test.ts); dopo la cancellazione la si osserva sulle tabelle con `project_id`.
 import { once } from 'node:events';
 import { createServer, type ServerResponse } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -323,10 +323,8 @@ describe('R14 acceptance: archiviare conserva e ferma, la cancellazione invalida
     expect(await foreignReplay.text()).not.toContain(ARCHIVED_TOPIC);
   }, 300_000);
 
-  it('la cancellazione dell’account invalida i lavori: una risposta tardiva, anche dopo la riconsegna, non ricrea progetto né roadmap', async () => {
-    const email = 'r14-erased@example.test';
-    const password = 'a-long-r14-erased-password';
-    const doomed = await signInNewAccount(email, password);
+  it('la cancellazione mirata del progetto invalida i lavori: una risposta tardiva, anche dopo la riconsegna, non ricrea progetto né roadmap', async () => {
+    const doomed = await signInNewAccount('r14-erased@example.test', 'a-long-r14-erased-password');
     const projectId = await readyWithPerformances(doomed.client, 'Progetto da cancellare');
 
     holdGenerations = true;
@@ -338,14 +336,11 @@ describe('R14 acceptance: archiviare conserva e ferma, la cancellazione invalida
     await expect.poll(() => generationRequests, { timeout: 30_000 }).toBe(requestsBefore + 2);
     const staleTab = await openStream(doomed.fetch, projectId, (await doomed.client.getProject(projectId)).asOfSeq);
 
-    // «Cancella subito»: the erasure completes while the provider still holds its answers.
-    const deletion = await doomed.fetch(`${baseUrl}/api/account/deletion`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password, confirmation: true, immediate: true }),
-    });
-    expect(deletion.status).toBe(202);
+    // The erasure completes while the provider still holds its answers (account erasure is F23's: decisions/R14.md).
+    expect(await environment.runCli(['erase', '--project', projectId])).toBe('Project erased.');
     const pool = new Pool({ connectionString: environment.databaseUrl, max: 1 });
     try {
-      await expect.poll(async () => (await pool.query('SELECT 1 FROM projects WHERE id = $1', [projectId])).rowCount, { timeout: 30_000 }).toBe(0);
+      expect((await pool.query('SELECT 1 FROM projects WHERE id = $1', [projectId])).rowCount).toBe(0);
 
       await releaseLateAnswers();
       const columns = await pool.query<{ table_name: string }>(
@@ -362,15 +357,12 @@ describe('R14 acceptance: archiviare conserva e ferma, la cancellazione invalida
       await pool.end();
     }
 
-    // Neither the open tab, nor its reconnection, nor a new login, nor another account sees anything.
+    // Neither the open tab, nor its reconnection, nor the owner, nor another account sees anything.
     expect(staleTab.text()).not.toContain(LATE_TARGET);
     staleTab.close();
-    expect(await statusOf(doomed.fetch, `/api/projects/${projectId}`)).toBe(401);
-    expect(await statusOf(doomed.fetch, `/api/projects/${projectId}/events?after=0`)).toBe(401);
-    const relogin = await fetch(`${baseUrl}/api/auth/login`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ identifier: email, password }),
-    });
-    expect(relogin.status).toBe(401);
+    expect(await statusOf(doomed.fetch, `/api/projects/${projectId}?includeArchived=true`)).toBe(404);
+    expect(await statusOf(doomed.fetch, `/api/projects/${projectId}/events?after=0`)).toBe(404);
+    expect(await statusOf(doomed.fetch, `/api/projects/${projectId}/events/history?includeArchived=true`)).toBe(404);
     expect(await statusOf(authenticatedFetch, `/api/projects/${projectId}?includeArchived=true`)).toBe(404);
   }, 300_000);
 });

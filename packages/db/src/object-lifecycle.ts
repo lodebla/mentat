@@ -52,6 +52,27 @@ export async function readObjectLifecycleEvent(
   return row ? fromRow(row) : null;
 }
 
+export const projectArchivedMessage = 'This project is archived: its history is kept, but it starts no new activity.';
+
+/** A project command refused because the project is archived: the domain constraint, never a silent acceptance. */
+export function projectArchivedConflict(projectId: string): {
+  readonly kind: 'conflict'; readonly conflictType: 'project_archived'; readonly factId: string; readonly message: string;
+} {
+  return { kind: 'conflict', conflictType: 'project_archived', factId: projectId, message: projectArchivedMessage };
+}
+
+/** True when the latest lifecycle transition of the project is `archived`. Lock the project row first to serialize with the archive command. */
+export async function isProjectArchived(database: Queryable, projectId: string): Promise<boolean> {
+  return (await readObjectLifecycleEvent(database, { projectId, objectType: 'project', objectId: projectId }))?.transition === 'archived';
+}
+
+/** Raised by the `project_events` trigger (migration 0056) when a late result tries to record a fact on an archived project. */
+export const projectArchivedSqlState = 'MRA01';
+
+export function isProjectArchivedError(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === projectArchivedSqlState;
+}
+
 /** The caller MUST hold a transaction; advisory locking serializes transitions on this object. */
 export async function recordObjectLifecycleTransition(
   client: PoolClient,
