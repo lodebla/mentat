@@ -11,6 +11,9 @@ export const RETURN_PLAN_EXAMPLES = ['apro il computer al mattino', 'finisco di 
 
 const MAX_LENGTH = 200;
 
+/** How long the study session waits to know whether the box is due before the Tutor starts anyway. */
+const RETURN_PLAN_CHECK_TIMEOUT_MS = 5_000;
+
 /**
  * One commandId per choice still unconfirmed: a retry after a lost answer reuses it, so the server applies the choice once; a definite
  * answer (confirmed or refused) frees it.
@@ -103,7 +106,9 @@ export function useReturnPlanGate(client: MentatClient, sessionId: string | null
       settle(view.prompt ? 'due' : 'clear');
       if (view.prompt) void client.presentReturnPlan({ commandId: newCommandId() }).catch(() => undefined);
     }, () => { if (live) settle('clear'); });
-    return () => { live = false; };
+    // A read that hangs does not hold the Tutor: after a short wait the session goes on without the box, and the late answer is ignored.
+    const timeout = setTimeout(() => { if (live) settle('clear'); }, RETURN_PLAN_CHECK_TIMEOUT_MS);
+    return () => { live = false; clearTimeout(timeout); };
   }, [client, stateSession, stateStatus]);
   const status = sessionId !== null && stateSession === sessionId ? stateStatus : null;
   const answer = useCallback(() => setState((previous) => (previous ? { ...previous, status: 'answered' } : previous)), []);

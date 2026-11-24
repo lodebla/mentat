@@ -69,16 +69,47 @@ export const ReviewPlanSessionSchema = Type.Object({
   explainAgain: Type.Union([ExplainAgainOfferSchema, Type.Null()]),
 }, { additionalProperties: false });
 
-/** The persistent fact of one plan version for a project: its proposed targets and estimates, the budget and the zone. */
+/**
+ * The persistent fact of one plan version for a project: its proposed targets and estimates, the budget and the zone. V07: the version
+ * built at a return names it (`trigger: 'reentry'`, `reentryEventId`); facts written before V07 have neither and stay valid.
+ */
 export const ReviewPlanVersionedDataSchema = Type.Object({
   version: Type.Integer({ minimum: 1 }),
   planDay: CalendarDay,
   calculatedAt: IsoDateTime,
   budgetSeconds: Type.Integer({ minimum: 0 }),
   timeZone: Type.String({ minLength: 1 }),
-  trigger: Type.Union([Type.Literal('new_day'), Type.Literal('facts_changed'), Type.Literal('duration_changed')]),
+  trigger: Type.Union([Type.Literal('new_day'), Type.Literal('facts_changed'), Type.Literal('duration_changed'), Type.Literal('reentry')]),
+  reentryEventId: Type.Optional(Uuid),
   estimatedSeconds: Type.Integer({ minimum: 0 }),
   items: Type.Array(ReviewPlanItemSchema),
+}, { additionalProperties: false });
+
+/**
+ * V07 `review_reentry_recorded`: the return after a significant pause, in the log of the project of the learner's last effective study
+ * activity. One per such activity: the plan version built for it, and the reference node whose prerequisites it puts first (null when
+ * the activity names no single concept).
+ */
+export const ReviewReentryRecordedDataSchema = Type.Object({
+  eventId: Uuid,
+  occurredAt: IsoDateTime,
+  referenceActivityId: Uuid,
+  referenceProjectId: Uuid,
+  referenceNodeId: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+  planVersion: Type.Integer({ minimum: 1 }),
+  planDay: CalendarDay,
+}, { additionalProperties: false });
+
+/**
+ * V07: the return that ordered today's plan, with no label of its own in the ordinary view: only the reason of the order («Partendo da
+ * ciò che serve per Join.»), null when the plan does not start from the reference node's prerequisites.
+ */
+export const ReviewPlanReentrySchema = Type.Object({
+  eventId: Uuid,
+  occurredAt: IsoDateTime,
+  referenceProjectId: Uuid,
+  referenceNodeId: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+  orderReason: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
 }, { additionalProperties: false });
 
 /**
@@ -105,6 +136,8 @@ export const ReviewPlanViewSchema = Type.Object({
   quickReviewProjectId: Type.Union([Uuid, Type.Null()]),
   /** Today's review sessions, whatever their mode; the plan above is the ordinary one only. */
   sessions: Type.Array(ReviewPlanSessionSchema),
+  /** V07: the return after a significant pause that ordered today's plan; null on every other day. */
+  reentry: Type.Union([ReviewPlanReentrySchema, Type.Null()]),
   /** V10: the learner's saved «se… allora» plan, shown in one line with «Modifica»; null when there is none (also after «Non ora»). */
   returnPlan: Type.Union([Type.Object({ text: Type.String({ minLength: 1, maxLength: 200 }), updatedAt: IsoDateTime }, { additionalProperties: false }), Type.Null()]),
 }, { additionalProperties: false });
@@ -223,6 +256,8 @@ export type ReviewReason = Static<typeof ReviewReasonSchema>;
 export type ReviewPlanItem = Static<typeof ReviewPlanItemSchema>;
 export type ReviewPlanProject = Static<typeof ReviewPlanProjectSchema>;
 export type ReviewPlanView = Static<typeof ReviewPlanViewSchema>;
+export type ReviewPlanReentry = Static<typeof ReviewPlanReentrySchema>;
+export type ReviewReentryRecordedData = Static<typeof ReviewReentryRecordedDataSchema>;
 export type SetReviewDurationRequest = Static<typeof SetReviewDurationRequestSchema>;
 export type LearnerCommandReceipt = Static<typeof LearnerCommandReceiptSchema>;
 export type StartReviewRequest = Static<typeof StartReviewRequestSchema>;
