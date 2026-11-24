@@ -311,6 +311,9 @@ describe('V10 acceptance: il piano «se… allora» si chiede una sola volta e s
     expect(smtp.messages[1]).toContain(NEW_PLAN);
     expect(smtp.messages[1]).not.toContain(PLAN);
     expect(smtp.messages[0]).toBe(firstReminder);
+    // The plan is the learner's own text: it reaches the reminders, never a log.
+    expect(environment!.logs).not.toContain(PLAN);
+    expect(environment!.logs).not.toContain(NEW_PLAN);
   }, 900_000);
 
   it('«Non ora» non salva un piano, la domanda non torna in altro progetto o browser, la chat non lo crea e le impostazioni sì', async () => {

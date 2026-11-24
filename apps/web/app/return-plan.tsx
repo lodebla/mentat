@@ -231,6 +231,9 @@ export function ReturnPlanEditor({ client, initial, submitLabel, onSaved, onCanc
   const [message, setMessage] = useState('');
   const pending = usePendingCommand();
   useEffect(() => { setText(initial); }, [initial]);
+  // Opened by «Modifica» (it can be cancelled): the keyboard lands in the field.
+  const opened = onCancel !== undefined;
+  useEffect(() => { if (opened) field.current?.focus(); }, [opened]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
