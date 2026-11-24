@@ -38,7 +38,7 @@ type ReturnReading = { version: string; definition: string; firstSessionAt: stri
 type Reading = {
   calculatedAt: string;
   observedRecall: { byConcept: { verifiedTargets: { targetId: string; success: boolean }[] }[]; notLearned: { targetId: string; success: boolean }[] };
-  retention: { windows: { days: number; failures: number }[] };
+  retention: { windows: { days: number; status: 'assessable' | 'not_assessable'; failures: number | null }[] };
   fsrs: { targetId: string; dueAt: string | null }[];
   reviews: {
     adherence: Measure;
@@ -319,7 +319,8 @@ describe('I18 acceptance: adesione e copertura distinte sui piani storici, ritor
     // A review not done is not a failed recall, and an FSRS due date is never read as the plan.
     expect(returnDay.observedRecall.byConcept.flatMap(({ verifiedTargets }) => verifiedTargets).filter(({ targetId }) => targetId === left)).toEqual([]);
     expect(returnDay.observedRecall.notLearned.filter(({ targetId }) => targetId === left)).toEqual([]);
-    for (const window of returnDay.retention.windows) expect(window.failures).toBe(0);
+    // A window without any eligible recall is «non valutabile» (I07: `failures` null): it holds no failed recall either.
+    for (const window of returnDay.retention.windows) expect(window.status === 'assessable' ? window.failures : 0).toBe(0);
     expect((await historyOf(projectId)).filter(({ type, seq, data }) => seq > seqBeforeReview && type === 'exercise_evaluation_completed' && data.targetId === left)).toEqual([]);
     for (const targetId of [left, 'z4', 'z5']) {
       expect(returnDay.fsrs.find((entry) => entry.targetId === targetId)!.dueAt).toBe(memoryBefore.find((entry) => entry.targetId === targetId)!.memory.dueAt);
