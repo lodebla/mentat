@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
+import { createDatabase, finishExerciseClarification, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -81,17 +81,40 @@ async function factCount(projectId: string): Promise<number> {
   return Number((await database.pool.query('SELECT count(*) FROM project_events WHERE project_id = $1', [projectId])).rows[0].count);
 }
 
-async function restartAndRead(): Promise<void> {
+/** What F17 (or any race) may leave open on an archived project: a Tutor turn already sent and a clarification already sent. */
+async function runningTutorTurn(projectId: string): Promise<string> {
+  const sessionId = randomUUID();
+  const turnId = randomUUID();
+  await database.pool.query(
+    `INSERT INTO learning_sessions (id, account_id, project_id, node_id, status, activation_version, started_at, activated_at)
+     SELECT $1, account_id, id, 'replication-lag', 'suspended', 1, now(), now() FROM projects WHERE id = $2`,
+    [sessionId, projectId],
+  );
+  await database.pool.query(
+    `INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at)
+     SELECT $1, $2, id, account_id, 1, 'running', now() FROM projects WHERE id = $3`,
+    [turnId, sessionId, projectId],
+  );
+  return turnId;
+}
+
+async function statusOf(table: 'exercise_clarifications' | 'tutor_turns' | 'work_items', id: string): Promise<string | undefined> {
+  return (await database.pool.query<{ status: string }>(`SELECT status FROM ${table} WHERE id = $1`, [id])).rows[0]?.status;
+}
+
+/** Restarts the API alone (this environment starts no worker by itself): only the web startup can close what is open. */
+async function restartWebAndRead(): Promise<void> {
   await environment.restart();
   client = api();
   // The API answers again: the recovery at startup never fails on an archived project.
-  const listed = await authenticatedFetch(`${environment.baseUrl}/api/projects`);
-  expect(listed.status).toBe(200);
+  expect((await authenticatedFetch(`${environment.baseUrl}/api/projects`)).status).toBe(200);
 }
 
 describe('FIXR14: archived projects never stall recovery', () => {
   beforeAll(async () => {
-    environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+    // No automatic worker: each test decides which process restarts, so each startup defense is exercised alone.
+    environment = await createTestEnvironment({ startWeb: true, startWorker: false });
+    await environment.startWorker();
     database = createDatabase(environment.databaseUrl);
     client = api();
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 'fixr14@example.test', password: 'a-long-fixr14-password', birthYear: 1990 });
@@ -102,7 +125,7 @@ describe('FIXR14: archived projects never stall recovery', () => {
     await environment?.close();
   }, 60_000);
 
-  it('the confirmation counts the blocked evaluation; archiving closes the open clarification; a restart reads the API', async () => {
+  it('archiving closes the open clarification; a late result is discarded; a web restart closes what is left and answers', async () => {
     const projectId = await readyProject('Chiarimento aperto');
     const exerciseId = await seedExercise(projectId);
     await blockedWork(projectId, exerciseId);
@@ -117,10 +140,34 @@ describe('FIXR14: archived projects never stall recovery', () => {
     const round = (await database.pool.query('SELECT status, failure_reason FROM exercise_clarifications WHERE id = $1', [clarificationId])).rows[0];
     expect(round).toEqual({ status: 'failed', failure_reason: 'project_archived' });
 
-    // Defense in depth: a round left open on an archived project (any origin) is closed at startup without a fact.
+    // A late explanation of a round left open is discarded, without a fact.
     const late = await openClarification(projectId, exerciseId, 'running', 2);
-    await restartAndRead();
-    expect((await database.pool.query('SELECT status FROM exercise_clarifications WHERE id = $1', [late])).rows[0]?.status).toBe('failed');
+    expect(await finishExerciseClarification(database.pool, late, { explanation: 'Risposta tardiva.' }, new Date())).toBe(false);
+    expect(await statusOf('exercise_clarifications', late)).toBe('failed');
+
+    // Left open from any origin, with no worker running: only the web startup closes them, and the API still starts.
+    await environment.killWorkers();
+    const leftRound = await openClarification(projectId, exerciseId, 'running', 3);
+    const leftTurn = await runningTutorTurn(projectId);
+    await restartWebAndRead();
+    expect(await statusOf('exercise_clarifications', leftRound)).toBe('failed');
+    expect(await statusOf('tutor_turns', leftTurn)).toBe('failed');
+    expect(await factCount(projectId)).toBe(facts);
+    await environment.startWorker();
+  }, 180_000);
+
+  it('a worker startup closes the work left open on an archived project before recovering or redelivering it', async () => {
+    const projectId = await readyProject('Lavoro rimasto aperto');
+    const exerciseId = await seedExercise(projectId);
+    await client.archiveProject(projectId, { commandId: newCommandId() });
+    await environment.killWorkers();
+    const work = await blockedWork(projectId, exerciseId);
+    await database.pool.query("UPDATE work_items SET status = 'accepted' WHERE id = $1", [work]);
+    const facts = await factCount(projectId);
+
+    // The web keeps running: only the worker startup can close it.
+    await environment.startWorker();
+    expect((await database.pool.query('SELECT status, outcome FROM work_items WHERE id = $1', [work])).rows[0]).toEqual({ status: 'failed', outcome: { status: 'discarded', reason: 'project_archived' } });
     expect(await factCount(projectId)).toBe(facts);
   }, 180_000);
 
@@ -128,20 +175,22 @@ describe('FIXR14: archived projects never stall recovery', () => {
     const projectId = await readyProject('Archiviato prima di R14');
     const exerciseId = await seedExercise(projectId);
     await client.archiveProject(projectId, { commandId: newCommandId() });
-    // What F17 left open: R14 never ran on this archive.
+    // What F17 left open: R14 never ran on this archive. No worker runs meanwhile, so nothing is dispatched before the SQL.
+    await environment.killWorkers();
     const running = await openClarification(projectId, exerciseId, 'running');
-    const pending = await openClarification(projectId, exerciseId, 'pending', 2);
+    const pending = await openClarification(projectId, await seedExercise(projectId), 'pending');
+    const turn = await runningTutorTurn(projectId);
     const work = await blockedWork(projectId, exerciseId);
     await database.pool.query("UPDATE work_items SET status = 'accepted' WHERE id = $1", [work]);
     const facts = await factCount(projectId);
     const attempts = Number((await database.pool.query('SELECT count(*) FROM provider_attempts')).rows[0].count);
 
     await database.pool.query(await readFile(new URL('../packages/db/migrations/0059_FIXR14_close_archived_work.sql', import.meta.url), 'utf8'));
-    const rounds = await database.pool.query<{ status: string }>('SELECT status FROM exercise_clarifications WHERE id = ANY($1::uuid[])', [[running, pending]]);
-    expect(rounds.rows.map(({ status }) => status)).toEqual(['failed', 'failed']);
+    expect([await statusOf('exercise_clarifications', running), await statusOf('exercise_clarifications', pending), await statusOf('tutor_turns', turn)]).toEqual(['failed', 'failed', 'failed']);
     expect((await database.pool.query('SELECT status, outcome FROM work_items WHERE id = $1', [work])).rows[0]).toEqual({ status: 'failed', outcome: { status: 'discarded', reason: 'project_archived' } });
 
-    await restartAndRead();
+    await restartWebAndRead();
+    await environment.startWorker();
     // An absence: the worker's dispatch pass runs every 5 s on the real clock, so one full pass is awaited before counting.
     await delay(6_000);
     expect(Number((await database.pool.query('SELECT count(*) FROM provider_attempts')).rows[0].count)).toBe(attempts);
