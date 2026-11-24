@@ -649,10 +649,10 @@ describe('V05 acceptance: conversazione e aiuto non alterano il piano né valuta
         response: { kind: 'free_text' },
       },
     }]);
-    const openQuestion = asked.conversation?.entries.findLast((entry) =>
-      entry.author === 'tutor' && entry.action === 'ask' && entry.open === true,
-    );
-    if (!openQuestion) throw new Error('The Tutor question is not exposed as an open question.');
+    // V05 change (decisions/V05.md): the question just asked is the current turn, not an «open» one (T-contract: `open` marks a question
+    // the conversation went past, answered with replyToEntryId); it is the last entry, and the next message answers it.
+    const currentQuestion = asked.conversation?.entries.at(-1);
+    if (!currentQuestion || currentQuestion.author !== 'tutor' || currentQuestion.action !== 'ask') throw new Error('The Tutor question is not exposed as the current question.');
 
     const artifact = await tutorTurn(
       projectId,
@@ -671,8 +671,9 @@ describe('V05 acceptance: conversazione e aiuto non alterano il piano né valuta
           },
         },
       }],
-      { replyToEntryId: openQuestion.entryId },
     );
+    const answered = artifact.conversation?.entries ?? [];
+    expect(answered[answered.findIndex((entry) => entry.entryId === currentQuestion.entryId) + 1]).toMatchObject({ author: 'learner', text: 'Mostrami i passaggi.' });
     expect(artifact.conversation?.entries.some((entry) =>
       entry.author === 'tutor' && entry.action === 'artifact',
     )).toBe(true);

@@ -187,7 +187,20 @@ describe('V05: help and conversation between review trials', () => {
       await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
     }
     for (const disclosure of await client.getProviderDisclosures()) await client.acknowledgeProviderDisclosure({ role: disclosure.role, disclosureId: disclosure.disclosureId });
+  }, 600_000);
 
+  afterAll(async () => {
+    await database?.pool.end();
+    await environment?.close();
+    if (server?.listening) {
+      const closed = once(server, 'close');
+      server.close();
+      await closed;
+    }
+  }, 60_000);
+
+  // expect.poll works only inside a test: the shared project is prepared by the first one, which the others build on.
+  it('prepares a project whose three targets are learned and due ten days later', async () => {
     projectId = (await client.createProject({ commandId: newCommandId(), topic: 'Aiuto fra le prove', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } })).projectId;
     await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
     await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
@@ -212,16 +225,6 @@ describe('V05: help and conversation between review trials', () => {
     }
     await travel(10);
   }, 600_000);
-
-  afterAll(async () => {
-    await database?.pool.end();
-    await environment?.close();
-    if (server?.listening) {
-      const closed = once(server, 'close');
-      server.close();
-      await closed;
-    }
-  }, 60_000);
 
   it('gives the Tutor the planned reviews and the learned prerequisites to review, which it may address, and no other node', async () => {
     // One minute holds a1 only: basics (z1) is due, learned and a prerequisite of joins, but outside today's plan.
