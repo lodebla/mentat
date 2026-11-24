@@ -142,7 +142,7 @@ describe('FIXR14: archived projects never stall recovery', () => {
 
     // A late explanation of a round left open is discarded, without a fact.
     const late = await openClarification(projectId, exerciseId, 'running', 2);
-    expect(await finishExerciseClarification(database.pool, late, { explanation: 'Risposta tardiva.' }, new Date())).toBe(false);
+    expect(await finishExerciseClarification(database.pool, late, { explanation: 'Risposta tardiva.' }, environment.clock.now())).toBe(false);
     expect(await statusOf('exercise_clarifications', late)).toBe('failed');
 
     // Left open from any origin, with no worker running: only the web startup closes them, and the API still starts.
