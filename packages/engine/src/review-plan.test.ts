@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composeReviewPlan, conceptPrerequisites, QUICK_REVIEW_SECONDS, REENTRY_SAMPLE_SECONDS, reviewPlanDay, selectContinuationReview, selectQuickReview } from './index.js';
+import { composeReviewPlan, conceptPrerequisites, distributeReentryReviews, QUICK_REVIEW_SECONDS, REENTRY_SAMPLE_SECONDS, reentryDistributionOnDay, reviewPlanDay, selectContinuationReview, selectQuickReview } from './index.js';
 import type { ReviewPlanCandidate, ReviewPlanItem } from './index.js';
 
 const now = new Date('2026-03-10T09:00:00.000Z');
@@ -262,5 +262,102 @@ describe('composeReviewPlan at a return after a significant pause (V07)', () => 
       ],
     });
     expect(plan.items.map(({ targetId }) => targetId)).toEqual(['a', 'c']);
+  });
+});
+
+describe('distributeReentryReviews and the days it shapes (V09)', () => {
+  const equal = late(2, 4);
+  // A graded sample: its new `dueAt` is beyond any horizon here, so it takes no ordinary place.
+  const graded = { dueAt: new Date(now.getTime() + 30 * DAY).toISOString(), lastRecallAt: now.toISOString() };
+  const basics = ['z1', 'z2', 'z3', 'z4', 'z5'].map((id) => candidate('p', id, { ...(id === 'z1' ? graded : equal), conceptId: 'basics', estimatedDurationSeconds: 45 }));
+
+  it('spreads the residuals of a graded concept over the horizon within each day budget; the excess stays in the queue, in order', () => {
+    const distribution = distributeReentryReviews({
+      now, timeZone: null, horizonDays: 1, budgetSeconds: 120, candidates: basics,
+      samples: [{ projectId: 'p', targetId: 'z1', conceptId: 'basics', outcome: 'pass' }],
+    });
+    expect(distribution.days).toEqual([{ planDay: '2026-03-11', estimatedSeconds: 90, items: [
+      { projectId: 'p', targetId: 'z2', targetRevision: '1', conceptId: 'basics', estimatedDurationSeconds: 45 },
+      { projectId: 'p', targetId: 'z3', targetRevision: '1', conceptId: 'basics', estimatedDurationSeconds: 45 },
+    ] }]);
+    expect(distribution.deferred.map(({ targetId }) => targetId)).toEqual(['z4', 'z5']);
+    expect(distribution.priorityConcepts).toEqual([]);
+
+    const week = distributeReentryReviews({
+      now, timeZone: null, horizonDays: 7, budgetSeconds: 60, candidates: basics,
+      samples: [{ projectId: 'p', targetId: 'z1', conceptId: 'basics', outcome: 'pass' }],
+    });
+    expect(week.days.map(({ planDay, items }) => [planDay, items.map(({ targetId }) => targetId)])).toEqual([
+      ['2026-03-11', ['z2']], ['2026-03-12', ['z3']], ['2026-03-13', ['z4']], ['2026-03-14', ['z5']],
+      ['2026-03-15', []], ['2026-03-16', []], ['2026-03-17', []],
+    ]);
+    expect(week.deferred).toEqual([]);
+  });
+
+  it('distributes nothing for a sample without an outcome, never a sampled target, never a residual no ready item serves', () => {
+    const distribution = distributeReentryReviews({
+      now, timeZone: null, horizonDays: 2, budgetSeconds: 90, candidates: [
+        ...basics.slice(0, 2),
+        candidate('p', 'z3', { ...equal, conceptId: 'basics', estimatedDurationSeconds: null, itemObtainable: false }),
+        candidate('p', 'z4', { ...equal, conceptId: 'basics', estimatedDurationSeconds: 45 }),
+        candidate('p', 'f1', { ...graded, conceptId: 'fails', estimatedDurationSeconds: 45 }),
+        candidate('p', 'f2', { ...equal, conceptId: 'fails', estimatedDurationSeconds: 45 }),
+        candidate('p', 'r2', { ...equal, conceptId: 'reviewed', estimatedDurationSeconds: 45 }),
+        candidate('q', 'z9', { ...equal, conceptId: 'basics', estimatedDurationSeconds: 45 }),
+      ],
+      samples: [
+        { projectId: 'p', targetId: 'z1', conceptId: 'basics', outcome: 'pass' },
+        { projectId: 'p', targetId: 'f1', conceptId: 'fails', outcome: 'fail' },
+        { projectId: 'p', targetId: 'r1', conceptId: 'reviewed', outcome: null },
+      ],
+    });
+    // z3 takes no place; f1 (its own `Again`) and r2 (no outcome yet) are not residuals; the other project's «basics» is another concept.
+    // r2 and z9 are ordinary reviews due now: they fill the first day.
+    expect(distribution.days.map(({ items }) => items.map(({ targetId }) => targetId))).toEqual([[], ['f2', 'z2']]);
+    expect(distribution.deferred.map(({ targetId }) => targetId)).toEqual(['z4']);
+    expect(distribution.priorityConcepts).toEqual([{ projectId: 'p', conceptId: 'fails' }]);
+  });
+
+  it('leaves on each day the place of the ordinary reviews due on it; a late grade within the horizon starts from its own day', () => {
+    const others = [
+      candidate('p', 'o1', { ...late(1, 3), conceptId: 'others', estimatedDurationSeconds: 45 }),
+      candidate('p', 'o2', { dueAt: '2026-03-12T08:00:00.000Z', lastRecallAt: '2026-03-01T08:00:00.000Z', conceptId: 'others', estimatedDurationSeconds: 45 }),
+      candidate('p', 'o3', { ...late(1, 3), conceptId: 'others', estimatedDurationSeconds: null, itemObtainable: false }),
+      candidate('p', 'o4', { ...late(1, 3), conceptId: 'others', estimatedDurationSeconds: 45, isBeingEvaluated: true }),
+    ];
+    const samples = [{ projectId: 'p', targetId: 'z1', conceptId: 'basics', outcome: 'fail' as const }];
+    const distribution = distributeReentryReviews({ now, timeZone: null, horizonDays: 3, budgetSeconds: 90, candidates: [...basics, ...others], samples });
+    expect(distribution.days.map(({ planDay, items }) => [planDay, items.map(({ targetId }) => targetId)])).toEqual([
+      ['2026-03-11', ['z2']], ['2026-03-12', ['z3']], ['2026-03-13', ['z4', 'z5']],
+    ]);
+    expect(distribution.deferred).toEqual([]);
+
+    const lateGrade = distributeReentryReviews({ now, timeZone: null, horizonDays: 1, firstDay: '2026-03-10', budgetSeconds: 90, candidates: [...basics, ...others], samples });
+    expect(lateGrade.days.map(({ planDay, items }) => [planDay, items.map(({ targetId }) => targetId)])).toEqual([['2026-03-10', ['z2']]]);
+    expect(lateGrade.deferred.map(({ targetId }) => targetId)).toEqual(['z3', 'z4', 'z5']);
+    const today = reentryDistributionOnDay(lateGrade, '2026-03-10')!;
+    expect(today).toMatchObject({ withinHorizon: true, priorityConcepts: new Set(['p\u0000basics']) });
+    expect([...today.held].sort()).toEqual(['p\u0000z3', 'p\u0000z4', 'p\u0000z5']);
+  });
+
+  it('holds each residual before its day and the excess through the horizon; the priority concepts come first within the horizon', () => {
+    const distribution = distributeReentryReviews({
+      now, timeZone: null, horizonDays: 2, budgetSeconds: 45, candidates: basics,
+      samples: [{ projectId: 'p', targetId: 'z1', conceptId: 'basics', outcome: 'partial' }],
+    });
+    const outcomeDay = reentryDistributionOnDay(distribution, '2026-03-10')!;
+    expect([...outcomeDay.held].sort()).toEqual(['p\u0000z2', 'p\u0000z3', 'p\u0000z4', 'p\u0000z5']);
+    expect(outcomeDay).toMatchObject({ withinHorizon: false, priorityConcepts: new Set() });
+    const dayOne = reentryDistributionOnDay(distribution, '2026-03-11')!;
+    expect([...dayOne.held].sort()).toEqual(['p\u0000z3', 'p\u0000z4', 'p\u0000z5']);
+    expect(dayOne).toMatchObject({ withinHorizon: true, priorityConcepts: new Set(['p\u0000basics']) });
+    expect([...reentryDistributionOnDay(distribution, '2026-03-12')!.held].sort()).toEqual(['p\u0000z4', 'p\u0000z5']);
+    expect(reentryDistributionOnDay(distribution, '2026-03-13')).toBeNull();
+
+    const plan = composeReviewPlan({
+      now, timeZone: null, budgetSeconds: 600, reservedSeconds: 0, priorityConcepts: dayOne.priorityConcepts,
+      candidates: [candidate('p', 'a1', { ...late(5, 1), conceptId: 'indexes' }), candidate('p', 'z1', { ...equal, conceptId: 'basics' })],
+    });
+    expect(plan.items.map(({ targetId }) => targetId)).toEqual(['z1', 'a1']);
   });
 });

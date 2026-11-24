@@ -1,7 +1,7 @@
 import { ContinueReviewRequestSchema } from '@mentat/contract';
 import { continueReview } from '@mentat/db';
 import { handleAssessmentCommand } from '../../../../../../src/lib/assessment-commands';
-import { reviewPlanSettings } from '../../../../../../src/lib/review';
+import { reviewPlanSettings } from '../../../../../../../../packages/instance/src/review-settings';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';

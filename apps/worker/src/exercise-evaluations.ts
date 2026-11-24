@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { PgBoss } from 'pg-boss';
 import { readLimits } from '../../../packages/instance/src/limits';
+import { reviewPlanSettings } from '../../../packages/instance/src/review-settings';
 import { Value } from '@sinclair/typebox/value';
 import {
   EXERCISE_ENGINE_VERSION,
@@ -28,6 +29,7 @@ import {
   listEvaluationAttempts,
   pendingEvaluationWorks,
   pinEvaluationReviewer,
+  publishReviewPlanFacts,
   recordEvaluationConfigurationError,
   recordEvaluationRejections,
   recordProviderAttemptReceived,
@@ -156,8 +158,17 @@ function isOpenItem(item: unknown): item is OpenExerciseItem {
 
 async function finishWith(input: ExerciseEvaluationWorkerInput, job: EvaluationJob, outcome: EvaluationResult | EvaluationFailureReason): Promise<void> {
   const now = input.now();
-  if (typeof outcome === 'string') await failEvaluation(input.database.pool, job.lease, outcome, now);
-  else await commitEvaluation(input.database.pool, job, outcome, now);
+  if (typeof outcome === 'string') {
+    await failEvaluation(input.database.pool, job.lease, outcome, now);
+    return;
+  }
+  // V09: the commit also distributes the other reviews of a return's graded sample; its facts follow, after the return's own. A failure
+  // here loses nothing: the next read of the plan publishes them.
+  const committed = await commitEvaluation(input.database.pool, job, outcome, now, reviewPlanSettings());
+  if (committed.status === 'committed') {
+    await publishReviewPlanFacts(input.database.pool, job.lease.accountId, now)
+      .catch((error: unknown) => console.error('Review plan facts after an evaluation commit are left to the next read of the plan:', error));
+  }
 }
 
 async function evaluate(input: ExerciseEvaluationWorkerInput, job: EvaluationJob): Promise<void> {
