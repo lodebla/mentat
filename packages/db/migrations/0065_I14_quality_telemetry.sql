@@ -19,11 +19,12 @@ CREATE TABLE quality_sensitive_projects (
   reason text NOT NULL CHECK (reason IN ('private_repository', 'attachment', 'personal_context', 'doubt'))
 );
 
+-- The project is read by name per table: a PL/pgSQL expression cannot name a field the row of another table lacks.
 CREATE FUNCTION mark_quality_sensitive_project() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  marked uuid := (to_jsonb(NEW) ->> CASE WHEN TG_TABLE_NAME = 'projects' THEN 'id' ELSE 'project_id' END)::uuid;
 BEGIN
-  INSERT INTO quality_sensitive_projects (project_id, reason)
-  VALUES (CASE WHEN TG_TABLE_NAME = 'projects' THEN NEW.id ELSE NEW.project_id END, TG_ARGV[0])
-  ON CONFLICT (project_id) DO NOTHING;
+  INSERT INTO quality_sensitive_projects (project_id, reason) VALUES (marked, TG_ARGV[0]) ON CONFLICT (project_id) DO NOTHING;
   RETURN NULL;
 END $$;
 CREATE TRIGGER repository_imports_quality_sensitive AFTER INSERT OR UPDATE OF is_private, private ON repository_imports
