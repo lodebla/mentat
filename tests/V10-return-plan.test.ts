@@ -30,7 +30,7 @@ async function account(email: string): Promise<{ accountId: string; cookie: stri
 async function sessionBeforeV10(accountId: string, kind: 'study' | 'review'): Promise<void> {
   const projectId = randomUUID();
   await database.pool.query(
-    "INSERT INTO projects (id, account_id, name, status, created_at, updated_at) VALUES ($1, $2, 'Storico', 'ready', $3, $3)", [projectId, accountId, now],
+    "INSERT INTO projects (id, account_id, topic, status, created_at, updated_at) VALUES ($1, $2, 'Storico', 'ready', $3, $3)", [projectId, accountId, now],
   );
   await database.pool.query(
     `INSERT INTO learning_sessions (id, account_id, project_id, node_id, status, activation_version, started_at, activated_at, kind)
