@@ -34,6 +34,8 @@ export interface InstanceLimits {
   reminders: { maxPerDay: number; stopAfterUnanswered: number; retryAfterFailureMinutes: number };
   /** Seconds between two runs of the periodic Content telemetry work of the worker (preparation, then sending). */
   contentTelemetryIntervalSeconds: number;
+  /** Seconds between two runs of the periodic Quality telemetry work of the worker (aggregation, then sending). */
+  qualityTelemetryIntervalSeconds: number;
 }
 
 export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE || new URL('../../../config/limits.json', import.meta.url)): InstanceLimits {
@@ -67,7 +69,8 @@ export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE |
   if (!Number.isSafeInteger(limits.compactionThresholdEntries) || (limits.compactionThresholdEntries as number) < 2) throw new Error('Invalid resource limit: compactionThresholdEntries.');
   if (!Number.isSafeInteger(limits.rephraseWindowDays) || (limits.rephraseWindowDays as number) < 1) throw new Error('Invalid resource limit: rephraseWindowDays.');
   limits.contentTelemetryIntervalSeconds ??= 300;
-  for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency', 'contentTelemetryIntervalSeconds']) {
+  limits.qualityTelemetryIntervalSeconds ??= 300;
+  for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency', 'contentTelemetryIntervalSeconds', 'qualityTelemetryIntervalSeconds']) {
     if (!Number.isSafeInteger(limits[key]) || (limits[key] as number) < 1) throw new Error(`Invalid resource limit: ${key}.`);
   }
   if (!Number.isSafeInteger(limits.roadmapRestarts) || (limits.roadmapRestarts as number) < 0 ||
