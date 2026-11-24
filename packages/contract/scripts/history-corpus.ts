@@ -1,7 +1,8 @@
 // Regenerates the history corpus (tests/fixtures/history-corpus): for every merge of the integration branch that changed the contract,
-// the project facts that contract allowed, built from the contract source of that merge. Run from the repository root:
+// the project facts that contract allowed, built from the contract source of that merge, plus the current HEAD when its contract
+// differs from the last of them (the epoch a ticket adds before its merge). Run from the repository root:
 //
-//   pnpm exec tsx packages/contract/scripts/history-corpus.ts [<branch>]
+//   pnpm exec tsx packages/contract/scripts/history-corpus.ts [<integration branch, default integration/mvp>]
 //
 // Each fact type gets, per merge, the shapes its schema then admitted that the corpus does not hold yet: every optional field
 // present ("full"), only the required ones ("lean"), and one shape per union branch ("branch-N"). Types sharing the same data schema
@@ -141,13 +142,16 @@ function hash(value: unknown): string {
 
 async function main(): Promise<void> {
   const root = git('rev-parse', '--show-toplevel').trim();
-  const branch = process.argv[2] ?? 'HEAD';
+  const branch = process.argv[2] ?? 'integration/mvp';
   const output = join(root, 'tests/fixtures/history-corpus');
   const scratch = join(root, 'packages/contract/node_modules/.history-corpus');
   const dataMigrations = new Set(readdirSync(join(root, 'packages/db/migrations'))
     .filter((name) => /UPDATE\s+project_events\b/.test(readFileSync(join(root, 'packages/db/migrations', name), 'utf8'))));
   const commits = git('log', '--first-parent', '--reverse', '--format=%H%x09%cs%x09%s', branch, '--', 'packages/contract/src')
     .trim().split('\n').map((line) => line.split('\t') as [string, string, string]);
+  const head = git('log', '-1', '--format=%H%x09%cs%x09%s', 'HEAD').trim().split('\t') as [string, string, string];
+  const last = commits[commits.length - 1]![0];
+  if (head[0] !== last && git('diff', '--name-only', last, 'HEAD', '--', 'packages/contract/src').trim() !== '') commits.push(head);
 
   rmSync(output, { recursive: true, force: true });
   mkdirSync(output, { recursive: true });
