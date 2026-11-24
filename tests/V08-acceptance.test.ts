@@ -15,7 +15,7 @@ import { createServer as createTcpServer } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, type TestEgressBoundary, type TestEnvironment, type TestEnvironmentOptions } from '../packages/testing/src/index';
 
 const ADMIN_EMAIL = 'v08-admin@example.test';
 const LEARNER_EMAIL = 'v08-learner@example.test';
@@ -197,12 +197,15 @@ function browserSubscription(endpoint: string) {
 
 type PushDelivery = { path: string; authorization: string; encoding: string; body: Buffer };
 
-/** Push service capture at the system boundary: it accepts every delivery like a browser vendor's service. */
-interface PushCapture { readonly origin: string; readonly deliveries: PushDelivery[]; close(): Promise<void> }
+/**
+ * Push service capture at the system boundary: it accepts every delivery like a browser vendor's service. It is an HTTPS origin reached
+ * through the test-mode boundary of `@mentat/egress` (scripted DNS, a public address routed to it), like a real push service.
+ */
+interface PushCapture { readonly origin: string; readonly egress: TestEgressBoundary; readonly deliveries: PushDelivery[]; close(): Promise<void> }
 
 async function createPushCapture(): Promise<PushCapture> {
   const deliveries: PushDelivery[] = [];
-  const server = createServer((request, response) => {
+  const server = await createTestHttpsOrigin({ 'push.example.test': '93.184.216.34' }, (request, response) => {
     const chunks: Buffer[] = [];
     request.on('data', (chunk: Buffer) => chunks.push(chunk));
     request.on('end', () => {
@@ -215,19 +218,7 @@ async function createPushCapture(): Promise<PushCapture> {
       response.writeHead(201).end();
     });
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const address = server.address();
-  if (!address || typeof address === 'string') throw new Error('The push capture did not bind.');
-  return {
-    origin: `http://127.0.0.1:${address.port}`,
-    deliveries,
-    close: async () => {
-      const closed = once(server, 'close');
-      server.close();
-      await closed;
-    },
-  };
+  return { origin: 'https://push.example.test', egress: server.egress, deliveries, close: server.close };
 }
 
 type PushPreferences = ReminderPreferences & { push: { permission: 'default' | 'granted' | 'denied'; subscribed: boolean } };
@@ -369,7 +360,7 @@ describe('V08 acceptance: push reminders for a learner without a usable email', 
   it('delivers push reminders to a username learner only on the chosen channel, with the shared conditions, stop and resumption', async () => {
     const keys = vapidKeys();
     pushCapture = await createPushCapture();
-    await start({ push: { ...keys, subject: 'mailto:operator@example.test', endpointOrigins: [pushCapture.origin] } });
+    await start({ push: { ...keys, subject: 'mailto:operator@example.test', endpointOrigins: [pushCapture.origin] }, egress: pushCapture.egress });
 
     // The service exists, but the learner has no subscription yet: push is not offered, and nothing pretends it is.
     expect(await getJson('/api/push/configuration')).toEqual({ available: true, publicKey: keys.publicKey });

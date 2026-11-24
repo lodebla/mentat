@@ -12,6 +12,7 @@
     "@earendil-works/pi-ai": "1.5.2",
     "@mentat/contract": "workspace:*",
     "@mentat/db": "workspace:*",
+    "@mentat/egress": "workspace:*",
     "@mentat/engine": "workspace:*",
     "@mentat/llm": "workspace:*",
     "@mentat/sdk": "workspace:*",

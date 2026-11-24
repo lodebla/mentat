@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChartDataError, CHART_DATA_MAX_JSON_DEPTH, downloadChartData, parseCsv, parseJsonRecords, testEgressBoundary } from './chart-data';
+import { ChartDataError, CHART_DATA_MAX_JSON_DEPTH, downloadChartData, parseCsv, parseJsonRecords } from './chart-data';
 
 const failure = async (run: Promise<unknown>): Promise<ChartDataError> => {
   const outcome = await run.then(() => undefined, (error: unknown) => error);
@@ -44,14 +44,5 @@ describe('instance policy and test boundary', () => {
     for (const url of ['http://data.example.test/a.csv', 'https://data.example.test:8443/a.csv', 'https://u:p@data.example.test/a.csv', 'https://0x7f000001/a.csv', 'https://[::ffff:10.0.0.1]/a.csv']) {
       expect(await failure(downloadChartData({ url, format: 'csv' }, { environment: {}, ...unreachable }))).toMatchObject({ failure: 'address_refused' });
     }
-  });
-
-  it('substitutes DNS and dialing only in test mode', () => {
-    const variables = { MENTAT_TEST_DNS_SERVER: '127.0.0.1:5353', MENTAT_TEST_EGRESS_ROUTES: JSON.stringify({ '93.184.216.34:443': '127.0.0.1:8443' }) };
-    expect(testEgressBoundary(variables)).toEqual({});
-    expect(testEgressBoundary({ ...variables, MENTAT_TEST_MODE: '0' })).toEqual({});
-    const boundary = testEgressBoundary({ ...variables, MENTAT_TEST_MODE: '1' });
-    expect(boundary.resolver).toBeTypeOf('function');
-    expect(boundary.dialer).toBeTypeOf('function');
   });
 });

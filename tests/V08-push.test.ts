@@ -1,6 +1,7 @@
 // V08: how a push delivery ends when the push service refuses it. A refusal is a certain failure, tried again only after the configured
 // wait; a subscription the service reports gone (404/410) is removed, so the push channel stops being offered and nothing falls back to
-// email. Real Postgres, web and worker; the provider and the push service are controlled local servers at the system boundary.
+// email. Real Postgres, web and worker; the provider and the push service are controlled local servers at the system boundary, the
+// push service reached through the test-mode boundary of `@mentat/egress` (scripted DNS, a public address routed to a local TLS origin).
 import { createECDH, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
@@ -8,7 +9,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { createBootstrapCode, createTestEnvironment, createTestHttpsOrigin, type TestEnvironment, type TestHttpsOrigin } from '../packages/testing/src/index';
 
 const ADMIN_EMAIL = 'v08-push-admin@example.test';
 const USERNAME = 'v08pushlearner';
@@ -25,7 +26,7 @@ let client: MentatClient;
 let cookie = '';
 let provider: Server | undefined;
 let providerUrl = '';
-let pushService: Server | undefined;
+let pushService: TestHttpsOrigin | undefined;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -104,15 +105,13 @@ describe('V08: refused push deliveries', () => {
     const address = provider.address();
     if (!address || typeof address === 'string') throw new Error('Controlled provider did not bind.');
     providerUrl = `http://127.0.0.1:${address.port}/v1`;
-    pushService = createServer((request, response) => {
+    pushService = await createTestHttpsOrigin({ 'push.example.test': '93.184.216.34' }, (request, response) => {
       request.resume();
       request.on('end', () => {
         push.attempts += 1;
         response.writeHead(push.status).end();
       });
     });
-    pushService.listen(0, '127.0.0.1');
-    await once(pushService, 'listening');
   });
 
   afterEach(async () => {
@@ -121,12 +120,11 @@ describe('V08: refused push deliveries', () => {
   }, 60_000);
 
   afterAll(async () => {
-    for (const server of [provider, pushService]) {
-      if (server?.listening) {
-        const closed = once(server, 'close');
-        server.close();
-        await closed;
-      }
+    await pushService?.close();
+    if (provider?.listening) {
+      const closed = once(provider, 'close');
+      provider.close();
+      await closed;
     }
   });
 
@@ -148,12 +146,11 @@ describe('V08: refused push deliveries', () => {
   }
 
   it('waits before trying again after a refusal, and drops a subscription the push service reports gone without falling back to email', async () => {
-    const address = pushService!.address();
-    if (!address || typeof address === 'string') throw new Error('The push service did not bind.');
-    const origin = `http://127.0.0.1:${address.port}`;
+    const origin = 'https://push.example.test';
     environment = await createTestEnvironment({
       startWeb: true, startWorker: true, allowUsernames: true, clock: { now: () => now },
       push: { ...keyPair(), subject: 'mailto:operator@example.test', endpointOrigins: [origin] },
+      egress: pushService!.egress,
     });
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({ code: await createBootstrapCode(environment), email: ADMIN_EMAIL, password: PASSWORD, birthYear: 1990 });
