@@ -7,7 +7,9 @@ const phaseNames: Record<string, string> = {
   tutor_first_token: 'Prima parola del Tutor', tutor_turn_end: 'Risposta completa del Tutor', evaluation_wait: 'Valutazione della risposta (senza il tempo dell’autovalutazione)',
   roadmap_generation: 'Generazione della roadmap', pool_generation: 'Preparazione di un esercizio', queue_wait: 'Attesa in coda',
 };
-const kindWords = { reviewer_error: 'errore del Reviewer', technical: 'guasto tecnico, senza voto' } as const;
+const kindWords = { reviewer_error: 'errore del Reviewer', technical: 'guasto tecnico, senza voto', invalid_item: 'esercizio non correggibile automaticamente (problema del contenuto, non tuo)' } as const;
+const artifactWords: Record<string, string> = { diagram: 'Diagramma', chart: 'Grafico', steps: 'Passi del Tutor', compare: 'Confronto del Tutor' };
+const onNode = (node: string | null) => node === null ? 'su un nodo non più nella roadmap' : `sul nodo «${node}»`;
 const retirementWords: Record<string, string> = { contested: 'contestato', revision_changed: 'revisione cambiata', manual: 'ritirato a mano', source_archived: 'fonte archiviata' };
 const replacementWords = { pending: 'sostituto in preparazione', failed: 'sostituto non riuscito', none: 'nessun sostituto in preparazione' } as const;
 const validityWords: Record<string, string> = {
@@ -37,35 +39,45 @@ export function PersonalDashboardPanel({ projectId, topic, version }: { projectI
       <h3>Esperienza, affidabilità e attese</h3>
       {failed && <p role="alert">Questa parte della dashboard non è disponibile ora.</p>}
       {!view && !failed && <p>Dashboard in caricamento.</p>}
-      {view && (
+      {view && (() => {
+        const archived = view.projects.find((project) => project.projectId === projectId)?.archived ?? false;
+        const nodeLink = <a href={`#focus-node-${projectId}`}>vai al nodo</a>;
+        return (
         <>
           {!view.realSample && <p>Account di prova: questi dati non entrano nel campione reale.</p>}
           <h4>Esperienza</h4>
           <p>Segnali per migliorare il percorso: non tolgono nulla a te né ai tuoi progressi.</p>
           <ul aria-label="Esperienza" data-testid="dashboard-experience">
-            <li>Difficoltà percepita su {view.experience.perceivedDifficulty.sampleSize} risposte: facile {view.experience.perceivedDifficulty.easy}, impegnativo {view.experience.perceivedDifficulty.effortful}, molto difficile {view.experience.perceivedDifficulty.very_hard}. Non indicata: {view.experience.perceivedDifficulty.skipped}.</li>
+            <li>Difficoltà percepita su {view.experience.perceivedDifficulty.sampleSize} risposte: facile {view.experience.perceivedDifficulty.easy}, impegnativo {view.experience.perceivedDifficulty.effortful}, molto difficile {view.experience.perceivedDifficulty.very_hard}. Non indicata per scelta: {view.experience.perceivedDifficulty.skipped} (le risposte «Non lo so» non la chiedono).</li>
             <li>Risposte del Tutor che hai fermato: {view.experience.interruptions}.</li>
             <li>Richieste di passare al nodo successivo: {view.experience.continueRequests}.</li>
             <li>Richieste di riformulare: {view.experience.feedback.rephrase}. Artefatti segnalati: {view.experience.feedback.reports}.</li>
           </ul>
           <h4>Reviewer</h4>
           <ul aria-label="Reviewer" data-testid="dashboard-reviewer">
-            <li>Esiti: corrette {view.reviewer.outcomes.pass}, in parte {view.reviewer.outcomes.partial}, errate {view.reviewer.outcomes.fail}.</li>
+            <li>Esiti delle risposte valutate dal Reviewer: corrette {view.reviewer.outcomes.pass}, in parte {view.reviewer.outcomes.partial}, errate {view.reviewer.outcomes.fail}. Le risposte chiuse e i «Non lo so» non sono qui.</li>
             <li>Valutazioni contestate: {view.reviewer.contested}.</li>
             <li>Errori del Reviewer (risposta del modello non usabile): {view.reviewer.reviewerErrors}. Guasti tecnici senza voto: {view.reviewer.technicalFailures}. Né gli uni né gli altri contano come risposte errate.</li>
           </ul>
           <h4>Affidabilità</h4>
+          {archived && <p>Progetto archiviato: in sola lettura, nulla si può riprovare.</p>}
           <ul aria-label="Errori irrisolti" data-testid="dashboard-unresolved">
             {view.reliability.unresolvedErrors.length === 0 && <li>Nessuna valutazione in errore.</li>}
-            {view.reliability.unresolvedErrors.map((entry) => <li key={entry.exerciseId}>Esercizio {entry.exerciseId}: {kindWords[entry.kind]}. Puoi riprovare la valutazione dall’esercizio.</li>)}
+            {view.reliability.unresolvedErrors.map((entry) => (
+              <li key={entry.exerciseId}>Esercizio {onNode(entry.node)}: {kindWords[entry.kind]}.{' '}
+                {archived || entry.kind === 'invalid_item' ? null : <>Puoi riprovare la valutazione dall’esercizio: {nodeLink}.</>}
+              </li>
+            ))}
           </ul>
           <ul aria-label="Contenuti sospesi" data-testid="dashboard-suspended">
             {view.reliability.suspendedContents.length === 0 && <li>Nessun contenuto sospeso.</li>}
-            {view.reliability.suspendedContents.map((entry) => <li key={entry.itemId}>Esercizio {entry.itemId}: {retirementWords[entry.reason] ?? entry.reason}, {replacementWords[entry.replacement]}.</li>)}
+            {view.reliability.suspendedContents.map((entry) => <li key={entry.itemId}>Esercizio {onNode(entry.node)}: {retirementWords[entry.reason] ?? entry.reason}, {replacementWords[entry.replacement]}.</li>)}
           </ul>
           <ul aria-label="Validità degli artefatti" data-testid="dashboard-artifacts">
-            {view.reliability.artifacts.length === 0 && <li>Nessun artefatto generato.</li>}
-            {view.reliability.artifacts.map((entry) => <li key={entry.artifactId}>{entry.type === 'diagram' ? 'Diagramma' : 'Grafico'} {entry.artifactId}: {validityWords[entry.validity] ?? entry.validity}.</li>)}
+            {view.reliability.artifacts.length === 0 && <li>Nessun artefatto generato o segnalato.</li>}
+            {view.reliability.artifacts.map((entry) => (
+              <li key={entry.artifactId}>{artifactWords[entry.type] ?? entry.type}{entry.goal === null ? '' : ` «${entry.goal}»`} {onNode(entry.node)}: {validityWords[entry.validity] ?? entry.validity}. {nodeLink}.</li>
+            ))}
           </ul>
           <ul aria-label="Riferimenti al codice" data-testid="dashboard-code-references">
             {view.reliability.codeReferences.length === 0 && <li>Nessun riferimento al codice.</li>}
@@ -85,8 +97,12 @@ export function PersonalDashboardPanel({ projectId, topic, version }: { projectI
             Chiamate ai modelli: {view.performance.costs.calls}. Totale noto: {view.performance.costs.knownTotalUsd === null ? 'nessun importo noto' : `${view.performance.costs.knownTotalUsd.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 6 })} USD`}.
             {' '}Chiamate senza costo noto, escluse dalla somma: {view.performance.costs.callsWithoutKnownCost}. Il dettaglio per sessione e ruolo è nei costi del progetto.
           </p>
+          <p data-testid="dashboard-limits">
+            Attese e chiamate contano le ultime {view.limits.samplesPerPhase.toLocaleString('it-IT')} osservazioni per fase e le ultime {view.limits.callsPerProject.toLocaleString('it-IT')} chiamate per progetto; gli elenchi mostrano i {view.limits.listEntries} casi più recenti.
+          </p>
         </>
-      )}
+        );
+      })()}
     </section>
   );
 }

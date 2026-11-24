@@ -58,9 +58,13 @@ const CALLS = `
     AND (c.kind = 'chat' OR c.session_id IS NOT NULL)
   ORDER BY started_at, call_id`;
 
-/** The recorded calls of one project, inside the caller's snapshot; the caller has checked that the project is the account's. */
-export async function readProjectCalls(client: PoolClient, projectId: string): Promise<RecordedCall[]> {
-  const rows = await client.query<CallRow>(CALLS, [projectId]);
+/**
+ * The recorded calls of one project, inside the caller's snapshot; the caller has checked that the project is the account's. With `limit`, only the most
+ * recent ones (the personal dashboard declares its cap).
+ */
+export async function readProjectCalls(client: PoolClient, projectId: string, limit: number | null = null): Promise<RecordedCall[]> {
+  const rows = limit === null ? await client.query<CallRow>(CALLS, [projectId])
+    : await client.query<CallRow>(`SELECT * FROM (${CALLS}) calls ORDER BY started_at DESC, call_id DESC LIMIT $2`, [projectId, limit]);
   return rows.rows.map((row): RecordedCall => ({
     callId: row.call_id, sessionId: row.session_id, role: row.role, model: row.model, piAiVersion: row.pi_ai_version, accessMode: row.access_mode, status: row.status,
     provenance: row.cost_provenance, usd: row.cost_usd === null ? null : Number(row.cost_usd), tokens: tokensOf(row.token_usage), startedAt: row.started_at.toISOString(),

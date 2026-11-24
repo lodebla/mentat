@@ -3,8 +3,8 @@
  * artifact and of a reference to the code is read from the facts already recorded. Pure: no clock, no I/O, no threshold and no penalty.
  */
 
-/** A cycle closed in error has no verdict: either the Reviewer answered something unusable, or the answer never arrived (a technical failure). */
-export type EvaluationFailureKind = 'reviewer_error' | 'technical';
+/** A cycle closed in error has no verdict: the Reviewer answered something unusable, the answer never arrived (a technical failure), or the item could not be scored. */
+export type EvaluationFailureKind = 'reviewer_error' | 'technical' | 'invalid_item';
 
 /** The invocation that ended an errored cycle, as recorded: its class, cause and validation. */
 export interface EndingInvocation {
@@ -14,11 +14,14 @@ export interface EndingInvocation {
 }
 
 /**
- * A Reviewer error is a cycle whose last executed invocation came back from the Reviewer and could not be used as a verdict: refused by the validation of
- * the verdict, or an output that is not one (`invalid_output`). Every other ending (a provider fault, an uncertain or missing answer, an unavailability, an
- * interruption, a configuration problem, no invocation at all) is a technical failure. Neither is ever a `fail`.
+ * A Reviewer error is a cycle whose last invocation came back from the Reviewer and could not be used as a verdict: refused by the validation of the verdict,
+ * or an output that is not one (`invalid_output`). A cycle closed because the closed scorer could not apply to the item (`invalid_item`) is a problem of the
+ * content, neither of the Reviewer nor technical. Every other ending (a provider fault or rejection, an uncertain or missing answer, an unavailability, an
+ * interruption, a configuration problem, no invocation at all) is a technical failure: the last invocation decides, so a refused answer followed only by
+ * rejections of a busy provider ended for the provider. None is ever a `fail`.
  */
-export function evaluationFailureKind(ending: EndingInvocation | null): EvaluationFailureKind {
+export function evaluationFailureKind(ending: EndingInvocation | null, failureReason: string | null = null): EvaluationFailureKind {
+  if (failureReason === 'invalid_item') return 'invalid_item';
   if (!ending) return 'technical';
   if (ending.attemptClass === 'received' && ending.validation === 'refused') return 'reviewer_error';
   return ending.attemptClass === 'failed' && ending.cause === 'invalid_output' ? 'reviewer_error' : 'technical';

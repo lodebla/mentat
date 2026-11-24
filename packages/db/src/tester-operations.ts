@@ -164,22 +164,24 @@ async function readTurns(client: PoolClient, projectId: string, turns: readonly 
 /**
  * The waits of the given projects by phase (I12), with median, p95 and sample size; the tester diagnostics read one project, the personal dashboard (I11)
  * all of the owner's. The evaluation wait starts when the cycle can run: the answer is not evaluated while the self-assessment is open (the lease waits for
- * it), so the time the learner spends on it, voluntary, is never part of the wait.
+ * it), so the time the learner spends on it, voluntary, is never part of the wait. With `perPhaseLimit`, only the most recent samples of each phase.
  */
-export async function readLatencies(client: PoolClient, projectIds: readonly string[]): Promise<OperationsLatency[]> {
+export async function readLatencies(client: PoolClient, projectIds: readonly string[], perPhaseLimit: number | null = null): Promise<OperationsLatency[]> {
   const samples = await client.query<{ phase: OperationsLatency['phase']; ms: number }>(
-    `SELECT 'tutor_first_token' AS phase, ${millisecondsBetween('first.started_at', 't.started_at')} + first.first_token_ms AS ms
+    `SELECT phase, ms FROM (SELECT phase, ms, row_number() OVER (PARTITION BY phase ORDER BY at DESC) AS recency FROM (
+     SELECT 'tutor_first_token' AS phase, ${millisecondsBetween('first.started_at', 't.started_at')} + first.first_token_ms AS ms, t.started_at AS at
        FROM tutor_turns t JOIN LATERAL (SELECT a.started_at, a.first_token_ms FROM provider_attempts a WHERE a.tutor_turn_id = t.id AND a.first_token_ms IS NOT NULL
          ORDER BY a.attempt_number LIMIT 1) first ON true WHERE t.project_id = ANY($1::uuid[])
-     UNION ALL SELECT 'tutor_turn_end', ${millisecondsBetween('t.completed_at', 't.started_at')} FROM tutor_turns t
+     UNION ALL SELECT 'tutor_turn_end', ${millisecondsBetween('t.completed_at', 't.started_at')}, t.completed_at FROM tutor_turns t
        WHERE t.project_id = ANY($1::uuid[]) AND t.status IN ('completed', 'failed') AND t.completed_at IS NOT NULL
-     UNION ALL SELECT 'evaluation_wait', ${millisecondsBetween('r.closed_at', 'GREATEST(r.created_at, x.difficulty_reported_at)')}
+     UNION ALL SELECT 'evaluation_wait', ${millisecondsBetween('r.closed_at', 'GREATEST(r.created_at, x.difficulty_reported_at)')}, r.closed_at
        FROM exercise_evaluation_runs r JOIN exercise_administrations x ON x.id = r.exercise_id
        WHERE x.project_id = ANY($1::uuid[]) AND r.closed_at IS NOT NULL AND EXISTS (SELECT 1 FROM provider_attempts a WHERE a.evaluation_run_id = r.id)
-     UNION ALL SELECT CASE w.work_type WHEN 'generate_roadmap' THEN 'roadmap_generation' ELSE 'pool_generation' END, ${millisecondsBetween('w.completed_at', 'w.accepted_at')}
+     UNION ALL SELECT CASE w.work_type WHEN 'generate_roadmap' THEN 'roadmap_generation' ELSE 'pool_generation' END, ${millisecondsBetween('w.completed_at', 'w.accepted_at')}, w.completed_at
        FROM work_items w WHERE w.project_id = ANY($1::uuid[]) AND w.work_type IN ('generate_roadmap', 'prepare_exercise') AND w.status IN ('completed', 'failed') AND w.completed_at IS NOT NULL
-     UNION ALL SELECT 'queue_wait', ${millisecondsBetween('e.started_at', 'COALESCE(e.queued_at, e.claimed_at)')} FROM worker_executions e
-       WHERE e.project_id = ANY($1::uuid[]) AND e.priority > 0 AND e.started_at IS NOT NULL`, [projectIds]);
+     UNION ALL SELECT 'queue_wait', ${millisecondsBetween('e.started_at', 'COALESCE(e.queued_at, e.claimed_at)')}, e.started_at FROM worker_executions e
+       WHERE e.project_id = ANY($1::uuid[]) AND e.priority > 0 AND e.started_at IS NOT NULL) samples) ranked
+     WHERE $2::int IS NULL OR recency <= $2::int`, [projectIds, perPhaseLimit]);
   const phases: OperationsLatency['phase'][] = ['tutor_first_token', 'tutor_turn_end', 'evaluation_wait', 'roadmap_generation', 'pool_generation', 'queue_wait'];
   const byPhase = groupBy(samples.rows, (row) => row.phase);
   return phases.map((phase) => ({ phase, ...summariseLatency((byPhase.get(phase) ?? []).map((row) => Math.round(row.ms))) }));
