@@ -79,13 +79,14 @@ describe('measureNeedCoverage', () => {
   });
 });
 
-const roadmap = (version: string, revisionOfA: string | null): RoadmapStructure => ({
-  version, concepts: [{ id: 'k', title: 'K', prerequisiteIds: [] }] as RoadmapStructure['concepts'],
+// Only what the needs read: ids, concepts, revisions and required levels.
+const roadmap = (version: string, revisionOfA: string | null) => ({
+  version, concepts: [{ id: 'k', title: 'K', prerequisiteIds: [] }],
   targets: [
     ...(revisionOfA ? [{ id: 'a', conceptId: 'k', revision: revisionOfA, statement: 'a', requiredLevel: 2 }] : []),
     { id: 'b', conceptId: 'k', revision: '1', statement: 'b', requiredLevel: 2 },
-  ] as RoadmapStructure['targets'],
-});
+  ],
+}) as unknown as RoadmapStructure;
 
 describe('reviewNeeds', () => {
   const versions: VersionInForce[] = [
