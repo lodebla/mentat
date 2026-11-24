@@ -606,6 +606,15 @@ describe('evaluateReviewerVerdict', () => {
     expect(Value.Check(ReviewerVerdictSchema, { ...normativeVerdict, flags: ['unknown'] })).toBe(false);
   });
 
+  it('evaluates an administered open item that cites the copy it was shown with, without reading the repository again (G19)', () => {
+    const cited = { ...openItem, status: 'validated', snapshotId: 'snap-1', codeRefs: [{ path: 'src/replica.ts', startLine: 2, endLine: 2 }],
+      codeExcerpts: [{ path: 'src/replica.ts', startLine: 2, endLine: 2, content: '  return ms * 2;' }] };
+    expect(evaluateReviewerVerdict(cited, learnerAnswer, normativeVerdict, 'reviewer-v1')).toMatchObject({
+      status: 'scored', outcome: 'partial', criteria: [{ id: 'c1', met: true }, { id: 'c2', met: false }],
+    });
+    expect(evaluateReviewerVerdict({ ...cited, snapshotId: undefined }, learnerAnswer, normativeVerdict, 'reviewer-v1').status).toBe('invalid_item');
+  });
+
   it('requires every input criterion exactly once and rejects unknown or duplicate IDs', () => {
     expect(evaluate({
       ...normativeVerdict,
