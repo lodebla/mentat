@@ -12,5 +12,5 @@ export async function GET(request: Request): Promise<Response> {
   const session = await authenticatedSession(state, request);
   if (!session) return errorResponse('unauthorized', 'Sign in to continue.', 401);
   if (!session.isAdmin) return errorResponse('forbidden', 'Administrator access is required.', 403);
-  return jsonResponse({ reminders: reminderDiagnostics(state.auth) });
+  return jsonResponse({ reminders: await reminderDiagnostics(state.auth, state.database.pool, state.clock.now()) });
 }

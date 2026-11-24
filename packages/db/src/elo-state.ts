@@ -1,4 +1,4 @@
-import type { PoolClient } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import type { EloRatingState } from '@mentat/engine';
 
 /**
@@ -6,7 +6,7 @@ import type { EloRatingState } from '@mentat/engine';
  * evaluation applied or the recalculation a contestation made (E16); both carry the project event sequence they were applied at.
  */
 export async function readCurrentEloState(
-  client: PoolClient,
+  client: Pool | PoolClient,
   input: { readonly projectId: string; readonly targetId: string; readonly targetRevision: string; readonly level: number },
 ): Promise<EloRatingState | undefined> {
   const result = await client.query<{ state: EloRatingState }>(

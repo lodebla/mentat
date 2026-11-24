@@ -1,7 +1,7 @@
 import './formats';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
-import { ReviewPlanVersionedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
+import { ExplainAgainOfferSchema, ReviewPlanVersionedDataSchema, ReviewReentryRecordedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
 import { NextStepSchema, ProjectSessionFocusSchema } from './session-focus';
 import { StudyActivityRecordedDataSchema } from './study-activity';
 
@@ -423,6 +423,24 @@ export const ProjectArchiveResponseSchema = Type.Object(
   { additionalProperties: false },
 );
 
+/** What the single archive confirmation tells before archiving: kept, excluded, distinct from erasure. */
+export const ProjectArchiveImpactSchema = Type.Object(
+  {
+    projectId: UuidSchema,
+    topic: Type.String(),
+    action: Type.Literal('Archivia'),
+    retained: Type.Array(Type.Union([
+      Type.Literal('roadmap'), Type.Literal('patches'), Type.Literal('archived_nodes'), Type.Literal('history'),
+      Type.Literal('repository_copy'), Type.Literal('answers'),
+    ])),
+    excludedFromOrdinaryUse: Type.Literal(true),
+    hasRepositoryCopy: Type.Boolean(),
+    pendingWork: Type.Integer({ minimum: 0 }),
+    notice: Type.String({ minLength: 1 }),
+  },
+  { additionalProperties: false },
+);
+
 
 export const CommandReceiptSchema = Type.Union([AcceptedReceiptSchema, CompletedReceiptSchema]);
 
@@ -560,6 +578,8 @@ export const RepositorySourceSchema = Type.Object(
     private: Type.Optional(Type.Boolean()),
     credential: Type.Optional(Type.Union([RepositoryCredentialSchema, Type.Null()])),
     isPrivate: Type.Optional(Type.Boolean()),
+    /** The notice of a private source (I13); absent from the facts recorded before it. */
+    contentNotice: Type.Optional(Type.String({ minLength: 1 })),
     ref: Type.String({ minLength: 1, maxLength: 1024 }),
     excludedPaths: Type.Optional(RepositoryExcludedPathsSchema),
     snapshot: RepositorySnapshotSchema,
@@ -581,6 +601,9 @@ export const RepositoryImportStateSchema = Type.Object(
     reference: Type.Union([Type.String({ minLength: 1, maxLength: 1024 }), Type.Null()]),
     private: Type.Optional(Type.Boolean()),
     credential: Type.Optional(Type.Union([RepositoryCredentialSchema, Type.Null()])),
+    /** Fixed by the producer when the import is accepted (I13); absent from the facts recorded before it. */
+    isPrivate: Type.Optional(Type.Boolean()),
+    contentNotice: Type.Optional(Type.String({ minLength: 1 })),
     availableReferences: Type.Array(RepositoryReferenceSchema),
     redirectUrl: Type.Optional(Type.String({ minLength: 9, maxLength: 2048 })),
     errorCode: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
@@ -1004,12 +1027,6 @@ export const RequestTestOutRequestSchema = Type.Object({
 export type RequestTestOutRequest = Static<typeof RequestTestOutRequestSchema>;
 
 const PretestStatusSchema = Type.Union([Type.Literal('verified_l2'), Type.Literal('presumed_known'), Type.Literal('needs_check'), Type.Literal('unassessed')]);
-const ExplainAgainOfferSchema = Type.Object({
-  label: Type.Literal('Spiegami di nuovo questo'),
-  targetId: Type.String(),
-  targetRevision: Type.String(),
-  level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
-}, { additionalProperties: false });
 const PretestSupportResponseSchema = Type.Object({
   evidenceId: Type.String(), targetId: Type.String(), targetRevision: Type.String(), response: Type.String(),
   verdict: Type.String(), occurredAt: IsoDateTimeSchema,
@@ -1208,6 +1225,11 @@ export const ChartControlSchema = Type.Union([
   Type.Object({ kind: Type.Literal('menu'), name: Type.String(), options: Type.Array(Type.Union([Type.Number(), Type.String(), Type.Boolean()])), initial: Type.Union([Type.Number(), Type.String(), Type.Boolean()]) }, { additionalProperties: false }),
 ]);
 export type ChartControlView = Static<typeof ChartControlSchema>;
+export const ArtifactDataSourceSchema = Type.Object({
+  url: Type.String(),
+  retrievedAt: IsoDateTimeSchema,
+  label: Type.String(),
+}, { additionalProperties: false });
 export const StaticArtifactSchema = Type.Object({
   artifactId: UuidSchema,
   type: Type.Union([Type.Literal('diagram'), Type.Literal('chart'), Type.Literal('interactive_chart')]),
@@ -1228,8 +1250,32 @@ export const StaticArtifactSchema = Type.Object({
   /** Interactive charts: values of the latest `ArtifactEvent`, and its version. */
   values: Type.Optional(ChartControlValuesSchema),
   version: Type.Optional(Type.Integer({ minimum: 1 })),
+  /** Charts whose data the worker downloaded from `dataSource`: address and day of the copy shown, «Dati del … · Fonte». */
+  dataSource: Type.Optional(ArtifactDataSourceSchema),
+  /** The latest «Aggiorna dati»: `running` until the worker has published or refused the new version. */
+  refresh: Type.Optional(Type.Object({
+    workId: UuidSchema,
+    status: Type.Union([Type.Literal('running'), Type.Literal('updated'), Type.Literal('up_to_date'), Type.Literal('failed')]),
+    message: Type.Union([Type.String(), Type.Null()]),
+  }, { additionalProperties: false })),
 }, { additionalProperties: false });
 export type StaticArtifact = Static<typeof StaticArtifactSchema>;
+/** «Aggiorna dati»: an asynchronous command whose receipt is `accepted`, never an outcome. */
+export const RefreshArtifactDataRequestSchema = Type.Object({ commandId: UuidV7Schema, artifactId: UuidSchema }, { additionalProperties: false });
+export type RefreshArtifactDataRequest = Static<typeof RefreshArtifactDataRequestSchema>;
+/** One immutable version of a static artifact: the current one or one that «Aggiorna dati» replaced. */
+export const ArtifactVersionSchema = Type.Object({
+  artifactId: UuidSchema,
+  artifactVersion: Type.Integer({ minimum: 1 }),
+  type: Type.Union([Type.Literal('diagram'), Type.Literal('chart'), Type.Literal('interactive_chart')]),
+  source: Type.String(),
+  svg: Type.String(),
+  semanticSummary: Type.String(),
+  controls: Type.Optional(Type.Array(ChartControlSchema)),
+  sampledStates: Type.Optional(Type.Integer({ minimum: 1 })),
+  dataSource: Type.Optional(ArtifactDataSourceSchema),
+}, { additionalProperties: false });
+export type ArtifactVersion = Static<typeof ArtifactVersionSchema>;
 /** A Mentat component whose contents the Tutor wrote; the description is composed by code. */
 export const TutorBlockSchema = Type.Union([
   Type.Object({
@@ -1465,9 +1511,12 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('pretest_skipped', PretestViewSchema),
   confirmedProjectEventSchema('pretest_started', PretestViewSchema),
   confirmedProjectEventSchema('pretest_question_requested', PretestViewSchema),
+  /** E20: the run goes on after an evaluation and its next trial comes after two non-pass outcomes; the view carries `explainAgain`. */
+  confirmedProjectEventSchema('pretest_explain_again_offered', PretestViewSchema),
   confirmedProjectEventSchema('pretest_concluded', PretestViewSchema),
   confirmedProjectEventSchema('test_out_started', TestOutViewSchema),
   confirmedProjectEventSchema('test_out_question_requested', TestOutViewSchema),
+  confirmedProjectEventSchema('test_out_explain_again_offered', TestOutViewSchema),
   confirmedProjectEventSchema('test_out_concluded', TestOutViewSchema),
   confirmedProjectEventSchema('exercise_clarification_requested', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_clarification_answered', ExerciseViewSchema),
@@ -1477,6 +1526,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('review_advanced', ReviewSessionViewSchema),
   confirmedProjectEventSchema('review_completed', ReviewSessionViewSchema),
   confirmedProjectEventSchema('review_plan_versioned', ReviewPlanVersionedDataSchema),
+  confirmedProjectEventSchema('review_reentry_recorded', ReviewReentryRecordedDataSchema),
   confirmedProjectEventSchema('review_session_started', ReviewSessionSummarySchema),
   confirmedProjectEventSchema('review_continuation_started', ReviewSessionSummarySchema),
   confirmedProjectEventSchema('study_activity_recorded', StudyActivityRecordedDataSchema),
@@ -1704,6 +1754,7 @@ export type ObjectLifecycleTransition = Static<typeof ObjectLifecycleTransitionS
 export type ObjectLifecycleEvent = Static<typeof ObjectLifecycleEventSchema>;
 export type ArchiveProjectRequest = Static<typeof ArchiveProjectRequestSchema>;
 export type ProjectArchiveResponse = Static<typeof ProjectArchiveResponseSchema>;
+export type ProjectArchiveImpact = Static<typeof ProjectArchiveImpactSchema>;
 
 export type CommandReceipt = Static<typeof CommandReceiptSchema>;
 export type ProjectEventRefs = Static<typeof ProjectEventRefsSchema>;

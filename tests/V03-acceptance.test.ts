@@ -175,7 +175,8 @@ describe('V03 acceptance: one daily review plan within the learner budget, versi
     const lastSeq = Math.max(0, ...(await allEvents(id)).map((event) => event.seq));
     const response = await authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/memory?atSeq=${lastSeq}`);
     expect(response.status).toBe(200);
-    return await response.json();
+    // The memory entries only: `atSeq` is the position read, and any asynchronous fact moves it without touching the memory.
+    return ((await response.json()) as { memory: unknown[] }).memory;
   }
 
   it('starts from 10 minutes, applies a duration change once on retry, and never plans past the budget', async () => {
@@ -205,7 +206,7 @@ describe('V03 acceptance: one daily review plan within the learner budget, versi
     expect(plan.totalEstimatedSeconds).toBeLessThanOrEqual(plan.budgetSeconds);
     // Computing the plan moves no due date, last answer or memory.
     // V04: a new plan version is a fact of the project's history, so the log position moves; the memory it holds does not.
-    expect((await memoryOf(id) as { memory: unknown }).memory).toEqual((memoryBefore as { memory: unknown }).memory);
+    expect(await memoryOf(id)).toEqual(memoryBefore);
 
     const command = { commandId: newCommandId(), expectedPlanVersion: plan.version };
     const first = await startReview(id, command);

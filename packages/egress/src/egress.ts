@@ -1,4 +1,4 @@
-import { resolve4, resolve6 } from 'node:dns/promises';
+import { Resolver as DnsResolver, resolve4, resolve6 } from 'node:dns/promises';
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import { isIP } from 'node:net';
@@ -21,6 +21,11 @@ export type EgressErrorCode =
 
 export class EgressError extends Error {
   override readonly name = 'EgressError';
+  /**
+   * For `connect_failed`: whether a TLS connection to one of the addresses was established, so the request may have reached the
+   * origin. False means no request left.
+   */
+  readonly connected?: boolean;
   constructor(
     readonly code: EgressErrorCode,
     /** The address being checked or contacted when the request was refused. */
@@ -28,8 +33,10 @@ export class EgressError extends Error {
     message: string,
     /** For redirect refusals: the target the origin pointed to. */
     readonly location?: string,
+    details?: { readonly cause: unknown; readonly connected: boolean },
   ) {
-    super(message);
+    super(message, details === undefined ? undefined : { cause: details.cause });
+    if (details !== undefined) this.connected = details.connected;
   }
 }
 
@@ -84,6 +91,12 @@ export type EgressResponse = {
 export type EgressRequest = EgressOptions & {
   readonly method?: 'GET' | 'POST';
   readonly body?: Uint8Array;
+  /**
+   * When the next verified address of the host is tried. `'any_error'` (default, for idempotent requests): after any failure.
+   * `'before_connection'` (for a request that must not be repeated, such as a push notification): only while no TLS connection was
+   * established, so the request is never sent twice.
+   */
+  readonly addressFallback?: 'any_error' | 'before_connection';
   /** Headers evaluated per hop so a consumer can bind credentials to an exact origin. */
   readonly headers?: (url: URL, context: HostPolicyContext) => Readonly<Record<string, string>>;
 };
@@ -93,14 +106,23 @@ export const USER_AGENT = 'Mentat';
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const FORBIDDEN_REQUEST_HEADERS: Record<string, true> = { cookie: true, referer: true, host: true, 'user-agent': true, 'proxy-authorization': true };
 
-async function systemResolver(hostname: string): Promise<readonly string[]> {
-  const settled = await Promise.allSettled([resolve4(hostname), resolve6(hostname)]);
+async function resolveAll(hostname: string, lookups: Pick<DnsResolver, 'resolve4' | 'resolve6'>): Promise<readonly string[]> {
+  const settled = await Promise.allSettled([lookups.resolve4(hostname), lookups.resolve6(hostname)]);
   const addresses = settled.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
   if (addresses.length === 0) {
     const failure = settled.find((result) => result.status === 'rejected');
     throw failure?.status === 'rejected' ? failure.reason : new Error('No address records');
   }
   return addresses;
+}
+
+const systemResolver: Resolver = (hostname) => resolveAll(hostname, { resolve4, resolve6 });
+
+/** Every A and AAAA record from the given DNS servers (`ip` or `ip:port`) instead of the system ones. */
+export function dnsResolver(servers: readonly string[]): Resolver {
+  const resolver = new DnsResolver();
+  resolver.setServers([...servers]);
+  return (hostname) => resolveAll(hostname, resolver);
 }
 
 const systemDialer: Dialer = ({ address, port, servername }) =>
@@ -168,13 +190,19 @@ function requestOnce(
   method: 'GET' | 'POST',
   body: Uint8Array | undefined,
   options: EgressOptions,
+  attempt: { connected: boolean },
 ): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     const host = isIP(target.hostname) === 6 ? `[${target.hostname}]` : target.hostname;
     // A single-use agent whose only socket is bound to the verified IP: no pooling,
     // no proxy from the environment and no second resolution.
     const agent = new HttpsAgent({ keepAlive: false, maxSockets: 1 });
-    agent.createConnection = () => (options.dialer ?? systemDialer)({ address, port: target.port, servername: target.hostname });
+    agent.createConnection = () => {
+      const socket = (options.dialer ?? systemDialer)({ address, port: target.port, servername: target.hostname });
+      // Before the handshake completes the request cannot have left; after it, it may have reached the origin.
+      socket.once('secureConnect', () => { attempt.connected = true; });
+      return socket;
+    };
     const requestHeaders = {
       ...headers,
       host: target.port === 443 ? host : `${host}:${target.port}`,
@@ -221,19 +249,24 @@ export async function egressRequest(input: string | URL, request: EgressRequest)
     let response: IncomingMessage | undefined;
     let failure: unknown;
     let used = '';
+    const attempt = { connected: false };
     for (const address of target.addresses) {
       try {
-        response = await requestOnce(target, address, headers, method, body, request);
+        response = await requestOnce(target, address, headers, method, body, request, attempt);
         used = address;
         break;
       } catch (cause) {
         failure = cause;
         if (request.signal?.aborted) break;
+        if (attempt.connected && request.addressFallback === 'before_connection') break;
       }
     }
     if (!response) {
       if (request.signal?.aborted) throw new EgressError('aborted', current, 'The request was aborted.');
-      throw new EgressError('connect_failed', current, `The host could not be reached: ${failure instanceof Error ? failure.message : String(failure)}`);
+      // `connected` and the cause (its `code`, such as ECONNREFUSED) tell a consumer whether the request could have been sent.
+      throw new EgressError('connect_failed', current, `The host could not be reached: ${failure instanceof Error ? failure.message : String(failure)}`, undefined, {
+        cause: failure, connected: attempt.connected,
+      });
     }
     hops.push({ url: current, address: used });
 

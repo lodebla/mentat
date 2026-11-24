@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { gitCapability } from '../../../packages/instance/src/capabilities';
+import { internalGitHosts, type InternalGitHost } from '../../../packages/instance/src/telemetry';
 import { EgressError, egressRequest, type Dialer, type HostPolicy, type Resolver } from '@mentat/egress';
 import {
   DEFAULT_REPOSITORY_EXCLUSIONS,
@@ -52,6 +53,8 @@ interface ImportRow {
   readonly reference: string | null;
   readonly available_references: RepositoryReference[];
   readonly private: boolean;
+  /** The privacy its producer fixed when the import was accepted (I13). */
+  readonly is_private: boolean;
   readonly status: string;
   readonly username: string | null;
   /** `update` is the learner's «Aggiorna» of the existing source (G17), on the commit it was on when accepted. */
@@ -68,12 +71,6 @@ interface GitTreeRecord {
   readonly type: string;
   readonly objectId: string;
   readonly path: Buffer;
-}
-
-
-interface InternalGitHost {
-  readonly host: string;
-  readonly port: number;
 }
 
 interface BridgeFailure {
@@ -166,21 +163,11 @@ async function runGit(
 }
 
 function parseInternalGitHosts(): InternalGitHost[] {
-  const configured = process.env.MENTAT_GIT_INTERNAL_HOSTS?.split(',').map((value) => value.trim()).filter(Boolean) ?? [];
-  const hosts: InternalGitHost[] = [];
-  for (const value of configured) {
-    let url: URL;
-    try {
-      url = new URL(`https://${value}`);
-    } catch {
-      throw new RepositoryImportFailure('configuration_error', 'La configurazione degli host Git interni non è valida.');
-    }
-    if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
-      throw new RepositoryImportFailure('configuration_error', 'La configurazione degli host Git interni non è valida.');
-    }
-    hosts.push({ host: url.host.toLowerCase(), port: Number(url.port || 443) });
+  try {
+    return internalGitHosts();
+  } catch {
+    throw new RepositoryImportFailure('configuration_error', 'La configurazione degli host Git interni non è valida.');
   }
-  return hosts;
 }
 
 function egressPolicyFor(repositoryUrl: string, allowedInternalHosts: readonly InternalGitHost[]): {
@@ -677,7 +664,7 @@ async function startImportWork(
       return null;
     }
     const importResult = await client.query<ImportRow>(
-      `SELECT i.id, i.account_id, i.project_id, i.command_id, i.work_id, i.url, i.reference, i.available_references, i.status, i.private,
+      `SELECT i.id, i.account_id, i.project_id, i.command_id, i.work_id, i.url, i.reference, i.available_references, i.status, i.private, i.is_private,
               i.purpose, i.previous_commit, i.excluded_paths, i.reapply_exclusions,
               (SELECT username FROM accounts WHERE id = i.account_id) AS username
        FROM repository_imports i WHERE i.work_id = $1 FOR UPDATE`,
@@ -740,6 +727,8 @@ async function finishImportWork(
       'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
       [work.account_id],
     );
+    // The project first, then its work, as «Archivia», «Annulla» and the credential disconnection: never the opposite order.
+    const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [work.project_id, work.account_id]);
     const current = await client.query<ImportWorkRow & { lease_token: string | null }>(
       `SELECT id, account_id, project_id, command_id, status, lease_token FROM work_items WHERE id = $1 FOR UPDATE`,
       [work.id],
@@ -755,7 +744,6 @@ async function finishImportWork(
       await client.query('COMMIT');
       return;
     }
-    const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [work.project_id, work.account_id]);
     if (project.rowCount === 0) {
       await client.query(`UPDATE work_items SET status = 'failed', completed_at = $2, outcome = $3::jsonb WHERE id = $1`, [work.id, outcome.now, JSON.stringify({ status: 'failed', reason: 'project_missing' })]);
       await client.query('COMMIT');
@@ -789,7 +777,7 @@ async function finishImportWork(
           `INSERT INTO repository_sources (id, account_id, project_id, url, ref, current_snapshot_id, created_at, private, is_private)
            VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8)`,
           [sourceId, work.account_id, work.project_id, outcome.source.url, outcome.source.reference, outcome.now, importing.private,
-            importing.private || outcome.source.isPrivate],
+            importing.is_private || importing.private || outcome.source.isPrivate],
         );
       }
       await client.query(

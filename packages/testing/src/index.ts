@@ -8,6 +8,9 @@ import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Pool } from 'pg';
 import { fixedClock, type Clock } from '@mentat/engine';
+import type { TestEgressBoundary } from './egress-origin';
+
+export { createTestHttpsOrigin, type TestEgressBoundary, type TestHttpsOrigin } from './egress-origin';
 
 const repositoryRoot = process.cwd();
 const tsxCli = resolve(repositoryRoot, 'node_modules/tsx/dist/cli.mjs');
@@ -94,6 +97,15 @@ export interface TestEnvironmentOptions {
     readonly from: string;
     readonly publicUrl?: string;
   };
+  /** V08: the instance's Web Push service (VAPID keys, operator contact) and the push service origins deliveries may go to. */
+  readonly push?: {
+    readonly publicKey: string;
+    readonly privateKey: string;
+    readonly subject: string;
+    readonly endpointOrigins: readonly string[];
+  };
+  /** The test-mode boundary of `@mentat/egress` (scripted DNS, routes to a local TLS origin, its CA), for web and worker. */
+  readonly egress?: TestEgressBoundary;
 }
 
 interface ManagedProcess {
@@ -110,7 +122,8 @@ export interface TestEnvironment {
   readonly logs: string;
   readonly masterKeyFile: string;
   runCli(args: readonly string[], input?: string): Promise<string>;
-  restart(): Promise<void>;
+  /** Restarts web and worker; `telemetryInformationVersion` stands in a new telemetry information text from then on. */
+  restart(options?: { readonly telemetryInformationVersion?: string }): Promise<void>;
   /** Kills every worker process without a graceful stop (a crash). */
   killWorkers(): Promise<void>;
   /** Kills only the oldest worker process (a crash) and leaves the others running. */
@@ -153,6 +166,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   childEnvironment.MENTAT_TEST_NOW = testNow;
   childEnvironment.MENTAT_ALLOW_INSECURE_COOKIES = options.allowInsecureCookies === false ? '0' : '1';
   childEnvironment.MENTAT_DEPLOYMENT_MODE = options.deploymentMode ?? 'self-hosted';
+  delete childEnvironment.MENTAT_TEST_TELEMETRY_INFORMATION_VERSION;
   const limitOverrides = {
     ...(options.compactionThresholdEntries === undefined ? {} : { compactionThresholdEntries: options.compactionThresholdEntries }),
     ...(options.rephraseWindowDays === undefined ? {} : { rephraseWindowDays: options.rephraseWindowDays }),
@@ -174,6 +188,22 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   } else {
     delete childEnvironment.MENTAT_SMTP_URL;
     delete childEnvironment.MENTAT_SMTP_FROM;
+  }
+  if (options.push) {
+    childEnvironment.MENTAT_PUSH_VAPID_PUBLIC_KEY = options.push.publicKey;
+    childEnvironment.MENTAT_PUSH_VAPID_PRIVATE_KEY = options.push.privateKey;
+    childEnvironment.MENTAT_PUSH_SUBJECT = options.push.subject;
+    childEnvironment.MENTAT_PUSH_ENDPOINT_ORIGINS = options.push.endpointOrigins.join(',');
+  } else {
+    delete childEnvironment.MENTAT_PUSH_VAPID_PUBLIC_KEY;
+    delete childEnvironment.MENTAT_PUSH_VAPID_PRIVATE_KEY;
+    delete childEnvironment.MENTAT_PUSH_SUBJECT;
+    delete childEnvironment.MENTAT_PUSH_ENDPOINT_ORIGINS;
+  }
+  if (options.egress) {
+    childEnvironment.MENTAT_TEST_DNS_SERVER = options.egress.dnsServer;
+    childEnvironment.MENTAT_TEST_EGRESS_ROUTES = JSON.stringify(options.egress.routes);
+    childEnvironment.NODE_EXTRA_CA_CERTS = options.egress.caCertificatesFile;
   }
   const sharedBuildDirectory = process.env.MENTAT_TEST_WEB_BUILD_DIR;
   childEnvironment.NEXT_DIST_DIR = sharedBuildDirectory ?? `.next-test-${databaseName}`;
@@ -260,10 +290,11 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
         });
         return result.stdout.trim();
       },
-      async restart() {
+      async restart(restartOptions = {}) {
         await stopProcesses(children);
         children.length = 0;
         currentBaseUrl = null;
+        if (restartOptions.telemetryInformationVersion) childEnvironment.MENTAT_TEST_TELEMETRY_INFORMATION_VERSION = restartOptions.telemetryInformationVersion;
         await startServices();
       },
       async killWeb() {

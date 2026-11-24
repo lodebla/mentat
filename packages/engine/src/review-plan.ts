@@ -19,6 +19,11 @@ export interface ReviewPlanCandidate {
   readonly recallOnly: boolean;
   /** The longest ready item the review could administer, so the plan never under-estimates; null when no item is ready. */
   readonly estimatedDurationSeconds: number | null;
+  /**
+   * V07: false when no item can come for a target without a ready one (held for review, last preparation in hold or failed, only
+   * non-recall items for a recall): a return never samples it, so it takes no budget place. Absent means it can.
+   */
+  readonly itemObtainable?: boolean;
   readonly dueAt: string | null;
   readonly lastRecallAt: string | null;
   readonly needsVerification: boolean;
@@ -60,6 +65,28 @@ export interface ComposeReviewPlanInput {
   /** What the learner's day already holds for started reviews: a new version plans only the rest. */
   readonly reservedSeconds: number;
   readonly candidates: readonly ReviewPlanCandidate[];
+  /** V07: the plan of a return after a significant pause; absent for every other plan. */
+  readonly reentry?: ReviewReentryOrder;
+}
+
+/** How a return orders the plan: the project of the learner's last effective study activity and the prerequisites of its node. */
+export interface ReviewReentryOrder {
+  readonly projectId: string;
+  /** The direct and indirect prerequisites of the reference node in that project; empty without a unique reference node. */
+  readonly prerequisiteConceptIds: readonly string[];
+}
+
+/** V07: the budget place of a sampled recall without a ready item when no ready item gives an estimate. */
+export const REENTRY_SAMPLE_SECONDS = 60;
+
+/** The priority target a return samples for a concept while no ready item serves it: Exercises is asked for one. */
+export interface ReviewSampleWithoutItem {
+  readonly projectId: string;
+  readonly targetId: string;
+  readonly targetRevision: string;
+  readonly conceptId: string;
+  readonly level: 1 | 2 | 3;
+  readonly recallOnly: boolean;
 }
 
 export interface ComposedReviewPlan {
@@ -73,6 +100,21 @@ export interface ComposedReviewPlan {
   readonly totalEstimatedSeconds: number;
   /** The real need, kept for the metrics: never shown as a backlog in the ordinary view. */
   readonly need: readonly ReviewNeedFact[];
+  /** At a return, the sampled priority targets no ready item serves yet; empty for an ordinary plan. */
+  readonly samplesWithoutItem: readonly ReviewSampleWithoutItem[];
+}
+
+/** The direct and indirect prerequisites of a roadmap node, without the node itself; an unknown node has none. */
+export function conceptPrerequisites(concepts: readonly { readonly id: string; readonly prerequisiteIds: readonly string[] }[], nodeId: string): string[] {
+  const byId = new Map(concepts.map((concept) => [concept.id, concept]));
+  const found = new Set<string>();
+  const pending = [...(byId.get(nodeId)?.prerequisiteIds ?? [])];
+  for (let id = pending.shift(); id !== undefined; id = pending.shift()) {
+    if (id === nodeId || found.has(id) || !byId.has(id)) continue;
+    found.add(id);
+    pending.push(...byId.get(id)!.prerequisiteIds);
+  }
+  return [...found];
 }
 
 function isTimeZone(timeZone: string): boolean {
@@ -120,11 +162,22 @@ export function composeReviewPlan(input: ComposeReviewPlanInput): ComposedReview
     })),
     input.now,
   );
-  const plannable = ordered.filter(({ candidate }) => candidate.source.estimatedDurationSeconds !== null);
-  const selected = new Set(planWithinBudget(plannable, availableSeconds).selectedIds);
+  // V07: a return samples one recall per concept, on the priority target of the concept in the queue (one without a ready item keeps
+  // the place, nothing replaces it), and puts the prerequisites of the reference node first; the rest keeps the ordinary global order.
+  // A sample without an item takes its place in the budget too, at the shortest estimate of a ready item (REENTRY_SAMPLE_SECONDS when
+  // none is ready): Exercises is asked only for the samples the budget lets in.
+  const reentry = input.reentry;
+  const sampled = reentry ? reentrySample(ordered, reentry) : ordered;
+  const ready = ordered.flatMap(({ candidate }) => candidate.source.estimatedDurationSeconds ?? []);
+  const sampleSeconds = ready.length > 0 ? Math.min(...ready) : REENTRY_SAMPLE_SECONDS;
+  const budgeted = reentry
+    ? sampled.map((entry) => entry.candidate.source.estimatedDurationSeconds === null ? { ...entry, estimatedDurationSeconds: sampleSeconds } : entry)
+    : sampled.filter(({ candidate }) => candidate.source.estimatedDurationSeconds !== null);
+  const selected = new Set(planWithinBudget(budgeted, availableSeconds).selectedIds);
   const reason = (candidate: ReviewPlanCandidate): ReviewReason => candidate.needsVerification ? 'needs_verification' : 'due';
-  const items = plannable
-    .filter(({ candidate }) => selected.has(candidate.targetId))
+  const inBudget = budgeted.filter(({ candidate }) => selected.has(candidate.targetId));
+  const items = inBudget
+    .filter(({ candidate }) => candidate.source.estimatedDurationSeconds !== null)
     .map(({ candidate: { source } }): ReviewPlanItem => ({
       projectId: source.projectId,
       targetId: source.targetId,
@@ -152,9 +205,30 @@ export function composeReviewPlan(input: ComposeReviewPlanInput): ComposedReview
       dueAt: source.dueAt,
       relativeLateness,
       plannable: source.estimatedDurationSeconds !== null,
-      proposed: selected.has(source.key),
+      proposed: selected.has(source.key) && source.estimatedDurationSeconds !== null,
     })),
+    samplesWithoutItem: reentry
+      ? inBudget.filter(({ candidate }) => candidate.source.estimatedDurationSeconds === null).map(({ candidate: { source } }) => ({
+        projectId: source.projectId, targetId: source.targetId, targetRevision: source.targetRevision, conceptId: source.conceptId,
+        level: source.level, recallOnly: source.recallOnly,
+      }))
+      : [],
   };
+}
+
+function reentrySample<E extends { readonly candidate: { readonly source: ReviewPlanCandidate } }>(ordered: readonly E[], reentry: ReviewReentryOrder): E[] {
+  const concepts = new Set<string>();
+  const samples = ordered.filter(({ candidate: { source } }) => {
+    // A target no item can come for is never the concept's sample: the next target of the concept is, or none.
+    if (source.estimatedDurationSeconds === null && source.itemObtainable === false) return false;
+    const concept = `${source.projectId}\u0000${source.conceptId}`;
+    if (concepts.has(concept)) return false;
+    concepts.add(concept);
+    return true;
+  });
+  const prerequisites = new Set(reentry.prerequisiteConceptIds);
+  const first = samples.filter(({ candidate: { source } }) => source.projectId === reentry.projectId && prerequisites.has(source.conceptId));
+  return [...first, ...samples.filter((entry) => !first.includes(entry))];
 }
 
 /** The quick session: «una sessione lampo di due minuti». */
