@@ -38,13 +38,14 @@ export type ReviewPanel =
 /**
  * What the review panel of a project shows. A started review is driven only while its session is the active one; the closing summary
  * belongs to the review of the current plan day, whichever session the learner is in; otherwise the plan's offer for the project.
+ * Until the plan is read its day is unknown: meanwhile a completed review whose session is the active one keeps its summary.
  */
 export function reviewPanel(input: {
   readonly projectId: string; readonly review: ReviewSessionView | null | undefined; readonly plan: ReviewPlanView | null; readonly activeSessionId: string | null;
 }): ReviewPanel {
   const { review, plan } = input;
   if (review?.status === 'started' && review.sessionId === input.activeSessionId) return { kind: 'in_progress', review };
-  if (review?.status === 'completed' && plan && review.planDay === plan.planDay) return { kind: 'summary', review };
+  if (review?.status === 'completed' && (plan ? review.planDay === plan.planDay : review.sessionId === input.activeSessionId)) return { kind: 'summary', review };
   const proposal = plan?.projects.find((entry) => entry.projectId === input.projectId);
   if (proposal?.status === 'proposed' || proposal?.status === 'started') return { kind: 'proposal', proposal };
   if (proposal?.status === 'completed') return { kind: 'done' };

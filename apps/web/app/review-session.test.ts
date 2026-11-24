@@ -33,6 +33,12 @@ describe('what the review panel of a project shows', () => {
     expect(reviewPanel({ projectId, review: review('2026-02-02', 'completed'), plan: plan('2026-02-03', null), activeSessionId: reviewSessionId })).toBeNull();
   });
 
+  it('keeps the summary of the active session’s completed review while the plan is not read yet', () => {
+    const done = review('2026-02-02', 'completed');
+    expect(reviewPanel({ projectId, review: done, plan: null, activeSessionId: reviewSessionId })).toEqual({ kind: 'summary', review: done });
+    expect(reviewPanel({ projectId, review: done, plan: null, activeSessionId: studySessionId })).toBeNull();
+  });
+
   it('drives a started review only while its session is the active one; otherwise the plan offers to reopen it', () => {
     const started = review('2026-02-02', 'started');
     const today = plan('2026-02-02', 'started');
