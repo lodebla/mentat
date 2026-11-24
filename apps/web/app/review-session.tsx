@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ProjectSnapshot, ReviewPlanView, ReviewSessionView } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
+import { ExplainAgain } from './assessment-panels';
 import { ExercisePanel } from './exercise-panel';
+import { EntryArtifacts } from './tutor-block';
+import { ReviewNextStep, type ReviewNodeChoice } from './review-next-step';
 
 /** «circa N min»: the estimate of the planned items still ahead, the current one included. */
 function remainingMinutes(review: ReviewSessionView): number {
@@ -28,31 +31,57 @@ const refusalMessages: Record<string, string> = {
   review_not_planned: 'Il piano di oggi non propone una review per questo progetto.',
 };
 
+export type ReviewPanel =
+  | { readonly kind: 'in_progress'; readonly review: ReviewSessionView }
+  | { readonly kind: 'summary'; readonly review: ReviewSessionView }
+  | { readonly kind: 'proposal'; readonly proposal: ReviewPlanView['projects'][number] }
+  | { readonly kind: 'done' }
+  | null;
+
+/**
+ * What the review panel of a project shows. A started review is driven only while its session is the active one; the closing summary
+ * belongs to the review of the current plan day, whichever session the learner is in; otherwise the plan's offer for the project.
+ * Until the plan is read its day is unknown: meanwhile a completed review whose session is the active one keeps its summary.
+ */
+export function reviewPanel(input: {
+  readonly projectId: string; readonly review: ReviewSessionView | null | undefined; readonly plan: ReviewPlanView | null; readonly activeSessionId: string | null;
+}): ReviewPanel {
+  const { review, plan } = input;
+  if (review?.status === 'started' && review.sessionId === input.activeSessionId) return { kind: 'in_progress', review };
+  if (review?.status === 'completed' && (plan ? review.planDay === plan.planDay : review.sessionId === input.activeSessionId)) return { kind: 'summary', review };
+  const proposal = plan?.projects.find((entry) => entry.projectId === input.projectId);
+  if (proposal?.status === 'proposed' || proposal?.status === 'started') return { kind: 'proposal', proposal };
+  if (proposal?.status === 'completed') return { kind: 'done' };
+  return null;
+}
+
 /**
  * V03: today's review of the project. Before the start it offers the plan's proposal; during the review it shows only
  * «Review · 2 di 4 · circa 4 min», the reduced map with the current concept, the current exercise and «Prossimo ripasso»; at the end
  * «Review di oggi fatte», in words. Every command carries its commandId and the state shown is the confirmed one, never assumed.
  */
-export function ReviewSession({ snapshot, client, onReload, focusPlan }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; focusPlan?: ReviewPlanView | undefined }) {
+export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; focusPlan?: ReviewPlanView | undefined; onChoose?: ReviewNodeChoice | undefined }) {
   const projectId = snapshot.projectId;
   const [plan, setPlan] = useState<ReviewPlanView | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [openExerciseId, setOpenExerciseId] = useState<string | null>(null);
+  const [question, setQuestion] = useState('');
   // A command whose answer was lost is sent again with the same commandId; a refused one is settled.
   const pending = useRef<{ readonly key: string; readonly commandId: string } | null>(null);
   const panel = useRef<HTMLElement>(null);
   const review = snapshot.review;
   const activeReview = review && review.sessionId === snapshot.focus.activeSessionId ? review : null;
-  const copy = snapshot.repositorySource?.snapshot.snapshotId;
-  const admitted = copy ? snapshot.exercisePreparations?.filter(({ status }) => status === 'admitted').map(({ workId }) => workId).join(',') : undefined;
-  const planRequest = useRef(0);
+  // Any confirmed fact may change the plan (an admission, an evaluation, a switch): the plan is read again at every snapshot, and the
+  // answer of an earlier reading never replaces a later one.
+  const planReading = useRef(0);
   const loadPlan = useCallback(() => {
-    const request = ++planRequest.current;
-    void client.getReviewPlan().then((loaded) => { if (request === planRequest.current) setPlan(loaded); })
-      .catch(() => { if (request === planRequest.current) setPlan(null); });
+    const reading = ++planReading.current;
+    void client.getReviewPlan()
+      .then((loaded) => { if (reading === planReading.current) setPlan(loaded); })
+      .catch(() => { if (reading === planReading.current) setPlan(null); });
   }, [client]);
-  useEffect(loadPlan, [loadPlan, snapshot.focus.activationVersion, review?.version, copy, admitted]);
+  useEffect(loadPlan, [loadPlan, snapshot.asOfSeq]);
   useEffect(() => { if (focusPlan) setPlan(focusPlan); }, [focusPlan]);
   useEffect(() => { if (focusPlan && plan === focusPlan) panel.current?.focus(); }, [focusPlan, plan]);
 
@@ -122,54 +151,92 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan }: { snaps
         : 'La sessione non è ripresa: riprova.');
   };
 
+  // V05: between two trials the learner may talk with the Tutor, which explains or asks and never grades, skips or completes a trial.
+  const ask = (current: ReviewSessionView) => {
+    const text = question.trim();
+    if (!text) return;
+    void run(`ask:${current.sessionId}:${text}`,
+      async (commandId) => { await client.sendTutorMessage(projectId, { commandId, sessionId: current.sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text }); setQuestion(''); },
+      (conflictType) => conflictType === 'exercise_answer_required' ? 'Rispondi prima al ripasso in corso: il Tutor aiuta fra una prova e l’altra.' : 'Il messaggio non è stato inviato: riprova.');
+  };
+
   const concepts = snapshot.roadmap?.proposal?.concepts ?? [];
   const targets = snapshot.roadmap?.proposal?.targets ?? [];
   const title = (conceptId: string) => concepts.find((concept) => concept.id === conceptId)?.title ?? conceptId;
   const statement = (targetId: string) => targets.find((target) => target.id === targetId)?.statement ?? targetId;
+  const shown = reviewPanel({ projectId, review, plan, activeSessionId: snapshot.focus.activeSessionId });
   const proposal = plan?.projects.find((entry) => entry.projectId === projectId) ?? null;
-  const announcement = activeReview
-    ? activeReview.status === 'completed' ? 'Review di oggi fatte.' : `Ripasso ${activeReview.position} di ${activeReview.items.length}.`
-    : '';
-  const notice = activeReview ? plan?.sessions.find((entry) => entry.sessionId === activeReview.sessionId)?.budgetNotice ?? null : null;
+  const announcement = shown?.kind === 'in_progress' ? `Ripasso ${shown.review.position} di ${shown.review.items.length}.`
+    : shown?.kind === 'summary' ? 'Review di oggi fatte.' : '';
+  const notice = shown?.kind === 'in_progress' ? plan?.sessions.find((entry) => entry.sessionId === shown.review.sessionId)?.budgetNotice ?? null : null;
   let body: ReactNode = null;
-  if (activeReview?.status === 'started') {
-    const current = activeReview.items[activeReview.position - 1];
-    const exercise = activeReview.currentExerciseId ? snapshot.exercises?.find((entry) => entry.exerciseId === activeReview.currentExerciseId) : undefined;
+  if (shown?.kind === 'in_progress') {
+    const inProgress = shown.review;
+    const current = inProgress.items[inProgress.position - 1];
+    // With the offer the review stands before its next trial: the map shows the concept about to be reviewed.
+    const highlighted = inProgress.explainAgain ? inProgress.items[inProgress.position] : current;
+    const exercise = inProgress.currentExerciseId ? snapshot.exercises?.find((entry) => entry.exerciseId === inProgress.currentExerciseId) : undefined;
+    const trialOpen = exercise && (exercise.phase === 'awaiting_answer' || exercise.phase === 'difficulty_pending' || exercise.phase === 'evaluating');
+    const conversation = snapshot.conversation?.sessionId === inProgress.sessionId ? snapshot.conversation : undefined;
     body = <>
-      <h3>{`${modeTitles[activeReview.mode]} · ${activeReview.position} di ${activeReview.items.length} · circa ${remainingMinutes(activeReview)} min`}</h3>
+      <h3>{`${modeTitles[inProgress.mode]} · ${inProgress.position} di ${inProgress.items.length} · circa ${remainingMinutes(inProgress)} min`}</h3>
       {notice && <p>{notice}</p>}
       <ol aria-label="Mappa ridotta della review">
-        {[...new Set(activeReview.items.map((item) => item.conceptId))].map((conceptId) => (
-          <li key={conceptId} aria-current={conceptId === current?.conceptId ? 'step' : undefined}>
-            {conceptId === current?.conceptId ? <strong>{title(conceptId)} (concetto in ripasso)</strong> : title(conceptId)}
+        {[...new Set(inProgress.items.map((item) => item.conceptId))].map((conceptId) => (
+          <li key={conceptId} aria-current={conceptId === highlighted?.conceptId ? 'step' : undefined}>
+            {conceptId === highlighted?.conceptId ? <strong>{title(conceptId)} (concetto in ripasso)</strong> : title(conceptId)}
           </li>
         ))}
       </ol>
       {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} />}
-      <button type="button" disabled={busy || current?.state === 'current'} onClick={() => next(activeReview)}>Prossimo ripasso</button>
+      {!trialOpen && <section aria-label="Conversazione fra le prove">
+        {inProgress.explainAgain && <ExplainAgain offer={inProgress.explainAgain} snapshot={snapshot} client={client} onReload={onReload} showReply={false} ignore="passare al prossimo ripasso" />}
+        {conversation && conversation.entries.length > 0 && <ol aria-label="Conversazione della review">
+          {conversation.entries.map((entry) => <li key={entry.entryId}>
+            <strong>{entry.author === 'tutor' ? 'Tutor' : 'Tu'}:</strong> {entry.text}
+            {entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={projectId} />}
+          </li>)}
+        </ol>}
+        {conversation?.status === 'responding' && <p role="status">Il Tutor sta rispondendo…</p>}
+        {onChoose && <ReviewNextStep snapshot={snapshot} review={inProgress} client={client} title={title} onChoose={onChoose} />}
+        <form onSubmit={(event) => { event.preventDefault(); ask(inProgress); }}>
+          <label>Chiedi al Tutor <textarea value={question} onChange={(event) => setQuestion(event.target.value)} /></label>
+          <button type="submit" disabled={busy || !question.trim()}>Invia</button>
+        </form>
+      </section>}
+      <button type="button" disabled={busy || current?.state === 'current'} onClick={() => next(inProgress)}>Prossimo ripasso</button>
     </>;
-  } else if (activeReview) {
-    const group = (state: string) => activeReview.items.filter((item) => item.state === state);
-    const groups = [['Verificati', group('verified')], ['Non misurati', group('not_measured')], ['Non fatti', group('not_done')]] as const;
-    body = <section aria-label="Review di oggi fatte">
-      <h3>Review di oggi fatte</h3>
-      {groups.map(([label, items]) => items.length > 0 && <div key={label}>
-        <h4>{label}</h4>
-        <ul aria-label={label}>{items.map((item) => <li key={item.targetId}>{statement(item.targetId)}</li>)}</ul>
-      </div>)}
-      {group('verified').length === 0 && <p>Nessun obiettivo verificato in questa review.</p>}
-      <p id={`review-more-note-${projectId}`}>Ripassare ancora supera il tempo di review di oggi: lo scegli tu, nulla parte da solo.</p>
-      <button type="button" disabled={busy} aria-describedby={`review-more-note-${projectId}`} onClick={() => reviewMore(activeReview)}>Ripassa ancora</button>
-    </section>;
-  } else if (proposal?.status === 'proposed' || proposal?.status === 'started') {
-    body = <>
+  } else {
+    // The plan's own review of the project can start whenever none of its reviews is going: also after a quick session or a
+    // continuation, which hold no share of the plan.
+    const planStart = proposal?.status === 'proposed' || proposal?.status === 'started' ? <>
       <button type="button" disabled={busy} onClick={() => start()}>
         {proposal.status === 'started' ? 'Riprendi la review di oggi' : `Inizia la review · circa ${Math.max(1, Math.ceil(proposal.estimatedSeconds / 60))} min`}
       </button>
       {openExerciseId && <button type="button" disabled={busy} onClick={() => start(openExerciseId)}>Rispondo «Non lo so» e inizio la review</button>}
-    </>;
-  } else if (proposal?.status === 'completed') {
-    body = <p>Review di oggi fatte.</p>;
+    </> : null;
+    if (shown?.kind === 'summary') {
+      const summary = shown.review;
+      const group = (state: string) => summary.items.filter((item) => item.state === state);
+      const groups = [['Verificati', group('verified')], ['Non misurati', group('not_measured')], ['Non fatti', group('not_done')]] as const;
+      body = <>
+        <section aria-label="Review di oggi fatte">
+          <h3>Review di oggi fatte</h3>
+          {groups.map(([label, items]) => items.length > 0 && <div key={label}>
+            <h4>{label}</h4>
+            <ul aria-label={label}>{items.map((item) => <li key={item.targetId}>{statement(item.targetId)}</li>)}</ul>
+          </div>)}
+          {group('verified').length === 0 && <p>Nessun obiettivo verificato in questa review.</p>}
+          <p id={`review-more-note-${projectId}`}>Ripassare ancora supera il tempo di review di oggi: lo scegli tu, nulla parte da solo.</p>
+          <button type="button" disabled={busy} aria-describedby={`review-more-note-${projectId}`} onClick={() => reviewMore(summary)}>Ripassa ancora</button>
+        </section>
+        {summary.mode !== 'ordinary' && planStart}
+      </>;
+    } else if (planStart) {
+      body = planStart;
+    } else if (proposal?.status === 'completed') {
+      body = <p>Review di oggi fatte.</p>;
+    }
   }
   if (!body && !message) return null;
   return (

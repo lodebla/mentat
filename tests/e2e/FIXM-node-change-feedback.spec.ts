@@ -73,7 +73,9 @@ test('the node detail dialog shows why a node change was not applied', async ({ 
       const snapshot = await (await fetch(`/api/projects/${projects[0].projectId}`)).json();
       return { projectId: snapshot.projectId as string, sessionId: snapshot.focus.activeSessionId as string };
     });
-    await detail.getByRole('button', { name: 'Indietro', exact: true }).click();
+    // R13: «Studia questo nodo» opened the study view of the confirmed node.
+    await expect(detail.getByTestId('study-active-node')).toHaveText('Nodo attivo: Alfa');
+    await detail.getByRole('button', { name: 'Indietro al progetto' }).click();
     await expect(detail).toHaveCount(0);
 
     // A network failure while switching is explained inside the modal, which stays usable.
