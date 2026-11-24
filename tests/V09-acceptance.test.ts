@@ -200,7 +200,11 @@ async function memoryOf(projectId: string): Promise<{ memory: MemoryEntry[] }> {
 }
 const entryOf = (memory: { memory: MemoryEntry[] }, targetId: string) => memory.memory.find((entry) => entry.targetId === targetId);
 const learningOf = async (projectId: string) => (await client.getProject(projectId)).learning as unknown as LearningView;
-const targetLearning = (learning: LearningView, targetId: string) => learning.projections.targets.find((target) => target.targetId === targetId);
+/** A target's mastery, recall needs and progress; `calculatedAt` only says when the projection was last computed (any evaluation of the project). */
+const targetLearning = (learning: LearningView, targetId: string) => {
+  const target = learning.projections.targets.find((entry) => entry.targetId === targetId);
+  return target && { ...target, calculatedAt: undefined };
+};
 
 async function approvedProject(topic: string, structure: Roadmap): Promise<string> {
   roadmap = structure;
