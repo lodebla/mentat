@@ -27,7 +27,8 @@ CREATE TABLE review_reentry_preparations (
   target_revision text NOT NULL,
   level integer NOT NULL,
   work_id uuid,
-  requested_at timestamptz NOT NULL,
+  -- NULL until the request is made after the plan's transaction (or closed without work once its day has passed).
+  requested_at timestamptz,
   PRIMARY KEY (reentry_id, project_id, target_id, target_revision, level)
 );
 

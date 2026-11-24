@@ -215,6 +215,17 @@ export async function ensureReviewPlanInTransaction(
     if (group) group.items.push(stored);
     else proposals.push({ projectId, items: [stored] });
   }
+  // A sampled priority target without a ready item: Exercises is asked once for it, after this transaction, under the project's lock.
+  // Recorded whether or not the version changes (a newly due target without an item leaves the proposals as they were).
+  const askSamples = async () => {
+    for (const sample of reentry ? composed.samplesWithoutItem : []) {
+      await client.query(
+        `INSERT INTO review_reentry_preparations (reentry_id, project_id, target_id, target_revision, level)
+         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
+        [reentry!.id, sample.projectId, sample.targetId, sample.targetRevision, sample.level],
+      );
+    }
+  };
 
   const current = await currentPlanRow(client, input.accountId);
   // A return always has a version of its own, even when its proposals equal the current ones.
@@ -225,7 +236,10 @@ export async function ensureReviewPlanInTransaction(
     const fingerprint = (entries: readonly { projectId: string; items: readonly StoredReviewItem[] }[]) => JSON.stringify(entries.map(({ projectId, items }) => [
       projectId, items.map((item) => [item.targetId, item.targetRevision, item.conceptId, item.level, item.recallOnly, item.reason, item.estimatedDurationSeconds]),
     ]));
-    if (fingerprint(kept.rows.map((row) => ({ projectId: row.project_id, items: row.items }))) === fingerprint(proposals)) return Number(current.version);
+    if (fingerprint(kept.rows.map((row) => ({ projectId: row.project_id, items: row.items }))) === fingerprint(proposals)) {
+      await askSamples();
+      return Number(current.version);
+    }
   }
 
   const version = (current ? Number(current.version) : 0) + 1;
@@ -253,14 +267,7 @@ export async function ensureReviewPlanInTransaction(
       [reentry.id, input.accountId, reentry.activityId, reentry.activityAt, reentry.order.projectId, reentry.nodeId, input.now, planId, planDay],
     );
   }
-  // A sampled priority target without a ready item: Exercises is asked once for it, after this transaction, under the project's lock.
-  for (const sample of reentry ? composed.samplesWithoutItem : []) {
-    await client.query(
-      `INSERT INTO review_reentry_preparations (reentry_id, project_id, target_id, target_revision, level)
-       VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
-      [reentry!.id, sample.projectId, sample.targetId, sample.targetRevision, sample.level],
-    );
-  }
+  await askSamples();
   return version;
 }
 
