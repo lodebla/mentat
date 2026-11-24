@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { composeReviewPlan, QUICK_REVIEW_SECONDS, reviewPlanDay, selectContinuationReview, selectQuickReview } from './index.js';
+import { composeReviewPlan, conceptPrerequisites, QUICK_REVIEW_SECONDS, reviewPlanDay, selectContinuationReview, selectQuickReview } from './index.js';
 import type { ReviewPlanCandidate, ReviewPlanItem } from './index.js';
 
 const now = new Date('2026-03-10T09:00:00.000Z');
@@ -132,5 +132,91 @@ describe('selectContinuationReview (V04)', () => {
     expect(selectContinuationReview([queued('a', 'long', 300)], 'a', 60, [])).toMatchObject({ items: [{ targetId: 'long' }] });
     expect(selectContinuationReview(queue, 'a', 60, ['a1', 'a2', 'a3', 'a4'])).toBeNull();
     expect(selectContinuationReview(queue, 'c', 60, [])).toBeNull();
+  });
+});
+
+describe('conceptPrerequisites (V07)', () => {
+  const concepts = [
+    { id: 'foundations', prerequisiteIds: [] },
+    { id: 'basics', prerequisiteIds: ['foundations'] },
+    { id: 'joins', prerequisiteIds: ['basics', 'sets'] },
+    { id: 'sets', prerequisiteIds: ['foundations'] },
+    { id: 'indexes', prerequisiteIds: [] },
+    { id: 'loop-a', prerequisiteIds: ['loop-b'] },
+    { id: 'loop-b', prerequisiteIds: ['loop-a'] },
+  ];
+
+  it('lists the direct and indirect prerequisites of a node, never the node itself nor unrelated concepts', () => {
+    expect([...conceptPrerequisites(concepts, 'joins')].sort()).toEqual(['basics', 'foundations', 'sets']);
+    expect(conceptPrerequisites(concepts, 'indexes')).toEqual([]);
+    expect(conceptPrerequisites(concepts, 'unknown')).toEqual([]);
+    expect(conceptPrerequisites(concepts, 'loop-a')).toEqual(['loop-b']);
+  });
+});
+
+describe('composeReviewPlan at a return after a significant pause (V07)', () => {
+  const equal = late(2, 4);
+
+  it('samples one recall per concept on its priority target, puts the prerequisites of the reference node first, then the ordinary global order', () => {
+    const plan = composeReviewPlan({
+      now, timeZone: null, budgetSeconds: 600, reservedSeconds: 0,
+      reentry: { projectId: 'p', prerequisiteConceptIds: ['basics', 'foundations'] },
+      candidates: [
+        candidate('p', 'y1', { ...equal, conceptId: 'foundations' }),
+        candidate('p', 'z1', { ...equal, conceptId: 'basics' }),
+        candidate('p', 'z2', { ...equal, conceptId: 'basics' }),
+        candidate('p', 'm1', { ...equal, conceptId: 'joins' }),
+        candidate('p', 'a1', { ...equal, conceptId: 'indexes' }),
+        candidate('p', 'a2', { ...equal, conceptId: 'indexes', isBeingEvaluated: true }),
+        // Same concept id in another project: another concept, and never a prerequisite of the reference node.
+        candidate('q', 'b0', { ...equal, conceptId: 'basics' }),
+      ],
+    });
+    expect(plan.items.map(({ projectId, targetId }) => `${projectId}/${targetId}`)).toEqual(['p/y1', 'p/z1', 'p/a1', 'q/b0', 'p/m1']);
+    // The need stays whole: the second target of a sampled concept is left in the queue, never certified.
+    expect(plan.need.find((entry) => entry.targetId === 'z2')).toMatchObject({ plannable: true, proposed: false });
+    expect(plan.samplesWithoutItem).toEqual([]);
+  });
+
+  it('keeps the priority target of a concept even when it has no ready item: no other target of the concept replaces it, and it is asked for', () => {
+    const plan = composeReviewPlan({
+      now, timeZone: null, budgetSeconds: 600, reservedSeconds: 0,
+      reentry: { projectId: 'p', prerequisiteConceptIds: ['basics'] },
+      candidates: [
+        candidate('p', 'z1', { ...late(3, 4), conceptId: 'basics', estimatedDurationSeconds: null }),
+        candidate('p', 'z2', { ...equal, conceptId: 'basics' }),
+        candidate('p', 'm1', { ...equal, conceptId: 'joins' }),
+      ],
+    });
+    expect(plan.items.map(({ targetId }) => targetId)).toEqual(['m1']);
+    expect(plan.samplesWithoutItem).toEqual([{ projectId: 'p', targetId: 'z1', targetRevision: '1', conceptId: 'basics', level: 2, recallOnly: true }]);
+  });
+
+  it('stays within the budget left: the prerequisites first, then what still fits in the ordinary order', () => {
+    const plan = composeReviewPlan({
+      now, timeZone: null, budgetSeconds: 120, reservedSeconds: 0,
+      reentry: { projectId: 'joins-project', prerequisiteConceptIds: ['basics'] },
+      candidates: [
+        candidate('indexes-project', 'a1', { ...equal, conceptId: 'alpha', estimatedDurationSeconds: 45 }),
+        candidate('indexes-project', 'b1', { ...equal, conceptId: 'beta', estimatedDurationSeconds: 45 }),
+        candidate('joins-project', 'j1', { ...equal, conceptId: 'joins', estimatedDurationSeconds: 45 }),
+        candidate('joins-project', 'z1', { ...equal, conceptId: 'basics', estimatedDurationSeconds: 45 }),
+      ],
+    });
+    expect(plan.items.map(({ targetId }) => targetId)).toEqual(['z1', 'a1']);
+    expect(plan.totalEstimatedSeconds).toBe(90);
+  });
+
+  it('without a reference node keeps the ordinary order, still one recall per concept', () => {
+    const plan = composeReviewPlan({
+      now, timeZone: null, budgetSeconds: 600, reservedSeconds: 0,
+      reentry: { projectId: 'p', prerequisiteConceptIds: [] },
+      candidates: [
+        candidate('p', 'b', { ...equal, conceptId: 'c1' }),
+        candidate('p', 'a', { ...equal, conceptId: 'c1' }),
+        candidate('p', 'c', { ...equal, conceptId: 'c2' }),
+      ],
+    });
+    expect(plan.items.map(({ targetId }) => targetId)).toEqual(['a', 'c']);
   });
 });
