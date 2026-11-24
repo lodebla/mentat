@@ -17,8 +17,14 @@ const JOB_TYPES: Readonly<Record<string, string>> = {
   refresh_artifact_data: 'artifact_data_refresh',
 };
 
-/** How a model stop for silence is written on an invocation (`PiAiInvocationError` of the silence ceiling); the Tutor writes the same text. */
+/** How a model stop for silence is written on an invocation (`PiAiInvocationError` of the silence ceiling); the Tutor writes the same text since I12. */
 const SILENCE_MESSAGE = '%silence limit%';
+/**
+ * An invocation `a` stopped by the silence ceiling, with `$2` = SILENCE_MESSAGE. Before I12 a Tutor stop carried no text: a stop of a turn the learner did not
+ * stop is the silence ceiling there.
+ */
+const SILENCE_STOP = `a.cause = 'stopped' AND (a.error_message ILIKE $2 OR (a.tutor_turn_id IS NOT NULL AND a.error_message IS NULL
+  AND NOT EXISTS (SELECT 1 FROM tutor_turns stopped WHERE stopped.id = a.tutor_turn_id AND stopped.stopped_by_learner)))`;
 const IMPORT_LIMIT_CODES = ['repository_content_limit', 'repository_transfer_limit'];
 const millisecondsBetween = (to: string, from: string) => `(EXTRACT(EPOCH FROM (${to} - ${from})) * 1000)::float8`;
 
@@ -54,7 +60,7 @@ async function readJobs(client: PoolClient, projectId: string): Promise<Operatio
     `SELECT t.id, t.session_id, t.status, t.started_at, t.completed_at, t.failure_unavailability, t.stopped_by_learner,
             (SELECT count(*) FROM provider_attempts a WHERE a.tutor_turn_id = t.id)::int AS invocations,
             (SELECT a.rejection_reason FROM provider_attempts a WHERE a.tutor_turn_id = t.id AND a.validation = 'refused' ORDER BY a.attempt_number DESC LIMIT 1) AS last_refusal,
-            (SELECT CASE WHEN a.cause = 'stopped' AND a.error_message ILIKE $2 THEN 'silence' ELSE COALESCE(a.unavailability, a.cause, a.attempt_class) END
+            (SELECT CASE WHEN ${SILENCE_STOP} THEN 'silence' ELSE COALESCE(a.unavailability, a.cause, a.attempt_class) END
                FROM provider_attempts a WHERE a.tutor_turn_id = t.id ORDER BY a.attempt_number DESC LIMIT 1) AS last_fault
      FROM tutor_turns t WHERE t.project_id = $1 ORDER BY t.ordinal`, [projectId, SILENCE_MESSAGE]);
   for (const turn of turns.rows) {
@@ -143,9 +149,7 @@ async function readTechnicalProblems(client: PoolClient, projectId: string): Pro
   const problems = await client.query<{ kind: OperationsTechnicalProblem['kind']; occurred_at: Date; work_id: string; reason: string | null }>(
     `SELECT 'silence_cap' AS kind, COALESCE(a.completed_at, a.started_at) AS occurred_at, COALESCE(a.tutor_turn_id, a.work_id) AS work_id, a.role AS reason
        FROM ${PROJECT_ATTEMPTS} a
-       WHERE a.cause = 'stopped' AND (a.error_message ILIKE $2
-         -- Before I12 a Tutor stop carried no text: a stop the learner did not ask for is the silence ceiling.
-         OR (a.tutor_turn_id IS NOT NULL AND a.error_message IS NULL AND NOT EXISTS (SELECT 1 FROM tutor_turns t WHERE t.id = a.tutor_turn_id AND t.stopped_by_learner)))
+       WHERE ${SILENCE_STOP}
      UNION ALL SELECT 'silence_cap', COALESCE(i.completed_at, i.updated_at), i.work_id, i.error_code FROM repository_imports i WHERE i.project_id = $1 AND i.error_code = 'repository_silence'
      UNION ALL SELECT 'roadmap_restart', min(a.started_at), a.roadmap_generation_work_id, NULL FROM provider_attempts a JOIN roadmap_generation_runs g ON g.work_id = a.roadmap_generation_work_id
        WHERE g.project_id = $1 GROUP BY a.roadmap_generation_work_id, a.cycle_id
