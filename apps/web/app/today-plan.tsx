@@ -10,13 +10,13 @@ interface TodayProject {
 }
 
 /** A command «Oggi» sends to open a review session: the plan's start, the quick session, or the continuation of a parent session. */
-type ReviewCommand =
+export type ReviewCommand =
   | { readonly kind: 'start' }
   | { readonly kind: 'quick' }
   | { readonly kind: 'continue'; readonly parentSessionId: string };
 
 /** A session «Oggi» lists as open or suspended; a review session carries its mode and, when it can be resumed, the command that does. */
-interface OpenSession {
+export interface OpenSession {
   readonly projectId: string;
   readonly topic: string;
   readonly nodeId: string;
@@ -40,6 +40,23 @@ function refusal(error: unknown): { readonly code: string; readonly conflictType
   if (!(error instanceof MentatApiError)) return null;
   const details = (error.details ?? {}) as { conflictType?: unknown; factId?: unknown };
   return { code: error.code, conflictType: typeof details.conflictType === 'string' ? details.conflictType : null, factId: typeof details.factId === 'string' ? details.factId : null };
+}
+
+/**
+ * Sessions the learner can reach: the study sessions active or suspended, and the review sessions of the day still going, whatever
+ * their mode, with the command that resumes a suspended one (a continuation through its parent session).
+ */
+export function openSessions(snapshots: Iterable<Pick<ProjectSnapshot, 'projectId' | 'topic' | 'focus' | 'review'>>, plan: ReviewPlanView | null): OpenSession[] {
+  return [...snapshots].flatMap((snapshot) => snapshot.focus.sessions.flatMap((session): readonly OpenSession[] => {
+    if (session.status !== 'active' && session.status !== 'suspended') return [];
+    const base = { projectId: snapshot.projectId, topic: snapshot.topic, nodeId: session.nodeId, status: session.status, sessionId: session.sessionId };
+    if (session.kind !== 'review') return [{ ...base, mode: null, command: null }];
+    const summary = plan?.sessions.find((entry) => entry.sessionId === session.sessionId && entry.status === 'active');
+    if (!summary) return [];
+    const command: ReviewCommand | null = summary.mode === 'ordinary' ? { kind: 'start' } : summary.mode === 'quick' ? { kind: 'quick' }
+      : summary.parentSessionId ? { kind: 'continue', parentSessionId: summary.parentSessionId } : null;
+    return [{ ...base, mode: summary.mode, command }];
+  }));
 }
 
 /**
@@ -119,18 +136,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted }: {
 
   const quickProjectId = plan?.quickReviewProjectId;
 
-  // Sessions the learner can reach: the study sessions active or suspended, and the review sessions of the day still going, whatever
-  // their mode, with the command that resumes a suspended one (a continuation through its parent session).
-  const open = [...snapshots.values()].flatMap((snapshot) => snapshot.focus.sessions.flatMap((session): readonly OpenSession[] => {
-    if (session.status !== 'active' && session.status !== 'suspended') return [];
-    const base = { projectId: snapshot.projectId, topic: snapshot.topic, nodeId: session.nodeId, status: session.status, sessionId: session.sessionId };
-    if (session.kind !== 'review') return [{ ...base, mode: null, command: null }];
-    const summary = plan?.sessions.find((entry) => entry.sessionId === session.sessionId && entry.status === 'active');
-    if (!summary) return [];
-    const command: ReviewCommand | null = summary.mode === 'ordinary' ? { kind: 'start' } : summary.mode === 'quick' ? { kind: 'quick' }
-      : summary.parentSessionId ? { kind: 'continue', parentSessionId: summary.parentSessionId } : null;
-    return [{ ...base, mode: summary.mode, command }];
-  }));
+  const open = openSessions(snapshots.values(), plan);
 
   return (
     <section aria-label="Oggi" data-testid="today-plan">
