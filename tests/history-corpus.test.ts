@@ -9,8 +9,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
-import { ProjectEventTypeValues } from '../packages/contract/src/index';
-import { currentSchemaErrors, type CorpusEpoch, type CorpusEvent } from '../packages/contract/scripts/history-corpus-schema';
+import { ProjectEventSchema, ProjectEventTypeValues } from '../packages/contract/src/index';
+import {
+  currentSchemaErrors, factBranches, hash, rewritesStoredFacts, shapesOf, SNAPSHOT_REPLACED_TYPES, storedFactRewrites,
+  type CorpusEpoch, type CorpusEvent,
+} from '../packages/contract/scripts/history-corpus-schema';
 import { isProjectSnapshotEventType, projectEventFromRow, type ProjectEventRow } from '../apps/web/src/lib/project-events';
 
 const corpusDirectory = resolve(process.cwd(), 'tests/fixtures/history-corpus');
@@ -30,10 +33,10 @@ const knownDefectsOf = (data: unknown) => KNOWN_UNREADABLE.filter((defect) => de
 
 const label = (epoch: CorpusEpoch, event: CorpusEvent) => `${epoch.commit.slice(0, 8)}/${event.type}/${event.variant}`;
 
-/** The `UPDATE project_events` statements of a migration, the only ones that rewrite facts already stored. */
+/** The statements of a migration that rewrite stored facts; a rewrite the test cannot replay fails it. */
 function factRewrites(migration: string): string[] {
-  const sql = readFileSync(join(migrationsDirectory, migration), 'utf8').replace(/--[^\n]*/g, '');
-  return sql.split(/;\s*(?:\n|$)/).map((statement) => statement.trim()).filter((statement) => /^UPDATE\s+project_events\b/i.test(statement));
+  const sql = readFileSync(join(migrationsDirectory, migration), 'utf8');
+  return rewritesStoredFacts(sql) ? storedFactRewrites(migration, sql) : [];
 }
 
 let environment: TestEnvironment;
@@ -110,6 +113,13 @@ describe('history corpus', () => {
     const matched = new Set([...stored.values()].flatMap((fact) => fact.defects));
     expect(KNOWN_UNREADABLE.map((defect) => defect.id).filter((id) => !matched.has(id))).toEqual([]);
   });
+
+  it('holds every shape the current contract admits', () => {
+    const payloads = new Set(epochs.flatMap((epoch) => Object.keys(epoch.data)));
+    const missing = factBranches(ProjectEventSchema).filter((fact) => !SNAPSHOT_REPLACED_TYPES.includes(fact.type))
+      .flatMap((fact) => shapesOf(fact.type, fact.branch).filter((shape) => !payloads.has(hash(shape.event.data))).map((shape) => `${fact.type}/${shape.variant}`));
+    expect(missing, 'The contract changed the shape of these facts: run `pnpm exec tsx packages/contract/scripts/history-corpus.ts` and commit the new epoch file in tests/fixtures/history-corpus').toEqual([]);
+  }, 120_000);
 
   it('reads every stored fact with the current schema, except the known unreadable ones', async () => {
     const readSchema = async (projectId: string) => {

@@ -43,28 +43,6 @@ function withSessionKindsIn(type: string, data: unknown): unknown {
 
 const REMOVED_SELECTION_FIELDS = ['recallDue', 'hardCeiling'];
 
-/**
- * Facts stored before the public selection record dropped the recall and the ceiling still carry them (the tester reads them from the
- * stored decision now): they are read without, wherever an exercise view sits in the fact, so the history and the stream stay readable.
- */
-function withoutRemovedSelectionFields(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    const items = value.map(withoutRemovedSelectionFields);
-    return items.some((item, index) => item !== value[index]) ? items : value;
-  }
-  if (value === null || typeof value !== 'object') return value;
-  let changed = false;
-  const entries = Object.entries(value).map(([key, entry]): [string, unknown] => {
-    let next = withoutRemovedSelectionFields(entry);
-    if (key === 'selection' && next !== null && typeof next === 'object' && !Array.isArray(next) && REMOVED_SELECTION_FIELDS.some((field) => field in (next as object))) {
-      next = Object.fromEntries(Object.entries(next).filter(([field]) => !REMOVED_SELECTION_FIELDS.includes(field)));
-    }
-    if (next !== entry) changed = true;
-    return [key, next];
-  });
-  return changed ? Object.fromEntries(entries) : value;
-}
-
 const REVIEW_VIEW_EVENT_TYPES = ['review_started', 'review_advanced', 'review_completed'];
 
 /** A review session view recorded before V04 has no mode: every review was then the ordinary one. */
@@ -89,14 +67,21 @@ const isStoredObject = (value: unknown): value is StoredObject => value !== null
 
 /**
  * One object of a stored payload in the current contract, for the projections whose shape changed without a rewrite of the stored
- * facts (found by the history corpus, decisions/CORPUS.md). Every value supplied is the only one the fact allows:
- * - a node's availability before FIXR10 has no `reconfirmTargetIds`: nothing was then to be reconfirmed;
+ * facts (the history corpus checks them all, decisions/CORPUS.md):
+ * - a selection record stored before the public record dropped the recall and the ceiling still carries them (the tester reads them
+ *   from the stored decision now): they are read without;
+ * - a node's availability before FIXR10 has no `reconfirmTargetIds`: it is read with none, which is what the interface showed then
+ *   (revisions to reconfirm could already exist with R10, but the availability did not list them);
  * - a roadmap patch before R10 has no `appliedAt`/`appliedRoadmapVersion`: no patch could then be applied;
  * - an exercise view before E05 holds a numeric `targetRevision`: the same revision as text;
  * - an exercise error view before E10 holds `failure: { reason }`: the message and the retry label are the contract's fixed wording.
  */
 function inCurrentShape(object: StoredObject): StoredObject {
   let next = object;
+  const selection = next.selection;
+  if (isStoredObject(selection) && REMOVED_SELECTION_FIELDS.some((field) => field in selection)) {
+    next = { ...next, selection: Object.fromEntries(Object.entries(selection).filter(([field]) => !REMOVED_SELECTION_FIELDS.includes(field))) };
+  }
   if ('conceptId' in next && 'isOpen' in next && 'availability' in next && !('reconfirmTargetIds' in next)) next = { ...next, reconfirmTargetIds: [] };
   if ('workId' in next && 'baseVersion' in next && 'operations' in next && (!('appliedAt' in next) || !('appliedRoadmapVersion' in next))) {
     next = { ...next, appliedAt: next.appliedAt ?? null, appliedRoadmapVersion: next.appliedRoadmapVersion ?? null };
@@ -139,7 +124,7 @@ export function projectEventFromRow(row: ProjectEventRow): ProjectEvent | null {
     ...(row.caused_by ? { causedBy: row.caused_by } : {}),
     refs: row.refs,
     ...(row.support_deleted ? { supportDeletionNote: 'supporto cancellato su richiesta' } : {}),
-    data: withHistoricalReviewMode(row.event_type, withSessionKindsIn(row.event_type, withoutRemovedSelectionFields(withHistoricalProjections(row.data)))),
+    data: withHistoricalReviewMode(row.event_type, withSessionKindsIn(row.event_type, withHistoricalProjections(row.data))),
   };
   return Value.Check(ProjectEventSchema, event) ? (event as ProjectEvent) : null;
 }
