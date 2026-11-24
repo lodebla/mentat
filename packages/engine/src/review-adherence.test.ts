@@ -6,47 +6,66 @@ import type { VersionInForce } from './progress-reading';
 import { calculateReviewReading, measureNeedCoverage, measurePlanAdherence, measureReturn, memoryDueEpisodes, reviewNeeds } from './review-adherence';
 
 const at = (days: number, hours = 0) => new Date(Date.parse('2026-03-01T09:00:00.000Z') + days * 86_400_000 + hours * 3_600_000).toISOString();
+const sessions = (starts: string[], activities: string[] = []) => ({ starts, activities });
 
 describe('measureReturn', () => {
   it('sees a return between the second and the seventh day after the first session', () => {
-    expect(measureReturn([at(0), at(1)], at(10)).returnedInFirstWeek).toBe('yes');
-    expect(measureReturn([at(0), at(6, 23)], at(10)).returnedInFirstWeek).toBe('yes');
-    expect(measureReturn([at(1), at(0)], at(3))).toMatchObject({ firstSessionAt: at(0), returnedInFirstWeek: 'yes', sessionsPerWeek: [2] });
+    expect(measureReturn(sessions([at(0), at(1)]), at(10)).returnedInFirstWeek).toBe('yes');
+    expect(measureReturn(sessions([at(0), at(6, 23)]), at(10)).returnedInFirstWeek).toBe('yes');
+    expect(measureReturn(sessions([at(1), at(0)]), at(3))).toMatchObject({ firstSessionAt: at(0), returnedInFirstWeek: 'yes', sessionsPerWeek: [2] });
   });
 
   it('does not count a second session on the first day or after the seventh', () => {
-    expect(measureReturn([at(0), at(0, 23)], at(10)).returnedInFirstWeek).toBe('no');
-    expect(measureReturn([at(0), at(7)], at(10)).returnedInFirstWeek).toBe('no');
+    expect(measureReturn(sessions([at(0), at(0, 23)]), at(10)).returnedInFirstWeek).toBe('no');
+    expect(measureReturn(sessions([at(0), at(7)]), at(10)).returnedInFirstWeek).toBe('no');
   });
 
   it('keeps a first week still open apart from a missed return, and reads only the sessions started by its end', () => {
-    expect(measureReturn([at(0)], at(3)).returnedInFirstWeek).toBe('not_yet_observable');
-    expect(measureReturn([at(0), at(2)], at(1)).returnedInFirstWeek).toBe('not_yet_observable');
-    expect(measureReturn([at(0)], at(7)).returnedInFirstWeek).toBe('no');
-    expect(measureReturn([], at(3))).toMatchObject({ firstSessionAt: null, returnedInFirstWeek: 'no_sessions', sessionsPerWeek: [] });
+    expect(measureReturn(sessions([at(0)]), at(3)).returnedInFirstWeek).toBe('not_yet_observable');
+    expect(measureReturn(sessions([at(0), at(2)]), at(1)).returnedInFirstWeek).toBe('not_yet_observable');
+    expect(measureReturn(sessions([at(0)]), at(7)).returnedInFirstWeek).toBe('no');
+    expect(measureReturn(sessions([]), at(3))).toMatchObject({ firstSessionAt: null, returnedInFirstWeek: 'no_sessions', sessionsPerWeek: [] });
   });
 
   it('counts sessions per week including empty weeks', () => {
-    expect(measureReturn([at(15), at(0), at(2), at(6)], at(22)).sessionsPerWeek).toEqual([3, 0, 1, 0]);
+    expect(measureReturn(sessions([at(15), at(0), at(2), at(6)]), at(22)).sessionsPerWeek).toEqual([3, 0, 1, 0]);
+  });
+
+  it('counts study resumed after an hour without activity as a session, also in the session still active', () => {
+    // Started on day 0, answered minutes later, back on day 3 in the same session: a return.
+    expect(measureReturn(sessions([at(0)], [at(0, 0.1), at(0, 0.5), at(3), at(3, 0.2)]), at(10))).toMatchObject({ returnedInFirstWeek: 'yes', sessionsPerWeek: [2, 0] });
+    // Activity alone, an hour apart: two sessions; a start right after an activity is still a session of its own.
+    expect(measureReturn(sessions([at(0, 1.1)], [at(0), at(0, 1)]), at(1)).sessionsPerWeek).toEqual([3]);
+    expect(measureReturn(sessions([], [at(0), at(0, 0.9)]), at(1)).sessionsPerWeek).toEqual([1]);
   });
 });
 
 const period = { from: at(0), to: at(7) };
+const past = { today: false, started: false };
 
 describe('measurePlanAdherence', () => {
   it('keeps proposed and uncompleted reviews of past days in the denominator, a target proposed twice counting twice', () => {
     const { adherence, days } = measurePlanAdherence([
-      { planDay: '2026-03-02', planVersion: 4, proposedTargetIds: ['b', 'c'], completedTargetIds: ['b', 'c'], evaluatingTargetIds: [] },
-      { planDay: '2026-03-01', planVersion: 2, proposedTargetIds: ['c', 'a', 'b'], completedTargetIds: ['a'], evaluatingTargetIds: [] },
+      { planDay: '2026-03-02', planVersion: 4, proposedTargetIds: ['b', 'c'], completedTargetIds: ['b', 'c'], evaluatingTargetIds: [], ...past },
+      { planDay: '2026-03-01', planVersion: 2, proposedTargetIds: ['c', 'a', 'b'], completedTargetIds: ['a'], evaluatingTargetIds: [], ...past },
     ], period);
     expect(adherence).toMatchObject({ id: 'review_adherence', value: 0.6, denominator: { value: 5 }, sampleSize: 5, unmeasured: { count: 0 }, period });
-    expect(days[0]).toEqual({ planDay: '2026-03-01', planVersion: 2, proposedTargetIds: ['a', 'b', 'c'], completedTargetIds: ['a'], notCompletedTargetIds: ['b', 'c'], evaluatingTargetIds: [] });
+    expect(days[0]).toEqual({ planDay: '2026-03-01', planVersion: 2, proposedTargetIds: ['a', 'b', 'c'], completedTargetIds: ['a'], notCompletedTargetIds: ['b', 'c'], evaluatingTargetIds: [], notYetObservableTargetIds: [] });
   });
 
   it('does not credit the plan with reviews it did not propose, and keeps an answer still in evaluation apart', () => {
-    const { adherence, days } = measurePlanAdherence([{ planDay: '2026-03-01', planVersion: 1, proposedTargetIds: ['a', 'b', 'c'], completedTargetIds: ['a', 'z'], evaluatingTargetIds: ['b', 'y'] }], period);
+    const { adherence, days } = measurePlanAdherence([{ planDay: '2026-03-01', planVersion: 1, proposedTargetIds: ['a', 'b', 'c'], completedTargetIds: ['a', 'z'], evaluatingTargetIds: ['b', 'y'], ...past }], period);
     expect(adherence).toMatchObject({ value: 0.5, denominator: { value: 2 }, unmeasured: { count: 1 } });
     expect(days[0]).toMatchObject({ completedTargetIds: ['a'], notCompletedTargetIds: ['c'], evaluatingTargetIds: ['b'] });
+  });
+
+  it('reads today\'s review not started yet as not yet observable, and today\'s started review as it stands', () => {
+    const unstarted = measurePlanAdherence([{ planDay: '2026-03-01', planVersion: 1, proposedTargetIds: ['a', 'b'], completedTargetIds: [], evaluatingTargetIds: [], today: true, started: false }], period);
+    expect(unstarted.adherence).toMatchObject({ value: null, denominator: { value: 0 }, unmeasured: { count: 2 } });
+    expect(unstarted.days[0]).toMatchObject({ notCompletedTargetIds: [], notYetObservableTargetIds: ['a', 'b'] });
+    const started = measurePlanAdherence([{ planDay: '2026-03-01', planVersion: 1, proposedTargetIds: ['a', 'b'], completedTargetIds: ['a'], evaluatingTargetIds: [], today: true, started: true }], period);
+    expect(started.adherence).toMatchObject({ value: 0.5, denominator: { value: 2 } });
+    expect(started.days[0]).toMatchObject({ notCompletedTargetIds: ['b'], notYetObservableTargetIds: [] });
   });
 
   it('is not evaluable without proposed reviews', () => {
@@ -76,6 +95,14 @@ describe('measureNeedCoverage', () => {
   it('keeps a need a new revision closed before any check apart, never as a missed one', () => {
     const coverage = measureNeedCoverage([{ targetId: 'a', reason: 'due', neededAt: at(1), verifiedAt: at(5), closedAt: at(3) }], period, at(20));
     expect(coverage).toMatchObject({ value: null, denominator: { value: 0 }, unmeasured: { count: 1 } });
+  });
+
+  it('names a target covered once and due again only among the ones still uncovered', () => {
+    const coverage = measureNeedCoverage([
+      { targetId: 'a', reason: 'due', neededAt: at(1), verifiedAt: at(2) },
+      { targetId: 'a', reason: 'due', neededAt: at(4) },
+    ], period, at(20));
+    expect(coverage).toMatchObject({ value: 0.5, denominator: { value: 2 }, needTargetIds: ['a'], verifiedTargetIds: [], notVerifiedTargetIds: ['a'] });
   });
 });
 
@@ -143,8 +170,8 @@ describe('memoryDueEpisodes', () => {
 describe('calculateReviewReading', () => {
   it('reads an open period up to now and keeps adherence, coverage and return apart', () => {
     const reading = calculateReviewReading({
-      now: new Date(at(3)), period: { from: at(0), to: at(5) }, sessionStarts: [at(0), at(2)],
-      planDays: [{ planDay: '2026-03-03', planVersion: 1, proposedTargetIds: ['a', 'b'], completedTargetIds: ['a'], evaluatingTargetIds: [] }],
+      now: new Date(at(3)), period: { from: at(0), to: at(5) }, sessions: { starts: [at(0), at(2)], activities: [] },
+      planDays: [{ planDay: '2026-03-03', planVersion: 1, proposedTargetIds: ['a', 'b'], completedTargetIds: ['a'], evaluatingTargetIds: [], today: true, started: true }],
       needs: [{ targetId: 'a', reason: 'due', neededAt: at(1), verifiedAt: at(2) }, { targetId: 'b', reason: 'due', neededAt: at(1) }, { targetId: 'c', reason: 'due', neededAt: at(1) }],
     });
     expect(reading.adherence.value).toBe(0.5);
