@@ -83,8 +83,9 @@ describe('I11: personal dashboard, access and history before I11', () => {
     expect(JSON.stringify((await read(cookie)).view)).not.toContain(otherProjectId);
     expect(others.view!.realSample).toBe(true);
     // A test account reads its own dashboard, outside the real sample.
-    await database.pool.query('UPDATE accounts SET is_test = true WHERE id = $1', [otherAccountId]);
-    expect((await read(otherCookie)).view!.realSample).toBe(false);
+    await client.createAccount({ email: 'i11-dash-tester@example.test', password: 'a-long-i11-dash-tester-password', birthYear: 1992, isTest: true });
+    const testerCookie = await login('i11-dash-tester@example.test', 'a-long-i11-dash-tester-password');
+    expect((await read(testerCookie)).view).toMatchObject({ projects: [], realSample: false });
   }, 120_000);
 
   it('reads a history inserted by SQL, also from before I11, without a penalty, a `fail` for a failure or the voluntary time in the wait', async () => {
@@ -108,13 +109,13 @@ describe('I11: personal dashboard, access and history before I11', () => {
       return id;
     };
     /** An answered administration: answered at `answered`, self-assessed at `reported` (or skipped), in the given evaluation status. */
-    const administration = async (status: string, answered: number, reported: number, difficulty: 'easy' | 'effortful' | 'very_hard' | null) => {
+    const administration = async (status: string, answered: number, reported: number, difficulty: 'easy' | 'effortful' | 'very_hard' | null, skipReason = 'cannot_say') => {
       const id = randomUUID();
       await pool.query(`INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, shown_at, evaluation_status, failure_reason, answer, answered_at,
           answer_event_id, difficulty_status, perceived_difficulty, difficulty_skip_reason, difficulty_reported_at)
         VALUES ($1, $2, $3, $4::jsonb, 't1', '1', $5, $6, $7, '{"kind":"answer"}'::jsonb, $8, $9, $10, $11, $12, $13)`,
       [id, accountId, projectId, JSON.stringify({ itemId: randomUUID(), type: 'open_short' }), at(answered - 30), status, status === 'error' ? 'limit_reached' : null, at(answered),
-        randomUUID(), difficulty ? 'recorded' : 'skipped', difficulty, difficulty ? null : 'cannot_say', at(reported)]);
+        randomUUID(), difficulty ? 'recorded' : 'skipped', difficulty, difficulty ? null : skipReason, at(reported)]);
       return id;
     };
     const run = async (exerciseId: string, cycle: number, status: string, created: number, closed: number, invocations: { attemptClass: string; cause?: string; validation?: string }[], failureReason = 'limit_reached') => {
@@ -154,8 +155,7 @@ describe('I11: personal dashboard, access and history before I11', () => {
     const neverSent = await administration('error', 3000, 3000, null);
     await run(neverSent, 1, 'error', 3000, 3001, [{ attemptClass: 'rejected' }]);
     // «Non lo so»: a deterministic `fail`, not the Reviewer's, and no self-assessment asked.
-    const dontKnow = await administration('evaluated', 3500, 3500, null);
-    await pool.query(`UPDATE exercise_administrations SET difficulty_skip_reason = 'dont_know' WHERE id = $1`, [dontKnow]);
+    const dontKnow = await administration('evaluated', 3500, 3500, null, 'dont_know');
     await evidence(dontKnow, await run(dontKnow, 1, 'evaluated', 3500, 3500, []), 'fail', 3500, null);
     // The closed scorer could not apply to the item: a problem of the content, neither a Reviewer error nor a technical failure.
     const invalidItem = await administration('error', 3600, 3600, 'easy');
