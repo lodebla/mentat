@@ -43,16 +43,21 @@ function refusal(error: unknown): { readonly code: string; readonly conflictType
 }
 
 /**
- * Sessions the learner can reach: the study sessions active or suspended, and the review sessions of the day still going, whatever
- * their mode, with the command that resumes a suspended one (a continuation through its parent session).
+ * Sessions the learner can reach: the study sessions active or suspended, and the review sessions still going, whatever their mode. Those
+ * of today's plan carry the command that resumes a suspended one (a continuation through its parent session); one left open on an earlier
+ * day is not in today's plan and is only opened in its project.
  */
 export function openSessions(snapshots: Iterable<Pick<ProjectSnapshot, 'projectId' | 'topic' | 'focus' | 'review'>>, plan: ReviewPlanView | null): OpenSession[] {
   return [...snapshots].flatMap((snapshot) => snapshot.focus.sessions.flatMap((session): readonly OpenSession[] => {
     if (session.status !== 'active' && session.status !== 'suspended') return [];
     const base = { projectId: snapshot.projectId, topic: snapshot.topic, nodeId: session.nodeId, status: session.status, sessionId: session.sessionId };
     if (session.kind !== 'review') return [{ ...base, mode: null, command: null }];
-    const summary = plan?.sessions.find((entry) => entry.sessionId === session.sessionId && entry.status === 'active');
-    if (!summary) return [];
+    const summary = plan?.sessions.find((entry) => entry.sessionId === session.sessionId);
+    if (!summary) {
+      const earlier = snapshot.review;
+      return earlier?.sessionId === session.sessionId && earlier.status === 'started' ? [{ ...base, mode: earlier.mode, command: null }] : [];
+    }
+    if (summary.status !== 'active') return [];
     const command: ReviewCommand | null = summary.mode === 'ordinary' ? { kind: 'start' } : summary.mode === 'quick' ? { kind: 'quick' }
       : summary.parentSessionId ? { kind: 'continue', parentSessionId: summary.parentSessionId } : null;
     return [{ ...base, mode: summary.mode, command }];
