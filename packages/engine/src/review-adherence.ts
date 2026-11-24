@@ -15,9 +15,9 @@ const WEEK_MS = 7 * DAY_MS;
 export const REVIEW_READING_DEFINITIONS = Object.freeze({
   adherence: Object.freeze({
     id: 'review_adherence', version: 'review-adherence-v1', introducedAt: '2026-11-24T00:00:00.000Z',
-    definition: 'Adesione alle sessioni: review completate rispetto a quelle proposte dal piano di ciascun giorno del periodo, come era stato proposto quel giorno. Una ripianificazione successiva non riscrive i giorni passati; una review fatta fuori dal piano non alza l’adesione; lo stesso target proposto in due giorni conta due volte. Una review non completata non è un richiamo fallito.',
-    denominator: 'Review proposte dai piani storici dei giorni del periodo.',
-    unmeasured: 'Review con la risposta ancora in valutazione o con una valutazione non riuscita: né completate né mancate.',
+    definition: 'Adesione alle sessioni: review completate rispetto a quelle proposte dal piano di ciascun giorno del periodo, come era stato proposto quel giorno. Una ripianificazione successiva non riscrive i giorni passati; una review fatta fuori dal piano non alza l’adesione; lo stesso target proposto in due giorni conta due volte. Le review di oggi non ancora avviate non sono ancora osservabili; una review di oggi già avviata si legge com’è ora. Una review non completata non è un richiamo fallito.',
+    denominator: 'Review proposte dai piani storici dei giorni del periodo, già osservabili.',
+    unmeasured: 'Review di oggi non ancora avviate (non ancora osservabili) e review con la risposta ancora in valutazione o con una valutazione non riuscita: né completate né mancate.',
   }),
   coverage: Object.freeze({
     id: 'review_coverage', version: 'review-coverage-v1', introducedAt: '2026-11-24T00:00:00.000Z',
@@ -27,9 +27,12 @@ export const REVIEW_READING_DEFINITIONS = Object.freeze({
   }),
   return: Object.freeze({
     version: 'return-v1',
-    definition: 'Ritorno: almeno una sessione (avvio o ripresa di una sessione di studio o di review) iniziata fra il secondo e il settimo giorno dalla prima, cioè fra 24 e 168 ore dopo la prima sessione; sessioni per settimana in blocchi di 7 giorni dalla prima. Finché la prima settimana non è finita e non c’è un ritorno, non è ancora osservabile.',
+    definition: 'Ritorno del learner, su tutti i suoi progetti: almeno una sessione iniziata fra il secondo e il settimo giorno dalla prima, cioè fra 24 e 168 ore dopo la prima sessione; sessioni per settimana in blocchi di 7 giorni dalla prima. Una sessione è l’avvio o la ripresa di una sessione di studio o di review, oppure lo studio effettivo ripreso dopo almeno un’ora senza attività, anche nella sessione rimasta attiva. Finché la prima settimana non è finita e non c’è un ritorno, non è ancora osservabile.',
   }),
 });
+
+/** Study resumed after this long without any start or activity is a new session, even in the session still active. */
+export const RETURN_SESSION_GAP_MS = 60 * 60_000;
 
 export interface ReturnReading {
   readonly version: string;
@@ -41,11 +44,16 @@ export interface ReturnReading {
   readonly returnedInFirstWeek: 'yes' | 'no' | 'not_yet_observable' | 'no_sessions';
 }
 
-/** The return as observable at `at`: the sessions started by then. */
-export function measureReturn(sessionStarts: readonly string[], at: string): ReturnReading {
+/**
+ * The learner's return as observable at `at`. `starts` are the explicit starts and resumptions of sessions, each a session; `activities`
+ * are the effective study activities, a session of their own when they come after `RETURN_SESSION_GAP_MS` without any start or activity.
+ */
+export function measureReturn(input: { readonly starts: readonly string[]; readonly activities: readonly string[] }, at: string): ReturnReading {
   const { version, definition } = REVIEW_READING_DEFINITIONS.return;
   const end = Date.parse(at);
-  const starts = sessionStarts.map((start) => Date.parse(start)).filter((start) => start <= end).sort((left, right) => left - right);
+  const events = [...input.starts.map((instant) => ({ at: Date.parse(instant), start: true })), ...input.activities.map((instant) => ({ at: Date.parse(instant), start: false }))]
+    .filter((event) => event.at <= end).sort((left, right) => left.at - right.at || Number(right.start) - Number(left.start));
+  const starts = events.filter((event, index) => event.start || index === 0 || event.at - events[index - 1]!.at >= RETURN_SESSION_GAP_MS).map((event) => event.at);
   const first = starts[0];
   if (first === undefined) return { version, definition, firstSessionAt: null, sessionsPerWeek: [], returnedInFirstWeek: 'no_sessions' };
   const returned = starts.some((start) => start - first >= DAY_MS && start - first < WEEK_MS);
@@ -81,6 +89,10 @@ export interface HistoricalPlanDay {
   readonly completedTargetIds: readonly string[];
   /** Targets the day's review session answered whose evaluation is pending or broke. */
   readonly evaluatingTargetIds: readonly string[];
+  /** The day is still today in the plan's time zone. */
+  readonly today: boolean;
+  /** The learner started the day's review. */
+  readonly started: boolean;
 }
 
 export interface ReviewPlanDayReading {
@@ -90,6 +102,8 @@ export interface ReviewPlanDayReading {
   readonly completedTargetIds: readonly string[];
   readonly notCompletedTargetIds: readonly string[];
   readonly evaluatingTargetIds: readonly string[];
+  /** Today's proposals of a review not started yet: neither done nor missed. */
+  readonly notYetObservableTargetIds: readonly string[];
 }
 
 const sortedSet = (values: Iterable<string>) => [...new Set(values)].sort();
@@ -110,17 +124,19 @@ export function measurePlanAdherence(plan: readonly HistoricalPlanDay[], period:
     const proposed = new Set(proposedTargetIds);
     const completed = new Set(day.completedTargetIds.filter((targetId) => proposed.has(targetId)));
     const evaluating = new Set(day.evaluatingTargetIds.filter((targetId) => proposed.has(targetId) && !completed.has(targetId)));
+    const rest = proposedTargetIds.filter((targetId) => !completed.has(targetId) && !evaluating.has(targetId));
+    const open = day.today && !day.started;
     return {
       planDay: day.planDay, planVersion: day.planVersion, proposedTargetIds,
       completedTargetIds: sortedSet(completed), evaluatingTargetIds: sortedSet(evaluating),
-      notCompletedTargetIds: proposedTargetIds.filter((targetId) => !completed.has(targetId) && !evaluating.has(targetId)),
+      notCompletedTargetIds: open ? [] : rest, notYetObservableTargetIds: open ? rest : [],
     };
   });
   const done = days.reduce((sum, day) => sum + day.completedTargetIds.length, 0);
   return {
     adherence: reviewMeasure(REVIEW_READING_DEFINITIONS.adherence, {
       done, total: done + days.reduce((sum, day) => sum + day.notCompletedTargetIds.length, 0),
-      unmeasured: days.reduce((sum, day) => sum + day.evaluatingTargetIds.length, 0),
+      unmeasured: days.reduce((sum, day) => sum + day.evaluatingTargetIds.length + day.notYetObservableTargetIds.length, 0),
     }, period),
     days,
   };
@@ -225,7 +241,9 @@ export function reviewNeeds(input: {
 
 export type CoverageReading = ReviewMeasure & {
   readonly needTargetIds: readonly string[];
+  /** Targets whose every need of the period was covered. */
   readonly verifiedTargetIds: readonly string[];
+  /** Targets with a need still open at the end of the period, even if an earlier need of theirs was covered: never in both lists. */
   readonly notVerifiedTargetIds: readonly string[];
   readonly byReason: Readonly<Record<ReviewNeed['reason'], { readonly needs: number; readonly verified: number }>>;
 };
@@ -251,11 +269,12 @@ export function measureNeedCoverage(needs: readonly ReviewNeed[], period: { read
   const byReason = (reason: ReviewNeed['reason']) => ({
     needs: [...covered, ...open].filter((need) => need.reason === reason).length, verified: covered.filter((need) => need.reason === reason).length,
   });
+  const uncovered = new Set(open.map(({ targetId }) => targetId));
   return {
     ...reviewMeasure(REVIEW_READING_DEFINITIONS.coverage, { done: covered.length, total: covered.length + open.length, unmeasured: closed }, period),
     needTargetIds: sortedSet([...covered, ...open].map(({ targetId }) => targetId)),
-    verifiedTargetIds: sortedSet(covered.map(({ targetId }) => targetId)),
-    notVerifiedTargetIds: sortedSet(open.map(({ targetId }) => targetId)),
+    verifiedTargetIds: sortedSet(covered.map(({ targetId }) => targetId).filter((targetId) => !uncovered.has(targetId))),
+    notVerifiedTargetIds: sortedSet(uncovered),
     byReason: { due: byReason('due'), reconfirm: byReason('reconfirm') },
   };
 }
@@ -265,6 +284,7 @@ export interface ReviewReading {
   readonly coverage: CoverageReading;
   /** The historical plan of every day of the period with a proposal for the project. */
   readonly days: readonly ReviewPlanDayReading[];
+  /** The learner's return, across every project of the account. */
   readonly return: ReturnReading;
 }
 
@@ -273,7 +293,7 @@ export function calculateReviewReading(input: {
   readonly period: { readonly from: string; readonly to: string };
   readonly planDays: readonly HistoricalPlanDay[];
   readonly needs: readonly ReviewNeed[];
-  readonly sessionStarts: readonly string[];
+  readonly sessions: { readonly starts: readonly string[]; readonly activities: readonly string[] };
 }): ReviewReading {
   const now = input.now.toISOString();
   const { adherence, days } = measurePlanAdherence(input.planDays, input.period);
@@ -281,6 +301,6 @@ export function calculateReviewReading(input: {
     adherence,
     coverage: measureNeedCoverage(input.needs, input.period, now),
     days,
-    return: measureReturn(input.sessionStarts, input.period.to < now ? input.period.to : now),
+    return: measureReturn(input.sessions, input.period.to < now ? input.period.to : now),
   };
 }
