@@ -224,8 +224,9 @@ export async function claimReminder(
         availableChannels: { email: available.includes('email'), push: available.includes('push') },
         localTime: row.local_time,
         timeZone: row.time_zone,
-        // Only reviews the learner can actually do now count as due: never a number shown to the learner.
-        dueReviewCount: account.deactivated_at === null ? (await readReviewQueue(client, input.accountId, input.now)).items.length : 0,
+        // Only reviews the learner can actually do now count as due: never a number shown to the learner. A review a quick session or a
+        // continuation left halfway is still one to do: only the ordinary review's holds leave the count.
+        dueReviewCount: account.deactivated_at === null ? (await readReviewQueue(client, input.accountId, input.now, 'ordinary')).items.length : 0,
         sentAt,
         inFlightAt,
         lastFailedAt,

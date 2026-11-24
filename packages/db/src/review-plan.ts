@@ -103,12 +103,15 @@ export async function projectCandidates(client: Queryable, projectId: string, no
 }
 
 /**
- * The targets a review session started that day still holds, whatever its mode: every planned item after its current position. Keys are
- * `projectId\0targetId`. The ordinary plan and the other modes leave them to that session.
+ * The targets a review session started that day still holds: every planned item after its current position. Keys are
+ * `projectId\0targetId`. The ordinary plan and the other modes leave them to that session, whatever its mode; `ordinary` reads only the
+ * holds of the ordinary review.
  */
-async function heldReviewTargets(client: Queryable, accountId: string, planDay: string): Promise<Set<string>> {
+async function heldReviewTargets(client: Queryable, accountId: string, planDay: string, heldBy: 'any' | 'ordinary' = 'any'): Promise<Set<string>> {
   const started = await client.query<{ project_id: string; items: StoredReviewItem[]; position: number }>(
-    "SELECT project_id, items, position FROM reviews WHERE account_id = $1 AND plan_day = $2::date AND status = 'started' AND session_id IS NOT NULL", [accountId, planDay],
+    `SELECT project_id, items, position FROM reviews
+     WHERE account_id = $1 AND plan_day = $2::date AND status = 'started' AND session_id IS NOT NULL AND ($3::text = 'any' OR mode = 'ordinary')`,
+    [accountId, planDay, heldBy],
   );
   const held = new Set<string>();
   for (const review of started.rows) for (const item of review.items.slice(Number(review.position))) held.add(`${review.project_id}\u0000${item.targetId}`);
@@ -117,11 +120,12 @@ async function heldReviewTargets(client: Queryable, accountId: string, planDay: 
 
 /**
  * The unbudgeted queue shared by the learner's lampo choice and the offer commands, with the real need behind it: the targets that need
- * a review now, servable or not.
+ * a review now, servable or not. A target a review session of the day still holds is left to it; with `heldBy: 'ordinary'` only the
+ * ordinary review's holds are, so a review a quick session or a continuation left halfway still counts as one to do (the reminder).
  */
-export async function readReviewQueue(client: Queryable, accountId: string, now: Date): Promise<{ items: readonly ReviewPlanItem[]; need: readonly ReviewNeedFact[]; firstLiveProjectId: string | null }> {
+export async function readReviewQueue(client: Queryable, accountId: string, now: Date, heldBy: 'any' | 'ordinary' = 'any'): Promise<{ items: readonly ReviewPlanItem[]; need: readonly ReviewNeedFact[]; firstLiveProjectId: string | null }> {
   const { planDay } = reviewPlanDay(now, null);
-  const held = await heldReviewTargets(client, accountId, planDay);
+  const held = await heldReviewTargets(client, accountId, planDay, heldBy);
   const projects = await client.query<{ id: string }>('SELECT id FROM projects WHERE account_id = $1 ORDER BY id', [accountId]);
   const candidates: ReviewPlanCandidate[] = [];
   let firstLiveProjectId: string | null = null;
