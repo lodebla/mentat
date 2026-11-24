@@ -142,9 +142,10 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
       }
       const consumed = rows.filter((row) => row.attempt_class === 'failed' || row.attempt_class === 'uncertain' || row.attempt_class === 'received').length;
       const inPhase = slice.filter((row) => row.attempt_class === 'failed' || row.attempt_class === 'uncertain' || row.attempt_class === 'received').length;
-      const measure = async (attemptId: string, input: { bytes: number; validation?: ArtifactValidation; tokens: Record<string, number> | null; generationMs: number; validationMs: number; startedAt: number; outcome: string }) => {
+      // `checked`: an output reached the checks (I12 artifact checks); false when the provider gave none.
+      const measure = async (attemptId: string, input: { checked: boolean; bytes: number; validation?: ArtifactValidation; tokens: Record<string, number> | null; generationMs: number; validationMs: number; startedAt: number; outcome: string }) => {
         const failureReason = input.outcome === 'accepted' ? 'accepted' : reason;
-        const measurement = { type: phase, bytes: input.bytes, states: input.validation?.states ?? 0, nodes: input.validation?.nodes, edges: input.validation?.edges, rows: input.validation?.rows, compileMs: input.validation?.compileMs, parseMs: input.validation?.parseMs ?? 0, statesMs: input.validation?.statesMs, renderMs: input.validation?.renderMs ?? 0, attempt: consumed + 1, tokens: input.tokens, generationMs: input.generationMs, validationMs: input.validationMs, totalMs: Math.round(performance.now() - input.startedAt), outcome: input.outcome === 'accepted' ? 'accepted' : 'refused', rule: /^[a-z][a-z0-9_, ]*$/.test(failureReason.split(':', 1)[0]!) ? failureReason.split(':', 1)[0] : 'generator_or_validation_error', fallback: input.outcome !== 'accepted' && (inPhase + 1 === INTERACTIVE_ATTEMPTS || disabledReason !== null), ...(phase === 'interactive_chart' && input.outcome === 'accepted' ? { claim: 'supera il campione deterministico' } : {}) };
+        const measurement = { type: phase, checked: input.checked, bytes: input.bytes, states: input.validation?.states ?? 0, nodes: input.validation?.nodes, edges: input.validation?.edges, rows: input.validation?.rows, compileMs: input.validation?.compileMs, parseMs: input.validation?.parseMs ?? 0, statesMs: input.validation?.statesMs, renderMs: input.validation?.renderMs ?? 0, attempt: consumed + 1, tokens: input.tokens, generationMs: input.generationMs, validationMs: input.validationMs, totalMs: Math.round(performance.now() - input.startedAt), outcome: input.outcome === 'accepted' ? 'accepted' : 'refused', rule: /^[a-z][a-z0-9_, ]*$/.test(failureReason.split(':', 1)[0]!) ? failureReason.split(':', 1)[0] : 'generator_or_validation_error', fallback: input.outcome !== 'accepted' && (inPhase + 1 === INTERACTIVE_ATTEMPTS || disabledReason !== null), ...(phase === 'interactive_chart' && input.outcome === 'accepted' ? { claim: 'supera il campione deterministico' } : {}) };
         await database.pool.query(`UPDATE static_artifacts SET reason=$2, measurements=measurements || $3::jsonb WHERE id=$1`, [work.id, failureReason, JSON.stringify([measurement])]);
         console.info(JSON.stringify({ event: 'artifact_checked', artifactId: work.id, attemptId, ...measurement }));
       };
@@ -164,7 +165,7 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
           await updateProviderAttemptValidation(database.pool, attemptId, 'refused');
           await database.pool.query('UPDATE provider_attempts SET rejection_reason=$2 WHERE id=$1', [attemptId, reason]);
         }
-        await measure(attemptId, { bytes, ...(validation ? { validation } : {}), tokens: input.tokens, generationMs: input.generationMs, validationMs, startedAt: input.startedAt, outcome: accepted ? 'accepted' : 'refused' });
+        await measure(attemptId, { checked: true, bytes, ...(validation ? { validation } : {}), tokens: input.tokens, generationMs: input.generationMs, validationMs, startedAt: input.startedAt, outcome: accepted ? 'accepted' : 'refused' });
       };
       if (decision.action === 'resume_validation') {
         // The output arrived before a restart and was not judged: judge the stored output, no new call.
@@ -214,7 +215,7 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
             completedAt: now(), durationMs: Math.round(providerError?.durationMs ?? 0), firstTokenMs: providerError?.firstTokenMs === undefined ? null : Math.round(providerError.firstTokenMs),
           });
           reason = classification.unavailability ?? failureMessage(error);
-          await measure(attemptId, { bytes: 0, tokens: storedUsage(providerError?.observedUsage), generationMs: Math.round(providerError?.durationMs ?? 0), validationMs: 0, startedAt, outcome: 'refused' });
+          await measure(attemptId, { checked: false, bytes: 0, tokens: storedUsage(providerError?.observedUsage), generationMs: Math.round(providerError?.durationMs ?? 0), validationMs: 0, startedAt, outcome: 'refused' });
           if (classification.class === 'rejected' && classification.unavailability === 'provider_busy') {
             consecutiveRejections += 1;
             const wait = waitAfterRejection({ mode: 'interactive', consecutiveRejections, waitedMs, ...(providerError?.retryAfterMs ? { retryAfterMs: providerError.retryAfterMs } : {}) });
