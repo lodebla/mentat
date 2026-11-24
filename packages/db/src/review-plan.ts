@@ -272,7 +272,9 @@ async function publishPlanShare(pool: Pool, plan: PlanToPublish, projectId: stri
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    if (!(await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [projectId])).rowCount || (await client.query(published, [projectId, plan.id])).rowCount) {
+    // An archived project announces nothing more (R14): its share of a later plan is never published.
+    if (!(await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [projectId])).rowCount || (await client.query(published, [projectId, plan.id])).rowCount
+      || await isProjectArchived(client, projectId)) {
       await client.query('ROLLBACK');
       return;
     }
