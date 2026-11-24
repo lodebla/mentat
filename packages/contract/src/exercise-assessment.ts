@@ -264,6 +264,8 @@ export const ExerciseViewSchema = Type.Union([
           closedScorerVersion: Type.Optional(Type.Union([Type.String(), Type.Null()])),
           reviewerVersion: Type.Optional(Type.Union([Type.String(), Type.Null()])),
           afterClarification: Type.Optional(Type.Boolean()),
+          /** The repository copy shown with the administration: the evidence stays bound to it after an update (absent without a copy). */
+          snapshotId: Type.Optional(Type.String({ minLength: 1 })),
           /** The outcome in words, never colour alone; «Non lo so» is never called «Errata». */
           label: Type.Optional(Type.String()),
           note: Type.Optional(Type.String()),

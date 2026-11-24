@@ -333,7 +333,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
   const evidence = await client.query<{
     id: string; outcome: string; criteria: unknown; detail: unknown; recall_outcome: string | null; fsrs_rating: number | null;
     recall_rule_version: string | null; scheduler_policy_version: string | null; engine_version: string;
-    closed_scorer_version: string | null; reviewer_version: string | null; after_clarification: boolean; created_at: Date;
+    closed_scorer_version: string | null; reviewer_version: string | null; after_clarification: boolean; created_at: Date; snapshot_id: string | null;
   }>('SELECT * FROM exercise_evidences WHERE exercise_id = $1', [row.id]);
   const stored = evidence.rows[0];
   if (!stored) throw new Error('An evaluated exercise has no evidence.');
@@ -353,7 +353,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
       recallOutcome: stored.recall_outcome, fsrsRating: stored.fsrs_rating, recallRuleVersion: stored.recall_rule_version,
       schedulerPolicyVersion: stored.scheduler_policy_version, engineVersion: stored.engine_version,
       closedScorerVersion: stored.closed_scorer_version, reviewerVersion: stored.reviewer_version,
-      afterClarification: stored.after_clarification,
+      afterClarification: stored.after_clarification, ...(stored.snapshot_id ? { snapshotId: stored.snapshot_id } : {}),
       label: row.answer.kind === 'dont_know' ? dontKnowLabel : ({ pass: 'Corretta', partial: 'In parte', fail: 'Errata' } as Record<string, string>)[stored.outcome],
       ...(stored.after_clarification ? { note: afterClarificationNote } : {}) } };
 }
