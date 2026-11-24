@@ -740,6 +740,8 @@ async function finishImportWork(
       'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
       [work.account_id],
     );
+    // The project first, then its work, as «Archivia», «Annulla» and the credential disconnection: never the opposite order.
+    const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [work.project_id, work.account_id]);
     const current = await client.query<ImportWorkRow & { lease_token: string | null }>(
       `SELECT id, account_id, project_id, command_id, status, lease_token FROM work_items WHERE id = $1 FOR UPDATE`,
       [work.id],
@@ -755,7 +757,6 @@ async function finishImportWork(
       await client.query('COMMIT');
       return;
     }
-    const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [work.project_id, work.account_id]);
     if (project.rowCount === 0) {
       await client.query(`UPDATE work_items SET status = 'failed', completed_at = $2, outcome = $3::jsonb WHERE id = $1`, [work.id, outcome.now, JSON.stringify({ status: 'failed', reason: 'project_missing' })]);
       await client.query('COMMIT');

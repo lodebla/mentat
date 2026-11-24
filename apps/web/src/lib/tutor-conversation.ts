@@ -197,13 +197,14 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const artifactOutcomes = await readTutorArtifactOutcomes(pool, turn.project_id, turn.session_id);
     const explainAgain = await readExplainAgainIntent(pool, turn.session_id);
     // V05: between the trials of a review the Tutor knows the review and the learned prerequisites to revisit, and may address them; the
-    // trials stay the plan's. The concept of a «Spiegami di nuovo questo» target is in scope too: the offer may stand before the next item.
+    // trials stay the plan's. In a review the concept of a «Spiegami di nuovo questo» target is in scope too: the offer stands before a
+    // planned item. A study turn keeps its node only, whatever intent the message names (FIXV05).
     const review = turn.kind === 'review' ? await readSessionReviewView(pool, turn.session_id, runtime.clock.now()) as { items: { conceptId: string }[] } | null : null;
     const reviewScope = review && roadmap && learning ? reviewConversationScope({
       roadmap, reviewConceptIds: review.items.map((item) => item.conceptId), concepts: learning.projections.concepts,
       targets: learning.projections.targets, memory: learning.projections.memory, now: runtime.clock.now(),
     }) : null;
-    const otherConceptIds = [...reviewScope?.conceptIds ?? [], ...roadmap?.targets.filter((target) => target.id === explainAgain?.targetId).map((target) => target.conceptId) ?? []];
+    const otherConceptIds = review ? [...reviewScope?.conceptIds ?? [], ...roadmap?.targets.filter((target) => target.id === explainAgain?.targetId).map((target) => target.conceptId) ?? []] : [];
     const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, ...(attachments.length > 0 ? { attachments } : {}), ...(returnFact ? { evento: returnFact } : {}), ...(resumed.rows[0] ? { ripresa: { sospesaIl: resumed.rows[0].suspended_at.toISOString() } } : {}),
       ...(rephrase ? { richiesta_riformulazione: { scelta: REPHRASE_LABELS[rephrase.choice], messaggioOriginale: rephrase.originalText } } : {}),
       ...(rephraseCounts.length ? { riformulazioni_recenti: { giorni: rephraseDays, scelte: Object.fromEntries(rephraseCounts) } } : {}),

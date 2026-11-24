@@ -6,7 +6,8 @@ import { administerExerciseInTransaction } from './exercise-administration';
 import { answerDontKnowForSwitch, lockActiveSessionForSwitch, readProjectSessionFocus, suspendLearningSession } from './learning-sessions';
 import { resumeTutorSession } from './tutor-conversation';
 import { ensureReviewPlan, publicReviewItem, readCurrentReviewPlan, readCurrentReviewPlanVersion, readReviewBudgetSeconds, reviewSessionSummary, type ReviewPlanSettings, type StoredReviewItem } from './review-plan';
-import { reviewExplainAgain, reviewItemExplainAgain } from './review-explain-again';
+import { firstServedItem, reviewExplainAgain, reviewItemExplainAgain } from './review-explain-again';
+import { supersedeActiveTutorTurns } from './tutor-conversation';
 
 type Queryable = Pool | PoolClient;
 type JsonObject = Record<string, unknown>;
@@ -107,35 +108,24 @@ export async function lockReview(client: PoolClient, reviewId: string): Promise<
 }
 
 /**
- * Administers the first planned item from `fromIndex` that Exercises can serve now within the time the review still holds; an item
- * without an eligible item that fits is left undone, and so is a target another review session of the project still has shown or in
- * evaluation (checked under the project's lock: a target is never in two review sessions at once). Returns the index administered, or
- * null when nothing fits any more.
+ * Administers the first planned item from `fromIndex` that Exercises can serve now within the time the review still holds (the items
+ * `firstServedItem` passes over are left undone; the target check runs under the project's lock). Returns the index administered, or null
+ * when nothing fits any more. A trial that opens wins over a Tutor turn still answering between the trials: the turn is closed without an
+ * answer, so nothing is published while the trial is open, and the learner's message can be retried after it (FIXV05).
  */
 async function administerNextItem(scope: CommandScope, review: ReviewRow, sessionId: string, fromIndex: number): Promise<{ index: number; exerciseId: string } | null> {
-  const spent = await scope.client.query<{ seconds: number }>(
-    "SELECT COALESCE(sum((item->>'estimatedDurationSeconds')::integer), 0) AS seconds FROM exercise_administrations WHERE session_id = $1", [sessionId],
-  );
-  const remaining = Number(review.estimated_seconds) - Number(spent.rows[0]?.seconds ?? 0);
-  for (let index = fromIndex; index < review.items.length; index++) {
-    const item = review.items[index]!;
-    if (remaining <= 0) break;
-    const engaged = await scope.client.query(
-      `SELECT 1 FROM exercise_administrations a
-       WHERE a.project_id = $1 AND a.target_id = $2 AND a.session_id IS DISTINCT FROM $3
-         AND EXISTS (SELECT 1 FROM learning_sessions s WHERE s.id = a.session_id AND s.kind = 'review')
-         AND (a.evaluation_status IN ('awaiting_answer', 'pending') OR EXISTS (SELECT 1 FROM exercise_evaluation_runs r WHERE r.exercise_id = a.id AND r.status = 'active'))
-       LIMIT 1`, [scope.projectId, item.targetId, sessionId],
-    );
-    if (engaged.rowCount) continue;
+  const served = await firstServedItem(scope.client, review, sessionId, fromIndex, async (item, remainingSeconds) => {
     const outcome = await administerExerciseInTransaction(scope, {
       accountId: scope.accountId, projectId: scope.projectId, commandId: scope.commandId, targetId: item.targetId, level: item.level,
-      now: scope.now, sessionId, review: { maxDurationSeconds: remaining, targetRevision: item.targetRevision }, causedBy: scope.commandId,
+      now: scope.now, sessionId, review: { maxDurationSeconds: remainingSeconds, targetRevision: item.targetRevision }, causedBy: scope.commandId,
     }, false);
-    if (outcome.kind === 'completed') return { index, exerciseId: String((outcome.receipt.refs as Record<string, string>).exerciseId) };
+    if (outcome.kind === 'completed') return String((outcome.receipt.refs as Record<string, string>).exerciseId);
     if (outcome.kind !== 'conflict') throw new Error(`A review administration cannot end as ${outcome.kind}.`);
-  }
-  return null;
+    return null;
+  });
+  if (!served) return null;
+  await supersedeActiveTutorTurns(scope.client, scope.projectId, scope.now);
+  return { index: served.index, exerciseId: served.value };
 }
 
 /** Records where the review stands after an administration: its next item, or its end (the plan done, or nothing eligible fitting the time left). */

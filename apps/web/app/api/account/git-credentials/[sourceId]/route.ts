@@ -38,13 +38,14 @@ export async function DELETE(
       await client.query('COMMIT');
       return jsonResponse({ message: disconnectedMessage });
     }
+    // The project first, then its work, as «Archivia» does: the two never wait on each other in opposite order.
+    const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [projectId, route.session.accountId]);
     const active = await client.query<{ id: string; work_id: string }>(
       `SELECT i.id, i.work_id FROM repository_imports i JOIN work_items w ON w.id = i.work_id
        WHERE i.project_id = $1 AND i.account_id = $2 AND i.private
          AND i.status IN ('accepted', 'running') AND w.status IN ('accepted', 'running') FOR UPDATE OF w`,
       [projectId, route.session.accountId],
     );
-    const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [projectId, route.session.accountId]);
     if (!project.rowCount) {
       await client.query('ROLLBACK');
       return errorResponse('not_found', 'Git source not found.', 404);
