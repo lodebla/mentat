@@ -87,13 +87,14 @@ test('the learner reads Esperienza, Reviewer, Affidabilità and the waits of a p
 
     // Every case in words on one page: the same read with a fixture (the server is where the real figures come from; this checks what is said of each case).
     const fixture = {
-      projects: [{ projectId, topic: 'SQL dashboard' }], realSample: true,
+      projects: [{ projectId, topic: 'SQL dashboard', archived: false }], realSample: true,
+      limits: { listEntries: 100, samplesPerPhase: 1000, callsPerProject: 1000, errorCycles: 1000 },
       experience: { perceivedDifficulty: { easy: 1, effortful: 2, very_hard: 1, skipped: 1, sampleSize: 4 }, interruptions: 1, continueRequests: 2, feedback: { rephrase: 3, reports: 1 } },
       reviewer: { outcomes: { pass: 1, partial: 0, fail: 1 }, contested: 1, reviewerErrors: 1, technicalFailures: 2 },
       reliability: {
-        unresolvedErrors: [{ projectId, exerciseId: 'esercizio-a', kind: 'reviewer_error' }, { projectId, exerciseId: 'esercizio-b', kind: 'technical' }],
-        suspendedContents: [{ projectId, itemId: 'item-c', reason: 'contested', retiredAt: '2026-10-01T10:00:00.000Z', replacement: 'failed' }],
-        artifacts: [{ projectId, artifactId: 'artefatto-d', type: 'diagram', validity: 'reported' }],
+        unresolvedErrors: [{ projectId, exerciseId: 'esercizio-a', kind: 'reviewer_error', node: 'Join' }, { projectId, exerciseId: 'esercizio-b', kind: 'technical', node: null }, { projectId, exerciseId: 'esercizio-e', kind: 'invalid_item', node: 'Join' }],
+        suspendedContents: [{ projectId, itemId: 'item-c', reason: 'contested', retiredAt: '2026-10-01T10:00:00.000Z', replacement: 'failed', node: 'Join' }],
+        artifacts: [{ projectId, artifactId: 'artefatto-d', type: 'diagram', validity: 'reported', goal: 'Mostra il flusso', node: 'Join' }, { projectId, artifactId: 'blocco-f', type: 'steps', validity: 'broken', goal: null, node: 'Join' }],
         codeReferences: [{ projectId, reference: 'src/join.ts:1-9', validity: 'changed' }],
       },
       performance: {
@@ -103,16 +104,27 @@ test('the learner reads Esperienza, Reviewer, Affidabilità and the waits of a p
     };
     await page.route(dashboardUrl, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(fixture) }));
     await page.reload();
-    await expect(page.getByTestId('dashboard-experience')).toContainText('Difficoltà percepita su 4 risposte: facile 1, impegnativo 2, molto difficile 1. Non indicata: 1.');
+    await expect(page.getByTestId('dashboard-experience')).toContainText('Difficoltà percepita su 4 risposte: facile 1, impegnativo 2, molto difficile 1. Non indicata per scelta: 1 (le risposte «Non lo so» non la chiedono).');
     await expect(page.getByTestId('dashboard-experience')).toContainText('Richieste di passare al nodo successivo: 2.');
     await expect(page.getByTestId('dashboard-reviewer')).toContainText('Errori del Reviewer (risposta del modello non usabile): 1. Guasti tecnici senza voto: 2. Né gli uni né gli altri contano come risposte errate.');
-    await expect(page.getByTestId('dashboard-unresolved')).toContainText('Esercizio esercizio-a: errore del Reviewer.');
-    await expect(page.getByTestId('dashboard-unresolved')).toContainText('Esercizio esercizio-b: guasto tecnico, senza voto.');
-    await expect(page.getByTestId('dashboard-suspended')).toContainText('Esercizio item-c: contestato, sostituto non riuscito.');
-    await expect(page.getByTestId('dashboard-artifacts')).toContainText('Diagramma artefatto-d: segnalato da te.');
+    await expect(page.getByTestId('dashboard-reviewer')).toContainText('Esiti delle risposte valutate dal Reviewer: corrette 1, in parte 0, errate 1. Le risposte chiuse e i «Non lo so» non sono qui.');
+    const unresolved = page.getByTestId('dashboard-unresolved');
+    await expect(unresolved).toContainText('Esercizio sul nodo «Join»: errore del Reviewer. Puoi riprovare la valutazione dall’esercizio: vai al nodo.');
+    await expect(unresolved).toContainText('Esercizio su un nodo non più nella roadmap: guasto tecnico, senza voto.');
+    await expect(unresolved).toContainText('Esercizio sul nodo «Join»: esercizio non correggibile automaticamente (problema del contenuto, non tuo).');
+    await expect(unresolved.getByRole('link', { name: 'vai al nodo' }).first()).toHaveAttribute('href', `#focus-node-${projectId}`);
+    await expect(page.getByTestId('dashboard-suspended')).toContainText('Esercizio sul nodo «Join»: contestato, sostituto non riuscito.');
+    await expect(page.getByTestId('dashboard-artifacts')).toContainText('Diagramma «Mostra il flusso» sul nodo «Join»: segnalato da te.');
+    await expect(page.getByTestId('dashboard-artifacts')).toContainText('Passi del Tutor sul nodo «Join»: non mostrabile.');
+    await expect(page.getByTestId('dashboard-limits')).toContainText('le ultime 1000 osservazioni per fase');
     await expect(page.getByTestId('dashboard-code-references')).toContainText('src/join.ts:1-9: righe cambiate.');
     await expect(page.getByTestId('dashboard-latency-evaluation_wait')).toContainText('mediana 1,5 s, p95 4 s, su 3 osservazioni.');
     await expect(page.getByTestId('dashboard-costs')).toContainText('Totale noto: nessun importo noto.');
+    // An archived project is read only: no invitation to retry.
+    await page.route(dashboardUrl, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...fixture, projects: [{ projectId, topic: 'SQL dashboard', archived: true }] }) }));
+    await page.reload();
+    await expect(page.getByTestId(`personal-dashboard-${projectId}`)).toContainText('Progetto archiviato: in sola lettura, nulla si può riprovare.');
+    await expect(page.getByTestId('dashboard-unresolved')).not.toContainText('Puoi riprovare');
     await page.unroute(dashboardUrl);
   } finally {
     const closed = once(provider, 'close'); provider.close(); await closed;

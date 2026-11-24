@@ -275,9 +275,10 @@ describe('I11 acceptance: Esperienza, Affidabilità e attese nella dashboard per
     expect(view.reviewer).toEqual({ outcomes: { pass: 1, partial: 0, fail: 1 }, contested: 1, reviewerErrors: 1, technicalFailures: 1 });
 
     // Reliability: unresolved errors, suspended content, validity of artifacts and code references.
+    // Each case also names its node in words (review M1): the fields asserted here are unchanged.
     expect(view.reliability.unresolvedErrors).toEqual(expect.arrayContaining([
-      { projectId, exerciseId: reviewerError, kind: 'reviewer_error' },
-      { projectId, exerciseId: technical, kind: 'technical' },
+      expect.objectContaining({ projectId, exerciseId: reviewerError, kind: 'reviewer_error', node: expect.any(String) }),
+      expect.objectContaining({ projectId, exerciseId: technical, kind: 'technical', node: expect.any(String) }),
     ]));
     expect(view.reliability.unresolvedErrors.map(({ exerciseId }) => exerciseId)).not.toContain(failed);
     expect(view.reliability.suspendedContents).toContainEqual(expect.objectContaining({ projectId, itemId: contestedItem, reason: expect.any(String) }));

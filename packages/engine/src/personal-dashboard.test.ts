@@ -13,6 +13,15 @@ describe('evaluationFailureKind', () => {
     expect(evaluationFailureKind({ attemptClass: 'received', cause: null, validation: 'pending' })).toBe('technical');
     expect(evaluationFailureKind(null)).toBe('technical');
   });
+
+  it('lets the last invocation decide: a refused answer followed only by rejections of a busy provider ended for the provider', () => {
+    expect(evaluationFailureKind({ attemptClass: 'rejected', cause: 'provider_busy', validation: null })).toBe('technical');
+  });
+
+  it('tells an item the closed scorer could not apply to apart, as a problem of the content', () => {
+    expect(evaluationFailureKind(null, 'invalid_item')).toBe('invalid_item');
+    expect(evaluationFailureKind(null, 'limit_reached')).toBe('technical');
+  });
 });
 
 describe('artifactValidity', () => {

@@ -68,7 +68,7 @@ describe('I11: personal dashboard, access and history before I11', () => {
     expect((await read('')).status).toBe(401);
     const own = await read(cookie, `?projectId=${projectId}`);
     expect(own.status).toBe(200);
-    expect(own.view!.projects).toEqual([{ projectId, topic: 'Dashboard del titolare' }]);
+    expect(own.view!.projects).toEqual([{ projectId, topic: 'Dashboard del titolare', archived: false }]);
 
     await client.createAccount({ email: 'i11-dash-other@example.test', password: 'a-long-i11-dash-other-password', birthYear: 1991 });
     const otherCookie = await login('i11-dash-other@example.test', 'a-long-i11-dash-other-password');
@@ -78,9 +78,13 @@ describe('I11: personal dashboard, access and history before I11', () => {
     expect((await read(cookie, `?projectId=${otherProjectId}`)).status).toBe(404);
     expect((await read(cookie, '?projectId=not-a-project')).status).toBe(404);
     const others = await read(otherCookie);
-    expect(others.view!.projects).toEqual([{ projectId: otherProjectId, topic: 'Progetto di un altro' }]);
+    expect(others.view!.projects).toEqual([{ projectId: otherProjectId, topic: 'Progetto di un altro', archived: false }]);
     expect(JSON.stringify(others.view)).not.toContain(projectId);
     expect(JSON.stringify((await read(cookie)).view)).not.toContain(otherProjectId);
+    expect(others.view!.realSample).toBe(true);
+    // A test account reads its own dashboard, outside the real sample.
+    await database.pool.query('UPDATE accounts SET is_test = true WHERE id = $1', [otherAccountId]);
+    expect((await read(otherCookie)).view!.realSample).toBe(false);
   }, 120_000);
 
   it('reads a history inserted by SQL, also from before I11, without a penalty, a `fail` for a failure or the voluntary time in the wait', async () => {
@@ -93,6 +97,7 @@ describe('I11: personal dashboard, access and history before I11', () => {
       reviewer: { outcomes: { pass: 0, partial: 0, fail: 0 }, contested: 0, reviewerErrors: 0, technicalFailures: 0 },
       reliability: { unresolvedErrors: [], suspendedContents: [], artifacts: [], codeReferences: [] },
       performance: { costs: { calls: 0, callsWithoutKnownCost: 0, knownTotalUsd: null } },
+      limits: { listEntries: 100, samplesPerPhase: 1_000, callsPerProject: 1_000, errorCycles: 1_000 },
     });
     for (const latency of empty.performance.latencies) expect(latency).toMatchObject({ median: null, p95: null, sampleSize: 0 });
 
@@ -109,14 +114,14 @@ describe('I11: personal dashboard, access and history before I11', () => {
           answer_event_id, difficulty_status, perceived_difficulty, difficulty_skip_reason, difficulty_reported_at)
         VALUES ($1, $2, $3, $4::jsonb, 't1', '1', $5, $6, $7, '{"kind":"answer"}'::jsonb, $8, $9, $10, $11, $12, $13)`,
       [id, accountId, projectId, JSON.stringify({ itemId: randomUUID(), type: 'open_short' }), at(answered - 30), status, status === 'error' ? 'limit_reached' : null, at(answered),
-        randomUUID(), difficulty ? 'recorded' : 'skipped', difficulty, difficulty ? null : 'dont_know', at(reported)]);
+        randomUUID(), difficulty ? 'recorded' : 'skipped', difficulty, difficulty ? null : 'cannot_say', at(reported)]);
       return id;
     };
-    const run = async (exerciseId: string, cycle: number, status: string, created: number, closed: number, invocations: { attemptClass: string; cause?: string; validation?: string }[]) => {
+    const run = async (exerciseId: string, cycle: number, status: string, created: number, closed: number, invocations: { attemptClass: string; cause?: string; validation?: string }[], failureReason = 'limit_reached') => {
       const runId = randomUUID();
       const workId = await work(status === 'evaluated' ? 'completed' : 'failed', created, closed);
       await pool.query(`INSERT INTO exercise_evaluation_runs (id, exercise_id, work_id, cycle_number, status, failure_reason, created_at, closed_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [runId, exerciseId, workId, cycle, status, status === 'error' ? 'limit_reached' : null, at(created), at(closed)]);
+        [runId, exerciseId, workId, cycle, status, status === 'error' ? failureReason : null, at(created), at(closed)]);
       for (const [index, invocation] of invocations.entries()) {
         await pool.query(`INSERT INTO provider_attempts (id, evaluation_run_id, work_id, cycle_id, model_config_id, role, attempt_number, status, attempt_class, cause, validation, started_at, completed_at, cost_provenance)
           VALUES ($1, $2, $3, $2, $4, 'reviewer', $5, $6, $6, $7, $8, $9, $9, 'unknown')`,
@@ -124,10 +129,10 @@ describe('I11: personal dashboard, access and history before I11', () => {
       }
       return runId;
     };
-    const evidence = async (exerciseId: string, runId: string, outcome: string, created: number) => {
+    const evidence = async (exerciseId: string, runId: string, outcome: string, created: number, reviewerVersion: string | null = 'reviewer') => {
       const id = randomUUID();
-      await pool.query(`INSERT INTO exercise_evidences (id, exercise_id, evaluation_run_id, account_id, project_id, target_id, target_revision, outcome, criteria, detail, answered_at, engine_version, policy_version, created_at)
-        VALUES ($1, $2, $3, $4, $5, 't1', '1', $6, '[]'::jsonb, '{}'::jsonb, $7, 'engine', 'policy', $7)`, [id, exerciseId, runId, accountId, projectId, outcome, at(created)]);
+      await pool.query(`INSERT INTO exercise_evidences (id, exercise_id, evaluation_run_id, account_id, project_id, target_id, target_revision, outcome, criteria, detail, answered_at, reviewer_version, engine_version, policy_version, created_at)
+        VALUES ($1, $2, $3, $4, $5, 't1', '1', $6, '[]'::jsonb, '{}'::jsonb, $7, $8, 'engine', 'policy', $7)`, [id, exerciseId, runId, accountId, projectId, outcome, at(created), reviewerVersion]);
       return id;
     };
 
@@ -148,6 +153,16 @@ describe('I11: personal dashboard, access and history before I11', () => {
     // No invocation ever sent (the disclosure was missing): an unresolved technical failure, outside the evaluation wait.
     const neverSent = await administration('error', 3000, 3000, null);
     await run(neverSent, 1, 'error', 3000, 3001, [{ attemptClass: 'rejected' }]);
+    // «Non lo so»: a deterministic `fail`, not the Reviewer's, and no self-assessment asked.
+    const dontKnow = await administration('evaluated', 3500, 3500, null);
+    await pool.query(`UPDATE exercise_administrations SET difficulty_skip_reason = 'dont_know' WHERE id = $1`, [dontKnow]);
+    await evidence(dontKnow, await run(dontKnow, 1, 'evaluated', 3500, 3500, []), 'fail', 3500, null);
+    // The closed scorer could not apply to the item: a problem of the content, neither a Reviewer error nor a technical failure.
+    const invalidItem = await administration('error', 3600, 3600, 'easy');
+    await run(invalidItem, 1, 'error', 3600, 3600, [], 'invalid_item');
+    // A refused answer, then only rejections of a busy provider: it ended for the provider, a technical failure.
+    const busy = await administration('error', 3700, 3701, 'effortful');
+    await run(busy, 1, 'error', 3700, 3705, [{ attemptClass: 'received', validation: 'refused' }, { attemptClass: 'rejected', cause: 'provider_busy' }]);
 
     // A stopped Tutor answer, a request to proceed and a «Riformula» choice.
     const sessionId = randomUUID();
@@ -181,7 +196,7 @@ describe('I11: personal dashboard, access and history before I11', () => {
     // A roadmap in force with references to the code, and the report of the current copy of the repository.
     await pool.query(`INSERT INTO project_roadmaps (project_id, version, status, proposal, performance_version) VALUES ($1, 1, 'approved', $2::jsonb, 1)`, [projectId, JSON.stringify({
       version: '1', concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [], codeRefs: [{ path: 'src/join.ts', startLine: 1, endLine: 9 }, { path: 'src/moved.ts', startLine: 3, endLine: 4 }] }],
-      targets: [], performances: [],
+      targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }], performances: [],
     })]);
     const sourceId = randomUUID();
     const snapshotId = randomUUID();
@@ -197,16 +212,18 @@ describe('I11: personal dashboard, access and history before I11', () => {
 
     const view = (await read(cookie, `?projectId=${projectId}`)).view!;
     expect(view.experience).toEqual({
-      perceivedDifficulty: { easy: 1, effortful: 1, very_hard: 1, skipped: 1, sampleSize: 3 }, interruptions: 1, continueRequests: 1, feedback: { rephrase: 0, reports: 0 },
+      perceivedDifficulty: { easy: 2, effortful: 2, very_hard: 1, skipped: 1, sampleSize: 5 }, interruptions: 1, continueRequests: 1, feedback: { rephrase: 0, reports: 0 },
     });
-    expect(view.reviewer).toEqual({ outcomes: { pass: 1, partial: 0, fail: 1 }, contested: 1, reviewerErrors: 1, technicalFailures: 2 });
+    expect(view.reviewer).toEqual({ outcomes: { pass: 1, partial: 0, fail: 1 }, contested: 1, reviewerErrors: 1, technicalFailures: 3 });
     expect(view.reliability.unresolvedErrors).toEqual([
-      { projectId, exerciseId: neverSent, kind: 'technical' },
-      { projectId, exerciseId: refused, kind: 'reviewer_error' },
+      { projectId, exerciseId: busy, kind: 'technical', node: 'Join' },
+      { projectId, exerciseId: invalidItem, kind: 'invalid_item', node: 'Join' },
+      { projectId, exerciseId: neverSent, kind: 'technical', node: 'Join' },
+      { projectId, exerciseId: refused, kind: 'reviewer_error', node: 'Join' },
     ]);
     expect(view.reliability.suspendedContents).toEqual([
-      { projectId, itemId: 'item-revision', reason: 'revision_changed', retiredAt: at(5200).toISOString(), replacement: 'failed' },
-      { projectId, itemId: 'item-manual', reason: 'manual', retiredAt: at(5100).toISOString(), replacement: 'none' },
+      { projectId, itemId: 'item-revision', reason: 'revision_changed', retiredAt: at(5200).toISOString(), replacement: 'failed', node: 'Join' },
+      { projectId, itemId: 'item-manual', reason: 'manual', retiredAt: at(5100).toISOString(), replacement: 'none', node: 'Join' },
     ]);
     expect(view.reliability.codeReferences).toEqual([
       { projectId, reference: 'src/join.ts:1-9', validity: 'changed' },
@@ -214,11 +231,11 @@ describe('I11: personal dashboard, access and history before I11', () => {
       { projectId, reference: 'src/gone.ts:7', validity: 'deleted' },
     ]);
     const latency = (phase: string) => view.performance.latencies.find((entry) => entry.phase === phase);
-    // Evaluated in 12 s and 4 s, failed in 4 s, 3 s and 1 s: the ten minutes of the self-assessment are never part of it.
-    expect(latency('evaluation_wait')).toEqual({ phase: 'evaluation_wait', median: 4_000, p95: 12_000, sampleSize: 5 });
+    // Evaluated in 12 s and 4 s, failed in 4 s, 3 s, 1 s and 4 s: the ten minutes of the self-assessment are never part of it.
+    expect(latency('evaluation_wait')).toEqual({ phase: 'evaluation_wait', median: 4_000, p95: 12_000, sampleSize: 6 });
     expect(latency('tutor_turn_end')).toEqual({ phase: 'tutor_turn_end', median: 3_000, p95: 3_000, sampleSize: 1 });
     // Every recorded call of the history has an unknown cost: counted, never a zero.
-    expect(view.performance.costs).toMatchObject({ calls: 7, callsWithoutKnownCost: 7, knownTotalUsd: null });
+    expect(view.performance.costs).toMatchObject({ calls: 9, callsWithoutKnownCost: 9, knownTotalUsd: null });
     expect(JSON.stringify(view)).not.toContain(NOTE);
     expect(JSON.stringify(view.experience)).not.toMatch(/penalt|malus|score/i);
   }, 120_000);
