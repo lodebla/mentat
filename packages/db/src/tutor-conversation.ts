@@ -544,7 +544,7 @@ export async function startDeferredExerciseReturn(client: PoolClient, sessionId:
  * turn until its outcome. Otherwise the oldest outcome that arrived while the learner was elsewhere is commented (the others
  * wait their turn) or, with none, the turn is a plain resumption. Without an acknowledged Tutor model no turn starts.
  */
-export async function resumeTutorSession(client: PoolClient, input: { projectId: string; accountId: string; sessionId: string; suspendedAt: Date | null; activationVersion: number; now: Date }): Promise<string | null> {
+export async function resumeTutorSession(client: PoolClient, input: { projectId: string; accountId: string; sessionId: string; suspendedAt: Date | null; activationVersion: number; now: Date; kind?: 'study' | 'review' }): Promise<string | null> {
   const { projectId, accountId, sessionId, now } = input;
   const resumptionId = randomUUID();
   await client.query(
@@ -559,6 +559,13 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
     `SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR session_id IS NULL)
        AND (evaluation_status IN ('awaiting_answer','pending') OR (evaluation_status='evaluated' AND difficulty_status='pending'))`, [projectId, sessionId]);
   if (open.rowCount || await exerciseInFlight(client, projectId, sessionId)) return null;
+  // T21: a review resumes in the same conversation with its separator, without an opening of the Tutor (the code leads its rhythm,
+  // V05); the messages left queued when the learner went elsewhere are read now, by one ordinary turn.
+  if (input.kind === 'review') {
+    const queued = await deliverQueuedTutorMessages(client, sessionId, now);
+    if (queued) await publishStartedTurn(client, projectId, sessionId, queued, now, false);
+    return queued;
+  }
   const row: ReturnTarget = { project_id: projectId, account_id: accountId, session_id: sessionId, activation_version: input.activationVersion };
   // An outcome is commented once: a turn that was closed by a break before it answered did not comment it, so it is due again under a new key.
   const late = await client.query<{ id: string; attempted: boolean }>(
