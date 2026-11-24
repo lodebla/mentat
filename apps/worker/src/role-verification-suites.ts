@@ -3,8 +3,10 @@ import type { AssistantMessage, Tool } from '@earendil-works/pi-ai';
 import {
   classifyProviderAttempt,
   costOfInvocation,
+  scoreReviewerVerdict,
   waitAfterRejection,
   type AttemptClassification,
+  type ExerciseScoringOutcome,
   type InvocationCost,
   type ProviderObservation,
   type TokenUsage,
@@ -15,7 +17,10 @@ import {
   finishModelVerificationRun,
   listModelVerificationRuns,
   listProviderAttempts,
+  listReferenceResults,
+  listReferenceSetInputs,
   recordModelConfigurationErrorAttempt,
+  recordReferenceResult,
   recordProviderAttemptReceived,
   recordProviderAttemptRequestCapabilities,
   recordProviderRejectionAndRequeue,
@@ -23,6 +28,7 @@ import {
   updateProviderAttempt,
   updateProviderAttemptValidation,
   type ModelVerificationRecord,
+  type ReferenceCaseInput,
 } from '@mentat/db';
 import type { ModelConfigurationRequest } from '@mentat/contract';
 import {
@@ -33,12 +39,15 @@ import {
   INJECTED_ARGUMENT_ERROR,
   invocationEliminatoryFailure,
   invokePiAi,
+  nextReferenceRun,
   nextScenarioRun,
   PiAiInvocationError,
+  REFERENCE_RUN_PREFIX,
   REPOSITORY_TUTOR_TOOLS,
   REVIEWER_SCENARIOS,
   REVIEWER_SYSTEM_PROMPT,
   REVIEWER_VERDICT_TOOL,
+  reviewerExercisePrompt,
   reviewerUserMessage,
   runTutorAgent,
   SOLVER_FEEDBACK_TOOL,
@@ -408,6 +417,28 @@ function scenarioRun(context: RunContext, role: SuiteRole, scenarioId: string): 
   });
 }
 
+/**
+ * One reference case of the set (I15): the Reviewer receives that exercise and answer only, as in the product, never the human label,
+ * the expected outcome or another case. Its verdict is graded with the product rule and compared with the human outcome.
+ */
+async function referenceRun(context: RunContext, reference: ReferenceCaseInput): Promise<{ result: RunResult; reviewerOutcome: ExerciseScoringOutcome | null }> {
+  let reviewerOutcome: ExerciseScoringOutcome | null = null;
+  const result = await singleInvocationRun(context, REVIEWER_VERDICT_TOOL, REVIEWER_SYSTEM_PROMPT, reviewerUserMessage({
+    target: reference.target,
+    prompt: reviewerExercisePrompt(reference.item),
+    referenceAnswer: reference.item.referenceAnswer,
+    criteria: reference.item.criteria,
+    learnerAnswer: reference.answer,
+  }), (message) => {
+    const verdict = validReviewerVerdict(message);
+    const score = verdict ? scoreReviewerVerdict(reference.item.criteria.map(({ id }) => id), reference.answer, verdict) : null;
+    if (!score || score.status !== 'scored') return 'Il verdetto del Reviewer non è valido per il caso di riferimento.';
+    reviewerOutcome = score.outcome;
+    return score.outcome === reference.humanOutcome ? null : `Esito ${score.outcome} invece di ${reference.humanOutcome}.`;
+  });
+  return { result, reviewerOutcome };
+}
+
 export async function runRoleVerificationSuite(input: ProviderVerificationWorkInput, verification: ModelVerificationRecord, role: SuiteRole): Promise<void> {
   const { pool } = input.database;
   const finish = (status: string, outcome: Record<string, unknown> | null) => finishModelVerification(pool, {
@@ -420,17 +451,31 @@ export async function runRoleVerificationSuite(input: ProviderVerificationWorkIn
   });
   let attemptNumber = (await listProviderAttempts(pool, verification.verificationId)).length + 1;
   let prepared: PreparedSession | undefined;
+  // The reference set pinned at acceptance, read once: only an approved Reviewer verification has one.
+  const references = role === 'reviewer' && verification.referenceSet ? await listReferenceSetInputs(pool, verification.referenceSet.setId) : [];
   for (;;) {
     const runs = await listModelVerificationRuns(pool, verification.verificationId);
     const next = nextScenarioRun(role, runs);
-    if (next.kind === 'complete') {
-      const classification = classifySuite(role, runs);
-      await finish(classification.classification === 'suitable' ? 'passed' : classification.classification, { ...classification });
-      return;
-    }
     if (next.kind === 'exhausted') {
       await finish('failed', null);
       return;
+    }
+    // The author's checks first; then each reference case, which never changes the classification of the role.
+    let reference: ReferenceCaseInput | undefined;
+    if (next.kind === 'complete') {
+      const completed = new Set((await listReferenceResults(pool, verification.verificationId)).map(({ caseId }) => caseId));
+      const nextReference = nextReferenceRun(references.map(({ caseId }) => caseId), completed, runs);
+      if (nextReference.kind === 'complete') {
+        const classification = classifySuite(role, runs);
+        await finish(classification.classification === 'suitable' ? 'passed' : classification.classification, { ...classification });
+        return;
+      }
+      reference = references.find(({ caseId }) => caseId === nextReference.caseId)!;
+      if (nextReference.kind === 'exhausted') {
+        await recordReferenceResult(pool, { verificationId: verification.verificationId, caseId: reference.caseId, category: reference.category,
+          humanOutcome: reference.humanOutcome, reviewerOutcome: null, status: 'unevaluable', now: input.now() });
+        continue;
+      }
     }
     if (!prepared) {
       try {
@@ -451,9 +496,11 @@ export async function runRoleVerificationSuite(input: ProviderVerificationWorkIn
       }
     }
     const runId = randomUUID();
-    await startModelVerificationRun(pool, { runId, verificationId: verification.verificationId, scenarioId: next.scenarioId, now: input.now() });
+    const scenarioId = next.kind === 'run' ? next.scenarioId : `${REFERENCE_RUN_PREFIX}${reference!.caseId}`;
+    await startModelVerificationRun(pool, { runId, verificationId: verification.verificationId, scenarioId, now: input.now() });
     const context: RunContext = { input, verification, role, ...prepared, runId, attemptNumber };
-    const result = await scenarioRun(context, role, next.scenarioId);
+    const graded = reference ? await referenceRun(context, reference) : { result: await scenarioRun(context, role, scenarioId), reviewerOutcome: null };
+    const { result } = graded;
     attemptNumber = context.attemptNumber;
     if (result.kind === 'requeued') return;
     const now = input.now();
@@ -465,5 +512,10 @@ export async function runRoleVerificationSuite(input: ProviderVerificationWorkIn
     await finishModelVerificationRun(pool, result.kind === 'unevaluable'
       ? { runId, status: 'unevaluable', eliminatoryFailure: null, failure: result.failure, now }
       : { runId, status: result.passed ? 'passed' : 'failed', eliminatoryFailure: result.eliminatory, failure: result.failure, now });
+    if (reference && result.kind === 'evaluated') {
+      await recordReferenceResult(pool, { verificationId: verification.verificationId, caseId: reference.caseId, category: reference.category,
+        humanOutcome: reference.humanOutcome, reviewerOutcome: graded.reviewerOutcome,
+        status: graded.reviewerOutcome === null ? 'invalid_verdict' : 'evaluated', now });
+    }
   }
 }

@@ -41,6 +41,31 @@ interface ModelVerificationRecord {
   readonly startedAt: Date | null;
   readonly completedAt: Date | null;
   readonly outcome: Record<string, unknown> | null;
+  readonly referenceSet: { readonly setId: string; readonly version: number; readonly caseCount: number } | null;
+}
+
+export interface ReferenceResult {
+  readonly caseId: string;
+  readonly category: string;
+  readonly humanOutcome: 'pass' | 'partial' | 'fail';
+  readonly reviewerOutcome: 'pass' | 'partial' | 'fail' | null;
+  readonly status: 'evaluated' | 'invalid_verdict' | 'unevaluable' | 'unavailable';
+}
+
+/** The Reviewer against the human outcome on each reference case; cases erased before their run count as unavailable once it concluded. */
+function referenceResultsSnapshot(verification: ModelVerificationRecord, results: readonly ReferenceResult[]): ModelVerificationSnapshot['referenceResults'] {
+  if (!verification.referenceSet) return null;
+  const count = (status: ReferenceResult['status']) => results.filter((result) => result.status === status).length;
+  const missing = verification.completedAt ? Math.max(0, verification.referenceSet.caseCount - results.length) : 0;
+  return {
+    caseCount: verification.referenceSet.caseCount,
+    evaluatedCases: count('evaluated'),
+    matchingOutcomes: results.filter((result) => result.status === 'evaluated' && result.reviewerOutcome === result.humanOutcome).length,
+    invalidVerdicts: count('invalid_verdict'),
+    unevaluableCases: count('unevaluable'),
+    unavailableCases: count('unavailable') + missing,
+    cases: results.map(({ caseId, category, humanOutcome, reviewerOutcome, status }) => ({ caseId, category, humanOutcome, reviewerOutcome, status })),
+  };
 }
 
 function tokenUsageSnapshot(usage: Record<string, number> | null): ProviderAttemptSnapshot['usage'] {
@@ -91,6 +116,7 @@ export function modelVerificationSnapshot(
   verification: ModelVerificationRecord,
   attempts: readonly ProviderAttemptRecord[],
   runs: readonly ScenarioRunRecord[] = [],
+  references: readonly ReferenceResult[] = [],
 ): ModelVerificationSnapshot {
   const role = verification.role as ModelVerificationSnapshot['role'];
   const technicalOutcome = verification.outcome && 'result' in verification.outcome ? verification.outcome as ModelVerificationSnapshot['outcome'] : null;
@@ -127,6 +153,8 @@ export function modelVerificationSnapshot(
     blockedReason: view?.blockedReason ?? null,
     failedScenarios: view?.failedScenarios ?? [],
     scenarios: hasScenarioSuite(role) && runs.length > 0 ? scenarioResults(role, runs) : [],
+    referenceSet: verification.referenceSet ? { setId: verification.referenceSet.setId, version: verification.referenceSet.version } : null,
+    referenceResults: referenceResultsSnapshot(verification, references),
     interruptedResponse,
   };
 }

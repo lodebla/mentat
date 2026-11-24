@@ -5,6 +5,7 @@ import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LA
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { isProjectArchived, projectArchivedConflict } from './object-lifecycle';
 import { recordStudyActivity } from './study-activity';
+import { readContestationReferenceStatus } from './reference-cases';
 
 /**
  * Transactional contracts for evaluative work.
@@ -344,7 +345,8 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
   const away = row.session_id ? await client.query(
     'SELECT 1 FROM tutor_resumptions WHERE session_id = $1 AND suspended_at <= $2 AND $2 <= resumed_at', [row.session_id, stored.created_at]) : { rowCount: 0 };
   return { ...submitted, phase: 'evaluated', solution: row.item, ...(away.rowCount ? { arrivedWhileAway: true } : {}),
-    ...(contested ? { contestation: { eventId: contested.event_id, contestedAt: contested.contested_at.toISOString(), reason: contested.reason, message: EXERCISE_CONTESTED_MESSAGE } } : {}),
+    ...(contested ? { contestation: { eventId: contested.event_id, contestedAt: contested.contested_at.toISOString(), reason: contested.reason, message: EXERCISE_CONTESTED_MESSAGE,
+      referenceStatus: await readContestationReferenceStatus(client, stored.id) } } : {}),
     ...(memory?.learning ? { learning: memory.learning } : {}),
     ...(memory ? { memory: memory.memory, memorySnapshot: { eventId: memory.event_id, seq: memory.event_seq, memory: memory.memory, policy: memory.policy } } : {}),
     evidence: { evidenceId: stored.id, outcome: stored.outcome, criteria: stored.criteria, detail: stored.detail,

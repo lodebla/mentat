@@ -138,9 +138,13 @@ export {
   convertCriteriaToOutcome,
   evaluateReviewerVerdict,
   normalizeCitation,
+  outcomeOfCriteria,
   scoreClosedAnswer,
+  scoreReviewerVerdict,
   validateExerciseItem,
 } from './exercises';
+export { labelReferenceCase, missingReferenceCategories, REFERENCE_CATEGORIES } from './reference-cases';
+export type { ReferenceCategory, ReferenceLabelInput, ReferenceLabelResult } from './reference-cases';
 export type {
   ClosedAnswer,
   ClosedCorrectionDetail,
@@ -154,6 +158,7 @@ export type {
   ReviewerEvaluationResult,
   ReviewerFlag,
   ReviewerVerdict,
+  ReviewerVerdictScore,
 } from './exercises';
 export { retirementsForRoadmapEffects } from './item-retirement';
 export type { ItemRetirementReason, RetirablePoolItem, RevisionRetirement } from './item-retirement';
