@@ -192,6 +192,8 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
       startWeb: true,
       startWorker: true,
       clock: { now: () => now },
+      // The days travelled make recalls due; they are not a return after a pause (V07), so this instance's pause is beyond them.
+      limits: { significantPauseHours: 24 * 3650 },
     });
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({
