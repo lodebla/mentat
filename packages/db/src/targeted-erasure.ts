@@ -1027,6 +1027,13 @@ async function eraseSession(
        AND data#>>'{resumeSession,sessionId}' = $2`,
     [projectIds, sessionId],
   );
+  // A continuation chosen after this session named it as its parent (V04): the facts of the continuation, which survives, no longer do.
+  await client.query(
+    `UPDATE project_events SET data = data - 'parentSessionId'
+     WHERE project_id = ANY($1::uuid[]) AND event_type IN ('review_session_started', 'review_continuation_started')
+       AND data->>'parentSessionId' = $2`,
+    [projectIds, sessionId],
+  );
   await client.query(
     `UPDATE project_events SET data = data - 'conversation'
      WHERE project_id = ANY($1::uuid[]) AND data->'conversation'->>'sessionId' = $2`,

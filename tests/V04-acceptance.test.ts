@@ -391,7 +391,10 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
     expect(retryResponse.status).toBe(noReviewResponse.status);
     expect(await retryResponse.json()).toEqual(noReviewResult);
     const emptyProjectEvents = (await eventsOf(emptyProjectId)).filter((event) => event.seq > emptyProjectBefore.asOfSeq);
-    // Neither the original command nor its retry may add any project fact. Unrelated background work may advance the global cursor.
+    // Nothing at all is recorded on the project between the first call and the snapshot after its retry (listed first, for the failure).
+    expect(emptyProjectEvents.filter((event) => event.seq > afterNoReview.asOfSeq).map(({ type, causedBy }) => ({ type, causedBy }))).toEqual([]);
+    expect((await client.getProject(emptyProjectId)).asOfSeq).toBe(afterNoReview.asOfSeq);
+    // Neither the original command nor its retry may add any project fact, from the snapshot before the first call.
     expect(emptyProjectEvents.filter(({ causedBy }) => causedBy === noReviewCommand.commandId)).toEqual([]);
     expect(emptyProjectEvents.filter(({ type }) =>
       type.startsWith('review_') || type.startsWith('exercise_administered') || type === 'session_switched' ||

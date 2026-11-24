@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { PgBoss } from 'pg-boss';
-import { fixedClock, systemClock, type Clock } from '@mentat/engine';
+import type { Clock } from '@mentat/engine';
+import { instanceClock } from '../../../../packages/instance/src/clock';
 import {
   claimWorkForQueue,
   createDatabase,
@@ -60,13 +61,6 @@ export function beginWebShutdown(): void {
       runtime.projectEventNotifications.emit('draining');
     }).catch(() => undefined);
   }
-}
-
-function configuredClock(): Clock {
-  if (process.env.MENTAT_TEST_MODE === '1' && process.env.MENTAT_TEST_NOW) {
-    return fixedClock(new Date(process.env.MENTAT_TEST_NOW));
-  }
-  return systemClock;
 }
 function configuredTelemetryDestination(): string | null {
   const destination = process.env.MENTAT_TELEMETRY_DESTINATION?.trim() ?? '';
@@ -151,7 +145,7 @@ async function startRuntime(): Promise<WebRuntime> {
     const runtime: WebRuntime = {
       database,
       boss,
-      clock: configuredClock(),
+      clock: instanceClock(),
       auth,
       build,
       telemetryDestination: configuredTelemetryDestination(),
