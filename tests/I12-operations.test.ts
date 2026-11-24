@@ -168,6 +168,8 @@ describe('I12: operations diagnostics, access and history before I12', () => {
     await execution(roadmapWork, 'generate_roadmap', 215, 220, 221, 229, 'failed');
     const firstCycle = randomUUID();
     const secondCycle = randomUUID();
+    await pool.query(`INSERT INTO roadmap_generation_runs (work_id, project_id, context, performance_version, roadmap_version, max_restarts, cycle, cycle_id, started_at, completed_at)
+      VALUES ($1, $2, '{}'::jsonb, 1, 1, 1, 1, $3, $4, $5)`, [roadmapWork, projectId, secondCycle, at(201), at(229)]);
     const roadmapAttempt = (number: number, cycleId: string, start: number, attemptClass: string, extra: { unavailability?: string; status?: number } = {}) => pool.query(
       `INSERT INTO provider_attempts (id, roadmap_generation_work_id, work_id, cycle_id, model_config_id, role, attempt_number, status, attempt_class, cause, unavailability, provider_status, started_at, completed_at, cost_provenance)
        VALUES ($1, $2, $2, $3, $4, 'roadmap_generator', $5, $6, $6, $7, $8, $9, $10, $10, 'unknown')`,
