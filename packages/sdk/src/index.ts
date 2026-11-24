@@ -11,6 +11,18 @@ import {
   type ReminderPreferencesView,
   SetReminderPreferencesRequestSchema,
   type SetReminderPreferencesRequest,
+  ReturnPlanViewSchema,
+  type ReturnPlanView,
+  SaveReturnPlanRequestSchema,
+  type SaveReturnPlanRequest,
+  DeclineReturnPlanRequestSchema,
+  type DeclineReturnPlanRequest,
+  ReturnPlanReceiptSchema,
+  type ReturnPlanReceipt,
+  PresentReturnPlanRequestSchema,
+  type PresentReturnPlanRequest,
+  ReturnPlanPresentationReceiptSchema,
+  type ReturnPlanPresentationReceipt,
   PushConfigurationSchema,
   type PushConfiguration,
   PushSubscriptionReceiptSchema,
@@ -881,6 +893,29 @@ export class MentatClient {
   async setReminderPreferences(input: SetReminderPreferencesRequest): Promise<ReminderPreferencesReceipt> {
     if (!Value.Check(SetReminderPreferencesRequestSchema, input)) throw new TypeError('Invalid set-reminder-preferences command.');
     return this.request('/api/commands/set_reminder_preferences', { method: 'POST', body: JSON.stringify(input) }, ReminderPreferencesReceiptSchema);
+  }
+
+  /** V10: whether the «se… allora» box is due, the learner's choice and the saved plan. */
+  async getReturnPlan(): Promise<ReturnPlanView> {
+    return this.request('/api/account/return-plan', { method: 'GET' }, ReturnPlanViewSchema);
+  }
+
+  /** V10 «Salva»: the plan and, with «Ricordamelo alle», the reminder, all or nothing; also «Modifica» from «Oggi» and the settings. */
+  async saveReturnPlan(input: SaveReturnPlanRequest): Promise<ReturnPlanReceipt> {
+    if (!Value.Check(SaveReturnPlanRequestSchema, input)) throw new TypeError('Invalid save-return-plan command.');
+    return this.request('/api/commands/save_return_plan', { method: 'POST', body: JSON.stringify(input) }, ReturnPlanReceiptSchema);
+  }
+
+  /** V10 «Non ora»: no plan, and the question does not come back. */
+  async declineReturnPlan(input: DeclineReturnPlanRequest): Promise<ReturnPlanReceipt> {
+    if (!Value.Check(DeclineReturnPlanRequestSchema, input)) throw new TypeError('Invalid decline-return-plan command.');
+    return this.request('/api/commands/decline_return_plan', { method: 'POST', body: JSON.stringify(input) }, ReturnPlanReceiptSchema);
+  }
+
+  /** V10: the box is on screen; records its one presentation. */
+  async presentReturnPlan(input: PresentReturnPlanRequest): Promise<ReturnPlanPresentationReceipt> {
+    if (!Value.Check(PresentReturnPlanRequestSchema, input)) throw new TypeError('Invalid present-return-plan command.');
+    return this.request('/api/commands/present_return_plan', { method: 'POST', body: JSON.stringify(input) }, ReturnPlanPresentationReceiptSchema);
   }
 
   /** V08: whether this instance delivers push reminders, and the VAPID key a browser subscribes with. */

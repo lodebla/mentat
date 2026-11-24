@@ -9,13 +9,15 @@
 // share the shapes (each shape is stored once, under the type with the fewest examples), so every type ever defined has at least
 // one example and every stored shape is distinct; the facts whose payload the reading path replaces with the current snapshot get one
 // example each. The corpus test (tests/history-corpus.test.ts) replays them against the current reading path; a merge that changes
-// the contract reruns this script on the integration branch (the existing epochs come out unchanged) and commits its new epoch file.
+// the contract reruns this script on the integration branch and commits its new epoch file. An epoch is known by its content, not by
+// the commit that produced it: the file of an existing epoch is never rewritten or renamed (a ticket's head, then its merge, produce the
+// same epoch), and a new epoch takes the number after the last file, so a commit that adds no epoch takes no number.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  factBranches, hash, rewritesStoredFacts, shapesOf, SNAPSHOT_REPLACED_TYPES,
+  epochContentKey, epochFileName, factBranches, hash, rewritesStoredFacts, shapesOf, SNAPSHOT_REPLACED_TYPES,
   type CorpusEpoch, type CorpusEvent, type CorpusJson as Json, type CorpusSchema as Schema,
 } from './history-corpus-schema';
 
@@ -36,13 +38,12 @@ async function main(): Promise<void> {
   const last = commits[commits.length - 1]![0];
   if (head[0] !== last && git('diff', '--name-only', last, 'HEAD', '--', 'packages/contract/src').trim() !== '') commits.push(head);
 
-  rmSync(output, { recursive: true, force: true });
   mkdirSync(output, { recursive: true });
+  const existing = readdirSync(output).filter((name) => name.endsWith('.json')).sort()
+    .map((name) => ({ name, key: epochContentKey(JSON.parse(readFileSync(join(output, name), 'utf8')) as CorpusEpoch) }));
   const seenShapes = new Set<string>();
   const examples = new Map<string, number>();
-  let epochIndex = 0;
   for (const [commit, date, subject] of commits) {
-    epochIndex += 1;
     const directory = join(scratch, commit);
     rmSync(directory, { recursive: true, force: true });
     mkdirSync(directory, { recursive: true });
@@ -97,7 +98,9 @@ async function main(): Promise<void> {
     const migrations = git('ls-tree', '--name-only', commit, 'packages/db/migrations/').trim().split('\n')
       .map((path) => path.split('/').pop()!).filter((name) => dataMigrations.has(name));
     const epoch: CorpusEpoch = { commit, subject, date, dataMigrations: migrations, data, events };
-    const name = `${String(epochIndex).padStart(3, '0')}-${commit.slice(0, 8)}.json`;
+    const { name, created } = epochFileName(existing, epochContentKey(epoch));
+    if (!created) continue;
+    existing.push({ name, key: epochContentKey(epoch) });
     const lines = (entries: string[]) => entries.map((entry) => `  ${entry}`).join(',\n');
     writeFileSync(join(output, name), [
       `{"commit":${JSON.stringify(commit)},"subject":${JSON.stringify(subject)},"date":${JSON.stringify(date)},"dataMigrations":${JSON.stringify(migrations)},`,

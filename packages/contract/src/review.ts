@@ -71,7 +71,9 @@ export const ReviewPlanSessionSchema = Type.Object({
 
 /**
  * The persistent fact of one plan version for a project: its proposed targets and estimates, the budget and the zone. V07: the version
- * built at a return names it (`trigger: 'reentry'`, `reentryEventId`); facts written before V07 have neither and stay valid.
+ * built at a return names it (`trigger: 'reentry'`, `reentryEventId`); facts written before V07 have neither and stay valid. V09: the
+ * versions of the days a return's distribution covers name that return too, and the one opening such a day says
+ * `trigger: 'reentry_distribution'`.
  */
 export const ReviewPlanVersionedDataSchema = Type.Object({
   version: Type.Integer({ minimum: 1 }),
@@ -79,7 +81,7 @@ export const ReviewPlanVersionedDataSchema = Type.Object({
   calculatedAt: IsoDateTime,
   budgetSeconds: Type.Integer({ minimum: 0 }),
   timeZone: Type.String({ minLength: 1 }),
-  trigger: Type.Union([Type.Literal('new_day'), Type.Literal('facts_changed'), Type.Literal('duration_changed'), Type.Literal('reentry')]),
+  trigger: Type.Union([Type.Literal('new_day'), Type.Literal('facts_changed'), Type.Literal('duration_changed'), Type.Literal('reentry'), Type.Literal('reentry_distribution')]),
   reentryEventId: Type.Optional(Uuid),
   estimatedSeconds: Type.Integer({ minimum: 0 }),
   items: Type.Array(ReviewPlanItemSchema),
@@ -98,6 +100,23 @@ export const ReviewReentryRecordedDataSchema = Type.Object({
   referenceNodeId: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
   planVersion: Type.Integer({ minimum: 1 }),
   planDay: CalendarDay,
+}, { additionalProperties: false });
+
+/**
+ * V09 `review_reentry_distributed`: where a return's residual reviews go once a sample is graded, for this project: the days of the
+ * horizon after the outcome with the targets placed on each, and the targets left in the queue beyond it. A later outcome publishes a
+ * new one (`eventId` of the distribution, the same in every project it concerns); the last one counts, the earlier stay in the history.
+ */
+export const ReviewReentryDistributedDataSchema = Type.Object({
+  eventId: Uuid,
+  reentryEventId: Uuid,
+  horizonDays: Type.Integer({ minimum: 1 }),
+  days: Type.Array(Type.Object({
+    planDay: CalendarDay,
+    targetIds: Type.Array(Type.String({ minLength: 1 })),
+    estimatedSeconds: Type.Integer({ minimum: 0 }),
+  }, { additionalProperties: false })),
+  deferredTargetIds: Type.Array(Type.String({ minLength: 1 })),
 }, { additionalProperties: false });
 
 /**
@@ -138,6 +157,8 @@ export const ReviewPlanViewSchema = Type.Object({
   sessions: Type.Array(ReviewPlanSessionSchema),
   /** V07: the return after a significant pause that ordered today's plan; null on every other day. */
   reentry: Type.Union([ReviewPlanReentrySchema, Type.Null()]),
+  /** V10: the learner's saved «se… allora» plan, shown in one line with «Modifica»; null when there is none (also after «Non ora»). */
+  returnPlan: Type.Union([Type.Object({ text: Type.String({ minLength: 1, maxLength: 200 }), updatedAt: IsoDateTime }, { additionalProperties: false }), Type.Null()]),
 }, { additionalProperties: false });
 
 export const SetReviewDurationRequestSchema = Type.Object({
@@ -256,6 +277,7 @@ export type ReviewPlanProject = Static<typeof ReviewPlanProjectSchema>;
 export type ReviewPlanView = Static<typeof ReviewPlanViewSchema>;
 export type ReviewPlanReentry = Static<typeof ReviewPlanReentrySchema>;
 export type ReviewReentryRecordedData = Static<typeof ReviewReentryRecordedDataSchema>;
+export type ReviewReentryDistributedData = Static<typeof ReviewReentryDistributedDataSchema>;
 export type SetReviewDurationRequest = Static<typeof SetReviewDurationRequestSchema>;
 export type LearnerCommandReceipt = Static<typeof LearnerCommandReceiptSchema>;
 export type StartReviewRequest = Static<typeof StartReviewRequestSchema>;
