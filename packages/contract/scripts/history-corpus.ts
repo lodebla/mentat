@@ -6,8 +6,9 @@
 // Each fact type gets, per merge, the shapes its schema then admitted that the corpus does not hold yet: every optional field
 // present ("full"), only the required ones ("lean"), and one shape per union branch ("branch-N"). Types sharing the same data schema
 // share the shapes (each shape is stored once, under the type with the fewest examples), so every type ever defined has at least
-// one example and every stored shape is distinct. The corpus test (tests/history-corpus.test.ts) replays them against the current
-// reading path; a new merge that changes the contract regenerates the corpus or adds its own epoch file.
+// one example and every stored shape is distinct; the facts whose payload the reading path replaces with the current snapshot get one
+// example each. The corpus test (tests/history-corpus.test.ts) replays them against the current reading path; a merge that changes
+// the contract reruns this script on the integration branch (the existing epochs come out unchanged) and commits its new epoch file.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -170,8 +171,28 @@ async function main(): Promise<void> {
 
     const data: Record<string, Json> = {};
     const events: CorpusEvent[] = [];
+    const store = (owner: string, variant: string, event: Record<string, Json>) => {
+      examples.set(owner, (examples.get(owner) ?? 0) + 1);
+      const { sessionId, causedBy, refs, supportDeletionNote, data: payload } = event;
+      const dataKey = hash(payload);
+      data[dataKey] = payload!;
+      events.push({
+        type: owner,
+        variant,
+        ...(typeof sessionId === 'string' ? { sessionId } : {}),
+        ...(typeof causedBy === 'string' ? { causedBy } : {}),
+        ...(refs && typeof refs === 'object' && !Array.isArray(refs) ? { refs: refs as Record<string, string> } : {}),
+        ...(supportDeletionNote ? { supportDeleted: true } : {}),
+        data: dataKey,
+      });
+    };
     for (const facts of groups.values()) {
       const [first] = facts;
+      // The payload of these facts is never read: one example per type is enough.
+      if (SNAPSHOT_REPLACED_TYPES.includes(first!.type)) {
+        for (const fact of facts) if (!examples.has(fact.type)) store(fact.type, 'lean', shapeOf(fact.type, fact.branch, 'lean', 0).event);
+        continue;
+      }
       const shapes: { variant: string; event: Record<string, Json> }[] = [];
       const full = shapeOf(first!.type, first!.branch, 'full', 0);
       shapes.push({ variant: 'full', event: full.event });
@@ -182,31 +203,15 @@ async function main(): Promise<void> {
       }
       shapes.push({ variant: 'lean', event: shapeOf(first!.type, first!.branch, 'lean', 0).event });
 
-      const fresh: typeof shapes = [];
       for (const shape of shapes) {
         const key = hash({ ...shape.event, type: null });
         if (seenShapes.has(key)) continue;
         seenShapes.add(key);
-        fresh.push(shape);
+        const owner = [...facts].sort((left, right) => (examples.get(left.type) ?? 0) - (examples.get(right.type) ?? 0))[0]!;
+        store(owner.type, shape.variant, { ...shape.event, type: owner.type });
       }
       // A type added to an unchanged shared schema still gets its example.
-      if (fresh.length === 0 && facts.some((fact) => !examples.has(fact.type))) fresh.push(shapes[0]!);
-      for (const shape of fresh) {
-        const owner = [...facts].sort((left, right) => (examples.get(left.type) ?? 0) - (examples.get(right.type) ?? 0))[0]!;
-        examples.set(owner.type, (examples.get(owner.type) ?? 0) + 1);
-        const { sessionId, causedBy, refs, supportDeletionNote, data: payload } = shape.event;
-        const dataKey = hash(payload);
-        data[dataKey] = payload!;
-        events.push({
-          type: owner.type,
-          variant: shape.variant,
-          ...(typeof sessionId === 'string' ? { sessionId } : {}),
-          ...(typeof causedBy === 'string' ? { causedBy } : {}),
-          ...(refs && typeof refs === 'object' && !Array.isArray(refs) ? { refs: refs as Record<string, string> } : {}),
-          ...(supportDeletionNote ? { supportDeleted: true } : {}),
-          data: dataKey,
-        });
-      }
+      for (const fact of facts) if (!examples.has(fact.type)) store(fact.type, 'full', { ...full.event, type: fact.type });
     }
     if (events.length === 0) continue;
 
@@ -214,7 +219,17 @@ async function main(): Promise<void> {
       .map((path) => path.split('/').pop()!).filter((name) => dataMigrations.has(name));
     const epoch: CorpusEpoch = { commit, subject, date, dataMigrations: migrations, data, events };
     const name = `${String(epochIndex).padStart(3, '0')}-${commit.slice(0, 8)}.json`;
-    writeFileSync(join(output, name), `${JSON.stringify(epoch, null, 1)}\n`);
+    const lines = (entries: string[]) => entries.map((entry) => `  ${entry}`).join(',\n');
+    writeFileSync(join(output, name), [
+      `{"commit":${JSON.stringify(commit)},"subject":${JSON.stringify(subject)},"date":${JSON.stringify(date)},"dataMigrations":${JSON.stringify(migrations)},`,
+      ' "data":{',
+      lines(Object.entries(epoch.data).map(([key, value]) => `${JSON.stringify(key)}:${JSON.stringify(value)}`)),
+      ' },',
+      ' "events":[',
+      lines(epoch.events.map((event) => JSON.stringify(event))),
+      ' ]}',
+      '',
+    ].join('\n'));
     console.log(`${name} ${events.length} facts ${Object.keys(data).length} payloads`);
   }
   rmSync(scratch, { recursive: true, force: true });

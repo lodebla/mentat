@@ -1,5 +1,6 @@
 // The history corpus (tests/fixtures/history-corpus) as the generator writes it and the corpus test reads it.
-import { Value } from '@sinclair/typebox/value';
+import type { TSchema } from '@sinclair/typebox';
+import { Value, ValueErrorType } from '@sinclair/typebox/value';
 import { ProjectEventSchema } from '../src/index';
 
 export type CorpusJson = null | boolean | number | string | CorpusJson[] | { [key: string]: CorpusJson };
@@ -27,9 +28,23 @@ export interface CorpusEpoch {
   readonly events: readonly CorpusEvent[];
 }
 
-/** Why a stored fact fails the current schema of its type, before the reading path's normalizations (diagnostics only). */
+/** The errors of `value` against `schema`; a failed union reports the errors of its closest branch instead of «Expected union value». */
+function explain(schema: TSchema, value: unknown, at: string): string[] {
+  return [...Value.Errors(schema, value)].flatMap((error) => {
+    const branches: TSchema[] | undefined = error.schema.anyOf;
+    if (!branches || error.type !== ValueErrorType.Union) return [`${at}${error.path || '/'}: ${error.message}`];
+    return branches.map((branch) => explain(branch, error.value, `${at}${error.path}`))
+      .reduce((closest, errors) => (errors.length < closest.length ? errors : closest));
+  });
+}
+
+/**
+ * Why a stored fact fails the current schema of its type (diagnostics only). The fact is checked as stored, before the reading
+ * path's normalizations: errors on fields those normalizations supply (`kind` of a session, `mode` of a review, removed selection
+ * fields) are not the cause.
+ */
 export function currentSchemaErrors(event: { readonly type: string }): string[] {
   const branch = ProjectEventSchema.anyOf.find((candidate) => candidate.properties.type.const === event.type);
   if (!branch) return [`${event.type} is not a type of the current contract`];
-  return [...Value.Errors(branch, event)].slice(0, 5).map((error) => `${error.path || '/'}: ${error.message}`);
+  return explain(branch, event, '').slice(0, 6);
 }
