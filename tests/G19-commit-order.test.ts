@@ -118,7 +118,11 @@ function exerciseDraft(request: DraftRequest): object {
     codeRefs: [{ path: 'src/replica.ts', startLine: 2, endLine: 2 }],
     referenceAnswer: `Nella copia ${ORIGINAL_MARKER}, applyLag(2) restituisce 4 perché la funzione moltiplica per 2.`,
     evaluation: {
-      criteria: [{ id: 'c1', text: 'Indica il risultato 4 della copia mostrata', measurement: 'recall' }],
+      // Il contratto degli item aperti chiede da 2 a 4 criteri.
+      criteria: [
+        { id: 'c1', text: 'Indica il risultato 4 della copia mostrata', measurement: 'recall' },
+        { id: 'c2', text: 'Spiega che la funzione della copia mostrata moltiplica per 2', measurement: 'recall' },
+      ],
     },
     estimatedDurationSeconds: 90,
     version: 1,
@@ -210,7 +214,10 @@ const provider = createServer((request, response) => {
       call = {
         name: 'submit_verdict',
         args: {
-          criteria: [{ id: 'c1', met: matchesShownCopy, quote: matchesShownCopy ? 'restituisce 4' : null }],
+          criteria: [
+            { id: 'c1', met: matchesShownCopy, quote: matchesShownCopy ? 'restituisce 4' : null },
+            { id: 'c2', met: matchesShownCopy, quote: matchesShownCopy ? 'moltiplica per 2' : null },
+          ],
           misconceptions: [],
           flags: [],
         },
