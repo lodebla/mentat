@@ -4,7 +4,7 @@ import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from '
 import { appendProjectEvent, buildExerciseView, runCommand, storeCommand, type CommandOutcome } from './assessment';
 import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import type { CodeCitation } from '@mentat/contract';
-import { DEFAULT_ATTACHMENT_LIMITS, isExplicitNextNodeRequest, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
+import { DEFAULT_ATTACHMENT_LIMITS, isExplicitSessionChangeRequest, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
 import { isArchivedNode } from './learning-progress';
 import { reviewTrialOpen } from './review-explain-again';
@@ -311,7 +311,6 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
   const { accountId, projectId, commandId, sessionId, expectedActivationVersion, explainAgain, rephrase, replyToEntryId, attachments = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, retry = false, now } = input;
   // A «Riformula» choice is a learner message in the words of the button.
   const text = rephrase ? `↻ ${REPHRASE_LABELS[rephrase.choice]}` : input.text;
-  const explicitlyMoving = text !== undefined && !replyToEntryId && !explainAgain && isExplicitNextNodeRequest(text);
   // The command identity covers the files through their digests, not their contents.
   const payload = { sessionId, expectedActivationVersion, ...(text === undefined ? {} : { text }), ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}),
     ...(attachments.length ? { attachments: attachments.map((file) => ({ name: file.name, byteSize: file.bytes.byteLength, sha256: createHash('sha256').update(file.bytes).digest('hex') })) } : {}) };
@@ -321,6 +320,9 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
        AND evaluation_status IN ('awaiting_answer', 'pending') ORDER BY shown_at DESC LIMIT 1`, [projectId, sessionId],
     );
     if (exercise.rows[0]) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: exercise.rows[0].id, message: 'The tutor cannot provide help during an exercise.' };
+    // T21: in a review session the learner may also ask to study; the kind of the session decides which words the code takes.
+    const kind = (await scope.client.query<{ kind: 'study' | 'review' }>('SELECT kind FROM learning_sessions WHERE id = $1 AND project_id = $2', [sessionId, projectId])).rows[0]?.kind ?? 'study';
+    const explicitlyMoving = text !== undefined && !replyToEntryId && !explainAgain && isExplicitSessionChangeRequest(text, kind);
     if (!explicitlyMoving) {
       const disclosure = await getCurrentProviderDisclosure(scope.client, 'tutor', true);
       if (!disclosure) return { kind: 'invalid_request', message: 'Configure a tutor model first.' };
@@ -379,7 +381,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (holdingTurn) {
       if (!retry && text === undefined) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: holdingTurn.id, message: 'The tutor is responding.' };
       if (text !== undefined) {
-        const entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId: holdingTurn.id, text, delivery: 'queued', now, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
+        const entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId: holdingTurn.id, text, delivery: 'queued', now, explicitlyMoving, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
         await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
         const refs = { projectId, sessionId, turnId: holdingTurn.id, entryId };
         const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
@@ -416,7 +418,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     await scope.client.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at, confirmed_reads, exercise_id, trigger_key) VALUES ($1,$2,$3,$4,$5,'accepted',$6,$7::jsonb,$8,$9)", [turnId, sessionId, projectId, accountId, version, now, JSON.stringify(confirmedReads), retriedReturn?.exerciseId ?? null, retriedReturn ? `${retriedReturn.kind}:retry:${turnId}` : null]);
     await scope.client.query("UPDATE tutor_entries SET turn_id=$2, delivery_status='delivered' WHERE session_id=$1 AND delivery_status='queued'", [sessionId, turnId]);
     if (text !== undefined) {
-      entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: 'delivered', now, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
+      entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: 'delivered', now, explicitlyMoving, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
       await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
     }
     const refs = { projectId, sessionId, turnId, ...(entryId ? { entryId } : {}) };
@@ -431,7 +433,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
   });
 }
 
-async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; now: Date }): Promise<string> {
+async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explicitlyMoving: boolean; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; now: Date }): Promise<string> {
   const entryId = randomUUID();
   await client.query(
     `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, delivery_status, reply_to_entry_id, explain_again, rephrase_of, rephrase_choice, rephrase_at)
@@ -442,7 +444,7 @@ async function insertLearnerMessage(client: PoolClient, input: { projectId: stri
           AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq>a.seq)
         ORDER BY a.seq DESC LIMIT 1)),$7::jsonb,$8,$9,$10)`,
     [entryId, input.sessionId, input.projectId, input.turnId, input.text, input.delivery, input.explainAgain ? JSON.stringify(input.explainAgain) : null,
-      input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null, input.replyToEntryId ?? null, !input.explainAgain && isExplicitNextNodeRequest(input.text)]);
+      input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null, input.replyToEntryId ?? null, input.explicitlyMoving]);
   return entryId;
 }
 

@@ -4,7 +4,7 @@ import type { PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type NextStep } from '@mentat/contract';
 import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, isProviderDisclosureAcknowledged, listSessions, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, readHistory, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
-import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitNextNodeRequest, recommendedNextNodes, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
+import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, recommendedNextNodes, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
 import { configurationUnavailability, observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
@@ -121,7 +121,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       `SELECT text, reply_to_entry_id, explain_again FROM tutor_entries
        WHERE turn_id=$1 AND author='learner' AND delivery_status='delivered' ORDER BY seq DESC LIMIT 1`, [turnId]);
     const latestMessage = messages.rows[0];
-    if (latestMessage && latestMessage.reply_to_entry_id === null && latestMessage.explain_again === null && isExplicitNextNodeRequest(latestMessage.text)) {
+    if (latestMessage && latestMessage.reply_to_entry_id === null && latestMessage.explain_again === null && isExplicitSessionChangeRequest(latestMessage.text, turn.kind)) {
       outcome = await completeTutorTurn(runtime, turnId, turn, { action: 'next', args: { reason: 'learner_request' } });
       return;
     }
