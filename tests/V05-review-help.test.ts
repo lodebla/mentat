@@ -321,7 +321,12 @@ describe('V05: help and conversation between review trials', () => {
   it('erasing a review session takes away the conversation held between its trials', async () => {
     const turns = (await database.pool.query<{ id: string }>('SELECT id FROM tutor_turns WHERE session_id = $1', [secondReview.sessionId])).rows.map(({ id }) => id);
     expect(turns.length).toBeGreaterThan(0);
+    // The erased review session was entered from the first one (a switch names it as previous): the first keeps its trial and evidence.
+    const firstEvidence = 'SELECT e.id FROM exercise_evidences e JOIN exercise_administrations a ON a.id = e.exercise_id WHERE a.session_id = $1 ORDER BY e.id';
+    const firstEvidenceBefore = (await database.pool.query(firstEvidence, [firstReview.sessionId])).rows;
+    expect(firstEvidenceBefore.length).toBeGreaterThan(0);
     expect(await environment.runCli(['erase', '--session', secondReview.sessionId])).toBe('Session erased.');
+    expect((await database.pool.query(firstEvidence, [firstReview.sessionId])).rows).toEqual(firstEvidenceBefore);
 
     for (const [table, column] of [['tutor_entries', 'session_id'], ['tutor_turns', 'session_id'], ['learning_sessions', 'id'], ['project_events', 'session_id']] as const) {
       expect((await database.pool.query(`SELECT 1 FROM ${table} WHERE ${column} = $1`, [secondReview.sessionId])).rowCount, table).toBe(0);
@@ -405,6 +410,7 @@ describe('V05: help and conversation between review trials', () => {
     await client.nextReview(projectId, { commandId: newCommandId(), reviewId, expectedVersion: between.review!.version });
     const second = await openExercise(sessionId);
     expect(second.targetId).toBe(planned[1]);
-    expect((await client.getProject(projectId)).review).toMatchObject({ reviewId, position: 1, currentExerciseId: second.exerciseId, explainAgain: null });
+    // `position` counts the planned items reached: the second one is now reached, and its trial is open.
+    expect((await client.getProject(projectId)).review).toMatchObject({ reviewId, position: 2, currentExerciseId: second.exerciseId, explainAgain: null });
   }, 900_000);
 });

@@ -691,11 +691,15 @@ function eventIds(rows: readonly SessionFactRow[]): string[] {
   return [...new Set(rows.flatMap((row) => [row.event_id, ...(row.caused_by ? [row.caused_by] : [])]))];
 }
 
+/**
+ * What the erased facts refer to. `previousSessionId` names the session a switch left, which is not data of the erased one: following it
+ * would reach that session's own facts (a review fact names its session and its trial) and erase another session's evidence.
+ */
 function referenceIds(rows: readonly SessionFactRow[], sessionId: string): string[] {
   const ids = new Set([sessionId]);
   for (const row of rows) {
     for (const [key, value] of Object.entries(row.refs)) {
-      if (key !== 'projectId') ids.add(value);
+      if (key !== 'projectId' && key !== 'previousSessionId') ids.add(value);
     }
   }
   return [...ids];
