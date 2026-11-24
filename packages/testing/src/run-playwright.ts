@@ -14,7 +14,7 @@ function vapidKeys(): { publicKey: string; privateKey: string } {
 
 /** Specs that need an optional service of the instance configured; every other spec runs without them. */
 const specEnvironments: Readonly<Record<string, TestEnvironmentOptions>> = {
-  'V08-push.spec.ts': { push: { ...vapidKeys(), subject: 'mailto:operator@example.test', endpointOrigins: ['https://push.example.test'] } },
+  'V08-push.spec.ts': { push: { ...vapidKeys(), subject: 'mailto:operator@example.test', endpointOrigins: [] } },
 };
 
 const repositoryRoot = process.cwd();

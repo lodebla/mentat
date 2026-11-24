@@ -198,9 +198,16 @@ describe('E20: trials chosen by the code after two non-pass outcomes', () => {
     expect(plan.projects.find((entry) => entry.projectId === projectId)?.items.map(({ targetId }) => targetId)).toEqual(['t1']);
     const evaluationsBefore = await evaluated(projectId);
 
-    // The Tutor's block does not apply: the review administers the planned third trial.
+    // The Tutor's block does not apply: the review keeps the planned third trial. Since V05 it waits behind «Spiegami di nuovo questo»,
+    // which «Prossimo ripasso» ignores: the planned trial is presented as is, nothing skipped or graded.
     const started = await client.startReview(projectId, { commandId: newCommandId(), expectedPlanVersion: plan.version });
-    const exerciseId = started.refs.exerciseId!;
+    expect(started.refs.exerciseId).toBeUndefined();
+    const offered = await client.getProject(projectId);
+    expect(offered.review).toMatchObject({ status: 'started', position: 0, currentExerciseId: null, explainAgain: { label: 'Spiegami di nuovo questo', targetId: 't1', level: 2 } });
+    await client.nextReview(projectId, { commandId: newCommandId(), reviewId: started.refs.reviewId!, expectedVersion: offered.review!.version });
+    const presented = await client.getProject(projectId);
+    expect(presented.review).toMatchObject({ explainAgain: null });
+    const exerciseId = presented.review!.currentExerciseId!;
     expect(await client.getExercise(projectId, exerciseId)).toMatchObject({ targetId: 't1', phase: 'awaiting_answer', item: { level: 2 } });
 
     // Leaving the trial unanswered across a day is no outcome: no evaluation, no completed review, the plan item still to do.
