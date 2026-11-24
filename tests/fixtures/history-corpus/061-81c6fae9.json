@@ -1,0 +1,9 @@
+{"commit":"81c6fae9bef856be1047c6a1b44c81681da6502d","subject":"Merge ticket/E17: 17: Archiviare una fonte senza perdere lo storico","date":"2026-11-20","dataMigrations":["0003_public_event_delivery.sql","0015_R07_learning_concessions.sql","0016_FIXM_focus_projections.sql"],
+ "data":{
+  "35ececc300350185":{"attachmentId":"0190f3a2-7b1c-7d4e-8f00-000000000009","name":"corpus","replacedExercises":0,"openExercises":["0190f3a2-7b1c-7d4e-8f00-00000000000b"],"archivedAt":"2026-01-02T03:04:05.000Z"},
+  "6b06c38fd761a5dd":{"attachmentId":"0190f3a2-7b1c-7d4e-8f00-000000000007","name":"corpus","replacedExercises":0,"openExercises":[],"archivedAt":"2026-01-02T03:04:05.000Z"}
+ },
+ "events":[
+  {"type":"attachment_archived","variant":"full","sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000003","causedBy":"0190f3a2-7b1c-7d4e-8f00-000000000006","refs":{"corpus":"0190f3a2-7b1c-7d4e-8f00-000000000008"},"supportDeleted":true,"data":"35ececc300350185"},
+  {"type":"attachment_archived","variant":"lean","refs":{"corpus":"0190f3a2-7b1c-7d4e-8f00-000000000006"},"data":"6b06c38fd761a5dd"}
+ ]}

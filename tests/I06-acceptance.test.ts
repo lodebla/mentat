@@ -144,6 +144,8 @@ describe('I06 acceptance: the tester reads why a challenge was raised, kept or l
     await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'difficulty_pending', 'Difficulty phase missing.');
     await client.closeExerciseDifficulty(id, { commandId: newCommandId(), exerciseId, choice: 'easy' });
     await eventually(() => client.getExercise(id, exerciseId), (view) => view.phase === 'evaluated', 'Evaluation did not complete.');
+    // The Tutor's turn on the outcome takes the next scripted action (as in E19): the script and the next message wait until it is over.
+    await eventually(async () => (await client.getProject(id)).conversation?.status, (status) => status === 'idle', 'The turn on the outcome did not finish.');
   }
 
   const explanationUrl = (id: string, exerciseId: string) => `${environment.baseUrl}/api/projects/${id}/tester/selections/${exerciseId}`;

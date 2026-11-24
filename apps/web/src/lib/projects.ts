@@ -11,6 +11,7 @@ import type {
 import { buildExerciseView, readConversation, readPretestView, readProjectAttachments, readProjectReviewView, readProjectSessionFocus, readTestOutView, type DatabaseConnection } from '@mentat/db';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { instanceClock } from '../../../../packages/instance/src/clock';
+import { PRIVATE_SOURCE_CONTENT_NOTICE } from '../../../../packages/instance/src/telemetry';
 
 interface ProjectSnapshotRow {
   id: string;
@@ -27,6 +28,7 @@ interface ProjectSnapshotRow {
   source_private: boolean | null;
   source_is_private: boolean | null;
   import_private: boolean | null;
+  import_is_private: boolean | null;
   git_credential: { kind: 'git_token'; lastFour: string | null; linkedAt: string } | null;
   source_ref: string | null;
   snapshot_id: string | null;
@@ -129,6 +131,7 @@ export async function readProjectSnapshot(
               learn.follows_installed_version AS learn_follows,
               source.id AS source_id, source.url AS source_url, source.ref AS source_ref,
               source.private AS source_private, source.is_private AS source_is_private, latest.private AS import_private,
+              latest.is_private AS import_is_private,
               (SELECT jsonb_build_object('kind', c.kind, 'lastFour', c.last_four,
                 'linkedAt', to_char(c.linked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
                FROM secret_credentials c WHERE c.account_id = p.account_id AND c.kind = 'git_token'
@@ -235,6 +238,7 @@ export async function readProjectSnapshot(
           sourceId: project.source_id,
           url: project.source_url,
           isPrivate: project.source_is_private ?? false,
+          ...(project.source_is_private ? { contentNotice: PRIVATE_SOURCE_CONTENT_NOTICE } : {}),
           ...(project.source_private ? { private: true, credential: project.git_credential } : {}),
           ref: project.source_ref,
           excludedPaths: project.snapshot_excluded_paths ?? [],
@@ -267,6 +271,8 @@ export async function readProjectSnapshot(
           url: project.import_url,
           reference: project.import_reference,
           ...(project.import_private ? { private: true, credential: project.git_credential } : {}),
+          isPrivate: project.import_is_private ?? false,
+          ...(project.import_is_private ? { contentNotice: PRIVATE_SOURCE_CONTENT_NOTICE } : {}),
           availableReferences: project.import_available_references ?? [],
           ...(project.import_redirect_url ? { redirectUrl: project.import_redirect_url } : {}),
           ...(project.import_error_code ? { errorCode: project.import_error_code } : {}),

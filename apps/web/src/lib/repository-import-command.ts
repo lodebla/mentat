@@ -4,6 +4,7 @@ import type { AcceptedReceipt, Session } from '@mentat/contract';
 import { appendProjectEvent, repositoryImportWorkType } from '@mentat/db';
 import { readProjectSnapshot } from './projects';
 import type { WebRuntime } from './runtime';
+import { isPrivateRepositorySource } from '../../../../packages/instance/src/telemetry';
 
 function normalizedRepositoryUrl(value: string): { href: string; error?: string } {
   let url: URL;
@@ -80,13 +81,16 @@ export async function recordAcceptedRepositoryImport(
      VALUES ($1, $2, $3, $4, $5, 'accepted', $6, $7)`,
     [workId, input.accountId, input.commandId, input.projectId, repositoryImportWorkType, seq, input.now],
   );
+  // The producer classifies the source now (local folder, internal host, token); an update keeps the privacy of its source.
   await client.query(
     `INSERT INTO repository_imports
-       (id, account_id, project_id, command_id, work_id, url, reference, status, accepted_at, updated_at, private, purpose, previous_commit, excluded_paths, reapply_exclusions)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'accepted', $8, $8, $9, $10, $11, $12::jsonb, $13)`,
+       (id, account_id, project_id, command_id, work_id, url, reference, status, accepted_at, updated_at, private, purpose, previous_commit, excluded_paths, reapply_exclusions, is_private)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'accepted', $8, $8, $9, $10, $11, $12::jsonb, $13,
+             $14 OR EXISTS (SELECT 1 FROM repository_sources s WHERE s.project_id = $3 AND (s.is_private OR s.private)))`,
     [repositoryImportId, input.accountId, input.projectId, input.commandId, workId, input.url, input.reference, input.now, input.private,
       input.update ? 'update' : 'import', input.update?.previousCommit ?? null,
-      input.update ? JSON.stringify(input.update.excludedPaths) : null, input.update?.reapplyExclusions ?? false],
+      input.update ? JSON.stringify(input.update.excludedPaths) : null, input.update?.reapplyExclusions ?? false,
+      isPrivateRepositorySource({ url: input.url, private: input.private })],
   );
   await client.query('UPDATE projects SET updated_at = $2 WHERE id = $1', [input.projectId, input.now]);
   const snapshot = await readProjectSnapshot(client, input.accountId, input.projectId);
