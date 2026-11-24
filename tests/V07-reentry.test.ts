@@ -228,7 +228,7 @@ describe('V07: the return on earlier histories and the sampled item Exercises ge
   });
 
   afterEach(async () => {
-    await database?.close();
+    await database?.pool.end();
     database = undefined;
     await environment?.close();
     environment = undefined;
