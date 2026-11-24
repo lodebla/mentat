@@ -350,8 +350,8 @@ describe('V09 acceptance: dopo il campione le review residue si distribuiscono n
     expect(planTargets(dayTwo, projectId).length).toBeLessThanOrEqual(2);
     expect(await memoryOf(projectId)).toEqual(memoryAfter);
     const history = await historyOf(projectId);
-    const graded = history.filter(({ type }) => type === 'exercise_evaluation_completed').map(({ data }) => JSON.stringify(data));
-    for (const targetId of ['z4', 'z5']) expect(graded.filter((data) => data.includes(`"${targetId}"`))).toHaveLength(1);
+    const graded = history.filter(({ type }) => type === 'exercise_evaluation_completed').map(({ data }) => data.targetId);
+    for (const targetId of ['z4', 'z5']) expect(graded.filter((gradedTargetId) => gradedTargetId === targetId)).toHaveLength(1);
 
     // Every version keeps time, budget, zone, targets and reason; past days stay readable as they were.
     for (const { data } of planVersions(history)) {
