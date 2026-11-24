@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { classifyPause, composeReviewPlan, conceptPrerequisites, reviewPlanDay, type ExerciseItem, type ReconstructedMemoryState, type ReviewNeedFact, type ReviewPlanCandidate, type ReviewPlanItem, type ReviewReason, type ReviewReentryOrder } from '@mentat/engine';
+import { classifyPause, composeReviewPlan, conceptPrerequisites, distributeReentryReviews, planDayAfter, reentryDistributionOnDay, reviewPlanDay, type DistributedReview, type ExerciseItem, type ReconstructedMemoryState, type ReentryDistribution, type ReentryDistributionOnDay, type ReentrySampleOutcome, type ReviewNeedFact, type ReviewPlanCandidate, type ReviewPlanItem, type ReviewReason, type ReviewReentryOrder } from '@mentat/engine';
 import { appendProjectEvent, canonicalJson } from './assessment';
 import { isTargetUnderReview, requestExercisePreparation } from './exercise-preparations';
 import { calculateProjectLearning } from './learning-progress';
@@ -36,6 +36,8 @@ export interface ReviewPlanSettings {
   readonly defaultBudgetSeconds: number;
   /** The instance's significant pause (`significantPauseHours` of the limits); 48 hours when absent. */
   readonly significantPauseHours?: number;
+  /** V09: the days after a return's outcome its residual reviews are spread over (`reentryHorizonDays` of the limits); 7 when absent. */
+  readonly reentryHorizonDays?: number;
 }
 
 /** The learner's day budget: the chosen duration, or the instance default. */
@@ -58,11 +60,16 @@ export async function projectCandidates(client: Queryable, projectId: string, no
   const memories = await client.query<{ target_id: string; target_revision: string; memory: ReconstructedMemoryState }>(
     'SELECT target_id, target_revision, memory FROM target_memory_states WHERE project_id = $1', [projectId],
   );
+  // V09: an answer whose evaluation broke stays recoverable on its administration (retry), so its target is not assigned again while it
+  // is the target's latest administration.
   const engaged = await client.query<{ target_id: string; shown: boolean; evaluating: boolean }>(
     `SELECT a.target_id, bool_or(a.evaluation_status = 'awaiting_answer') AS shown,
-            bool_or(a.evaluation_status = 'pending' OR EXISTS (SELECT 1 FROM exercise_evaluation_runs r WHERE r.exercise_id = a.id AND r.status = 'active')) AS evaluating
+            bool_or(a.evaluation_status <> 'awaiting_answer') AS evaluating
      FROM exercise_administrations a
-     WHERE a.project_id = $1 AND (a.evaluation_status IN ('awaiting_answer', 'pending') OR EXISTS (SELECT 1 FROM exercise_evaluation_runs r WHERE r.exercise_id = a.id AND r.status = 'active'))
+     WHERE a.project_id = $1 AND (a.evaluation_status IN ('awaiting_answer', 'pending')
+       OR EXISTS (SELECT 1 FROM exercise_evaluation_runs r WHERE r.exercise_id = a.id AND r.status = 'active')
+       OR (a.evaluation_status = 'error' AND NOT EXISTS (
+         SELECT 1 FROM exercise_administrations later WHERE later.project_id = a.project_id AND later.target_id = a.target_id AND later.content_seq > a.content_seq)))
      GROUP BY a.target_id`, [projectId],
   );
   // The ready items: admitted, never retired. A review never waits for a preparation, so only these can be planned.
@@ -140,11 +147,13 @@ async function heldReviewTargets(client: Queryable, accountId: string, planDay: 
  * a review now, servable or not. A target a review session of the day still holds is left to it; with `heldBy: 'ordinary'` only the
  * ordinary review's holds are, so a review a quick session or a continuation left halfway still counts as one to do (the reminder).
  * With `dayOrder` the queue keeps the order of the day's plan: on the day of a return (V07) it is sampled and ordered as the return's,
- * so the quick session starts where the plan does.
+ * so the quick session starts where the plan does; on the days a return's distribution covers (V09) it leaves out the residual reviews
+ * not yet due by it and puts the priority concepts first.
  */
 export async function readReviewQueue(client: Queryable, accountId: string, now: Date, heldBy: 'any' | 'ordinary' = 'any', dayOrder = false): Promise<{ items: readonly ReviewPlanItem[]; need: readonly ReviewNeedFact[]; firstLiveProjectId: string | null }> {
   const { planDay } = reviewPlanDay(now, null);
   const held = await heldReviewTargets(client, accountId, planDay, heldBy);
+  const distribution = dayOrder ? await dayDistribution(client, accountId, planDay) : null;
   const projects = await client.query<{ id: string }>('SELECT id FROM projects WHERE account_id = $1 ORDER BY id', [accountId]);
   const candidates: ReviewPlanCandidate[] = [];
   let firstLiveProjectId: string | null = null;
@@ -152,11 +161,15 @@ export async function readReviewQueue(client: Queryable, accountId: string, now:
     if (await isProjectArchived(client, id)) continue;
     firstLiveProjectId ??= id;
     for (const candidate of await projectCandidates(client, id, now)) {
-      if (!held.has(`${id}\u0000${candidate.targetId}`)) candidates.push(candidate);
+      const key = `${id}\u0000${candidate.targetId}`;
+      if (!held.has(key) && !distribution?.onDay.held.has(key)) candidates.push(candidate);
     }
   }
   const reentry = dayOrder ? await recordedDayReentry(client, accountId, planDay) : null;
-  const { items, need } = composeReviewPlan({ now, timeZone: null, budgetSeconds: Number.MAX_SAFE_INTEGER, reservedSeconds: 0, candidates, ...(reentry ? { reentry: reentry.order } : {}) });
+  const { items, need } = composeReviewPlan({
+    now, timeZone: null, budgetSeconds: Number.MAX_SAFE_INTEGER, reservedSeconds: 0, candidates, ...(reentry ? { reentry: reentry.order } : {}),
+    ...(distribution ? { priorityConcepts: distribution.onDay.priorityConcepts } : {}),
+  });
   return { items, need, firstLiveProjectId };
 }
 
@@ -215,15 +228,23 @@ export async function ensureReviewPlanInTransaction(
   const { budgetSeconds, reservedSeconds } = await readDayReviewBudgetSeconds(client, input.accountId, planDay, input.settings);
   // A quick session or a continuation keeps the targets it still has ahead: the plan never offers them a second time.
   const held = await heldReviewTargets(client, input.accountId, planDay);
+  const reentry = await dayReentry(client, input, planDay);
+  // V09: a return's residual reviews wait for their day of the horizon; a new return starts over, with no distribution yet.
+  const distribution = reentry?.isNew ? null : await dayDistribution(client, input.accountId, planDay);
   const projects = await client.query<{ id: string }>('SELECT id FROM projects WHERE account_id = $1 ORDER BY id', [input.accountId]);
   const candidates: ReviewPlanCandidate[] = [];
   for (const { id } of projects.rows) {
     // One review per project and day: once started, no reopening to chase a due date.
     if (taken.has(id) || await isProjectArchived(client, id)) continue;
-    candidates.push(...(await projectCandidates(client, id, input.now)).filter((candidate) => !held.has(`${id}\u0000${candidate.targetId}`)));
+    candidates.push(...(await projectCandidates(client, id, input.now)).filter((candidate) => {
+      const key = `${id}\u0000${candidate.targetId}`;
+      return !held.has(key) && !distribution?.onDay.held.has(key);
+    }));
   }
-  const reentry = await dayReentry(client, input, planDay);
-  const composed = composeReviewPlan({ now: input.now, timeZone, budgetSeconds, reservedSeconds, candidates, ...(reentry ? { reentry: reentry.order } : {}) });
+  const composed = composeReviewPlan({
+    now: input.now, timeZone, budgetSeconds, reservedSeconds, candidates, ...(reentry ? { reentry: reentry.order } : {}),
+    ...(distribution ? { priorityConcepts: distribution.onDay.priorityConcepts } : {}),
+  });
   const proposals: { projectId: string; items: StoredReviewItem[] }[] = [];
   for (const { projectId, ...item } of composed.items) {
     const stored: StoredReviewItem = {
@@ -262,12 +283,14 @@ export async function ensureReviewPlanInTransaction(
   }
 
   const version = (current ? Number(current.version) : 0) + 1;
-  const trigger = reentry?.isNew ? 'reentry' : !current || current.plan_day !== planDay ? 'new_day' : input.durationChanged ? 'duration_changed' : 'facts_changed';
+  // V09: the plans of the days of a distribution's horizon name its return; the one that opens such a day says it follows it.
+  const distributionReentryId = distribution?.onDay.withinHorizon ? distribution.reentryId : null;
+  const trigger = reentry?.isNew ? 'reentry' : !current || current.plan_day !== planDay ? (distributionReentryId ? 'reentry_distribution' : 'new_day') : input.durationChanged ? 'duration_changed' : 'facts_changed';
   const planId = randomUUID();
   await client.query(
-    `INSERT INTO review_plans (id, account_id, version, plan_day, time_zone, calculated_at, budget_seconds, available_seconds, rules_version, trigger, need)
-     VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11::jsonb)`,
-    [planId, input.accountId, version, planDay, composed.timeZone, input.now, budgetSeconds, composed.availableSeconds, composed.rulesVersion, trigger, JSON.stringify(composed.need)],
+    `INSERT INTO review_plans (id, account_id, version, plan_day, time_zone, calculated_at, budget_seconds, available_seconds, rules_version, trigger, need, reentry_id)
+     VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)`,
+    [planId, input.accountId, version, planDay, composed.timeZone, input.now, budgetSeconds, composed.availableSeconds, composed.rulesVersion, trigger, JSON.stringify(composed.need), distributionReentryId],
   );
   // Only the day's proposals nobody started are replaced; an earlier day is never rewritten.
   await client.query("UPDATE reviews SET status = 'superseded' WHERE account_id = $1 AND plan_day = $2::date AND status = 'proposed'", [input.accountId, planDay]);
@@ -332,6 +355,178 @@ async function recordedDayReentry(client: Queryable, accountId: string, planDay:
   };
 }
 
+interface DistributionRow { id: string; reentry_id: string; version: number; horizon_days: number; first_day: string; priority_concepts: { projectId: string; conceptId: string }[]; recorded_at: Date }
+
+const distributionColumns = 'd.id, d.reentry_id, d.version, d.horizon_days, d.first_day::text AS first_day, d.priority_concepts, d.recorded_at';
+
+/** A stored distribution as the engine reads it: every day of its horizon, in order, and the excess beyond it. */
+async function readDistribution(client: Queryable, row: DistributionRow): Promise<ReentryDistribution> {
+  const items = await client.query<{ project_id: string; target_id: string; target_revision: string; concept_id: string; plan_day: string | null; estimated_seconds: number }>(
+    `SELECT project_id, target_id, target_revision, concept_id, plan_day::text AS plan_day, estimated_seconds FROM review_reentry_distribution_items
+     WHERE distribution_id = $1 ORDER BY rank`, [row.id],
+  );
+  const reviews = items.rows.map((item) => ({
+    planDay: item.plan_day,
+    review: { projectId: item.project_id, targetId: item.target_id, targetRevision: item.target_revision, conceptId: item.concept_id, estimatedDurationSeconds: Number(item.estimated_seconds) } satisfies DistributedReview,
+  }));
+  const days = Array.from({ length: Number(row.horizon_days) }, (_, index) => {
+    const planDay = planDayAfter(row.first_day, index);
+    const dayItems = reviews.filter((entry) => entry.planDay === planDay).map(({ review }) => review);
+    return { planDay, items: dayItems, estimatedSeconds: dayItems.reduce((sum, item) => sum + item.estimatedDurationSeconds, 0) };
+  });
+  return { horizonDays: Number(row.horizon_days), days, deferred: reviews.filter((entry) => entry.planDay === null).map(({ review }) => review), priorityConcepts: row.priority_concepts };
+}
+
+/**
+ * V09: how the last distribution of the learner's latest return up to `planDay` shapes that day; null when none does (no return, no
+ * graded sample yet, or a day after the horizon).
+ */
+async function dayDistribution(client: Queryable, accountId: string, planDay: string): Promise<{ readonly reentryId: string; readonly onDay: ReentryDistributionOnDay } | null> {
+  const latest = await client.query<DistributionRow>(
+    `SELECT ${distributionColumns} FROM review_reentry_distributions d
+     WHERE d.reentry_id = (SELECT id FROM review_reentries WHERE account_id = $1 AND plan_day <= $2::date ORDER BY plan_day DESC, occurred_at DESC LIMIT 1)
+     ORDER BY d.version DESC LIMIT 1`, [accountId, planDay],
+  );
+  const row = latest.rows[0];
+  if (!row) return null;
+  const onDay = reentryDistributionOnDay(await readDistribution(client, row), planDay);
+  return onDay ? { reentryId: row.reentry_id, onDay } : null;
+}
+
+const SAMPLE_OUTCOMES: readonly string[] = ['pass', 'fail', 'partial'];
+
+/**
+ * V09: once a sample of the learner's latest return is graded (in time or late, after a Reviewer failure), the other reviews its concept
+ * needs are spread over the days after the outcome within the single day budget, the excess left in the queue beyond the horizon, and
+ * the concepts of a failed or partial sample put first. A new version only when that changes; the fact follows the transaction. Only the
+ * plan moves: no memory, `dueAt`, evidence or credit for any other target. Lock order: the learner, never a project row.
+ */
+export async function distributeReentryResiduals(pool: Pool, input: { readonly exerciseId: string; readonly now: Date; readonly settings: ReviewPlanSettings }): Promise<void> {
+  const owner = await pool.query<{ account_id: string; reentry_id: string }>(
+    `SELECT rv.account_id, re.id AS reentry_id FROM exercise_administrations a
+     JOIN reviews rv ON rv.session_id = a.session_id AND rv.project_id = a.project_id AND rv.mode = 'ordinary'
+     JOIN review_reentries re ON re.account_id = rv.account_id AND re.plan_day = rv.plan_day
+     WHERE a.id = $1 ORDER BY re.occurred_at DESC LIMIT 1`, [input.exerciseId],
+  );
+  const found = owner.rows[0];
+  if (!found) return;
+  const accountId = found.account_id;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`review-plan:${accountId}`]);
+    // Only the learner's latest return is distributed: a newer one has samples of its own.
+    const latest = await client.query<{ id: string; plan_day: string }>(
+      'SELECT id, plan_day::text AS plan_day FROM review_reentries WHERE account_id = $1 ORDER BY plan_day DESC, occurred_at DESC LIMIT 1', [accountId],
+    );
+    if (latest.rows[0]?.id !== found.reentry_id) {
+      await client.query('ROLLBACK');
+      return;
+    }
+    const reviews = await client.query<{ project_id: string; session_id: string; items: StoredReviewItem[] }>(
+      `SELECT project_id, session_id, items FROM reviews
+       WHERE account_id = $1 AND plan_day = $2::date AND mode = 'ordinary' AND session_id IS NOT NULL AND status IN ('started', 'completed') ORDER BY project_id`,
+      [accountId, latest.rows[0].plan_day],
+    );
+    const samples: ReentrySampleOutcome[] = [];
+    for (const review of reviews.rows) {
+      const graded = await client.query<{ target_id: string; outcome: string }>(
+        `SELECT DISTINCT ON (a.target_id) a.target_id, e.outcome FROM exercise_administrations a JOIN exercise_evidences e ON e.exercise_id = a.id
+         WHERE a.session_id = $1 AND a.project_id = $2 ORDER BY a.target_id, e.created_at DESC`, [review.session_id, review.project_id],
+      );
+      for (const item of review.items) {
+        const outcome = graded.rows.find((row) => row.target_id === item.targetId)?.outcome;
+        samples.push({ projectId: review.project_id, targetId: item.targetId, conceptId: item.conceptId,
+          outcome: outcome !== undefined && SAMPLE_OUTCOMES.includes(outcome) ? outcome as 'pass' | 'fail' | 'partial' : null });
+      }
+    }
+    const { planDay } = reviewPlanDay(input.now, null);
+    const held = await heldReviewTargets(client, accountId, planDay);
+    const candidates: ReviewPlanCandidate[] = [];
+    for (const projectId of new Set(samples.filter(({ outcome }) => outcome !== null).map((sample) => sample.projectId))) {
+      if (await isProjectArchived(client, projectId)) continue;
+      candidates.push(...(await projectCandidates(client, projectId, input.now)).filter((candidate) => !held.has(`${projectId}\u0000${candidate.targetId}`)));
+    }
+    const distribution = distributeReentryReviews({
+      now: input.now, timeZone: null, horizonDays: input.settings.reentryHorizonDays ?? 7,
+      budgetSeconds: await readReviewBudgetSeconds(client, accountId, input.settings), candidates, samples,
+    });
+    const previousRow = (await client.query<DistributionRow>(
+      `SELECT ${distributionColumns} FROM review_reentry_distributions d WHERE d.reentry_id = $1 ORDER BY d.version DESC LIMIT 1`, [found.reentry_id],
+    )).rows[0];
+    const fingerprint = ({ days, deferred, priorityConcepts }: ReentryDistribution) => JSON.stringify([
+      days.map(({ planDay: day, items }) => [day, items.map(({ projectId, targetId, targetRevision, estimatedDurationSeconds }) => [projectId, targetId, targetRevision, estimatedDurationSeconds])]),
+      deferred.map(({ projectId, targetId, targetRevision }) => [projectId, targetId, targetRevision]),
+      priorityConcepts.map(({ projectId, conceptId }) => [projectId, conceptId]),
+    ]);
+    const empty = distribution.deferred.length === 0 && distribution.priorityConcepts.length === 0 && distribution.days.every(({ items }) => items.length === 0);
+    if (previousRow ? fingerprint(await readDistribution(client, previousRow)) === fingerprint(distribution) : empty) {
+      await client.query('ROLLBACK');
+      return;
+    }
+    const distributionId = randomUUID();
+    await client.query(
+      `INSERT INTO review_reentry_distributions (id, reentry_id, account_id, version, recorded_at, horizon_days, first_day, last_day, priority_concepts)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::date, $8::date, $9::jsonb)`,
+      [distributionId, found.reentry_id, accountId, (previousRow ? Number(previousRow.version) : 0) + 1, input.now, distribution.horizonDays,
+        distribution.days[0]!.planDay, distribution.days.at(-1)!.planDay, JSON.stringify(distribution.priorityConcepts)],
+    );
+    const placed = [...distribution.days.flatMap((day) => day.items.map((review) => ({ review, planDay: day.planDay as string | null }))),
+      ...distribution.deferred.map((review) => ({ review, planDay: null }))];
+    for (const [rank, { review, planDay: day }] of placed.entries()) {
+      await client.query(
+        `INSERT INTO review_reentry_distribution_items (distribution_id, project_id, target_id, target_revision, concept_id, plan_day, rank, estimated_seconds)
+         VALUES ($1, $2, $3, $4, $5, $6::date, $7, $8)`,
+        [distributionId, review.projectId, review.targetId, review.targetRevision, review.conceptId, day, rank, review.estimatedDurationSeconds],
+      );
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+  await publishReentryDistributions(pool, accountId, input.now);
+}
+
+/**
+ * V09: the fact `review_reentry_distributed`, once per distribution and project, in the log of every project it places reviews of or
+ * whose reviews the previous version placed (an empty share then). An archived project takes no fact (R14). Only distributions recorded
+ * by V09 exist, so nothing earlier is published afterwards.
+ */
+async function publishReentryDistributions(pool: Pool, accountId: string, now: Date): Promise<void> {
+  const pending = await pool.query<DistributionRow>(
+    `SELECT ${distributionColumns} FROM review_reentry_distributions d WHERE d.account_id = $1 AND d.facts_published_at IS NULL ORDER BY d.recorded_at, d.version`, [accountId],
+  );
+  for (const row of pending.rows) {
+    const distribution = await readDistribution(pool, row);
+    const previous = await pool.query<{ project_id: string }>(
+      `SELECT DISTINCT i.project_id FROM review_reentry_distribution_items i JOIN review_reentry_distributions p ON p.id = i.distribution_id
+       WHERE p.reentry_id = $1 AND p.version = $2`, [row.reentry_id, Number(row.version) - 1],
+    );
+    const placed = [...distribution.days.flatMap(({ items }) => items), ...distribution.deferred];
+    const projects = [...new Set([...placed.map(({ projectId }) => projectId), ...previous.rows.map(({ project_id }) => project_id)])].sort();
+    for (const projectId of projects) {
+      await underLiveProject(pool, projectId, async (client) => {
+        if ((await client.query("SELECT 1 FROM project_events WHERE project_id = $1 AND event_type = 'review_reentry_distributed' AND refs->>'distributionId' = $2", [projectId, row.id])).rowCount) return;
+        await appendProjectEvent(client, {
+          projectId, type: 'review_reentry_distributed', now: row.recorded_at, refs: { projectId, reentryId: row.reentry_id, distributionId: row.id },
+          data: {
+            eventId: row.id, reentryEventId: row.reentry_id, horizonDays: distribution.horizonDays,
+            days: distribution.days.map(({ planDay, items }) => {
+              const own = items.filter((item) => item.projectId === projectId);
+              return { planDay, targetIds: own.map(({ targetId }) => targetId), estimatedSeconds: own.reduce((sum, item) => sum + item.estimatedDurationSeconds, 0) };
+            }),
+            deferredTargetIds: distribution.deferred.filter((item) => item.projectId === projectId).map(({ targetId }) => targetId),
+          },
+        });
+      });
+    }
+    await pool.query('UPDATE review_reentry_distributions SET facts_published_at = $2 WHERE id = $1 AND facts_published_at IS NULL', [row.id, now]);
+  }
+}
+
 interface ApprovedRoadmap { concepts: { id: string; title: string; prerequisiteIds: string[] }[]; targets: { id: string; conceptId: string; revision: string; statement: string }[] }
 
 async function approvedRoadmap(client: Queryable, projectId: string): Promise<ApprovedRoadmap | null> {
@@ -377,13 +572,15 @@ interface PlanToPublish { id: string; version: number; plan_day: string; calcula
  * the version, its day, the budget and the time zone. It is appended under the project's lock, after the plan transaction (which never
  * takes a project row), and once per version and project. A version is marked published once every project it concerns has its fact,
  * so any later read, on any later day, completes what a stop left. V07: a return's fact comes first, and the samples it left without a
- * ready item are asked of Exercises.
+ * ready item are asked of Exercises. V09: a distribution a stop left unpublished is published too, and the versions of the days of its
+ * horizon name its return.
  */
 export async function publishReviewPlanFacts(pool: Pool, accountId: string, now: Date): Promise<void> {
   await publishReentries(pool, accountId, now);
+  await publishReentryDistributions(pool, accountId, now);
   await requestReentryPreparations(pool, accountId, now);
   const pending = await pool.query<PlanToPublish>(
-    `SELECT p.id, p.version, p.plan_day::text AS plan_day, p.calculated_at, p.time_zone, p.budget_seconds, p.trigger, r.id AS reentry_id
+    `SELECT p.id, p.version, p.plan_day::text AS plan_day, p.calculated_at, p.time_zone, p.budget_seconds, p.trigger, COALESCE(r.id, p.reentry_id) AS reentry_id
      FROM review_plans p LEFT JOIN review_reentries r ON r.plan_id = p.id
      WHERE p.account_id = $1 AND p.facts_published_at IS NULL ORDER BY p.version`, [accountId],
   );

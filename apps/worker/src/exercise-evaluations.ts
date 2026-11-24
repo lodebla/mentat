@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { PgBoss } from 'pg-boss';
 import { readLimits } from '../../../packages/instance/src/limits';
+import { reviewPlanSettings } from '../../../packages/instance/src/review-settings';
 import { Value } from '@sinclair/typebox/value';
 import {
   EXERCISE_ENGINE_VERSION,
@@ -19,6 +20,7 @@ import {
   claimWorkForQueue,
   commitEvaluation,
   createEvaluationAttempt,
+  distributeReentryResiduals,
   exerciseEvaluationQueue,
   failEvaluation,
   getModelConfiguration,
@@ -156,8 +158,13 @@ function isOpenItem(item: unknown): item is OpenExerciseItem {
 
 async function finishWith(input: ExerciseEvaluationWorkerInput, job: EvaluationJob, outcome: EvaluationResult | EvaluationFailureReason): Promise<void> {
   const now = input.now();
-  if (typeof outcome === 'string') await failEvaluation(input.database.pool, job.lease, outcome, now);
-  else await commitEvaluation(input.database.pool, job, outcome, now);
+  if (typeof outcome === 'string') {
+    await failEvaluation(input.database.pool, job.lease, outcome, now);
+    return;
+  }
+  const committed = await commitEvaluation(input.database.pool, job, outcome, now);
+  // V09: a graded sample of a return (in time or late) spreads the other reviews of its concept over the days after it.
+  if (committed.status === 'committed') await distributeReentryResiduals(input.database.pool, { exerciseId: job.lease.exerciseId, now, settings: reviewPlanSettings() });
 }
 
 async function evaluate(input: ExerciseEvaluationWorkerInput, job: EvaluationJob): Promise<void> {

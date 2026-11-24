@@ -16,7 +16,7 @@ import { REPHRASE_LABELS, reviewConversationScope, type RephraseChoice } from '@
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
 import { tutorConversationContext, withoutInactiveSources } from './tutor-context';
 import { summarizeArtifactSpec } from '@mentat/llm';
-import { reviewPlanSettings } from './review';
+import { reviewPlanSettings } from '../../../../packages/instance/src/review-settings';
 
 /** What the Tutor is told when the code refuses an `exercise` action: the reason, and what it may do instead. */
 const EXERCISE_REFUSALS: Record<string, string> = {
