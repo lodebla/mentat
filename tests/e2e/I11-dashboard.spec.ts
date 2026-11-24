@@ -88,17 +88,24 @@ test('the learner reads Esperienza, Reviewer, Affidabilità and the waits of a p
     // Every case in words on one page: the same read with a fixture (the server is where the real figures come from; this checks what is said of each case).
     const fixture = {
       projects: [{ projectId, topic: 'SQL dashboard', archived: false }], realSample: true,
-      limits: { listEntries: 100, samplesPerPhase: 1000, callsPerProject: 1000, errorCycles: 1000 },
+      // The caps reached are said in words: the evaluation wait on its latest 1000 observations, partial costs, a list with older cases left out.
+      limits: {
+        listEntries: 100, samplesPerPhase: 1000, callsPerProject: 1000,
+        reached: {
+          unresolvedErrors: false, suspendedContents: true, artifacts: false, codeReferences: false, calls: true,
+          phases: { tutor_first_token: false, tutor_turn_end: false, evaluation_wait: true, roadmap_generation: false, pool_generation: false, queue_wait: false },
+        },
+      },
       experience: { perceivedDifficulty: { easy: 1, effortful: 2, very_hard: 1, skipped: 1, sampleSize: 4 }, interruptions: 1, continueRequests: 2, feedback: { rephrase: 3, reports: 1 } },
       reviewer: { outcomes: { pass: 1, partial: 0, fail: 1 }, contested: 1, reviewerErrors: 1, technicalFailures: 2 },
       reliability: {
-        unresolvedErrors: [{ projectId, exerciseId: 'esercizio-a', kind: 'reviewer_error', node: 'Join' }, { projectId, exerciseId: 'esercizio-b', kind: 'technical', node: null }, { projectId, exerciseId: 'esercizio-e', kind: 'invalid_item', node: 'Join' }],
+        unresolvedErrors: [{ projectId, exerciseId: 'esercizio-a', kind: 'reviewer_error', node: 'Join', nodeId: 'joins' }, { projectId, exerciseId: 'esercizio-b', kind: 'technical', node: null, nodeId: null }, { projectId, exerciseId: 'esercizio-e', kind: 'invalid_item', node: 'Join', nodeId: 'joins' }],
         suspendedContents: [{ projectId, itemId: 'item-c', reason: 'contested', retiredAt: '2026-10-01T10:00:00.000Z', replacement: 'failed', node: 'Join' }],
-        artifacts: [{ projectId, artifactId: 'artefatto-d', type: 'diagram', validity: 'reported', goal: 'Mostra il flusso', node: 'Join' }, { projectId, artifactId: 'blocco-f', type: 'steps', validity: 'broken', goal: null, node: 'Join' }],
+        artifacts: [{ projectId, artifactId: 'artefatto-d', type: 'diagram', validity: 'reported', summary: 'Il flusso fra primario e replica', node: 'Join', nodeId: 'joins' }, { projectId, artifactId: 'blocco-f', type: 'steps', validity: 'broken', summary: null, node: 'Join', nodeId: 'joins' }],
         codeReferences: [{ projectId, reference: 'src/join.ts:1-9', validity: 'changed' }],
       },
       performance: {
-        latencies: [{ phase: 'evaluation_wait', median: 1500, p95: 4000, sampleSize: 3 }],
+        latencies: [{ phase: 'evaluation_wait', median: 1500, p95: 4000, sampleSize: 1000 }, { phase: 'tutor_turn_end', median: 2000, p95: 3000, sampleSize: 3 }],
         costs: { calls: 5, callsWithoutKnownCost: 5, knownTotalUsd: null },
       },
     };
@@ -112,14 +119,24 @@ test('the learner reads Esperienza, Reviewer, Affidabilità and the waits of a p
     await expect(unresolved).toContainText('Esercizio sul nodo «Join»: errore del Reviewer. Puoi riprovare la valutazione dall’esercizio: vai al nodo.');
     await expect(unresolved).toContainText('Esercizio su un nodo non più nella roadmap: guasto tecnico, senza voto.');
     await expect(unresolved).toContainText('Esercizio sul nodo «Join»: esercizio non correggibile automaticamente (problema del contenuto, non tuo).');
-    await expect(unresolved.getByRole('link', { name: 'vai al nodo' }).first()).toHaveAttribute('href', `#focus-node-${projectId}`);
+    // «vai al nodo» opens that node of the roadmap by its id, not the free field of the node id.
+    await expect(unresolved.getByRole('link', { name: 'vai al nodo' })).toHaveCount(1);
+    await expect(unresolved.getByRole('link', { name: 'vai al nodo' })).toHaveAttribute('href', `#nodo/${projectId}/joins`);
     await expect(page.getByTestId('dashboard-suspended')).toContainText('Esercizio sul nodo «Join»: contestato, sostituto non riuscito.');
-    await expect(page.getByTestId('dashboard-artifacts')).toContainText('Diagramma «Mostra il flusso» sul nodo «Join»: segnalato da te.');
+    await expect(page.getByTestId('dashboard-suspended')).toContainText('Sono mostrati i 100 casi più recenti: i precedenti non sono in questo elenco.');
+    await expect(unresolved).not.toContainText('casi più recenti');
+    await expect(page.getByTestId('dashboard-artifacts')).toContainText('Diagramma «Il flusso fra primario e replica» sul nodo «Join»: segnalato da te.');
     await expect(page.getByTestId('dashboard-artifacts')).toContainText('Passi del Tutor sul nodo «Join»: non mostrabile.');
-    await expect(page.getByTestId('dashboard-limits')).toContainText('le ultime 1000 osservazioni per fase');
     await expect(page.getByTestId('dashboard-code-references')).toContainText('src/join.ts:1-9: righe cambiate.');
-    await expect(page.getByTestId('dashboard-latency-evaluation_wait')).toContainText('mediana 1,5 s, p95 4 s, su 3 osservazioni.');
+    await expect(page.getByTestId('dashboard-latency-evaluation_wait')).toContainText('mediana 1,5 s, p95 4 s, sulle ultime 1000 osservazioni.');
+    await expect(page.getByTestId('dashboard-latency-tutor_turn_end')).toContainText('mediana 2 s, p95 3 s, su 3 osservazioni.');
     await expect(page.getByTestId('dashboard-costs')).toContainText('Totale noto: nessun importo noto.');
+    await expect(page.getByTestId('dashboard-costs')).toContainText('Costi parziali: contano solo le ultime 1000 chiamate di ogni progetto; il totale completo è nei costi del progetto.');
+    await unresolved.getByRole('link', { name: 'vai al nodo' }).click();
+    const detail = page.getByRole('dialog');
+    await expect(detail.getByRole('heading', { name: 'Dettaglio del nodo' })).toBeVisible();
+    await expect(detail).toContainText('Join');
+    await expect(detail).toContainText('Riconoscere le join');
     // An archived project is read only: no invitation to retry.
     await page.route(dashboardUrl, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...fixture, projects: [{ projectId, topic: 'SQL dashboard', archived: true }] }) }));
     await page.reload();

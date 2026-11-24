@@ -8,6 +8,12 @@ import { MentatClient } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 const NOTE = 'Ritirato a mano dal learner i11';
+// The Tutor's tool argument (`goal`) is part of the reserved trace of the turn: never in the dashboard, which shows the summary the learner sees.
+const TUTOR_GOAL = 'Argomento riservato del Tutor i11';
+const RESERVED = /"(goal|rating\w*|elo\w*|prediction\w*|predictedProbability|rawOutput|providerPrompt|systemPrompt|trace\w*)"\s*:/i;
+const PHASES = ['tutor_first_token', 'tutor_turn_end', 'evaluation_wait', 'roadmap_generation', 'pool_generation', 'queue_wait'] as const;
+const noPhaseReached = Object.fromEntries(PHASES.map((phase) => [phase, false]));
+const nothingReached = { unresolvedErrors: false, suspendedContents: false, artifacts: false, codeReferences: false, calls: false, phases: noPhaseReached };
 let environment: TestEnvironment;
 let database: DatabaseConnection;
 let client: MentatClient;
@@ -98,7 +104,7 @@ describe('I11: personal dashboard, access and history before I11', () => {
       reviewer: { outcomes: { pass: 0, partial: 0, fail: 0 }, contested: 0, reviewerErrors: 0, technicalFailures: 0 },
       reliability: { unresolvedErrors: [], suspendedContents: [], artifacts: [], codeReferences: [] },
       performance: { costs: { calls: 0, callsWithoutKnownCost: 0, knownTotalUsd: null } },
-      limits: { listEntries: 100, samplesPerPhase: 1_000, callsPerProject: 1_000, errorCycles: 1_000 },
+      limits: { listEntries: 100, samplesPerPhase: 1_000, callsPerProject: 1_000, reached: nothingReached },
     });
     for (const latency of empty.performance.latencies) expect(latency).toMatchObject({ median: null, p95: null, sampleSize: 0 });
 
@@ -172,6 +178,23 @@ describe('I11: personal dashboard, access and history before I11', () => {
       [turnId, sessionId, projectId, accountId, at(4000), at(4003)]);
     await pool.query(`INSERT INTO project_events (project_id, seq, event_id, event_type, occurred_at, recorded_at, refs, data)
       VALUES ($1, 1, $2, 'next_node_requested', $3, $3, jsonb_build_object('sessionId', $4::text), '{"activationVersion":1}'::jsonb)`, [projectId, randomUUID(), at(4010), sessionId]);
+    // A diagram the Tutor asked for and a block of steps the learner reported (T20): the diagram is valid, the block reported, both with the summary shown.
+    const entry = async (seq: number) => {
+      const id = randomUUID();
+      await pool.query(`INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, action) VALUES ($1, $2, $3, $4, $5, 'tutor', 'Guarda qui.', 'artifact')`,
+        [id, sessionId, projectId, turnId, seq]);
+      return id;
+    };
+    const diagramId = randomUUID();
+    await pool.query(`INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at, completed_at) VALUES ($1, $2, $1, $3, 'generate_artifact', 'completed', 1, $4, $4)`,
+      [diagramId, accountId, projectId, at(4001)]);
+    await pool.query(`INSERT INTO static_artifacts (id, work_id, entry_id, session_id, project_id, type, goal, status, svg, semantic_summary) VALUES ($1, $1, $2, $3, $4, 'diagram', $5, 'ready', '<svg/>', 'Il flusso di una join')`,
+      [diagramId, await entry(1), sessionId, projectId, TUTOR_GOAL]);
+    const blockId = randomUUID();
+    await pool.query(`INSERT INTO tutor_blocks (id, entry_id, session_id, project_id, type, content, semantic_summary) VALUES ($1, $2, $3, $4, 'steps', '{}'::jsonb, 'I passi di una join')`,
+      [blockId, await entry(2), sessionId, projectId]);
+    await pool.query(`INSERT INTO artifact_events (id, artifact_id, project_id, version, kind, value, created_at) VALUES ($1, $2, $3, 1, 'report', '{}'::jsonb, $4)`,
+      [randomUUID(), blockId, projectId, at(4005)]);
 
     // Retired items: one replaced, one retired by hand without a replacement, one whose replacement failed.
     const preparation = async (status: string, itemId: string | null, replaces: string | null) => {
@@ -212,14 +235,19 @@ describe('I11: personal dashboard, access and history before I11', () => {
 
     const view = (await read(cookie, `?projectId=${projectId}`)).view!;
     expect(view.experience).toEqual({
-      perceivedDifficulty: { easy: 2, effortful: 2, very_hard: 1, skipped: 1, sampleSize: 5 }, interruptions: 1, continueRequests: 1, feedback: { rephrase: 0, reports: 0 },
+      perceivedDifficulty: { easy: 2, effortful: 2, very_hard: 1, skipped: 1, sampleSize: 5 }, interruptions: 1, continueRequests: 1, feedback: { rephrase: 0, reports: 1 },
     });
     expect(view.reviewer).toEqual({ outcomes: { pass: 1, partial: 0, fail: 1 }, contested: 1, reviewerErrors: 1, technicalFailures: 3 });
+    // Each case names its node in words and by id, so the page can open it.
     expect(view.reliability.unresolvedErrors).toEqual([
-      { projectId, exerciseId: busy, kind: 'technical', node: 'Join' },
-      { projectId, exerciseId: invalidItem, kind: 'invalid_item', node: 'Join' },
-      { projectId, exerciseId: neverSent, kind: 'technical', node: 'Join' },
-      { projectId, exerciseId: refused, kind: 'reviewer_error', node: 'Join' },
+      { projectId, exerciseId: busy, kind: 'technical', node: 'Join', nodeId: 'joins' },
+      { projectId, exerciseId: invalidItem, kind: 'invalid_item', node: 'Join', nodeId: 'joins' },
+      { projectId, exerciseId: neverSent, kind: 'technical', node: 'Join', nodeId: 'joins' },
+      { projectId, exerciseId: refused, kind: 'reviewer_error', node: 'Join', nodeId: 'joins' },
+    ]);
+    expect(view.reliability.artifacts).toEqual([
+      { projectId, artifactId: blockId, type: 'steps', validity: 'reported', summary: 'I passi di una join', node: 'Join', nodeId: 'joins' },
+      { projectId, artifactId: diagramId, type: 'diagram', validity: 'valid', summary: 'Il flusso di una join', node: 'Join', nodeId: 'joins' },
     ]);
     expect(view.reliability.suspendedContents).toEqual([
       { projectId, itemId: 'item-revision', reason: 'revision_changed', retiredAt: at(5200).toISOString(), replacement: 'failed', node: 'Join' },
@@ -237,6 +265,54 @@ describe('I11: personal dashboard, access and history before I11', () => {
     // Every recorded call of the history has an unknown cost: counted, never a zero.
     expect(view.performance.costs).toMatchObject({ calls: 9, callsWithoutKnownCost: 9, knownTotalUsd: null });
     expect(JSON.stringify(view)).not.toContain(NOTE);
+    expect(JSON.stringify(view)).not.toContain(TUTOR_GOAL);
+    expect(JSON.stringify(view)).not.toMatch(RESERVED);
+    expect(view.limits.reached).toEqual(nothingReached);
     expect(JSON.stringify(view.experience)).not.toMatch(/penalt|malus|score/i);
+  }, 120_000);
+
+  it('says which cap it reached, keeps an old unresolved error and counts every errored cycle', async () => {
+    const projectId = await insertProject(accountId, 'Tetti della lettura');
+    const pool = database.pool;
+    const sessionId = randomUUID();
+    await pool.query(`INSERT INTO learning_sessions (id, account_id, project_id, node_id, status, activation_version, started_at, activated_at) VALUES ($1, $2, $3, 'joins', 'active', 1, $4, $4)`, [sessionId, accountId, projectId, t0]);
+    // 1001 Tutor turns ended at the same instant, one call each: the wait and the costs read the latest 1000, and say so.
+    await pool.query(`WITH turns AS (INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at, completed_at)
+        SELECT gen_random_uuid(), $1, $2, $3, 1, 'completed', $4, $5 FROM generate_series(1, 1001) RETURNING id)
+      INSERT INTO provider_attempts (id, tutor_turn_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, completed_at, cost_provenance)
+      SELECT gen_random_uuid(), id, gen_random_uuid(), gen_random_uuid(), $6, 'tutor', 1, 'received', $4, $5, 'unknown' FROM turns`, [sessionId, projectId, accountId, at(10), at(12), modelConfigId]);
+    // 101 retired items without a replacement: the list shows the latest 100, and says so.
+    const preparationId = randomUUID();
+    await pool.query(`INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at) VALUES ($1, $2, $1, $3, 'prepare_exercise', 'completed', 1, $4)`,
+      [preparationId, accountId, projectId, t0]);
+    await pool.query(`INSERT INTO exercise_preparations (work_id, project_id, target_id, target_revision, target_statement, level, roadmap_version, status, item_id) VALUES ($1, $2, 't1', '1', 'Spiegare una join', 2, 1, 'admitted', 'item-base')`,
+      [preparationId, projectId]);
+    await pool.query(`INSERT INTO exercise_item_retirements (project_id, item_id, work_id, reason, target_id, target_revision, level, retired_at)
+      SELECT $1, 'item-' || n, $2, 'contested', 't1', '1', 2, $3::timestamptz + n * interval '1 second' FROM generate_series(1, 101) n`, [projectId, preparationId, t0]);
+    // An answer still in error since long ago, then 1001 later cycles in error that were evaluated since: the old one stays unresolved, every cycle counts.
+    const errored = async (count: number, status: string, closed: number) => (await pool.query<{ exercise_id: string }>(
+      `WITH xs AS (INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, shown_at, evaluation_status, failure_reason, answer, answered_at, answer_event_id, difficulty_status, perceived_difficulty, difficulty_reported_at)
+          SELECT gen_random_uuid(), $1, $2, jsonb_build_object('itemId', gen_random_uuid(), 'type', 'open_short'), 't1', '1', $3, $4::text, CASE WHEN $4::text = 'error' THEN 'limit_reached' END,
+            '{"kind":"answer"}'::jsonb, $3, gen_random_uuid(), 'recorded', 'easy', $3
+          FROM generate_series(1, $5::int) RETURNING id),
+        works AS (INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at, completed_at, outcome)
+          SELECT id, $1, gen_random_uuid(), $2, 'evaluate_exercise', 'failed', 1, $3, $6, '{}'::jsonb FROM xs RETURNING id)
+      INSERT INTO exercise_evaluation_runs (id, exercise_id, work_id, cycle_number, status, failure_reason, created_at, closed_at)
+      SELECT gen_random_uuid(), id, id, 1, 'error', 'limit_reached', $3, $6 FROM works RETURNING exercise_id`,
+      [accountId, projectId, at(closed - 1), status, count, at(closed)])).rows.map((row) => row.exercise_id);
+    const [old] = await errored(1, 'error', 100);
+    await errored(1001, 'evaluated', 5000);
+
+    const view = (await read(cookie, `?projectId=${projectId}`)).view!;
+    expect(view.reviewer.technicalFailures).toBe(1002);
+    expect(view.reliability.unresolvedErrors).toEqual([{ projectId, exerciseId: old, kind: 'technical', node: null, nodeId: null }]);
+    expect(view.reliability.suspendedContents).toHaveLength(100);
+    expect(view.reliability.suspendedContents[0]).toMatchObject({ itemId: 'item-101' });
+    expect(view.performance.latencies.find(({ phase }) => phase === 'tutor_turn_end')).toEqual({ phase: 'tutor_turn_end', median: 2_000, p95: 2_000, sampleSize: 1_000 });
+    expect(view.performance.costs).toMatchObject({ calls: 1_000, callsWithoutKnownCost: 1_000, knownTotalUsd: null });
+    expect(view.limits).toEqual({
+      listEntries: 100, samplesPerPhase: 1_000, callsPerProject: 1_000,
+      reached: { ...nothingReached, suspendedContents: true, calls: true, phases: { ...noPhaseReached, tutor_turn_end: true } },
+    });
   }, 120_000);
 });

@@ -44,6 +44,9 @@ const DIAGRAM_SUMMARY = 'Il primario invia le scritture alla replica i11.';
 const CONTEST_REASON = 'Ho risposto bene ma il voto non lo dice';
 // Elo, predictions and reserved traces never travel in ordinary responses, SSE or the dashboard.
 const RESERVED = /"(rating\w*|elo\w*|prediction\w*|predictedProbability|rawOutput|providerPrompt|systemPrompt|trace\w*)"\s*:/i;
+// The dashboard also never carries the Tutor's tool arguments (`goal` of a requested artifact, reserved trace of the turn): it shows the summary the learner sees.
+// The project and exercise snapshots keep their own `goal` (the learner's answers, the artifact request of the exercise view), so this applies to the dashboard.
+const RESERVED_IN_DASHBOARD = new RegExp(RESERVED.source.replace('"(', '"(goal|'), 'i');
 const NOT_A_PENALTY = /penalt|malus|score/i;
 const performanceId = crypto.randomUUID();
 
@@ -275,14 +278,14 @@ describe('I11 acceptance: Esperienza, Affidabilità e attese nella dashboard per
     expect(view.reviewer).toEqual({ outcomes: { pass: 1, partial: 0, fail: 1 }, contested: 1, reviewerErrors: 1, technicalFailures: 1 });
 
     // Reliability: unresolved errors, suspended content, validity of artifacts and code references.
-    // Each case also names its node in words (review M1): the fields asserted here are unchanged.
+    // Each case also names its node in words and by id (review M1), compared exactly.
     expect(view.reliability.unresolvedErrors).toEqual(expect.arrayContaining([
-      expect.objectContaining({ projectId, exerciseId: reviewerError, kind: 'reviewer_error', node: expect.any(String) }),
-      expect.objectContaining({ projectId, exerciseId: technical, kind: 'technical', node: expect.any(String) }),
+      { projectId, exerciseId: reviewerError, kind: 'reviewer_error', node: expect.any(String), nodeId: expect.any(String) },
+      { projectId, exerciseId: technical, kind: 'technical', node: expect.any(String), nodeId: expect.any(String) },
     ]));
     expect(view.reliability.unresolvedErrors.map(({ exerciseId }) => exerciseId)).not.toContain(failed);
     expect(view.reliability.suspendedContents).toContainEqual(expect.objectContaining({ projectId, itemId: contestedItem, reason: expect.any(String) }));
-    expect(view.reliability.artifacts).toContainEqual(expect.objectContaining({ validity: 'valid' }));
+    expect(view.reliability.artifacts).toContainEqual(expect.objectContaining({ validity: 'valid', summary: DIAGRAM_SUMMARY }));
     expect(view.reliability.codeReferences).toEqual([]);
     expect(view.performance.costs.callsWithoutKnownCost).toBeGreaterThan(0);
 
@@ -301,6 +304,7 @@ describe('I11 acceptance: Esperienza, Affidabilità e attese nella dashboard per
     for (const surface of [JSON.stringify(view), JSON.stringify(await client.getProject(projectId)), JSON.stringify(await client.getExercise(projectId, failed)), stream]) {
       expect(surface).not.toMatch(RESERVED);
     }
+    expect(JSON.stringify(view)).not.toMatch(RESERVED_IN_DASHBOARD);
   }, 900_000);
 
   it('riporta latenze con mediana, p95, fase e numerosità; il tempo volontario dell’autovalutazione resta fuori dall’attesa di valutazione', async () => {
