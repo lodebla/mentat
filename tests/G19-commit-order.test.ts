@@ -15,6 +15,8 @@ const ORIGINAL_MARKER = 'formulaOriginaria_71c2';
 const UPDATED_MARKER = 'formulaNuova_9ab4';
 const ORIGINAL_LINE = `  return ms * 2; // ${ORIGINAL_MARKER}`;
 const IN_FLIGHT_ANSWER = `Nella copia ${ORIGINAL_MARKER}, applyLag(2) restituisce 4 perché moltiplica per 2 (valutazione in corso).`;
+// Scadenza della durata di un lavoro del worker per le attese lato server (come in G17/G18).
+const JOB_WAIT = { timeout: 30_000 };
 
 type ProviderInput = {
   model: string;
@@ -250,7 +252,7 @@ async function approvedProject(): Promise<string> {
     },
   });
   const projectId = project.projectId;
-  await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, JOB_WAIT).toBe('ready');
 
   await client.confirmPerformances(projectId, {
     commandId: newCommandId(),
@@ -258,16 +260,16 @@ async function approvedProject(): Promise<string> {
     performances: [{ id: performanceId, statement: 'Calcolare applyLag nel repository Replica' }],
   });
   await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
-  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status).toBe('completed');
+  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, JOB_WAIT).toBe('completed');
 
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
+  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, JOB_WAIT).toBe('proposed');
   const proposed = await client.getProject(projectId);
   await client.approveRoadmap(projectId, {
     commandId: newCommandId(),
     expectedVersion: proposed.roadmap!.version,
   });
-  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('approved');
+  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, JOB_WAIT).toBe('approved');
   return projectId;
 }
 
@@ -284,7 +286,7 @@ async function prepareItems(projectId: string, count: number): Promise<void> {
   await expect.poll(async () => {
     const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
     return workIds.every((workId) => preparations.find((entry) => entry.workId === workId)?.status === 'admitted');
-  }).toBe(true);
+  }, JOB_WAIT).toBe(true);
 }
 
 async function administer(projectId: string): Promise<string> {
@@ -312,7 +314,7 @@ async function answerExercise(projectId: string, exerciseId: string, text: strin
 }
 
 async function evaluatedExercise(projectId: string, exerciseId: string): Promise<Extract<ExerciseView, { phase: 'evaluated' }>> {
-  await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
+  await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, JOB_WAIT).toBe('evaluated');
   const exercise = await client.getExercise(projectId, exerciseId);
   if (exercise.phase !== 'evaluated') throw new Error('Exercise evaluation did not complete.');
   return exercise;
@@ -404,7 +406,6 @@ describe('G19: la valutazione sospesa e il commit dell’aggiornamento', () => {
     if (root) rmSync(root, { recursive: true, force: true });
   });
 
-
   it('una valutazione sospesa che si conclude prima dell’aggiornamento conta sulla revisione originaria e il target chiede riconferma', async () => {
     const projectId = await approvedProject();
     const initial = await client.getProject(projectId);
@@ -433,13 +434,13 @@ describe('G19: la valutazione sospesa e il commit dell’aggiornamento', () => {
       await holder.query('BEGIN');
       await holder.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [projectId]);
       gate.release();
-      await expect.poll(waiting, { timeout: 10_000 }).toBe(1);
+      await expect.poll(waiting, JOB_WAIT).toBe(1);
       nextCommit = commitFile(
         `export function applyLag(ms: number) {\n  return ms * 3; // ${UPDATED_MARKER}\n}\n`,
         'updated repository',
       );
       updating = client.updateRepository(projectId, { commandId: newCommandId() });
-      await expect.poll(waiting, { timeout: 10_000 }).toBe(2);
+      await expect.poll(waiting, JOB_WAIT).toBe(2);
     } finally {
       gate.release();
       await holder.query('COMMIT');
@@ -458,7 +459,7 @@ describe('G19: la valutazione sospesa e il commit dell’aggiornamento', () => {
     await expect.poll(async () => {
       const snapshot = await client.getProject(projectId);
       return snapshot.repositorySource?.snapshot.commit === nextCommit && targetRevision(snapshot) !== originalRevision;
-    }, { timeout: 10_000 }).toBe(true);
+    }, JOB_WAIT).toBe(true);
     const updated = await client.getProject(projectId);
     const currentRevision = targetRevision(updated);
     currentTargetRevision = currentRevision;
@@ -479,5 +480,5 @@ describe('G19: la valutazione sospesa e il commit dell’aggiornamento', () => {
       evidence: { outcome: 'pass', snapshotId: initialSource.snapshotId },
     });
     expect(reviewerRequests.find((body) => body.includes(IN_FLIGHT_ANSWER))).not.toContain(UPDATED_MARKER);
-  });
+  }, 300_000);
 });

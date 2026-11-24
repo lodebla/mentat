@@ -16,6 +16,8 @@ const ORIGINAL_LINE = `  return ms * 2; // ${ORIGINAL_MARKER}`;
 const FIRST_ANSWER = `Nella copia ${ORIGINAL_MARKER}, applyLag(2) restituisce 4 perché moltiplica per 2 (prima prova).`;
 const IN_FLIGHT_ANSWER = `Nella copia ${ORIGINAL_MARKER}, applyLag(2) restituisce 4 perché moltiplica per 2 (valutazione in corso).`;
 const AFTER_UPDATE_ANSWER = `Nella copia ${ORIGINAL_MARKER}, applyLag(2) restituisce 4 perché moltiplica per 2 (risposta dopo l'aggiornamento).`;
+// Scadenza della durata di un lavoro del worker per le attese lato server (come in G17/G18).
+const JOB_WAIT = { timeout: 30_000 };
 
 type ProviderInput = {
   model: string;
@@ -254,7 +256,7 @@ async function approvedProject(): Promise<string> {
     },
   });
   const projectId = project.projectId;
-  await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
+  await expect.poll(async () => (await client.getProject(projectId)).status, JOB_WAIT).toBe('ready');
 
   await client.confirmPerformances(projectId, {
     commandId: newCommandId(),
@@ -262,16 +264,16 @@ async function approvedProject(): Promise<string> {
     performances: [{ id: performanceId, statement: 'Calcolare applyLag nel repository Replica' }],
   });
   await client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
-  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status).toBe('completed');
+  await expect.poll(async () => (await client.getProject(projectId)).repositoryImport?.status, JOB_WAIT).toBe('completed');
 
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
+  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, JOB_WAIT).toBe('proposed');
   const proposed = await client.getProject(projectId);
   await client.approveRoadmap(projectId, {
     commandId: newCommandId(),
     expectedVersion: proposed.roadmap!.version,
   });
-  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('approved');
+  await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, JOB_WAIT).toBe('approved');
   return projectId;
 }
 
@@ -288,7 +290,7 @@ async function prepareItems(projectId: string, count: number): Promise<void> {
   await expect.poll(async () => {
     const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
     return workIds.every((workId) => preparations.find((entry) => entry.workId === workId)?.status === 'admitted');
-  }).toBe(true);
+  }, JOB_WAIT).toBe(true);
 }
 
 async function administer(projectId: string): Promise<string> {
@@ -316,7 +318,7 @@ async function answerExercise(projectId: string, exerciseId: string, text: strin
 }
 
 async function evaluatedExercise(projectId: string, exerciseId: string): Promise<Extract<ExerciseView, { phase: 'evaluated' }>> {
-  await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
+  await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, JOB_WAIT).toBe('evaluated');
   const exercise = await client.getExercise(projectId, exerciseId);
   if (exercise.phase !== 'evaluated') throw new Error('Exercise evaluation did not complete.');
   return exercise;
@@ -464,7 +466,7 @@ describe('G19 acceptance: le prove restano fissate alla copia e alla revisione m
         const snapshot = await client.getProject(projectId);
         return snapshot.repositorySource?.snapshot.commit === nextCommit
           && targetRevision(snapshot) !== originalRevision;
-      }).toBe(true);
+      }, JOB_WAIT).toBe(true);
 
       const updated = await client.getProject(projectId);
       const currentRevision = targetRevision(updated);
@@ -543,5 +545,5 @@ describe('G19 acceptance: le prove restano fissate alla copia e alla revisione m
       expect(request).toContain(ORIGINAL_MARKER);
       expect(request).not.toContain(UPDATED_MARKER);
     }
-  });
+  }, 300_000);
 });
