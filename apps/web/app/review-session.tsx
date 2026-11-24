@@ -6,6 +6,7 @@ import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { ExplainAgain } from './assessment-panels';
 import { ExercisePanel } from './exercise-panel';
 import { EntryArtifacts } from './tutor-block';
+import { ReviewNextStep, type ReviewNodeChoice } from './review-next-step';
 
 /** «circa N min»: the estimate of the planned items still ahead, the current one included. */
 function remainingMinutes(review: ReviewSessionView): number {
@@ -59,7 +60,7 @@ export function reviewPanel(input: {
  * «Review · 2 di 4 · circa 4 min», the reduced map with the current concept, the current exercise and «Prossimo ripasso»; at the end
  * «Review di oggi fatte», in words. Every command carries its commandId and the state shown is the confirmed one, never assumed.
  */
-export function ReviewSession({ snapshot, client, onReload, focusPlan }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; focusPlan?: ReviewPlanView | undefined }) {
+export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; focusPlan?: ReviewPlanView | undefined; onChoose?: ReviewNodeChoice | undefined }) {
   const projectId = snapshot.projectId;
   const [plan, setPlan] = useState<ReviewPlanView | null>(null);
   const [busy, setBusy] = useState(false);
@@ -197,6 +198,7 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan }: { snaps
           </li>)}
         </ol>}
         {conversation?.status === 'responding' && <p role="status">Il Tutor sta rispondendo…</p>}
+        {onChoose && <ReviewNextStep snapshot={snapshot} review={inProgress} client={client} title={title} onChoose={onChoose} />}
         <form onSubmit={(event) => { event.preventDefault(); ask(inProgress); }}>
           <label>Chiedi al Tutor <textarea value={question} onChange={(event) => setQuestion(event.target.value)} /></label>
           <button type="submit" disabled={busy || !question.trim()}>Invia</button>
