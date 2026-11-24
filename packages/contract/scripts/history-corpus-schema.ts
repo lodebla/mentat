@@ -30,6 +30,22 @@ export interface CorpusEpoch {
   readonly events: readonly CorpusEvent[];
 }
 
+/** What an epoch is: its facts and payloads, never the commit that produced them (a ticket's head first, then its merge). */
+export function epochContentKey(epoch: Pick<CorpusEpoch, 'data' | 'events'>): string {
+  return hash({ data: epoch.data, events: epoch.events });
+}
+
+/**
+ * The file of a generated epoch: an existing file with the same content keeps its name; a new epoch takes the number after the last
+ * file and the start of its content key, so a commit that adds no epoch takes no number and a regeneration renames nothing.
+ */
+export function epochFileName(existing: readonly { readonly name: string; readonly key: string }[], key: string): { name: string; created: boolean } {
+  const kept = existing.find((entry) => entry.key === key);
+  if (kept) return { name: kept.name, created: false };
+  const last = Math.max(0, ...existing.map(({ name }) => Number.parseInt(name.slice(0, 3), 10)).filter(Number.isFinite));
+  return { name: `${String(last + 1).padStart(3, '0')}-${key.slice(0, 8)}.json`, created: true };
+}
+
 /** The errors of `value` against `schema`; a failed union reports the errors of its closest branch instead of «Expected union value». */
 function explain(schema: TSchema, value: unknown, at: string): string[] {
   return [...Value.Errors(schema, value)].flatMap((error) => {

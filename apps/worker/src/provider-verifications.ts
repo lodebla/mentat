@@ -239,6 +239,9 @@ export function storedUsage(usage: Partial<TokenUsage> | undefined): Record<stri
   return usage ? Object.fromEntries(Object.entries(usage).filter((entry): entry is [string, number] => typeof entry[1] === 'number')) : null;
 }
 
+/** How undici and Node name a connection that fell after the request was sent (also the expired keep-alive socket: `other side closed`). */
+export const CONNECTION_LOST = /UND_ERR_SOCKET|ECONNRESET|EPIPE|socket hang up|other side closed/i;
+
 export function observationForError(error: unknown): ProviderObservation {
   if (error instanceof PiAiInvocationError) {
     if (error.kind === 'silence') return { kind: 'stopped_by_mentat', reason: 'silence' };
@@ -249,6 +252,10 @@ export function observationForError(error: unknown): ProviderObservation {
     }
     if (error.code && /^(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|CERT_|ERR_TLS|ERR_SSL)/.test(error.code)) {
       return { kind: 'connection_not_established' };
+    }
+    // No status: the connection fell with the request sent and no response begun (pi-ai keeps the socket cause only in the message).
+    if (error.kind === 'provider_error' && CONNECTION_LOST.test(`${error.code ?? ''} ${error.message}`)) {
+      return { kind: 'connection_lost_before_response' };
     }
   }
   return { kind: 'interrupted_after_send' };

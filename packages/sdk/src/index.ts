@@ -164,6 +164,7 @@ import {
   type SetTesterViewStateRequest,
   type TesterEloCalibrationView,
   type TesterPoolDiagnosticsView,
+  type TesterOperationsView,
   type TesterEloView,
   type TesterSelection,
   type TesterSelectionsView,
@@ -202,6 +203,7 @@ import {
   ExerciseViewSchema,
   TesterEloCalibrationViewSchema,
   TesterPoolDiagnosticsViewSchema,
+  TesterOperationsViewSchema,
   TesterEloViewSchema,
   TesterSelectionSchema,
   TesterSelectionsViewSchema,
@@ -780,6 +782,11 @@ export class MentatClient {
   /** Tester view of the owner (enabled and on): the pool's items with signals and sizes, retirements and lineage, failed replacements, targets under review. Starts nothing. Refused otherwise. */
   async getTesterPoolDiagnostics(projectId: string): Promise<TesterPoolDiagnosticsView> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/pool-diagnostics`, { method: 'GET' }, TesterPoolDiagnosticsViewSchema);
+  }
+
+  /** Tester view of the owner (enabled and on): waits, jobs, evaluation cycles and invocations, Tutor corrections, artifact checks and technical problems. Metadata only; refused otherwise. */
+  async getTesterOperations(projectId: string): Promise<TesterOperationsView> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/operations`, { method: 'GET' }, TesterOperationsViewSchema);
   }
 
   /** Tester view of the owner (enabled and on): Elo per target and administration. Refused otherwise. */
