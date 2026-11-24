@@ -245,7 +245,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       return next;
     });
     setArchiveRevision((current) => current + 1);
-    setMessage('Il progetto è stato archiviato: lo trovi in «Archiviati».');
+    setMessage('Il progetto è stato archiviato: lo trovi in «Progetti archiviati».');
   }, []);
 
   const applyEvent = useCallback((event: ProjectEvent) => {

@@ -5,6 +5,7 @@ import { PgBoss } from 'pg-boss';
 import type { Clock } from '@mentat/engine';
 import {
   applyTechnicalRetention,
+  closeOpenWorkOfArchivedProjects,
   eraseExpiredAttachments,
   createDatabase,
   exerciseEvaluationQueue,
@@ -330,6 +331,8 @@ async function main(): Promise<void> {
 
   const database = createDatabase(connectionString);
   const clock = instanceClock();
+  // Nothing of an archived project is recovered or redelivered: closed first, without facts (R14).
+  await closeOpenWorkOfArchivedProjects(database.pool, clock.now());
   const configuredSlots = Number(process.env.MENTAT_WORKER_SLOTS || readLimits().workerConcurrency);
   const slotsDatabase = createDatabase(connectionString, Number.isSafeInteger(configuredSlots) && configuredSlots > 0 ? Math.max(32, configuredSlots * 4 + 4) : 32);
   const slots = new WorkerSlots(slotsDatabase, () => clock.now());

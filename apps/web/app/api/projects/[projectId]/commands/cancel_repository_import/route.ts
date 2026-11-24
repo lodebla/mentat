@@ -31,10 +31,11 @@ export async function POST(request: Request, context: { params: Promise<{ projec
       if (prior.command_type !== 'cancel_repository_import' || prior.project_id !== projectId || canonicalJson(prior.payload) !== canonicalJson({})) return errorResponse('command_id_reused', 'This commandId was already used.', 409);
       return jsonResponse(prior.receipt);
     }
+    // The project first, then its work, as «Archivia» does: the two never wait on each other in opposite order.
+    const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [projectId, session.accountId]);
     const active = await client.query<{ id: string; work_id: string }>(
       `SELECT i.id, i.work_id FROM repository_imports i JOIN work_items w ON w.id = i.work_id
        WHERE i.project_id = $1 AND i.account_id = $2 AND i.status IN ('accepted', 'running') AND w.status IN ('accepted', 'running') FOR UPDATE OF w`, [projectId, session.accountId]);
-    const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [projectId, session.accountId]);
     if (!project.rowCount) { await client.query('ROLLBACK'); return errorResponse('not_found', 'Project not found.', 404); }
     if (await isProjectArchived(client, projectId)) { await client.query('ROLLBACK'); return projectArchivedResponse(projectId); }
     const importing = active.rows[0];
