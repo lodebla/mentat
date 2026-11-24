@@ -142,10 +142,11 @@ describe('I14 Quality aggregates', () => {
       return projectId;
     };
 
-    // G06: a repository read with the learner's token; no host is reachable, so the import never completes: the classification came first.
+    // G06: a private repository read with the learner's token (the learner declares it private, as in tests/repository-import); no host is
+    // reachable, so the import never completes: the classification came first.
     const tokenProject = await ready('Repository con token');
     await client.saveGitCredential({ sourceId: tokenProject, origin: 'https://git.esterno-i14.test', token: 'token-privato-i14-0001' });
-    await client.importRepository(tokenProject, { commandId: newCommandId(), url: 'https://git.esterno-i14.test/team/privato.git' });
+    await client.importRepository(tokenProject, { commandId: newCommandId(), url: 'https://git.esterno-i14.test/team/privato.git', private: true });
     expect((await client.getProject(tokenProject)).repositoryImport).toMatchObject({ isPrivate: true });
     expect(await marks(tokenProject)).toEqual([{ reason: 'private_repository' }]);
 

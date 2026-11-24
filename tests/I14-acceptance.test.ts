@@ -54,7 +54,7 @@ const performanceId = crypto.randomUUID();
 let environment: TestEnvironment;
 let fixtureDirectory = '';
 let roadmapPrefix = 'none';
-const tutorScript: ScriptedCall[] = [];
+const tutorScript: { target: string; call: ScriptedCall }[] = [];
 const collected: string[] = [];
 const previousRepositoryRoot = process.env.MENTAT_REPOSITORY_ROOT;
 
@@ -100,7 +100,9 @@ const provider = createServer((request, response) => {
     const content = input.messages.findLast((entry) => entry.role === 'user')?.content ?? '';
     const text = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
     if (input.model === 'tutor') {
-      const next = tutorScript.shift() ?? { name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: TUTOR_TEXT } } };
+      // A scripted exercise goes to a turn of its own project: a return turn of another account's exercise must not take it.
+      const scripted = tutorScript.findIndex(({ target }) => body.includes(target));
+      const next = (scripted >= 0 ? tutorScript.splice(scripted, 1)[0]?.call : undefined) ?? { name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: TUTOR_TEXT } } };
       streamCall(response, input.model, next.name, next.args);
     } else if (tool === 'propose_roadmap') {
       streamCall(response, input.model, tool, {
@@ -183,8 +185,8 @@ async function answerNewExercise(owner: Account, current: Study): Promise<string
   return exerciseId;
 }
 
-/** Roadmap approved, pool settled, session open and a first exercise answered. */
-async function study(owner: Account, projectId: string, prefix: string): Promise<Study> {
+/** Roadmap approved, pool settled, `beforeSession` done, session open and a first exercise answered. */
+async function study(owner: Account, projectId: string, prefix: string, beforeSession?: () => Promise<void>): Promise<Study> {
   roadmapPrefix = prefix;
   await owner.client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
   await owner.client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
@@ -194,16 +196,17 @@ async function study(owner: Account, projectId: string, prefix: string): Promise
     const preparations = (await owner.client.getProject(projectId)).exercisePreparations ?? [];
     return preparations.length > 0 && preparations.every((entry) => entry.status !== 'pending');
   }, { timeout: 90_000 }).toBe(true);
+  await beforeSession?.();
   const sessionId = (await owner.client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
   const current: Study = { projectId, sessionId, exerciseIds: [] };
-  tutorScript.push(exerciseCall(prefix));
+  tutorScript.push({ target: `${prefix}-t1`, call: exerciseCall(prefix) });
   await owner.client.startTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
   await answerNewExercise(owner, current);
   return current;
 }
 
 async function another(owner: Account, current: Study, prefix: string, attachments?: { name: string; contentBase64: string }[]): Promise<string> {
-  tutorScript.push(exerciseCall(prefix));
+  tutorScript.push({ target: `${prefix}-t1`, call: exerciseCall(prefix) });
   await owner.client.sendTutorMessage(current.projectId, { commandId: newCommandId(), sessionId: current.sessionId, expectedActivationVersion: 1, text: LEARNER_TEXT, ...(attachments ? { attachments } : {}) });
   return answerNewExercise(owner, current);
 }
@@ -389,12 +392,16 @@ describe('I14 acceptance: Qualità aggregata dal lavoro periodico, pseudonimi ir
     await expect.poll(() => pseudonyms(localMark).filter((id) => id !== publicPseudonym).length, { timeout: 60_000 }).toBe(1);
     const localPseudonym = pseudonyms(localMark).find((id) => id !== publicPseudonym)!;
 
-    // In doubt (the import failed before any classification) the pseudonym is chosen.
+    // In doubt (a public import that failed before the producer could read the repository) the pseudonym is chosen. A failed import blocks
+    // the roadmap, so it fails after the approval and before the first answer.
     const doubtfulProjectId = await readyProject(admin, 'In dubbio', 'dubbio');
-    await admin.client.importRepository(doubtfulProjectId, { commandId: newCommandId(), url: 'local:inesistente' });
-    await expect.poll(async () => (await admin.client.getProject(doubtfulProjectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('failed');
     const doubtMark = collected.length;
-    await study(admin, doubtfulProjectId, 'dubbio');
+    await study(admin, doubtfulProjectId, 'dubbio', async () => {
+      await admin.client.importRepository(doubtfulProjectId, { commandId: newCommandId(), url: 'https://example.test/i14/inesistente.git' });
+      expect((await admin.client.getProject(doubtfulProjectId)).repositoryImport).toMatchObject({ isPrivate: false });
+      await expect.poll(async () => (await admin.client.getProject(doubtfulProjectId)).repositoryImport?.status, { timeout: 30_000 })
+        .toMatch(/^(failed|awaiting_reference|redirect_required)$/);
+    });
     await expect.poll(() => pseudonyms(doubtMark).filter((id) => ![publicPseudonym, localPseudonym].includes(id)).length, { timeout: 60_000 }).toBe(1);
 
     // Removing the source does not bring the slug back; the pseudonym is stable for the same target.
