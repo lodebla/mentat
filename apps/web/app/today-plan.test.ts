@@ -39,7 +39,7 @@ describe('the sessions «Oggi» lists', () => {
 
 // V11: the review card of «Oggi» has the ordinary title on every day, a return's included.
 describe('the title of a review card', () => {
-  const item = (targetId: string, conceptId: string) => ({ targetId, targetRevision: '1', conceptId, level: 2, reason: 'due' as const, estimatedDurationSeconds: 45 });
+  const item = (targetId: string, conceptId: string) => ({ targetId, targetRevision: '1', conceptId, level: 2 as const, reason: 'due' as const, estimatedDurationSeconds: 45 });
   it('counts distinct concepts and rounds the estimate up', () => {
     expect(reviewCardTitle('System Design', { items: [item('r1', 'replicas'), item('s1', 'sharding')], estimatedSeconds: 90 })).toBe('Review · System Design · 2 concetti · ~2 min');
     expect(reviewCardTitle('SQL', { items: [item('t1', 'joins'), item('t2', 'joins')], estimatedSeconds: 61 })).toBe('Review · SQL · 1 concetto · ~2 min');
