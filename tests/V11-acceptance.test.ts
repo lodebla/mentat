@@ -148,6 +148,8 @@ async function start(): Promise<void> {
   for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer'], ['tutor', 'tutor']] as const) {
     await client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
   }
+  // The instance's telemetry choices are the administrator's: without them every account's home asks for them before «Oggi».
+  await client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: false, quality: false, content: false } });
   await environment.runCli(['create-test-account', '--email', EMAIL, '--password', PASSWORD, '--birth-year', '1990', '--json']);
   await signIn();
   expect((await client.getSession()).isTestAccount).toBe(true);
