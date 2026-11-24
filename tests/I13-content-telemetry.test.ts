@@ -155,15 +155,21 @@ describe('I13 Content copies', () => {
     const conversation = await study('Da cancellare');
     await say(conversation, 'Inviato e poi cancellato copiaCancellata_8f4a');
     await expect.poll(sent, { timeout: 30_000 }).toContain('copiaCancellata_8f4a');
-    const rows = async () => (await database.pool.query<{ record: unknown; sent_at: Date | null; erased_at: Date | null }>(
-      'SELECT record, sent_at, erased_at FROM content_telemetry_copies WHERE session_id = $1', [conversation.sessionId])).rows;
+    const rows = async () => (await database.pool.query<{ id: string; sent_at: Date | null }>(
+      'SELECT id, sent_at FROM content_telemetry_copies WHERE session_id = $1', [conversation.sessionId])).rows;
     await expect.poll(async () => (await rows()).every((row) => row.sent_at !== null), { timeout: 30_000 }).toBe(true);
-    expect((await rows()).length).toBeGreaterThan(0);
+    const copyIds = (await rows()).map(({ id }) => id);
+    expect(copyIds.length).toBeGreaterThan(0);
 
     expect(await environment.runCli(['erase', '--session', conversation.sessionId])).toBe('Session erased.');
-    const erased = await rows();
-    expect(erased.length).toBeGreaterThan(0);
-    expect(erased.every((row) => row.record === null && row.sent_at !== null && row.erased_at !== null)).toBe(true);
+    const erased = (await database.pool.query<{ record: unknown; project_id: string | null; session_id: string | null; sent_at: Date | null; erased_at: Date | null }>(
+      'SELECT record, project_id, session_id, sent_at, erased_at FROM content_telemetry_copies WHERE id = ANY($1::uuid[])', [copyIds])).rows;
+    expect(erased).toHaveLength(copyIds.length);
+    for (const row of erased) {
+      expect(row).toMatchObject({ record: null, project_id: null, session_id: null });
+      expect(row.sent_at).not.toBeNull();
+      expect(row.erased_at).not.toBeNull();
+    }
     expect(await copyWith('copiaCancellata_8f4a')).toBeNull();
   }, 180_000);
 

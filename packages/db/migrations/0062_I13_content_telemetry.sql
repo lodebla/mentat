@@ -34,7 +34,8 @@ CREATE TABLE content_telemetry_subjects (
 CREATE TABLE content_telemetry_copies (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-  project_id uuid NOT NULL,
+  -- An erased copy keeps no link to the erased project or session: only its id, account and expiry, for a remote deletion request.
+  project_id uuid CHECK (project_id IS NOT NULL OR erased_at IS NOT NULL),
   session_id uuid,
   source_kind text NOT NULL CHECK (source_kind IN ('tutor_entry', 'exercise', 'evidence', 'contestation', 'artifact')),
   source_id uuid NOT NULL,

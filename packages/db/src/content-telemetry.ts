@@ -391,7 +391,8 @@ export async function eraseContentCopies(client: PoolClient, input: { readonly p
       ELSE EXISTS (SELECT 1 FROM static_artifacts s WHERE s.id = k.source_id) END)`;
   await client.query(`DELETE FROM content_telemetry_copies k WHERE ${erased} AND k.sent_at IS NULL`, [input.projectIds, input.wholeProject]);
   await client.query(
-    `UPDATE content_telemetry_copies k SET record = NULL, erased_at = $3 WHERE ${erased} AND k.sent_at IS NOT NULL AND k.erased_at IS NULL`,
+    `UPDATE content_telemetry_copies k SET record = NULL, project_id = NULL, session_id = NULL, erased_at = $3
+     WHERE ${erased} AND k.sent_at IS NOT NULL AND k.erased_at IS NULL`,
     [input.projectIds, input.wholeProject, input.now],
   );
 }
