@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { instanceClock } from '../../../packages/instance/src/clock';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { PgBoss } from 'pg-boss';
-import { fixedClock, systemClock, type Clock } from '@mentat/engine';
+import type { Clock } from '@mentat/engine';
 import {
   applyTechnicalRetention,
   eraseExpiredAttachments,
@@ -59,13 +60,6 @@ interface WorkRow {
   project_id: string;
   command_id: string;
   status: string;
-}
-
-function configuredClock(): Clock {
-  if (process.env.MENTAT_TEST_MODE === '1' && process.env.MENTAT_TEST_NOW) {
-    return fixedClock(new Date(process.env.MENTAT_TEST_NOW));
-  }
-  return systemClock;
 }
 
 async function startWork(database: DatabaseConnection, workId: string, now: Date): Promise<WorkRow | null> {
@@ -335,7 +329,7 @@ async function main(): Promise<void> {
   }
 
   const database = createDatabase(connectionString);
-  const clock = configuredClock();
+  const clock = instanceClock();
   const configuredSlots = Number(process.env.MENTAT_WORKER_SLOTS || readLimits().workerConcurrency);
   const slotsDatabase = createDatabase(connectionString, Number.isSafeInteger(configuredSlots) && configuredSlots > 0 ? Math.max(32, configuredSlots * 4 + 4) : 32);
   const slots = new WorkerSlots(slotsDatabase, () => clock.now());

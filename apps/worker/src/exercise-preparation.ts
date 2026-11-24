@@ -4,7 +4,7 @@ import { Value } from '@sinclair/typebox/value';
 import type { Tool } from '@earendil-works/pi-ai';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest } from '@mentat/contract';
 import { ExerciseItemSchema, exerciseCodeRefs, validateExerciseItem, classifyProviderAttempt, costOfInvocation, type CodeRefValidation, type ExerciseItem } from '@mentat/engine';
-import { inactiveSourcePlaceholders, administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, createRepositoryReader, isTargetUnderReview, releaseQueuedAfterUnavailableExercise, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, supersedeActiveTutorTurns, updateProviderAttempt, type ActiveModelConfigurationRecord, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
+import { inactiveSourcePlaceholders, administerExerciseInTransaction, appendProjectEvent, assessmentRunIsRunning, calculateProjectLearning, createRepositoryReader, isTargetUnderReview, releaseQueuedAfterUnavailableExercise, requestExercisePreparation, getModelConfiguration, listActiveModelConfigurations, recordProviderAttemptReceived, recordProviderAttemptRequestCapabilities, settleAssessmentRunAfterPreparation, supersedeActiveTutorTurns, updateProviderAttempt, type ActiveModelConfigurationRecord, type DatabaseConnection, type ModelConfigurationRecord, type RepositoryReader } from '@mentat/db';
 import { createPiModelSession, createTutorToolRegistry, invokePiAi, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, roleBlockedReason, SOLVER_FEEDBACK_TOOL, SOLVER_SYSTEM_PROMPT, SolverFeedbackSchema, solverInput, type ListFilesArgs, type ReadFileArgs, type SearchCodeArgs } from '@mentat/llm';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
@@ -323,6 +323,9 @@ export async function processExercisePreparation(database: DatabaseConnection, v
       const request = abandoned.rows[0]?.administration_request;
       if (request?.tutorTurnId && request.sessionId) await releaseQueuedAfterUnavailableExercise(client, request.sessionId, now());
     }
+    // A pretest or test-out question that ended without a trial: its run concludes, or records the offer for its next trial (an open trial settles nothing).
+    const run = await client.query<{ run_id: string | null }>("SELECT administration_request->>'assessmentRunId' AS run_id FROM exercise_preparations WHERE work_id=$1", [workId]);
+    if (run.rows[0]?.run_id) await settleAssessmentRunAfterPreparation(client, run.rows[0].run_id, now());
     const next = await readProjectSnapshot(client, work.account_id, work.project_id);
     if (!next) throw new Error('Project unavailable');
     // A preparation requested by a Tutor turn that no learner command started (a return turn) has no cause but the Tutor: its technical
