@@ -110,7 +110,7 @@ describe('pi-ai provider requests', () => {
         tools: expect.arrayContaining([expect.objectContaining({ name: 'mentat_model_verification', strict: true })]),
       }),
     ]));
-    expect(session.capabilities).toEqual({ strictTools: true, parallelToolCallsDisabled: true });
+    expect(session.capabilities).toEqual({ strictTools: true, parallelToolCallsDisabled: true, namespacedTools: false, disallowedParameters: [] });
     expect(payload).not.toHaveProperty('max_output_tokens');
     expect(payload).not.toHaveProperty('temperature');
     expect(payload.reasoning).toMatchObject({ effort: 'high', summary: 'auto' });

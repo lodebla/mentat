@@ -11,9 +11,9 @@ interface AttachmentText { id: string; path: string; digest: string; text: strin
 export interface ActiveAttachment { readonly path: string; readonly name: string; readonly byteSize: number }
 
 export interface RepositoryReader {
-  /** The project has a current imported copy. Attachments alone do not make it true. */
+  /** The project's selected imported copy exists. Attachments alone do not make it true. */
   available(): Promise<boolean>;
-  /** The three read tools have something to read: a current copy or at least one active attachment. */
+  /** The three read tools have something to read: a selected copy or at least one active attachment. */
   hasSources(): Promise<boolean>;
   /** Active attachments of this project only, by logical path. */
   activeAttachments(): Promise<ActiveAttachment[]>;
@@ -30,24 +30,26 @@ export interface RepositoryReader {
 const inAttachmentFolder = (path: string): boolean => path === ATTACHMENTS_FOLDER || path.startsWith(`${ATTACHMENTS_FOLDER}/`);
 
 /**
- * Every query is scoped to the owner, the live project and its current imported copy; the read-only
- * `allegati/` folder holds the project's active attachments and nothing from other projects.
+ * Scope reads to the owner and live project. Omitting the snapshot follows the current copy;
+ * pass an ID for a fixed copy or null for no repository. Active attachments remain separate.
  */
-export function createRepositoryReader(pool: Pool | PoolClient, accountId: string, projectId: string): RepositoryReader {
+export function createRepositoryReader(pool: Pool | PoolClient, accountId: string, projectId: string, snapshotId?: string | null): RepositoryReader {
+  const copyArgs = [accountId, projectId, snapshotId ?? null];
   const live = `NOT EXISTS (
       SELECT 1 FROM object_lifecycle_events e WHERE e.project_id=p.id AND e.object_type='project'
         AND e.object_id=p.id::text AND e.transition='archived'
         AND e.transition_order=(SELECT max(latest.transition_order) FROM object_lifecycle_events latest
           WHERE latest.project_id=p.id AND latest.object_type='project' AND latest.object_id=p.id::text))`;
   const scope = `FROM repository_sources s JOIN projects p ON p.id=s.project_id AND p.account_id=s.account_id
-    JOIN repository_snapshots snapshot ON snapshot.id=s.current_snapshot_id AND snapshot.account_id=s.account_id
+    JOIN repository_snapshots snapshot ON snapshot.id=${snapshotId === undefined ? 'COALESCE($3::uuid, s.current_snapshot_id)' : '$3::uuid'}
+      AND snapshot.source_id=s.id AND snapshot.project_id=p.id AND snapshot.account_id=s.account_id
     WHERE s.account_id=$1 AND s.project_id=$2 AND ${live}`;
   const attachmentFrom = `FROM project_attachments a JOIN projects p ON p.id=a.project_id AND p.account_id=a.account_id
     JOIN repository_contents c ON c.account_id=a.account_id AND c.digest=a.digest`;
   const attachmentWhere = `WHERE a.account_id=$1 AND a.project_id=$2 AND a.status='active' AND ${live}`;
   const attachmentScope = `${attachmentFrom} ${attachmentWhere}`;
   const excluded = async (): Promise<Excluded[] | null> => {
-    const result = await pool.query<{ import_report: { excluded: Excluded[] } }>(`SELECT snapshot.import_report ${scope}`, [accountId, projectId]);
+    const result = await pool.query<{ import_report: { excluded: Excluded[] } }>(`SELECT snapshot.import_report ${scope}`, copyArgs);
     return result.rows[0]?.import_report.excluded ?? null;
   };
   const files = `FROM repository_snapshot_files f JOIN repository_contents c ON c.account_id=f.account_id AND c.digest=f.digest
@@ -76,7 +78,7 @@ export function createRepositoryReader(pool: Pool | PoolClient, accountId: strin
       }
       const omitted = exclusion(entries, args.path);
       if (omitted) return { error: `[escluso: ${omitted.reason}]`, path: args.path };
-      const result = await pool.query<File>(`SELECT f.path, f.kind, f.alias_target_path, c.search_text AS text ${files} AND f.path=$3`, [accountId, projectId, args.path]);
+      const result = await pool.query<File>(`SELECT f.path, f.kind, f.alias_target_path, c.search_text AS text ${files} AND f.path=$4`, [...copyArgs, args.path]);
       const row = result.rows[0];
       file = row ? { path: row.path, ...(row.alias_target_path ? { targetPath: row.alias_target_path } : {}), text: row.text } : undefined;
     }
@@ -113,7 +115,7 @@ export function createRepositoryReader(pool: Pool | PoolClient, accountId: strin
       const prefix = args.path.replace(/\/$/, '');
       const within = (path: string) => (!prefix || path === prefix || path.startsWith(`${prefix}/`)) && (!args.pattern || matchesGlob(path, args.pattern));
       const taken = new Set(attached.map((entry) => entry.path));
-      const result = entries ? await pool.query<Omit<File, 'text'>>(`SELECT f.path, f.kind, f.alias_target_path ${files} ORDER BY f.path`, [accountId, projectId]) : { rows: [] };
+      const result = entries ? await pool.query<Omit<File, 'text'>>(`SELECT f.path, f.kind, f.alias_target_path ${files} ORDER BY f.path`, copyArgs) : { rows: [] };
       return { entries: [
         ...result.rows.filter((file) => !taken.has(file.path) && within(file.path)).map((file) => file.alias_target_path ? `${file.path} → ${file.alias_target_path}` : file.path),
         ...(entries ?? []).filter((entry) => within(entry.path)).map((entry) => `${entry.path} [escluso: ${entry.reason}]`),
@@ -134,9 +136,9 @@ export function createRepositoryReader(pool: Pool | PoolClient, accountId: strin
            CROSS JOIN LATERAL unnest(string_to_array(c.search_text, E'\\n')) WITH ORDINALITY line(text, number)
            WHERE f.account_id=$1 AND f.snapshot_id=(SELECT snapshot.id ${scope}) AND f.kind='file'
              AND NOT EXISTS (SELECT 1 ${attachmentScope} AND a.logical_path=f.path)
-             AND ($4::text IS NULL OR f.path=$4 OR starts_with(f.path, $4 || '/'))
-             AND c.search_text ${operator} $3 AND line.text ${operator} $3
-           ORDER BY f.path, line.number LIMIT 50`, [accountId, projectId, pattern, args.path || null]) : { rows: [] };
+             AND ($5::text IS NULL OR f.path=$5 OR starts_with(f.path, $5 || '/'))
+             AND c.search_text ${operator} $4 AND line.text ${operator} $4
+           ORDER BY f.path, line.number LIMIT 50`, [...copyArgs, pattern, args.path || null]) : { rows: [] };
         const attached = await pool.query<{ path: string; line: string; lineNumber: number; source: AttachmentSource }>(
           `SELECT a.logical_path AS path, line.text AS line, line.number::integer AS "lineNumber",
                   jsonb_build_object('sourceKind', 'attachment', 'attachmentId', a.id, 'digest', a.digest, 'derivation', 'original') AS source
@@ -172,7 +174,7 @@ export function createRepositoryReader(pool: Pool | PoolClient, accountId: strin
       if (omitted) return { status: 'excluded', reference, reason: omitted.reason };
       const result = await pool.query<{ path: string; alias_target_path: string | null; line_count: number }>(
         `SELECT f.path, f.alias_target_path, cardinality(string_to_array(c.search_text, E'\\n')) AS line_count ${files}
-         AND (f.path=$3 OR starts_with(f.path, $3 || '/')) ORDER BY length(f.path) LIMIT 1`, [accountId, projectId, reference.path]);
+         AND (f.path=$4 OR starts_with(f.path, $4 || '/')) ORDER BY length(f.path) LIMIT 1`, [...copyArgs, reference.path]);
       const file = result.rows[0];
       if (!file) return { status: 'not-found', reference };
       const directory = file.path !== reference.path;
@@ -215,12 +217,12 @@ export function createRepositoryReader(pool: Pool | PoolClient, accountId: strin
           citations.push({ path: ATTACHMENTS_FOLDER, kind: 'directory' });
           continue;
         }
-        const snapshot = await pool.query<{ id: string }>(`SELECT snapshot.id ${scope}`, [accountId, projectId]);
+        const snapshot = await pool.query<{ id: string }>(`SELECT snapshot.id ${scope}`, copyArgs);
         const snapshotId = snapshot.rows[0]?.id;
         if (!snapshotId) return { citations: [], error: 'Copia del repository non disponibile. Correggi i riferimenti prima di rispondere.' };
         const citation: CodeCitation = { path: reference.path, snapshotId, kind: checked.kind, ...(checked.targetPath ? { targetPath: checked.targetPath } : {}) };
         if (checked.kind === 'file') {
-          const result = await pool.query<File>(`SELECT f.path, f.kind, f.alias_target_path, c.search_text AS text ${files} AND f.path=$3`, [accountId, projectId, reference.path]);
+          const result = await pool.query<File>(`SELECT f.path, f.kind, f.alias_target_path, c.search_text AS text ${files} AND f.path=$4`, [...copyArgs, reference.path]);
           const file = result.rows[0];
           if (!file) return { citations: [], error: `File ${reference.path} non disponibile. Correggi il riferimento.` };
           Object.assign(citation, excerpt(file.text, reference));

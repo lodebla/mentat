@@ -4,6 +4,7 @@ import type { ExerciseItem } from '@mentat/engine';
 import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL, type ExerciseSelectionRecord } from '@mentat/contract';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { readObjectLifecycleEvent } from './object-lifecycle';
+import { recordStudyActivity } from './study-activity';
 
 /**
  * Transactional contracts for evaluative work.
@@ -285,7 +286,7 @@ export function learnerItem(item: ExerciseItem): JsonObject {
 }
 
 /** The per-phase view of one administration; the same object is published in project events. */
-const SELECTION_FIELDS = ['policyVersion', 'targetId', 'targetRevision', 'level', 'recentEvidenceIds', 'learnerRequest', 'requestedBand', 'availability', 'ruleApplied', 'notes', 'candidateItemId', 'candidatePoolItemVersion', 'selectedBand', 'recallDue', 'hardCeiling'] as const;
+const SELECTION_FIELDS = ['policyVersion', 'targetId', 'targetRevision', 'level', 'recentEvidenceIds', 'learnerRequest', 'requestedBand', 'availability', 'ruleApplied', 'notes', 'candidateItemId', 'candidatePoolItemVersion', 'selectedBand'] as const;
 /** The stored decision as the public view shows it: its audit fields only (a decision of an older policy version may carry the chosen item itself). */
 function selectionRecordView(decision: Record<string, unknown>): ExerciseSelectionRecord {
   return Object.fromEntries(SELECTION_FIELDS.filter((field) => decision[field] !== undefined).map((field) => [field, decision[field]])) as ExerciseSelectionRecord;
@@ -437,6 +438,11 @@ export async function recordExerciseAnswer(
     causedBy: input.commandId,
     refs: { exerciseId: exercise.id, workId, evaluationRunId: runId },
     data: view,
+  });
+  // A saved answer, «Non lo so» included, is effective study: a lampo or review answer takes the same path.
+  await recordStudyActivity(client, {
+    projectId: input.projectId, sessionId: exercise.session_id, commandId: input.commandId, kind: 'exercise_answered',
+    targetIds: [exercise.target_id], refs: { exerciseId: exercise.id }, now: input.now,
   });
   return { workId, runId, seq };
 }

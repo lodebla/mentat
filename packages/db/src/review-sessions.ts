@@ -4,12 +4,12 @@ import { reviewPlanDay } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, reserveReviewSeconds, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { administerExerciseInTransaction } from './exercise-administration';
 import { answerDontKnowForSwitch, lockActiveSessionForSwitch, readProjectSessionFocus, suspendLearningSession } from './learning-sessions';
-import { ensureReviewPlan, publicReviewItem, readCurrentReviewPlan, readCurrentReviewPlanVersion, readReviewBudgetSeconds, type ReviewPlanSettings, type StoredReviewItem } from './review-plan';
+import { ensureReviewPlan, publicReviewItem, readCurrentReviewPlan, readCurrentReviewPlanVersion, readReviewBudgetSeconds, reviewSessionSummary, type ReviewPlanSettings, type StoredReviewItem } from './review-plan';
 
 type Queryable = Pool | PoolClient;
 type JsonObject = Record<string, unknown>;
 
-interface ReviewRow {
+export interface ReviewRow {
   id: string;
   project_id: string;
   plan_day: string;
@@ -21,10 +21,14 @@ interface ReviewRow {
   session_id: string | null;
   interrupted_session_id: string | null;
   end_reason: 'plan_completed' | 'no_item_fits' | null;
+  mode: 'ordinary' | 'quick' | 'voluntary';
+  budget_seconds: number | null;
+  budget_exceeded: boolean;
+  parent_review_id: string | null;
 }
 
-const reviewColumns = `id, project_id, plan_day::text AS plan_day, status, items, estimated_seconds, version, position, session_id,
-  interrupted_session_id, end_reason`;
+export const reviewColumns = `id, project_id, plan_day::text AS plan_day, status, items, estimated_seconds, version, position, session_id,
+  interrupted_session_id, end_reason, mode, budget_seconds, budget_exceeded, parent_review_id`;
 
 type ExerciseView = JsonObject & { exerciseId: string; targetId: string; targetRevision: string; phase: string; contestation?: unknown; evidence?: { recallOutcome?: string | null } };
 
@@ -62,6 +66,7 @@ async function buildReviewView(client: Queryable, review: ReviewRow): Promise<Js
   return {
     reviewId: review.id,
     sessionId: review.session_id,
+    mode: review.mode,
     planDay: review.plan_day,
     status: review.status,
     version: Number(review.version),
@@ -88,13 +93,15 @@ export async function readProjectReviewView(client: Queryable, projectId: string
   return review.rows[0] ? buildReviewView(client, review.rows[0]) : null;
 }
 
-async function lockReview(client: PoolClient, reviewId: string): Promise<ReviewRow | null> {
+export async function lockReview(client: PoolClient, reviewId: string): Promise<ReviewRow | null> {
   return (await client.query<ReviewRow>(`SELECT ${reviewColumns} FROM reviews WHERE id = $1 FOR UPDATE`, [reviewId])).rows[0] ?? null;
 }
 
 /**
  * Administers the first planned item from `fromIndex` that Exercises can serve now within the time the review still holds; an item
- * without an eligible item that fits is left undone. Returns the index administered, or null when nothing fits any more.
+ * without an eligible item that fits is left undone, and so is a target another review session of the project still has shown or in
+ * evaluation (checked under the project's lock: a target is never in two review sessions at once). Returns the index administered, or
+ * null when nothing fits any more.
  */
 async function administerNextItem(scope: CommandScope, review: ReviewRow, sessionId: string, fromIndex: number): Promise<{ index: number; exerciseId: string } | null> {
   const spent = await scope.client.query<{ seconds: number }>(
@@ -104,6 +111,14 @@ async function administerNextItem(scope: CommandScope, review: ReviewRow, sessio
   for (let index = fromIndex; index < review.items.length; index++) {
     const item = review.items[index]!;
     if (remaining <= 0) break;
+    const engaged = await scope.client.query(
+      `SELECT 1 FROM exercise_administrations a
+       WHERE a.project_id = $1 AND a.target_id = $2 AND a.session_id IS DISTINCT FROM $3
+         AND EXISTS (SELECT 1 FROM learning_sessions s WHERE s.id = a.session_id AND s.kind = 'review')
+         AND (a.evaluation_status IN ('awaiting_answer', 'pending') OR EXISTS (SELECT 1 FROM exercise_evaluation_runs r WHERE r.exercise_id = a.id AND r.status = 'active'))
+       LIMIT 1`, [scope.projectId, item.targetId, sessionId],
+    );
+    if (engaged.rowCount) continue;
     const outcome = await administerExerciseInTransaction(scope, {
       accountId: scope.accountId, projectId: scope.projectId, commandId: scope.commandId, targetId: item.targetId, level: item.level,
       now: scope.now, sessionId, review: { maxDurationSeconds: remaining, targetRevision: item.targetRevision }, causedBy: scope.commandId,
@@ -115,7 +130,7 @@ async function administerNextItem(scope: CommandScope, review: ReviewRow, sessio
 }
 
 /** Moves the review to its next item, or closes it: the end of the plan, or no eligible item fitting the time left. */
-async function advanceReview(scope: CommandScope, review: ReviewRow, sessionId: string, fromIndex: number): Promise<{ readonly exerciseId: string | null; readonly completed: boolean }> {
+export async function advanceReview(scope: CommandScope, review: ReviewRow, sessionId: string, fromIndex: number): Promise<{ readonly exerciseId: string | null; readonly completed: boolean }> {
   const next = await administerNextItem(scope, review, sessionId, fromIndex);
   if (next) {
     await scope.client.query('UPDATE reviews SET position = $2, version = version + 1 WHERE id = $1', [review.id, next.index + 1]);
@@ -134,7 +149,7 @@ async function advanceReview(scope: CommandScope, review: ReviewRow, sessionId: 
   return { exerciseId: null, completed: true };
 }
 
-async function appendReviewEvent(scope: CommandScope, reviewId: string, type: 'review_started' | 'review_advanced' | 'review_completed', refs: Record<string, string>) {
+export async function appendReviewEvent(scope: CommandScope, reviewId: string, type: 'review_started' | 'review_advanced' | 'review_completed', refs: Record<string, string>) {
   const review = await lockReview(scope.client, reviewId);
   const view = review ? await buildReviewView(scope.client, review) : null;
   if (!view) throw new Error('The review disappeared while recording its progress.');
@@ -144,9 +159,19 @@ async function appendReviewEvent(scope: CommandScope, reviewId: string, type: 'r
   });
 }
 
+/** The persistent fact of a session started: the ordinary plan's start, the quick session's, or a voluntary continuation's. */
+export async function appendReviewSessionFact(scope: CommandScope, reviewId: string, type: 'review_session_started' | 'review_continuation_started', refs: Record<string, string>) {
+  const summary = await reviewSessionSummary(scope.client, reviewId);
+  if (!summary) throw new Error('The review session disappeared while recording its start.');
+  return appendProjectEvent(scope.client, {
+    projectId: scope.projectId, sessionId: String(summary.sessionId), type, now: scope.now, causedBy: scope.commandId,
+    refs: { reviewId, sessionId: String(summary.sessionId), ...refs }, data: { ...summary, status: 'active' },
+  });
+}
+
 /** Records the outcome of a start that touched the review (a switch, a new session) and its receipt. */
-async function completeStart(scope: CommandScope, refs: Record<string, string>, seq: number, queueWorkId: string | null): Promise<CommandOutcome> {
-  const receipt = completedReceipt(scope, refs, seq);
+export async function completeStart(scope: CommandScope, refs: Record<string, string>, seq: number, queueWorkId: string | null, extra: JsonObject = {}): Promise<CommandOutcome> {
+  const receipt = { ...completedReceipt(scope, refs, seq), ...extra };
   await storeCommand(scope, receipt, seq, null);
   return { kind: 'completed', receipt, queueWorkId };
 }
@@ -171,7 +196,7 @@ export async function startReview(
     // The day of the plan the learner sees: a start that read the clock before midnight acts on the plan published since.
     const planDay = (await readCurrentReviewPlan(client, input.accountId))?.planDay ?? reviewPlanDay(input.now, null).planDay;
     const taken = (await client.query<ReviewRow>(
-      `SELECT ${reviewColumns} FROM reviews WHERE project_id = $1 AND plan_day = $2::date AND status IN ('started', 'completed') FOR UPDATE`, [input.projectId, planDay],
+      `SELECT ${reviewColumns} FROM reviews WHERE project_id = $1 AND plan_day = $2::date AND mode = 'ordinary' AND status IN ('started', 'completed') FOR UPDATE`, [input.projectId, planDay],
     )).rows[0];
     if (taken?.status === 'completed') {
       return { kind: 'conflict', conflictType: 'review_completed', factId: taken.id, message: 'Today’s review of this project is done.' };
@@ -220,8 +245,9 @@ export async function startReview(
     await client.query('UPDATE projects SET activation_version = $2 WHERE id = $1', [input.projectId, activationVersion]);
     // «Riprendi la sessione su X» offers the study session the review interrupted.
     await client.query(
-      'UPDATE reviews SET session_id = $2, interrupted_session_id = $3, reservation_id = $4 WHERE id = $1',
-      [proposal.id, sessionId, previous?.kind === 'study' ? previous.id : null, reserved?.reservationId ?? null],
+      `UPDATE reviews SET session_id = $2, interrupted_session_id = $3, reservation_id = $4,
+         budget_seconds = (SELECT budget_seconds FROM review_plans WHERE account_id = $5 AND version = $6) WHERE id = $1`,
+      [proposal.id, sessionId, previous?.kind === 'study' ? previous.id : null, reserved?.reservationId ?? null, input.accountId, version],
     );
     const switchRefs = { projectId: input.projectId, sessionId, ...(previous ? { previousSessionId: previous.id } : {}) };
     await appendProjectEvent(client, {
@@ -231,6 +257,7 @@ export async function startReview(
     const review = (await lockReview(client, proposal.id))!;
     const advanced = await advanceReview(scope, review, sessionId, 0);
     const started = await appendReviewEvent(scope, proposal.id, 'review_started', advanced.exerciseId ? { exerciseId: advanced.exerciseId } : {});
+    await appendReviewSessionFact(scope, proposal.id, 'review_session_started', advanced.exerciseId ? { exerciseId: advanced.exerciseId } : {});
     if (advanced.completed) await appendReviewEvent(scope, proposal.id, 'review_completed', {});
     return completeStart(scope, {
       reviewId: proposal.id, sessionId, ...(advanced.exerciseId ? { exerciseId: advanced.exerciseId } : {}), ...(previous ? { previousSessionId: previous.id } : {}),
@@ -239,7 +266,7 @@ export async function startReview(
 }
 
 /** The review already started today: its session again, through the same switch; nothing new when it is already the active one. */
-async function reopenReview(scope: CommandScope, review: ReviewRow, sessionId: string, dontKnowExerciseId: string | undefined): Promise<CommandOutcome> {
+export async function reopenReview(scope: CommandScope, review: ReviewRow, sessionId: string, dontKnowExerciseId: string | undefined, extra: JsonObject = {}): Promise<CommandOutcome> {
   const { client } = scope;
   const session = await client.query<{ status: 'active' | 'suspended' }>('SELECT status FROM learning_sessions WHERE id = $1 FOR UPDATE', [sessionId]);
   if (session.rows[0]?.status === 'active') {
@@ -247,7 +274,7 @@ async function reopenReview(scope: CommandScope, review: ReviewRow, sessionId: s
     const startedFact = await client.query<{ seq: number }>(
       "SELECT seq FROM project_events WHERE project_id = $1 AND event_type = 'review_started' AND refs->>'reviewId' = $2 ORDER BY seq LIMIT 1", [scope.projectId, review.id],
     );
-    return completeStart(scope, { reviewId: review.id, sessionId }, Number(startedFact.rows[0]!.seq), null);
+    return completeStart(scope, { reviewId: review.id, sessionId }, Number(startedFact.rows[0]!.seq), null, extra);
   }
   const locked = await lockActiveSessionForSwitch(client, scope.projectId, dontKnowExerciseId);
   if ('conflict' in locked) return locked.conflict;
@@ -272,7 +299,7 @@ async function reopenReview(scope: CommandScope, review: ReviewRow, sessionId: s
     refs: { projectId: scope.projectId, sessionId, ...(locked.previous ? { previousSessionId: locked.previous.id } : {}) },
     data: await readProjectSessionFocus(client, scope.projectId),
   });
-  return completeStart(scope, { reviewId: review.id, sessionId, ...(locked.previous ? { previousSessionId: locked.previous.id } : {}) }, switched.seq, dontKnowWorkId);
+  return completeStart(scope, { reviewId: review.id, sessionId, ...(locked.previous ? { previousSessionId: locked.previous.id } : {}) }, switched.seq, dontKnowWorkId, extra);
 }
 
 /** «Prossimo ripasso»: the next planned item once the current one is answered, or the end of the review. */

@@ -1,12 +1,15 @@
 export { fixedClock, systemClock } from './clock';
 export type { Clock } from './clock';
+export { decideExplainAgain } from './explain-again';
+export type { ExplainAgainDecision, ExplainAgainInput, TrialSource } from './explain-again';
 export { orderReviewQueue, planReviewQueue, planWithinBudget } from './budget';
 export type { BudgetCandidate, BudgetPlan, OrderedReviewCandidate, ReviewQueueCandidate } from './budget';
-export { composeReviewPlan, DEFAULT_REVIEW_DURATION_MINUTES, REVIEW_PLAN_RULES_VERSION, reviewPlanDay } from './review-plan';
-export type { ComposedReviewPlan, ComposeReviewPlanInput, ReviewNeedFact, ReviewPlanCandidate, ReviewPlanItem, ReviewReason } from './review-plan';
-export { calculateReturnPlan, RETURN_PLAN_VERSION } from './pause';
+export { composeReviewPlan, DEFAULT_REVIEW_DURATION_MINUTES, QUICK_REVIEW_SECONDS, REVIEW_PLAN_RULES_VERSION, reviewPlanDay, selectContinuationReview, selectQuickReview } from './review-plan';
+export type { ComposedReviewPlan, ComposeReviewPlanInput, ReviewNeedFact, ReviewPlanCandidate, ReviewPlanItem, ReviewReason, ReviewSelection } from './review-plan';
+export { calculateReturnPlan, classifyPause, RETURN_PLAN_VERSION } from './pause';
 export type {
   CalculateReturnPlanInput,
+  PauseState,
   ReturnPlanDecision,
   ReturnPlanTargetReason,
 } from './pause';
@@ -95,14 +98,15 @@ export { attachmentPlaceholder, planCompaction, renderSummaryText, summaryProse 
 export type { CompactionEntry, RelevanceNote, SummaryAttachment, SummaryAttachmentStatus, SummaryKind } from './context-summary';
 export { historyExcerpt, searchTerms } from './history-search';
 export { compareRepositoryCodeRef, validateRepositoryCodeRef } from './repository-references';
-export type { CodeRef, CodeRefComparison, CodeRefValidation } from './repository-references';
-export { calculateRoadmapPatch, performanceConcepts, validateRoadmap } from './roadmap';
+export type { CodeRef, CodeRefComparison, CodeRefValidation, RepositoryReferenceSnapshot } from './repository-references';
+export { calculateRoadmapPatch, performanceConcepts, renewCodeLinkedTargets, validateRoadmap } from './roadmap';
 export { layoutRoadmapMap } from './roadmap-map';
 export type { MapConcept } from './roadmap-map';
 export type {
   ArchivedRoadmapConcept,
   ArchivedRoadmapTarget,
   CalculateRoadmapPatchInput,
+  CodeLinkedRenewal,
   RoadmapCodeRefFact,
   RoadmapConceptDraft,
   RoadmapIssue,
@@ -256,18 +260,21 @@ export type {
   TutorTurnMode,
   TutorTurnState,
 } from './tutor-turn';
-export { decideReminder, DEFAULT_REMINDER_LIMITS } from './reminders';
-export type { ReminderChannel, ReminderDecision, ReminderInput, ReminderLimits } from './reminders';
+export { isExplicitNextNodeRequest, recommendedNextNodes } from './tutor-next';
+export { decideReminder, DEFAULT_REMINDER_LIMITS, reminderMessage } from './reminders';
+export type { ReminderChannel, ReminderDecision, ReminderInput, ReminderLimits, ReminderMessageInput } from './reminders';
 export { aggregateCosts, costOfInvocation } from './invocation-cost';
 export type { CatalogPrice, CostAggregate, CostProvenance, InvocationCost, InvocationCostInput, TokenUsage } from './invocation-cost';
 export { memoryChronology, RETENTION_WINDOWS } from './retention';
 export type { MemoryEvidence, MemoryStep, RetentionCounts, RetentionWindowBounds } from './retention';
-export { calculateProgressReading, MEASURE_DEFINITIONS } from './progress-reading';
+export { calculateProgressReading, MEASURE_DEFINITIONS, UnsupportedPeriodError } from './progress-reading';
 export type { Measure, MeasureContext, MeasureDeclaration, MeasureDefinition, ProgressReading, ProgressReadingInput, ReadingObservation, RecallObservation, RetentionWindowReading } from './progress-reading';
 export { eloRatingStatus, explainEloAdministration } from './elo-explanation';
-export { explainSelection } from './selection-explanation';
+export { explainSelection, normalizeStoredSelection } from './selection-explanation';
 export type { SelectionExplainable, SelectionExplanation, SelectionStep, SelectionStepKind } from './selection-explanation';
 export type { EloAdministrationFact, EloAdministrationRow, EloAdministrationState, EloRatingStatus, EloUpdateView } from './elo-explanation';
+export { costOfRecordedCall, summariseProjectCosts } from './session-costs';
+export type { CallCostView, CallTokens, CostAccessMode, CostBreakdown, ModelUse, ProjectCosts, RecordedCall, RoleCost, SessionCost, TokenTotals } from './session-costs';
 export { poolSignal } from './pool-signals';
 export type { PoolItemObservation, PoolSignal, PoolSignalThresholds } from './pool-signals';
 export { calibrationCaseOf, compareEloPredictions, DEFAULT_MIN_CALIBRATION_SAMPLE, ELO_CALIBRATION_VERSION } from './elo-calibration';

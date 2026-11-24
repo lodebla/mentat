@@ -205,7 +205,8 @@ describe('V03 acceptance: one daily review plan within the learner budget, versi
     const plan = await planOf();
     expect(plan.totalEstimatedSeconds).toBeLessThanOrEqual(plan.budgetSeconds);
     // Computing the plan moves no due date, last answer or memory.
-    expect(await memoryOf(id)).toEqual(memoryBefore);
+    // V04: a new plan version is a fact of the project's history, so the log position moves; the memory it holds does not.
+    expect((await memoryOf(id) as { memory: unknown }).memory).toEqual((memoryBefore as { memory: unknown }).memory);
 
     const command = { commandId: newCommandId(), expectedPlanVersion: plan.version };
     const first = await startReview(id, command);

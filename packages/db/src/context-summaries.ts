@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Client, type Pool, type PoolClient } from 'pg';
+import { appendProjectEvent } from './assessment';
 import type { CompactionEntry, SummaryAttachment, SummaryAttachmentStatus, SummaryKind } from '@mentat/engine';
 
 type Queryable = Pool | PoolClient;
@@ -137,7 +138,8 @@ export async function readSummarySources(client: Queryable, input: { projectId: 
   const cited = await readAttachmentsById(client, input.projectId, [...new Set(entries.rows.flatMap((row) => citedAttachmentIds(row.citations)))]);
   const blocks = ids.length === 0 ? [] : (await client.query<{ entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { choice?: number } | null }>(
     `SELECT b.entry_id, b.type, b.content, b.semantic_summary, e.value FROM tutor_blocks b
-     LEFT JOIN LATERAL (SELECT value FROM artifact_events WHERE artifact_id = b.id ORDER BY version DESC LIMIT 1) e ON true
+     LEFT JOIN LATERAL (SELECT value FROM artifact_events WHERE artifact_id = b.id AND kind = 'prediction_chosen'
+       AND presentation_session_id = b.session_id ORDER BY version DESC LIMIT 1) e ON true
      WHERE b.entry_id = ANY($1::uuid[]) ORDER BY b.id`, [ids])).rows;
   return entries.rows.map((row) => {
     const own = attachments.get(row.id) ?? [];
@@ -222,6 +224,8 @@ export interface SummaryAttemptRecord {
   readonly accountId: string;
   readonly projectId: string;
   readonly kind: SummaryKind;
+  /** The session of a compaction or continuity attempt; `null` for the chat summary of the whole project. */
+  readonly sessionId: string | null;
   readonly attemptNumber: number;
   readonly modelConfigId: string | null;
   readonly outcome: 'stored' | 'discarded' | 'failed' | 'unavailable';
@@ -233,12 +237,36 @@ export interface SummaryAttemptRecord {
   readonly costProvenance?: string | null;
 }
 
-/** Diagnostic fact about one generation attempt; a project deleted meanwhile takes it along with the rest. */
-export async function recordSummaryAttempt(pool: Pool, record: SummaryAttemptRecord): Promise<void> {
-  await pool.query(
-    `INSERT INTO context_summary_attempts (id, account_id, project_id, kind, attempt_number, model_config_id, outcome, failure, started_at, duration_ms, token_usage, cost_usd, cost_provenance)
-     SELECT $1::uuid, $2::uuid, p.id, $4::text, $5::integer, $6::text, $7::text, $8::text, $9::timestamptz, $10::integer, $11::jsonb, $12::numeric, $13::text FROM projects p WHERE p.id = $3::uuid AND p.account_id = $2::uuid`,
-    [randomUUID(), record.accountId, record.projectId, record.kind, record.attemptNumber, record.modelConfigId, record.outcome, record.failure ?? null, record.startedAt, record.durationMs,
-      record.tokenUsage ? JSON.stringify(record.tokenUsage) : null, record.costUsd ?? null, record.costProvenance ?? null],
-  );
+/**
+ * Diagnostic fact about one generation attempt; a project deleted meanwhile takes it along with the rest, and so does a session erased meanwhile: the insert runs under
+ * the lock of the project the erasure takes (the session is deleted, and its attempts with it, after this commits), and nothing is recorded if the erasure already ran. An attempt that has a
+ * cost to read also publishes it as a fact (`costs_updated`), because nothing else tells an open tab that the consumption of the session changed.
+ */
+export async function recordSummaryAttempt(pool: Pool, record: SummaryAttemptRecord & { readonly recordedAt: Date }): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // The lock of the project comes first, as in the erasure (project, then its rows): the session is read under it, so the erasure either ran before (nothing is recorded) or runs after
+    // this commits and takes the attempt with the session.
+    const project = await client.query('SELECT id FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [record.projectId, record.accountId]);
+    const session = record.sessionId === null ? null : await client.query('SELECT 1 FROM learning_sessions WHERE id = $1 AND project_id = $2', [record.sessionId, record.projectId]);
+    if (project.rowCount === 0 || (session && session.rowCount === 0)) { await client.query('ROLLBACK'); return; }
+    const inserted = await client.query(
+      `INSERT INTO context_summary_attempts (id, account_id, project_id, kind, attempt_number, model_config_id, outcome, failure, started_at, duration_ms, token_usage, cost_usd, cost_provenance, session_id)
+       SELECT $1::uuid, $2::uuid, p.id, $4::text, $5::integer, $6::text, $7::text, $8::text, $9::timestamptz, $10::integer, $11::jsonb, $12::numeric, $13::text, $14::uuid FROM projects p WHERE p.id = $3::uuid AND p.account_id = $2::uuid`,
+      [randomUUID(), record.accountId, record.projectId, record.kind, record.attemptNumber, record.modelConfigId, record.outcome, record.failure ?? null, record.startedAt, record.durationMs,
+        record.tokenUsage ? JSON.stringify(record.tokenUsage) : null, record.costUsd ?? null, record.costProvenance ?? null, record.sessionId]);
+    if (inserted.rowCount === 1 && record.outcome !== 'unavailable') {
+      await appendProjectEvent(client, {
+        projectId: record.projectId, sessionId: record.sessionId, type: 'costs_updated', now: record.recordedAt, refs: { projectId: record.projectId, ...(record.sessionId ? { sessionId: record.sessionId } : {}) },
+        data: { sessionId: record.sessionId },
+      });
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
 }

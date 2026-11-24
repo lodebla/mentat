@@ -327,7 +327,7 @@ describe('FIXV03: the corrections of the V03 review', () => {
         };
       },
     });
-    const view = await readReviewPlanView(pausing(database.pool), accountId) as unknown as ReviewPlanView;
+    const view = await readReviewPlanView(pausing(database.pool), accountId, now) as unknown as ReviewPlanView;
     expect(published).toBe(before.version + 1);
     // Whichever version it shows, it shows that version's proposal.
     expect(proposals(view)).toEqual([{ projectId, targetIds: ['t1', 't2'] }]);

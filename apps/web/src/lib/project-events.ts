@@ -31,13 +31,57 @@ function withSessionKinds(sessions: unknown): unknown {
 }
 
 /** A stored payload in the current contract: the sessions of a switch, and those of every project snapshot copy, get their kind. */
-function currentEventData(type: string, data: Record<string, unknown>): Record<string, unknown> {
-  const focus = data.focus;
+function withSessionKindsIn(type: string, data: unknown): unknown {
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return data;
+  const focus = 'focus' in data ? data.focus : undefined;
   return {
     ...data,
     ...(type === 'session_switched' && 'sessions' in data ? { sessions: withSessionKinds(data.sessions) } : {}),
     ...(focus && typeof focus === 'object' && 'sessions' in focus ? { focus: { ...focus, sessions: withSessionKinds(focus.sessions) } } : {}),
   };
+}
+
+const REMOVED_SELECTION_FIELDS = ['recallDue', 'hardCeiling'];
+
+/**
+ * Facts stored before the public selection record dropped the recall and the ceiling still carry them (the tester reads them from the
+ * stored decision now): they are read without, wherever an exercise view sits in the fact, so the history and the stream stay readable.
+ */
+function withoutRemovedSelectionFields(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    const items = value.map(withoutRemovedSelectionFields);
+    return items.some((item, index) => item !== value[index]) ? items : value;
+  }
+  if (value === null || typeof value !== 'object') return value;
+  let changed = false;
+  const entries = Object.entries(value).map(([key, entry]): [string, unknown] => {
+    let next = withoutRemovedSelectionFields(entry);
+    if (key === 'selection' && next !== null && typeof next === 'object' && !Array.isArray(next) && REMOVED_SELECTION_FIELDS.some((field) => field in (next as object))) {
+      next = Object.fromEntries(Object.entries(next).filter(([field]) => !REMOVED_SELECTION_FIELDS.includes(field)));
+    }
+    if (next !== entry) changed = true;
+    return [key, next];
+  });
+  return changed ? Object.fromEntries(entries) : value;
+}
+
+const REVIEW_VIEW_EVENT_TYPES = ['review_started', 'review_advanced', 'review_completed'];
+
+/** A review session view recorded before V04 has no mode: every review was then the ordinary one. */
+function withReviewMode(view: unknown): unknown {
+  if (view === null || typeof view !== 'object' || Array.isArray(view) || 'mode' in view || !('reviewId' in view) || !('planDay' in view)) return view;
+  return { ...view, mode: 'ordinary' };
+}
+
+/**
+ * Review facts and stored snapshots written before V04 carry the review session without `mode`: they are read as the ordinary review
+ * they were, at the top of a review fact and under `review` in a snapshot, so the history and the stream stay readable.
+ */
+function withHistoricalReviewMode(type: string, data: unknown): unknown {
+  if (REVIEW_VIEW_EVENT_TYPES.includes(type)) return withReviewMode(data);
+  if (data === null || typeof data !== 'object' || Array.isArray(data) || !('review' in data)) return data;
+  const review = withReviewMode(data.review);
+  return review === data.review ? data : { ...data, review };
 }
 
 export function projectEventFromRow(row: ProjectEventRow): ProjectEvent | null {
@@ -53,7 +97,7 @@ export function projectEventFromRow(row: ProjectEventRow): ProjectEvent | null {
     ...(row.caused_by ? { causedBy: row.caused_by } : {}),
     refs: row.refs,
     ...(row.support_deleted ? { supportDeletionNote: 'supporto cancellato su richiesta' } : {}),
-    data: currentEventData(row.event_type, row.data),
+    data: withHistoricalReviewMode(row.event_type, withSessionKindsIn(row.event_type, withoutRemovedSelectionFields(row.data))),
   };
   return Value.Check(ProjectEventSchema, event) ? (event as ProjectEvent) : null;
 }

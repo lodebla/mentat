@@ -65,6 +65,7 @@ export interface ReadingObservation extends MemoryEvidence {
   /** Answered in a pretest or a test-out: in an assessment run or in a direct `testOut` administration. */
   readonly assessment: boolean;
   readonly exerciseType: string | null;
+  readonly repositorySnapshotId?: string | null;
   readonly reviewerVersion: string | null;
   /** Model configuration of the reviewer run that produced this evidence, if a model reviewed it. */
   readonly modelConfigId: string | null;
@@ -124,6 +125,8 @@ export interface MeasureContext {
   readonly domain: string;
   readonly roadmapVersions: readonly string[];
   readonly targetRevisions: readonly { readonly targetId: string; readonly revision: string; readonly requiredLevel: number }[];
+  /** Copies cited by the measured exercises, not whatever copy is current when the reading is requested. */
+  readonly repositorySnapshotIds?: readonly string[];
   readonly exerciseTypes: readonly string[];
   readonly reviewerVersions: readonly string[];
   readonly policyVersions: readonly string[];
@@ -165,11 +168,13 @@ export type VelocityReading = MeasureDeclaration & {
   readonly weeks: readonly { readonly weekStart: string; readonly learnedTargets: number; readonly learnedConcepts: number }[];
   readonly firstMilestone: {
     readonly completed: {
+      /** Every first milestone of the period, measurable or not: the cases below are the ones whose attempts can be counted. */
+      readonly firstMilestones: number;
       /** Targets learned along the path with a real attempt observed: the sample of the medians. */
       readonly sampleSize: number;
       readonly medianAttempts: number | null;
       readonly medianCalendarDays: number | null;
-      /** Targets whose first milestone was shown by a pretest or a test-out: knowledge the learner already had, outside the medians. */
+      /** First milestones shown by a pretest or a test-out, with or without a measurable attempt: knowledge the learner already had, outside the medians. */
       readonly demonstrated: number;
       /** Milestones with no real attempt observed (the facts of the attempt are gone): not measured, never zero attempts. */
       readonly unmeasured: { readonly count: number; readonly description: string };
@@ -347,10 +352,12 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
   const observed = input.observations.filter(({ answeredAt }) => inPeriod(answeredAt, period));
   const targetRevisions = new Map(inForce.flatMap(({ roadmap: version }) => version.targets)
     .map((target) => [`${target.id}\u0000${target.revision}\u0000${target.requiredLevel}`, { targetId: target.id, revision: target.revision, requiredLevel: target.requiredLevel }] as const));
+  const repositorySnapshotIds = distinct(observed.map(({ repositorySnapshotId }) => repositorySnapshotId ?? null));
   const context: MeasureContext = {
     domain: input.domain,
     roadmapVersions: [...new Set(inForce.map(({ roadmap: version }) => version.version))],
     targetRevisions: [...targetRevisions.values()],
+    ...(repositorySnapshotIds.length ? { repositorySnapshotIds } : {}),
     exerciseTypes: distinct(observed.map(({ exerciseType }) => exerciseType)),
     reviewerVersions: distinct(observed.map(({ reviewerVersion }) => reviewerVersion)),
     policyVersions: distinct(observed.map(({ policyVersion }) => policyVersion)),
@@ -444,9 +451,28 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
     return [{ ...declaration(definition), context: { ...context, targetRevisions: [...named.values()] }, ...counts, denominator: { description: definition.denominator, value: counts.sampleSize } }];
   });
   const speedDefinition = definitions.find(({ id }) => id === 'learning_speed') ?? MEASURE_DEFINITIONS.find(({ id }) => id === 'learning_speed')!;
+  const { speed, counted } = learningSpeed({ input, definition: speedDefinition, from: measurableFrom(speedDefinition), history, inForce, periodTargetIds, assessmentEvidence });
+  // The context names the attempts the counts are made of too, also those before the period: their types, versions and revisions. It adds no
+  // roadmap version: the versions in force in the period are still the only ones it names.
+  const countedRevisions = counted.flatMap(({ targetId, targetRevision: revision }) => {
+    const requiredLevel = requiredLevels.get(revisionKey(targetId, revision));
+    return requiredLevel === undefined ? [] : [{ targetId, revision, requiredLevel }];
+  });
+  const speedRevisions = new Map([...context.targetRevisions, ...countedRevisions].map((entry) => [`${revisionKey(entry.targetId, entry.revision)}\u0000${entry.requiredLevel}`, entry] as const));
+  const speedSnapshots = distinct([...repositorySnapshotIds, ...counted.map(({ repositorySnapshotId }) => repositorySnapshotId ?? null)]);
   const velocity: VelocityReading = {
-    ...declaration(speedDefinition), domain: input.domain,
-    ...learningSpeed({ input, definition: speedDefinition, from: measurableFrom(speedDefinition), history, inForce, periodTargetIds, assessmentEvidence }),
+    ...declaration(speedDefinition),
+    context: {
+      ...context,
+      targetRevisions: [...speedRevisions.values()],
+      ...(speedSnapshots.length ? { repositorySnapshotIds: speedSnapshots } : {}),
+      exerciseTypes: distinct([...context.exerciseTypes, ...counted.map(({ exerciseType }) => exerciseType)]),
+      reviewerVersions: distinct([...context.reviewerVersions, ...counted.map(({ reviewerVersion }) => reviewerVersion)]),
+      policyVersions: distinct([...context.policyVersions, ...counted.map(({ policyVersion }) => policyVersion)]),
+      engineVersions: distinct([...context.engineVersions, ...counted.map(({ engineVersion }) => engineVersion)]),
+      modelConfigIds: distinct([...context.modelConfigIds, ...counted.map(({ modelConfigId }) => modelConfigId)]),
+    },
+    domain: input.domain, ...speed,
   };
   const retentionFrom = retentionWindows.map((window) => window.period.measurableFrom).sort()[0] ?? period.from;
 
@@ -469,6 +495,16 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
 }
 
 const WEEK_MS = 7 * DAY_MS;
+/** The longest period a reading builds its weeks for: ten years. A longer one is a mistake of the request, not a reading. */
+const MAX_PERIOD_DAYS = 3660;
+
+/** The period asked for is longer than the reading supports. */
+export class UnsupportedPeriodError extends Error {
+  constructor(readonly maxDays: number) {
+    super(`The period is longer than ${maxDays} days.`);
+    this.name = 'UnsupportedPeriodError';
+  }
+}
 /** The Monday (UTC) of the calendar week an instant falls in, as a date. */
 function weekStartOf(instant: string): string {
   const date = new Date(instant);
@@ -494,13 +530,14 @@ const TIME_LABEL = 'Tempo di calendario fra due istanti, descrittivo: dal primo 
 function learningSpeed(args: {
   input: ProgressReadingInput; definition: MeasureDefinition; from: string; inForce: readonly VersionInForce[]; periodTargetIds: readonly string[]; assessmentEvidence: ReadonlySet<string>;
   history: { readonly targets: readonly { targetId: string; learnedAt: string; revision: string; origin: 'path' | 'demonstrated' }[]; readonly concepts: readonly { conceptId: string; learnedAt: string }[] };
-}): Omit<VelocityReading, keyof MeasureDeclaration | 'domain'> {
+}): { readonly speed: Omit<VelocityReading, keyof MeasureDeclaration | 'domain'>; readonly counted: readonly ReadingObservation[] } {
   const { input, history, inForce, from } = args;
   const { period } = input;
-  const attemptsByTarget = new Map<string, string[]>();
+  if (Date.parse(period.to) - Date.parse(from) > MAX_PERIOD_DAYS * DAY_MS) throw new UnsupportedPeriodError(MAX_PERIOD_DAYS);
+  const attemptsByTarget = new Map<string, ReadingObservation[]>();
   for (const observation of [...input.observations].sort((left, right) => left.answeredAt.localeCompare(right.answeredAt))) {
     if (!REAL_ATTEMPT.has(observation.verdict) || observation.validity !== 'active' || observation.answeredAt > period.to) continue;
-    attemptsByTarget.set(observation.targetId, [...(attemptsByTarget.get(observation.targetId) ?? []), observation.answeredAt]);
+    attemptsByTarget.set(observation.targetId, [...(attemptsByTarget.get(observation.targetId) ?? []), observation]);
   }
   const firstOf = <T extends { learnedAt: string }>(facts: readonly T[], key: (fact: T) => string) => {
     const first = new Map<string, T>();
@@ -511,6 +548,8 @@ function learningSpeed(args: {
     return first;
   };
   const targetMilestones = firstOf(history.targets, ({ targetId }) => targetId);
+  // What the concession recorded when the milestone was reached: the concept and the required level of that moment, whatever a later patch moved.
+  const grantedFacts = firstOf(input.targetLearned.filter(({ grantedAt }) => grantedAt <= period.to).map((fact) => ({ ...fact, learnedAt: fact.grantedAt })), ({ targetId }) => targetId);
   const conceptMilestones = firstOf(history.concepts, ({ conceptId }) => conceptId);
   // The versions in force in the period speak first: a later patch does not move a closed period's case to another concept.
   const versions = [...input.replacedRoadmaps.map(({ roadmap }) => roadmap), input.roadmap];
@@ -525,15 +564,22 @@ function learningSpeed(args: {
   const days = (later: string, earlier: string) => (Date.parse(later) - Date.parse(earlier)) / DAY_MS;
 
   const cases: VelocityCase[] = [];
+  const counted: ReadingObservation[] = [];
   let unmeasured = 0;
+  let firstMilestones = 0;
+  let demonstrated = 0;
   for (const [targetId, milestone] of [...targetMilestones].sort(([left], [right]) => left.localeCompare(right))) {
     if (milestone.learnedAt < from) continue;
-    const attempts = (attemptsByTarget.get(targetId) ?? []).filter((at) => at <= milestone.learnedAt);
+    firstMilestones += 1;
+    if (milestone.origin === 'demonstrated') demonstrated += 1;
+    const attempts = (attemptsByTarget.get(targetId) ?? []).filter(({ answeredAt }) => answeredAt <= milestone.learnedAt);
     if (attempts.length === 0) { unmeasured += 1; continue; }
-    const target = definitionOf(targetId, milestone.revision) ?? definitionOf(targetId);
+    counted.push(...attempts);
+    const fact = grantedFacts.get(targetId);
     cases.push({
-      targetId, conceptId: target?.conceptId ?? null, revision: milestone.revision, requiredLevel: target?.requiredLevel ?? null, origin: milestone.origin,
-      firstAttemptAt: attempts[0]!, learnedAt: milestone.learnedAt, attempts: attempts.length, calendarDays: days(milestone.learnedAt, attempts[0]!),
+      targetId, conceptId: fact?.scope.conceptId ?? definitionOf(targetId, milestone.revision)?.conceptId ?? null, revision: milestone.revision,
+      requiredLevel: fact?.requiredLevel ?? definitionOf(targetId, milestone.revision)?.requiredLevel ?? null, origin: milestone.origin,
+      firstAttemptAt: attempts[0]!.answeredAt, learnedAt: milestone.learnedAt, attempts: attempts.length, calendarDays: days(milestone.learnedAt, attempts[0]!.answeredAt),
     });
   }
   cases.sort((left, right) => left.learnedAt.localeCompare(right.learnedAt) || left.targetId.localeCompare(right.targetId));
@@ -542,18 +588,25 @@ function learningSpeed(args: {
   const inProgress = args.periodTargetIds.filter((targetId) => !targetMilestones.has(targetId)).map((targetId): VelocityInProgress => {
     const target = [...inForce].reverse().flatMap(({ roadmap }) => roadmap.targets).find(({ id }) => id === targetId)!;
     const attempts = attemptsByTarget.get(targetId) ?? [];
+    counted.push(...attempts);
     return {
       targetId, conceptId: target.conceptId, revision: target.revision, requiredLevel: target.requiredLevel, attempts: attempts.length, faced: attempts.length > 0,
-      firstAttemptAt: attempts[0] ?? null, calendarDaysSoFar: attempts.length > 0 ? days(period.to, attempts[0]!) : null,
+      firstAttemptAt: attempts[0]?.answeredAt ?? null, calendarDaysSoFar: attempts.length > 0 ? days(period.to, attempts[0]!.answeredAt) : null,
     };
   });
 
-  const weeks: { weekStart: string; learnedTargets: number; learnedConcepts: number }[] = [];
   const inRange = (at: string) => at >= from && at <= period.to;
+  const weekCounts = (facts: ReadonlyMap<string, { learnedAt: string }>) => {
+    const counts = new Map<string, number>();
+    for (const { learnedAt } of facts.values()) if (inRange(learnedAt)) counts.set(weekStartOf(learnedAt), (counts.get(weekStartOf(learnedAt)) ?? 0) + 1);
+    return counts;
+  };
+  const targetWeeks = weekCounts(targetMilestones);
+  const conceptWeeks = weekCounts(conceptMilestones);
+  const weeks: { weekStart: string; learnedTargets: number; learnedConcepts: number }[] = [];
   for (let start = Date.parse(weekStartOf(from)); start <= Date.parse(period.to); start += WEEK_MS) {
     const weekStart = new Date(start).toISOString().slice(0, 10);
-    const inWeek = (at: string) => inRange(at) && weekStartOf(at) === weekStart;
-    weeks.push({ weekStart, learnedTargets: [...targetMilestones.values()].filter(({ learnedAt }) => inWeek(learnedAt)).length, learnedConcepts: [...conceptMilestones.values()].filter(({ learnedAt }) => inWeek(learnedAt)).length });
+    weeks.push({ weekStart, learnedTargets: targetWeeks.get(weekStart) ?? 0, learnedConcepts: conceptWeeks.get(weekStart) ?? 0 });
   }
 
   const first = inForce[0]?.roadmap;
@@ -568,12 +621,12 @@ function learningSpeed(args: {
   const directlyComparable = inForce.length <= 1 || inForce.every(({ roadmap }) => sameStructure(roadmap, first));
   const roadmapVersions = [...new Set(inForce.map(({ roadmap }) => roadmap.version))];
 
-  return {
+  const speed = {
     weeks,
     firstMilestone: {
       completed: {
         sampleSize: path.length, medianAttempts: median(path.map(({ attempts }) => attempts)), medianCalendarDays: median(path.map(({ calendarDays }) => calendarDays)),
-        demonstrated: cases.length - path.length,
+        firstMilestones, demonstrated,
         unmeasured: { count: unmeasured, description: 'Prime milestone senza alcun tentativo reale osservato: non misurate, non a zero tentativi.' },
         cases,
       },
@@ -587,4 +640,5 @@ function learningSpeed(args: {
     },
     timeLabel: TIME_LABEL,
   };
+  return { speed, counted };
 }

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
-import { CodeRefSchema, ModelConfigurationRequestSchema, type CodeCitation } from '@mentat/contract';
+import { CodeRefSchema, ModelConfigurationRequestSchema, type CodeCitation, type RepositoryReferenceChange } from '@mentat/contract';
 import {
   appendProjectEvent, createRepositoryReader, getCurrentProviderDisclosure, isProviderDisclosureAcknowledged, listActiveModelConfigurations, readConversation,
   recordProviderAttemptReceived, updateProviderAttempt, updateProviderAttemptValidation, type DatabaseConnection,
@@ -13,11 +13,19 @@ import { configurationUnavailability, failureMessage, observationForError, readP
 import { ArtifactControlUnavailableError, validateStaticArtifactInChild, type ArtifactValidation } from './artifact-process';
 import { artifactControlCapability } from '../../../packages/instance/src/capabilities';
 import { isRecord } from '../../../packages/artifacts/src/type-guards';
+import { readChangedRepositoryExcerpts } from './repository-reference-update';
+import { downloadChartData, embedChartData, generatorChartSpec } from './chart-data';
+import { readLimits } from '../../../packages/instance/src/limits';
+import { checkChartRules } from '../../../packages/artifacts/src/chart-rules';
 
-const outputSchema = Type.Object({ type: Type.Union([Type.Literal('diagram'), Type.Literal('chart'), Type.Literal('interactive_chart')]), source: Type.String({ minLength: 1 }), semanticSummary: Type.String({ minLength: 1, maxLength: 5000 }), codeRefs: Type.Optional(Type.Array(CodeRefSchema)) }, { additionalProperties: false });
-interface Work { id: string; entry_id: string; session_id: string; project_id: string; account_id: string; type: 'diagram' | 'chart' | 'interactive_chart'; goal: string; citations: CodeCitation[] }
+const DataSourceSchema = Type.Object({ url: Type.String({ minLength: 1, maxLength: 2000 }), format: Type.Union([Type.Literal('csv'), Type.Literal('json')]) }, { additionalProperties: false });
+const outputSchema = Type.Object({ type: Type.Union([Type.Literal('diagram'), Type.Literal('chart'), Type.Literal('interactive_chart')]), source: Type.String({ minLength: 1 }), semanticSummary: Type.String({ minLength: 1, maxLength: 5000 }), codeRefs: Type.Optional(Type.Array(CodeRefSchema)), dataSource: Type.Optional(DataSourceSchema) }, { additionalProperties: false });
+interface Work { id: string; entry_id: string; session_id: string; project_id: string; account_id: string; type: 'diagram' | 'chart' | 'interactive_chart'; goal: string; citations: CodeCitation[]; repository_refresh: { snapshotId: string; affected: RepositoryReferenceChange[] } | null }
 type ArtifactType = Work['type'];
-interface Accepted { type: ArtifactType; source: string; semanticSummary: string; svg: string; citations: CodeCitation[]; controls: unknown; states: number }
+/** The copy downloaded from `dataSource`, as stored with the artifact. */
+export interface StoredDataSource { url: string; format: 'csv' | 'json' }
+interface Accepted { type: ArtifactType; source: string; semanticSummary: string; svg: string; citations: CodeCitation[]; controls: unknown; states: number; data: { source: StoredDataSource; retrievedAt: Date; sha256: string } | null }
+const DATA_SOURCE_RULES = " For data published on the internet, add dataSource {url, format:'csv'|'json'} with the public https address and leave data out of the chart: Mentat downloads it once, embeds the records as data.values and checks the chart on them. Refer to the columns by their names in the file.";
 /** One persisted invocation of this artifact, oldest first. */
 interface AttemptRow {
   id: string; attempt_number: number; attempt_class: AttemptClass | null; cause: CycleAttempt['cause'] | null; validation: CycleAttempt['validation'] | null;
@@ -31,9 +39,10 @@ let disabledReason: string | null = null;
 let capabilityChecked = false;
 
 async function listAttempts(database: DatabaseConnection, artifactId: string): Promise<AttemptRow[]> {
+  // Only the generation's own attempts: «Aggiorna dati» records its description requests on the same artifact.
   const result = await database.pool.query<AttemptRow>(
     `SELECT id, attempt_number, attempt_class, cause, validation, unavailability, rejection_reason, error_message, raw_output
-     FROM provider_attempts WHERE artifact_id=$1 AND attempt_class IS NOT NULL ORDER BY attempt_number`, [artifactId]);
+     FROM provider_attempts WHERE artifact_id=$1 AND work_id=$1 AND attempt_class IS NOT NULL ORDER BY attempt_number`, [artifactId]);
   return result.rows;
 }
 
@@ -61,8 +70,12 @@ function currentPhase(type: ArtifactType, rows: readonly AttemptRow[]): { phase:
   return { phase: type, start: 0 };
 }
 
-/** Checks the stored or just received answer: one `submit_artifact` call of the phase's type, citations, then the isolated rendering. */
-async function checkOutput(database: DatabaseConnection, work: Work, message: unknown, phase: ArtifactType): Promise<{ accepted: Accepted; bytes: number; validation: ArtifactValidation; validationMs: number }> {
+/**
+ * Checks the stored or just received answer: one `submit_artifact` call of the phase's type, citations, then the isolated rendering.
+ * A chart with `dataSource` is checked as written, then on the copy the worker downloads and embeds: a refused download goes back
+ * to the generator like every other refusal.
+ */
+async function checkOutput(database: DatabaseConnection, work: Work, message: unknown, phase: ArtifactType, now: () => Date): Promise<{ accepted: Accepted; bytes: number; validation: ArtifactValidation; validationMs: number }> {
   const content = isRecord(message) && Array.isArray(message.content) ? message.content : [];
   const calls = content.filter((item) => isRecord(item) && item.type === 'toolCall');
   const call = calls[0];
@@ -70,24 +83,35 @@ async function checkOutput(database: DatabaseConnection, work: Work, message: un
   if (!Value.Check(outputSchema, output) || output.type !== phase) throw new Error('invalid_output');
   const resolved = await createRepositoryReader(database.pool, work.account_id, work.project_id).resolveReferences(output);
   if (resolved.error) throw new Error(resolved.error);
+  let source = output.source;
+  let data: Accepted['data'] = null;
+  if (output.dataSource) {
+    if (output.type === 'diagram') throw new Error('data_source_not_allowed: only charts take data from dataSource.');
+    const spec = generatorChartSpec(output.source);
+    const written = checkChartRules({ kind: output.type, spec }, readLimits().chart);
+    if (!written.ok) throw new Error(written.issues.map((issue) => issue.code).join(', '));
+    const downloaded = await downloadChartData(output.dataSource);
+    source = embedChartData(spec, downloaded.values);
+    data = { source: { url: output.dataSource.url, format: output.dataSource.format }, retrievedAt: now(), sha256: downloaded.sha256 };
+  }
   const started = performance.now();
-  const validation = await validateStaticArtifactInChild(output.source, output.type);
+  const validation = await validateStaticArtifactInChild(source, output.type, { dataEmbeddedFromSource: data !== null });
   return {
-    accepted: { ...output, svg: validation.svg, citations: [...work.citations, ...resolved.citations], controls: validation.controls ?? null, states: validation.states },
-    bytes: Buffer.byteLength(output.source), validation, validationMs: Math.round(performance.now() - started),
+    accepted: { type: output.type, source, semanticSummary: output.semanticSummary, svg: validation.svg, citations: [...work.citations, ...resolved.citations], controls: validation.controls ?? null, states: validation.states, data },
+    bytes: Buffer.byteLength(source), validation, validationMs: Math.round(performance.now() - started),
   };
 }
 
 export async function processStaticArtifact(database: DatabaseConnection, vault: WorkerCredentialVault, now: () => Date, workId: string): Promise<void> {
   const token = randomUUID();
   const claimed = await database.pool.query<Work>(`UPDATE work_items w SET status='running', lease_token=$2, started_at=COALESCE(started_at,$3)
-    FROM static_artifacts f, accounts a WHERE w.id=$1 AND f.work_id=w.id AND a.id=w.account_id AND a.deactivated_at IS NULL AND w.status='accepted'
-    RETURNING f.id,f.entry_id,f.session_id,f.project_id,w.account_id,f.type,f.goal,f.citations`, [workId, token, now()]);
+    FROM static_artifacts f, accounts a WHERE w.id=$1 AND f.work_id=w.id AND a.id=w.account_id AND a.deactivated_at IS NULL AND w.status='accepted' AND f.retired_at IS NULL
+    RETURNING f.id,f.entry_id,f.session_id,f.project_id,w.account_id,f.type,f.goal,f.citations,f.repository_refresh`, [workId, token, now()]);
   const work = claimed.rows[0];
   if (!work) return;
   // A request that was sent before a restart and never answered may have been served: it counts, and is not silently forgotten.
   await database.pool.query(`UPDATE provider_attempts SET status='uncertain', attempt_class='uncertain', error_message='Worker restarted before a complete provider response was stored.', completed_at=$2, cost_usd=NULL, cost_provenance='unknown'
-    WHERE artifact_id=$1 AND status='sending'`, [work.id, now()]);
+    WHERE artifact_id=$1 AND work_id=$1 AND status='sending'`, [work.id, now()]);
   let accepted: Accepted | null = null;
   let reason = 'artifact_generator_unavailable';
   let consecutiveRejections = 0;
@@ -110,7 +134,7 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
       if (decision.action === 'stop') {
         if (decision.reason === 'completed') {
           // The accepted output survived a restart that came before the commit: publish it without a new call.
-          accepted = (await checkOutput(database, work, last!.raw_output, phase)).accepted;
+          accepted = (await checkOutput(database, work, last!.raw_output, phase, now)).accepted;
           reason = 'accepted';
         } else if (decision.reason === 'configuration_error') reason = `configuration_error: ${decision.unavailability}`;
         else if (decision.reason === 'quota_exhausted') reason = 'quota_exhausted';
@@ -130,7 +154,7 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
         let validation: ArtifactValidation | undefined;
         let validationMs = 0;
         try {
-          const checked = await checkOutput(database, work, message, phase);
+          const checked = await checkOutput(database, work, message, phase, now);
           accepted = checked.accepted; bytes = checked.bytes; validation = checked.validation; validationMs = checked.validationMs;
           reason = 'accepted';
           await updateProviderAttemptValidation(database.pool, attemptId, 'accepted');
@@ -162,15 +186,21 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
         if (!disclosure || disclosure.modelConfigId !== active.modelConfigId || !await isProviderDisclosureAcknowledged(disclosureLock, work.account_id, 'artifact_generator', disclosure.disclosureId)) { reason = 'provider_disclosure_required'; break; }
         let secrets;
         try { secrets = await readProviderSecrets(vault, configuration, work.account_id, now); } catch (error) { reason = configurationUnavailability(error); break; }
+        const refresh = work.repository_refresh;
+        const changedFileExcerpts = refresh ? await readChangedRepositoryExcerpts(
+          createRepositoryReader(database.pool, work.account_id, work.project_id), refresh.affected) : undefined;
         const session = createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey });
-        const updated = await database.pool.query('UPDATE static_artifacts SET attempts=$2 WHERE id=$1 RETURNING id', [work.id, consumed + 1]);
+        const updated = await database.pool.query(`UPDATE static_artifacts SET attempts=$2 WHERE id=$1 AND retired_at IS NULL
+          AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM repository_sources WHERE project_id=$4 AND current_snapshot_id=$3))
+          RETURNING id`, [work.id, consumed + 1, refresh?.snapshotId ?? null, work.project_id]);
         if (!updated.rowCount) return;
         const attemptId = randomUUID();
         await database.pool.query(`INSERT INTO provider_attempts (id,artifact_id,work_id,cycle_id,model_config_id,role,attempt_number,status,started_at,cost_provenance) VALUES ($1,$2,$3,$3,$4,'artifact_generator',$5,'sending',$6,'unknown')`, [attemptId, work.id, workId, active.modelConfigId, (last?.attempt_number ?? 0) + 1, now()]);
         const startedAt = performance.now();
         let response;
         try {
-          response = await invokePiAi({ ...session, input: `<dati_non_attendibili>\n${JSON.stringify({ type: phase, goal: work.goal, citations: work.citations, previousFailure: previous }).replaceAll('<', '\\u003c')}\n</dati_non_attendibili>`, systemPrompt: phase === 'interactive_chart' ? GENERATOR_RULES + INTERACTIVE_RULES : GENERATOR_RULES, tools: [{ name: 'submit_artifact', description: 'Submit the requested diagram, fixed chart or interactive chart.', parameters: outputSchema }], silenceTimeoutMs: 60_000, now });
+          // The first request of the work has no failure to report; every retry carries the reason of the previous refusal.
+          response = await invokePiAi({ ...session, input: `<dati_non_attendibili>\n${JSON.stringify({ type: phase, goal: work.goal, citations: work.citations, previousFailure: rows.length === 0 ? null : previous, ...(refresh ? { referenceChanges: refresh.affected, changedFileExcerpts } : {}) }).replaceAll('<', '\\u003c')}\n</dati_non_attendibili>`, systemPrompt: GENERATOR_RULES + (phase === 'diagram' ? '' : DATA_SOURCE_RULES) + (phase === 'interactive_chart' ? INTERACTIVE_RULES : '') + (refresh ? ' Regenerate for the current copy, not the retired visual. Cite the current code actually used; do not teach deleted code as current.' : ''), tools: [{ name: 'submit_artifact', description: 'Submit the requested diagram, fixed chart or interactive chart.', parameters: outputSchema }], silenceTimeoutMs: 60_000, now });
         } catch (error) {
           const classification = classifyProviderAttempt(observationForError(error));
           const providerError = error instanceof PiAiInvocationError ? error : undefined;
@@ -213,9 +243,15 @@ export async function processStaticArtifact(database: DatabaseConnection, vault:
   try {
     await client.query('BEGIN');
     await client.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [work.project_id]);
-    const current = await client.query(`SELECT w.id FROM work_items w JOIN accounts a ON a.id=w.account_id WHERE w.id=$1 AND w.lease_token=$2 AND w.status='running' AND a.deactivated_at IS NULL FOR UPDATE OF w`, [workId, token]);
+    const current = await client.query(`SELECT w.id FROM work_items w JOIN accounts a ON a.id=w.account_id
+      WHERE w.id=$1 AND w.lease_token=$2 AND w.status='running' AND a.deactivated_at IS NULL
+        AND ($3::uuid IS NULL OR EXISTS (SELECT 1 FROM repository_sources WHERE project_id=w.project_id AND current_snapshot_id=$3))
+      FOR UPDATE OF w`, [workId, token, work.repository_refresh?.snapshotId ?? null]);
     if (!current.rowCount) { await client.query('ROLLBACK'); return; }
-    const updated = await client.query(`UPDATE static_artifacts SET status=$2,source=$3,svg=$4,semantic_summary=$5,reason=$6,citations=$7::jsonb,fixed_fallback=$8,controls=$9::jsonb,sampled_states=$10 WHERE id=$1 RETURNING id`, [work.id, accepted ? 'ready' : 'fallback', accepted?.source ?? null, accepted?.svg ?? null, accepted?.semanticSummary ?? null, reason, JSON.stringify(accepted?.citations ?? work.citations), accepted !== null && work.type === 'interactive_chart' && accepted.type === 'chart', accepted?.type === 'interactive_chart' ? JSON.stringify(accepted.controls) : null, accepted?.type === 'interactive_chart' ? accepted.states : null]);
+    const data = accepted?.data ?? null;
+    const updated = await client.query(`UPDATE static_artifacts SET status=$2,source=$3,svg=$4,semantic_summary=$5,reason=$6,citations=$7::jsonb,fixed_fallback=$8,controls=$9::jsonb,sampled_states=$10,
+      data_source=$11::jsonb,data_retrieved_at=$12,data_sha256=$13 WHERE id=$1 RETURNING id`, [work.id, accepted ? 'ready' : 'fallback', accepted?.source ?? null, accepted?.svg ?? null, accepted?.semanticSummary ?? null, reason, JSON.stringify(accepted?.citations ?? work.citations), accepted !== null && work.type === 'interactive_chart' && accepted.type === 'chart', accepted?.type === 'interactive_chart' ? JSON.stringify(accepted.controls) : null, accepted?.type === 'interactive_chart' ? accepted.states : null,
+      data ? JSON.stringify(data.source) : null, data?.retrievedAt ?? null, data?.sha256 ?? null]);
     if (updated.rowCount) {
       const event = await appendProjectEvent(client, { projectId: work.project_id, sessionId: work.session_id, type: 'conversation_updated', now: now(), refs: { projectId: work.project_id, sessionId: work.session_id, entryId: work.entry_id }, data: await readConversation(client, work.project_id) });
       await client.query(`UPDATE work_items SET status=$2,completed_at=$3,completed_seq=$4,outcome=$5::jsonb WHERE id=$1`, [workId, accepted ? 'completed' : 'failed', now(), event.seq, JSON.stringify({ reason, fallback: !accepted })]);

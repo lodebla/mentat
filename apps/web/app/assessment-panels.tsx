@@ -53,7 +53,8 @@ function ExplainAgain({ offer, snapshot, client, onReload }: { offer: Offer; sna
   </section>;
 }
 
-export function PretestPanel({ snapshot, provisionals, client, onReload, onChoose }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request') => Promise<string> }) {
+/** `startHere`: «Parti da qui», which also opens the study view once the change is confirmed. */
+export function PretestPanel({ snapshot, provisionals, client, onReload, onChoose }: { snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request', startHere: boolean, onConfirmation: (message: string) => void) => Promise<string> }) {
   const { busy, message, run } = useCommand(client, snapshot.projectId, onReload);
   const [choiceMessage, setChoiceMessage] = useState('');
   const pretest = snapshot.pretest;
@@ -65,9 +66,9 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
   const current = snapshot.exercises?.find((exercise) => exercise.exerciseId === pretest.currentExerciseId);
   const open = current && (current.phase === 'awaiting_answer' || current.phase === 'difficulty_pending' || current.phase === 'evaluating');
   const restart = <button type="button" disabled={busy} onClick={() => choose('start')}>Rifai il pretest</button>;
-  const pick = (conceptId: string) => {
-    const entry = snapshot.focus.availability.find((item) => item.conceptId === conceptId);
-    void onChoose(conceptId, entry?.availability === 'locked' ? 'learner_request' : 'recommendation').then(setChoiceMessage);
+  const locked = (conceptId: string) => snapshot.focus.availability.find((item) => item.conceptId === conceptId)?.availability === 'locked';
+  const pick = (conceptId: string, startHere = false) => {
+    void onChoose(conceptId, locked(conceptId) ? 'learner_request' : 'recommendation', startHere, setChoiceMessage).then((outcome) => { if (outcome) setChoiceMessage(outcome); });
   };
   return <section aria-label="Pretest">
     <h3>Pretest</h3>
@@ -92,9 +93,9 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
     {pretest.status === 'concluded' && <>
       <p>{pretest.conclusionReason === 'stopped' ? 'Pretest interrotto.' : pretest.conclusionReason === 'limit' ? 'Pretest concluso dopo 15 risposte.' : 'Pretest concluso: non restano nodi da orientare.'} Risposte: {pretest.answered} di {pretest.limit}.</p>
       <ul aria-label="Esito del pretest">{proposal.targets.map((target) => <li key={target.id}>{target.statement}: {pretest.classifications[target.id] ? classificationLabels[pretest.classifications[target.id]!] : 'materiale non valutato'}</li>)}</ul>
-      {pretest.proposal && <p data-testid="pretest-proposal">Proposta: {title(pretest.proposal.conceptId)}. {pretest.proposal.reason} <button type="button" onClick={() => pick(pretest.proposal!.conceptId)}>Studia {title(pretest.proposal.conceptId)}</button></p>}
+      {pretest.proposal && <p data-testid="pretest-proposal">Proposta: {title(pretest.proposal.conceptId)}. {pretest.proposal.reason} <button type="button" onClick={() => pick(pretest.proposal!.conceptId, true)}>Parti da qui</button></p>}
       <p>Puoi scegliere qualsiasi altro nodo dalla mappa o da qui:</p>
-      <ul aria-label="Altri nodi">{proposal.concepts.filter((concept) => concept.id !== pretest.proposal?.conceptId).map((concept) => <li key={concept.id}><button type="button" onClick={() => pick(concept.id)}>{concept.title}</button></li>)}</ul>
+      <ul aria-label="Altri nodi">{proposal.concepts.filter((concept) => concept.id !== pretest.proposal?.conceptId).map((concept) => <li key={concept.id}><button type="button" onClick={() => pick(concept.id)}>{locked(concept.id) ? `${concept.title} — Prosegui comunque` : concept.title}</button></li>)}</ul>
       {restart}
     </>}
     <p role="status" aria-live="polite">{message || choiceMessage}</p>

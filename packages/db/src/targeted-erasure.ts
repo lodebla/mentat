@@ -29,6 +29,38 @@ interface SessionFactRow {
 
 const historicalFactTypes = ['target_learned', 'concept_learned', 'access_granted', 'relaxed_unlock'];
 
+function dropErasedArtifacts(value: unknown, ids: ReadonlySet<string>): unknown {
+  if (Array.isArray(value)) return value.filter((entry: unknown) => !(entry && typeof entry === 'object' &&
+    'artifactId' in entry && typeof entry.artifactId === 'string' && ids.has(entry.artifactId))).map((entry) => dropErasedArtifacts(entry, ids));
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, dropErasedArtifacts(entry, ids)]));
+}
+
+/** Reuse shares live identity by FK, but published snapshots in other sessions carry copies. */
+async function eraseReusedArtifactCopies(client: PoolClient, sessionId: string, projectIds: string[]): Promise<void> {
+  const owned = await client.query<{ id: string }>(
+    'SELECT id FROM static_artifacts WHERE session_id=$1 UNION ALL SELECT id FROM tutor_blocks WHERE session_id=$1', [sessionId]);
+  const ids = new Set(owned.rows.map(({ id }) => id));
+  if (ids.size === 0) return;
+  const patterns = [...ids].map((id) => `%${id}%`);
+  const events = await client.query<{ event_id: string; data: unknown }>(
+    `SELECT event_id, data FROM project_events WHERE project_id=ANY($1::uuid[])
+       AND session_id IS DISTINCT FROM $2 AND data::text LIKE ANY($3::text[])`, [projectIds, sessionId, patterns]);
+  for (const { event_id, data } of events.rows) {
+    await client.query('UPDATE project_events SET data=$2::jsonb WHERE event_id=$1', [event_id, JSON.stringify(dropErasedArtifacts(data, ids))]);
+  }
+  await client.query(
+    `UPDATE provider_attempts a SET raw_output=NULL FROM tutor_turns t
+     WHERE t.id=a.tutor_turn_id AND t.project_id=ANY($1::uuid[]) AND t.session_id<>$2
+       AND a.raw_output#>>'{args,artifact,artifactId}'=ANY($3::text[])`, [projectIds, sessionId, [...ids]]);
+  await client.query(
+    `UPDATE project_events SET refs=refs-'artifactId' WHERE project_id=ANY($1::uuid[])
+       AND session_id IS DISTINCT FROM $2 AND refs->>'artifactId'=ANY($3::text[])`, [projectIds, sessionId, [...ids]]);
+  await client.query(
+    `DELETE FROM commands WHERE project_id=ANY($1::uuid[]) AND command_type='record_artifact_interaction'
+       AND payload->>'artifactId'=ANY($2::text[])`, [projectIds, [...ids]]);
+}
+
 function redactEvidenceReferences(value: unknown, deleted: ReadonlySet<string>, field = ''): { value: unknown; changed: boolean } {
   if (typeof value === 'string') {
     const isEvidenceReference = field === 'evidenceId' || field === 'firstEvidenceId' || field.endsWith('EvidenceIds');
@@ -75,13 +107,13 @@ export async function storableTutorOutput(client: PoolClient, projectId: string,
     `SELECT 1 FROM tutor_turns t JOIN projects p ON p.id = t.project_id WHERE t.id = $1 AND t.status = 'running' AND p.activation_version = t.activation_version`, [turnId]);
   const texts = await client.query<{ text: string }>("SELECT text FROM tutor_entries WHERE project_id = $1 AND author = 'learner'", [projectId]);
   if (turn.rowCount && quoteIsIn((request as { quote: string }).quote, texts.rows.map((row) => row.text))) return output;
-  return { ...output, args: { ...output.args, learnerRequest: { ...request, quote: ERASED_QUOTE } } };
+  return { ...output, args: { ...output.args, learnerRequest: { ...request, quote: ERASED_QUOTE, erased: true } } };
 }
 
 /** A selection decision (and a public view of it) keeps the words the learner quoted: when the message goes, so does the quote. */
-function redactLearnerQuotes(value: unknown, erasedTexts: readonly string[]): { value: unknown; changed: boolean } {
+function redactLearnerQuotes(value: unknown, erasedTexts: readonly string[], markErased = false): { value: unknown; changed: boolean } {
   if (Array.isArray(value)) {
-    const entries = value.map((entry) => redactLearnerQuotes(entry, erasedTexts));
+    const entries = value.map((entry) => redactLearnerQuotes(entry, erasedTexts, markErased));
     return { value: entries.map((entry) => entry.value), changed: entries.some((entry) => entry.changed) };
   }
   if (value && typeof value === 'object') {
@@ -90,9 +122,9 @@ function redactLearnerQuotes(value: unknown, erasedTexts: readonly string[]): { 
       if (key === 'learnerRequest' && entry && typeof entry === 'object' && typeof (entry as { quote?: unknown }).quote === 'string'
         && quoteIsIn((entry as { quote: string }).quote, erasedTexts)) {
         changed = true;
-        return [key, { ...entry, quote: ERASED_QUOTE }];
+        return [key, { ...entry, quote: ERASED_QUOTE, ...(markErased ? { erased: true } : {}) }];
       }
-      const result = redactLearnerQuotes(entry, erasedTexts);
+      const result = redactLearnerQuotes(entry, erasedTexts, markErased);
       changed ||= result.changed;
       return [key, result.value];
     });
@@ -138,7 +170,8 @@ async function eraseSelectionCopies(client: PoolClient, projectIds: string[], ev
     "SELECT id, raw_output FROM provider_attempts WHERE tutor_turn_id IN (SELECT id FROM tutor_turns WHERE project_id = ANY($1::uuid[])) AND raw_output::text LIKE '%learnerRequest%'", [projectIds],
   );
   for (const row of attempts.rows) {
-    const unquoted = redactLearnerQuotes(row.raw_output, erasedTexts);
+    // A Tutor output kept for the recovery of its turn: the placeholder is marked, so the recovery never reads it as a quote.
+    const unquoted = redactLearnerQuotes(row.raw_output, erasedTexts, true);
     if (unquoted.changed) await client.query('UPDATE provider_attempts SET raw_output = $2::jsonb WHERE id = $1', [row.id, JSON.stringify(unquoted.value)]);
   }
   const events = await client.query<{ event_id: string; data: unknown }>(
@@ -972,6 +1005,7 @@ async function eraseSession(
     [projectIds, sessionId],
   );
   await eraseSelectionCopies(client, projectIds, new Set(deletedEvidenceIds), erasedMessages.rows.map((row) => row.text));
+  await eraseReusedArtifactCopies(client, sessionId, projectIds);
   await client.query('DELETE FROM tutor_entries WHERE session_id=$1', [sessionId]);
   // Confirmed node reads can copy evidence from the erased session into another turn.
   await client.query("UPDATE tutor_turns SET confirmed_reads='[]'::jsonb WHERE project_id=ANY($1::uuid[])", [projectIds]);
@@ -1006,6 +1040,13 @@ async function eraseSession(
     `UPDATE project_events SET data = jsonb_set(data, '{resumeSession}', 'null'::jsonb)
      WHERE project_id = ANY($1::uuid[]) AND event_type IN ('review_started', 'review_advanced', 'review_completed')
        AND data#>>'{resumeSession,sessionId}' = $2`,
+    [projectIds, sessionId],
+  );
+  // A continuation chosen after this session named it as its parent (V04): the facts of the continuation, which survives, no longer do.
+  await client.query(
+    `UPDATE project_events SET data = data - 'parentSessionId'
+     WHERE project_id = ANY($1::uuid[]) AND event_type IN ('review_session_started', 'review_continuation_started')
+       AND data->>'parentSessionId' = $2`,
     [projectIds, sessionId],
   );
   await client.query(

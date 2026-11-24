@@ -190,6 +190,8 @@ describe('I08: learning speed keeps the hard cases and does not read a fragmenta
       { targetId: 't2', attempts: 2, conceptId: 'joins-b' }, { targetId: 't3', attempts: 0, conceptId: 'extra' }, { targetId: 't4', attempts: 0, conceptId: 'extra' },
     ]);
     expect(velocity.firstMilestone.completed).toMatchObject({ sampleSize: 1, medianAttempts: 1, medianCalendarDays: 0 });
+    // The easy target was learned on the concept it belonged to then, before the split moved it.
+    expect(velocity.firstMilestone.completed.cases).toMatchObject([{ targetId: 't1', conceptId: 'joins' }]);
     expect(velocity.weeks.reduce((total, week) => total + week.learnedTargets, 0)).toBe(1);
     expect(velocity.perimeter).toMatchObject({ directlyComparable: false, addedTargetIds: ['t3', 't4'], removedTargetIds: [] });
     expect(velocity.perimeter.note).toMatch(/non dimostrano maggiore velocità/);
@@ -197,4 +199,15 @@ describe('I08: learning speed keeps the hard cases and does not read a fragmenta
     expect((await reading(projectId, `?to=${closedBefore}`)).velocity).toEqual(before);
     expect(before.perimeter.directlyComparable).toBe(true);
   }, 300_000);
+
+  it('refuses a period far beyond the project instead of building a row for each of its weeks, and keeps the empty weeks of an ordinary one', async () => {
+    const far = await authenticatedFetch(`${environment.baseUrl}/api/projects/${projectId}/progress-reading?to=${encodeURIComponent('9999-12-31T00:00:00.000Z')}`);
+    expect(far.status).toBe(400);
+    expect(await far.json()).toMatchObject({ error: 'unsupported_period' });
+    const ordinary = (await reading(projectId, `?to=${encodeURIComponent('2026-03-01T00:00:00.000Z')}`)).velocity;
+    // Eight calendar weeks from the project's start to the chosen end: every one has its row, the empty ones too.
+    expect(ordinary.weeks.length).toBe(8);
+    expect(ordinary.weeks.slice(1).every((week, index) => Date.parse(week.weekStart) - Date.parse(ordinary.weeks[index]!.weekStart) === 7 * 86_400_000)).toBe(true);
+    expect(ordinary.weeks.filter((week) => week.learnedTargets === 0).length).toBeGreaterThan(5);
+  }, 120_000);
 });

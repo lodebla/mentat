@@ -1,4 +1,4 @@
-import { projectEvidenceValidity } from './evidence';
+import { hasPersistentError, validTrials } from './explain-again';
 import { normalizeCitation } from './exercises';
 import type { ExerciseDifficultyBand, ExerciseItem } from './exercises';
 import type { Evidence, EvidenceValidityEvent } from './evidence';
@@ -119,6 +119,10 @@ export interface ExerciseSelectionDecision {
   readonly recallDue?: boolean;
   /** Whether no hard item the learner has never seen was eligible (the ceiling). Absent when the policy stopped before looking at the pool. */
   readonly hardCeiling?: boolean;
+  /** The band of the last valid trial, where the rules start from: a shift that hits an edge of the scale leaves the band where it was. Stored for the tester, not published to the learner. */
+  readonly baseBand?: ExerciseDifficultyBand;
+  /** Whether the last two valid trials were both not passed, whatever the source of the request decides about blocking. Stored for the tester, not published to the learner. */
+  readonly persistentError?: boolean;
 }
 
 export type ExerciseSelectionResult = ExerciseSelectionDecision & (
@@ -167,12 +171,6 @@ function compareIds(left: string, right: string): number {
   return left < right ? -1 : 1;
 }
 
-function compareEvidence(left: Evidence, right: Evidence): number {
-  return Date.parse(left.answeredAt) - Date.parse(right.answeredAt) ||
-    left.sequence - right.sequence ||
-    compareIds(left.id, right.id);
-}
-
 function verifiedLearnerRequest(input: ExerciseSelectionInput): ExerciseSelectionRequestDecision {
   const request = input.learnerRequest;
   if (!request) return { status: 'none' };
@@ -202,10 +200,6 @@ function hasHelpSince(input: ExerciseSelectionInput, evidence: Evidence): boolea
     help.afterEvidenceId === evidence.id &&
     (help.kind === 'explain' || help.kind === 'artifact'),
   );
-}
-
-function isPersistentError(recent: readonly Evidence[]): boolean {
-  return recent.length >= 2 && recent.slice(-2).every(({ verdict }) => verdict !== 'pass');
 }
 
 function mostRecentlyUsedAt(evidence: readonly Evidence[]): Map<string, number> {
@@ -244,21 +238,7 @@ function nearestAvailableBand(
 }
 
 export function selectProductiveExercise(input: ExerciseSelectionInput): ExerciseSelectionResult {
-  const validityById = new Map(
-    projectEvidenceValidity(input.evidence, input.validityEvents)
-      .map(({ evidenceId, validity }) => [evidenceId, validity]),
-  );
-  const recent = input.evidence
-    .filter((evidence) =>
-      evidence.targetId === input.targetId &&
-      evidence.targetRevision === input.targetRevision &&
-      evidence.level === input.level &&
-      validityById.get(evidence.id) === 'active' &&
-      !evidence.afterClarification &&
-      evidence.verdict !== 'technical_failure',
-    )
-    .sort(compareEvidence)
-    .slice(-3);
+  const recent = validTrials(input).slice(-3);
   const latest = recent.at(-1);
   const request = verifiedLearnerRequest(input);
   const notes: ExerciseSelectionNote[] = [];
@@ -290,7 +270,7 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
   }
 
   const baseBand = latestItem?.item.difficultyBand ?? 'intermediate';
-  const persistentError = isPersistentError(recent);
+  const persistentError = hasPersistentError(recent);
   const helped = latest ? hasHelpSince(input, latest) : false;
   const persistentErrorGate = input.source === 'tutor_study' && persistentError;
 
@@ -309,6 +289,8 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
       availability: null,
       ruleApplied: 'persistent_error_blocked',
       notes,
+      baseBand,
+      persistentError: true,
     };
   }
 
@@ -386,6 +368,8 @@ export function selectProductiveExercise(input: ExerciseSelectionInput): Exercis
     notes,
     recallDue: reviewDue,
     hardCeiling: atCeiling,
+    baseBand,
+    persistentError,
   });
   const backgroundBlocked = input.blockedPreparations.bands.includes(requestedBand);
   // A direct request (a check, a test-out) is not the Tutor's escalation: when nothing else is eligible it is served as before, with a new item.

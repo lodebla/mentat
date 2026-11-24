@@ -30,7 +30,8 @@ const explanationFields = {
   learnerRequest: Type.Union([
     Type.Object({ status: Type.Literal('none') }, { additionalProperties: false }),
     Type.Object({ status: Type.Literal('verified'), kind: Type.String(), quote: Type.String() }, { additionalProperties: false }),
-    Type.Object({ status: Type.Literal('ignored'), kind: Type.String(), quote: Type.String(), reason: Type.Literal('quote_not_found') }, { additionalProperties: false }),
+    /** The words of a quote that was not verified are the model's, not the learner's: they are not published. */
+    Type.Object({ status: Type.Literal('ignored'), kind: Type.String(), quote: Type.Optional(Type.Literal('')), reason: Type.Literal('quote_not_found') }, { additionalProperties: false }),
   ]),
   notes: Type.Array(Type.String()),
   steps: Type.Array(TesterSelectionStepSchema),

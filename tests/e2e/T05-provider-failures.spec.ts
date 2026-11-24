@@ -83,10 +83,10 @@ test('keeps a dimmed interrupted answer, retries below it, then offers an idempo
     await expect(review.getByText('Roadmap approvata', { exact: false })).toBeVisible();
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
     const dialog = page.getByRole('dialog', { name: 'Vista del percorso' });
+    // R13: «Studia questo nodo» opens the study view, which starts the Tutor.
     await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
+    await expect(dialog.getByTestId('study-active-node')).toHaveText('Nodo attivo: Alfa');
     await expect(dialog.getByText(/Sessione/)).toHaveCount(0);
-    await dialog.getByRole('button', { name: 'Indietro', exact: true }).click();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
     await tutorSent.promise;
     const chat = page.getByRole('region', { name: 'Conversazione di studio' });
     await expect(chat.getByText('Una risposta parziale', { exact: false })).toBeVisible();

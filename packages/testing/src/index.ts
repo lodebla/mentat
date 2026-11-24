@@ -94,6 +94,13 @@ export interface TestEnvironmentOptions {
     readonly from: string;
     readonly publicUrl?: string;
   };
+  /** V08: the instance's Web Push service (VAPID keys, operator contact) and the push service origins deliveries may go to. */
+  readonly push?: {
+    readonly publicKey: string;
+    readonly privateKey: string;
+    readonly subject: string;
+    readonly endpointOrigins: readonly string[];
+  };
 }
 
 interface ManagedProcess {
@@ -174,6 +181,17 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   } else {
     delete childEnvironment.MENTAT_SMTP_URL;
     delete childEnvironment.MENTAT_SMTP_FROM;
+  }
+  if (options.push) {
+    childEnvironment.MENTAT_PUSH_VAPID_PUBLIC_KEY = options.push.publicKey;
+    childEnvironment.MENTAT_PUSH_VAPID_PRIVATE_KEY = options.push.privateKey;
+    childEnvironment.MENTAT_PUSH_SUBJECT = options.push.subject;
+    childEnvironment.MENTAT_PUSH_ENDPOINT_ORIGINS = options.push.endpointOrigins.join(',');
+  } else {
+    delete childEnvironment.MENTAT_PUSH_VAPID_PUBLIC_KEY;
+    delete childEnvironment.MENTAT_PUSH_VAPID_PRIVATE_KEY;
+    delete childEnvironment.MENTAT_PUSH_SUBJECT;
+    delete childEnvironment.MENTAT_PUSH_ENDPOINT_ORIGINS;
   }
   const sharedBuildDirectory = process.env.MENTAT_TEST_WEB_BUILD_DIR;
   childEnvironment.NEXT_DIST_DIR = sharedBuildDirectory ?? `.next-test-${databaseName}`;

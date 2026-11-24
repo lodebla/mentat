@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import type { NextNodeRequest } from '@mentat/contract';
 import {
   appendProjectEvent,
   buildExerciseView,
@@ -126,6 +127,23 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
       if (!view) throw new Error('A session activity disappeared while reading its snapshot.');
       activities.push(view);
     }
+    // Outcomes concluded on the suspended session do not move the focus: its node shows them as «da vedere» until it is resumed.
+    // «After the suspension» follows the order of the facts, not the clock: the suspension is the first switch that left the session
+    // after its latest activation. While that switch is being written (this read inside its transaction) nothing is to see yet.
+    const outcomesToSee = session.status === 'suspended' ? (await client.query<{ id: string }>(
+      `WITH suspension AS (
+         SELECT min(seq) AS seq FROM project_events
+         WHERE project_id = $2 AND event_type = 'session_switched' AND refs->>'previousSessionId' = $1::text
+           AND seq > COALESCE((SELECT max(seq) FROM project_events
+                               WHERE project_id = $2 AND event_type = 'session_switched' AND refs->>'sessionId' = $1::text), 0))
+       SELECT a.id FROM exercise_administrations a, suspension
+       WHERE a.session_id = $1::uuid AND EXISTS (
+         SELECT 1 FROM project_events completed
+         WHERE completed.project_id = $2 AND completed.event_type = 'exercise_evaluation_completed'
+           AND completed.data->>'exerciseId' = a.id::text AND completed.seq > suspension.seq)
+       ORDER BY a.shown_at, a.id`,
+      [session.id, projectId],
+    )).rows.map((row) => row.id) : [];
     views.push({
       sessionId: session.id,
       nodeId: session.node_id,
@@ -135,6 +153,7 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
       startedAt: session.started_at.toISOString(),
       activatedAt: session.activated_at.toISOString(),
       ...(session.suspended_at ? { suspendedAt: session.suspended_at.toISOString() } : {}),
+      ...(outcomesToSee.length > 0 ? { outcomesToSee } : {}),
       activities,
     });
   }
@@ -146,6 +165,7 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
     ?? orientations.find((entry) => entry.conceptId === conceptId))?.status ?? null;
   const availability = learning?.projections.availability.map((item) => ({
     conceptId: item.conceptId, availability: item.availability, isOpen: item.isOpen,
+    recommendation: item.recommendation,
     targetCount: learning.projections.concepts.find((concept) => concept.conceptId === item.conceptId)?.scope.targets.length ?? 0,
     learnedTargetCount: learning.projections.targets.filter((target) => target.scope.conceptId === item.conceptId && target.progress === 'learned').length,
     reconfirmTargetIds: learning.projections.targets.filter((target) => target.scope.conceptId === item.conceptId && target.needsVerification).map((target) => target.targetId),
@@ -165,6 +185,29 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
     })),
   })) ?? [];
   return { projectId, activationVersion, activeSessionId, sessions: views, availability, access };
+}
+
+export function requestNextNode(
+  pool: Pool,
+  input: NextNodeRequest & { readonly accountId: string; readonly projectId: string; readonly now: Date },
+): Promise<CommandOutcome> {
+  const { accountId, projectId, commandId, now, ...payload } = input;
+  return runCommand(pool, { accountId, projectId, commandId, commandType: 'next_node', payload, now }, async (scope) => {
+    const project = await scope.client.query<{ activation_version: number }>('SELECT activation_version FROM projects WHERE id=$1', [projectId]);
+    const currentVersion = project.rows[0]!.activation_version;
+    if (currentVersion !== input.expectedActivationVersion) return { kind: 'stale', currentVersion };
+    const locked = await lockActiveSessionForSwitch(scope.client, projectId, input.dontKnowExerciseId);
+    if ('conflict' in locked) return locked.conflict;
+    if (!locked.previous) return { kind: 'invalid_request', message: 'No active learning session.' };
+    const sessionId = locked.previous.id;
+    const refs = { projectId, sessionId };
+    const event = await appendProjectEvent(scope.client, {
+      projectId, sessionId, type: 'next_node_requested', now, causedBy: commandId, refs, data: { activationVersion: currentVersion },
+    });
+    const receipt = completedReceipt(input, refs, event.seq);
+    await storeCommand(scope, receipt, event.seq, null);
+    return { kind: 'completed', receipt, queueWorkId: null };
+  });
 }
 
 export async function activateLearningSession(

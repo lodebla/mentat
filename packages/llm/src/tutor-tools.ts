@@ -1,7 +1,7 @@
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import type { PedagogicalAction, TutorToolCall } from '@mentat/engine';
-import { CodeRefSchema } from '@mentat/contract';
+import { CodeRefSchema, NextReasonSchema, UuidSchema } from '@mentat/contract';
 
 /**
  * The Tutor's tools (product spec §12): the tool name is the action. Schemas and registry
@@ -80,7 +80,8 @@ export const AskArgsSchema = Type.Object(
   { additionalProperties: false },
 );
 export const ExplainArgsSchema = Type.Object(base, { additionalProperties: false });
-export const ArtifactArgsSchema = Type.Object({ ...base, artifact: ArtifactSpecSchema }, { additionalProperties: false });
+const ReusableArtifactSchema = Type.Object({ artifactId: UuidSchema, version: Type.Integer({ minimum: 1 }) }, { additionalProperties: false });
+export const ArtifactArgsSchema = Type.Object({ ...base, artifact: Type.Union([ArtifactSpecSchema, ReusableArtifactSchema]) }, { additionalProperties: false });
 /** A request of the learner the exercise answers: one kind and the exact words, which the code checks against the learner's messages. */
 export const LearnerRequestSchema = Type.Object(
   { kind: Type.Union([Type.Literal('more_challenge'), Type.Literal('consolidate'), Type.Literal('less_load')]), quote: Text },
@@ -91,7 +92,7 @@ export const ExerciseArgsSchema = Type.Object(
   { additionalProperties: false },
 );
 export const NextArgsSchema = Type.Object(
-  { reason: Type.Union([Type.Literal('objective_met'), Type.Literal('stuck'), Type.Literal('learner_request')]) },
+  { reason: NextReasonSchema },
   { additionalProperties: false },
 );
 export const ReadNodeArgsSchema = Type.Object({ conceptId: Text }, { additionalProperties: false });
@@ -165,6 +166,9 @@ export interface TutorToolDefinition {
 
 function refineArtifact(args: ArtifactArgs): string | undefined {
   const { artifact } = args;
+  if ('artifactId' in artifact) {
+    return args.presentation.artifacts?.length ? 'Per riusare un artefatto non richiedere nuovi artefatti nello stesso messaggio.' : undefined;
+  }
   if (artifact.type === 'steps') {
     const blank = artifact.steps.findIndex((step) => step.text.trim() === '');
     return blank === -1 ? undefined : `/artifact/steps/${blank}/text non può essere vuoto`;
@@ -188,9 +192,9 @@ function refineCodeRefs(refs: readonly CodeRefArgs[] | undefined, path: string):
   return index === -1 ? undefined : `${path}/${index} endLine non può precedere startLine`;
 }
 
-function refinePresented(args: { presentation: Presentation; artifact?: ArtifactSpec }): string | undefined {
+function refinePresented(args: { presentation: Presentation; artifact?: ArtifactArgs['artifact'] }): string | undefined {
   const fromSteps =
-    args.artifact?.type === 'steps'
+    args.artifact && 'type' in args.artifact && args.artifact.type === 'steps'
       ? args.artifact.steps.map((step, index) => refineCodeRefs(step.codeRefs, `/artifact/steps/${index}/codeRefs`)).find((problem) => problem !== undefined)
       : undefined;
   return refineCodeRefs(args.presentation.codeRefs, '/presentation/codeRefs') ?? fromSteps ?? (args.artifact ? refineArtifact(args as ArtifactArgs) : undefined);
@@ -200,7 +204,7 @@ function refinePresented(args: { presentation: Presentation; artifact?: Artifact
 export const CORE_TUTOR_TOOLS: readonly TutorToolDefinition[] = [
   { name: 'ask', kind: 'pedagogical', description: 'Fai una domanda non valutata al learner.', parameters: AskArgsSchema, refine: refinePresented },
   { name: 'explain', kind: 'pedagogical', description: 'Spiega; il learner prosegue scrivendo in chat.', parameters: ExplainArgsSchema, refine: refinePresented },
-  { name: 'artifact', kind: 'pedagogical', description: 'Mostra un blocco interattivo: steps, compare, predict o interactive_chart.', parameters: ArtifactArgsSchema, refine: refinePresented },
+  { name: 'artifact', kind: 'pedagogical', description: 'Mostra un blocco interattivo oppure riusa un artefatto esatto con artifactId e version da list_artifacts.', parameters: ArtifactArgsSchema, refine: refinePresented },
   { name: 'exercise', kind: 'pedagogical', description: 'Proponi un esercizio valutato su un target e un livello; l’esercizio lo sceglie il sistema. Se il learner ha chiesto più sfida, consolidamento o meno carico in un suo messaggio dopo l’ultimo esercizio, indica un solo learnerRequest con il tipo e le sue parole esatte.', parameters: ExerciseArgsSchema, refine: refinePresented },
   { name: 'next', kind: 'pedagogical', description: 'Segnala la fine dell’attività; il passo successivo lo decide il codice.', parameters: NextArgsSchema },
   { name: 'read_node', kind: 'internal', description: 'Leggi target, stato e prerequisiti di un nodo della roadmap.', parameters: ReadNodeArgsSchema },

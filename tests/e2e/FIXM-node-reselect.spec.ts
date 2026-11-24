@@ -74,6 +74,11 @@ test('reselecting the active node keeps its session even beside an older suspend
     await expect.poll(async () => (await version()).version).toBe(1);
     const first = await version();
     await expect(page.getByTestId(/^active-session-/)).toContainText('Sessione attiva sul nodo a.');
+    // R13: the first «Studia questo nodo» opens the study view at once.
+    await expect(detail.getByRole('region', { name: 'Conversazione di studio' })).toBeVisible();
+    await detail.getByRole('button', { name: 'Indietro al progetto' }).click();
+    // Choosing the node already being studied opens its study view without a second activation.
+    await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
     await detail.getByRole('button', { name: 'Studia questo nodo' }).click();
     await expect(detail.getByRole('region', { name: 'Conversazione di studio' })).toBeVisible();
     expect(await version()).toEqual(first);

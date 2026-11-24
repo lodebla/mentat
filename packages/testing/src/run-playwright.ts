@@ -1,8 +1,21 @@
 import { spawn } from 'node:child_process';
+import { createECDH } from 'node:crypto';
 import { once } from 'node:events';
 import { readdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { createBootstrapCode, createTestEnvironment, createTestWebBuild } from './index.js';
+import { createBootstrapCode, createTestEnvironment, createTestWebBuild, type TestEnvironmentOptions } from './index.js';
+
+/** The instance's VAPID key pair (P-256), as an administrator would generate it. */
+function vapidKeys(): { publicKey: string; privateKey: string } {
+  const ecdh = createECDH('prime256v1');
+  ecdh.generateKeys();
+  return { publicKey: ecdh.getPublicKey().toString('base64url'), privateKey: ecdh.getPrivateKey().toString('base64url') };
+}
+
+/** Specs that need an optional service of the instance configured; every other spec runs without them. */
+const specEnvironments: Readonly<Record<string, TestEnvironmentOptions>> = {
+  'V08-push.spec.ts': { push: { ...vapidKeys(), subject: 'mailto:operator@example.test', endpointOrigins: ['https://push.example.test'] } },
+};
 
 const repositoryRoot = process.cwd();
 const testDirectory = join(repositoryRoot, 'tests/e2e');
@@ -25,7 +38,7 @@ const failedFiles: string[] = [];
 
 try {
   for (const [fileIndex, testFile] of selectedFiles.entries()) {
-    const environment = await createTestEnvironment({ startWeb: true, startWorker: true });
+    const environment = await createTestEnvironment({ startWeb: true, startWorker: true, ...specEnvironments[basename(testFile)] });
     try {
       const code = await createBootstrapCode(environment);
       const baseUrl = environment.baseUrl;

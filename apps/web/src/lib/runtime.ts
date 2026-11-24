@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { PgBoss } from 'pg-boss';
-import { fixedClock, systemClock, type Clock } from '@mentat/engine';
+import type { Clock } from '@mentat/engine';
+import { instanceClock } from '../../../../packages/instance/src/clock';
 import {
   claimWorkForQueue,
   createDatabase,
@@ -16,6 +17,7 @@ import {
   finishExerciseClarification,
   listOpenExerciseClarifications,
   repositoryImportQueue,
+  repositoryInteractiveImportQueue,
   secretRotationQueue,
   type DatabaseConnection,
   type DatabaseEventListener,
@@ -60,13 +62,6 @@ export function beginWebShutdown(): void {
     }).catch(() => undefined);
   }
 }
-
-function configuredClock(): Clock {
-  if (process.env.MENTAT_TEST_MODE === '1' && process.env.MENTAT_TEST_NOW) {
-    return fixedClock(new Date(process.env.MENTAT_TEST_NOW));
-  }
-  return systemClock;
-}
 function configuredTelemetryDestination(): string | null {
   const destination = process.env.MENTAT_TELEMETRY_DESTINATION?.trim() ?? '';
   if (!destination) return null;
@@ -100,6 +95,7 @@ async function startRuntime(): Promise<WebRuntime> {
     await boss.start();
     await boss.createQueue(projectCreationQueue);
     await boss.createQueue(repositoryImportQueue);
+    await boss.createQueue(repositoryInteractiveImportQueue);
     await boss.createQueue(performanceProposalQueue);
     await boss.createQueue(roadmapGenerationQueue);
     await boss.createQueue(exercisePreparationQueue);
@@ -149,7 +145,7 @@ async function startRuntime(): Promise<WebRuntime> {
     const runtime: WebRuntime = {
       database,
       boss,
-      clock: configuredClock(),
+      clock: instanceClock(),
       auth,
       build,
       telemetryDestination: configuredTelemetryDestination(),

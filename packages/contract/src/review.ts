@@ -33,6 +33,40 @@ export const ReviewPlanProjectSchema = Type.Object({
   items: Type.Array(ReviewPlanItemSchema),
 }, { additionalProperties: false });
 
+export const ReviewModeSchema = Type.Union([Type.Literal('ordinary'), Type.Literal('quick'), Type.Literal('voluntary')]);
+
+/**
+ * One review session of the day as the plan lists it and the facts that started it record it. The ordinary plan, the quick session and
+ * a voluntary continuation stay distinct, each with the time it was given, the time it was estimated and the reviews it holds.
+ */
+export const ReviewSessionSummarySchema = Type.Object({
+  sessionId: Uuid,
+  projectId: Uuid,
+  mode: ReviewModeSchema,
+  status: Type.Union([Type.Literal('active'), Type.Literal('completed')]),
+  budgetSeconds: Type.Integer({ minimum: 0 }),
+  estimatedDurationSeconds: Type.Integer({ minimum: 0 }),
+  /** A voluntary continuation passes the day's budget, and says so. */
+  budgetExceeded: Type.Boolean(),
+  budgetNotice: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+  targetIds: Type.Array(Type.String({ minLength: 1 })),
+  reviewIds: Type.Array(Uuid),
+  startedAt: IsoDateTime,
+  parentSessionId: Type.Optional(Uuid),
+}, { additionalProperties: false });
+
+/** The persistent fact of one plan version for a project: its proposed targets and estimates, the budget and the zone. */
+export const ReviewPlanVersionedDataSchema = Type.Object({
+  version: Type.Integer({ minimum: 1 }),
+  planDay: CalendarDay,
+  calculatedAt: IsoDateTime,
+  budgetSeconds: Type.Integer({ minimum: 0 }),
+  timeZone: Type.String({ minLength: 1 }),
+  trigger: Type.Union([Type.Literal('new_day'), Type.Literal('facts_changed'), Type.Literal('duration_changed')]),
+  estimatedSeconds: Type.Integer({ minimum: 0 }),
+  items: Type.Array(ReviewPlanItemSchema),
+}, { additionalProperties: false });
+
 /**
  * `GET /api/review-plan`: the learner's plan for today, one budget for every project. The ordinary view shows the plan only: the
  * targets left in the queue stay in the stored need for the metrics, never here.
@@ -45,6 +79,18 @@ export const ReviewPlanViewSchema = Type.Object({
   timeZone: Type.String({ minLength: 1 }),
   totalEstimatedSeconds: Type.Integer({ minimum: 0 }),
   projects: Type.Array(ReviewPlanProjectSchema),
+  /**
+   * Why the day offers no review at all, when it offers none, read from the queue as it is now: `queue_empty` (nothing needs review),
+   * `over_budget` (reviews are ready, none fits the day's time) or `no_exercises` (something needs review but no ready exercise serves
+   * it yet). Null when the plan has any project, started, completed or proposed.
+   */
+  emptyReason: Type.Union([Type.Literal('queue_empty'), Type.Literal('over_budget'), Type.Literal('no_exercises'), Type.Null()]),
+  /** The quick session can be asked for whenever the learner has a project: with nothing to review it says so. */
+  quickReviewAvailable: Type.Boolean(),
+  /** Project for the lampo command: open lampo, queue head, or a live project to explain an empty queue. */
+  quickReviewProjectId: Type.Union([Uuid, Type.Null()]),
+  /** Today's review sessions, whatever their mode; the plan above is the ordinary one only. */
+  sessions: Type.Array(ReviewSessionSummarySchema),
 }, { additionalProperties: false });
 
 export const SetReviewDurationRequestSchema = Type.Object({
@@ -69,6 +115,41 @@ export const StartReviewRequestSchema = Type.Object({
   /** «Rispondo “Non lo so” e inizio la review»: the open exercise of the session being left, answered with that explicit choice only. */
   dontKnowExerciseId: Type.Optional(Uuid),
 }, { additionalProperties: false });
+
+/** «Sessione lampo»: two minutes, from the head of the queue of the first project. */
+export const StartQuickReviewRequestSchema = Type.Object({
+  commandId: UuidV7,
+  dontKnowExerciseId: Type.Optional(Uuid),
+}, { additionalProperties: false });
+
+/** «Ripassa ancora»: the explicit choice to review more after a completed review session. */
+export const ContinueReviewRequestSchema = Type.Object({
+  commandId: UuidV7,
+  reviewSessionId: Uuid,
+  dontKnowExerciseId: Type.Optional(Uuid),
+}, { additionalProperties: false });
+
+const OfferReceiptCommon = {
+  status: Type.Literal('completed'),
+  commandId: UuidV7,
+  projectId: Uuid,
+  seq: Type.Integer({ minimum: 0 }),
+  completedAt: IsoDateTime,
+};
+
+/** An offer either starts a session or says in words that nothing eligible exists, creating nothing. */
+export const ReviewOfferReceiptSchema = Type.Union([
+  Type.Object({
+    ...OfferReceiptCommon,
+    outcome: Type.Literal('started'),
+    refs: Type.Record(Type.String(), Type.String()),
+    budgetSeconds: Type.Integer({ minimum: 0 }),
+    estimatedDurationSeconds: Type.Integer({ minimum: 0 }),
+    targetIds: Type.Array(Type.String({ minLength: 1 })),
+    reviewIds: Type.Array(Uuid),
+  }, { additionalProperties: false }),
+  Type.Object({ ...OfferReceiptCommon, outcome: Type.Literal('no_eligible_review'), message: Type.String({ minLength: 1 }) }, { additionalProperties: false }),
+]);
 
 /** «Prossimo ripasso». */
 export const NextReviewRequestSchema = Type.Object({
@@ -103,6 +184,7 @@ export const ReviewEndReasonSchema = Type.Union([Type.Literal('plan_completed'),
 export const ReviewSessionViewSchema = Type.Object({
   reviewId: Uuid,
   sessionId: Uuid,
+  mode: ReviewModeSchema,
   planDay: CalendarDay,
   status: Type.Union([Type.Literal('started'), Type.Literal('completed')]),
   version: Type.Integer({ minimum: 1 }),
@@ -123,6 +205,11 @@ export type ReviewPlanView = Static<typeof ReviewPlanViewSchema>;
 export type SetReviewDurationRequest = Static<typeof SetReviewDurationRequestSchema>;
 export type LearnerCommandReceipt = Static<typeof LearnerCommandReceiptSchema>;
 export type StartReviewRequest = Static<typeof StartReviewRequestSchema>;
+export type ReviewMode = Static<typeof ReviewModeSchema>;
+export type ReviewSessionSummary = Static<typeof ReviewSessionSummarySchema>;
+export type StartQuickReviewRequest = Static<typeof StartQuickReviewRequestSchema>;
+export type ContinueReviewRequest = Static<typeof ContinueReviewRequestSchema>;
+export type ReviewOfferReceipt = Static<typeof ReviewOfferReceiptSchema>;
 export type NextReviewRequest = Static<typeof NextReviewRequestSchema>;
 export type ReviewItemState = Static<typeof ReviewItemStateSchema>;
 export type ReviewSessionItem = Static<typeof ReviewSessionItemSchema>;
