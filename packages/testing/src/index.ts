@@ -8,6 +8,9 @@ import { basename, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Pool } from 'pg';
 import { fixedClock, type Clock } from '@mentat/engine';
+import type { TestEgressBoundary } from './egress-origin';
+
+export { createTestHttpsOrigin, type TestEgressBoundary, type TestHttpsOrigin } from './egress-origin';
 
 const repositoryRoot = process.cwd();
 const tsxCli = resolve(repositoryRoot, 'node_modules/tsx/dist/cli.mjs');
@@ -101,6 +104,8 @@ export interface TestEnvironmentOptions {
     readonly subject: string;
     readonly endpointOrigins: readonly string[];
   };
+  /** The test-mode boundary of `@mentat/egress` (scripted DNS, routes to a local TLS origin, its CA), for web and worker. */
+  readonly egress?: TestEgressBoundary;
 }
 
 interface ManagedProcess {
@@ -192,6 +197,11 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
     delete childEnvironment.MENTAT_PUSH_VAPID_PRIVATE_KEY;
     delete childEnvironment.MENTAT_PUSH_SUBJECT;
     delete childEnvironment.MENTAT_PUSH_ENDPOINT_ORIGINS;
+  }
+  if (options.egress) {
+    childEnvironment.MENTAT_TEST_DNS_SERVER = options.egress.dnsServer;
+    childEnvironment.MENTAT_TEST_EGRESS_ROUTES = JSON.stringify(options.egress.routes);
+    childEnvironment.NODE_EXTRA_CA_CERTS = options.egress.caCertificatesFile;
   }
   const sharedBuildDirectory = process.env.MENTAT_TEST_WEB_BUILD_DIR;
   childEnvironment.NEXT_DIST_DIR = sharedBuildDirectory ?? `.next-test-${databaseName}`;

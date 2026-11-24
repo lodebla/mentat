@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { decideReminder, type ReminderChannel, type ReminderDecision, type ReminderLimits } from '@mentat/engine';
 import { readReviewQueue, runLearnerCommand, type LearnerCommandResult } from './review-plan';
@@ -67,7 +67,8 @@ export async function availableReminderChannels(client: Queryable, accountId: st
 
 /**
  * The learner's reminders as the rule reads them: the confirmed ones (unanswered until effective study, never a login or a received
- * reminder), the ones of unknown outcome (they spend their day, never count as unanswered) and the latest certain failure.
+ * reminder), the ones that spend their day without counting as unanswered (outcome unknown, or refused by the channel for a reason a
+ * retry the same day cannot fix) and the latest certain failure.
  */
 async function reminderHistory(client: Queryable, accountId: string): Promise<{
   sentAt: Date[]; inFlightAt: Date[]; lastFailedAt: Date | undefined; unanswered: number; lastStudyActivityAt: Date | undefined;
@@ -75,10 +76,10 @@ async function reminderHistory(client: Queryable, accountId: string): Promise<{
   const activity = await readLastStudyActivity(client, accountId);
   const lastStudyActivityAt = activity ? new Date(activity.occurredAt) : undefined;
   const deliveries = await client.query<{ scheduled_at: Date; status: string }>(
-    "SELECT scheduled_at, status FROM reminder_deliveries WHERE account_id = $1 AND status IN ('sending', 'sent') ORDER BY scheduled_at", [accountId],
+    "SELECT scheduled_at, status FROM reminder_deliveries WHERE account_id = $1 AND status IN ('sending', 'sent', 'refused') ORDER BY scheduled_at", [accountId],
   );
   const sentAt = deliveries.rows.flatMap(({ scheduled_at, status }) => (status === 'sent' ? [scheduled_at] : []));
-  const inFlightAt = deliveries.rows.flatMap(({ scheduled_at, status }) => (status === 'sending' ? [scheduled_at] : []));
+  const inFlightAt = deliveries.rows.flatMap(({ scheduled_at, status }) => (status === 'sent' ? [] : [scheduled_at]));
   const failed = await client.query<{ at: Date | null }>("SELECT max(scheduled_at) AS at FROM reminder_deliveries WHERE account_id = $1 AND status = 'failed'", [accountId]);
   const unanswered = sentAt.filter((sent) => !lastStudyActivityAt || sent.getTime() > lastStudyActivityAt.getTime()).length;
   return { sentAt, inFlightAt, lastFailedAt: failed.rows[0]?.at ?? undefined, unanswered, lastStudyActivityAt };
@@ -186,15 +187,28 @@ export interface PushSubscriptionTarget {
   readonly keys: { readonly p256dh: string; readonly auth: string };
 }
 
+type ReminderEvaluationInput = { readonly accountId: string; readonly now: Date; readonly services: ReminderServices; readonly limits: ReminderLimits };
+type ReminderEvaluation = { readonly decision: ReminderDecision | { readonly send: false; readonly reason: 'no_preferences' }; readonly claimed: ClaimedReminder | null };
+
+/**
+ * Evaluates one learner's reminder now and records the check, without claiming anything: the worker runs it outside its slots, and
+ * asks for a slot only when the rule says a reminder is due. Nothing is spent if the slot never comes.
+ */
+export async function checkReminder(pool: Pool, input: ReminderEvaluationInput): Promise<ReminderEvaluation['decision']> {
+  return (await evaluateReminder(pool, input, false)).decision;
+}
+
 /**
  * Evaluates one learner's reminder now, serialized per learner so concurrent jobs and redeliveries never exceed the daily limit: the
- * check is recorded, and a delivery is claimed only when the rule allows it. The caller hands the claimed reminder to its channel and
- * records a known outcome with `finishReminderDelivery`; a delivery of unknown outcome stays `sending`.
+ * check is recorded, and a delivery is claimed only when the rule allows it. The worker calls it once it holds the slot the delivery
+ * runs in, so the decision is the one of that moment. The caller hands the claimed reminder to its channel and records a known
+ * outcome with `finishReminderDelivery`; a delivery of unknown outcome stays `sending`.
  */
-export async function claimReminder(
-  pool: Pool,
-  input: { readonly accountId: string; readonly now: Date; readonly services: ReminderServices; readonly limits: ReminderLimits },
-): Promise<{ readonly decision: ReminderDecision | { readonly send: false; readonly reason: 'no_preferences' }; readonly claimed: ClaimedReminder | null }> {
+export async function claimReminder(pool: Pool, input: ReminderEvaluationInput): Promise<ReminderEvaluation> {
+  return evaluateReminder(pool, input, true);
+}
+
+async function evaluateReminder(pool: Pool, input: ReminderEvaluationInput, claim: boolean): Promise<ReminderEvaluation> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -224,15 +238,16 @@ export async function claimReminder(
         availableChannels: { email: available.includes('email'), push: available.includes('push') },
         localTime: row.local_time,
         timeZone: row.time_zone,
-        // Only reviews the learner can actually do now count as due: never a number shown to the learner.
-        dueReviewCount: account.deactivated_at === null ? (await readReviewQueue(client, input.accountId, input.now)).items.length : 0,
+        // Only reviews the learner can actually do now count as due: never a number shown to the learner. A review a quick session or a
+        // continuation left halfway is still one to do: only the ordinary review's holds leave the count.
+        dueReviewCount: account.deactivated_at === null ? (await readReviewQueue(client, input.accountId, input.now, 'ordinary')).items.length : 0,
         sentAt,
         inFlightAt,
         lastFailedAt,
         lastStudyActivityAt,
       }, input.now, input.limits);
     }
-    if (!decision.send) {
+    if (!decision.send || !claim) {
       await client.query('COMMIT');
       return { decision, claimed: null };
     }
@@ -257,12 +272,33 @@ export async function claimReminder(
   }
 }
 
-/** Records the channel's outcome: a failed handover frees the day's slot for a later job, a sent one counts as unanswered until study. */
-export async function finishReminderDelivery(pool: Pool, input: { readonly deliveryId: string; readonly sent: boolean; readonly now: Date }): Promise<void> {
+/**
+ * Records the channel's outcome: a sent one counts as unanswered until study; a failed handover frees the day's slot for a later job
+ * after the configured wait; a refused one (a reason a retry the same day cannot fix) spends the day. The code of a failure is kept for
+ * Diagnostica, never an address or an endpoint.
+ */
+export async function finishReminderDelivery(
+  pool: Pool,
+  input: { readonly deliveryId: string; readonly outcome: 'sent' | 'failed' | 'refused'; readonly failureCode?: string; readonly now: Date },
+): Promise<void> {
   await pool.query(
-    "UPDATE reminder_deliveries SET status = $2, sent_at = CASE WHEN $2 = 'sent' THEN $3::timestamptz ELSE NULL END WHERE id = $1 AND status = 'sending'",
-    [input.deliveryId, input.sent ? 'sent' : 'failed', input.now],
+    `UPDATE reminder_deliveries SET status = $2, sent_at = CASE WHEN $2 = 'sent' THEN $3::timestamptz ELSE NULL END, failure_code = $4
+     WHERE id = $1 AND status = 'sending'`,
+    [input.deliveryId, input.outcome, input.now, input.outcome === 'sent' ? null : input.failureCode ?? null],
   );
+}
+
+/** Diagnostica: the deliveries of a channel refused since `since`, and their codes; never a learner. */
+export async function recentReminderRefusals(
+  client: Queryable,
+  input: { readonly channel: ReminderChannel; readonly since: Date },
+): Promise<{ readonly count: number; readonly codes: readonly string[] }> {
+  const rows = (await client.query<{ code: string; count: string }>(
+    `SELECT COALESCE(failure_code, 'UNKNOWN') AS code, count(*) AS count FROM reminder_deliveries
+     WHERE channel = $1 AND status = 'refused' AND scheduled_at >= $2 GROUP BY 1 ORDER BY 1`,
+    [input.channel, input.since],
+  )).rows;
+  return { count: rows.reduce((sum, { count }) => sum + Number(count), 0), codes: rows.map(({ code }) => code) };
 }
 
 export interface PushSubscriptionReceipt {
@@ -275,10 +311,11 @@ export interface PushSubscriptionReceipt {
 type PushSubscriptionRefusal = { readonly kind: 'push_unavailable' } | { readonly kind: 'invalid_request'; readonly message: string };
 
 /**
- * V08: a subscription the push service reports gone (404/410) is removed, so push stops being offered; the permission stays as the
- * browser reported it, and nothing falls back to email. A newer subscription of the learner is left alone.
+ * A subscription that can never be delivered to is removed, so push stops being offered: the push service reports it gone (404/410),
+ * its endpoint no longer passes the egress checks, or its keys are unusable. The permission stays as the browser reported it, and
+ * nothing falls back to email. A newer subscription of the learner is left alone.
  */
-export async function dropExpiredPushSubscription(client: Queryable, input: { readonly accountId: string; readonly endpoint: string; readonly now: Date }): Promise<void> {
+export async function dropPushSubscription(client: Queryable, input: { readonly accountId: string; readonly endpoint: string; readonly now: Date }): Promise<void> {
   await client.query(
     'UPDATE learner_push_subscriptions SET endpoint = NULL, p256dh = NULL, auth = NULL, updated_at = $3 WHERE account_id = $1 AND endpoint = $2',
     [input.accountId, input.endpoint, input.now],
@@ -302,7 +339,13 @@ export async function setPushSubscription(
     readonly now: Date;
   },
 ): Promise<LearnerCommandResult<PushSubscriptionReceipt, PushSubscriptionRefusal>> {
-  const payload = { permission: input.permission, subscription: input.subscription };
+  // The command log keeps only a fingerprint: a retry still replays, and a removed subscription leaves nothing that reaches the browser.
+  const payload = {
+    permission: input.permission,
+    subscription: input.subscription
+      ? createHash('sha256').update(`${input.subscription.endpoint}\n${input.subscription.keys.p256dh}\n${input.subscription.keys.auth}`).digest('hex')
+      : null,
+  };
   return runLearnerCommand<PushSubscriptionReceipt, PushSubscriptionRefusal>(
     pool, { accountId: input.accountId, commandId: input.commandId, commandType: 'set_push_subscription', payload, now: input.now }, async (client) => {
       if (input.subscription) {

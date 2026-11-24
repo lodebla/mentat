@@ -140,7 +140,7 @@ test('manages the plan from «Oggi»: starts the review, follows it in two tabs,
     await expect(review.getByRole('heading', { name: 'Review · 1 di 1 · circa 1 min', exact: true })).toBeVisible();
     // The second tab follows the same session; its «Oggi» offers to resume it instead of a second start.
     await expect(otherReview.getByRole('heading', { name: 'Review · 1 di 1 · circa 1 min', exact: true })).toBeVisible();
-    await expect(otherToday.getByRole('button', { name: 'Inizia la review di SQL ripasso' })).toHaveText('Riprendi');
+    await expect(otherToday.getByRole('button', { name: 'Riprendi la review di SQL ripasso', exact: true })).toHaveText('Riprendi');
     expect((await client.getProject(projectId)).focus.sessions.filter((session) => session.kind === 'review')).toHaveLength(1);
     await expect(today.getByRole('list', { name: 'Sessioni aperte o sospese' })).toContainText('SQL ripasso — review attiva');
 
@@ -176,6 +176,8 @@ test('manages the plan from «Oggi»: starts the review, follows it in two tabs,
     const exercisesBefore = (await client.getProject(projectId)).exercises?.length ?? 0;
     const more = review.getByRole('button', { name: 'Ripassa ancora' });
     await expect(more).toHaveAccessibleDescription(/supera il tempo di review di oggi/);
+    // The summary can show while «Prossimo ripasso» is still settling (the panel is busy and its buttons disabled): focus() does not wait.
+    await expect(more).toBeEnabled();
     await more.focus();
     await page.keyboard.press('Enter');
     await expect(review.getByTestId(`review-status-${projectId}`)).toHaveText(/non c’è altro da ripassare ora/);

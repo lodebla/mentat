@@ -1,7 +1,7 @@
 import './formats';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
-import { ReviewPlanVersionedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
+import { ExplainAgainOfferSchema, ReviewPlanVersionedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
 import { NextStepSchema, ProjectSessionFocusSchema } from './session-focus';
 import { StudyActivityRecordedDataSchema } from './study-activity';
 
@@ -419,6 +419,24 @@ export const ProjectArchiveResponseSchema = Type.Object(
     lifecycle: ObjectLifecycleEventSchema,
     retained: Type.Literal(true),
     excludedFromOrdinaryUse: Type.Literal(true),
+  },
+  { additionalProperties: false },
+);
+
+/** What the single archive confirmation tells before archiving: kept, excluded, distinct from erasure. */
+export const ProjectArchiveImpactSchema = Type.Object(
+  {
+    projectId: UuidSchema,
+    topic: Type.String(),
+    action: Type.Literal('Archivia'),
+    retained: Type.Array(Type.Union([
+      Type.Literal('roadmap'), Type.Literal('patches'), Type.Literal('archived_nodes'), Type.Literal('history'),
+      Type.Literal('repository_copy'), Type.Literal('answers'),
+    ])),
+    excludedFromOrdinaryUse: Type.Literal(true),
+    hasRepositoryCopy: Type.Boolean(),
+    pendingWork: Type.Integer({ minimum: 0 }),
+    notice: Type.String({ minLength: 1 }),
   },
   { additionalProperties: false },
 );
@@ -1004,12 +1022,6 @@ export const RequestTestOutRequestSchema = Type.Object({
 export type RequestTestOutRequest = Static<typeof RequestTestOutRequestSchema>;
 
 const PretestStatusSchema = Type.Union([Type.Literal('verified_l2'), Type.Literal('presumed_known'), Type.Literal('needs_check'), Type.Literal('unassessed')]);
-const ExplainAgainOfferSchema = Type.Object({
-  label: Type.Literal('Spiegami di nuovo questo'),
-  targetId: Type.String(),
-  targetRevision: Type.String(),
-  level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
-}, { additionalProperties: false });
 const PretestSupportResponseSchema = Type.Object({
   evidenceId: Type.String(), targetId: Type.String(), targetRevision: Type.String(), response: Type.String(),
   verdict: Type.String(), occurredAt: IsoDateTimeSchema,
@@ -1494,9 +1506,12 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('pretest_skipped', PretestViewSchema),
   confirmedProjectEventSchema('pretest_started', PretestViewSchema),
   confirmedProjectEventSchema('pretest_question_requested', PretestViewSchema),
+  /** E20: the run goes on after an evaluation and its next trial comes after two non-pass outcomes; the view carries `explainAgain`. */
+  confirmedProjectEventSchema('pretest_explain_again_offered', PretestViewSchema),
   confirmedProjectEventSchema('pretest_concluded', PretestViewSchema),
   confirmedProjectEventSchema('test_out_started', TestOutViewSchema),
   confirmedProjectEventSchema('test_out_question_requested', TestOutViewSchema),
+  confirmedProjectEventSchema('test_out_explain_again_offered', TestOutViewSchema),
   confirmedProjectEventSchema('test_out_concluded', TestOutViewSchema),
   confirmedProjectEventSchema('exercise_clarification_requested', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_clarification_answered', ExerciseViewSchema),
@@ -1733,6 +1748,7 @@ export type ObjectLifecycleTransition = Static<typeof ObjectLifecycleTransitionS
 export type ObjectLifecycleEvent = Static<typeof ObjectLifecycleEventSchema>;
 export type ArchiveProjectRequest = Static<typeof ArchiveProjectRequestSchema>;
 export type ProjectArchiveResponse = Static<typeof ProjectArchiveResponseSchema>;
+export type ProjectArchiveImpact = Static<typeof ProjectArchiveImpactSchema>;
 
 export type CommandReceipt = Static<typeof CommandReceiptSchema>;
 export type ProjectEventRefs = Static<typeof ProjectEventRefsSchema>;

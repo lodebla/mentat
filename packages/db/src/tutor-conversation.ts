@@ -7,6 +7,7 @@ import type { CodeCitation } from '@mentat/contract';
 import { DEFAULT_ATTACHMENT_LIMITS, isExplicitNextNodeRequest, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
 import { isArchivedNode } from './learning-progress';
+import { reviewTrialOpen } from './review-explain-again';
 import { ARTIFACT_CONTENT_VERSION } from './tutor-artifact-reuse';
 import { artifactDataView, ARTIFACT_DATA_COLUMNS, ARTIFACT_DATA_REFRESH_JOIN, type ArtifactDataColumns } from './artifact-data';
 
@@ -336,9 +337,9 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (version !== expectedActivationVersion) return { kind: 'stale', currentVersion: version };
     const session = await scope.client.query<{ node_id: string; kind: 'study' | 'review' }>("SELECT node_id, kind FROM learning_sessions WHERE id = $1 AND project_id = $2 AND account_id = $3 AND status = 'active'", [sessionId, projectId, accountId]);
     if (!session.rows[0]) return { kind: 'not_found' };
-    // A review session follows its plan: the Tutor does not converse there (V05 adds the conversation between review prompts).
-    if (session.rows[0].kind === 'review') {
-      return { kind: 'conflict', conflictType: 'review_in_progress', factId: sessionId, message: 'A review session has no Tutor conversation: resume a study session to talk with the Tutor.' };
+    // V05: a review session converses between its trials, never during one: until the learner closes its difficulty the trial is the plan's.
+    if (session.rows[0].kind === 'review' && !explicitlyMoving && await reviewTrialOpen(scope.client, sessionId)) {
+      return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: sessionId, message: 'The tutor cannot provide help during a review trial.' };
     }
     // The conversation of an archived node stays readable; it takes no new turn.
     if (await isArchivedNode(scope.client, projectId, session.rows[0].node_id)) {

@@ -1,6 +1,7 @@
 import { Value } from '@sinclair/typebox/value';
 import { SetPushSubscriptionRequestSchema } from '@mentat/contract';
-import { isAllowedPushEndpoint, pushConfiguration, setPushSubscription } from '@mentat/db';
+import { pushConfiguration, setPushSubscription } from '@mentat/db';
+import { approvePushEndpoint, testEgressBoundary } from '@mentat/egress';
 import { authenticatedSession } from '../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../src/lib/http';
 import { getRuntime } from '../../../../src/lib/runtime';
@@ -22,7 +23,9 @@ export async function POST(request: Request): Promise<Response> {
   const outcome = await setPushSubscription(state.database.pool, {
     accountId: session.accountId, commandId: body.commandId, permission: body.permission, subscription,
     pushAvailable: configuration !== null,
-    endpointAllowed: subscription !== null && configuration !== null && isAllowedPushEndpoint(subscription.endpoint, configuration),
+    // The same egress checks the worker applies before every delivery: https, port 443, public addresses only.
+    endpointAllowed: subscription !== null && configuration !== null
+      && await approvePushEndpoint(subscription.endpoint, configuration.endpointOrigins, { ...testEgressBoundary(), signal: AbortSignal.timeout(10_000) }),
     now: state.clock.now(),
   });
   switch (outcome.kind) {

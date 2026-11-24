@@ -39,11 +39,19 @@ export const REFRESH_MESSAGES = {
   checks: 'I nuovi dati non superano i controlli',
   summary: 'Non è stato possibile descrivere i nuovi dati',
   generator: 'Il generatore di artefatti non è disponibile',
+  withdrawn: 'Il grafico non è più mostrato: i dati non sono stati aggiornati',
+  internal: 'Aggiornamento non riuscito per un errore interno: riprova più tardi',
 } as const;
 
 class RefreshFailure extends Error {}
 
-function downloadMessage(error: unknown): string {
+/**
+ * What the learner reads for a failed phase. Only the download itself can blame the site; any other unexpected fault (database,
+ * scheduling) is internal, and its detail goes to the logs.
+ */
+export function refreshFailureMessage(error: unknown, phase: 'download' | 'after_download'): string {
+  if (error instanceof RefreshFailure) return error.message;
+  if (phase === 'after_download') return REFRESH_MESSAGES.internal;
   if (!(error instanceof ChartDataError)) return REFRESH_MESSAGES.unreachable;
   if (error.failure === 'too_large' || error.failure === 'invalid_content') return REFRESH_MESSAGES.checks;
   return REFRESH_MESSAGES[error.failure];
@@ -177,7 +185,7 @@ export async function processArtifactDataRefresh(database: DatabaseConnection, v
   try {
     if (refresh.content_version !== refresh.from_version || !refresh.data_source) throw new RefreshFailure(REFRESH_MESSAGES.checks);
     let downloaded;
-    try { downloaded = await downloadChartData(refresh.data_source); } catch (error) { throw new RefreshFailure(downloadMessage(error)); }
+    try { downloaded = await downloadChartData(refresh.data_source); } catch (error) { throw new RefreshFailure(refreshFailureMessage(error, 'download')); }
     if (downloaded.sha256 === refresh.data_sha256) {
       outcome = { status: 'up_to_date', message: REFRESH_MESSAGES.up_to_date };
     } else {
@@ -189,7 +197,7 @@ export async function processArtifactDataRefresh(database: DatabaseConnection, v
       outcome = { status: 'updated', version: { source, svg: validation.svg, controls: validation.controls ?? null, states: validation.states, sha256: downloaded.sha256, semanticSummary } };
     }
   } catch (error) {
-    outcome = { status: 'failed', message: error instanceof RefreshFailure ? error.message : REFRESH_MESSAGES.unreachable };
+    outcome = { status: 'failed', message: refreshFailureMessage(error, 'after_download') };
     if (!(error instanceof RefreshFailure)) console.error(JSON.stringify({ event: 'artifact_refresh_failed', workId, error: error instanceof Error ? error.message : String(error) }));
   }
 
@@ -202,10 +210,11 @@ export async function processArtifactDataRefresh(database: DatabaseConnection, v
     if (!current.rowCount) { await client.query('ROLLBACK'); return; }
     let toVersion: number | null = null;
     if (outcome.status === 'updated') {
-      // The new version is published only on the version the refresh started from, still shown and not retired meanwhile.
+      // The new version is published only on the version the refresh started from, still shown, not retired and not reported meanwhile.
       const replaced = await client.query(`INSERT INTO static_artifact_versions (artifact_id, version, source, svg, semantic_summary, controls, sampled_states, data_source, data_retrieved_at, data_sha256, replaced_at)
-        SELECT id, content_version, source, svg, semantic_summary, controls, sampled_states, data_source, data_retrieved_at, data_sha256, $3 FROM static_artifacts
-        WHERE id=$1 AND content_version=$2 AND status='ready' AND retired_at IS NULL RETURNING version`, [refresh.artifact_id, refresh.from_version, now()]);
+        SELECT id, content_version, source, svg, semantic_summary, controls, sampled_states, data_source, data_retrieved_at, data_sha256, $3 FROM static_artifacts s
+        WHERE id=$1 AND content_version=$2 AND status='ready' AND retired_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.chart_id = s.id AND x.kind IN ('report', 'browser_failure')) RETURNING version`, [refresh.artifact_id, refresh.from_version, now()]);
       if (replaced.rowCount) {
         toVersion = refresh.from_version + 1;
         const interactive = refresh.type === 'interactive_chart' && !refresh.fixed_fallback;
@@ -213,13 +222,16 @@ export async function processArtifactDataRefresh(database: DatabaseConnection, v
           [refresh.artifact_id, toVersion, outcome.version.source, outcome.version.svg, outcome.version.semanticSummary,
             interactive ? JSON.stringify(outcome.version.controls) : null, interactive ? outcome.version.states : null, now(), outcome.version.sha256]);
       } else {
-        outcome = { status: 'failed', message: REFRESH_MESSAGES.checks };
+        outcome = { status: 'failed', message: REFRESH_MESSAGES.withdrawn };
       }
     }
     const message = outcome.status === 'updated' ? REFRESH_MESSAGES.updated : outcome.message;
     await client.query('UPDATE artifact_data_refreshes SET status=$2, message=$3, to_version=$4, completed_at=$5 WHERE work_id=$1', [workId, outcome.status, message, toVersion, now()]);
-    const refs = { projectId: refresh.project_id, sessionId: refresh.session_id, artifactId: refresh.artifact_id, workId };
-    const event = await appendProjectEvent(client, { projectId: refresh.project_id, sessionId: refresh.session_id, type: 'conversation_updated', now: now(), refs, data: await readConversation(client, refresh.project_id) });
+    // Filed under the session whose conversation the event carries (the active one), never under the chart's own session.
+    const sessionId = (await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [refresh.project_id])).rows[0]?.id ?? null;
+    const refs = { projectId: refresh.project_id, ...(sessionId ? { sessionId } : {}), artifactId: refresh.artifact_id, workId };
+    const event = await appendProjectEvent(client, { projectId: refresh.project_id, sessionId, type: 'conversation_updated', now: now(), refs,
+      data: await readConversation(client, refresh.project_id, sessionId ?? undefined) });
     await client.query(`UPDATE work_items SET status=$2, completed_at=$3, completed_seq=$4, outcome=$5::jsonb WHERE id=$1`,
       [workId, outcome.status === 'failed' ? 'failed' : 'completed', now(), event.seq, JSON.stringify({ refresh: outcome.status, message, ...(toVersion ? { artifactVersion: toVersion } : {}) })]);
     await client.query('COMMIT');

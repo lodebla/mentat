@@ -1,7 +1,11 @@
 import { createTransport, type Transporter } from 'nodemailer';
 import type { PgBoss } from 'pg-boss';
 import { reminderMessage, type ReminderLimits } from '@mentat/engine';
-import { claimReminder, dropExpiredPushSubscription, finishReminderDelivery, isAllowedPushEndpoint, listReminderAccounts, pushConfiguration, recordOptedOutReminderChecks, reviewReminderQueue, type ClaimedReminder, type DatabaseConnection, type ReminderServices } from '@mentat/db';
+import {
+  checkReminder, claimReminder, dropPushSubscription, finishReminderDelivery, listReminderAccounts, pushConfiguration, recordOptedOutReminderChecks,
+  reviewReminderQueue, type ClaimedReminder, type DatabaseConnection, type ReminderServices,
+} from '@mentat/db';
+import { testEgressBoundary } from '@mentat/egress';
 import { sendWebPush } from './web-push';
 
 export interface ReviewReminderJob {
@@ -28,10 +32,9 @@ export function workerReminderServices(environment: NodeJS.ProcessEnv = process.
 async function sendReminderPush(claimed: ClaimedReminder, environment: NodeJS.ProcessEnv): Promise<void> {
   const configuration = pushConfiguration(environment);
   if (!configuration || !claimed.push) throw Object.assign(new Error('Push delivery is not configured.'), { code: 'PUSH_UNAVAILABLE' });
-  if (!isAllowedPushEndpoint(claimed.push.endpoint, configuration)) throw Object.assign(new Error('Push endpoint not allowed.'), { code: 'PUSH_ENDPOINT_NOT_ALLOWED' });
   const appUrl = environment.MENTAT_PUBLIC_URL?.trim() || null;
   const message = reminderMessage({ returnPlan: null, appUrl });
-  await sendWebPush(claimed.push, JSON.stringify({ title: message.subject, body: message.text, url: appUrl }), configuration);
+  await sendWebPush(claimed.push, JSON.stringify({ title: message.subject, body: message.text, url: appUrl }), configuration, testEgressBoundary(environment));
 }
 
 let transport: { readonly url: string; readonly transporter: Transporter } | null = null;
@@ -78,19 +81,46 @@ export function certainlyNotDelivered(error: unknown): boolean {
   return code === 'ESOCKET' && (originalCode === 'ECONNREFUSED' || originalCode === 'EHOSTUNREACH' || originalCode === 'ENETUNREACH');
 }
 
-/** Push codes that mean the notification was never handed over (see `sendWebPush`); a timeout or a reset stays uncertain. */
-const PUSH_NOT_HANDED_OVER: Readonly<Record<string, true>> = { PUSH_UNAVAILABLE: true, PUSH_ENDPOINT_NOT_ALLOWED: true, PUSH_UNREACHABLE: true };
+type PushOutcome = { readonly status: 'failed' | 'refused'; readonly dropSubscription: boolean };
 
-/** True when the push service answered without accepting the notification, or no request reached it. */
-function pushCertainlyNotDelivered(code: string): boolean {
-  return code.startsWith('HTTP_') || Object.hasOwn(PUSH_NOT_HANDED_OVER, code);
+/**
+ * How a push failure ends (codes of `sendWebPush`). The subscription can never be delivered to: removed, push stops being offered.
+ * The service or the instance's keys refuse it for good (wrong or rotated VAPID keys, contact, payload): refused, the day is spent and
+ * Diagnostica shows the code. Any other answer, or no request reaching the service: failed, tried again after the configured wait.
+ */
+const PUSH_OUTCOMES: Readonly<Record<string, PushOutcome>> = {
+  HTTP_404: { status: 'failed', dropSubscription: true },
+  HTTP_410: { status: 'failed', dropSubscription: true },
+  PUSH_ENDPOINT_NOT_ALLOWED: { status: 'failed', dropSubscription: true },
+  PUSH_INVALID_SUBSCRIPTION: { status: 'failed', dropSubscription: true },
+  HTTP_400: { status: 'refused', dropSubscription: false },
+  HTTP_401: { status: 'refused', dropSubscription: false },
+  HTTP_403: { status: 'refused', dropSubscription: false },
+  HTTP_413: { status: 'refused', dropSubscription: false },
+  PUSH_INVALID_CONFIGURATION: { status: 'refused', dropSubscription: false },
+  PUSH_REDIRECTED: { status: 'failed', dropSubscription: false },
+  PUSH_UNREACHABLE: { status: 'failed', dropSubscription: false },
+  PUSH_UNAVAILABLE: { status: 'failed', dropSubscription: false },
+};
+
+/** The outcome of a failed push, or null when the push service may have taken it (a timeout, a connection cut after the request). */
+function pushOutcome(code: string): PushOutcome | null {
+  if (Object.hasOwn(PUSH_OUTCOMES, code)) return PUSH_OUTCOMES[code]!;
+  return code.startsWith('HTTP_') ? { status: 'failed', dropSubscription: false } : null;
+}
+
+/** A transport code as Diagnostica stores it: upper case letters, digits and underscores only. */
+function storedCode(code: string): string {
+  return code.toUpperCase().replace(/[^A-Z0-9_]/g, '_').slice(0, 64) || 'UNKNOWN';
 }
 
 /**
- * Evaluates one learner's reminder and hands it to the chosen channel when the rule allows it. The evaluation is a short transaction
- * outside any worker slot; only a delivery runs in `inSlot`, so a check with nothing to send leaves no execution row. The address never
+ * Evaluates one learner's reminder and hands it to the chosen channel when the rule allows it. The first evaluation is a short
+ * transaction outside any worker slot that claims nothing; only when a reminder is due does the job wait for a slot (`inSlot`), and
+ * there the reminder is evaluated again and claimed with the facts of that moment. A worker stopping while waiting leaves nothing
+ * claimed, and a reminder turned off meanwhile is not sent. A check with nothing to send leaves no execution row. The address never
  * reaches a log: a failed handover reports only the transport's error code. A certain failure frees the day's slot, tried again after
- * `retryAfterFailureMinutes`; an unknown outcome keeps the reminder spent, so it is delivered at most once.
+ * `retryAfterFailureMinutes`; a refusal for good spends the day; an unknown outcome keeps the reminder spent, delivered at most once.
  */
 export async function processReviewReminder(
   database: DatabaseConnection,
@@ -100,21 +130,21 @@ export async function processReviewReminder(
   inSlot: (delivery: () => Promise<void>) => Promise<void>,
   environment: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
-  const { claimed } = await claimReminder(database.pool, { accountId, now: now(), services: workerReminderServices(environment), limits });
-  if (!claimed) return;
+  const services = workerReminderServices(environment);
+  if (!(await checkReminder(database.pool, { accountId, now: now(), services, limits })).send) return;
   await inSlot(async () => {
+    const { claimed } = await claimReminder(database.pool, { accountId, now: now(), services, limits });
+    if (!claimed) return;
     try {
       if (claimed.channel === 'push') await sendReminderPush(claimed, environment);
       else await sendReminderEmail(claimed.email, environment);
     } catch (error) {
       const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : 'unknown';
-      const certain = claimed.channel === 'push' ? pushCertainlyNotDelivered(code) : certainlyNotDelivered(error);
-      if (certain) await finishReminderDelivery(database.pool, { deliveryId: claimed.deliveryId, sent: false, now: now() });
-      if (claimed.push && (code === 'HTTP_404' || code === 'HTTP_410')) {
-        await dropExpiredPushSubscription(database.pool, { accountId, endpoint: claimed.push.endpoint, now: now() });
-      }
+      const outcome = claimed.channel === 'push' ? pushOutcome(code) : certainlyNotDelivered(error) ? { status: 'failed' as const, dropSubscription: false } : null;
+      if (outcome) await finishReminderDelivery(database.pool, { deliveryId: claimed.deliveryId, outcome: outcome.status, failureCode: storedCode(code), now: now() });
+      if (outcome?.dropSubscription && claimed.push) await dropPushSubscription(database.pool, { accountId, endpoint: claimed.push.endpoint, now: now() });
       throw new Error(`Review reminder delivery failed with code: ${code}`);
     }
-    await finishReminderDelivery(database.pool, { deliveryId: claimed.deliveryId, sent: true, now: now() });
+    await finishReminderDelivery(database.pool, { deliveryId: claimed.deliveryId, outcome: 'sent', now: now() });
   });
 }
