@@ -34,12 +34,6 @@ function objectsIn(value: unknown): JsonObject[] {
  */
 const KNOWN_UNREADABLE: readonly { readonly id: string; readonly reference: string; holds(data: unknown): boolean }[] = [
   {
-    id: 'CORPUS-1',
-    reference: 'FIXR10 (1eecd6ba) requires availability[].reconfirmTargetIds: focus copies and session_switched stored from R07 to R10 lack it',
-    holds: (data) => objectsIn(data).some((object) => Array.isArray(object.availability)
-      && object.availability.some((entry) => isObject(entry) && !('reconfirmTargetIds' in entry))),
-  },
-  {
     id: 'CORPUS-2',
     reference: 'R10 (718b6122) requires roadmapPatch.appliedAt and appliedRoadmapVersion: snapshot copies stored from R08 to T16 lack them',
     holds: (data) => objectsIn(data).some((object) => isObject(object.roadmapPatch) && !('appliedAt' in object.roadmapPatch)),

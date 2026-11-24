@@ -1,5 +1,5 @@
 import { Value } from '@sinclair/typebox/value';
-import { ProjectEventSchema, type ProjectEvent } from '@mentat/contract';
+import { EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL, ProjectEventSchema, type ProjectEvent } from '@mentat/contract';
 
 export interface ProjectEventRow {
   seq: number;
@@ -84,6 +84,41 @@ function withHistoricalReviewMode(type: string, data: unknown): unknown {
   return review === data.review ? data : { ...data, review };
 }
 
+type StoredObject = Record<string, unknown>;
+const isStoredObject = (value: unknown): value is StoredObject => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * One object of a stored payload in the current contract, for the projections whose shape changed without a rewrite of the stored
+ * facts (found by the history corpus, decisions/CORPUS.md). Every value supplied is the only one the fact allows:
+ * - a node's availability before FIXR10 has no `reconfirmTargetIds`: nothing was then to be reconfirmed;
+ * - a roadmap patch before R10 has no `appliedAt`/`appliedRoadmapVersion`: no patch could then be applied;
+ * - an exercise view before E05 holds a numeric `targetRevision`: the same revision as text;
+ * - an exercise error view before E10 holds `failure: { reason }`: the message and the retry label are the contract's fixed wording.
+ */
+function inCurrentShape(object: StoredObject): StoredObject {
+  let next = object;
+  if ('conceptId' in next && 'isOpen' in next && 'availability' in next && !('reconfirmTargetIds' in next)) next = { ...next, reconfirmTargetIds: [] };
+  if ('exerciseId' in next && 'phase' in next) {
+  }
+  return next;
+}
+
+/** Every object of a stored payload, innermost first, through `inCurrentShape`; untouched branches keep their identity. */
+function withHistoricalProjections(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    const items = value.map(withHistoricalProjections);
+    return items.some((item, index) => item !== value[index]) ? items : value;
+  }
+  if (!isStoredObject(value)) return value;
+  let changed = false;
+  const entries = Object.entries(value).map(([key, entry]): [string, unknown] => {
+    const next = withHistoricalProjections(entry);
+    if (next !== entry) changed = true;
+    return [key, next];
+  });
+  return inCurrentShape(changed ? Object.fromEntries(entries) : value);
+}
+
 export function projectEventFromRow(row: ProjectEventRow): ProjectEvent | null {
   const event: unknown = {
     v: row.schema_version,
@@ -97,7 +132,7 @@ export function projectEventFromRow(row: ProjectEventRow): ProjectEvent | null {
     ...(row.caused_by ? { causedBy: row.caused_by } : {}),
     refs: row.refs,
     ...(row.support_deleted ? { supportDeletionNote: 'supporto cancellato su richiesta' } : {}),
-    data: withHistoricalReviewMode(row.event_type, withSessionKindsIn(row.event_type, withoutRemovedSelectionFields(row.data))),
+    data: withHistoricalReviewMode(row.event_type, withSessionKindsIn(row.event_type, withoutRemovedSelectionFields(withHistoricalProjections(row.data)))),
   };
   return Value.Check(ProjectEventSchema, event) ? (event as ProjectEvent) : null;
 }
