@@ -246,7 +246,8 @@ describe('T21: a review session reopened from elsewhere resumes like any session
     tutorInputs.length = 0;
     tutorGate = Promise.resolve();
     now = new Date('2026-11-17T10:00:00.000Z');
-    environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => new Date(now) } });
+    // The days travelled make recalls due; they are not a return after a pause (V07), so this instance's pause is beyond them.
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => new Date(now) }, limits: { significantPauseHours: 24 * 3650 } });
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({ code: await createBootstrapCode(environment), email: EMAIL, password: PASSWORD, birthYear: 1990 });
     await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `${providerUrl}\n`);
