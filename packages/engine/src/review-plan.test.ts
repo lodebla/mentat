@@ -267,7 +267,9 @@ describe('composeReviewPlan at a return after a significant pause (V07)', () => 
 
 describe('distributeReentryReviews and the days it shapes (V09)', () => {
   const equal = late(2, 4);
-  const basics = ['z1', 'z2', 'z3', 'z4', 'z5'].map((id) => candidate('p', id, { ...equal, conceptId: 'basics', estimatedDurationSeconds: 45 }));
+  // A graded sample: its new `dueAt` is beyond any horizon here, so it takes no ordinary place.
+  const graded = { dueAt: new Date(now.getTime() + 30 * DAY).toISOString(), lastRecallAt: now.toISOString() };
+  const basics = ['z1', 'z2', 'z3', 'z4', 'z5'].map((id) => candidate('p', id, { ...(id === 'z1' ? graded : equal), conceptId: 'basics', estimatedDurationSeconds: 45 }));
 
   it('spreads the residuals of a graded concept over the horizon within each day budget; the excess stays in the queue, in order', () => {
     const distribution = distributeReentryReviews({
@@ -298,7 +300,7 @@ describe('distributeReentryReviews and the days it shapes (V09)', () => {
         ...basics.slice(0, 2),
         candidate('p', 'z3', { ...equal, conceptId: 'basics', estimatedDurationSeconds: null, itemObtainable: false }),
         candidate('p', 'z4', { ...equal, conceptId: 'basics', estimatedDurationSeconds: 45 }),
-        candidate('p', 'f1', { ...late(1, 0.01), conceptId: 'fails', estimatedDurationSeconds: 45 }),
+        candidate('p', 'f1', { ...graded, conceptId: 'fails', estimatedDurationSeconds: 45 }),
         candidate('p', 'f2', { ...equal, conceptId: 'fails', estimatedDurationSeconds: 45 }),
         candidate('p', 'r2', { ...equal, conceptId: 'reviewed', estimatedDurationSeconds: 45 }),
         candidate('q', 'z9', { ...equal, conceptId: 'basics', estimatedDurationSeconds: 45 }),
@@ -313,6 +315,28 @@ describe('distributeReentryReviews and the days it shapes (V09)', () => {
     expect(distribution.days.map(({ items }) => items.map(({ targetId }) => targetId))).toEqual([['f2'], ['z2']]);
     expect(distribution.deferred.map(({ targetId }) => targetId)).toEqual(['z4']);
     expect(distribution.priorityConcepts).toEqual([{ projectId: 'p', conceptId: 'fails' }]);
+  });
+
+  it('leaves on each day the place of the ordinary reviews due on it; a late grade within the horizon starts from its own day', () => {
+    const others = [
+      candidate('p', 'o1', { ...late(1, 3), conceptId: 'others', estimatedDurationSeconds: 45 }),
+      candidate('p', 'o2', { dueAt: '2026-03-12T08:00:00.000Z', lastRecallAt: '2026-03-01T08:00:00.000Z', conceptId: 'others', estimatedDurationSeconds: 45 }),
+      candidate('p', 'o3', { ...late(1, 3), conceptId: 'others', estimatedDurationSeconds: null, itemObtainable: false }),
+      candidate('p', 'o4', { ...late(1, 3), conceptId: 'others', estimatedDurationSeconds: 45, isBeingEvaluated: true }),
+    ];
+    const samples = [{ projectId: 'p', targetId: 'z1', conceptId: 'basics', outcome: 'fail' as const }];
+    const distribution = distributeReentryReviews({ now, timeZone: null, horizonDays: 3, budgetSeconds: 90, candidates: [...basics, ...others], samples });
+    expect(distribution.days.map(({ planDay, items }) => [planDay, items.map(({ targetId }) => targetId)])).toEqual([
+      ['2026-03-11', ['z2']], ['2026-03-12', ['z3']], ['2026-03-13', ['z4', 'z5']],
+    ]);
+    expect(distribution.deferred).toEqual([]);
+
+    const lateGrade = distributeReentryReviews({ now, timeZone: null, horizonDays: 1, firstDay: '2026-03-10', budgetSeconds: 90, candidates: [...basics, ...others], samples });
+    expect(lateGrade.days.map(({ planDay, items }) => [planDay, items.map(({ targetId }) => targetId)])).toEqual([['2026-03-10', ['z2']]]);
+    expect(lateGrade.deferred.map(({ targetId }) => targetId)).toEqual(['z3', 'z4', 'z5']);
+    const today = reentryDistributionOnDay(lateGrade, '2026-03-10')!;
+    expect(today).toMatchObject({ withinHorizon: true, priorityConcepts: new Set(['p\u0000basics']) });
+    expect([...today.held].sort()).toEqual(['p\u0000z3', 'p\u0000z4', 'p\u0000z5']);
   });
 
   it('holds each residual before its day and the excess through the horizon; the priority concepts come first within the horizon', () => {
