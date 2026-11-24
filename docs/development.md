@@ -151,7 +151,7 @@ Prima dell’accesso alla home browser, admin e learner devono completare una sc
 
 Contenuti (I13) è preparato e inviato dal worker, che riceve la stessa `MENTAT_TELEMETRY_DESTINATION` e `MENTAT_DEPLOYMENT_MODE`: l'endpoint è l'origine della destinazione con `/v1/content`, ogni `contentTelemetryIntervalSeconds` di `config/limits.json` (300 di default). `MENTAT_GIT_INTERNAL_HOSTS` va dato anche all'app, che classifica come privata una sorgente su host interno o in cartella locale già all'accettazione dell'importazione. Formato, esclusioni e limiti in `docs/architecture/telemetry.md`.
 
-Qualità (I14) segue lo stesso schema: endpoint `/v1/quality`, ogni `qualityTelemetryIntervalSeconds` di `config/limits.json` (300 di default), soli aggregati e pseudonimi casuali per i progetti sensibili.
+Qualità (I14) segue lo stesso schema: endpoint `/v1/quality`, ogni `qualityTelemetryIntervalSeconds` di `config/limits.json` (300 di default), un report aggregato dell'istanza per periodo in cui ogni gruppo ha almeno `qualityMinimumLearners` learner distinti (5 di default; sotto soglia non parte nulla), pseudonimi casuali per i target dei progetti sensibili e nuovi a ogni report per gli item.
 
 ### Conservazione tecnica
 

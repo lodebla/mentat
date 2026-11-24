@@ -1,7 +1,8 @@
 -- I14: the Quality level of the telemetry (§16.9): aggregates without texts, built by a periodic work of the worker.
 
--- Facts that carried no position in the sequence of the telemetry sources take one from now on. Rows already stored keep none: like the
--- Content sources before 0062, nothing produced before this migration is covered by a decision, so nothing of it is aggregated.
+-- Facts that carried no position in the sequence of the telemetry sources take one from now on. Rows already stored keep none, so they
+-- are never covered by a decision. Evidences, contestations and «Riformula» choices have a position since 0062: those after a Quality
+-- decision recorded under I13 are covered by it.
 ALTER TABLE learning_concessions ADD COLUMN quality_seq bigint;
 ALTER TABLE learning_concessions ALTER COLUMN quality_seq SET DEFAULT nextval('content_source_seq');
 ALTER TABLE artifact_events ADD COLUMN quality_seq bigint;
@@ -13,9 +14,11 @@ ALTER TABLE exercise_item_retirements ALTER COLUMN quality_seq SET DEFAULT nextv
 
 -- A project whose targets leave only under a pseudonym, for good. Its producers mark it when they record what makes it sensitive: a private
 -- repository (G06 token, G07 local folder, G08 internal host), an attachment (G13), an item generated with a personal context; the Quality
--- work adds the projects it finds in doubt. Nothing ever removes a mark: removing the source afterwards does not bring the slug back.
+-- work adds the projects it finds in doubt. Nothing ever removes a mark: removing the source afterwards does not bring the slug back. No
+-- foreign key: the Quality work never waits for the row of a project (a targeted erasure holds it while it waits for the account lock); the
+-- erasure of the project removes its mark.
 CREATE TABLE quality_sensitive_projects (
-  project_id uuid PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  project_id uuid PRIMARY KEY,
   reason text NOT NULL CHECK (reason IN ('private_repository', 'attachment', 'personal_context', 'doubt'))
 );
 
@@ -46,44 +49,46 @@ UNION SELECT project_id, 'attachment' FROM project_attachments
 UNION SELECT project_id, 'personal_context' FROM exercise_preparations WHERE provenance->>'private' = 'true'
 ON CONFLICT (project_id) DO NOTHING;
 
--- The random pseudonyms of targets and items, stable per installation: the correspondence stays in this database only. A pseudonym is
--- drawn, never derived from the slug or the item id, so nothing outside can invert it.
+-- The random pseudonyms of the targets of sensitive projects, stable per installation: the correspondence stays in this database only. A
+-- pseudonym is drawn the first time the project is sensitive, never derived from the slug, and never sent next to it. Items get a new
+-- pseudonym in every report and keep none here. No foreign key, as for the marks.
 CREATE TABLE quality_pseudonyms (
-  project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  kind text NOT NULL CHECK (kind IN ('target', 'item')),
-  local_id text NOT NULL,
+  project_id uuid NOT NULL,
+  target_id text NOT NULL,
   pseudonym text NOT NULL UNIQUE,
-  PRIMARY KEY (project_id, kind, local_id)
+  PRIMARY KEY (project_id, target_id)
 );
 
--- One preparation per account, project and run: the aggregates of the facts it considered, with the expiry of their collection (90 days).
--- `first_seq` is the position of its oldest fact: a later decision that no longer covers it withdraws the preparation unsent. Once sent and
--- then erased, only its identifier, account and expiry remain, for a deletion request.
-CREATE TABLE quality_telemetry_preparations (
+-- One report of the instance per period: aggregates of several learners, with the expiry of their collection (90 days). Reserved while its
+-- request is in flight (`sent_at` null), then sent; erased or revoked meanwhile or afterwards, only its identifier and expiry remain, for a
+-- deletion request.
+CREATE TABLE quality_reports (
   id uuid PRIMARY KEY,
-  account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-  project_id uuid,
-  first_seq bigint NOT NULL,
   records jsonb CHECK (records IS NULL OR jsonb_typeof(records) = 'array'),
+  learners integer NOT NULL CHECK (learners > 0),
   collected_at timestamptz NOT NULL,
   expires_at timestamptz NOT NULL,
   sent_at timestamptz,
   erased_at timestamptz,
-  CHECK (erased_at IS NULL OR (records IS NULL AND project_id IS NULL AND sent_at IS NOT NULL))
+  CHECK (erased_at IS NULL OR records IS NULL)
 );
-CREATE INDEX quality_telemetry_preparations_pending_idx ON quality_telemetry_preparations (first_seq) WHERE sent_at IS NULL;
-CREATE INDEX quality_telemetry_preparations_project_idx ON quality_telemetry_preparations (project_id);
-CREATE INDEX quality_telemetry_preparations_expiry_idx ON quality_telemetry_preparations (expires_at);
+CREATE INDEX quality_reports_expiry_idx ON quality_reports (expires_at);
 
--- Every fact is considered once, whether or not it leaves: a preparation withdrawn for a revocation keeps its facts considered, so they
--- never leave later. Only identifiers: no content of the fact.
+-- The facts the Quality work has seen: waiting below the threshold (`pending`, at most 90 days from `first_seen_at`, then `expired`),
+-- `reserved` by a report in flight, `reported`. A fact reported or expired never leaves again. Only identifiers, no content; no foreign key
+-- to accounts or projects, so that nothing here waits for their rows.
 CREATE TABLE quality_telemetry_sources (
-  source_kind text NOT NULL CHECK (source_kind IN ('evidence', 'contestation', 'rephrase', 'unlock', 'learned', 'artifact_report', 'verification', 'retirement')),
+  source_kind text NOT NULL CHECK (source_kind IN ('evidence', 'prediction', 'contestation', 'rephrase', 'unlock', 'learned', 'artifact_report', 'verification', 'retirement')),
   source_id text NOT NULL,
-  account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  account_id uuid NOT NULL,
   project_id uuid,
-  preparation_id uuid REFERENCES quality_telemetry_preparations(id) ON DELETE SET NULL,
-  PRIMARY KEY (source_kind, source_id)
+  seq bigint NOT NULL,
+  first_seen_at timestamptz NOT NULL,
+  state text NOT NULL CHECK (state IN ('pending', 'reserved', 'reported', 'expired')),
+  report_id uuid REFERENCES quality_reports(id) ON DELETE SET NULL,
+  PRIMARY KEY (source_kind, source_id),
+  CHECK (state <> 'reserved' OR report_id IS NOT NULL)
 );
 CREATE INDEX quality_telemetry_sources_project_idx ON quality_telemetry_sources (project_id);
-CREATE INDEX quality_telemetry_sources_preparation_idx ON quality_telemetry_sources (preparation_id);
+CREATE INDEX quality_telemetry_sources_report_idx ON quality_telemetry_sources (report_id);
+CREATE INDEX quality_telemetry_sources_pending_idx ON quality_telemetry_sources (account_id, first_seen_at) WHERE state = 'pending';

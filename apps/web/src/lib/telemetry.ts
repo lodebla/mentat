@@ -112,6 +112,9 @@ export async function saveTelemetryPreferences(
   const now = runtime.clock.now();
   try {
     await client.query('BEGIN');
+    // The decisions lock first, then the row of the account: the order every holder of both follows. The Quality work holds it (shared)
+    // around its consent checks, so a revocation committed here is seen by every later reservation and confirmation (I14).
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [TELEMETRY_DECISIONS_LOCK]);
     const result = await client.query<{
       birth_year: number | null;
       is_test: boolean;
@@ -119,9 +122,6 @@ export async function saveTelemetryPreferences(
     }>('SELECT birth_year, is_test, is_admin FROM accounts WHERE id = $1 FOR UPDATE', [accountId]);
     const account = result.rows[0];
     if (!account) throw new TelemetryPolicyError('account_not_found', 404, 'Account not found.');
-    // A Quality sending holds this lock (shared) from its consent check to the end of its request: once this save commits, no request that
-    // checked the decisions before it is still in flight, so a revocation excludes the account from every later request (I14).
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [TELEMETRY_DECISIONS_LOCK]);
 
     const birthYear = account.birth_year ?? input.birthYear ?? null;
     if (birthYear === null) {
