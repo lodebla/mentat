@@ -287,6 +287,18 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
     return projectId;
   }
 
+  /**
+   * Waits until Exercises has filled the pool of the approved project in the background: the worker schedules every preparation of an
+   * unlocked node in one transaction (beyond the ones the test asked for), then each completes on its own, with no command behind it.
+   * Once none is pending nothing else is recorded on the project until the learner acts.
+   */
+  async function settledPool(projectId: string): Promise<void> {
+    await expect.poll(async () => {
+      const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
+      return preparations.length > TARGET_IDS.length && preparations.every(({ status }) => status !== 'pending');
+    }, { timeout: 90_000 }).toBe(true);
+  }
+
   async function addDueReviews(projectId: string): Promise<void> {
     const activation = await client.activateSession(projectId, {
       commandId: newCommandId(),
@@ -363,6 +375,8 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
 
   it('keeps the quick option available when the queue is empty, then takes only the head project within two minutes', async () => {
     const emptyProjectId = await approvedProject('Coda senza review');
+    // The window below asserts that nothing at all is recorded on this project: the background refill must be over first.
+    await settledPool(emptyProjectId);
     const emptyPlan = await planOf();
     expect(emptyPlan.projects.flatMap(({ items }) => items)).toEqual([]);
     expect(emptyPlan.quickReviewAvailable).toBe(true);
