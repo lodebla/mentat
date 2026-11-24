@@ -12,6 +12,8 @@ let generated = 0;
 const itemFor = (targetId: string, itemId: string) => ({ itemId, knowledgeTarget: targetId, targetRevision: '1', memoryMeasurement: 'recall', difficultyBand: 'intermediate', level: 2, type: 'completion', prompt: `Domanda ${itemId}: quale join conserva tutte le righe a sinistra?`, ordered: true, spaces: [{ id: 's1', acceptedAnswers: ['LEFT JOIN'], measurement: 'recall' }], estimatedDurationSeconds: 45, version: 1, status: 'draft' });
 
 test('after a pause «Oggi» offers an ordinary review that starts from what Join needs, once, with nothing about the absence', async ({ page }) => {
+  // Roadmap, four preparations and two evaluated recalls go through the real worker before the page is checked.
+  test.setTimeout(180_000);
   const performanceId = crypto.randomUUID();
   const provider = createServer((request, response) => {
     let body = '';
@@ -71,14 +73,14 @@ test('after a pause «Oggi» offers an ordinary review that starts from what Joi
     await expect.poll(async () => (await client.getProject(projectId)).status).toBe('ready');
     await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
     await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status).toBe('proposed');
+    await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version });
     // Two ready recall items per target: one for the study check, one for the review.
     for (const targetId of ['z1', 'z1', 'j1', 'j1']) await client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
     await expect.poll(async () => {
       const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
       return ['z1', 'j1'].every((targetId) => preparations.filter((entry) => entry.targetId === targetId && entry.level === 2 && entry.status === 'admitted').length >= 2);
-    }).toBe(true);
+    }, { timeout: 90_000 }).toBe(true);
 
     // The last effective study is on Join: z1 first, then j1, in a study session on Join.
     await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
