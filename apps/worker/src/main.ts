@@ -47,6 +47,7 @@ import { artifactGenerationQueue } from '@mentat/db';
 import { readBuildInfo } from '../../../packages/instance/src/build-info';
 import { processReviewReminder, scheduleReviewReminders, type ReviewReminderJob } from './review-reminders';
 import { runContentTelemetry } from './content-telemetry';
+import { runQualityTelemetry } from './quality-telemetry';
 
 interface CreateProjectJob {
   readonly workId: string;
@@ -497,6 +498,17 @@ async function main(): Promise<void> {
       .finally(() => { contentRunning = false; });
   }, readLimits().contentTelemetryIntervalSeconds * 1000);
   contentTimer.unref();
+  // Quality telemetry (I14): the same kind of periodic background work, with aggregates only.
+  let qualityRunning = false;
+  let qualityInProgress: Promise<void> = Promise.resolve();
+  const qualityTimer = setInterval(() => {
+    if (stopping || qualityRunning) return;
+    qualityRunning = true;
+    qualityInProgress = runQualityTelemetry(database, slots, () => clock.now())
+      .catch((error: unknown) => { console.error('Quality telemetry failed:', error instanceof Error ? error.message : 'unknown'); })
+      .finally(() => { qualityRunning = false; });
+  }, readLimits().qualityTelemetryIntervalSeconds * 1000);
+  qualityTimer.unref();
   console.log('WORKER_READY');
 
   let shutdownPromise: Promise<void> | undefined;
@@ -507,6 +519,7 @@ async function main(): Promise<void> {
     clearInterval(reminderTimer);
     clearInterval(retentionTimer);
     clearInterval(contentTimer);
+    clearInterval(qualityTimer);
     console.log('WORKER_DRAINING');
     shutdownPromise = (async () => {
       try {
@@ -515,6 +528,7 @@ async function main(): Promise<void> {
           dispatchInProgress,
           retentionInProgress,
           contentInProgress,
+          qualityInProgress,
         ]);
       } finally {
         await Promise.all([database.pool.end(), slotsDatabase.pool.end()]);

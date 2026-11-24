@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { SaveTelemetryPreferencesRequest, TelemetryDecision, TelemetryPreferences } from '@mentat/contract';
+import { TELEMETRY_DECISIONS_LOCK } from '@mentat/db';
 import { isMinorBirthYear, telemetryConsent, type TelemetryDecisionState } from '@mentat/engine';
 import { telemetryInformationVersion } from '../../../../packages/instance/src/telemetry';
 import type { WebRuntime } from './runtime.js';
@@ -118,6 +119,9 @@ export async function saveTelemetryPreferences(
     }>('SELECT birth_year, is_test, is_admin FROM accounts WHERE id = $1 FOR UPDATE', [accountId]);
     const account = result.rows[0];
     if (!account) throw new TelemetryPolicyError('account_not_found', 404, 'Account not found.');
+    // A Quality sending holds this lock (shared) from its consent check to the end of its request: once this save commits, no request that
+    // checked the decisions before it is still in flight, so a revocation excludes the account from every later request (I14).
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [TELEMETRY_DECISIONS_LOCK]);
 
     const birthYear = account.birth_year ?? input.birthYear ?? null;
     if (birthYear === null) {

@@ -10,8 +10,9 @@
 //   'pool_item' ({ itemPseudonym, level, band, type, retirementReason, replacementOutcome, targetReviewStops, signals: { kind, n }[] });
 // - la classificazione di privacy del target viene dai produttori (G06 repository privato, G07 cartella locale, G08 host interno,
 //   G13 allegati); un'importazione fallita prima della classificazione lascia il progetto «in dubbio» → pseudonimo;
-// - `GET /api/telemetry/sent` («Dati inviati», Fondamenta) → `{ batches: { level, sentAt, recordCount }[] }`;
-// - `snapshot.conversation.entries[].attachments[].attachmentId` per ritrovare l'allegato da archiviare.
+// - «Dati inviati» (`GET /api/telemetry/sent`) è di I16, che dipende da I14: qui l'assenza di invii attestati si legge dalle preparazioni Qualità
+//   salvate dal worker (`quality_telemetry_preparations`, nessuna con `sent_at`), cioè da ciò che quella pagina mostrerà;
+// - gli allegati sono in `snapshot.attachments[].attachmentId` (G13), non nelle voci della conversazione.
 // G06 e G08 passano dallo stesso campo del produttore (`repositorySource.isPrivate`) già esercitato da tests/I13; qui G07 e G13.
 // Il collettore locale verifica soltanto payload e omissioni: nessun invio reale viene dichiarato.
 import { execFileSync } from 'node:child_process';
@@ -24,6 +25,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createDatabase } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -396,8 +398,7 @@ describe('I14 acceptance: Qualità aggregata dal lavoro periodico, pseudonimi ir
     await expect.poll(() => pseudonyms(doubtMark).filter((id) => ![publicPseudonym, localPseudonym].includes(id)).length, { timeout: 60_000 }).toBe(1);
 
     // Removing the source does not bring the slug back; the pseudonym is stable for the same target.
-    const attachmentId = ((await admin.client.getProject(publicStudy.projectId)).conversation?.entries ?? [])
-      .flatMap((entry) => (entry as unknown as { attachments?: { attachmentId: string }[] }).attachments ?? [])[0]!.attachmentId;
+    const attachmentId = (await admin.client.getProject(publicStudy.projectId)).attachments![0]!.attachmentId;
     await admin.client.archiveAttachment(publicStudy.projectId, { commandId: newCommandId(), attachmentId });
     const archivedAt = collected.length;
     await another(admin, publicStudy, 'pubblico');
@@ -420,8 +421,14 @@ describe('I14 acceptance: Qualità aggregata dal lavoro periodico, pseudonimi ir
       await solo.client.createProject({ commandId: newCommandId(), topic: 'Senza destinazione', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Scrivere query' } });
       const before = collected.length;
       await delay(QUIET_MS);
-      const sentView = await (await fetch(`${bare.baseUrl}/api/telemetry/sent`, { headers: { cookie: solo.cookie } })).json() as { batches: unknown[] };
-      expect(sentView.batches).toEqual([]);
+      const database = createDatabase(bare.databaseUrl, 1);
+      try {
+        const stored = await database.pool.query<{ prepared: string; sent: string }>(
+          'SELECT count(*) AS prepared, count(sent_at) AS sent FROM quality_telemetry_preparations');
+        expect(stored.rows[0]).toEqual({ prepared: '0', sent: '0' });
+      } finally {
+        await database.pool.end();
+      }
       expect(collected.length).toBe(before);
     } finally {
       await bare.close();
