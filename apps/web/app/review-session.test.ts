@@ -15,7 +15,7 @@ const review = (planDay: string, status: ReviewSessionView['status']): ReviewSes
 const plan = (planDay: string, status: ReviewPlanView['projects'][number]['status'] | null): ReviewPlanView => ({
   version: 7, planDay, calculatedAt: `${planDay}T08:00:00.000Z`, budgetSeconds: 600, timeZone: 'UTC', totalEstimatedSeconds: status ? 45 : 0,
   projects: status ? [{ projectId, reviewId: '00000000-0000-4000-8000-0000000000d2', status, estimatedSeconds: 45, items: [item] }] : [],
-  emptyReason: status ? null : 'queue_empty', quickReviewAvailable: true, quickReviewProjectId: projectId, sessions: [], reentry: null, returnPlan: null,
+  emptyReason: status ? null : 'queue_empty', quickReviewAvailable: true, quickReviewProjectId: projectId, sessions: [], reentry: null, returnPlan: null, distributedReviews: [],
 });
 
 // FIXV03, finding 11: the closing summary belongs to the review of the current plan day; driving a review needs its session to be active.

@@ -797,7 +797,32 @@ async function planView(client: PoolClient, accountId: string, now: Date): Promi
     sessions,
     returnPlan: returnPlan ? { text: returnPlan.plan_text, updatedAt: returnPlan.updated_at.toISOString() } : null,
     reentry: await planReentry(client, accountId, current.plan_day, projects),
+    distributedReviews: await distributedReviews(client, accountId, current.plan_day),
   };
+}
+
+/**
+ * V11: the projects whose other reviews the last distribution of the day's return spreads over the next days or leaves in the queue,
+ * with their concepts, in the distribution's order: the closing card says it in words. Archived projects say nothing (R14).
+ */
+async function distributedReviews(client: PoolClient, accountId: string, planDay: string): Promise<{ projectId: string; conceptIds: string[] }[]> {
+  const items = await client.query<{ project_id: string; concept_id: string }>(
+    `SELECT i.project_id, i.concept_id FROM review_reentry_distribution_items i
+     WHERE i.distribution_id = (
+       SELECT d.id FROM review_reentry_distributions d
+       WHERE d.reentry_id = (SELECT id FROM review_reentries WHERE account_id = $1 AND plan_day = $2::date ORDER BY occurred_at DESC LIMIT 1)
+       ORDER BY d.version DESC LIMIT 1)
+     ORDER BY i.rank`, [accountId, planDay],
+  );
+  const byProject = new Map<string, string[]>();
+  for (const item of items.rows) {
+    const concepts = byProject.get(item.project_id) ?? [];
+    if (!concepts.includes(item.concept_id)) concepts.push(item.concept_id);
+    byProject.set(item.project_id, concepts);
+  }
+  const result = [];
+  for (const [projectId, conceptIds] of byProject) if (!await isProjectArchived(client, projectId)) result.push({ projectId, conceptIds });
+  return result;
 }
 
 /**

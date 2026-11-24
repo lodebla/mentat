@@ -136,6 +136,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [provisionalTurns, setProvisionalTurns] = useState<ReadonlyMap<string, ProvisionalDisplay>>(() => new Map());
   const [resumeRequest, setResumeRequest] = useState<{ projectId: string; exerciseId: string; nonce: number } | null>(null);
   const [reviewFocus, setReviewFocus] = useState<{ projectId: string; plan: ReviewPlanView }>();
+  // V11: the reviews «Non ora» hid in this visit; a new load of the page is a new visit and shows them again.
+  const [notNow, setNotNow] = useState<ReadonlySet<string>>(() => new Set());
   const [leaving, setLeaving] = useState<{ projectId: string; nodeId: string; sessionId?: string; access?: 'recommendation' | 'learner_request'; exerciseId: string; expectedActivationVersion: number; onConfirmation?: (message: string) => void } | null>(null);
   // «Parti da qui», «Studia questo nodo» and «Prosegui comunque» open the study view when the confirmed focus reaches `atVersion` on that node, never from the command's answer.
   const [studyRequest, setStudyRequest] = useState<{ projectId: string; nodeId: string; atVersion: number } | null>(null);
@@ -881,7 +883,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       <p><a href="/telemetry">Preferenze telemetriche</a></p>
       <p><a href="/account">Account e accessi</a></p>
       {account.isAdmin && <p><a href="/admin">Amministrazione</a></p>}
-      <TodayPlan client={client} projects={projects} snapshots={projectSnapshots} onStarted={startedFromToday} />
+      <TodayPlan client={client} projects={projects} snapshots={projectSnapshots} onStarted={startedFromToday}
+        notNow={notNow} onNotNow={(key) => setNotNow((current) => new Set(current).add(key))}
+        onResumeStudy={(projectId, nodeId, sessionId) => {
+          void changeFocus(projectId, nodeId, sessionId).then(() => { window.location.hash = `project-${projectId}`; });
+        }} />
 
       {testerView && (
         <section aria-label="Vista tester" data-testid="tester-view-panel">
@@ -1025,7 +1031,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       {!snapshot.roadmapPatch && <p>Patch pendenti: nessuna.</p>}
                       <p>Memoria e piano di review: non ancora disponibili.</p>
                     </section>
-                    <ReviewSession snapshot={snapshot} client={client} onReload={applySnapshot} focusPlan={reviewFocus?.projectId === snapshot.projectId ? reviewFocus.plan : undefined}
+                    <ReviewSession snapshot={snapshot} client={client} onReload={applySnapshot} focusPlan={reviewFocus?.projectId === snapshot.projectId ? reviewFocus.plan : undefined} notNow={notNow}
                       onChoose={(nodeId, access, expectedActivationVersion, onConfirmation) => {
                         // T21: the study view opens on the node chosen from a review, once the change is confirmed.
                         setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: expectedActivationVersion + 1 });

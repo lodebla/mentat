@@ -122,7 +122,7 @@ test('manages the plan from «Oggi»: starts the review, follows it in two tabs,
     await expect(today.getByRole('heading', { name: 'Oggi', exact: true })).toBeVisible();
     const group = today.getByRole('list', { name: 'Piano di oggi per progetto' }).getByRole('listitem');
     await expect(group).toHaveCount(1);
-    await expect(group).toContainText('SQL ripasso — 1 review · circa 1 min');
+    await expect(group).toContainText('Review · SQL ripasso · 1 concetto · ~1 min');
     await expect(today).not.toContainText(/arretrat|debito|punteggio|streak|serie/i);
     // No horizontal scrolling at 390 × 844.
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);

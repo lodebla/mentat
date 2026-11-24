@@ -7,6 +7,7 @@ import { ExplainAgain } from './assessment-panels';
 import { ExercisePanel } from './exercise-panel';
 import { EntryArtifacts } from './tutor-block';
 import { ReviewNextStep, type ReviewNodeChoice } from './review-next-step';
+import { notNowKey } from './today-plan';
 
 /** «circa N min»: the estimate of the planned items still ahead, the current one included. */
 function remainingMinutes(review: ReviewSessionView): number {
@@ -60,7 +61,7 @@ export function reviewPanel(input: {
  * «Review · 2 di 4 · circa 4 min», the reduced map with the current concept, the current exercise and «Prossimo ripasso»; at the end
  * «Review di oggi fatte», in words. Every command carries its commandId and the state shown is the confirmed one, never assumed.
  */
-export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; focusPlan?: ReviewPlanView | undefined; onChoose?: ReviewNodeChoice | undefined }) {
+export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose, notNow }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; focusPlan?: ReviewPlanView | undefined; onChoose?: ReviewNodeChoice | undefined; notNow?: ReadonlySet<string> | undefined }) {
   const projectId = snapshot.projectId;
   const [plan, setPlan] = useState<ReviewPlanView | null>(null);
   const [busy, setBusy] = useState(false);
@@ -209,7 +210,8 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose 
   } else {
     // The plan's own review of the project can start whenever none of its reviews is going: also after a quick session or a
     // continuation, which hold no share of the plan.
-    const planStart = proposal?.status === 'proposed' || proposal?.status === 'started' ? <>
+    // V11: «Non ora» in «Oggi» hides the proposal here too, for this visit: the project is reached without passing through the review.
+    const planStart = (proposal?.status === 'proposed' && !notNow?.has(notNowKey(plan!.planDay, projectId))) || proposal?.status === 'started' ? <>
       <button type="button" disabled={busy} onClick={() => start()}>
         {proposal.status === 'started' ? 'Riprendi la review di oggi' : `Inizia la review · circa ${Math.max(1, Math.ceil(proposal.estimatedSeconds / 60))} min`}
       </button>
@@ -219,6 +221,10 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose 
       const summary = shown.review;
       const group = (state: string) => summary.items.filter((item) => item.state === state);
       const groups = [['Verificati', group('verified')], ['Non misurati', group('not_measured')], ['Non fatti', group('not_done')]] as const;
+      // V11: after the samples of a return, the other reviews of their concepts come on the next days (V09): said in words, never as a
+      // concept remembered on the strength of a sample.
+      const distributed = summary.mode === 'ordinary' ? plan?.distributedReviews.find((entry) => entry.projectId === projectId) : undefined;
+      const distributedTitles = distributed?.conceptIds.map(title) ?? [];
       body = <>
         <section aria-label="Review di oggi fatte">
           <h3>Review di oggi fatte</h3>
@@ -227,8 +233,14 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose 
             <ul aria-label={label}>{items.map((item) => <li key={item.targetId}>{statement(item.targetId)}</li>)}</ul>
           </div>)}
           {group('verified').length === 0 && <p>Nessun obiettivo verificato in questa review.</p>}
+          {distributedTitles.length > 0 && (
+            <p>{`Le altre review di ${distributedTitles.length === 1 ? distributedTitles[0] : `${distributedTitles.slice(0, -1).join(', ')} e ${distributedTitles.at(-1)}`} arrivano nei prossimi giorni, nel tempo che hai scelto per le review.`}</p>
+          )}
           <p id={`review-more-note-${projectId}`}>Ripassare ancora supera il tempo di review di oggi: lo scegli tu, nulla parte da solo.</p>
           <button type="button" disabled={busy} aria-describedby={`review-more-note-${projectId}`} onClick={() => reviewMore(summary)}>Ripassa ancora</button>
+          {activeReview?.resumeSession && (
+            <button type="button" disabled={busy} onClick={() => resume(activeReview)}>Riprendi la sessione su {title(activeReview.resumeSession.nodeId)}</button>
+          )}
         </section>
         {summary.mode !== 'ordinary' && planStart}
       </>;
@@ -242,7 +254,7 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose 
   return (
     <section ref={panel} id={`review-${projectId}`} tabIndex={-1} aria-label={`Review di ${snapshot.topic}`} data-testid={`review-${projectId}`}>
       {body}
-      {activeReview?.resumeSession && (
+      {shown?.kind !== 'summary' && activeReview?.resumeSession && (
         <button type="button" disabled={busy} onClick={() => resume(activeReview)}>Riprendi la sessione su {title(activeReview.resumeSession.nodeId)}</button>
       )}
       <p role="status" aria-live="polite" data-testid={`review-status-${projectId}`}>{message || announcement}</p>
