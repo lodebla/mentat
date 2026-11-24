@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import type { PoolClient } from 'pg';
 import type { DatabaseConnection } from '@mentat/db';
 import { readLimits } from '../../../packages/instance/src/limits';
 
@@ -111,6 +112,7 @@ export class WorkerSlots {
          FROM worker_executions WHERE id=$1`,
         [executionId],
       ).catch(() => undefined);
+      await this.log(client, executionId);
     } catch (error) {
       if (inserted) await client.query(`UPDATE worker_executions SET completed_at = $2, outcome = 'failed' WHERE id = $1`, [executionId, this.now()]);
       if (inserted) await client.query(
@@ -119,6 +121,7 @@ export class WorkerSlots {
             json_build_object('metric', 'worker.errors', 'value', 1)))::text)`,
         [executionId],
       ).catch(() => undefined);
+      if (inserted) await this.log(client, executionId);
       throw error;
     } finally {
       try {
@@ -129,5 +132,19 @@ export class WorkerSlots {
         throw error;
       }
     }
+  }
+
+  /** Structured technical log of a job (I12): identifiers, times, type, priority, slot and outcome; never a text of the learner, a provider or a repository. */
+  private async log(client: PoolClient, executionId: string): Promise<void> {
+    const row = (await client.query<{ job_id: string; work_id: string | null; cycle_id: string | null; project_id: string | null; exercise_id: string | null; work_type: string; priority: number; slot: number | null;
+      queued_at: Date | null; claimed_at: Date; started_at: Date | null; completed_at: Date | null; outcome: string | null }>(
+      `SELECT e.job_id, e.work_id, e.cycle_id, e.project_id, r.exercise_id, e.work_type, e.priority, e.slot, e.queued_at, e.claimed_at, e.started_at, e.completed_at, e.outcome
+       FROM worker_executions e LEFT JOIN exercise_evaluation_runs r ON r.id = e.cycle_id WHERE e.id = $1`, [executionId]).catch(() => null))?.rows[0];
+    if (!row) return;
+    console.info(JSON.stringify({
+      event: 'worker_job', executionId, jobId: row.job_id, workId: row.work_id, cycleId: row.cycle_id, projectId: row.project_id, exerciseId: row.exercise_id, type: row.work_type,
+      priority: row.priority, slot: row.slot, queuedAt: row.queued_at?.toISOString() ?? null, claimedAt: row.claimed_at.toISOString(), startedAt: row.started_at?.toISOString() ?? null,
+      finishedAt: row.completed_at?.toISOString() ?? null, outcome: row.outcome,
+    }));
   }
 }
