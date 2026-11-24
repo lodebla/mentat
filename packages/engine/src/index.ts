@@ -286,3 +286,5 @@ export type { AdherenceReading, CoverageReading, HistoricalPlanDay, Rate, Return
 export { diagnosticMeasurement, DiagnosticMeasurementSchema } from './diagnostics';
 export type { DiagnosticMeasurement } from './diagnostics';
 export { TECHNICAL_RETENTION_MS } from './technical-retention';
+export { artifactCheckOf, operationalCode, summariseLatency } from './operations';
+export type { ArtifactCheckReading, LatencySummary } from './operations';

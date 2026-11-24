@@ -32,8 +32,10 @@ export type ProviderObservation =
   | { readonly kind: 'invalid_output' }
   /** Mentat stopped the request: 60 s silence ceiling or cancellation. */
   | { readonly kind: 'stopped_by_mentat'; readonly reason: 'silence' | 'cancelled' }
-  /** An error or a broken stream after the request was sent. */
+  /** An error or a broken stream after the request was sent and the provider started to answer. */
   | { readonly kind: 'interrupted_after_send' }
+  /** The connection fell after the request was sent and before any response: the provider may have executed it. */
+  | { readonly kind: 'connection_lost_before_response' }
   /** Persisted as "sending" and found without a complete response after a crash or redelivery. */
   | { readonly kind: 'sending_without_response' };
 
@@ -78,6 +80,7 @@ export function classifyProviderAttempt(observation: ProviderObservation): Attem
       return { class: 'failed', consumesRoleLimit: true, cause: 'stopped' };
     case 'interrupted_after_send':
       return { class: 'failed', consumesRoleLimit: true, cause: 'provider_fault' };
+    case 'connection_lost_before_response':
     case 'sending_without_response':
       return { class: 'uncertain', consumesRoleLimit: true };
   }

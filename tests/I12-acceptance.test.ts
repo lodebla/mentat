@@ -235,7 +235,8 @@ describe('I12 acceptance: diagnostica operativa osservativa di lavori, invocazio
     const exerciseId = (await client.getProject(projectId)).exercises![0]!.exerciseId;
 
     // Quota not executed, failure, uncertain invocation, then a verdict: each «Riprova» is a new cycle of the same administration.
-    reviewerSteps.push('quota', 'server_error', 'uncertain');
+    // A failed or uncertain invocation of the Reviewer is repeated once in its cycle (decision ticket 20): those cycles get two of them.
+    reviewerSteps.push('quota', 'server_error', 'server_error', 'uncertain', 'uncertain');
     await client.submitExerciseAnswer(projectId, { commandId: newCommandId(), exerciseId, answer: { kind: 'answer', response: { type: 'open_short', text: LEARNER_ANSWER } } });
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('difficulty_pending');
     await client.closeExerciseDifficulty(projectId, { commandId: newCommandId(), exerciseId, choice: 'easy' });
@@ -254,6 +255,9 @@ describe('I12 acceptance: diagnostica operativa osservativa di lavori, invocazio
     const corrected = await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: LEARNER_MESSAGE });
     await expect.poll(() => tutorEntries(projectId), { timeout: 60_000 }).toBeGreaterThan(before);
     await client.nextNode(projectId, { commandId: newCommandId(), expectedActivationVersion: 1 });
+    // The node change itself: the session left owes its continuity summary, which the summary model never produces.
+    const focus = (await client.getProject(projectId)).focus;
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: focus.activationVersion, nodeId: 'subquery' });
 
     await expect.poll(async () => (await operations(projectId)).turns.some((turn) => turn.continuitySummaryMissing), { timeout: 60_000 }).toBe(true);
     const view = await operations(projectId);
@@ -339,7 +343,8 @@ describe('I12 acceptance: diagnostica operativa osservativa di lavori, invocazio
     });
 
     // Roadmap restarts and error: a technical problem of another project.
-    roadmapFailures = 2;
+    // Both cycles of the generation (an initial invocation and three corrections each, then one restart) fail.
+    roadmapFailures = 8;
     const failedRoadmapProject = await readyProject('Roadmap guasta');
     await client.confirmPerformances(failedRoadmapProject, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
     await client.generateRoadmap(failedRoadmapProject, { commandId: newCommandId(), expectedPerformanceVersion: 1 });

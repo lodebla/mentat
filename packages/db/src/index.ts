@@ -75,6 +75,7 @@ export * from './history-tools';
 export * from './tester-elo';
 export * from './tester-selection';
 export * from './tester-pool';
+export * from './tester-operations';
 
 /** Queue that delivers a work item of this type; one place decides it for the web and the worker. */
 export function queueForWorkType(workType: string): string {

@@ -250,6 +250,10 @@ export function observationForError(error: unknown): ProviderObservation {
     if (error.code && /^(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|CERT_|ERR_TLS|ERR_SSL)/.test(error.code)) {
       return { kind: 'connection_not_established' };
     }
+    // No status: the connection fell with the request sent and no response begun (pi-ai keeps the socket cause only in the message).
+    if (error.kind === 'provider_error' && /UND_ERR_SOCKET|ECONNRESET|EPIPE|socket hang up|other side closed/i.test(`${error.code ?? ''} ${error.message}`)) {
+      return { kind: 'connection_lost_before_response' };
+    }
   }
   return { kind: 'interrupted_after_send' };
 }

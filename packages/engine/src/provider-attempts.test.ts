@@ -34,6 +34,7 @@ describe('classifyProviderAttempt', () => {
     [{ kind: 'stopped_by_mentat', reason: 'cancelled' }, 'failed', true, undefined],
     [{ kind: 'interrupted_after_send' }, 'failed', true, undefined],
     [{ kind: 'sending_without_response' }, 'uncertain', true, undefined],
+    [{ kind: 'connection_lost_before_response' }, 'uncertain', true, undefined],
     [{ kind: 'output_received' }, 'received', true, undefined],
   ])('classifies %j as %s', (observation, expectedClass, consumes, unavailability) => {
     const result = classifyProviderAttempt(observation);
