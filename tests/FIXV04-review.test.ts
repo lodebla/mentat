@@ -1,12 +1,14 @@
 // FIXV04: the corrections of the V04 review (reviews/V04-review.md) through the public API, with the V04 acceptance harness: a controlled
 // provider, an injected clock and three L2 recall targets made due by studying them and moving the clock. The database is read and
 // written only where the review asks for a state the API cannot produce: a fact recorded before V04 (finding 1) and a plan version
-// committed by a process that stopped before appending its fact (finding 5).
+// committed by a process that stopped before appending its fact (finding 5). FIX2V04 adds the plan history the publication migrations
+// meet and the reminder of a review a quick session holds.
 import { once } from 'node:events';
+import { readdir, readFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
-import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
+import { claimReminder, createDatabase, setReminderPreferences, type DatabaseConnection } from '../packages/db/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 import type { ProjectEvent, ReviewPlanView } from '../packages/contract/src/index';
 import { projectEventFromRow } from '../apps/web/src/lib/project-events';
@@ -418,5 +420,75 @@ describe('FIXV04: review facts stay readable and public, offers have no effect b
     const unserved = await planOf();
     expect(unserved).toMatchObject({ version: emptied.version, projects: [] });
     expect(unserved.emptyReason).toBe('no_exercises');
+  }, 600_000);
+
+  // FIX2V04, regression 1: the plan versions written before the marker (V03 days without facts, V04 days with theirs) are history, not
+  // work: after the publication migrations only the learner's latest version, if its fact is missing, is published, with its own day.
+  it('publishes after the publication migrations only the latest version a stop left, never the versions of past days (FIX2V04, regression 1)', async () => {
+    const projectId = await approvedProject('Storico di piani');
+    await studied(projectId);
+    await travel(30);
+    // Four days of plans; each of the first three also changes the duration, a second version of the day.
+    for (const minutes of [2, 3, 1]) {
+      await planOf();
+      await client.setReviewDuration({ commandId: newCommandId(), minutes });
+      await travel(1);
+    }
+    const latest = await planOf();
+    const accountId = (await database!.pool.query<{ id: string }>('SELECT id FROM accounts WHERE email = $1', [EMAIL])).rows[0]!.id;
+    const versions = (await database!.pool.query<{ id: string; version: number; plan_day: string }>(
+      'SELECT id, version, plan_day::text AS plan_day FROM review_plans WHERE account_id = $1 ORDER BY version', [accountId])).rows;
+    const days = [...new Set(versions.map(({ plan_day: day }) => day))];
+    expect(days).toHaveLength(4);
+    expect(versions.length).toBeGreaterThanOrEqual(7);
+
+    // The state the migrations meet: V04 was deployed on the third day, so the first two days have no fact; the column is new, nothing is
+    // marked; and the process that published today's version stopped before its fact.
+    await database!.pool.query(
+      "DELETE FROM project_events WHERE project_id = $1 AND event_type = 'review_plan_versioned' AND (data->>'planDay' < $2 OR (data->>'version')::int = $3)",
+      [projectId, days[2], latest.version],
+    );
+    await database!.pool.query('UPDATE review_plans SET facts_published_at = NULL WHERE account_id = $1', [accountId]);
+    const migrations = new URL('../packages/db/migrations/', import.meta.url);
+    for (const file of (await readdir(migrations)).filter((name) => /^\d{4}_.*review_plan_publication.*\.sql$/.test(name)).sort()) {
+      const statements = (await readFile(new URL(file, migrations), 'utf8')).split(/;\s*\n/)
+        .map((statement) => statement.split('\n').filter((line) => !line.startsWith('--')).join('\n').trim())
+        .filter((statement) => statement.startsWith('UPDATE'));
+      expect(statements.length).toBeGreaterThan(0);
+      for (const statement of statements) await database!.pool.query(statement);
+    }
+
+    const before = (await client.getProject(projectId)).asOfSeq;
+    await planOf();
+    const published = (await database!.pool.query<{ data: { version: number; planDay: string } }>(
+      "SELECT data FROM project_events WHERE project_id = $1 AND event_type = 'review_plan_versioned' AND seq > $2 ORDER BY seq", [projectId, before])).rows;
+    expect(published.map(({ data }) => [data.version, data.planDay])).toEqual([[latest.version, latest.planDay]]);
+  }, 900_000);
+
+  // FIX2V04, regression 2: a due review a quick session still holds is a review to do; the reminder counts it as V06 did.
+  it('still sends the reminder for a due review held by a quick session left halfway (FIX2V04, regression 2)', async () => {
+    const projectId = await approvedProject('Promemoria e lampo');
+    await studied(projectId);
+    await travel(30);
+    const quick = await command(projectId, 'start_quick_review', { commandId: newCommandId() });
+    expect(quick.body.outcome).toBe('started');
+    const [first, second] = quick.body.targetIds!;
+    const third = TARGET_IDS.find((targetId) => targetId !== first && targetId !== second)!;
+    // Only the quick session's targets are due: the third was recalled later.
+    const moved = await database!.pool.query(
+      "UPDATE target_memory_states SET memory = jsonb_set(memory, '{dueAt}', to_jsonb($3::text)) WHERE project_id = $1 AND target_id = $2 AND memory->>'status' = 'scheduled'",
+      [projectId, third, new Date(now.getTime() + 10 * DAY).toISOString()],
+    );
+    expect(moved.rowCount).toBe(1);
+    // The first review is answered and evaluated; the learner leaves the quick session before the second.
+    await answer(projectId, quick.body.refs!.exerciseId!);
+
+    const accountId = (await database!.pool.query<{ id: string }>('SELECT id FROM accounts WHERE email = $1', [EMAIL])).rows[0]!.id;
+    await database!.pool.query('UPDATE accounts SET email_verified_at = $2 WHERE id = $1', [accountId, now]);
+    const services = { email: true, push: false };
+    expect(await setReminderPreferences(database!.pool, { accountId, commandId: newCommandId(), enabled: true, channel: 'email', localTime: '00:00', timeZone: 'UTC', services, now }))
+      .toMatchObject({ kind: 'completed' });
+    const { decision } = await claimReminder(database!.pool, { accountId, now, services, limits: { maxPerDay: 1, stopAfterUnanswered: 3, retryAfterFailureMinutes: 15 } });
+    expect(decision).toMatchObject({ send: true, channel: 'email' });
   }, 600_000);
 });

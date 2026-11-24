@@ -176,6 +176,8 @@ test('manages the plan from «Oggi»: starts the review, follows it in two tabs,
     const exercisesBefore = (await client.getProject(projectId)).exercises?.length ?? 0;
     const more = review.getByRole('button', { name: 'Ripassa ancora' });
     await expect(more).toHaveAccessibleDescription(/supera il tempo di review di oggi/);
+    // The summary can show while «Prossimo ripasso» is still settling (the panel is busy and its buttons disabled): focus() does not wait.
+    await expect(more).toBeEnabled();
     await more.focus();
     await page.keyboard.press('Enter');
     await expect(review.getByTestId(`review-status-${projectId}`)).toHaveText(/non c’è altro da ripassare ora/);

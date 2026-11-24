@@ -23,6 +23,24 @@ export function isProjectSnapshotEventType(type: string): boolean {
     || type === 'project_creation_failed';
 }
 
+/** Sessions stored before V03 name no `kind`: every session was then a study session. */
+function withSessionKinds(sessions: unknown): unknown {
+  return Array.isArray(sessions)
+    ? sessions.map((session: unknown) => session && typeof session === 'object' && !('kind' in session) ? { ...session, kind: 'study' } : session)
+    : sessions;
+}
+
+/** A stored payload in the current contract: the sessions of a switch, and those of every project snapshot copy, get their kind. */
+function withSessionKindsIn(type: string, data: unknown): unknown {
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return data;
+  const focus = 'focus' in data ? data.focus : undefined;
+  return {
+    ...data,
+    ...(type === 'session_switched' && 'sessions' in data ? { sessions: withSessionKinds(data.sessions) } : {}),
+    ...(focus && typeof focus === 'object' && 'sessions' in focus ? { focus: { ...focus, sessions: withSessionKinds(focus.sessions) } } : {}),
+  };
+}
+
 const REMOVED_SELECTION_FIELDS = ['recallDue', 'hardCeiling'];
 
 /**
@@ -79,7 +97,7 @@ export function projectEventFromRow(row: ProjectEventRow): ProjectEvent | null {
     ...(row.caused_by ? { causedBy: row.caused_by } : {}),
     refs: row.refs,
     ...(row.support_deleted ? { supportDeletionNote: 'supporto cancellato su richiesta' } : {}),
-    data: withHistoricalReviewMode(row.event_type, withoutRemovedSelectionFields(row.data)),
+    data: withHistoricalReviewMode(row.event_type, withSessionKindsIn(row.event_type, withoutRemovedSelectionFields(row.data))),
   };
   return Value.Check(ProjectEventSchema, event) ? (event as ProjectEvent) : null;
 }
