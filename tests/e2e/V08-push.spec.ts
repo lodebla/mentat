@@ -4,7 +4,8 @@ import { expect, test } from '@playwright/test';
 // permission is stated and stores no subscription; a granted one stores the learner's own subscription, push becomes a channel to choose,
 // and removing it disables the channel. The browser's permission prompt and its vendor push service sit outside the system: the page
 // answers the prompt and returns the subscription the push service would give. Server state first, then the page.
-const DEVICE = 'https://push.example.test/v08-e2e-device';
+// A public address literal: registration runs the egress checks without a DNS lookup, and no delivery happens in this test.
+const DEVICE = 'https://93.184.216.34/v08-e2e-device';
 
 test('asks for the push permission on request, states a refusal, and offers push only with a stored subscription', async ({ page, context }) => {
   await page.addInitScript((device) => {

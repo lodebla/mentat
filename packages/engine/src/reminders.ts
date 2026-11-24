@@ -31,7 +31,10 @@ export interface ReminderInput {
   readonly dueReviewCount: number;
   /** Instants of the reminders the channel confirmed, any order. */
   readonly sentAt: readonly Date[];
-  /** Instants of the reminders handed to the channel whose outcome is unknown: they spend the day's slot, never count as unanswered. */
+  /**
+   * Instants of the reminders handed to the channel whose outcome is unknown, or that the channel refused for a reason a retry the same
+   * day cannot fix: they spend the day's slot, never count as unanswered.
+   */
   readonly inFlightAt: readonly Date[];
   /** The latest handover that certainly failed, if any. */
   readonly lastFailedAt: Date | undefined;
