@@ -31,15 +31,16 @@ function useCommand(client: MentatClient, projectId: string, onReload: (snapshot
 
 /**
  * «Spiegami di nuovo questo» reuses the learner's existing Tutor conversation: it never skips, completes or grades the trial.
- * Shown only while no trial is open; answering right away ignores it.
+ * Shown only while no trial is open; answering right away ignores it. A review (V05) shows the Tutor's reply in its own conversation
+ * (`showReply` false) and ignores the offer with «Prossimo ripasso».
  */
-function ExplainAgain({ offer, snapshot, client, onReload }: { offer: Offer; snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void }) {
+export function ExplainAgain({ offer, snapshot, client, onReload, showReply = true, ignore = 'rispondere subito' }: { offer: Offer; snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; showReply?: boolean; ignore?: string }) {
   const { busy, message, run } = useCommand(client, snapshot.projectId, onReload);
   const sessionId = snapshot.focus.activeSessionId;
   const statement = snapshot.roadmap?.proposal?.targets.find((target) => target.id === offer.targetId)?.statement ?? offer.targetId;
-  const reply = snapshot.conversation?.entries.filter((entry) => entry.author === 'tutor').at(-1);
+  const reply = showReply ? snapshot.conversation?.entries.filter((entry) => entry.author === 'tutor').at(-1) : undefined;
   return <section aria-label="Spiegami di nuovo questo">
-    <p>Le ultime due prove su «{statement}» non sono andate a buon fine. Puoi chiedere una nuova spiegazione oppure rispondere subito.</p>
+    <p>Le ultime due prove su «{statement}» non sono andate a buon fine. Puoi chiedere una nuova spiegazione oppure {ignore}.</p>
     <button type="button" disabled={busy || !sessionId} onClick={() => run(() => client.sendTutorMessage(snapshot.projectId, {
       commandId: newCommandId(), sessionId: sessionId!, expectedActivationVersion: snapshot.focus.activationVersion,
       text: `${offer.label}: ${statement}`, explainAgain: offer,

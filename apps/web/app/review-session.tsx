@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ProjectSnapshot, ReviewPlanView, ReviewSessionView } from '@mentat/contract';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
+import { ExplainAgain } from './assessment-panels';
 import { ExercisePanel } from './exercise-panel';
+import { EntryArtifacts } from './tutor-block';
 
 /** «circa N min»: the estimate of the planned items still ahead, the current one included. */
 function remainingMinutes(review: ReviewSessionView): number {
@@ -39,6 +41,7 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan }: { snaps
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [openExerciseId, setOpenExerciseId] = useState<string | null>(null);
+  const [question, setQuestion] = useState('');
   // A command whose answer was lost is sent again with the same commandId; a refused one is settled.
   const pending = useRef<{ readonly key: string; readonly commandId: string } | null>(null);
   const panel = useRef<HTMLElement>(null);
@@ -122,6 +125,15 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan }: { snaps
         : 'La sessione non è ripresa: riprova.');
   };
 
+  // V05: between two trials the learner may talk with the Tutor, which explains or asks and never grades, skips or completes a trial.
+  const ask = (current: ReviewSessionView) => {
+    const text = question.trim();
+    if (!text) return;
+    void run(`ask:${current.sessionId}:${text}`,
+      async (commandId) => { await client.sendTutorMessage(projectId, { commandId, sessionId: current.sessionId, expectedActivationVersion: snapshot.focus.activationVersion, text }); setQuestion(''); },
+      (conflictType) => conflictType === 'exercise_answer_required' ? 'Rispondi prima al ripasso in corso: il Tutor aiuta fra una prova e l’altra.' : 'Il messaggio non è stato inviato: riprova.');
+  };
+
   const concepts = snapshot.roadmap?.proposal?.concepts ?? [];
   const targets = snapshot.roadmap?.proposal?.targets ?? [];
   const title = (conceptId: string) => concepts.find((concept) => concept.id === conceptId)?.title ?? conceptId;
@@ -134,18 +146,36 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan }: { snaps
   let body: ReactNode = null;
   if (activeReview?.status === 'started') {
     const current = activeReview.items[activeReview.position - 1];
+    // With the offer the review stands before its next trial: the map shows the concept about to be reviewed.
+    const highlighted = activeReview.explainAgain ? activeReview.items[activeReview.position] : current;
     const exercise = activeReview.currentExerciseId ? snapshot.exercises?.find((entry) => entry.exerciseId === activeReview.currentExerciseId) : undefined;
+    const trialOpen = exercise && (exercise.phase === 'awaiting_answer' || exercise.phase === 'difficulty_pending' || exercise.phase === 'evaluating');
+    const conversation = snapshot.conversation?.sessionId === activeReview.sessionId ? snapshot.conversation : undefined;
     body = <>
       <h3>{`${modeTitles[activeReview.mode]} · ${activeReview.position} di ${activeReview.items.length} · circa ${remainingMinutes(activeReview)} min`}</h3>
       {notice && <p>{notice}</p>}
       <ol aria-label="Mappa ridotta della review">
         {[...new Set(activeReview.items.map((item) => item.conceptId))].map((conceptId) => (
-          <li key={conceptId} aria-current={conceptId === current?.conceptId ? 'step' : undefined}>
-            {conceptId === current?.conceptId ? <strong>{title(conceptId)} (concetto in ripasso)</strong> : title(conceptId)}
+          <li key={conceptId} aria-current={conceptId === highlighted?.conceptId ? 'step' : undefined}>
+            {conceptId === highlighted?.conceptId ? <strong>{title(conceptId)} (concetto in ripasso)</strong> : title(conceptId)}
           </li>
         ))}
       </ol>
       {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client} />}
+      {!trialOpen && <section aria-label="Conversazione fra le prove">
+        {activeReview.explainAgain && <ExplainAgain offer={activeReview.explainAgain} snapshot={snapshot} client={client} onReload={onReload} showReply={false} ignore="passare al prossimo ripasso" />}
+        {conversation && conversation.entries.length > 0 && <ol aria-label="Conversazione della review">
+          {conversation.entries.map((entry) => <li key={entry.entryId}>
+            <strong>{entry.author === 'tutor' ? 'Tutor' : 'Tu'}:</strong> {entry.text}
+            {entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={projectId} />}
+          </li>)}
+        </ol>}
+        {conversation?.status === 'responding' && <p role="status">Il Tutor sta rispondendo…</p>}
+        <form onSubmit={(event) => { event.preventDefault(); ask(activeReview); }}>
+          <label>Chiedi al Tutor <textarea value={question} onChange={(event) => setQuestion(event.target.value)} /></label>
+          <button type="submit" disabled={busy || !question.trim()}>Invia</button>
+        </form>
+      </section>}
       <button type="button" disabled={busy || current?.state === 'current'} onClick={() => next(activeReview)}>Prossimo ripasso</button>
     </>;
   } else {

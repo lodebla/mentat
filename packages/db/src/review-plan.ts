@@ -4,6 +4,7 @@ import { composeReviewPlan, reviewPlanDay, type ExerciseItem, type Reconstructed
 import { appendProjectEvent, canonicalJson } from './assessment';
 import { calculateProjectLearning } from './learning-progress';
 import { readObjectLifecycleEvent } from './object-lifecycle';
+import { reviewExplainAgain } from './review-explain-again';
 
 type Queryable = Pool | PoolClient;
 
@@ -338,8 +339,8 @@ export async function readReviewPlanView(client: Queryable, accountId: string, n
     });
   }
   // The sessions of the day, whatever their mode, stay apart from the plan: the quick session and a continuation have no share of it.
-  const started = await client.query<{ id: string; project_id: string }>(
-    "SELECT id, project_id FROM reviews WHERE account_id = $1 AND plan_day = $2::date AND status IN ('started', 'completed') AND session_id IS NOT NULL ORDER BY started_at, id", [accountId, current.plan_day],
+  const started = await client.query<{ id: string; project_id: string; status: string; position: number; items: StoredReviewItem[]; session_id: string }>(
+    "SELECT id, project_id, status, position, items, session_id FROM reviews WHERE account_id = $1 AND plan_day = $2::date AND status IN ('started', 'completed') AND session_id IS NOT NULL ORDER BY started_at, id", [accountId, current.plan_day],
   );
   const sessions = [];
   let openQuickProjectId: string | null = null;
@@ -347,7 +348,8 @@ export async function readReviewPlanView(client: Queryable, accountId: string, n
     if (await isArchivedProject(client, review.project_id)) continue;
     const summary = await reviewSessionSummary(client, review.id);
     if (!summary) continue;
-    sessions.push(summary);
+    // V05: the offer that stands before the session's next trial, as of `now`.
+    sessions.push({ ...summary, explainAgain: await reviewExplainAgain(client, review, now) });
     if (summary.mode === 'quick' && summary.status === 'active') openQuickProjectId ??= review.project_id;
   }
   // The queue as it is now: the head project for the quick session, and why an empty plan is empty.
