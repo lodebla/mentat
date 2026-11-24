@@ -415,15 +415,16 @@ export async function publishReferenceSet(
 }
 
 /**
- * Where a contestation stands, for the owner's exercise view. Excluded ones never enter; another learner's contestation that no live
- * Content copy carries can never be labeled, so it is not shown as waiting for a human either (the operator commands also check the
- * current consent). The administrator's own contestations wait for one.
+ * Where a contestation stands, for the owner's exercise view. Excluded ones never enter; another learner's contestation that no Content
+ * copy carries (none made, or erased) can never be labeled, so it is not shown as waiting for a human either. The view has no clock and
+ * no Content configuration: expiry and current consent are checked by the operator commands and the verification. The administrator's
+ * own contestations wait for one.
  */
 export async function readContestationReferenceStatus(client: Pool | PoolClient, evidenceId: string): Promise<ReferenceStatus> {
   const row = (await client.query<{ exclusion: string | null; label_id: string | null; validated: boolean | null; reviewable: boolean }>(
     `SELECT ${EXCLUSION} AS exclusion, lb.id AS label_id, lb.validated,
             (a.is_admin OR EXISTS (SELECT 1 FROM content_telemetry_copies cc
-               WHERE cc.record IS NOT NULL AND cc.erased_at IS NULL AND cc.expires_at > statement_timestamp()
+               WHERE cc.record IS NOT NULL AND cc.erased_at IS NULL
                  AND ((cc.source_kind = 'evidence' AND cc.source_id = v.id) OR (cc.source_kind = 'contestation' AND cc.source_id = k.event_id)))) AS reviewable
      FROM exercise_evidences v ${REAL_JOINS}
      LEFT JOIN reference_cases rc ON rc.evidence_id = v.id
