@@ -462,8 +462,17 @@ describe('FIXV03: the corrections of the V03 review', () => {
     const second = (await client.getProject(projectId)).review!;
     expect(second).toMatchObject({ status: 'started', position: 2 });
     expect(second.currentExerciseId).not.toBe(first);
-    // The first exercise ends up later in time than the open second one, as two exercises shown at the same instant may.
-    await database.pool.query("UPDATE exercise_administrations SET shown_at = shown_at + interval '1 second' WHERE id = $1", [first]);
+    // The first exercise ends up later in time than the open second one, as two exercises shown at the same instant may. The shown instant
+    // is immutable for the application: the test moves it with the triggers of its own transaction off.
+    const moving = await database.pool.connect();
+    try {
+      await moving.query('BEGIN');
+      await moving.query('SET LOCAL session_replication_role = replica');
+      await moving.query("UPDATE exercise_administrations SET shown_at = shown_at + interval '1 second' WHERE id = $1", [first]);
+      await moving.query('COMMIT');
+    } finally {
+      moving.release();
+    }
 
     expect(await command(projectId, 'next_review', { commandId: newCommandId(), reviewId: review.reviewId, expectedVersion: second.version }))
       .toMatchObject({ status: 409, body: { conflictType: 'exercise_answer_required', factId: second.currentExerciseId } });
