@@ -102,6 +102,7 @@ function inCurrentShape(object: StoredObject): StoredObject {
     next = { ...next, appliedAt: next.appliedAt ?? null, appliedRoadmapVersion: next.appliedRoadmapVersion ?? null };
   }
   if ('exerciseId' in next && 'phase' in next) {
+    if (typeof next.targetRevision === 'number') next = { ...next, targetRevision: String(next.targetRevision) };
     if (next.phase === 'error' && isStoredObject(next.failure) && !('message' in next.failure)) {
       next = { ...next, failure: { ...next.failure, message: EXERCISE_FAILURE_MESSAGE, retryLabel: EXERCISE_RETRY_LABEL } };
     }

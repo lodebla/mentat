@@ -18,27 +18,13 @@ const migrationsDirectory = resolve(process.cwd(), 'packages/db/migrations');
 const epochs = readdirSync(corpusDirectory).filter((name) => name.endsWith('.json')).sort()
   .map((name) => JSON.parse(readFileSync(join(corpusDirectory, name), 'utf8')) as CorpusEpoch);
 
-type JsonObject = Record<string, unknown>;
-const isObject = (value: unknown): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value);
-
-/** Every object nested in a stored payload, the payload included. */
-function objectsIn(value: unknown): JsonObject[] {
-  if (Array.isArray(value)) return value.flatMap(objectsIn);
-  return isObject(value) ? [value, ...Object.values(value).flatMap(objectsIn)] : [];
-}
-
 /**
- * Stored facts the current reading path cannot read (history 503, stream `resync`), found by the corpus and described in
- * /workspace/mentat-shared/decisions/CORPUS.md. The facts a defect matches are written to a separate project and must stay
- * unreadable there, the others must all be readable: once a defect is fixed, its entry goes.
+ * Stored facts the current reading path cannot read (history 503, stream `resync`), each with a predicate on the stored payload and
+ * the reference of the defect (see /workspace/mentat-shared/decisions/CORPUS.md: CORPUS-1…4 were found and fixed this way). The facts
+ * a defect matches are written to a separate project and must stay unreadable there, the others must all be readable: a defect the
+ * corpus finds goes here until it is fixed, then its entry goes.
  */
-const KNOWN_UNREADABLE: readonly { readonly id: string; readonly reference: string; holds(data: unknown): boolean }[] = [
-  {
-    id: 'CORPUS-4',
-    reference: 'E05 (bdca6a66) turns targetRevision into a string: exercise views stored from F14 to T03 hold a number',
-    holds: (data) => objectsIn(data).some((object) => 'phase' in object && typeof object.targetRevision === 'number'),
-  },
-];
+const KNOWN_UNREADABLE: readonly { readonly id: string; readonly reference: string; holds(data: unknown): boolean }[] = [];
 
 const knownDefectsOf = (data: unknown) => KNOWN_UNREADABLE.filter((defect) => defect.holds(data)).map((defect) => defect.id);
 
@@ -158,7 +144,7 @@ describe('history corpus', () => {
       before = page.nextBefore ?? undefined;
     } while (before !== undefined);
     expect(seqs).toEqual(Array.from({ length: latest }, (_, index) => index + 1));
-    await expect(client.getProjectEventHistory(unreadableProjectId)).rejects.toMatchObject({ status: 503 });
+    if (KNOWN_UNREADABLE.length > 0) await expect(client.getProjectEventHistory(unreadableProjectId)).rejects.toMatchObject({ status: 503 });
   }, 120_000);
 
   it('replays the whole stored history on the stream', async () => {
