@@ -1,6 +1,6 @@
 import { createTransport, type Transporter } from 'nodemailer';
 import type { PgBoss } from 'pg-boss';
-import { reminderMessage, type ReminderLimits } from '@mentat/engine';
+import { reminderMessage, returnPlanSentence, type ReminderLimits } from '@mentat/engine';
 import {
   checkReminder, claimReminder, dropPushSubscription, finishReminderDelivery, listReminderAccounts, pushConfiguration, recordOptedOutReminderChecks,
   reviewReminderQueue, type ClaimedReminder, type DatabaseConnection, type ReminderServices,
@@ -33,7 +33,7 @@ async function sendReminderPush(claimed: ClaimedReminder, environment: NodeJS.Pr
   const configuration = pushConfiguration(environment);
   if (!configuration || !claimed.push) throw Object.assign(new Error('Push delivery is not configured.'), { code: 'PUSH_UNAVAILABLE' });
   const appUrl = environment.MENTAT_PUBLIC_URL?.trim() || null;
-  const message = reminderMessage({ returnPlan: null, appUrl });
+  const message = reminderMessage({ returnPlan: claimed.returnPlan === null ? null : returnPlanSentence(claimed.returnPlan), appUrl });
   await sendWebPush(claimed.push, JSON.stringify({ title: message.subject, body: message.text, url: appUrl }), configuration, testEgressBoundary(environment));
 }
 
@@ -46,12 +46,12 @@ let transport: { readonly url: string; readonly transporter: Transporter } | nul
  */
 const SMTP_TIMEOUTS = { connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 10 * 60_000 } as const;
 
-export async function sendReminderEmail(to: string, environment: NodeJS.ProcessEnv): Promise<void> {
+/** `returnPlan`: the learner's plan as saved when the reminder was claimed; a later change reaches the next reminder, never a sent one. */
+export async function sendReminderEmail(to: string, environment: NodeJS.ProcessEnv, returnPlan: string | null = null): Promise<void> {
   const smtp = smtpConfiguration(environment);
   if (!smtp) throw new Error('Email delivery is not configured.');
   if (transport?.url !== smtp.url) transport = { url: smtp.url, transporter: createTransport({ url: smtp.url, ...SMTP_TIMEOUTS }) };
-  // The «se… allora» plan joins the message once the learner can save it (V10).
-  const message = reminderMessage({ returnPlan: null, appUrl: environment.MENTAT_PUBLIC_URL?.trim() || null });
+  const message = reminderMessage({ returnPlan: returnPlan === null ? null : returnPlanSentence(returnPlan), appUrl: environment.MENTAT_PUBLIC_URL?.trim() || null });
   await transport.transporter.sendMail({ from: smtp.from, to, subject: message.subject, text: message.text });
 }
 
@@ -137,7 +137,7 @@ export async function processReviewReminder(
     if (!claimed) return;
     try {
       if (claimed.channel === 'push') await sendReminderPush(claimed, environment);
-      else await sendReminderEmail(claimed.email, environment);
+      else await sendReminderEmail(claimed.email, environment, claimed.returnPlan);
     } catch (error) {
       const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : 'unknown';
       const outcome = claimed.channel === 'push' ? pushOutcome(code) : certainlyNotDelivered(error) ? { status: 'failed' as const, dropSubscription: false } : null;

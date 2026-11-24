@@ -114,51 +114,54 @@ export interface ReminderPreferencesReceipt {
   readonly preferences: ReminderPreferences;
 }
 
-export type SetReminderPreferencesOutcome = LearnerCommandResult<
-  ReminderPreferencesReceipt,
-  { readonly kind: 'channel_unavailable'; readonly channel: ReminderChannel } | { readonly kind: 'invalid_request'; readonly message: string }
->;
+type ReminderPreferencesRefusal = { readonly kind: 'channel_unavailable'; readonly channel: ReminderChannel } | { readonly kind: 'invalid_request'; readonly message: string };
+
+export type SetReminderPreferencesOutcome = LearnerCommandResult<ReminderPreferencesReceipt, ReminderPreferencesRefusal>;
+
+/** A choice of the reminder as the learner sends it: opt-in, one channel, the hour and optionally the time zone. */
+export interface ReminderChoice {
+  readonly enabled: boolean;
+  readonly channel: ReminderChannel | null;
+  readonly localTime: string | null;
+  readonly timeZone?: string;
+}
 
 /**
- * Opt-in, hour, single channel and time zone of the review reminder, once per commandId. Enabling needs a channel this learner can
- * receive now and an hour; disabling keeps the last choice. The time zone falls back to the stored one, then to UTC.
+ * Applies a reminder choice inside the caller's transaction (`set_reminder_preferences`, and V10's «Ricordamelo alle» with the plan).
+ * Enabling needs a channel this learner can receive now and an hour; disabling keeps the last choice. The time zone falls back to the
+ * stored one, then to UTC. A refusal writes nothing.
  */
+export async function applyReminderPreferences(
+  client: PoolClient,
+  input: ReminderChoice & { readonly accountId: string; readonly services: ReminderServices; readonly now: Date },
+): Promise<{ readonly kind: 'applied'; readonly preferences: ReminderPreferences } | ReminderPreferencesRefusal> {
+  if (input.timeZone !== undefined && !isKnownTimeZone(input.timeZone)) return { kind: 'invalid_request', message: 'The time zone must be an IANA name such as Europe/Rome.' };
+  if (input.enabled) {
+    if (!input.channel || !input.localTime) return { kind: 'invalid_request', message: 'Choose one channel and the hour to enable the reminder.' };
+    if (!(await availableReminderChannels(client, input.accountId, input.services)).includes(input.channel)) return { kind: 'channel_unavailable', channel: input.channel };
+  }
+  const stored = await client.query<{ time_zone: string }>(
+    `INSERT INTO learner_reminder_preferences (account_id, enabled, channel, local_time, time_zone, updated_at)
+     VALUES ($1, $2, $3, $4, COALESCE($5, 'UTC'), $6)
+     ON CONFLICT (account_id) DO UPDATE SET enabled = EXCLUDED.enabled, channel = EXCLUDED.channel, local_time = EXCLUDED.local_time,
+       time_zone = COALESCE($5, learner_reminder_preferences.time_zone), updated_at = EXCLUDED.updated_at
+     RETURNING time_zone`,
+    [input.accountId, input.enabled, input.channel, input.localTime, input.timeZone ?? null, input.now],
+  );
+  return { kind: 'applied', preferences: { enabled: input.enabled, channel: input.channel, localTime: input.localTime, timeZone: stored.rows[0]!.time_zone } };
+}
+
+/** Opt-in, hour, single channel and time zone of the review reminder, once per commandId (`applyReminderPreferences`). */
 export async function setReminderPreferences(
   pool: Pool,
-  input: {
-    readonly accountId: string;
-    readonly commandId: string;
-    readonly enabled: boolean;
-    readonly channel: ReminderChannel | null;
-    readonly localTime: string | null;
-    readonly timeZone?: string;
-    readonly services: ReminderServices;
-    readonly now: Date;
-  },
+  input: ReminderChoice & { readonly accountId: string; readonly commandId: string; readonly services: ReminderServices; readonly now: Date },
 ): Promise<SetReminderPreferencesOutcome> {
   const payload = { enabled: input.enabled, channel: input.channel, localTime: input.localTime, ...(input.timeZone === undefined ? {} : { timeZone: input.timeZone }) };
-  return runLearnerCommand<ReminderPreferencesReceipt, { kind: 'channel_unavailable'; channel: ReminderChannel } | { kind: 'invalid_request'; message: string }>(
+  return runLearnerCommand<ReminderPreferencesReceipt, ReminderPreferencesRefusal>(
     pool, { accountId: input.accountId, commandId: input.commandId, commandType: 'set_reminder_preferences', payload, now: input.now }, async (client) => {
-      if (input.timeZone !== undefined && !isKnownTimeZone(input.timeZone)) return { kind: 'invalid_request', message: 'The time zone must be an IANA name such as Europe/Rome.' };
-      if (input.enabled) {
-        if (!input.channel || !input.localTime) return { kind: 'invalid_request', message: 'Choose one channel and the hour to enable the reminder.' };
-        if (!(await availableReminderChannels(client, input.accountId, input.services)).includes(input.channel)) return { kind: 'channel_unavailable', channel: input.channel };
-      }
-      const stored = await client.query<{ time_zone: string }>(
-        `INSERT INTO learner_reminder_preferences (account_id, enabled, channel, local_time, time_zone, updated_at)
-         VALUES ($1, $2, $3, $4, COALESCE($5, 'UTC'), $6)
-         ON CONFLICT (account_id) DO UPDATE SET enabled = EXCLUDED.enabled, channel = EXCLUDED.channel, local_time = EXCLUDED.local_time,
-           time_zone = COALESCE($5, learner_reminder_preferences.time_zone), updated_at = EXCLUDED.updated_at
-         RETURNING time_zone`,
-        [input.accountId, input.enabled, input.channel, input.localTime, input.timeZone ?? null, input.now],
-      );
-      return {
-        kind: 'completed',
-        receipt: {
-          status: 'completed', commandId: input.commandId, completedAt: input.now.toISOString(),
-          preferences: { enabled: input.enabled, channel: input.channel, localTime: input.localTime, timeZone: stored.rows[0]!.time_zone },
-        },
-      };
+      const applied = await applyReminderPreferences(client, input);
+      if (applied.kind !== 'applied') return applied;
+      return { kind: 'completed', receipt: { status: 'completed', commandId: input.commandId, completedAt: input.now.toISOString(), preferences: applied.preferences } };
     });
 }
 
@@ -180,6 +183,8 @@ export interface ClaimedReminder {
   /** V08: the learner's own subscription when the channel is push. */
   readonly push: PushSubscriptionTarget | null;
   readonly localDate: string;
+  /** V10: the learner's «se… allora» plan as saved when the reminder is claimed, repeated in the message; null without one. */
+  readonly returnPlan: string | null;
 }
 
 export interface PushSubscriptionTarget {
@@ -262,8 +267,11 @@ async function evaluateReminder(pool: Pool, input: ReminderEvaluationInput, clai
         'SELECT endpoint, p256dh, auth FROM learner_push_subscriptions WHERE account_id = $1 AND endpoint IS NOT NULL', [input.accountId],
       )).rows.map(({ endpoint, p256dh, auth }) => ({ endpoint, keys: { p256dh, auth } }))[0] ?? null
       : null;
+    const returnPlan = (await client.query<{ plan_text: string | null }>(
+      'SELECT plan_text FROM learner_return_plans WHERE account_id = $1', [input.accountId],
+    )).rows[0]?.plan_text ?? null;
     await client.query('COMMIT');
-    return { decision, claimed: { deliveryId, channel: decision.channel, email: account.email, push, localDate: decision.localDate } };
+    return { decision, claimed: { deliveryId, channel: decision.channel, email: account.email, push, localDate: decision.localDate, returnPlan } };
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
     throw error;
