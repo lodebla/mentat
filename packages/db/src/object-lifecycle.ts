@@ -52,6 +52,45 @@ export async function readObjectLifecycleEvent(
   return row ? fromRow(row) : null;
 }
 
+export const projectArchivedMessage = 'This project is archived: its history is kept, but it starts no new activity.';
+
+/** A project command refused because the project is archived: the domain constraint, never a silent acceptance. */
+export function projectArchivedConflict(projectId: string): {
+  readonly kind: 'conflict'; readonly conflictType: 'project_archived'; readonly factId: string; readonly message: string;
+} {
+  return { kind: 'conflict', conflictType: 'project_archived', factId: projectId, message: projectArchivedMessage };
+}
+
+/** True when the latest lifecycle transition of the project is `archived`. Lock the project row first to serialize with the archive command. */
+export async function isProjectArchived(database: Queryable, projectId: string): Promise<boolean> {
+  return (await readObjectLifecycleEvent(database, { projectId, objectType: 'project', objectId: projectId }))?.transition === 'archived';
+}
+
+/**
+ * In the archive transaction, under the project row lock: every work of the project still queued or running is closed, so no late
+ * result (worker, provider, redelivered job, Tutor turn) can commit after it. A running import is cancelled as «Annulla» does, and
+ * its worker is told to stop. Nothing of what is already persisted changes; no fact is recorded besides the archive itself.
+ */
+export async function invalidateWorkOfArchivedProject(client: PoolClient, projectId: string, now: Date): Promise<void> {
+  const imports = await client.query<{ work_id: string }>(
+    `UPDATE repository_imports SET status = 'cancelled', message = 'Interrotta dall’archiviazione del progetto', completed_at = $2, updated_at = $2
+     WHERE project_id = $1 AND status IN ('accepted', 'running') RETURNING work_id`,
+    [projectId, now],
+  );
+  await client.query(
+    `UPDATE work_items SET status = 'completed', lease_token = NULL, completed_at = $2, outcome = '{"status":"cancelled","reason":"project_archived"}'::jsonb
+     WHERE id = ANY($1::uuid[]) AND status IN ('accepted', 'running')`,
+    [imports.rows.map(({ work_id: workId }) => workId), now],
+  );
+  await client.query(
+    `UPDATE work_items SET status = 'failed', lease_token = NULL, completed_at = $2, outcome = '{"status":"discarded","reason":"project_archived"}'::jsonb
+     WHERE project_id = $1 AND status IN ('accepted', 'blocked', 'running')`,
+    [projectId, now],
+  );
+  await client.query(`UPDATE tutor_turns SET status = 'failed', completed_at = $2 WHERE project_id = $1 AND status IN ('accepted', 'running')`, [projectId, now]);
+  for (const { work_id: workId } of imports.rows) await client.query("SELECT pg_notify('repository_import_cancelled', $1)", [workId]);
+}
+
 /** The caller MUST hold a transaction; advisory locking serializes transitions on this object. */
 export async function recordObjectLifecycleTransition(
   client: PoolClient,

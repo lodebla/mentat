@@ -1,8 +1,8 @@
 import { Value } from '@sinclair/typebox/value';
 import { ArchiveProjectRequestSchema, type CompletedReceipt } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson } from '@mentat/db';
+import { appendProjectEvent, canonicalJson, isProjectArchived } from '@mentat/db';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
-import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
+import { errorResponse, jsonResponse, projectArchivedResponse, readJson } from '../../../../../../src/lib/http';
 import { readProjectSnapshot } from '../../../../../../src/lib/projects';
 import { getRuntime } from '../../../../../../src/lib/runtime';
 
@@ -36,6 +36,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
        WHERE i.project_id = $1 AND i.account_id = $2 AND i.status IN ('accepted', 'running') AND w.status IN ('accepted', 'running') FOR UPDATE OF w`, [projectId, session.accountId]);
     const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [projectId, session.accountId]);
     if (!project.rowCount) { await client.query('ROLLBACK'); return errorResponse('not_found', 'Project not found.', 404); }
+    if (await isProjectArchived(client, projectId)) { await client.query('ROLLBACK'); return projectArchivedResponse(projectId); }
     const importing = active.rows[0];
     if (!importing) { await client.query('ROLLBACK'); return jsonResponse({ error: 'conflict', message: 'No repository import is running.', conflictType: 'repository_import_not_running', factId: projectId }, 409); }
     const now = runtimeState.clock.now();

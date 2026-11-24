@@ -105,6 +105,7 @@ import {
   ProviderDisclosureListSchema,
   AcknowledgeProviderDisclosureRequestSchema,
   ProjectArchiveResponseSchema,
+  ProjectArchiveImpactSchema,
   type CommandError,
   type ArchiveProjectRequest,
   type AdminAccountUpdateRequest,
@@ -164,6 +165,7 @@ import {
   type ClosedEvent,
   type ClientOutdatedEvent,
   type ProjectArchiveResponse,
+  type ProjectArchiveImpact,
   type ManagedRegistrationRequest,
   type ModelConfigurationList,
   type ModelConfigurationReceipt,
@@ -588,6 +590,10 @@ export class MentatClient {
       { method: 'POST', body: JSON.stringify(input) },
       ProjectArchiveResponseSchema,
     );
+  }
+  /** The single informed confirmation shown before «Archivia». */
+  async getProjectArchiveImpact(projectId: string): Promise<ProjectArchiveImpact> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/archive-impact`, { method: 'GET' }, ProjectArchiveImpactSchema);
   }
   async listLocalRepositories(): Promise<{ repositories: string[] }> {
     return this.request('/api/repositories/local', { method: 'GET' }, LocalRepositoryListSchema);

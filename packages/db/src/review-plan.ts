@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { composeReviewPlan, reviewPlanDay, type ExerciseItem, type ReconstructedMemoryState, type ReviewNeedFact, type ReviewPlanCandidate, type ReviewPlanItem, type ReviewReason } from '@mentat/engine';
 import { appendProjectEvent, canonicalJson } from './assessment';
 import { calculateProjectLearning } from './learning-progress';
-import { readObjectLifecycleEvent } from './object-lifecycle';
+import { isProjectArchived } from './object-lifecycle';
 import { reviewExplainAgain } from './review-explain-again';
 
 type Queryable = Pool | PoolClient;
@@ -37,10 +37,6 @@ export interface ReviewPlanSettings {
 export async function readReviewBudgetSeconds(client: Queryable, accountId: string, settings: ReviewPlanSettings): Promise<number> {
   const preference = await client.query<{ duration_minutes: number }>('SELECT duration_minutes FROM learner_review_preferences WHERE account_id = $1', [accountId]);
   return preference.rows[0] ? Number(preference.rows[0].duration_minutes) * 60 : settings.defaultBudgetSeconds;
-}
-
-export async function isArchivedProject(client: Queryable, projectId: string): Promise<boolean> {
-  return (await readObjectLifecycleEvent(client, { projectId, objectType: 'project', objectId: projectId }))?.transition === 'archived';
 }
 
 /**
@@ -124,7 +120,7 @@ export async function readReviewQueue(client: Queryable, accountId: string, now:
   const candidates: ReviewPlanCandidate[] = [];
   let firstLiveProjectId: string | null = null;
   for (const { id } of projects.rows) {
-    if (await isArchivedProject(client, id)) continue;
+    if (await isProjectArchived(client, id)) continue;
     firstLiveProjectId ??= id;
     for (const candidate of await projectCandidates(client, id, now)) {
       if (!held.has(`${id}\u0000${candidate.targetId}`)) candidates.push(candidate);
@@ -179,7 +175,7 @@ export async function ensureReviewPlanInTransaction(
   const candidates: ReviewPlanCandidate[] = [];
   for (const { id } of projects.rows) {
     // One review per project and day: once started, no reopening to chase a due date.
-    if (taken.has(id) || await isArchivedProject(client, id)) continue;
+    if (taken.has(id) || await isProjectArchived(client, id)) continue;
     candidates.push(...(await projectCandidates(client, id, input.now)).filter((candidate) => !held.has(`${id}\u0000${candidate.targetId}`)));
   }
   const composed = composeReviewPlan({ now: input.now, timeZone, budgetSeconds, reservedSeconds, candidates });
@@ -277,7 +273,9 @@ async function publishPlanShare(pool: Pool, plan: PlanToPublish, projectId: stri
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    if (!(await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [projectId])).rowCount || (await client.query(published, [projectId, plan.id])).rowCount) {
+    // An archived project announces nothing more (R14): its share of a later plan is never published.
+    if (!(await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [projectId])).rowCount || (await client.query(published, [projectId, plan.id])).rowCount
+      || await isProjectArchived(client, projectId)) {
       await client.query('ROLLBACK');
       return;
     }
@@ -329,7 +327,7 @@ export async function readReviewPlanView(client: Queryable, accountId: string, n
   );
   const projects = [];
   for (const review of reviews.rows) {
-    if (await isArchivedProject(client, review.project_id)) continue;
+    if (await isProjectArchived(client, review.project_id)) continue;
     projects.push({
       projectId: review.project_id,
       reviewId: review.id,
@@ -345,7 +343,7 @@ export async function readReviewPlanView(client: Queryable, accountId: string, n
   const sessions = [];
   let openQuickProjectId: string | null = null;
   for (const review of started.rows) {
-    if (await isArchivedProject(client, review.project_id)) continue;
+    if (await isProjectArchived(client, review.project_id)) continue;
     const summary = await reviewSessionSummary(client, review.id);
     if (!summary) continue;
     // V05: the offer that stands before the session's next trial, as of `now`.
