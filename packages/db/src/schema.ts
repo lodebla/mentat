@@ -956,6 +956,7 @@ export const reviews = pgTable('reviews', {
   uniqueIndex('reviews_one_continuation_per_parent').on(table.parentReviewId).where(sql`${table.mode} = 'voluntary'`),
   index('reviews_account_day_idx').on(table.accountId, table.planDay),
   index('reviews_session_idx').on(table.sessionId),
+  index('reviews_project_day_live').on(table.projectId, table.planDay).where(sql`${table.mode} = 'ordinary' and ${table.status} <> 'superseded'`),
 ]);
 
 export const targetMemoryStates = pgTable('target_memory_states', {
