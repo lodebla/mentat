@@ -284,19 +284,40 @@ export interface DistributeReentryReviewsInput {
   readonly now: Date;
   /** The learner's zone; null or an unknown zone plans in UTC. */
   readonly timeZone: string | null;
-  /** The days after the day of the outcome the residual reviews are spread over (`reentryHorizonDays`). */
+  /** The days the residual reviews are spread over (`reentryHorizonDays`). */
   readonly horizonDays: number;
-  /** The learner's single day budget, the capacity of each day of the horizon. */
+  /**
+   * The first day of the horizon: the day after the outcome's, or the outcome's own day when an earlier distribution of the same return
+   * already covers it (a late grade never takes a day's place or priority back). Absent means the day after `now`.
+   */
+  readonly firstDay?: string;
+  /** The learner's single day budget: each day of the horizon holds it, less the ordinary reviews due on that day. */
   readonly budgetSeconds: number;
   readonly candidates: readonly ReviewPlanCandidate[];
   readonly samples: readonly ReentrySampleOutcome[];
 }
 
 /**
- * V09: once a return's sample is graded, the other reviews its concept needs are spread over the days after the day of the outcome, in
- * the queue's order, each in the first day whose budget still holds it; the excess stays in the queue beyond the horizon. Only the
- * plan moves: no memory, `dueAt` or evidence. A sample without an outcome distributes nothing, a sampled target is never a residual
- * (the failed one comes back through its own `Again`), and a residual no ready item serves takes no budget place.
+ * The ordinary reviews each day of the horizon already holds, estimated on the current deadlines: a plannable target that is not a
+ * residual counts on the first day of the horizon it is due by (one already due or to verify on the first day).
+ */
+function ordinaryLoad(candidates: readonly ReviewPlanCandidate[], days: readonly string[], timeZone: string | null): Map<string, number> {
+  const load = new Map(days.map((day) => [day, 0]));
+  for (const candidate of candidates) {
+    if (candidate.estimatedDurationSeconds === null || candidate.archived || candidate.hasActiveExercise || candidate.isBeingEvaluated) continue;
+    if (candidate.dueAt === null && !candidate.needsVerification) continue;
+    const dueDay = candidate.dueAt === null ? days[0]! : reviewPlanDay(new Date(candidate.dueAt), timeZone).planDay;
+    const day = dueDay < days[0]! ? days[0]! : dueDay;
+    if (load.has(day)) load.set(day, load.get(day)! + candidate.estimatedDurationSeconds);
+  }
+  return load;
+}
+
+/**
+ * V09: once a return's sample is graded, the other reviews its concept needs are spread over the days of the horizon, in the queue's
+ * order, each in the first day whose budget, less that day's ordinary reviews, still holds it; the excess stays in the queue beyond the
+ * horizon. Only the plan moves: no memory, `dueAt` or evidence. A sample without an outcome distributes nothing, a sampled target is
+ * never a residual (the failed one comes back through its own `Again`), and a residual no ready item serves takes no budget place.
  */
 export function distributeReentryReviews(input: DistributeReentryReviewsInput): ReentryDistribution {
   if (!Number.isSafeInteger(input.horizonDays) || input.horizonDays < 1) throw new RangeError('The horizon must be a positive whole number of days.');
@@ -306,16 +327,18 @@ export function distributeReentryReviews(input: DistributeReentryReviewsInput): 
   const sampled = new Set(input.samples.map(({ projectId, targetId }) => `${projectId}\u0000${targetId}`));
   const priorityConcepts = [...new Map(input.samples.filter(({ outcome }) => outcome === 'fail' || outcome === 'partial')
     .map(({ projectId, conceptId }) => [conceptKey({ projectId, conceptId }), { projectId, conceptId }])).values()];
+  const residual = (candidate: ReviewPlanCandidate) => graded.has(conceptKey(candidate)) && !sampled.has(`${candidate.projectId}\u0000${candidate.targetId}`);
   const queue = composeReviewPlan({
     now: input.now, timeZone: input.timeZone, budgetSeconds: Number.MAX_SAFE_INTEGER, reservedSeconds: 0,
-    candidates: input.candidates.filter((candidate) => graded.has(conceptKey(candidate)) && !sampled.has(`${candidate.projectId}\u0000${candidate.targetId}`)),
+    candidates: input.candidates.filter(residual),
   }).items;
-  const { planDay } = reviewPlanDay(input.now, input.timeZone);
-  const days = Array.from({ length: input.horizonDays }, (_, index) => ({ planDay: planDayAfter(planDay, index + 1), items: [] as DistributedReview[], estimatedSeconds: 0 }));
+  const firstDay = input.firstDay ?? planDayAfter(reviewPlanDay(input.now, input.timeZone).planDay, 1);
+  const days = Array.from({ length: input.horizonDays }, (_, index) => ({ planDay: planDayAfter(firstDay, index), items: [] as DistributedReview[], estimatedSeconds: 0 }));
+  const load = ordinaryLoad(input.candidates.filter((candidate) => !residual(candidate)), days.map(({ planDay }) => planDay), input.timeZone);
   const deferred: DistributedReview[] = [];
   for (const { projectId, targetId, targetRevision, conceptId, estimatedDurationSeconds } of queue) {
     const review = { projectId, targetId, targetRevision, conceptId, estimatedDurationSeconds };
-    const day = days.find((entry) => entry.estimatedSeconds + estimatedDurationSeconds <= input.budgetSeconds);
+    const day = days.find((entry) => load.get(entry.planDay)! + entry.estimatedSeconds + estimatedDurationSeconds <= input.budgetSeconds);
     if (!day) {
       deferred.push(review);
       continue;

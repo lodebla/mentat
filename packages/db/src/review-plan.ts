@@ -60,17 +60,24 @@ export async function projectCandidates(client: Queryable, projectId: string, no
   const memories = await client.query<{ target_id: string; target_revision: string; memory: ReconstructedMemoryState }>(
     'SELECT target_id, target_revision, memory FROM target_memory_states WHERE project_id = $1', [projectId],
   );
-  // V09: an answer whose evaluation broke stays recoverable on its administration (retry), so its target is not assigned again while it
-  // is the target's latest administration.
+  // V09: a return's sample whose evaluation broke stays recoverable on its administration (retry): while it is the target's latest
+  // administration, the target is not assigned again on the return's day nor on the next one; after it, it is due like any target.
+  // Any other broken evaluation leaves its target to the queue, as before.
   const engaged = await client.query<{ target_id: string; shown: boolean; evaluating: boolean }>(
     `SELECT a.target_id, bool_or(a.evaluation_status = 'awaiting_answer') AS shown,
             bool_or(a.evaluation_status <> 'awaiting_answer') AS evaluating
      FROM exercise_administrations a
      WHERE a.project_id = $1 AND (a.evaluation_status IN ('awaiting_answer', 'pending')
        OR EXISTS (SELECT 1 FROM exercise_evaluation_runs r WHERE r.exercise_id = a.id AND r.status = 'active')
-       OR (a.evaluation_status = 'error' AND NOT EXISTS (
-         SELECT 1 FROM exercise_administrations later WHERE later.project_id = a.project_id AND later.target_id = a.target_id AND later.content_seq > a.content_seq)))
-     GROUP BY a.target_id`, [projectId],
+       OR (a.evaluation_status = 'error'
+         AND NOT EXISTS (SELECT 1 FROM exercise_administrations later
+           WHERE later.project_id = a.project_id AND later.target_id = a.target_id AND later.content_seq > a.content_seq)
+         AND EXISTS (SELECT 1 FROM reviews rv
+           JOIN review_reentries re ON re.account_id = rv.account_id AND re.plan_day = rv.plan_day
+           JOIN review_plans rp ON rp.id = re.plan_id
+           WHERE rv.session_id = a.session_id AND rv.project_id = a.project_id AND rv.mode = 'ordinary'
+             AND ($2::timestamptz AT TIME ZONE rp.time_zone)::date <= rv.plan_day + 1)))
+     GROUP BY a.target_id`, [projectId, now.toISOString()],
   );
   // The ready items: admitted, never retired. A review never waits for a preparation, so only these can be planned.
   const ready = await client.query<{ final_item: ExerciseItem }>(
@@ -354,9 +361,9 @@ async function recordedDayReentry(client: Queryable, accountId: string, planDay:
   };
 }
 
-interface DistributionRow { id: string; reentry_id: string; version: number; horizon_days: number; first_day: string; priority_concepts: { projectId: string; conceptId: string }[]; recorded_at: Date }
+interface DistributionRow { id: string; reentry_id: string; version: number; horizon_days: number; first_day: string; last_day: string; priority_concepts: { projectId: string; conceptId: string }[]; recorded_at: Date }
 
-const distributionColumns = 'd.id, d.reentry_id, d.version, d.horizon_days, d.first_day::text AS first_day, d.priority_concepts, d.recorded_at';
+const distributionColumns = 'd.id, d.reentry_id, d.version, d.horizon_days, d.first_day::text AS first_day, d.last_day::text AS last_day, d.priority_concepts, d.recorded_at';
 
 /** A stored distribution as the engine reads it: every day of its horizon, in order, and the excess beyond it. */
 async function readDistribution(client: Queryable, row: DistributionRow): Promise<ReentryDistribution> {
@@ -396,12 +403,14 @@ const SAMPLE_OUTCOMES: readonly string[] = ['pass', 'fail', 'partial'];
 
 /**
  * V09: once a sample of the learner's latest return is graded (in time or late, after a Reviewer failure), the other reviews its concept
- * needs are spread over the days after the outcome within the single day budget, the excess left in the queue beyond the horizon, and
- * the concepts of a failed or partial sample put first. A new version only when that changes; the fact follows the transaction. Only the
- * plan moves: no memory, `dueAt`, evidence or credit for any other target. Lock order: the learner, never a project row.
+ * needs are spread over the days of the horizon within each day's budget less its ordinary reviews, the excess left in the queue beyond
+ * the horizon, and the concepts of a failed or partial sample put first. It runs in the transaction that commits the grade, so a stop
+ * never loses it; its fact is published after the commit (`publishReviewPlanFacts`, which every read of the plan completes too). A new
+ * version only when that changes. Only the plan moves: no memory, `dueAt`, evidence or credit for any other target. Lock order: the
+ * project the grade locked, then the learner, as every plan written while offering a review.
  */
-export async function distributeReentryResiduals(pool: Pool, input: { readonly exerciseId: string; readonly now: Date; readonly settings: ReviewPlanSettings }): Promise<void> {
-  const owner = await pool.query<{ account_id: string; reentry_id: string }>(
+export async function distributeReentryResiduals(client: PoolClient, input: { readonly exerciseId: string; readonly now: Date; readonly settings: ReviewPlanSettings }): Promise<void> {
+  const owner = await client.query<{ account_id: string; reentry_id: string }>(
     `SELECT rv.account_id, re.id AS reentry_id FROM exercise_administrations a
      JOIN reviews rv ON rv.session_id = a.session_id AND rv.project_id = a.project_id AND rv.mode = 'ordinary'
      JOIN review_reentries re ON re.account_id = rv.account_id AND re.plan_day = rv.plan_day
@@ -410,83 +419,72 @@ export async function distributeReentryResiduals(pool: Pool, input: { readonly e
   const found = owner.rows[0];
   if (!found) return;
   const accountId = found.account_id;
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`review-plan:${accountId}`]);
-    // Only the learner's latest return is distributed: a newer one has samples of its own.
-    const latest = await client.query<{ id: string; plan_day: string }>(
-      'SELECT id, plan_day::text AS plan_day FROM review_reentries WHERE account_id = $1 ORDER BY plan_day DESC, occurred_at DESC LIMIT 1', [accountId],
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`review-plan:${accountId}`]);
+  // Only the learner's latest return is distributed: a newer one has samples of its own.
+  const latest = await client.query<{ id: string; plan_day: string; time_zone: string }>(
+    `SELECT re.id, re.plan_day::text AS plan_day, rp.time_zone FROM review_reentries re JOIN review_plans rp ON rp.id = re.plan_id
+     WHERE re.account_id = $1 ORDER BY re.plan_day DESC, re.occurred_at DESC LIMIT 1`, [accountId],
+  );
+  if (latest.rows[0]?.id !== found.reentry_id) return;
+  const timeZone = latest.rows[0].time_zone;
+  const reviews = await client.query<{ project_id: string; session_id: string; items: StoredReviewItem[] }>(
+    `SELECT project_id, session_id, items FROM reviews
+     WHERE account_id = $1 AND plan_day = $2::date AND mode = 'ordinary' AND session_id IS NOT NULL AND status IN ('started', 'completed') ORDER BY project_id`,
+    [accountId, latest.rows[0].plan_day],
+  );
+  const samples: ReentrySampleOutcome[] = [];
+  for (const review of reviews.rows) {
+    const graded = await client.query<{ target_id: string; outcome: string }>(
+      `SELECT DISTINCT ON (a.target_id) a.target_id, e.outcome FROM exercise_administrations a JOIN exercise_evidences e ON e.exercise_id = a.id
+       WHERE a.session_id = $1 AND a.project_id = $2 ORDER BY a.target_id, e.created_at DESC`, [review.session_id, review.project_id],
     );
-    if (latest.rows[0]?.id !== found.reentry_id) {
-      await client.query('ROLLBACK');
-      return;
+    for (const item of review.items) {
+      const outcome = graded.rows.find((row) => row.target_id === item.targetId)?.outcome;
+      samples.push({ projectId: review.project_id, targetId: item.targetId, conceptId: item.conceptId,
+        outcome: outcome !== undefined && SAMPLE_OUTCOMES.includes(outcome) ? outcome as 'pass' | 'fail' | 'partial' : null });
     }
-    const reviews = await client.query<{ project_id: string; session_id: string; items: StoredReviewItem[] }>(
-      `SELECT project_id, session_id, items FROM reviews
-       WHERE account_id = $1 AND plan_day = $2::date AND mode = 'ordinary' AND session_id IS NOT NULL AND status IN ('started', 'completed') ORDER BY project_id`,
-      [accountId, latest.rows[0].plan_day],
-    );
-    const samples: ReentrySampleOutcome[] = [];
-    for (const review of reviews.rows) {
-      const graded = await client.query<{ target_id: string; outcome: string }>(
-        `SELECT DISTINCT ON (a.target_id) a.target_id, e.outcome FROM exercise_administrations a JOIN exercise_evidences e ON e.exercise_id = a.id
-         WHERE a.session_id = $1 AND a.project_id = $2 ORDER BY a.target_id, e.created_at DESC`, [review.session_id, review.project_id],
-      );
-      for (const item of review.items) {
-        const outcome = graded.rows.find((row) => row.target_id === item.targetId)?.outcome;
-        samples.push({ projectId: review.project_id, targetId: item.targetId, conceptId: item.conceptId,
-          outcome: outcome !== undefined && SAMPLE_OUTCOMES.includes(outcome) ? outcome as 'pass' | 'fail' | 'partial' : null });
-      }
-    }
-    const { planDay } = reviewPlanDay(input.now, null);
-    const held = await heldReviewTargets(client, accountId, planDay);
-    const candidates: ReviewPlanCandidate[] = [];
-    for (const projectId of new Set(samples.filter(({ outcome }) => outcome !== null).map((sample) => sample.projectId))) {
-      if (await isProjectArchived(client, projectId)) continue;
-      candidates.push(...(await projectCandidates(client, projectId, input.now)).filter((candidate) => !held.has(`${projectId}\u0000${candidate.targetId}`)));
-    }
-    const distribution = distributeReentryReviews({
-      now: input.now, timeZone: null, horizonDays: input.settings.reentryHorizonDays ?? 7,
-      budgetSeconds: await readReviewBudgetSeconds(client, accountId, input.settings), candidates, samples,
-    });
-    const previousRow = (await client.query<DistributionRow>(
-      `SELECT ${distributionColumns} FROM review_reentry_distributions d WHERE d.reentry_id = $1 ORDER BY d.version DESC LIMIT 1`, [found.reentry_id],
-    )).rows[0];
-    const fingerprint = ({ days, deferred, priorityConcepts }: ReentryDistribution) => JSON.stringify([
-      days.map(({ planDay: day, items }) => [day, items.map(({ projectId, targetId, targetRevision, estimatedDurationSeconds }) => [projectId, targetId, targetRevision, estimatedDurationSeconds])]),
-      deferred.map(({ projectId, targetId, targetRevision }) => [projectId, targetId, targetRevision]),
-      priorityConcepts.map(({ projectId, conceptId }) => [projectId, conceptId]),
-    ]);
-    const empty = distribution.deferred.length === 0 && distribution.priorityConcepts.length === 0 && distribution.days.every(({ items }) => items.length === 0);
-    if (previousRow ? fingerprint(await readDistribution(client, previousRow)) === fingerprint(distribution) : empty) {
-      await client.query('ROLLBACK');
-      return;
-    }
-    const distributionId = randomUUID();
-    await client.query(
-      `INSERT INTO review_reentry_distributions (id, reentry_id, account_id, version, recorded_at, horizon_days, first_day, last_day, priority_concepts)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::date, $8::date, $9::jsonb)`,
-      [distributionId, found.reentry_id, accountId, (previousRow ? Number(previousRow.version) : 0) + 1, input.now, distribution.horizonDays,
-        distribution.days[0]!.planDay, distribution.days.at(-1)!.planDay, JSON.stringify(distribution.priorityConcepts)],
-    );
-    const placed = [...distribution.days.flatMap((day) => day.items.map((review) => ({ review, planDay: day.planDay as string | null }))),
-      ...distribution.deferred.map((review) => ({ review, planDay: null }))];
-    for (const [rank, { review, planDay: day }] of placed.entries()) {
-      await client.query(
-        `INSERT INTO review_reentry_distribution_items (distribution_id, project_id, target_id, target_revision, concept_id, plan_day, rank, estimated_seconds)
-         VALUES ($1, $2, $3, $4, $5, $6::date, $7, $8)`,
-        [distributionId, review.projectId, review.targetId, review.targetRevision, review.conceptId, day, rank, review.estimatedDurationSeconds],
-      );
-    }
-    await client.query('COMMIT');
-  } catch (error) {
-    await client.query('ROLLBACK').catch(() => undefined);
-    throw error;
-  } finally {
-    client.release();
   }
-  await publishReentryDistributions(pool, accountId, input.now);
+  const { planDay } = reviewPlanDay(input.now, timeZone);
+  const held = await heldReviewTargets(client, accountId, planDay);
+  // Every live project: the ordinary reviews of all of them take their place in each day.
+  const candidates: ReviewPlanCandidate[] = [];
+  const projects = await client.query<{ id: string }>('SELECT id FROM projects WHERE account_id = $1 ORDER BY id', [accountId]);
+  for (const { id: projectId } of projects.rows) {
+    if (await isProjectArchived(client, projectId)) continue;
+    candidates.push(...(await projectCandidates(client, projectId, input.now)).filter((candidate) => !held.has(`${projectId}\u0000${candidate.targetId}`)));
+  }
+  const previousRow = (await client.query<DistributionRow>(
+    `SELECT ${distributionColumns} FROM review_reentry_distributions d WHERE d.reentry_id = $1 ORDER BY d.version DESC LIMIT 1`, [found.reentry_id],
+  )).rows[0];
+  const distribution = distributeReentryReviews({
+    now: input.now, timeZone, horizonDays: input.settings.reentryHorizonDays ?? 7,
+    // A late grade on a day the previous version covers starts from that day: it never takes back the day's residuals or priority.
+    ...(previousRow && previousRow.first_day <= planDay && planDay <= previousRow.last_day ? { firstDay: planDay } : {}),
+    budgetSeconds: await readReviewBudgetSeconds(client, accountId, input.settings), candidates, samples,
+  });
+  const fingerprint = ({ days, deferred, priorityConcepts }: ReentryDistribution) => JSON.stringify([
+    days.map(({ planDay: day, items }) => [day, items.map(({ projectId, targetId, targetRevision, estimatedDurationSeconds }) => [projectId, targetId, targetRevision, estimatedDurationSeconds])]),
+    deferred.map(({ projectId, targetId, targetRevision }) => [projectId, targetId, targetRevision]),
+    priorityConcepts.map(({ projectId, conceptId }) => [projectId, conceptId]),
+  ]);
+  const empty = distribution.deferred.length === 0 && distribution.priorityConcepts.length === 0 && distribution.days.every(({ items }) => items.length === 0);
+  if (previousRow ? fingerprint(await readDistribution(client, previousRow)) === fingerprint(distribution) : empty) return;
+  const distributionId = randomUUID();
+  await client.query(
+    `INSERT INTO review_reentry_distributions (id, reentry_id, account_id, version, recorded_at, horizon_days, first_day, last_day, priority_concepts)
+     VALUES ($1, $2, $3, $4, $5, $6, $7::date, $8::date, $9::jsonb)`,
+    [distributionId, found.reentry_id, accountId, (previousRow ? Number(previousRow.version) : 0) + 1, input.now, distribution.horizonDays,
+      distribution.days[0]!.planDay, distribution.days.at(-1)!.planDay, JSON.stringify(distribution.priorityConcepts)],
+  );
+  const placed = [...distribution.days.flatMap((day) => day.items.map((review) => ({ review, planDay: day.planDay as string | null }))),
+    ...distribution.deferred.map((review) => ({ review, planDay: null }))];
+  for (const [rank, { review, planDay: day }] of placed.entries()) {
+    await client.query(
+      `INSERT INTO review_reentry_distribution_items (distribution_id, project_id, target_id, target_revision, concept_id, plan_day, rank, estimated_seconds)
+       VALUES ($1, $2, $3, $4, $5, $6::date, $7, $8)`,
+      [distributionId, review.projectId, review.targetId, review.targetRevision, review.conceptId, day, rank, review.estimatedDurationSeconds],
+    );
+  }
 }
 
 /**

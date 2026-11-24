@@ -20,7 +20,6 @@ import {
   claimWorkForQueue,
   commitEvaluation,
   createEvaluationAttempt,
-  distributeReentryResiduals,
   exerciseEvaluationQueue,
   failEvaluation,
   getModelConfiguration,
@@ -30,6 +29,7 @@ import {
   listEvaluationAttempts,
   pendingEvaluationWorks,
   pinEvaluationReviewer,
+  publishReviewPlanFacts,
   recordEvaluationConfigurationError,
   recordEvaluationRejections,
   recordProviderAttemptReceived,
@@ -162,9 +162,13 @@ async function finishWith(input: ExerciseEvaluationWorkerInput, job: EvaluationJ
     await failEvaluation(input.database.pool, job.lease, outcome, now);
     return;
   }
-  const committed = await commitEvaluation(input.database.pool, job, outcome, now);
-  // V09: a graded sample of a return (in time or late) spreads the other reviews of its concept over the days after it.
-  if (committed.status === 'committed') await distributeReentryResiduals(input.database.pool, { exerciseId: job.lease.exerciseId, now, settings: reviewPlanSettings() });
+  // V09: the commit also distributes the other reviews of a return's graded sample; its facts follow, after the return's own. A failure
+  // here loses nothing: the next read of the plan publishes them.
+  const committed = await commitEvaluation(input.database.pool, job, outcome, now, reviewPlanSettings());
+  if (committed.status === 'committed') {
+    await publishReviewPlanFacts(input.database.pool, job.lease.accountId, now)
+      .catch((error: unknown) => console.error('Review plan facts after an evaluation commit are left to the next read of the plan:', error));
+  }
 }
 
 async function evaluate(input: ExerciseEvaluationWorkerInput, job: EvaluationJob): Promise<void> {
