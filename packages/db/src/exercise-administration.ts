@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { calculateEloPrediction, recordSelection, recordSelectionBlock, selectProductiveExercise, type Evidence, type ExerciseItem, type SelectionHelp } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { readCurrentEloState } from './elo-state';
@@ -59,7 +59,7 @@ interface DecisionInput extends AdministrationInput { conceptId?: string; sessio
  * The explanations and artifacts the Tutor gave on the node of the target after each of its evidence, in any session. Only these count as help:
  * leaving, suspending or resuming a session says nothing about the learner's need.
  */
-async function readHelpSinceEvidence(client: CommandScope['client'], projectId: string, target: { id: string; revision: string; conceptId: string }, evidence: readonly Evidence[]): Promise<SelectionHelp[]> {
+async function readHelpSinceEvidence(client: Pool | PoolClient, projectId: string, target: { id: string; revision: string; conceptId: string }, evidence: readonly Evidence[]): Promise<SelectionHelp[]> {
   const given = await client.query<{ seq: number; action: 'explain' | 'artifact'; at: Date | null }>(
     `SELECT e.seq, e.action, ev.occurred_at AS at FROM tutor_entries e
      JOIN learning_sessions s ON s.id = e.session_id
@@ -77,7 +77,7 @@ async function readHelpSinceEvidence(client: CommandScope['client'], projectId: 
 }
 
 /** Reads only: target, session, level and the engine's selection for this request. */
-async function decideAdministration(client: CommandScope['client'], input: DecisionInput) {
+async function decideAdministration(client: Pool | PoolClient, input: Omit<DecisionInput, 'accountId' | 'commandId'>) {
     const roadmap = await client.query<{ version: number; proposal: { targets: { id: string; revision: string; conceptId: string; statement: string; requiredLevel: 1 | 2 | 3 }[] } }>(
       `SELECT version, proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [input.projectId],
     );
@@ -122,6 +122,16 @@ async function decideAdministration(client: CommandScope['client'], input: Decis
       targetNeedsEvidence: !progress || progress.progress !== 'learned' || progress.needsVerification || reviewDue,
       blockedPreparations: await blockedPreparations(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level }) });
     return { roadmapVersion: roadmap.rows[0]!.version, target, sessionId, level, ratingState, decision };
+}
+
+/**
+ * Reads only: whether a review would serve this planned item now, within `maxDurationSeconds`, as `administerExerciseInTransaction` decides
+ * it (a review never waits for a preparation). What «Prossimo ripasso» will present is read with it (FIXV05).
+ */
+export async function reviewItemServable(client: Pool | PoolClient, input: Omit<AdministrationInput, 'accountId' | 'commandId' | 'review'> & { sessionId: string; maxDurationSeconds: number }): Promise<boolean> {
+  const { maxDurationSeconds, ...request } = input;
+  const decided = await decideAdministration(client, { ...request, review: { maxDurationSeconds } });
+  return !decided.conflict && decided.decision.status === 'selected';
 }
 
 /**

@@ -339,8 +339,8 @@ export async function readReviewPlanView(client: Queryable, accountId: string, n
     });
   }
   // The sessions of the day, whatever their mode, stay apart from the plan: the quick session and a continuation have no share of it.
-  const started = await client.query<{ id: string; project_id: string; status: string; position: number; items: StoredReviewItem[]; session_id: string }>(
-    "SELECT id, project_id, status, position, items, session_id FROM reviews WHERE account_id = $1 AND plan_day = $2::date AND status IN ('started', 'completed') AND session_id IS NOT NULL ORDER BY started_at, id", [accountId, current.plan_day],
+  const started = await client.query<{ id: string; project_id: string; status: string; position: number; items: StoredReviewItem[]; session_id: string; estimated_seconds: number }>(
+    "SELECT id, project_id, status, position, items, session_id, estimated_seconds FROM reviews WHERE account_id = $1 AND plan_day = $2::date AND status IN ('started', 'completed') AND session_id IS NOT NULL ORDER BY started_at, id", [accountId, current.plan_day],
   );
   const sessions = [];
   let openQuickProjectId: string | null = null;
