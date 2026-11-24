@@ -99,7 +99,9 @@ export async function lockReview(client: PoolClient, reviewId: string): Promise<
 
 /**
  * Administers the first planned item from `fromIndex` that Exercises can serve now within the time the review still holds; an item
- * without an eligible item that fits is left undone. Returns the index administered, or null when nothing fits any more.
+ * without an eligible item that fits is left undone, and so is a target another review session of the project still has shown or in
+ * evaluation (checked under the project's lock: a target is never in two review sessions at once). Returns the index administered, or
+ * null when nothing fits any more.
  */
 async function administerNextItem(scope: CommandScope, review: ReviewRow, sessionId: string, fromIndex: number): Promise<{ index: number; exerciseId: string } | null> {
   const spent = await scope.client.query<{ seconds: number }>(
@@ -109,6 +111,14 @@ async function administerNextItem(scope: CommandScope, review: ReviewRow, sessio
   for (let index = fromIndex; index < review.items.length; index++) {
     const item = review.items[index]!;
     if (remaining <= 0) break;
+    const engaged = await scope.client.query(
+      `SELECT 1 FROM exercise_administrations a
+       WHERE a.project_id = $1 AND a.target_id = $2 AND a.session_id IS DISTINCT FROM $3
+         AND EXISTS (SELECT 1 FROM learning_sessions s WHERE s.id = a.session_id AND s.kind = 'review')
+         AND (a.evaluation_status IN ('awaiting_answer', 'pending') OR EXISTS (SELECT 1 FROM exercise_evaluation_runs r WHERE r.exercise_id = a.id AND r.status = 'active'))
+       LIMIT 1`, [scope.projectId, item.targetId, sessionId],
+    );
+    if (engaged.rowCount) continue;
     const outcome = await administerExerciseInTransaction(scope, {
       accountId: scope.accountId, projectId: scope.projectId, commandId: scope.commandId, targetId: item.targetId, level: item.level,
       now: scope.now, sessionId, review: { maxDurationSeconds: remaining }, causedBy: scope.commandId,
