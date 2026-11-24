@@ -262,7 +262,7 @@ export type {
   TutorTurnMode,
   TutorTurnState,
 } from './tutor-turn';
-export { isExplicitNextNodeRequest, recommendedNextNodes } from './tutor-next';
+export { isExplicitNextNodeRequest, isExplicitSessionChangeRequest, recommendedNextNodes } from './tutor-next';
 export { decideReminder, DEFAULT_REMINDER_LIMITS, reminderMessage } from './reminders';
 export type { ReminderChannel, ReminderDecision, ReminderInput, ReminderLimits, ReminderMessageInput } from './reminders';
 export { aggregateCosts, costOfInvocation } from './invocation-cost';
