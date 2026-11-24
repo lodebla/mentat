@@ -29,6 +29,9 @@ const TUTOR_WORDS = 'spiegazione-unica-v05-fra-le-prove';
 const performanceId = crypto.randomUUID();
 const tutorScript: ScriptedTool[] = [];
 const tutorCalls: { name: string; context: Record<string, unknown> }[] = [];
+// While set, the Tutor's replies wait for it: a turn stays running as long as the test needs (FIXV05).
+let tutorGate: Promise<void> | null = null;
+let tutorRequests = 0;
 
 let now = new Date('2026-11-17T10:00:00.000Z');
 let environment: TestEnvironment;
@@ -60,8 +63,12 @@ const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
-  request.on('end', () => {
+  request.on('end', async () => {
     const input = JSON.parse(body) as ProviderInput;
+    if (input.model === 'tutor') {
+      tutorRequests++;
+      if (tutorGate) await tutorGate;
+    }
     let name = input.tools[0]!.function.name;
     const last = text(input.messages.findLast((message) => message.role === 'user')?.content ?? '');
     const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
@@ -168,6 +175,35 @@ async function travel(days: number): Promise<void> {
   cookie = '';
   client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
   await client.login({ identifier: 'v05-help@example.test', password: 'a-long-v05-help-password' });
+}
+
+/** More ready items, so that every review day finds one for each target. */
+async function prepareMore(targetIds: readonly string[]): Promise<void> {
+  const preparations = await Promise.all(targetIds.map((targetId) => client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 2 })));
+  await expect.poll(async () => {
+    const snapshot = await client.getProject(projectId);
+    return preparations.every((preparation) => snapshot.exercisePreparations?.some((entry) => entry.workId === preparation.workId && entry.status === 'admitted'));
+  }, { timeout: 120_000 }).toBe(true);
+}
+
+/** The current review session to its end: every trial answered, right when `correct` says so, until «Prossimo ripasso» closes it. */
+async function finishReview(correct: (targetId: string) => boolean): Promise<void> {
+  const { reviewId, sessionId } = (await client.getProject(projectId)).review!;
+  for (;;) {
+    const snapshot = await client.getProject(projectId);
+    expect(snapshot.review?.reviewId).toBe(reviewId);
+    if (snapshot.review!.status === 'completed') return;
+    const open = (snapshot.exercises ?? []).find((entry) => entry.sessionId === sessionId && entry.phase === 'awaiting_answer');
+    if (open) await answer(open, correct(open.targetId));
+    else await client.nextReview(projectId, { commandId: newCommandId(), reviewId, expectedVersion: snapshot.review!.version });
+  }
+}
+
+/** One review day ten days later, answered as `correct` says. */
+async function reviewDay(correct: (targetId: string) => boolean): Promise<void> {
+  await travel(10);
+  await startReview();
+  await finishReview(correct);
 }
 
 describe('V05: help and conversation between review trials', () => {
@@ -353,30 +389,30 @@ describe('V05: help and conversation between review trials', () => {
     expect((await database.pool.query('SELECT 1 FROM tutor_entries WHERE session_id = $1', [firstReview.sessionId])).rowCount).toBeGreaterThan(0);
   }, 300_000);
 
-  it('offers «Spiegami di nuovo questo» in the middle of a session, after the previous trial closes, and still presents the planned trial', async () => {
-    // More ready items, so that every review day finds one for each target.
-    const preparations = await Promise.all(['a1', 'a1', 'o1', 'o1', 'o1', 'z1', 'z1', 'z1']
-      .map((targetId) => client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 2 })));
+  it('a «Spiegami di nuovo questo» intent in a study session does not widen the Tutor beyond its node (FIXV05)', async () => {
+    const before = await client.getProject(projectId);
+    const study = before.focus.sessions.find((session) => session.sessionId === before.focus.activeSessionId)!;
+    expect(study).toMatchObject({ kind: 'study', nodeId: 'other' });
+    const known = new Set((before.conversation?.entries ?? []).map((entry) => entry.entryId));
+    const calls = tutorCalls.length;
+    // a1 belongs to joins, another node: the intent names it, but only a review turn may address it.
+    tutorScript.push(explain('joins', 'Le join, fuori da questo nodo.'), explain('other', 'Restiamo su questo nodo.'));
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: study.sessionId, expectedActivationVersion: before.focus.activationVersion,
+      text: 'Spiegami di nuovo questo', explainAgain: { label: 'Spiegami di nuovo questo', targetId: 'a1', targetRevision: '1', level: 2 } });
     await expect.poll(async () => {
-      const snapshot = await client.getProject(projectId);
-      return preparations.every((preparation) => snapshot.exercisePreparations?.some((entry) => entry.workId === preparation.workId && entry.status === 'admitted'));
-    }, { timeout: 120_000 }).toBe(true);
+      const conversation = (await client.getProject(projectId)).conversation;
+      return conversation?.status === 'idle' && conversation.entries.some((entry) => entry.author === 'tutor' && !known.has(entry.entryId));
+    }, { timeout: 60_000 }).toBe(true);
+    tutorScript.length = 0;
+    expect(tutorCalls.slice(calls).map(({ name }) => name)).toEqual(['explain', 'explain']);
+    const added = ((await client.getProject(projectId)).conversation?.entries ?? []).filter((entry) => entry.author === 'tutor' && !known.has(entry.entryId));
+    expect(added.map((entry) => entry.text)).toEqual(['Restiamo su questo nodo.']);
+  }, 300_000);
 
-    /** One review day: every planned trial answered, a1 right and the others wrong, until «Prossimo ripasso» closes the review. */
-    const reviewDay = async (): Promise<void> => {
-      await travel(10);
-      const { sessionId, reviewId } = await startReview();
-      for (;;) {
-        const snapshot = await client.getProject(projectId);
-        expect(snapshot.review?.reviewId).toBe(reviewId);
-        if (snapshot.review!.status === 'completed') return;
-        const open = (snapshot.exercises ?? []).find((entry) => entry.sessionId === sessionId && entry.phase === 'awaiting_answer');
-        if (open) await answer(open, open.targetId === 'a1');
-        else await client.nextReview(projectId, { commandId: newCommandId(), reviewId, expectedVersion: snapshot.review!.version });
-      }
-    };
-    await reviewDay();
-    await reviewDay();
+  it('offers «Spiegami di nuovo questo» in the middle of a session, after the previous trial closes, and still presents the planned trial', async () => {
+    await prepareMore(['a1', 'a1', 'o1', 'o1', 'o1', 'z1', 'z1', 'z1']);
+    await reviewDay((targetId) => targetId === 'a1');
+    await reviewDay((targetId) => targetId === 'a1');
 
     // o1 and z1 have two non-pass outcomes each: both are planned first, so the second offer stands after a trial of the session.
     await travel(10);
@@ -413,4 +449,69 @@ describe('V05: help and conversation between review trials', () => {
     // `position` counts the planned items reached: the second one is now reached, and its trial is open.
     expect((await client.getProject(projectId)).review).toMatchObject({ reviewId, position: 2, currentExerciseId: second.exerciseId, explainAgain: null });
   }, 900_000);
+
+  it('«Prossimo ripasso» wins over a Tutor turn still answering: nothing is published while the trial is open (FIXV05)', async () => {
+    // The previous session ends wrong; two more days with every answer wrong: every planned target has its last two trials not passed.
+    await finishReview(() => false);
+    await prepareMore(['a1', 'a1', 'a1', 'o1', 'o1', 'o1', 'z1', 'z1', 'z1']);
+    await reviewDay(() => false);
+    await reviewDay(() => false);
+    await travel(10);
+    const planned = (await client.getReviewPlan()).projects.find((entry) => entry.projectId === projectId)!.items.map(({ targetId }) => targetId);
+    expect(planned.length).toBeGreaterThanOrEqual(2);
+    const { sessionId, reviewId } = await startReview();
+    const started = await client.getProject(projectId);
+    expect(started.review).toMatchObject({ reviewId, position: 0, currentExerciseId: null, explainAgain: { targetId: planned[0] } });
+
+    // Finding 1: the learner chooses the offer and, while the Tutor is still answering, «Prossimo ripasso».
+    const gate = Promise.withResolvers<void>();
+    tutorGate = gate.promise;
+    const requests = tutorRequests;
+    const calls = tutorCalls.length;
+    const tutorEntries = "SELECT id FROM tutor_entries WHERE session_id = $1 AND author = 'tutor' ORDER BY id";
+    const entriesBefore = (await database.pool.query(tutorEntries, [sessionId])).rows;
+    tutorScript.push(explain(started.review!.items[0]!.conceptId, 'Una spiegazione arrivata tardi.'));
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: started.focus.activationVersion,
+      text: 'Spiegami di nuovo questo', explainAgain: started.review!.explainAgain! });
+    await expect.poll(() => tutorRequests, { timeout: 60_000 }).toBeGreaterThan(requests);
+    const turn = (await database.pool.query<{ id: string }>("SELECT id FROM tutor_turns WHERE session_id = $1 AND status IN ('accepted', 'running')", [sessionId])).rows;
+    expect(turn).toHaveLength(1);
+    await client.nextReview(projectId, { commandId: newCommandId(), reviewId, expectedVersion: (await client.getProject(projectId)).review!.version });
+    const first = await openExercise(sessionId);
+    expect(first.targetId).toBe(planned[0]);
+    tutorGate = null;
+    gate.resolve();
+    // The provider answered and the turn is over: it published nothing while the trial is open.
+    await expect.poll(() => tutorCalls.length, { timeout: 60_000 }).toBeGreaterThan(calls);
+    await expect.poll(async () => {
+      const status = (await database.pool.query<{ status: string }>('SELECT status FROM tutor_turns WHERE id = $1', [turn[0]!.id])).rows[0]?.status;
+      return status !== 'accepted' && status !== 'running';
+    }, { timeout: 60_000 }).toBe(true);
+    expect((await client.getExercise(projectId, first.exerciseId)).phase).toBe('awaiting_answer');
+    expect((await database.pool.query(tutorEntries, [sessionId])).rows).toEqual(entriesBefore);
+    await answer(first, false);
+  }, 1_200_000);
+
+  it('the offer between trials names the trial «Prossimo ripasso» will really present, past an item it skips (FIXV05)', async () => {
+    const { sessionId, reviewId } = (await client.getProject(projectId)).review!;
+    const open = ((await client.getProject(projectId)).exercises ?? []).find((entry) => entry.sessionId === sessionId && entry.phase === 'awaiting_answer');
+    if (open) await answer(open, false);
+    // The next planned item has no ready exercise any more, so «Prossimo ripasso» skips it.
+    const between = (await client.getProject(projectId)).review!;
+    expect(between.status).toBe('started');
+    const skipped = between.items[between.position]!;
+    await database.pool.query(
+      `INSERT INTO exercise_item_retirements (project_id, item_id, work_id, reason, note, target_id, target_revision, level, retired_at)
+       SELECT project_id, item_id, work_id, 'manual', 'FIXV05: no ready item', target_id, target_revision, level, now()
+       FROM exercise_preparations WHERE project_id = $1 AND target_id = $2 AND status = 'admitted' AND item_id IS NOT NULL
+       ON CONFLICT DO NOTHING`, [projectId, skipped.targetId]);
+    const shown = (await client.getProject(projectId)).review!;
+    const shownInPlan = (await client.getReviewPlan()).sessions.find((session) => session.sessionId === sessionId)!.explainAgain;
+    await client.nextReview(projectId, { commandId: newCommandId(), reviewId, expectedVersion: shown.version });
+    const presented = ((await client.getProject(projectId)).exercises ?? []).find((entry) => entry.sessionId === sessionId && entry.phase === 'awaiting_answer');
+    expect(presented?.targetId).not.toBe(skipped.targetId);
+    // The offer named exactly the trial that came, and none when none came.
+    expect(shown.explainAgain?.targetId ?? null).toBe(presented?.targetId ?? null);
+    expect(shownInPlan?.targetId ?? null).toBe(presented?.targetId ?? null);
+  }, 300_000);
 });
