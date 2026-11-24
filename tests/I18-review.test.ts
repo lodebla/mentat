@@ -13,7 +13,7 @@ const at = (days: number, minutes = 0) => new Date(START.getTime() + days * DAY 
 
 let environment: TestEnvironment;
 let database: DatabaseConnection;
-let now = START;
+const now = START;
 
 async function account(email: string): Promise<string> {
   return (JSON.parse(await environment.runCli(['create-test-account', '--email', email, '--password', PASSWORD, '--birth-year', '1990', '--json'])) as { accountId: string }).accountId;
