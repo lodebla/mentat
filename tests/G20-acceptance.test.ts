@@ -160,7 +160,7 @@ async function start(commit: string, version: string): Promise<void> {
 /** A new installed build: the build file changes and web and worker really restart. */
 async function install(commit: string, version: string, options: { learnRepositoryUrl?: string } = {}): Promise<void> {
   writeBuild(commit, version);
-  await (environment!.restart as (options?: object) => Promise<void>)(options);
+  await environment!.restart(options);
   connect();
   await client.login({ identifier: 'learner', password: PASSWORD });
 }
@@ -339,7 +339,7 @@ describe('G20 acceptance: «Impara Mentat» segue la versione installata a ogni 
     // «Riprova» on a busy source is refused, not queued.
     const refused = await follow(projectId);
     expect(refused.status).toBe(409);
-    expect(await refused.json()).toMatchObject({ error: 'repository_import_in_progress' });
+    expect(await refused.json()).toMatchObject({ error: 'conflict', conflictType: 'repository_import_in_progress' });
     await install(commits.v120, '1.2.0');
     // The learner's «Aggiorna» runs («Già aggiornato» on the fixed commit); no concurrent or hidden automatic update follows it.
     await expect.poll(async () => (await client.getProject(projectId)).repositoryUpdate?.status ?? null, JOB_WAIT).toBe('up_to_date');
@@ -377,9 +377,9 @@ describe('G20 acceptance: «Impara Mentat» segue la versione installata a ogni 
     await expect.poll(() => studiedCommit(following), JOB_WAIT).toBe(commits.v110);
     expect((await client.getProject(following)).repositorySource).toMatchObject({ url: 'local:fork' });
     await delay(QUIET_MS);
-    expect((await client.getProject(byReference)).repositorySource).toMatchObject({ url: 'local:mentat', ref: 'v1.0.0' });
+    expect((await client.getProject(byReference)).repositorySource).toMatchObject({ url: 'local:mentat', ref: 'refs/tags/v1.0.0' });
     expect(await studiedCommit(byReference)).toBe(commits.v100);
-    expect((await client.getProject(byUrl)).repositorySource).toMatchObject({ url: 'local:fork', ref: 'v1.1.0-fork' });
+    expect((await client.getProject(byUrl)).repositorySource).toMatchObject({ url: 'local:fork', ref: 'refs/tags/v1.1.0-fork' });
     expect(await studiedCommit(byUrl)).toBe(commits.forkCommit);
     expect(await Promise.all([byReference, byUrl].map(async (projectId) => (await client.getProject(projectId)).repositoryUpdate?.updateId ?? null))).toEqual(manualUpdates);
     expect((await learnMentat(byReference)).follow).toBe('manual');

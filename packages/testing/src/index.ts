@@ -122,8 +122,12 @@ export interface TestEnvironment {
   readonly logs: string;
   readonly masterKeyFile: string;
   runCli(args: readonly string[], input?: string): Promise<string>;
-  /** Restarts web and worker; `telemetryInformationVersion` stands in a new telemetry information text from then on. */
-  restart(options?: { readonly telemetryInformationVersion?: string }): Promise<void>;
+  /**
+   * Restarts web and worker; `telemetryInformationVersion` stands in a new telemetry information text from then on;
+   * `learnRepositoryUrl` is the administrator's override of the build's repository URL (`MENTAT_LEARN_REPOSITORY_URL`) from then on,
+   * `null` removes it.
+   */
+  restart(options?: { readonly telemetryInformationVersion?: string; readonly learnRepositoryUrl?: string | null }): Promise<void>;
   /** Kills every worker process without a graceful stop (a crash). */
   killWorkers(): Promise<void>;
   /** Kills only the oldest worker process (a crash) and leaves the others running. */
@@ -295,6 +299,8 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
         children.length = 0;
         currentBaseUrl = null;
         if (restartOptions.telemetryInformationVersion) childEnvironment.MENTAT_TEST_TELEMETRY_INFORMATION_VERSION = restartOptions.telemetryInformationVersion;
+        if (restartOptions.learnRepositoryUrl === null) delete childEnvironment.MENTAT_LEARN_REPOSITORY_URL;
+        else if (restartOptions.learnRepositoryUrl !== undefined) childEnvironment.MENTAT_LEARN_REPOSITORY_URL = restartOptions.learnRepositoryUrl;
         await startServices();
       },
       async killWeb() {

@@ -6,7 +6,7 @@ import { readProjectSnapshot } from './projects';
 import type { WebRuntime } from './runtime';
 import { isPrivateRepositorySource } from '../../../../packages/instance/src/telemetry';
 
-function normalizedRepositoryUrl(value: string): { href: string; error?: string } {
+export function normalizedRepositoryUrl(value: string): { href: string; error?: string } {
   let url: URL;
   try {
     url = new URL(value);
@@ -51,7 +51,9 @@ export async function recordAcceptedRepositoryImport(
     readonly private: boolean;
     readonly now: Date;
     readonly update?: { readonly previousCommit: string; readonly excludedPaths: readonly string[]; readonly reapplyExclusions: boolean };
-    readonly commandType?: 'update_repository' | 'set_search_exclusion';
+    readonly commandType?: 'update_repository' | 'set_search_exclusion' | 'follow_installed_version';
+    /** G20: the version of the installed build this import aligns «Impara Mentat» to; the copy it installs carries it. */
+    readonly buildVersion?: string;
   },
 ): Promise<{ receipt: AcceptedReceipt; workId: string }> {
   const repositoryImportId = randomUUID();
@@ -84,13 +86,13 @@ export async function recordAcceptedRepositoryImport(
   // The producer classifies the source now (local folder, internal host, token); an update keeps the privacy of its source.
   await client.query(
     `INSERT INTO repository_imports
-       (id, account_id, project_id, command_id, work_id, url, reference, status, accepted_at, updated_at, private, purpose, previous_commit, excluded_paths, reapply_exclusions, is_private)
+       (id, account_id, project_id, command_id, work_id, url, reference, status, accepted_at, updated_at, private, purpose, previous_commit, excluded_paths, reapply_exclusions, is_private, build_version)
      VALUES ($1, $2, $3, $4, $5, $6, $7, 'accepted', $8, $8, $9, $10, $11, $12::jsonb, $13,
-             $14 OR EXISTS (SELECT 1 FROM repository_sources s WHERE s.project_id = $3 AND (s.is_private OR s.private)))`,
+             $14 OR EXISTS (SELECT 1 FROM repository_sources s WHERE s.project_id = $3 AND (s.is_private OR s.private)), $15)`,
     [repositoryImportId, input.accountId, input.projectId, input.commandId, workId, input.url, input.reference, input.now, input.private,
       input.update ? 'update' : 'import', input.update?.previousCommit ?? null,
       input.update ? JSON.stringify(input.update.excludedPaths) : null, input.update?.reapplyExclusions ?? false,
-      isPrivateRepositorySource({ url: input.url, private: input.private })],
+      isPrivateRepositorySource({ url: input.url, private: input.private }), input.buildVersion ?? null],
   );
   await client.query('UPDATE projects SET updated_at = $2 WHERE id = $1', [input.projectId, input.now]);
   const snapshot = await readProjectSnapshot(client, input.accountId, input.projectId);

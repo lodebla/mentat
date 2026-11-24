@@ -458,6 +458,7 @@ export const repositorySnapshots = pgTable(
     }>().notNull(),
     excludedPaths: jsonb('excluded_paths').$type<readonly string[]>().notNull(),
     changeReport: jsonb('change_report'),
+    buildVersion: text('build_version'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
   },
   (table) => [
@@ -517,6 +518,14 @@ export const learnMentatProjects = pgTable('learn_mentat_projects', {
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull(),
 });
 
+export const installedMentatBuild = pgTable('installed_mentat_build', {
+  singleton: boolean('singleton').primaryKey().default(true),
+  repositoryUrl: text('repository_url').notNull(),
+  commitId: text('commit_id'),
+  version: text('version').notNull(),
+  recordedAt: timestamp('recorded_at', { withTimezone: true, mode: 'date' }).notNull(),
+});
+
 export const repositoryImports = pgTable(
   'repository_imports',
   {
@@ -542,6 +551,7 @@ export const repositoryImports = pgTable(
     newCommit: text('new_commit'),
     excludedPaths: jsonb('excluded_paths').$type<readonly string[]>(),
     reapplyExclusions: boolean('reapply_exclusions').notNull().default(false),
+    buildVersion: text('build_version'),
   },
   (table) => [
     uniqueIndex('repository_imports_command_unique').on(table.accountId, table.commandId),

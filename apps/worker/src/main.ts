@@ -35,6 +35,7 @@ import {
   type ExerciseEvaluationWorkerInput,
 } from './exercise-evaluations';
 import { processRepositoryImport } from './repository-import';
+import { followInstalledVersion } from './follow-installed-version';
 import { processLocalRepositoryListings } from './local-repository-listings';
 import { processPerformanceProposal } from './performance-proposals';
 import { processRoadmapGeneration } from './roadmap-generation';
@@ -325,7 +326,7 @@ async function runCredentialRotation(vault: CredentialVault): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  readBuildInfo(); // Fatal configuration error when the build metadata is missing.
+  const build = readBuildInfo(); // Fatal configuration error when the build metadata is missing.
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
     throw new Error('DATABASE_URL is required.');
@@ -335,6 +336,8 @@ async function main(): Promise<void> {
   const clock = instanceClock();
   // Nothing of an archived project is recovered or redelivered: closed first, without facts (R14).
   await closeOpenWorkOfArchivedProjects(database.pool, clock.now());
+  // «Impara Mentat» follows the installed build (G20): decided before any import is delivered, so a busy source gets nothing more.
+  await followInstalledVersion(database, build, () => clock.now());
   const configuredSlots = Number(process.env.MENTAT_WORKER_SLOTS || readLimits().workerConcurrency);
   const slotsDatabase = createDatabase(connectionString, Number.isSafeInteger(configuredSlots) && configuredSlots > 0 ? Math.max(32, configuredSlots * 4 + 4) : 32);
   const slots = new WorkerSlots(slotsDatabase, () => clock.now());

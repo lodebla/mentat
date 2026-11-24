@@ -63,6 +63,7 @@ import {
   ApplyRepositoryExclusionsRequestSchema,
   ImportRepositoryRequestSchema,
   UpdateRepositoryRequestSchema,
+  FollowInstalledVersionRequestSchema,
   RefreshArtifactDataRequestSchema,
   ArtifactVersionSchema,
   CreateLearnMentatProjectRequestSchema,
@@ -107,6 +108,7 @@ import {
   ModelVerificationReceiptSchema,
   ModelVerificationSnapshotSchema,
   TelemetryPreferencesSchema,
+  type FollowInstalledVersionRequest,
   type ImportRepositoryRequest,
   type UpdateRepositoryRequest,
   type CreateLearnMentatProjectRequest,
@@ -625,6 +627,15 @@ export class MentatClient {
     if (!Value.Check(UpdateRepositoryRequestSchema, input)) throw new TypeError('Invalid repository-update command.');
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/commands/update_repository`,
+      { method: 'POST', body: JSON.stringify(input) },
+      AcceptedReceiptSchema,
+    );
+  }
+  /** G20 «Riprova» and «Segui la versione installata»: «Impara Mentat» aligns to the installed build and follows it from then on. */
+  async followInstalledVersion(projectId: string, input: FollowInstalledVersionRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(FollowInstalledVersionRequestSchema, input)) throw new TypeError('Invalid follow-installed-version command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/follow_installed_version`,
       { method: 'POST', body: JSON.stringify(input) },
       AcceptedReceiptSchema,
     );

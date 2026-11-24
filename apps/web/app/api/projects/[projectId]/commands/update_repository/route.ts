@@ -15,6 +15,6 @@ export async function POST(request: Request, context: { params: Promise<{ projec
   const { projectId } = await context.params;
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(projectId)) return errorResponse('not_found', 'Project not found.', 404);
   const input: unknown = await readJson(request);
-  if (!Value.Check(UpdateRepositoryRequestSchema, input)) return errorResponse('invalid_request', 'Provide a commandId and an optional reference.', 400);
-  return acceptRepositoryUpdate(runtime, session.accountId, projectId, input);
+  if (!Value.Check(UpdateRepositoryRequestSchema, input)) return errorResponse('invalid_request', 'Provide a commandId, an optional reference and, for «Impara Mentat», an optional repository URL.', 400);
+  return acceptRepositoryUpdate(runtime, session, projectId, { type: 'update_repository', input });
 }

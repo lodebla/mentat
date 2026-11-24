@@ -1,4 +1,5 @@
 import type {
+  LearnMentatView,
   ProjectSnapshot,
   ProjectSummary,
   RepositoryImportCounts,
@@ -13,6 +14,40 @@ import { readLimits } from '../../../../packages/instance/src/limits';
 import { instanceClock } from '../../../../packages/instance/src/clock';
 import { PRIVATE_SOURCE_CONTENT_NOTICE } from '../../../../packages/instance/src/telemetry';
 
+/**
+ * G20: «Impara Mentat» compared with the installed build. A project that follows it is either behind (a failed update, a busy source:
+ * «Riprova»), or on it, with the discreet notice of the last update that brought it there and its report; a manual choice is declared.
+ */
+function learnMentatView(project: ProjectSnapshotRow): LearnMentatView {
+  const follow = project.learn_follows ? 'installed_version' as const : 'manual' as const;
+  const studiedCommit = project.snapshot_commit;
+  const view = {
+    follow,
+    installedVersion: project.installed_version,
+    installedCommit: project.installed_commit,
+    studiedVersion: project.snapshot_build_version,
+    studiedCommit,
+  };
+  if (follow === 'manual') {
+    return { ...view, notice: { kind: 'manual', text: 'Il progetto non segue più la versione installata', action: 'Segui la versione installata' } };
+  }
+  if (!studiedCommit || !project.installed_commit || !project.installed_version) return { ...view, notice: null };
+  if (studiedCommit !== project.installed_commit) {
+    const studied = project.snapshot_build_version ? `la versione ${project.snapshot_build_version}` : `il commit ${studiedCommit.slice(0, 7)}`;
+    return { ...view, notice: { kind: 'behind', text: `Stai studiando ${studied}; è installata la ${project.installed_version}`, action: 'Riprova' } };
+  }
+  if (project.update_follows_build && project.snapshot_id && project.snapshot_change_report && project.snapshot_build_version) {
+    const changedReferences = project.snapshot_change_report.references.length;
+    return { ...view, notice: {
+      kind: 'updated',
+      text: `Impara Mentat è passato alla versione ${project.snapshot_build_version}: ${changedReferences} riferimenti cambiati`,
+      reportSnapshotId: project.snapshot_id,
+      changedReferences,
+    } };
+  }
+  return { ...view, notice: null };
+}
+
 interface ProjectSnapshotRow {
   id: string;
   topic: string;
@@ -23,6 +58,11 @@ interface ProjectSnapshotRow {
   updated_at: Date;
   as_of_seq: number;
   learn_follows: boolean | null;
+  installed_version: string | null;
+  installed_commit: string | null;
+  snapshot_build_version: string | null;
+  /** The latest update aligned to a build and installed its copy (G20). */
+  update_follows_build: boolean | null;
   source_id: string | null;
   source_url: string | null;
   source_private: boolean | null;
@@ -129,6 +169,11 @@ export async function readProjectSnapshot(
               COALESCE((SELECT max(e.seq) FROM project_events e WHERE e.project_id = p.id), 0)::int AS as_of_seq,
               CASE WHEN lifecycle.transition = 'archived' THEN lifecycle.occurred_at ELSE NULL END AS archived_at,
               learn.follows_installed_version AS learn_follows,
+              CASE WHEN learn.project_id IS NOT NULL THEN (SELECT version FROM installed_mentat_build WHERE singleton) END AS installed_version,
+              CASE WHEN learn.project_id IS NOT NULL THEN (SELECT commit_id FROM installed_mentat_build WHERE singleton) END AS installed_commit,
+              snapshot.build_version AS snapshot_build_version,
+              (latest_update.build_version IS NOT NULL AND latest_update.status = 'completed'
+                AND latest_update.new_commit = snapshot.commit_id) AS update_follows_build,
               source.id AS source_id, source.url AS source_url, source.ref AS source_ref,
               source.private AS source_private, source.is_private AS source_is_private, latest.private AS import_private,
               latest.is_private AS import_is_private,
@@ -322,7 +367,7 @@ export async function readProjectSnapshot(
       repositorySource,
       repositoryImport,
       ...(repositoryUpdate ? { repositoryUpdate } : {}),
-      ...(project.learn_follows === null ? {} : { learnMentat: { follow: project.learn_follows ? 'installed_version' as const : 'manual' as const } }),
+      ...(project.learn_follows === null ? {} : { learnMentat: learnMentatView(project) }),
       ...(project.roadmap ? { roadmap: project.roadmap } : {}),
       ...(project.roadmap_patch ? { roadmapPatch: project.roadmap_patch } : {}),
       exercisePreparations: project.exercise_preparations,
