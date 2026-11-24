@@ -1,5 +1,6 @@
-// I14: the Quality aggregates through the public API with real web, worker and Postgres. The Quality tables are read only to observe what
-// the worker keeps between runs (prepared, sent, withdrawn) and which projects their producers marked sensitive, never written.
+// I14: the Quality reports through the public API with real web, worker and Postgres. The Quality tables are read only to observe what
+// the worker keeps between runs (facts waiting, reserved, reported; reports sent or kept as a reference) and which projects their
+// producers marked sensitive, never written. One learner here: the threshold of distinct learners is 1 (tests/I14-acceptance runs it at 2).
 import { once } from 'node:events';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo, Server } from 'node:net';
@@ -78,13 +79,26 @@ async function rephrase({ projectId, sessionId }: { projectId: string; sessionId
   await client.rephraseTutorEntry(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, entryId: entry!.entryId, choice: 'example' });
 }
 
-/** The preparations of the project as the worker keeps them. */
-async function preparations(projectId: string) {
-  return (await database.pool.query<{ id: string; records: unknown[] | null; sent_at: Date | null; erased_at: Date | null; project_id: string | null }>(
-    'SELECT id, records, sent_at, erased_at, project_id FROM quality_telemetry_preparations WHERE project_id = $1', [projectId])).rows;
+/** The facts of the project as the Quality work tracks them: waiting, reserved by a report in flight, reported. */
+async function facts(projectId: string) {
+  return (await database.pool.query<{ state: string; report_id: string | null }>(
+    'SELECT state, report_id FROM quality_telemetry_sources WHERE project_id = $1 ORDER BY source_kind, source_id', [projectId])).rows;
 }
 
-const reachedWith = (copyId: string) => reached.filter((entry) => entry.body.includes(copyId));
+async function report(reportId: string) {
+  return (await database.pool.query<{ records: unknown[] | null; sent_at: Date | null; erased_at: Date | null }>(
+    'SELECT records, sent_at, erased_at FROM quality_reports WHERE id = $1', [reportId])).rows[0] ?? null;
+}
+
+/** The report a fact of the project is reserved by, once its request reached the collector. */
+async function inFlight(projectId: string): Promise<string> {
+  await expect.poll(async () => (await facts(projectId)).find((row) => row.state === 'reserved')?.report_id ?? null, { timeout: 30_000 }).not.toBeNull();
+  const reportId = (await facts(projectId)).find((row) => row.state === 'reserved')!.report_id!;
+  await expect.poll(() => reachedWith(reportId).length, { timeout: 30_000 }).toBeGreaterThan(0);
+  return reportId;
+}
+
+const reachedWith = (reportId: string) => reached.filter((entry) => entry.body.includes(reportId));
 // The absence of a later request is observed over a few real runs of the worker process (1 s interval): another process, no fake clock.
 const QUIET_MS = 4_000;
 const authorize = (quality: boolean) => client.saveTelemetryPreferences({ account: { quality, content: false }, instance: { diagnostics: false, quality, content: false } });
@@ -95,7 +109,7 @@ describe('I14 Quality aggregates', () => {
     process.env.MENTAT_GIT_INTERNAL_HOSTS = INTERNAL_HOST;
     environment = await createTestEnvironment({
       startWeb: true, startWorker: true, telemetryDestination: `http://127.0.0.1:${await listen(collector)}`,
-      limits: { qualityTelemetryIntervalSeconds: 1 },
+      limits: { qualityTelemetryIntervalSeconds: 1, qualityMinimumLearners: 1 },
     });
     database = createDatabase(environment.databaseUrl, 2);
     client = new MentatClient({
@@ -170,96 +184,88 @@ describe('I14 Quality aggregates', () => {
     expect(await marks(tokenProject)).toEqual([{ reason: 'private_repository' }]);
   }, 180_000);
 
-  it('declares nothing sent while the collector refuses, then sends the same aggregate once with its original expiry', async () => {
+  it('declares nothing sent while the collector refuses, then reports the same facts once', async () => {
     collectorMode = 'refuse';
     const conversation = await study('Collettore guasto');
+    const before = reached.length;
     await rephrase(conversation);
-    await expect.poll(async () => (await preparations(conversation.projectId)).length, { timeout: 30_000 }).toBe(1);
-    const [pending] = await preparations(conversation.projectId);
-    await expect.poll(() => reachedWith(pending!.id).length, { timeout: 30_000 }).toBeGreaterThan(0);
-    expect((await preparations(conversation.projectId))[0]!.sent_at).toBeNull();
+    await expect.poll(() => reached.length, { timeout: 30_000 }).toBeGreaterThan(before);
+    // A refused report is withdrawn and its facts wait again: nothing is attested as sent.
+    await expect.poll(async () => (await facts(conversation.projectId)).map((row) => row.state), { timeout: 30_000 }).toContain('pending');
+    expect((await facts(conversation.projectId)).some((row) => row.state === 'reported')).toBe(false);
 
     collectorMode = 'ok';
-    await expect.poll(async () => (await preparations(conversation.projectId))[0]!.sent_at, { timeout: 30_000 }).not.toBeNull();
-    const attempts = reachedWith(pending!.id).map((entry) => JSON.parse(entry.body) as { records: { copyId: string; expiresAt: string; kind: string }[] });
-    expect(new Set(attempts.flatMap((body) => body.records.filter((record) => record.copyId === pending!.id).map((record) => record.expiresAt))).size).toBe(1);
-    const sentCount = reachedWith(pending!.id).length;
+    await expect.poll(async () => (await facts(conversation.projectId)).every((row) => row.state === 'reported'), { timeout: 30_000 }).toBe(true);
+    const [reported] = await facts(conversation.projectId);
+    expect(await report(reported!.report_id!)).toMatchObject({ sent_at: expect.any(Date), erased_at: null });
+    const body = JSON.parse(reachedWith(reported!.report_id!).at(-1)!.body) as { reportId: string; learners: number; collectedAt: string; expiresAt: string; records: unknown[] };
+    expect(body).toMatchObject({ reportId: reported!.report_id, learners: 1, collectedAt: expect.any(String), expiresAt: expect.any(String) });
+    const sentCount = reachedWith(reported!.report_id!).length;
     await delay(QUIET_MS);
-    expect(reachedWith(pending!.id).length).toBe(sentCount);
+    expect(reachedWith(reported!.report_id!).length).toBe(sentCount);
+    expect((await facts(conversation.projectId)).every((row) => row.report_id === reported!.report_id)).toBe(true);
   }, 180_000);
 
-  it('serializes an erasure with a request in flight: the aggregate is either never sent or kept only as a reference', async () => {
-    // In flight, then answered: the erasure waits for the request, then keeps only what a deletion request needs.
+  it('keeps only a reference of a report erased while its request is in flight, and never sends erased facts', async () => {
     collectorMode = 'slow';
     const answered = await study('Cancellata durante l’invio');
     await rephrase(answered);
-    await expect.poll(async () => (await preparations(answered.projectId)).length, { timeout: 30_000 }).toBe(1);
-    const [inFlight] = await preparations(answered.projectId);
-    await expect.poll(() => reachedWith(inFlight!.id).length, { timeout: 30_000 }).toBeGreaterThan(0);
+    const reportId = await inFlight(answered.projectId);
+    // The erasure does not wait for the collector: whether it commits before or after the answer, the report keeps only a reference.
     expect(await environment.runCli(['erase', '--session', answered.sessionId])).toBe('Session erased.');
-    const reference = (await database.pool.query<{ records: unknown; project_id: string | null; sent_at: Date | null; erased_at: Date | null }>(
-      'SELECT records, project_id, sent_at, erased_at FROM quality_telemetry_preparations WHERE id = $1', [inFlight!.id])).rows;
-    expect(reference).toEqual([{ records: null, project_id: null, sent_at: expect.any(Date), erased_at: expect.any(Date) }]);
+    await expect.poll(() => report(reportId), { timeout: 30_000 }).toEqual({ records: null, sent_at: expect.any(Date), erased_at: expect.any(Date) });
 
     // Refused, then erased: it never leaves, and nothing of the project leaves later.
     collectorMode = 'refuse';
     const refused = await study('Cancellata prima dell’invio');
+    const before = reached.length;
     await rephrase(refused);
-    await expect.poll(async () => (await preparations(refused.projectId)).length, { timeout: 30_000 }).toBe(1);
-    const [never] = await preparations(refused.projectId);
-    await expect.poll(() => reachedWith(never!.id).length, { timeout: 30_000 }).toBeGreaterThan(0);
+    await expect.poll(() => reached.length, { timeout: 30_000 }).toBeGreaterThan(before);
     expect(await environment.runCli(['erase', '--session', refused.sessionId])).toBe('Session erased.');
-    expect(await preparations(refused.projectId)).toEqual([]);
+    await expect.poll(() => facts(refused.projectId), { timeout: 30_000 }).toEqual([]);
     collectorMode = 'ok';
     const barrier = await study('Barriera cancellazione');
     await rephrase(barrier);
-    await expect.poll(async () => (await preparations(barrier.projectId))[0]?.sent_at ?? null, { timeout: 30_000 }).not.toBeNull();
-    const after = reached.length;
+    await expect.poll(async () => (await facts(barrier.projectId)).some((row) => row.state === 'reported'), { timeout: 30_000 }).toBe(true);
     await delay(QUIET_MS);
-    expect(reached.slice(after).some((entry) => entry.body.includes(never!.id))).toBe(false);
-    expect(await preparations(refused.projectId)).toEqual([]);
+    expect(await facts(refused.projectId)).toEqual([]);
   }, 240_000);
 
-  it('applies a revocation saved while a request is in flight to every later request, even for aggregates already prepared', async () => {
-    collectorMode = 'hang';
+  it('applies a revocation saved while a request is in flight: the report stays only as a reference, and nothing later leaves', async () => {
+    collectorMode = 'slow';
     const conversation = await study('Revoca durante l’invio');
     await rephrase(conversation);
-    await expect.poll(async () => (await preparations(conversation.projectId)).length, { timeout: 30_000 }).toBe(1);
-    const [prepared] = await preparations(conversation.projectId);
-    await expect.poll(() => reachedWith(prepared!.id).length, { timeout: 30_000 }).toBeGreaterThan(0);
+    const reportId = await inFlight(conversation.projectId);
 
-    // The save waits for the request the sender checked before it; once it returns no such request is left.
+    // The save does not wait for the request; the confirmation sees the revocation and keeps what a deletion request needs.
     await authorize(false);
     const revokedAt = reached.length;
+    await expect.poll(() => report(reportId), { timeout: 30_000 }).toEqual({ records: null, sent_at: expect.any(Date), erased_at: expect.any(Date) });
     collectorMode = 'ok';
+    const another = await study('Dopo la revoca');
+    await rephrase(another);
     await delay(QUIET_MS);
     expect(reached.slice(revokedAt)).toEqual([]);
-    expect(await preparations(conversation.projectId)).toEqual([]);
 
-    // A later consent does not bring back what was prepared before it.
+    // A later consent does not bring back what was produced before it.
     await authorize(true);
     const barrier = await study('Barriera revoca');
     await rephrase(barrier);
-    await expect.poll(async () => (await preparations(barrier.projectId))[0]?.sent_at ?? null, { timeout: 30_000 }).not.toBeNull();
-    expect(reached.slice(revokedAt).some((entry) => entry.body.includes(prepared!.id))).toBe(false);
+    await expect.poll(async () => (await facts(barrier.projectId)).some((row) => row.state === 'reported'), { timeout: 30_000 }).toBe(true);
+    expect((await facts(another.projectId)).some((row) => row.state === 'reported')).toBe(false);
   }, 180_000);
 
-  it('never blocks the archive: the aggregates of an archived project wait unsent, and its facts are released for a restore', async () => {
+  it('never blocks the archive: the facts of an archived project wait, unsent, for a restore', async () => {
     collectorMode = 'refuse';
     const conversation = await study('Archiviato');
+    const before = reached.length;
     await rephrase(conversation);
-    await expect.poll(async () => (await preparations(conversation.projectId)).length, { timeout: 30_000 }).toBe(1);
-    const [pending] = await preparations(conversation.projectId);
-    await expect.poll(() => reachedWith(pending!.id).length, { timeout: 30_000 }).toBeGreaterThan(0);
+    await expect.poll(() => reached.length, { timeout: 30_000 }).toBeGreaterThan(before);
     // The archive takes no lock of the telemetry: it completes while the sender keeps retrying.
     await client.archiveProject(conversation.projectId, { commandId: newCommandId() });
-    // The next run withdraws the unsent aggregate and releases its facts, which a restore would make eligible again.
-    await expect.poll(() => preparations(conversation.projectId), { timeout: 30_000 }).toEqual([]);
-    expect((await database.pool.query('SELECT 1 FROM quality_telemetry_sources WHERE project_id = $1', [conversation.projectId])).rowCount).toBe(0);
     collectorMode = 'ok';
-    const after = reached.length;
+    await expect.poll(async () => (await facts(conversation.projectId)).map((row) => row.state), { timeout: 30_000 }).toEqual(['pending']);
     await delay(QUIET_MS);
-    expect(reached.slice(after).some((entry) => entry.body.includes(pending!.id))).toBe(false);
-    expect(await preparations(conversation.projectId)).toEqual([]);
+    expect((await facts(conversation.projectId)).map((row) => row.state)).toEqual(['pending']);
   }, 180_000);
 });

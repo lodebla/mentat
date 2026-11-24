@@ -1,8 +1,10 @@
 // I14: acceptance via API pubbliche con Postgres e worker reali, provider controllato e collettore HTTP controllato.
 // API ipotizzate (non esistono ancora; adattare senza indebolire i comportamenti verificati):
 // - limite d'istanza `qualityTelemetryIntervalSeconds`: il lavoro periodico Qualità gira con quell'intervallo e invia alla
-//   destinazione dichiarata un `POST` JSON `{ level: 'quality', records: QualityRecord[] }` con i soli record nuovi
-//   (nessuna riesportazione di record già inviati);
+//   destinazione dichiarata un `POST` JSON `{ level: 'quality', reportId, learners, records: QualityRecord[] }`: un rapporto d'istanza,
+//   senza riesportazioni; limite `qualityMinimumLearners` (K): un gruppo senza identificativi di progetto parte con almeno K learner
+//   distinti (`learners`), i record per item e target solo in un rapporto con almeno K learner distinti; sotto soglia i fatti attendono;
+//   gli pseudonimi degli item si rinnovano a ogni rapporto (revisione I14);
 // - `QualityRecord = { kind, target?: { kind: 'slug' | 'pseudonym', id }, targetRevision?: number, ... }` con `kind` fra
 //   'exercise_outcomes' ({ itemPseudonym, level, band, type, pass, partial, fail, contested }), 'conditional_unlocks',
 //   'artifact_reports', 'rephrase_choices', 'model_verifications', 'learning_measures',
@@ -10,8 +12,8 @@
 //   'pool_item' ({ itemPseudonym, level, band, type, retirementReason, replacementOutcome, targetReviewStops, signals: { kind, n }[] });
 // - la classificazione di privacy del target viene dai produttori (G06 repository privato, G07 cartella locale, G08 host interno,
 //   G13 allegati); un'importazione fallita prima della classificazione lascia il progetto «in dubbio» → pseudonimo;
-// - «Dati inviati» (`GET /api/telemetry/sent`) è di I16, che dipende da I14: qui l'assenza di invii attestati si legge dalle preparazioni Qualità
-//   salvate dal worker (`quality_telemetry_preparations`, nessuna con `sent_at`), cioè da ciò che quella pagina mostrerà;
+// - «Dati inviati» (`GET /api/telemetry/sent`) è di I16, che dipende da I14: qui l'assenza di invii attestati si legge dai rapporti Qualità
+//   salvati dal worker (`quality_reports`, nessuno con `sent_at`), cioè da ciò che quella pagina mostrerà;
 // - gli allegati sono in `snapshot.attachments[].attachmentId` (G13), non nelle voci della conversazione.
 // G06 e G08 passano dallo stesso campo del produttore (`repositorySource.isPrivate`) già esercitato da tests/I13; qui G07 e G13.
 // Il collettore locale verifica soltanto payload e omissioni: nessun invio reale viene dichiarato.
@@ -32,13 +34,17 @@ import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from
 type Account = { email: string; password: string; username?: string; cookie: string; client: MentatClient; accountId?: string };
 type Study = { projectId: string; sessionId: string; exerciseIds: string[] };
 type QualityRecord = { kind: string; target?: { kind: 'slug' | 'pseudonym'; id: string }; targetRevision?: unknown; itemPseudonym?: string } & Record<string, unknown>;
-type Batch = { index: number; records: QualityRecord[] };
+type Batch = { index: number; learners: unknown; records: QualityRecord[] };
 type ScriptedCall = { name: string; args: object };
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
 
 const INTERVAL_SECONDS = 1;
 const QUIET_MS = 5 * INTERVAL_SECONDS * 1_000;
 const ALLOWED_KINDS = ['exercise_outcomes', 'conditional_unlocks', 'artifact_reports', 'rephrase_choices', 'model_verifications', 'learning_measures', 'prediction_comparison', 'pool_item'];
+/** Records without any identifier of a project: each one counts the facts of at least K distinct learners. */
+const INSTANCE_KINDS = ['conditional_unlocks', 'artifact_reports', 'rephrase_choices', 'model_verifications', 'prediction_comparison'];
+/** The minimum of distinct learners of the instance: two eligible learners here, so the threshold is exercised in a short run. */
+const K = 2;
 const ITEM_TEXT = 'Domanda privata i14: quale join conserva le righe senza corrispondenza a sinistra?';
 const OPTION_TEXT = 'Opzione privata LEFT JOIN i14';
 const TUTOR_TEXT = 'Spiegazione privata del Tutor i14';
@@ -65,7 +71,9 @@ const adult = account('i14-adult@example.test', 'a-long-i14-adult-password');
 const minor = account('i14-minor@example.test', 'a-long-i14-minor-password');
 const tester = account('i14-tester@example.test', 'a-long-i14-tester-password');
 const optedOut = account('i14-optout@example.test', 'a-long-i14-optout-password');
-const accounts = [admin, adult, minor, tester, optedOut];
+/** A second eligible learner whose answers let the waiting facts of the others reach K. */
+const peer = account('i14-peer@example.test', 'a-long-i14-peer-password');
+const accounts = [admin, adult, minor, tester, optedOut, peer];
 
 function connect(target: Account, baseUrl = environment.baseUrl!): void {
   target.client = new MentatClient({
@@ -150,8 +158,8 @@ async function listen(server: NetServer): Promise<number> {
 function qualityBatches(from = 0): Batch[] {
   return collected.slice(from).flatMap((body, offset) => {
     try {
-      const batch = JSON.parse(body) as { level?: string; records?: QualityRecord[] };
-      return batch.level === 'quality' ? [{ index: from + offset, records: batch.records ?? [] }] : [];
+      const batch = JSON.parse(body) as { level?: string; learners?: unknown; records?: QualityRecord[] };
+      return batch.level === 'quality' ? [{ index: from + offset, learners: batch.learners, records: batch.records ?? [] }] : [];
     } catch {
       return [];
     }
@@ -216,6 +224,37 @@ const qualityOn = (owner: Account, instance = true) => owner.client.saveTelemetr
   ...(owner === admin ? { instance: { diagnostics: false, quality: instance, content: false } } : {}),
 });
 
+let peerStudy: Study | undefined;
+/** Another learner's answer: with it the facts waiting below K leave in the next report. */
+async function companion(): Promise<void> {
+  if (peerStudy) {
+    await another(peer, peerStudy, 'compagno');
+    return;
+  }
+  await qualityOn(peer);
+  peerStudy = await study(peer, await readyProject(peer, 'Compagno', 'compagno'), 'compagno');
+}
+
+/** Every report counts at least K learners, carries no per-learner identifier, and renews its item pseudonyms. */
+function expectInstanceAggregates(): void {
+  const reportOf = new Map<string, number>();
+  for (const batch of qualityBatches()) {
+    expect(batch.learners).toEqual(expect.any(Number));
+    expect(batch.learners as number).toBeGreaterThanOrEqual(K);
+    const perItem = new Set<string>();
+    for (const record of batch.records) {
+      expect(record).not.toHaveProperty('copyId');
+      if (INSTANCE_KINDS.includes(record.kind)) expect(record.learners as number).toBeGreaterThanOrEqual(K);
+      if (typeof record.itemPseudonym !== 'string') continue;
+      // One record per item and kind in a report: the facts of an item are summed, never one record per answer.
+      expect(perItem.has(`${record.kind}:${record.itemPseudonym}`)).toBe(false);
+      perItem.add(`${record.kind}:${record.itemPseudonym}`);
+      expect(reportOf.get(record.itemPseudonym) ?? batch.index).toBe(batch.index);
+      reportOf.set(record.itemPseudonym, batch.index);
+    }
+  }
+}
+
 async function testerReadings(projectId: string): Promise<string> {
   return JSON.stringify([await admin.client.getTesterPoolDiagnostics(projectId), await admin.client.getTesterSelections(projectId)]);
 }
@@ -236,7 +275,7 @@ describe('I14 acceptance: Qualità aggregata dal lavoro periodico, pseudonimi ir
     environment = await createTestEnvironment({
       startWeb: true, startWorker: true, allowUsernames: true,
       telemetryDestination: `http://127.0.0.1:${collectorPort}`,
-      limits: { qualityTelemetryIntervalSeconds: INTERVAL_SECONDS },
+      limits: { qualityTelemetryIntervalSeconds: INTERVAL_SECONDS, qualityMinimumLearners: K },
     });
     connect(admin);
     await admin.client.bootstrap({ code: await createBootstrapCode(environment), email: admin.email, username: admin.username!, password: admin.password, birthYear: 1985 });
@@ -246,7 +285,7 @@ describe('I14 acceptance: Qualità aggregata dal lavoro periodico, pseudonimi ir
     for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer'], ['tutor', 'tutor'], ['continuity_summary', 'summary']] as const) {
       await admin.client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model, endpointCredentialId, apiKeyCredentialId: null, parameters: {} });
     }
-    for (const [learner, birthYear, isTest] of [[adult, 1992, false], [minor, 2012, false], [tester, 1990, true], [optedOut, 1991, false]] as const) {
+    for (const [learner, birthYear, isTest] of [[adult, 1992, false], [minor, 2012, false], [tester, 1990, true], [optedOut, 1991, false], [peer, 1993, false]] as const) {
       learner.accountId = (await admin.client.createAccount({ email: learner.email, password: learner.password, birthYear, ...(isTest ? { isTest } : {}) })).accountId;
       connect(learner);
       await learner.client.login({ identifier: learner.email, password: learner.password });
@@ -291,6 +330,7 @@ describe('I14 acceptance: Qualità aggregata dal lavoro periodico, pseudonimi ir
     expect((await admin.client.getTelemetryPreferences()).authorized.quality).toBe(true);
     await qualityOn(adult);
     expect((await adult.client.getTelemetryPreferences()).authorized.quality).toBe(true);
+    await qualityOn(peer);
     await optedOut.client.saveTelemetryPreferences({ account: { quality: false, content: false } });
     expect((await optedOut.client.getTelemetryPreferences()).authorized.quality).toBe(false);
     for (const restricted of [minor, tester]) {
@@ -312,9 +352,16 @@ describe('I14 acceptance: Qualità aggregata dal lavoro periodico, pseudonimi ir
     const tutorEntry = (await admin.client.getProject(adminStudy.projectId)).conversation!.entries.find((entry) => entry.author === 'tutor')!;
     await admin.client.rephraseTutorEntry(adminStudy.projectId, { commandId: newCommandId(), sessionId: adminStudy.sessionId, expectedActivationVersion: 1, entryId: tutorEntry.entryId, choice: 'shorter' });
 
-    await expect.poll(() => slugs(), { timeout: 60_000 }).toEqual(expect.arrayContaining(['admin-t1', 'adulto-t1']));
+    // Per item and per target the facts leave only with at least K learners: another learner's answers bring the administrator's along.
+    await companion();
+    await expect.poll(() => slugs(), { timeout: 60_000 }).toEqual(expect.arrayContaining(['admin-t1', 'adulto-t1', 'compagno-t1']));
     await expect.poll(() => records().some((record) => record.kind === 'pool_item' && record.retirementReason === 'contested'), { timeout: 60_000 }).toBe(true);
-    await expect.poll(() => records().some((record) => record.kind === 'rephrase_choices'), { timeout: 60_000 }).toBe(true);
+    // A «Riformula» choice made by one learner alone waits; the same choice of a second learner reaches K and both leave as one count.
+    expect(records().some((record) => record.kind === 'rephrase_choices')).toBe(false);
+    const adultEntry = (await adult.client.getProject(adultStudy.projectId)).conversation!.entries.find((entry) => entry.author === 'tutor')!;
+    await adult.client.rephraseTutorEntry(adultStudy.projectId, { commandId: newCommandId(), sessionId: adultStudy.sessionId, expectedActivationVersion: 1, entryId: adultEntry.entryId, choice: 'shorter' });
+    await expect.poll(() => records().filter((record) => record.kind === 'rephrase_choices'), { timeout: 60_000 })
+      .toEqual([{ kind: 'rephrase_choices', choice: 'shorter', n: 2, learners: 2 }]);
 
     // Excluded: minors, test accounts and the learner who excluded Quality.
     for (const absent of ['minore-t1', 'prova-t1', 'escluso-t1']) expect(sent()).not.toContain(absent);
@@ -345,11 +392,13 @@ describe('I14 acceptance: Qualità aggregata dal lavoro periodico, pseudonimi ir
     expect(Number.isInteger(retired.targetRevision)).toBe(true);
     expect(retired.itemPseudonym).not.toBe(contestedItem);
     for (const signal of retired.signals as { n?: unknown }[]) expect(signal.n).toEqual(expect.any(Number));
+    expectInstanceAggregates();
 
     // What the collector answered changed nothing in the product.
     const readingsBefore = await testerReadings(adminStudy.projectId);
     const mark = collected.length;
     await another(adult, adultStudy, 'adulto');
+    await companion();
     await expect.poll(() => qualityBatches(mark).length, { timeout: 60_000 }).toBeGreaterThan(0);
     expect(await testerReadings(adminStudy.projectId)).toBe(readingsBefore);
     expect(JSON.stringify(await admin.client.getProject(adminStudy.projectId))).not.toContain(INJECTED_TEXT);
@@ -361,8 +410,10 @@ describe('I14 acceptance: Qualità aggregata dal lavoro periodico, pseudonimi ir
     expect((await adult.client.getTelemetryPreferences()).authorized.quality).toBe(false);
     await another(adult, adultStudy, 'adulto');
     await another(admin, adminStudy, 'admin');
+    await companion();
     await expect.poll(() => slugs(revokedAt), { timeout: 60_000 }).toContain('admin-t1');
     expect(slugs(revokedAt)).not.toContain('adulto-t1');
+    expectInstanceAggregates();
   }, 900_000);
 
   it('usa lo slug solo per fonti non sensibili, poi uno pseudonimo casuale, stabile e irreversibile; senza destinazione non attesta invii', async () => {
@@ -370,17 +421,24 @@ describe('I14 acceptance: Qualità aggregata dal lavoro periodico, pseudonimi ir
 
     // Non-sensitive project: the slug is admitted.
     const publicStudy = await study(admin, await readyProject(admin, 'Pubblico', 'pubblico'), 'pubblico');
+    await companion();
     await expect.poll(() => slugs(), { timeout: 60_000 }).toContain('pubblico-t1');
     const knownPseudonyms = pseudonyms();
 
     // An attachment (G13) makes the project sensitive: from now on only a pseudonym.
     const switchedAt = collected.length;
     await another(admin, publicStudy, 'pubblico', [{ name: 'appunti.md', contentBase64: Buffer.from(`# Appunti\n${ATTACHMENT_TEXT}\n`).toString('base64') }]);
+    await companion();
     await expect.poll(() => pseudonyms(switchedAt).filter((id) => !knownPseudonyms.includes(id)).length, { timeout: 60_000 }).toBe(1);
     const publicPseudonym = pseudonyms(switchedAt).find((id) => !knownPseudonyms.includes(id))!;
     expect(publicPseudonym).not.toContain('pubblico');
     expect(publicPseudonym).not.toBe(createHash('sha256').update('pubblico-t1').digest('hex'));
     expect(records(switchedAt).find((record) => record.target?.id === publicPseudonym)).toMatchObject({ targetRevision: 1 });
+    // From the passage on no identifier sent before comes back: the item pseudonyms sent next to the slug never appear again.
+    const beforeSwitch = new Set(qualityBatches().filter((batch) => batch.index < switchedAt).flatMap((batch) => batch.records)
+      .filter((record) => record.target?.id === 'pubblico-t1').flatMap((record) => typeof record.itemPseudonym === 'string' ? [record.itemPseudonym] : []));
+    expect(beforeSwitch.size).toBeGreaterThan(0);
+    for (const record of records(switchedAt)) expect(beforeSwitch.has(String(record.itemPseudonym))).toBe(false);
 
     // A local folder (G07) is sensitive without any token, from the producer's classification.
     const localProjectId = await readyProject(admin, 'Cartella locale', 'locale');
@@ -389,6 +447,7 @@ describe('I14 acceptance: Qualità aggregata dal lavoro periodico, pseudonimi ir
     await expect.poll(async () => (await admin.client.getProject(localProjectId)).repositoryImport?.status, { timeout: 30_000 }).toBe('completed');
     const localMark = collected.length;
     await study(admin, localProjectId, 'locale');
+    await companion();
     await expect.poll(() => pseudonyms(localMark).filter((id) => id !== publicPseudonym).length, { timeout: 60_000 }).toBe(1);
     const localPseudonym = pseudonyms(localMark).find((id) => id !== publicPseudonym)!;
 
@@ -402,6 +461,7 @@ describe('I14 acceptance: Qualità aggregata dal lavoro periodico, pseudonimi ir
       await expect.poll(async () => (await admin.client.getProject(doubtfulProjectId)).repositoryImport?.status, { timeout: 30_000 })
         .toMatch(/^(failed|awaiting_reference|redirect_required)$/);
     });
+    await companion();
     await expect.poll(() => pseudonyms(doubtMark).filter((id) => ![publicPseudonym, localPseudonym].includes(id)).length, { timeout: 60_000 }).toBe(1);
 
     // Removing the source does not bring the slug back; the pseudonym is stable for the same target.
@@ -409,6 +469,7 @@ describe('I14 acceptance: Qualità aggregata dal lavoro periodico, pseudonimi ir
     await admin.client.archiveAttachment(publicStudy.projectId, { commandId: newCommandId(), attachmentId });
     const archivedAt = collected.length;
     await another(admin, publicStudy, 'pubblico');
+    await companion();
     await expect.poll(() => pseudonyms(archivedAt), { timeout: 60_000 }).toContain(publicPseudonym);
 
     for (const absent of ['pubblico-t1', 'locale-t1', 'dubbio-t1']) expect(slugs(switchedAt)).not.toContain(absent);
@@ -416,9 +477,10 @@ describe('I14 acceptance: Qualità aggregata dal lavoro periodico, pseudonimi ir
     expect(qualityBatches().filter((batch) => JSON.stringify(batch.records).includes('pubblico-t1')).every((batch) => batch.index < switchedAt)).toBe(true);
     // The local correspondence never leaves.
     for (const absent of [ATTACHMENT_TEXT, LOCAL_FILE_TEXT, 'local:appunti', 'local:inesistente']) expect(sent()).not.toContain(absent);
+    expectInstanceAggregates();
 
     // Without a declared destination nothing is attested as sent.
-    const bare = await createTestEnvironment({ startWeb: true, startWorker: true, limits: { qualityTelemetryIntervalSeconds: INTERVAL_SECONDS } });
+    const bare = await createTestEnvironment({ startWeb: true, startWorker: true, limits: { qualityTelemetryIntervalSeconds: INTERVAL_SECONDS, qualityMinimumLearners: 1 } });
     try {
       const solo = account('i14-solo@example.test', 'a-long-i14-solo-password');
       connect(solo, bare.baseUrl!);
@@ -431,7 +493,7 @@ describe('I14 acceptance: Qualità aggregata dal lavoro periodico, pseudonimi ir
       const database = createDatabase(bare.databaseUrl, 1);
       try {
         const stored = await database.pool.query<{ prepared: string; sent: string }>(
-          'SELECT count(*) AS prepared, count(sent_at) AS sent FROM quality_telemetry_preparations');
+          'SELECT count(*) AS prepared, count(sent_at) AS sent FROM quality_reports');
         expect(stored.rows[0]).toEqual({ prepared: '0', sent: '0' });
       } finally {
         await database.pool.end();
