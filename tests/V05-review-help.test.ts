@@ -337,4 +337,62 @@ describe('V05: help and conversation between review trials', () => {
     // The first review session, with its own conversation, is untouched.
     expect((await database.pool.query('SELECT 1 FROM tutor_entries WHERE session_id = $1', [firstReview.sessionId])).rowCount).toBeGreaterThan(0);
   }, 300_000);
+
+  it('offers «Spiegami di nuovo questo» in the middle of a session, after the previous trial closes, and still presents the planned trial', async () => {
+    // More ready items, so that every review day finds one for each target.
+    const preparations = await Promise.all(['a1', 'a1', 'o1', 'o1', 'o1', 'z1', 'z1', 'z1']
+      .map((targetId) => client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 2 })));
+    await expect.poll(async () => {
+      const snapshot = await client.getProject(projectId);
+      return preparations.every((preparation) => snapshot.exercisePreparations?.some((entry) => entry.workId === preparation.workId && entry.status === 'admitted'));
+    }, { timeout: 120_000 }).toBe(true);
+
+    /** One review day: every planned trial answered, a1 right and the others wrong, until «Prossimo ripasso» closes the review. */
+    const reviewDay = async (): Promise<void> => {
+      await travel(10);
+      const { sessionId, reviewId } = await startReview();
+      for (;;) {
+        const snapshot = await client.getProject(projectId);
+        expect(snapshot.review?.reviewId).toBe(reviewId);
+        if (snapshot.review!.status === 'completed') return;
+        const open = (snapshot.exercises ?? []).find((entry) => entry.sessionId === sessionId && entry.phase === 'awaiting_answer');
+        if (open) await answer(open, open.targetId === 'a1');
+        else await client.nextReview(projectId, { commandId: newCommandId(), reviewId, expectedVersion: snapshot.review!.version });
+      }
+    };
+    await reviewDay();
+    await reviewDay();
+
+    // o1 and z1 have two non-pass outcomes each: both are planned first, so the second offer stands after a trial of the session.
+    await travel(10);
+    const planned = (await client.getReviewPlan()).projects.find((entry) => entry.projectId === projectId)!.items.map(({ targetId }) => targetId);
+    expect(planned.slice(0, 2).sort()).toEqual(['o1', 'z1']);
+    const { sessionId, reviewId } = await startReview();
+    const started = await client.getProject(projectId);
+    expect(started.review).toMatchObject({ reviewId, position: 0, currentExerciseId: null, explainAgain: { targetId: planned[0], level: 2 } });
+    await client.nextReview(projectId, { commandId: newCommandId(), reviewId, expectedVersion: started.review!.version });
+    const first = await openExercise(sessionId);
+    expect(first.targetId).toBe(planned[0]);
+    // While the trial is open there is no offer, neither in the session nor in the plan.
+    expect((await client.getProject(projectId)).review?.explainAgain).toBeNull();
+    expect((await client.getReviewPlan()).sessions.find((session) => session.sessionId === sessionId)?.explainAgain).toBeNull();
+    await answer(first, true);
+
+    // The trial closed: the offer for the next planned target stands, in the snapshot and in the plan, and administers nothing.
+    const between = await client.getProject(projectId);
+    const offer = { label: 'Spiegami di nuovo questo', targetId: planned[1], targetRevision: '1', level: 2 };
+    expect(between.review).toMatchObject({ reviewId, status: 'started', position: 1, currentExerciseId: null, explainAgain: offer });
+    expect((await client.getReviewPlan()).sessions.find((session) => session.sessionId === sessionId)?.explainAgain).toEqual(offer);
+    const administered = 'SELECT id FROM exercise_administrations WHERE project_id = $1 ORDER BY id';
+    const administeredBetween = (await database.pool.query(administered, [projectId])).rows;
+    expect(((await client.getProject(projectId)).exercises ?? []).map((entry) => [entry.exerciseId, entry.phase]))
+      .toEqual((between.exercises ?? []).map((entry) => [entry.exerciseId, entry.phase]));
+    expect((await database.pool.query(administered, [projectId])).rows).toEqual(administeredBetween);
+
+    // Ignored, the offer never blocks: «Prossimo ripasso» presents the planned trial of that target.
+    await client.nextReview(projectId, { commandId: newCommandId(), reviewId, expectedVersion: between.review!.version });
+    const second = await openExercise(sessionId);
+    expect(second.targetId).toBe(planned[1]);
+    expect((await client.getProject(projectId)).review).toMatchObject({ reviewId, position: 1, currentExerciseId: second.exerciseId, explainAgain: null });
+  }, 900_000);
 });
