@@ -25,7 +25,7 @@ const SNAPSHOT_REPLACED_TYPES = ['project_creation_accepted', 'project_created',
 
 const STRING_CANDIDATES = [
   'corpus', 'learner', 'src/corpus.ts', '2026-01-02T03:04:05.000Z', '2026-01-02', 'https://example.test/corpus',
-  'corpus@example.test', 'a'.repeat(40), 'a'.repeat(64), 'Y29ycHVz',
+  'corpus@example.test', 'a'.repeat(40), 'a'.repeat(64), 'Y29ycHVz', '08:30', '1',
 ];
 
 class ShapeGenerator {
@@ -50,7 +50,8 @@ class ShapeGenerator {
     const candidates = format === 'uuid' ? [uuid] : [...STRING_CANDIDATES, uuid];
     for (const candidate of candidates) {
       const padded = candidate.length < minLength ? candidate + 'x'.repeat(minLength - candidate.length) : candidate;
-      if (fits(padded)) return padded;
+      const sized = maxLength === undefined ? padded : padded.slice(0, maxLength);
+      if (fits(sized)) return sized;
     }
     throw new Error(`No corpus string fits ${path}: ${JSON.stringify(schema)}`);
   }
