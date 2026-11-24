@@ -62,7 +62,8 @@ export async function DELETE(
     }
     if (removed.rowCount || importing) {
       await client.query('UPDATE projects SET updated_at = $2 WHERE id = $1', [projectId, now]);
-      const snapshot = await readProjectSnapshot(client, route.session.accountId, projectId);
+      // Disconnecting stays possible on an archived project: it is a distinct effect, never blocked by archiving.
+      const snapshot = await readProjectSnapshot(client, route.session.accountId, projectId, true);
       if (!snapshot) throw new Error('Project unavailable');
       const seq = snapshot.asOfSeq + 1;
       await appendProjectEvent(client, {
