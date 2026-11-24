@@ -26,6 +26,7 @@ import { refreshesSnapshot } from './dashboard-events';
 import { ReviewSession } from './review-session';
 import { TodayPlan } from './today-plan';
 import { RepositoryUpdate } from './repository-update';
+import { ArchivedProjects, ArchiveProjectControl } from './project-archive';
 
 interface PendingCommand {
   readonly commandId: string;
@@ -146,6 +147,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [hydrated, setHydrated] = useState(false);
   const streams = useRef(new Map<string, EventSource>());
   const archivedProjects = useRef(new Set<string>());
+  const [archiveRevision, setArchiveRevision] = useState(0);
   const minimumSnapshotSeq = useRef(new Map<string, number>());
   const [repositoryUrls, setRepositoryUrls] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [localProject, setLocalProject] = useState<string | null>(null);
@@ -224,25 +226,31 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     setPoolRevisions((current) => nextPoolRevisions(current, signal));
   }, []);
 
+  // An archived project leaves the active views at once, whether this tab archived it or the event arrived from another one.
+  const forgetArchivedProject = useCallback((projectId: string) => {
+    archivedProjects.current.add(projectId);
+    streams.current.get(projectId)?.close();
+    streams.current.delete(projectId);
+    setProjects((current) => current.filter((project) => project.projectId !== projectId));
+    setProjectSnapshots((current) => {
+      const next = new Map(current);
+      next.delete(projectId);
+      return next;
+    });
+    setProvisionalTurns((current) => clearProjectProvisionals(current, projectId));
+    setRepositoryReports((current) => {
+      const next = new Map(current);
+      next.delete(projectId);
+      return next;
+    });
+    setArchiveRevision((current) => current + 1);
+    setMessage('Il progetto è stato archiviato: lo trovi in «Archiviati».');
+  }, []);
+
   const applyEvent = useCallback((event: ProjectEvent) => {
     reloadTesterReadings({ kind: 'event', projectId: event.projectId, type: event.type });
     if (event.type === 'project_archived') {
-      archivedProjects.current.add(event.projectId);
-      streams.current.get(event.projectId)?.close();
-      streams.current.delete(event.projectId);
-      setProjects((current) => current.filter((project) => project.projectId !== event.projectId));
-      setProjectSnapshots((current) => {
-        const next = new Map(current);
-        next.delete(event.projectId);
-        return next;
-      });
-      setProvisionalTurns((current) => clearProjectProvisionals(current, event.projectId));
-      setRepositoryReports((current) => {
-        const next = new Map(current);
-        next.delete(event.projectId);
-        return next;
-      });
-      setMessage('Il progetto è stato archiviato.');
+      forgetArchivedProject(event.projectId);
       return;
     }
     if (event.type === 'session_support_deleted' || event.type === 'project_support_deleted') {
@@ -476,7 +484,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         if (active.current) setMessage('L’attività è stata aggiornata; ricarica per riallineare la sessione sospesa.');
       });
     }
-  }, [applySnapshot, client, reloadTesterReadings]);
+  }, [applySnapshot, client, forgetArchivedProject, reloadTesterReadings]);
   const applyProvisional = useCallback((event: ProvisionalProjectEvent) => {
     setProvisionalTurns((current) => applyProvisionalEvent(current, event));
   }, []);
@@ -980,6 +988,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
               <li key={project.projectId} id={`project-${project.projectId}`}>
                 <strong>{project.topic}</strong> — {project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}
                 {snapshot?.learnMentat?.follow === 'installed_version' && <> — Segue la versione installata</>}
+                {project.status !== 'creating' && <ArchiveProjectControl client={client} projectId={project.projectId} topic={project.topic} onArchived={forgetArchivedProject} />}
                 {snapshot && (
                   <>
                     <section aria-label={`Conversazione iniziale per ${snapshot.topic}`}>
@@ -1328,6 +1337,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           })}
         </ul>
       )}
+      <ArchivedProjects client={client} revision={archiveRevision} />
     </main>
   );
 }
