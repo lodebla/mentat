@@ -4,6 +4,7 @@ import { reviewPlanDay } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, reserveReviewSeconds, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { administerExerciseInTransaction } from './exercise-administration';
 import { answerDontKnowForSwitch, lockActiveSessionForSwitch, readProjectSessionFocus, suspendLearningSession } from './learning-sessions';
+import { resumeTutorSession } from './tutor-conversation';
 import { ensureReviewPlan, publicReviewItem, readCurrentReviewPlan, readCurrentReviewPlanVersion, readReviewBudgetSeconds, reviewSessionSummary, type ReviewPlanSettings, type StoredReviewItem } from './review-plan';
 import { firstServedItem, reviewExplainAgain, reviewItemExplainAgain } from './review-explain-again';
 import { supersedeActiveTutorTurns } from './tutor-conversation';
@@ -289,7 +290,7 @@ export async function startReview(
 /** The review already started today: its session again, through the same switch; nothing new when it is already the active one. */
 export async function reopenReview(scope: CommandScope, review: ReviewRow, sessionId: string, dontKnowExerciseId: string | undefined, extra: JsonObject = {}): Promise<CommandOutcome> {
   const { client } = scope;
-  const session = await client.query<{ status: 'active' | 'suspended' }>('SELECT status FROM learning_sessions WHERE id = $1 FOR UPDATE', [sessionId]);
+  const session = await client.query<{ status: 'active' | 'suspended'; suspended_at: Date | null }>('SELECT status, suspended_at FROM learning_sessions WHERE id = $1 FOR UPDATE', [sessionId]);
   if (session.rows[0]?.status === 'active') {
     // Another tab started it a moment ago: the same session, with the fact that started it.
     const startedFact = await client.query<{ seq: number }>(
@@ -315,6 +316,8 @@ export async function reopenReview(scope: CommandScope, review: ReviewRow, sessi
     [sessionId, activationVersion, scope.now],
   );
   await client.query('UPDATE projects SET activation_version = $2 WHERE id = $1', [scope.projectId, activationVersion]);
+  // T21: the common resumption of a session (separator, stale turns closed, queued messages read), with the review's silence.
+  await resumeTutorSession(client, { projectId: scope.projectId, accountId: scope.accountId, sessionId, suspendedAt: session.rows[0]?.suspended_at ?? null, activationVersion, now: scope.now, kind: 'review' });
   const switched = await appendProjectEvent(client, {
     projectId: scope.projectId, sessionId, type: 'session_switched', now: scope.now, causedBy: scope.commandId,
     refs: { projectId: scope.projectId, sessionId, ...(locked.previous ? { previousSessionId: locked.previous.id } : {}) },
