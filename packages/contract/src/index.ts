@@ -1,7 +1,7 @@
 import './formats';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
-import { ExplainAgainOfferSchema, ReviewPlanVersionedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
+import { ExplainAgainOfferSchema, ReviewPlanVersionedDataSchema, ReviewReentryRecordedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
 import { NextStepSchema, ProjectSessionFocusSchema } from './session-focus';
 import { StudyActivityRecordedDataSchema } from './study-activity';
 
@@ -1526,6 +1526,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('review_advanced', ReviewSessionViewSchema),
   confirmedProjectEventSchema('review_completed', ReviewSessionViewSchema),
   confirmedProjectEventSchema('review_plan_versioned', ReviewPlanVersionedDataSchema),
+  confirmedProjectEventSchema('review_reentry_recorded', ReviewReentryRecordedDataSchema),
   confirmedProjectEventSchema('review_session_started', ReviewSessionSummarySchema),
   confirmedProjectEventSchema('review_continuation_started', ReviewSessionSummarySchema),
   confirmedProjectEventSchema('study_activity_recorded', StudyActivityRecordedDataSchema),
