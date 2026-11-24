@@ -55,6 +55,8 @@ function egressFailureCode(error: EgressError): string {
   if (error.code === 'aborted') return 'PUSH_NO_RESPONSE';
   if (error.code === 'dns_failed') return 'PUSH_UNREACHABLE';
   if (error.code === 'connect_failed') {
+    // Certain only when no connection to any address of the service was established: the request never left.
+    if (error.connected !== false) return 'PUSH_NO_RESPONSE';
     const cause = error.cause && typeof error.cause === 'object' && 'code' in error.cause ? error.cause.code : null;
     return typeof cause === 'string' && Object.hasOwn(CONNECT_FAILURES, cause) ? 'PUSH_UNREACHABLE' : 'PUSH_NO_RESPONSE';
   }
@@ -95,6 +97,8 @@ export async function sendWebPush(
       ...boundary,
       method: 'POST',
       body,
+      // A notification is not repeated on another address of the service once a connection carried it.
+      addressFallback: 'before_connection',
       hostPolicy: pushEndpointPolicy(configuration.endpointOrigins),
       headers: () => ({ authorization, 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '86400', urgency: 'normal' }),
       signal: AbortSignal.timeout(30_000),
