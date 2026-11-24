@@ -1,7 +1,7 @@
 import './formats';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
-import { ReviewPlanVersionedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
+import { ExplainAgainOfferSchema, ReviewPlanVersionedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
 import { NextStepSchema, ProjectSessionFocusSchema } from './session-focus';
 import { StudyActivityRecordedDataSchema } from './study-activity';
 
@@ -1022,12 +1022,6 @@ export const RequestTestOutRequestSchema = Type.Object({
 export type RequestTestOutRequest = Static<typeof RequestTestOutRequestSchema>;
 
 const PretestStatusSchema = Type.Union([Type.Literal('verified_l2'), Type.Literal('presumed_known'), Type.Literal('needs_check'), Type.Literal('unassessed')]);
-const ExplainAgainOfferSchema = Type.Object({
-  label: Type.Literal('Spiegami di nuovo questo'),
-  targetId: Type.String(),
-  targetRevision: Type.String(),
-  level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
-}, { additionalProperties: false });
 const PretestSupportResponseSchema = Type.Object({
   evidenceId: Type.String(), targetId: Type.String(), targetRevision: Type.String(), response: Type.String(),
   verdict: Type.String(), occurredAt: IsoDateTimeSchema,
