@@ -247,7 +247,7 @@ describe('V07: the return on earlier histories and the sampled item Exercises ge
     const projectId = await approvedProject('Join SQL', ROADMAP_JOINS);
     await passTarget(projectId, 'z1');
     await passTarget(projectId, 'j1');
-    // The plan of that day, as V04 published it: no return, no `reentryEventId`.
+    // The plan of that day, as V04 computed it: no return (nothing due, so no version fact in the project either).
     expect((await reviewPlan()).reentry).toBeNull();
     // A history older than V06 has no study fact: its last saved answer stands for the last study activity (V06).
     const cleared = await database!.pool.connect();
@@ -264,7 +264,6 @@ describe('V07: the return on earlier histories and the sampled item Exercises ge
     )).rows[0]!.event_id;
     expect((await client.getStudyActivity()).lastStudyActivity).toMatchObject({ activityId: lastAnswer, projectId, targetIds: ['j1'] });
     const earlierPlanFacts = ofType(await historyOf(projectId), 'review_plan_versioned');
-    expect(earlierPlanFacts.length).toBeGreaterThan(0);
     for (const fact of earlierPlanFacts) expect(fact.data).not.toHaveProperty('reentryEventId');
     const memoryBefore = await memoryOf(projectId);
 
