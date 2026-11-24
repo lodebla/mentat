@@ -40,7 +40,22 @@ describe('artifactCheckOf', () => {
   });
 
   it('is not a check when no output reached the controls (a provider failure)', () => {
-    expect(artifactCheckOf({ type: 'diagram', bytes: 0, states: 0, parseMs: 0, renderMs: 0, validationMs: 0, totalMs: 3, attempt: 1, outcome: 'refused', rule: 'provider_busy' }, 'diagram')).toBeNull();
+    expect(artifactCheckOf({ type: 'diagram', checked: false, bytes: 0, states: 0, parseMs: 0, renderMs: 0, validationMs: 0, totalMs: 3, attempt: 1, outcome: 'refused', rule: 'provider_busy' }, 'diagram')).toBeNull();
     expect(artifactCheckOf('garbage', 'diagram')).toBeNull();
+  });
+
+  it('is a check when an output was discarded before any measured phase (a forbidden `click` line)', () => {
+    expect(artifactCheckOf({ type: 'diagram', checked: true, bytes: 0, states: 0, parseMs: 0, renderMs: 0, validationMs: 0, totalMs: 1, attempt: 1, outcome: 'refused', rule: 'click' }, 'diagram'))
+      .toMatchObject({ outcome: 'discarded', discardRule: 'click', dataBytes: 0 });
+  });
+
+  it('keeps every rule a source broke at once, and no text', () => {
+    expect(artifactCheckOf({ type: 'diagram', checked: true, bytes: 0, validationMs: 0, totalMs: 1, attempt: 1, outcome: 'refused', rule: 'click, too_long' }, 'diagram')!.discardRule).toBe('click, too_long');
+    expect(artifactCheckOf({ type: 'diagram', checked: true, bytes: 0, validationMs: 0, totalMs: 1, attempt: 1, outcome: 'refused', rule: 'Il diagramma è vuoto' }, 'diagram')!.discardRule).toBe('technical_error');
+  });
+
+  it('reads a measurement written before I12, without `checked`, by its data or validation time', () => {
+    expect(artifactCheckOf({ type: 'diagram', bytes: 0, states: 0, parseMs: 0, renderMs: 0, validationMs: 0, totalMs: 3, attempt: 1, outcome: 'refused', rule: 'provider_busy' }, 'diagram')).toBeNull();
+    expect(artifactCheckOf({ type: 'diagram', bytes: 80, validationMs: 2, totalMs: 3, attempt: 1, outcome: 'refused', rule: 'click' }, 'diagram')).toMatchObject({ outcome: 'discarded', discardRule: 'click' });
   });
 });

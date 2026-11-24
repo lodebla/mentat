@@ -43,18 +43,21 @@ export interface ArtifactCheckReading {
 
 const PHASES = [['compileMs', 'compile'], ['parseMs', 'parse'], ['statesMs', 'states'], ['renderMs', 'render'], ['validationMs', 'validation']] as const;
 const count = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+const RULE_LIST = /^[a-z][a-z0-9_]*(?:, [a-z][a-z0-9_]*)+$/;
 
 /**
  * One check of a generated artifact, from the measurement the worker stored for an attempt (T06, T08): type, size of the data, number of
  * states, time of each phase and in total, outcome and the rule that discarded it. A measurement of an attempt whose output never reached
- * the controls (a provider failure) is not a check.
+ * the controls (a provider failure) is not a check. Since I12 the worker says so (`checked`); before it, only a measurement with data or a
+ * validation time is recognisable as a check (an output discarded with zero bytes and no measured time is then not shown).
  */
 export function artifactCheckOf(measurement: unknown, artifactType: string): ArtifactCheckReading | null {
   if (measurement === null || typeof measurement !== 'object' || Array.isArray(measurement)) return null;
   const entry = measurement as Record<string, unknown>;
   const dataBytes = count(entry.bytes) ?? 0;
   const validationMs = count(entry.validationMs) ?? 0;
-  if (dataBytes === 0 && validationMs === 0) return null;
+  const checked = typeof entry.checked === 'boolean' ? entry.checked : dataBytes > 0 || validationMs > 0;
+  if (!checked) return null;
   const phaseMs: Record<string, number> = {};
   for (const [field, phase] of PHASES) {
     const value = count(entry[field]);
@@ -69,6 +72,7 @@ export function artifactCheckOf(measurement: unknown, artifactType: string): Art
     phaseMs,
     totalMs: count(entry.totalMs) ?? 0,
     outcome: accepted ? 'accepted' : 'discarded',
-    discardRule: accepted ? null : operationalCode(typeof entry.rule === 'string' ? entry.rule : null) ?? 'technical_error',
+    // A source can break several rules at once: the worker writes their codes joined by `, ` (`click, too_long`).
+    discardRule: accepted ? null : typeof entry.rule === 'string' && RULE_LIST.test(entry.rule) ? entry.rule : operationalCode(typeof entry.rule === 'string' ? entry.rule : null) ?? 'technical_error',
   };
 }
