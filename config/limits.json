@@ -18,6 +18,7 @@
   "attachments": { "maxFileBytes": 1000000, "maxFilesPerMessage": 10, "maxActiveProjectBytes": 20000000, "restoreWindowDays": 30 },
   "poolSignals": { "minEvidence": 3, "minGapPoints": 50, "minRequestedOpenings": 2 },
   "significantPauseHours": 48,
+  "reentryHorizonDays": 7,
   "reminders": { "maxPerDay": 1, "stopAfterUnanswered": 3, "retryAfterFailureMinutes": 15 },
   "contentTelemetryIntervalSeconds": 300,
   "qualityTelemetryIntervalSeconds": 300,

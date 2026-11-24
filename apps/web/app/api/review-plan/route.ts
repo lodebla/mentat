@@ -1,7 +1,7 @@
 import { ensureReviewPlan, readReviewPlanView } from '@mentat/db';
 import { authenticatedSession } from '../../../src/lib/auth';
 import { errorResponse, jsonResponse } from '../../../src/lib/http';
-import { reviewPlanSettings } from '../../../src/lib/review';
+import { reviewPlanSettings } from '../../../../../packages/instance/src/review-settings';
 import { getRuntime } from '../../../src/lib/runtime';
 
 export const runtime = 'nodejs';

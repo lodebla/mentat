@@ -4,8 +4,8 @@ export { decideExplainAgain } from './explain-again';
 export type { ExplainAgainDecision, ExplainAgainInput, TrialSource } from './explain-again';
 export { orderReviewQueue, planReviewQueue, planWithinBudget } from './budget';
 export type { BudgetCandidate, BudgetPlan, OrderedReviewCandidate, ReviewQueueCandidate } from './budget';
-export { composeReviewPlan, conceptPrerequisites, DEFAULT_REVIEW_DURATION_MINUTES, QUICK_REVIEW_SECONDS, REENTRY_SAMPLE_SECONDS, REVIEW_PLAN_RULES_VERSION, reviewPlanDay, selectContinuationReview, selectQuickReview } from './review-plan';
-export type { ComposedReviewPlan, ComposeReviewPlanInput, ReviewNeedFact, ReviewPlanCandidate, ReviewPlanItem, ReviewReason, ReviewReentryOrder, ReviewSampleWithoutItem, ReviewSelection } from './review-plan';
+export { composeReviewPlan, conceptPrerequisites, DEFAULT_REVIEW_DURATION_MINUTES, distributeReentryReviews, planDayAfter, QUICK_REVIEW_SECONDS, REENTRY_SAMPLE_SECONDS, reentryDistributionOnDay, REVIEW_PLAN_RULES_VERSION, reviewPlanDay, selectContinuationReview, selectQuickReview } from './review-plan';
+export type { ComposedReviewPlan, ComposeReviewPlanInput, DistributedReview, DistributeReentryReviewsInput, ReentryDistribution, ReentryDistributionDay, ReentryDistributionOnDay, ReentrySampleOutcome, ReviewNeedFact, ReviewPlanCandidate, ReviewPlanItem, ReviewReason, ReviewReentryOrder, ReviewSampleWithoutItem, ReviewSelection } from './review-plan';
 export { reviewConversationScope } from './review-conversation';
 export type { PrerequisiteToRevisit, ReviewConversationInput, ReviewConversationScope } from './review-conversation';
 export { calculateReturnPlan, classifyPause, RETURN_PLAN_VERSION } from './pause';
@@ -263,7 +263,7 @@ export type {
   TutorTurnState,
 } from './tutor-turn';
 export { isExplicitNextNodeRequest, isExplicitSessionChangeRequest, recommendedNextNodes } from './tutor-next';
-export { decideReminder, DEFAULT_REMINDER_LIMITS, reminderMessage } from './reminders';
+export { decideReminder, DEFAULT_REMINDER_LIMITS, reminderMessage, returnPlanSentence } from './reminders';
 export type { ReminderChannel, ReminderDecision, ReminderInput, ReminderLimits, ReminderMessageInput } from './reminders';
 export { aggregateCosts, costOfInvocation } from './invocation-cost';
 export type { CatalogPrice, CostAggregate, CostProvenance, InvocationCost, InvocationCostInput, TokenUsage } from './invocation-cost';

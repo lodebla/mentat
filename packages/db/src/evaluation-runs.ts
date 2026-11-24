@@ -7,6 +7,7 @@ import { startExerciseReturnTurn } from './tutor-conversation';
 import { calculateProjectLearning, orientationMetByCheck, persistProjectLearning, readMemoryObservations, readProjectEvidence, recordOrientationComparison } from './learning-progress';
 import { readCurrentEloState } from './elo-state';
 import { settleAssessmentRunAfterEvaluation } from './assessment-runs';
+import { distributeReentryResiduals, type ReviewPlanSettings } from './review-plan';
 
 /**
  * Worker side of the evaluation contract. A lease is the possession token of one acquisition of the
@@ -292,12 +293,16 @@ async function inTransaction<T>(pool: Pool, body: (client: PoolClient) => Promis
   }
 }
 
-/** The single commit of a valid evaluation: evidence, run, work, exercise and fact in one transaction. */
+/**
+ * The single commit of a valid evaluation: evidence, run, work, exercise and fact in one transaction, with the distribution a graded
+ * sample of a return makes of its concept's other reviews (V09), so a stop never keeps the one without the other.
+ */
 export async function commitEvaluation(
   pool: Pool,
   job: Pick<EvaluationJob, 'lease' | 'perceivedDifficulty' | 'answeredAt'>,
   result: EvaluationResult,
   now: Date,
+  settings: ReviewPlanSettings,
 ): Promise<CommitOutcome> {
   const { lease } = job;
   return inTransaction<CommitOutcome>(pool, async (client) => {
@@ -386,6 +391,7 @@ export async function commitEvaluation(
       type: 'exercise_evaluation_completed', now, refs: { exerciseId: lease.exerciseId, workId: lease.workId, evaluationRunId: lease.runId }, data: view });
     await settleAssessmentRunAfterEvaluation(client, lease.exerciseId, now);
     await startExerciseReturnTurn(client, { exerciseId: lease.exerciseId, trigger: { kind: 'outcome' }, now });
+    await distributeReentryResiduals(client, { exerciseId: lease.exerciseId, now, settings });
     return { result: { status: 'committed', evidenceId, seq }, commit: true };
   });
 }
