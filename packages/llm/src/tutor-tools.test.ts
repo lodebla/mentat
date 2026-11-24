@@ -96,6 +96,7 @@ describe('Tutor tool registry', () => {
     ['a request without the learner’s words', 'exercise', { ...common, knowledgeTarget: 't', level: 2, learnerRequest: { kind: 'less_load', quote: '' } }],
     ['two requests', 'exercise', { ...common, knowledgeTarget: 't', level: 2, learnerRequest: [{ kind: 'less_load', quote: 'più leggero' }, { kind: 'more_challenge', quote: 'più sfida' }] }],
     ['an invented reason', 'next', { reason: 'learned' }],
+    ['a next tool that tries to assign progress', 'next', { reason: 'objective_met', learned: true }],
     ['a single step', 'artifact', { ...common, artifact: { type: 'steps', steps: [{ text: 'uno' }] } }],
     ['nine steps', 'artifact', { ...common, artifact: { type: 'steps', steps: Array.from({ length: 9 }, () => ({ text: 'p' })) } }],
     ['one alternative', 'artifact', { ...common, artifact: { type: 'compare', alternatives: ['A'], criteria: ['c1', 'c2'], cells: [['x'], ['y']] } }],

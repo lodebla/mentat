@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { appendProjectEvent } from './assessment';
 import { normalizeCitation, reconstructMemory, type RoadmapStructure } from '@mentat/engine';
 import { calculateProjectLearning, persistProjectLearning, readMemoryObservations } from './learning-progress';
+import { eraseContentCopies } from './content-telemetry';
 
 export type ErasureObjectType = 'project' | 'session';
 /** What the deletion register records: besides the targeted objects, an attachment erased once its window ran out (G16). */
@@ -28,6 +29,38 @@ interface SessionFactRow {
 }
 
 const historicalFactTypes = ['target_learned', 'concept_learned', 'access_granted', 'relaxed_unlock'];
+
+function dropErasedArtifacts(value: unknown, ids: ReadonlySet<string>): unknown {
+  if (Array.isArray(value)) return value.filter((entry: unknown) => !(entry && typeof entry === 'object' &&
+    'artifactId' in entry && typeof entry.artifactId === 'string' && ids.has(entry.artifactId))).map((entry) => dropErasedArtifacts(entry, ids));
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, dropErasedArtifacts(entry, ids)]));
+}
+
+/** Reuse shares live identity by FK, but published snapshots in other sessions carry copies. */
+async function eraseReusedArtifactCopies(client: PoolClient, sessionId: string, projectIds: string[]): Promise<void> {
+  const owned = await client.query<{ id: string }>(
+    'SELECT id FROM static_artifacts WHERE session_id=$1 UNION ALL SELECT id FROM tutor_blocks WHERE session_id=$1', [sessionId]);
+  const ids = new Set(owned.rows.map(({ id }) => id));
+  if (ids.size === 0) return;
+  const patterns = [...ids].map((id) => `%${id}%`);
+  const events = await client.query<{ event_id: string; data: unknown }>(
+    `SELECT event_id, data FROM project_events WHERE project_id=ANY($1::uuid[])
+       AND session_id IS DISTINCT FROM $2 AND data::text LIKE ANY($3::text[])`, [projectIds, sessionId, patterns]);
+  for (const { event_id, data } of events.rows) {
+    await client.query('UPDATE project_events SET data=$2::jsonb WHERE event_id=$1', [event_id, JSON.stringify(dropErasedArtifacts(data, ids))]);
+  }
+  await client.query(
+    `UPDATE provider_attempts a SET raw_output=NULL FROM tutor_turns t
+     WHERE t.id=a.tutor_turn_id AND t.project_id=ANY($1::uuid[]) AND t.session_id<>$2
+       AND a.raw_output#>>'{args,artifact,artifactId}'=ANY($3::text[])`, [projectIds, sessionId, [...ids]]);
+  await client.query(
+    `UPDATE project_events SET refs=refs-'artifactId' WHERE project_id=ANY($1::uuid[])
+       AND session_id IS DISTINCT FROM $2 AND refs->>'artifactId'=ANY($3::text[])`, [projectIds, sessionId, [...ids]]);
+  await client.query(
+    `DELETE FROM commands WHERE project_id=ANY($1::uuid[]) AND command_type='record_artifact_interaction'
+       AND payload->>'artifactId'=ANY($2::text[])`, [projectIds, [...ids]]);
+}
 
 function redactEvidenceReferences(value: unknown, deleted: ReadonlySet<string>, field = ''): { value: unknown; changed: boolean } {
   if (typeof value === 'string') {
@@ -617,6 +650,7 @@ async function eraseProject(
   const accountId = removedProject.rows[0]?.account_id;
   // The project cascade removed its attachments; now remove contents nothing else references.
   if (accountId) await deleteUnreferencedContents(client, accountId);
+  await eraseContentCopies(client, { projectIds: [projectId], wholeProject: true, now });
   return existing ? 'already_erased' : 'erased';
 }
 
@@ -659,11 +693,15 @@ function eventIds(rows: readonly SessionFactRow[]): string[] {
   return [...new Set(rows.flatMap((row) => [row.event_id, ...(row.caused_by ? [row.caused_by] : [])]))];
 }
 
+/**
+ * What the erased facts refer to. `previousSessionId` names the session a switch left, which is not data of the erased one: following it
+ * would reach that session's own facts (a review fact names its session and its trial) and erase another session's evidence.
+ */
 function referenceIds(rows: readonly SessionFactRow[], sessionId: string): string[] {
   const ids = new Set([sessionId]);
   for (const row of rows) {
     for (const [key, value] of Object.entries(row.refs)) {
-      if (key !== 'projectId') ids.add(value);
+      if (key !== 'projectId' && key !== 'previousSessionId') ids.add(value);
     }
   }
   return [...ids];
@@ -924,11 +962,26 @@ async function eraseSession(
     'DELETE FROM exercise_evidences WHERE exercise_id = ANY($1::uuid[])',
     [exerciseIds],
   );
+  // A receipt can name the session without a fact of its own: a second tab that started the same review got its IDs back (V03).
+  const erasedReviewIds = (await client.query<{ id: string }>('SELECT id FROM reviews WHERE session_id = $1', [sessionId])).rows.map((row) => row.id);
   await client.query(
     `UPDATE commands
      SET command_type = 'erased', payload = '{}'::jsonb, work_id = NULL, receipt = '{}'::jsonb
-     WHERE project_id = ANY($1::uuid[]) AND command_id = ANY($2::uuid[])`,
-    [projectIds, affectedCommandIds],
+     WHERE project_id = ANY($1::uuid[]) AND (command_id = ANY($2::uuid[])
+       OR EXISTS (SELECT 1 FROM jsonb_each_text(CASE WHEN jsonb_typeof(receipt->'refs') = 'object' THEN receipt->'refs' ELSE '{}'::jsonb END) reference
+                  WHERE reference.value = ANY($3::text[])))`,
+    [projectIds, affectedCommandIds, [sessionId, ...erasedReviewIds]],
+  );
+  // Project snapshots copy the project's review (V03): the review of this session goes from them, and one it interrupted no longer offers it.
+  await client.query(
+    `UPDATE project_events SET data = data - 'review'
+     WHERE project_id = ANY($1::uuid[]) AND data#>>'{review,sessionId}' = $2`,
+    [projectIds, sessionId],
+  );
+  await client.query(
+    `UPDATE project_events SET data = jsonb_set(data, '{review,resumeSession}', 'null'::jsonb)
+     WHERE project_id = ANY($1::uuid[]) AND data#>>'{review,resumeSession,sessionId}' = $2`,
+    [projectIds, sessionId],
   );
   await client.query(
     `DELETE FROM work_items
@@ -958,6 +1011,7 @@ async function eraseSession(
     [projectIds, sessionId],
   );
   await eraseSelectionCopies(client, projectIds, new Set(deletedEvidenceIds), erasedMessages.rows.map((row) => row.text));
+  await eraseReusedArtifactCopies(client, sessionId, projectIds);
   await client.query('DELETE FROM tutor_entries WHERE session_id=$1', [sessionId]);
   // Confirmed node reads can copy evidence from the erased session into another turn.
   await client.query("UPDATE tutor_turns SET confirmed_reads='[]'::jsonb WHERE project_id=ANY($1::uuid[])", [projectIds]);
@@ -975,6 +1029,8 @@ async function eraseSession(
       [session.project_id],
     );
   }
+  // Telemetry copies of what the session erasure removed (I13): withdrawn, or reduced to what a deletion request needs.
+  await eraseContentCopies(client, { projectIds, wholeProject: false, now });
   // Later switches can contain a snapshot of this session without referencing it.
   await client.query(
     `UPDATE project_events
@@ -992,6 +1048,13 @@ async function eraseSession(
     `UPDATE project_events SET data = jsonb_set(data, '{resumeSession}', 'null'::jsonb)
      WHERE project_id = ANY($1::uuid[]) AND event_type IN ('review_started', 'review_advanced', 'review_completed')
        AND data#>>'{resumeSession,sessionId}' = $2`,
+    [projectIds, sessionId],
+  );
+  // A continuation chosen after this session named it as its parent (V04): the facts of the continuation, which survives, no longer do.
+  await client.query(
+    `UPDATE project_events SET data = data - 'parentSessionId'
+     WHERE project_id = ANY($1::uuid[]) AND event_type IN ('review_session_started', 'review_continuation_started')
+       AND data->>'parentSessionId' = $2`,
     [projectIds, sessionId],
   );
   await client.query(

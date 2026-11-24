@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { composeReviewPlan, reviewPlanDay, type ExerciseItem, type ReconstructedMemoryState, type ReviewPlanCandidate, type ReviewReason } from '@mentat/engine';
-import { canonicalJson } from './assessment';
+import { classifyPause, composeReviewPlan, conceptPrerequisites, reviewPlanDay, type ExerciseItem, type ReconstructedMemoryState, type ReviewNeedFact, type ReviewPlanCandidate, type ReviewPlanItem, type ReviewReason, type ReviewReentryOrder } from '@mentat/engine';
+import { appendProjectEvent, canonicalJson } from './assessment';
+import { isTargetUnderReview, requestExercisePreparation } from './exercise-preparations';
 import { calculateProjectLearning } from './learning-progress';
-import { readObjectLifecycleEvent } from './object-lifecycle';
+import { isProjectArchived } from './object-lifecycle';
+import { readLastExercise } from './exercise-administration';
+import { reviewExplainAgain } from './review-explain-again';
+import { readLastStudyActivity } from './study-activity';
 
 type Queryable = Pool | PoolClient;
 
@@ -18,14 +22,20 @@ export interface StoredReviewItem {
   readonly estimatedDurationSeconds: number;
 }
 
-export type LearnerCommandOutcome =
-  | { readonly kind: 'completed'; readonly receipt: { status: 'completed'; commandId: string; planVersion: number; completedAt: string } }
+/** A command of the learner outside any project: its receipt, a refusal of its own (`F`), a reused id or a blocked account. */
+export type LearnerCommandResult<R, F = never> =
+  | { readonly kind: 'completed'; readonly receipt: R }
   | { readonly kind: 'command_id_reused' }
-  | { readonly kind: 'account_blocked'; readonly error: 'account_deactivated' | 'password_change_required' };
+  | { readonly kind: 'account_blocked'; readonly error: 'account_deactivated' | 'password_change_required' }
+  | F;
+
+export type LearnerCommandOutcome = LearnerCommandResult<{ status: 'completed'; commandId: string; planVersion: number; completedAt: string }>;
 
 export interface ReviewPlanSettings {
   /** The instance's «Durata preferita delle review» before the learner chooses one. */
   readonly defaultBudgetSeconds: number;
+  /** The instance's significant pause (`significantPauseHours` of the limits); 48 hours when absent. */
+  readonly significantPauseHours?: number;
 }
 
 /** The learner's day budget: the chosen duration, or the instance default. */
@@ -34,15 +44,11 @@ export async function readReviewBudgetSeconds(client: Queryable, accountId: stri
   return preference.rows[0] ? Number(preference.rows[0].duration_minutes) * 60 : settings.defaultBudgetSeconds;
 }
 
-export async function isArchivedProject(client: Queryable, projectId: string): Promise<boolean> {
-  return (await readObjectLifecycleEvent(client, { projectId, objectType: 'project', objectId: projectId }))?.transition === 'archived';
-}
-
 /**
  * The project's targets that may need a review now, as Fondamenta's queue reads them. Archived targets are no longer among the roadmap's
  * targets; a target engaged in an open administration or an evaluation is marked so and stays out of the queue.
  */
-async function projectCandidates(client: Queryable, projectId: string, now: Date): Promise<ReviewPlanCandidate[]> {
+export async function projectCandidates(client: Queryable, projectId: string, now: Date): Promise<ReviewPlanCandidate[]> {
   const roadmap = await client.query<{ proposal: { targets: { id: string; revision: string; conceptId: string; requiredLevel: 1 | 2 | 3 }[] } }>(
     "SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'", [projectId],
   );
@@ -65,6 +71,19 @@ async function projectCandidates(client: Queryable, projectId: string, now: Date
      WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)`, [projectId],
   );
+  // Exercises never administers the project's last exercise again right away: the plan cannot count on its item.
+  const lastItemId = (await readLastExercise(client, projectId))?.itemId;
+  // V07: where no item can come for a target without a ready one (E18 review hold, last preparation in hold or failed).
+  const held = new Set((await client.query<{ key: string }>(
+    "SELECT target_id || E'\\x01' || target_revision || E'\\x01' || level AS key FROM target_reviews WHERE project_id = $1", [projectId],
+  )).rows.map(({ key }) => key));
+  const stopped = new Set((await client.query<{ key: string }>(
+    `SELECT key FROM (
+       SELECT DISTINCT ON (p.target_id, p.target_revision, p.level) p.target_id || E'\\x01' || p.target_revision || E'\\x01' || p.level AS key, p.status
+       FROM exercise_preparations p JOIN work_items w ON w.id = p.work_id WHERE p.project_id = $1
+       ORDER BY p.target_id, p.target_revision, p.level, (p.status = 'pending') DESC, w.accepted_seq DESC, w.accepted_at DESC) last
+     WHERE status IN ('hold', 'failed')`, [projectId],
+  )).rows.map(({ key }) => key));
   return targets.map((target): ReviewPlanCandidate => {
     const memory = memories.rows.find((row) => row.target_id === target.id && row.target_revision === target.revision)?.memory;
     const scheduled = memory?.status === 'scheduled' ? memory : null;
@@ -74,8 +93,12 @@ async function projectCandidates(client: Queryable, projectId: string, now: Date
     const recallOnly = due && level === 2;
     const durations = ready.rows.map(({ final_item }) => final_item)
       .filter((item) => item.knowledgeTarget === target.id && String(item.targetRevision) === target.revision && item.level === level
-        && item.status === 'validated' && (!recallOnly || item.memoryMeasurement === 'recall'))
+        && item.status === 'validated' && (!recallOnly || item.memoryMeasurement === 'recall') && item.itemId !== lastItemId)
       .map((item) => item.estimatedDurationSeconds);
+    const key = `${target.id}\u0001${target.revision}\u0001${level}`;
+    // A recall served only by non-recall items: what Exercises generates for the target is not a recall either.
+    const onlyOtherMeasures = recallOnly && ready.rows.some(({ final_item: item }) => item.knowledgeTarget === target.id && String(item.targetRevision) === target.revision
+      && item.level === level && item.status === 'validated' && item.memoryMeasurement !== 'recall');
     const engagement = engaged.rows.find((row) => row.target_id === target.id);
     return {
       projectId,
@@ -85,6 +108,7 @@ async function projectCandidates(client: Queryable, projectId: string, now: Date
       level,
       recallOnly,
       estimatedDurationSeconds: durations.length > 0 ? Math.max(...durations) : null,
+      itemObtainable: !held.has(key) && !stopped.has(key) && !onlyOtherMeasures,
       dueAt: scheduled?.dueAt ?? null,
       lastRecallAt: scheduled?.lastMemoryReviewAt ?? null,
       needsVerification,
@@ -93,6 +117,56 @@ async function projectCandidates(client: Queryable, projectId: string, now: Date
       isBeingEvaluated: engagement?.evaluating === true,
     };
   });
+}
+
+/**
+ * The targets a review session started that day still holds: every planned item after its current position. Keys are
+ * `projectId\0targetId`. The ordinary plan and the other modes leave them to that session, whatever its mode; `ordinary` reads only the
+ * holds of the ordinary review.
+ */
+async function heldReviewTargets(client: Queryable, accountId: string, planDay: string, heldBy: 'any' | 'ordinary' = 'any'): Promise<Set<string>> {
+  const started = await client.query<{ project_id: string; items: StoredReviewItem[]; position: number }>(
+    `SELECT project_id, items, position FROM reviews
+     WHERE account_id = $1 AND plan_day = $2::date AND status = 'started' AND session_id IS NOT NULL AND ($3::text = 'any' OR mode = 'ordinary')`,
+    [accountId, planDay, heldBy],
+  );
+  const held = new Set<string>();
+  for (const review of started.rows) for (const item of review.items.slice(Number(review.position))) held.add(`${review.project_id}\u0000${item.targetId}`);
+  return held;
+}
+
+/**
+ * The unbudgeted queue shared by the learner's lampo choice and the offer commands, with the real need behind it: the targets that need
+ * a review now, servable or not. A target a review session of the day still holds is left to it; with `heldBy: 'ordinary'` only the
+ * ordinary review's holds are, so a review a quick session or a continuation left halfway still counts as one to do (the reminder).
+ * With `dayOrder` the queue keeps the order of the day's plan: on the day of a return (V07) it is sampled and ordered as the return's,
+ * so the quick session starts where the plan does.
+ */
+export async function readReviewQueue(client: Queryable, accountId: string, now: Date, heldBy: 'any' | 'ordinary' = 'any', dayOrder = false): Promise<{ items: readonly ReviewPlanItem[]; need: readonly ReviewNeedFact[]; firstLiveProjectId: string | null }> {
+  const { planDay } = reviewPlanDay(now, null);
+  const held = await heldReviewTargets(client, accountId, planDay, heldBy);
+  const projects = await client.query<{ id: string }>('SELECT id FROM projects WHERE account_id = $1 ORDER BY id', [accountId]);
+  const candidates: ReviewPlanCandidate[] = [];
+  let firstLiveProjectId: string | null = null;
+  for (const { id } of projects.rows) {
+    if (await isProjectArchived(client, id)) continue;
+    firstLiveProjectId ??= id;
+    for (const candidate of await projectCandidates(client, id, now)) {
+      if (!held.has(`${id}\u0000${candidate.targetId}`)) candidates.push(candidate);
+    }
+  }
+  const reentry = dayOrder ? await recordedDayReentry(client, accountId, planDay) : null;
+  const { items, need } = composeReviewPlan({ now, timeZone: null, budgetSeconds: Number.MAX_SAFE_INTEGER, reservedSeconds: 0, candidates, ...(reentry ? { reentry: reentry.order } : {}) });
+  return { items, need, firstLiveProjectId };
+}
+
+/** The day's budget: the learner's duration, never below what the reviews already started that day reserved. */
+export async function readDayReviewBudgetSeconds(client: Queryable, accountId: string, planDay: string, settings: ReviewPlanSettings): Promise<{ budgetSeconds: number; reservedSeconds: number }> {
+  const reserved = await client.query<{ reserved_seconds: number }>(
+    'SELECT reserved_seconds FROM learner_review_budgets WHERE account_id = $1 AND budget_day = $2::date', [accountId, planDay],
+  );
+  const reservedSeconds = Number(reserved.rows[0]?.reserved_seconds ?? 0);
+  return { budgetSeconds: Math.max(await readReviewBudgetSeconds(client, accountId, settings), reservedSeconds), reservedSeconds };
 }
 
 interface PlanRow { id: string; version: number; plan_day: string; time_zone: string; budget_seconds: number }
@@ -108,9 +182,19 @@ export async function readCurrentReviewPlanVersion(client: Queryable, accountId:
   return (await currentPlanRow(client, accountId))?.version ?? null;
 }
 
+/** The learner's published plan: its version, and its day, the one a start acts on. */
+export async function readCurrentReviewPlan(client: Queryable, accountId: string): Promise<{ version: number; planDay: string } | null> {
+  const current = await currentPlanRow(client, accountId);
+  return current ? { version: Number(current.version), planDay: current.plan_day } : null;
+}
+
 /**
  * Brings the learner's plan up to date with the current facts, in the caller's transaction: a new version only when the day, the budget
  * or the proposals change. Lock order: the learner, then the day's proposals; never a project row. Returns the current version.
+ *
+ * V07: the first plan computed after a significant pause records the return (one per last effective study activity, so a refresh, a
+ * retry, two tabs or a restart never record a second one) and always a version of its own, linked to it. The plans of that day are
+ * composed as the return's: one recall per concept, the prerequisites of the reference node first.
  */
 export async function ensureReviewPlanInTransaction(
   client: PoolClient,
@@ -118,25 +202,28 @@ export async function ensureReviewPlanInTransaction(
 ): Promise<number> {
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`review-plan:${input.accountId}`]);
   const { planDay, timeZone } = reviewPlanDay(input.now, null);
+  // A request that read the clock before a later day was published (one held before this lock at midnight) changes nothing: the plan
+  // never goes back a day, and an earlier day's proposals are never rewritten.
+  const published = await currentPlanRow(client, input.accountId);
+  if (published && published.plan_day > planDay) return Number(published.version);
   // A start claims its proposal with a row lock: waiting for it here makes the reads below see the review it started and its reservation.
   await client.query("SELECT id FROM reviews WHERE account_id = $1 AND plan_day = $2::date AND status = 'proposed' FOR UPDATE", [input.accountId, planDay]);
   const taken = new Set((await client.query<{ project_id: string }>(
-    "SELECT project_id FROM reviews WHERE account_id = $1 AND plan_day = $2::date AND status IN ('started', 'completed')", [input.accountId, planDay],
+    "SELECT project_id FROM reviews WHERE account_id = $1 AND plan_day = $2::date AND mode = 'ordinary' AND status IN ('started', 'completed')", [input.accountId, planDay],
   )).rows.map((row) => row.project_id));
-  const reserved = await client.query<{ reserved_seconds: number }>(
-    'SELECT reserved_seconds FROM learner_review_budgets WHERE account_id = $1 AND budget_day = $2::date', [input.accountId, planDay],
-  );
-  const reservedSeconds = Number(reserved.rows[0]?.reserved_seconds ?? 0);
   // Reviews already started that day cannot be undone: a shorter duration chosen afterwards leaves the day at what they hold.
-  const budgetSeconds = Math.max(await readReviewBudgetSeconds(client, input.accountId, input.settings), reservedSeconds);
+  const { budgetSeconds, reservedSeconds } = await readDayReviewBudgetSeconds(client, input.accountId, planDay, input.settings);
+  // A quick session or a continuation keeps the targets it still has ahead: the plan never offers them a second time.
+  const held = await heldReviewTargets(client, input.accountId, planDay);
   const projects = await client.query<{ id: string }>('SELECT id FROM projects WHERE account_id = $1 ORDER BY id', [input.accountId]);
   const candidates: ReviewPlanCandidate[] = [];
   for (const { id } of projects.rows) {
     // One review per project and day: once started, no reopening to chase a due date.
-    if (taken.has(id) || await isArchivedProject(client, id)) continue;
-    candidates.push(...await projectCandidates(client, id, input.now));
+    if (taken.has(id) || await isProjectArchived(client, id)) continue;
+    candidates.push(...(await projectCandidates(client, id, input.now)).filter((candidate) => !held.has(`${id}\u0000${candidate.targetId}`)));
   }
-  const composed = composeReviewPlan({ now: input.now, timeZone, budgetSeconds, reservedSeconds, candidates });
+  const reentry = await dayReentry(client, input, planDay);
+  const composed = composeReviewPlan({ now: input.now, timeZone, budgetSeconds, reservedSeconds, candidates, ...(reentry ? { reentry: reentry.order } : {}) });
   const proposals: { projectId: string; items: StoredReviewItem[] }[] = [];
   for (const { projectId, ...item } of composed.items) {
     const stored: StoredReviewItem = {
@@ -147,20 +234,35 @@ export async function ensureReviewPlanInTransaction(
     if (group) group.items.push(stored);
     else proposals.push({ projectId, items: [stored] });
   }
+  // A sampled priority target without a ready item: Exercises is asked once for it, after this transaction, under the project's lock.
+  // Recorded whether or not the version changes (a newly due target without an item leaves the proposals as they were).
+  const askSamples = async () => {
+    for (const sample of reentry ? composed.samplesWithoutItem : []) {
+      await client.query(
+        `INSERT INTO review_reentry_preparations (reentry_id, project_id, target_id, target_revision, level)
+         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
+        [reentry!.id, sample.projectId, sample.targetId, sample.targetRevision, sample.level],
+      );
+    }
+  };
 
   const current = await currentPlanRow(client, input.accountId);
-  if (current && current.plan_day === planDay && Number(current.budget_seconds) === budgetSeconds && current.time_zone === composed.timeZone) {
+  // A return always has a version of its own, even when its proposals equal the current ones.
+  if (!reentry?.isNew && current && current.plan_day === planDay && Number(current.budget_seconds) === budgetSeconds && current.time_zone === composed.timeZone) {
     const kept = await client.query<{ project_id: string; items: StoredReviewItem[] }>(
       "SELECT project_id, items FROM reviews WHERE plan_id = $1 AND status = 'proposed' ORDER BY rank", [current.id],
     );
     const fingerprint = (entries: readonly { projectId: string; items: readonly StoredReviewItem[] }[]) => JSON.stringify(entries.map(({ projectId, items }) => [
       projectId, items.map((item) => [item.targetId, item.targetRevision, item.conceptId, item.level, item.recallOnly, item.reason, item.estimatedDurationSeconds]),
     ]));
-    if (fingerprint(kept.rows.map((row) => ({ projectId: row.project_id, items: row.items }))) === fingerprint(proposals)) return Number(current.version);
+    if (fingerprint(kept.rows.map((row) => ({ projectId: row.project_id, items: row.items }))) === fingerprint(proposals)) {
+      await askSamples();
+      return Number(current.version);
+    }
   }
 
   const version = (current ? Number(current.version) : 0) + 1;
-  const trigger = !current || current.plan_day !== planDay ? 'new_day' : input.durationChanged ? 'duration_changed' : 'facts_changed';
+  const trigger = reentry?.isNew ? 'reentry' : !current || current.plan_day !== planDay ? 'new_day' : input.durationChanged ? 'duration_changed' : 'facts_changed';
   const planId = randomUUID();
   await client.query(
     `INSERT INTO review_plans (id, account_id, version, plan_day, time_zone, calculated_at, budget_seconds, available_seconds, rules_version, trigger, need)
@@ -177,22 +279,241 @@ export async function ensureReviewPlanInTransaction(
         proposal.items.reduce((sum, item) => sum + item.estimatedDurationSeconds, 0)],
     );
   }
+  if (reentry?.isNew) {
+    await client.query(
+      `INSERT INTO review_reentries (id, account_id, reference_activity_id, reference_activity_at, reference_project_id, reference_node_id, occurred_at, plan_id, plan_day)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date)`,
+      [reentry.id, input.accountId, reentry.activityId, reentry.activityAt, reentry.order.projectId, reentry.nodeId, input.now, planId, planDay],
+    );
+  }
+  await askSamples();
   return version;
+}
+
+interface DayReentry {
+  readonly id: string;
+  readonly isNew: boolean;
+  readonly activityId: string;
+  readonly activityAt: string;
+  readonly nodeId: string | null;
+  readonly order: ReviewReentryOrder;
+}
+
+/**
+ * The return that orders the day's plan: the one already recorded for this day, or a new one when the learner's last effective study
+ * activity is beyond the significant pause and no return answers it yet. Without any study it is a first access, never a return. The
+ * reference node is the roadmap concept of the activity's targets, when they name exactly one; its prerequisites come first.
+ */
+async function dayReentry(client: PoolClient, input: { readonly accountId: string; readonly now: Date; readonly settings: ReviewPlanSettings }, planDay: string): Promise<DayReentry | null> {
+  const day = await recordedDayReentry(client, input.accountId, planDay);
+  if (day) return day;
+  const activity = await readLastStudyActivity(client, input.accountId);
+  if (!activity || classifyPause(activity.occurredAt, input.now, input.settings.significantPauseHours) !== 'significant_pause') return null;
+  const answered = await client.query('SELECT 1 FROM review_reentries WHERE account_id = $1 AND reference_activity_id = $2', [input.accountId, activity.activityId]);
+  if (answered.rowCount) return null;
+  const nodeId = await activityNode(client, activity.projectId, activity.targetIds);
+  return {
+    id: randomUUID(), isNew: true, activityId: activity.activityId, activityAt: activity.occurredAt, nodeId,
+    order: { projectId: activity.projectId, prerequisiteConceptIds: await nodePrerequisites(client, activity.projectId, nodeId) },
+  };
+}
+
+/** The return already recorded for the learner's plan day, read only: it never records one. */
+async function recordedDayReentry(client: Queryable, accountId: string, planDay: string): Promise<DayReentry | null> {
+  const recorded = await client.query<{ id: string; reference_activity_id: string; reference_activity_at: Date; reference_project_id: string; reference_node_id: string | null }>(
+    `SELECT id, reference_activity_id, reference_activity_at, reference_project_id, reference_node_id FROM review_reentries
+     WHERE account_id = $1 AND plan_day = $2::date ORDER BY occurred_at DESC LIMIT 1`, [accountId, planDay],
+  );
+  const day = recorded.rows[0];
+  if (!day) return null;
+  return {
+    id: day.id, isNew: false, activityId: day.reference_activity_id, activityAt: day.reference_activity_at.toISOString(), nodeId: day.reference_node_id,
+    order: { projectId: day.reference_project_id, prerequisiteConceptIds: await nodePrerequisites(client, day.reference_project_id, day.reference_node_id) },
+  };
+}
+
+interface ApprovedRoadmap { concepts: { id: string; title: string; prerequisiteIds: string[] }[]; targets: { id: string; conceptId: string; revision: string; statement: string }[] }
+
+async function approvedRoadmap(client: Queryable, projectId: string): Promise<ApprovedRoadmap | null> {
+  const roadmap = await client.query<{ proposal: ApprovedRoadmap }>("SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'", [projectId]);
+  return roadmap.rows[0]?.proposal ?? null;
+}
+
+/** The roadmap concept the activity's targets belong to, when they name exactly one in the approved roadmap; otherwise none. */
+async function activityNode(client: Queryable, projectId: string, targetIds: readonly string[]): Promise<string | null> {
+  const roadmap = await approvedRoadmap(client, projectId);
+  const concepts = new Set((roadmap?.targets ?? []).filter((target) => targetIds.includes(target.id)).map((target) => target.conceptId));
+  return concepts.size === 1 ? [...concepts][0]! : null;
+}
+
+/** An archived project is out of every plan (R14): its node orders nothing. */
+async function nodePrerequisites(client: Queryable, projectId: string, nodeId: string | null): Promise<string[]> {
+  if (nodeId === null || await isProjectArchived(client, projectId)) return [];
+  return conceptPrerequisites((await approvedRoadmap(client, projectId))?.concepts ?? [], nodeId);
 }
 
 export async function ensureReviewPlan(pool: Pool, input: { readonly accountId: string; readonly now: Date; readonly settings: ReviewPlanSettings }): Promise<number> {
   const client = await pool.connect();
+  let version: number;
   try {
     await client.query('BEGIN');
-    const version = await ensureReviewPlanInTransaction(client, input);
+    version = await ensureReviewPlanInTransaction(client, input);
     await client.query('COMMIT');
-    return version;
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
   } finally {
     client.release();
   }
+  await publishReviewPlanFacts(pool, input.accountId, input.now);
+  return version;
+}
+
+interface PlanToPublish { id: string; version: number; plan_day: string; calculated_at: Date; time_zone: string; budget_seconds: number; trigger: string; reentry_id: string | null }
+
+/**
+ * The persistent fact of every plan version, in the history of each project it concerns: the projects it proposes reviews for, with
+ * their proposed targets and estimates, and the projects whose proposal of the day it removes, with an empty share. Each fact carries
+ * the version, its day, the budget and the time zone. It is appended under the project's lock, after the plan transaction (which never
+ * takes a project row), and once per version and project. A version is marked published once every project it concerns has its fact,
+ * so any later read, on any later day, completes what a stop left. V07: a return's fact comes first, and the samples it left without a
+ * ready item are asked of Exercises.
+ */
+export async function publishReviewPlanFacts(pool: Pool, accountId: string, now: Date): Promise<void> {
+  await publishReentries(pool, accountId, now);
+  await requestReentryPreparations(pool, accountId, now);
+  const pending = await pool.query<PlanToPublish>(
+    `SELECT p.id, p.version, p.plan_day::text AS plan_day, p.calculated_at, p.time_zone, p.budget_seconds, p.trigger, r.id AS reentry_id
+     FROM review_plans p LEFT JOIN review_reentries r ON r.plan_id = p.id
+     WHERE p.account_id = $1 AND p.facts_published_at IS NULL ORDER BY p.version`, [accountId],
+  );
+  for (const plan of pending.rows) {
+    const shares = await pool.query<{ project_id: string; items: StoredReviewItem[]; estimated_seconds: number }>(
+      `SELECT r.project_id, r.items, r.estimated_seconds FROM reviews r WHERE r.plan_id = $1 AND r.mode = 'ordinary'
+       UNION ALL
+       SELECT before.project_id, '[]'::jsonb, 0 FROM reviews before JOIN review_plans previous ON previous.id = before.plan_id
+       WHERE previous.account_id = $2 AND previous.version = $3 - 1 AND previous.plan_day = $4::date AND before.mode = 'ordinary' AND before.status = 'superseded'
+         AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.plan_id = $1 AND r.project_id = before.project_id)
+       ORDER BY 1`, [plan.id, accountId, Number(plan.version), plan.plan_day],
+    );
+    for (const share of shares.rows) await publishPlanShare(pool, plan, share.project_id, share.items, Number(share.estimated_seconds));
+    await pool.query('UPDATE review_plans SET facts_published_at = $2 WHERE id = $1 AND facts_published_at IS NULL', [plan.id, now]);
+  }
+}
+
+async function publishPlanShare(pool: Pool, plan: PlanToPublish, projectId: string, items: readonly StoredReviewItem[], estimatedSeconds: number): Promise<void> {
+  const published = "SELECT 1 FROM project_events WHERE project_id = $1 AND event_type = 'review_plan_versioned' AND refs->>'planId' = $2";
+  if ((await pool.query(published, [projectId, plan.id])).rowCount) return;
+  // An archived project announces nothing more (R14): its share of a later plan is never published.
+  await underLiveProject(pool, projectId, async (client) => {
+    if ((await client.query(published, [projectId, plan.id])).rowCount) return;
+    await appendProjectEvent(client, {
+      projectId, type: 'review_plan_versioned', now: plan.calculated_at, refs: { projectId, planId: plan.id },
+      data: {
+        version: Number(plan.version), planDay: plan.plan_day, calculatedAt: plan.calculated_at.toISOString(), budgetSeconds: Number(plan.budget_seconds), timeZone: plan.time_zone,
+        trigger: plan.trigger, ...(plan.reentry_id ? { reentryEventId: plan.reentry_id } : {}), estimatedSeconds, items: items.map(publicItem),
+      },
+    });
+  });
+}
+
+/** Runs `body` under the project's row lock; an archived or erased project takes no fact (R14). Returns whether the body ran. */
+async function underLiveProject(pool: Pool, projectId: string, body: (client: PoolClient) => Promise<void>): Promise<boolean> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    if (!(await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [projectId])).rowCount || await isProjectArchived(client, projectId)) {
+      await client.query('ROLLBACK');
+      return false;
+    }
+    await body(client);
+    await client.query('COMMIT');
+    return true;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * V07: the fact `review_reentry_recorded`, once per return, in the log of the project of the last effective study activity. A return of
+ * an archived project is recorded without a fact (R14). Only returns recorded by V07 exist, so nothing earlier is published afterwards.
+ */
+async function publishReentries(pool: Pool, accountId: string, now: Date): Promise<void> {
+  const pending = await pool.query<{ id: string; reference_activity_id: string; reference_project_id: string; reference_node_id: string | null; occurred_at: Date; version: number; plan_day: string }>(
+    `SELECT r.id, r.reference_activity_id, r.reference_project_id, r.reference_node_id, r.occurred_at, p.version, r.plan_day::text AS plan_day
+     FROM review_reentries r JOIN review_plans p ON p.id = r.plan_id
+     WHERE r.account_id = $1 AND r.facts_published_at IS NULL ORDER BY r.occurred_at`, [accountId],
+  );
+  for (const reentry of pending.rows) {
+    const projectId = reentry.reference_project_id;
+    await underLiveProject(pool, projectId, async (client) => {
+      if ((await client.query("SELECT 1 FROM project_events WHERE project_id = $1 AND event_type = 'review_reentry_recorded' AND refs->>'reentryId' = $2", [projectId, reentry.id])).rowCount) return;
+      await appendProjectEvent(client, {
+        projectId, type: 'review_reentry_recorded', now: reentry.occurred_at, refs: { projectId, reentryId: reentry.id },
+        data: {
+          eventId: reentry.id, occurredAt: reentry.occurred_at.toISOString(), referenceActivityId: reentry.reference_activity_id,
+          referenceProjectId: projectId, referenceNodeId: reentry.reference_node_id, planVersion: Number(reentry.version), planDay: reentry.plan_day,
+        },
+      });
+    });
+    await pool.query('UPDATE review_reentries SET facts_published_at = $2 WHERE id = $1 AND facts_published_at IS NULL', [reentry.id, now]);
+  }
+}
+
+/**
+ * V07: the sampled priority targets of the day's return that no ready item served are asked of Exercises once each, as interactive
+ * work on the real path of generation and validation. A hold or a failure of an earlier request refuses a new one
+ * (`requestExercisePreparation`), and the plan never asks twice: waiting, unavailability, `hold` or a failure produce no outcome.
+ * Requests of an earlier day are dropped: that return's plan is over.
+ */
+async function requestReentryPreparations(pool: Pool, accountId: string, now: Date): Promise<void> {
+  const { planDay } = reviewPlanDay(now, null);
+  await pool.query(
+    `UPDATE review_reentry_preparations q SET requested_at = $3 FROM review_reentries r
+     WHERE r.id = q.reentry_id AND r.account_id = $1 AND r.plan_day < $2::date AND q.requested_at IS NULL`, [accountId, planDay, now],
+  );
+  const pending = await pool.query<{ reentry_id: string; project_id: string; target_id: string; target_revision: string; level: 1 | 2 | 3 }>(
+    `SELECT q.reentry_id, q.project_id, q.target_id, q.target_revision, q.level FROM review_reentry_preparations q JOIN review_reentries r ON r.id = q.reentry_id
+     WHERE r.account_id = $1 AND r.plan_day = $2::date AND q.requested_at IS NULL ORDER BY q.project_id, q.target_id`, [accountId, planDay],
+  );
+  for (const sample of pending.rows) {
+    const key = [sample.reentry_id, sample.project_id, sample.target_id, sample.target_revision, sample.level];
+    const mark = 'UPDATE review_reentry_preparations SET work_id = $6, requested_at = $7 WHERE reentry_id = $1 AND project_id = $2 AND target_id = $3 AND target_revision = $4 AND level = $5 AND requested_at IS NULL';
+    const ran = await underLiveProject(pool, sample.project_id, async (client) => {
+      const locked = await client.query(`SELECT 1 FROM review_reentry_preparations WHERE reentry_id = $1 AND project_id = $2 AND target_id = $3 AND target_revision = $4 AND level = $5 AND requested_at IS NULL FOR UPDATE`, key);
+      if (!locked.rowCount) return;
+      const roadmap = await client.query<{ version: number; proposal: ApprovedRoadmap }>("SELECT version, proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'", [sample.project_id]);
+      const target = roadmap.rows[0]?.proposal.targets.find((entry) => entry.id === sample.target_id && entry.revision === sample.target_revision);
+      // E18: a target held for review gets no automatic preparation, and the plan's request is automatic (no learner is waiting on it).
+      const underReview = await isTargetUnderReview(client, { projectId: sample.project_id, targetId: sample.target_id, targetRevision: sample.target_revision, level: sample.level });
+      const commandId = randomUUID();
+      const workId = target && !underReview
+        ? await requestExercisePreparation(client, {
+          accountId, projectId: sample.project_id, commandId, now, target: { id: target.id, revision: target.revision, statement: target.statement },
+          level: sample.level, roadmapVersion: Number(roadmap.rows[0]!.version), priority: 'interactive',
+        })
+        : null;
+      // Only work this request created is linked to the return: a preparation the learner already started (and promoted here) keeps
+      // its learner command as the cause of its facts.
+      const own = workId ? (await client.query('SELECT 1 FROM work_items WHERE id = $1 AND command_id = $2', [workId, commandId])).rowCount === 1 : false;
+      await client.query(mark, [...key, own ? workId : null, now]);
+    });
+    if (!ran) await pool.query(mark, [...key, null, now]);
+  }
+}
+
+/** Read-only lookup, safe under the project lock; callers refresh the plan before opening that transaction. */
+export async function hasPlannedReview(client: Queryable, accountId: string, now: Date): Promise<boolean> {
+  const { planDay } = reviewPlanDay(now, null);
+  const proposed = await client.query(
+    `SELECT 1 FROM reviews r JOIN review_plans p ON p.id=r.plan_id
+     WHERE p.account_id=$1 AND p.version=(SELECT max(version) FROM review_plans WHERE account_id=$1)
+       AND p.plan_day=$2::date AND r.mode='ordinary' AND r.status='proposed' LIMIT 1`, [accountId, planDay],
+  );
+  return proposed.rowCount === 1;
 }
 
 const publicItem = (item: StoredReviewItem) => ({
@@ -201,8 +522,26 @@ const publicItem = (item: StoredReviewItem) => ({
 });
 export { publicItem as publicReviewItem };
 
-/** The learner's current plan: the day's started and completed reviews, then the current proposals in queue order. */
-export async function readReviewPlanView(client: Queryable, accountId: string): Promise<Record<string, unknown> | null> {
+/**
+ * The learner's current plan: the day's started and completed reviews, then the current proposals in queue order. Version and proposals
+ * come from one snapshot of the database: a plan published meanwhile never pairs a version with another version's proposals.
+ */
+export async function readReviewPlanView(pool: Pool, accountId: string, now: Date): Promise<Record<string, unknown> | null> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const view = await planView(client, accountId, now);
+    await client.query('COMMIT');
+    return view;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function planView(client: PoolClient, accountId: string, now: Date): Promise<Record<string, unknown> | null> {
   const plan = await client.query<{ id: string; version: number; plan_day: string; time_zone: string; calculated_at: Date; budget_seconds: number }>(
     'SELECT id, version, plan_day::text AS plan_day, time_zone, calculated_at, budget_seconds FROM review_plans WHERE account_id = $1 ORDER BY version DESC LIMIT 1', [accountId],
   );
@@ -210,13 +549,13 @@ export async function readReviewPlanView(client: Queryable, accountId: string): 
   if (!current) return null;
   const reviews = await client.query<{ id: string; project_id: string; status: 'proposed' | 'started' | 'completed'; items: StoredReviewItem[]; estimated_seconds: number }>(
     `SELECT id, project_id, status, items, estimated_seconds FROM reviews
-     WHERE account_id = $1 AND plan_day = $2::date AND (status IN ('started', 'completed') OR (plan_id = $3 AND status = 'proposed'))
+     WHERE account_id = $1 AND plan_day = $2::date AND mode = 'ordinary' AND (status IN ('started', 'completed') OR (plan_id = $3 AND status = 'proposed'))
      ORDER BY CASE WHEN status = 'proposed' THEN 1 ELSE 0 END, started_at NULLS LAST, rank, id`,
     [accountId, current.plan_day, current.id],
   );
   const projects = [];
   for (const review of reviews.rows) {
-    if (await isArchivedProject(client, review.project_id)) continue;
+    if (await isProjectArchived(client, review.project_id)) continue;
     projects.push({
       projectId: review.project_id,
       reviewId: review.id,
@@ -224,6 +563,27 @@ export async function readReviewPlanView(client: Queryable, accountId: string): 
       estimatedSeconds: Number(review.estimated_seconds),
       items: review.items.map(publicItem),
     });
+  }
+  // The sessions of the day, whatever their mode, stay apart from the plan: the quick session and a continuation have no share of it.
+  const started = await client.query<{ id: string; project_id: string; status: string; position: number; items: StoredReviewItem[]; session_id: string; estimated_seconds: number }>(
+    "SELECT id, project_id, status, position, items, session_id, estimated_seconds FROM reviews WHERE account_id = $1 AND plan_day = $2::date AND status IN ('started', 'completed') AND session_id IS NOT NULL ORDER BY started_at, id", [accountId, current.plan_day],
+  );
+  const sessions = [];
+  let openQuickProjectId: string | null = null;
+  for (const review of started.rows) {
+    if (await isProjectArchived(client, review.project_id)) continue;
+    const summary = await reviewSessionSummary(client, review.id);
+    if (!summary) continue;
+    // V05: the offer that stands before the session's next trial, as of `now`.
+    sessions.push({ ...summary, explainAgain: await reviewExplainAgain(client, review, now) });
+    if (summary.mode === 'quick' && summary.status === 'active') openQuickProjectId ??= review.project_id;
+  }
+  // The queue as it is now, in the day's order (a return's on its day): the head project for the quick session, and why an empty plan is empty.
+  const queue = !openQuickProjectId || projects.length === 0 ? await readReviewQueue(client, accountId, now, 'any', true) : null;
+  const quickReviewProjectId = openQuickProjectId ?? queue!.items[0]?.projectId ?? queue!.firstLiveProjectId;
+  let emptyReason: 'queue_empty' | 'over_budget' | 'no_exercises' | null = null;
+  if (queue && projects.length === 0) {
+    emptyReason = queue.items.length > 0 ? 'over_budget' : queue.need.some((entry) => !entry.plannable) ? 'no_exercises' : 'queue_empty';
   }
   return {
     version: Number(current.version),
@@ -233,18 +593,48 @@ export async function readReviewPlanView(client: Queryable, accountId: string): 
     timeZone: current.time_zone,
     totalEstimatedSeconds: projects.reduce((sum, project) => sum + project.estimatedSeconds, 0),
     projects,
+    emptyReason,
+    quickReviewAvailable: quickReviewProjectId !== null,
+    quickReviewProjectId,
+    sessions,
+    reentry: await planReentry(client, accountId, current.plan_day, projects),
+  };
+}
+
+/**
+ * V07: the return that ordered the day's plan, as the ordinary view may say it: no label of its own, only the reason of the order,
+ * «Partendo da ciò che serve per Join.», when the plan does start from the prerequisites of the reference node. A return whose project
+ * is archived no longer explains anything (R14).
+ */
+async function planReentry(client: PoolClient, accountId: string, planDay: string, projects: readonly { projectId: string; items: readonly { conceptId: string }[] }[]): Promise<Record<string, unknown> | null> {
+  const recorded = await client.query<{ id: string; occurred_at: Date; reference_project_id: string; reference_node_id: string | null }>(
+    `SELECT id, occurred_at, reference_project_id, reference_node_id FROM review_reentries
+     WHERE account_id = $1 AND plan_day = $2::date ORDER BY occurred_at DESC LIMIT 1`, [accountId, planDay],
+  );
+  const reentry = recorded.rows[0];
+  if (!reentry || await isProjectArchived(client, reentry.reference_project_id)) return null;
+  const roadmap = await approvedRoadmap(client, reentry.reference_project_id);
+  const node = roadmap?.concepts.find((concept) => concept.id === reentry.reference_node_id);
+  const prerequisites = node ? new Set(conceptPrerequisites(roadmap!.concepts, node.id)) : new Set<string>();
+  const startsFromThem = projects.some((project) => project.projectId === reentry.reference_project_id && project.items.some((item) => prerequisites.has(item.conceptId)));
+  return {
+    eventId: reentry.id,
+    occurredAt: reentry.occurred_at.toISOString(),
+    referenceProjectId: reentry.reference_project_id,
+    referenceNodeId: reentry.reference_node_id,
+    orderReason: node && startsFromThem ? `Partendo da ciò che serve per ${node.title}.` : null,
   };
 }
 
 /**
  * Runs a command of the learner that belongs to no project, once per commandId: a retry replays the receipt, another payload under the
- * same commandId is refused. The commandId is shared with the project commands.
+ * same commandId is refused. The commandId is shared with the project commands. A refusal of the body leaves nothing behind.
  */
-async function runLearnerCommand(
+export async function runLearnerCommand<R, F extends { readonly kind: string } = never>(
   pool: Pool,
   input: { readonly accountId: string; readonly commandId: string; readonly commandType: string; readonly payload: Record<string, unknown>; readonly now: Date },
-  body: (client: PoolClient) => Promise<Extract<LearnerCommandOutcome, { kind: 'completed' }>>,
-): Promise<LearnerCommandOutcome> {
+  body: (client: PoolClient) => Promise<{ readonly kind: 'completed'; readonly receipt: R } | F>,
+): Promise<LearnerCommandResult<R, F>> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -256,7 +646,7 @@ async function runLearnerCommand(
       return { kind: 'account_blocked', error: !account || account.deactivated_at ? 'account_deactivated' : 'password_change_required' };
     }
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`assessment-command:${input.accountId}:${input.commandId}`]);
-    const prior = await client.query<{ command_type: string; payload: Record<string, unknown>; receipt: Extract<LearnerCommandOutcome, { kind: 'completed' }>['receipt'] }>(
+    const prior = await client.query<{ command_type: string; payload: Record<string, unknown>; receipt: R }>(
       'SELECT command_type, payload, receipt FROM learner_commands WHERE account_id = $1 AND command_id = $2', [input.accountId, input.commandId],
     );
     const usedByProject = await client.query('SELECT 1 FROM commands WHERE account_id = $1 AND command_id = $2', [input.accountId, input.commandId]);
@@ -268,13 +658,18 @@ async function runLearnerCommand(
         : { kind: 'command_id_reused' };
     }
     const outcome = await body(client);
+    if (outcome.kind !== 'completed') {
+      await client.query('ROLLBACK');
+      return outcome;
+    }
+    const completed = outcome as { readonly kind: 'completed'; readonly receipt: R };
     await client.query(
       `INSERT INTO learner_commands (account_id, command_id, command_type, payload, receipt, completed_at)
        VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6)`,
-      [input.accountId, input.commandId, input.commandType, JSON.stringify(input.payload), JSON.stringify(outcome.receipt), input.now],
+      [input.accountId, input.commandId, input.commandType, JSON.stringify(input.payload), JSON.stringify(completed.receipt), input.now],
     );
     await client.query('COMMIT');
-    return outcome;
+    return completed;
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -288,7 +683,7 @@ export async function setReviewDuration(
   pool: Pool,
   input: { readonly accountId: string; readonly commandId: string; readonly minutes: number; readonly now: Date; readonly settings: ReviewPlanSettings },
 ): Promise<LearnerCommandOutcome> {
-  return runLearnerCommand(pool, { ...input, commandType: 'set_review_duration', payload: { minutes: input.minutes } }, async (client) => {
+  return runLearnerCommand<Extract<LearnerCommandOutcome, { kind: 'completed' }>['receipt']>(pool, { ...input, commandType: 'set_review_duration', payload: { minutes: input.minutes } }, async (client) => {
     await client.query(
       `INSERT INTO learner_review_preferences (account_id, duration_minutes, updated_at) VALUES ($1, $2, $3)
        ON CONFLICT (account_id) DO UPDATE SET duration_minutes = EXCLUDED.duration_minutes, updated_at = EXCLUDED.updated_at`,
@@ -296,5 +691,43 @@ export async function setReviewDuration(
     );
     const planVersion = await ensureReviewPlanInTransaction(client, { accountId: input.accountId, now: input.now, settings: input.settings, durationChanged: true });
     return { kind: 'completed', receipt: { status: 'completed', commandId: input.commandId, planVersion, completedAt: input.now.toISOString() } };
+  }).then(async (outcome) => {
+    if (outcome.kind === 'completed') await publishReviewPlanFacts(pool, input.accountId, input.now);
+    return outcome;
   });
 }
+
+const OVER_BUDGET_NOTICE = 'Questa prosecuzione supera il tempo di review di oggi: la scelgo io, non è parte del piano.';
+
+/**
+ * One review session as the plan lists it and its start fact records it: the mode, the time it was given and the one it was estimated,
+ * the targets and the review rows. The ordinary plan, the quick session and a voluntary continuation stay distinct.
+ */
+export async function reviewSessionSummary(client: Queryable, reviewId: string): Promise<Record<string, unknown> | null> {
+  const row = (await client.query<{
+    id: string; project_id: string; mode: 'ordinary' | 'quick' | 'voluntary'; status: string; items: StoredReviewItem[]; estimated_seconds: number; session_id: string;
+    started_at: Date; budget_seconds: number; budget_exceeded: boolean; parent_session_id: string | null;
+  }>(
+    `SELECT r.id, r.project_id, r.mode, r.status, r.items, r.estimated_seconds, r.session_id, r.started_at, r.budget_exceeded,
+            COALESCE(r.budget_seconds, p.budget_seconds) AS budget_seconds,
+            (SELECT parent.session_id FROM reviews parent WHERE parent.id = r.parent_review_id) AS parent_session_id
+     FROM reviews r JOIN review_plans p ON p.id = r.plan_id
+     WHERE r.id = $1 AND r.session_id IS NOT NULL AND r.status IN ('started', 'completed')`, [reviewId],
+  )).rows[0];
+  if (!row) return null;
+  return {
+    sessionId: row.session_id,
+    projectId: row.project_id,
+    mode: row.mode,
+    status: row.status === 'completed' ? 'completed' : 'active',
+    budgetSeconds: Number(row.budget_seconds),
+    estimatedDurationSeconds: Number(row.estimated_seconds),
+    budgetExceeded: row.budget_exceeded,
+    budgetNotice: row.budget_exceeded ? OVER_BUDGET_NOTICE : null,
+    targetIds: row.items.map((item) => item.targetId),
+    reviewIds: [row.id],
+    startedAt: row.started_at.toISOString(),
+    ...(row.parent_session_id ? { parentSessionId: row.parent_session_id } : {}),
+  };
+}
+

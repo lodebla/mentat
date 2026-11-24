@@ -18,8 +18,12 @@ export interface ArtifactValidation {
 }
 export class ArtifactControlUnavailableError extends Error {}
 
-/** A fresh, resource-limited process per check also ensures a crash cannot poison the next check. */
-export function validateStaticArtifactInChild(source: string, type: 'diagram' | 'chart' | 'interactive_chart'): Promise<ArtifactValidation> {
+/**
+ * A fresh, resource-limited process per check also ensures a crash cannot poison the next check. With `dataEmbeddedFromSource`
+ * the inline values are the copy downloaded from `dataSource`: the limit on rows written by hand no longer applies to them,
+ * every other limit does (the caller checks the generator's own rows before embedding).
+ */
+export function validateStaticArtifactInChild(source: string, type: 'diagram' | 'chart' | 'interactive_chart', options: { dataEmbeddedFromSource?: boolean } = {}): Promise<ArtifactValidation> {
   const configuration = readLimits();
   const limits = configuration.diagram;
   if (type === 'diagram') {
@@ -28,7 +32,7 @@ export function validateStaticArtifactInChild(source: string, type: 'diagram' | 
   } else {
     let spec: unknown;
     try { spec = JSON.parse(source); } catch { return Promise.reject(new Error('invalid_chart_json')); }
-    const checked = checkChartRules({ kind: type, spec }, configuration.chart);
+    const checked = checkChartRules({ kind: type, spec, dataEmbeddedFromSource: options.dataEmbeddedFromSource === true }, configuration.chart);
     if (!checked.ok) return Promise.reject(new Error(checked.issues.map((issue) => issue.code).join(', ')));
   }
   const { promise, resolve, reject } = Promise.withResolvers<ArtifactValidation>();
@@ -52,7 +56,8 @@ export function validateStaticArtifactInChild(source: string, type: 'diagram' | 
   child.on('message', (message: unknown) => {
     if (message && typeof message === 'object' && 'ready' in message && message.ready === true) {
       ready = true;
-      child.send({ source, type, limits, chartLimits: configuration.chart, maxCalculatedRows: configuration.chartMaxCalculatedRows }, (error) => { if (error) finish(error); });
+      const chartLimits = options.dataEmbeddedFromSource ? { ...configuration.chart, maxWrittenRows: configuration.chart.maxRows } : configuration.chart;
+      child.send({ source, type, limits, chartLimits, maxCalculatedRows: configuration.chartMaxCalculatedRows }, (error) => { if (error) finish(error); });
     } else if (message && typeof message === 'object' && 'svg' in message && typeof message.svg === 'string' && 'states' in message && typeof message.states === 'number' && 'parseMs' in message && typeof message.parseMs === 'number' && 'renderMs' in message && typeof message.renderMs === 'number') {
       finish(null, message as ArtifactValidation);
     } else {

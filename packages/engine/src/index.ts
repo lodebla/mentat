@@ -1,12 +1,17 @@
 export { fixedClock, systemClock } from './clock';
 export type { Clock } from './clock';
+export { decideExplainAgain } from './explain-again';
+export type { ExplainAgainDecision, ExplainAgainInput, TrialSource } from './explain-again';
 export { orderReviewQueue, planReviewQueue, planWithinBudget } from './budget';
 export type { BudgetCandidate, BudgetPlan, OrderedReviewCandidate, ReviewQueueCandidate } from './budget';
-export { composeReviewPlan, DEFAULT_REVIEW_DURATION_MINUTES, REVIEW_PLAN_RULES_VERSION, reviewPlanDay } from './review-plan';
-export type { ComposedReviewPlan, ComposeReviewPlanInput, ReviewNeedFact, ReviewPlanCandidate, ReviewPlanItem, ReviewReason } from './review-plan';
-export { calculateReturnPlan, RETURN_PLAN_VERSION } from './pause';
+export { composeReviewPlan, conceptPrerequisites, DEFAULT_REVIEW_DURATION_MINUTES, QUICK_REVIEW_SECONDS, REENTRY_SAMPLE_SECONDS, REVIEW_PLAN_RULES_VERSION, reviewPlanDay, selectContinuationReview, selectQuickReview } from './review-plan';
+export type { ComposedReviewPlan, ComposeReviewPlanInput, ReviewNeedFact, ReviewPlanCandidate, ReviewPlanItem, ReviewReason, ReviewReentryOrder, ReviewSampleWithoutItem, ReviewSelection } from './review-plan';
+export { reviewConversationScope } from './review-conversation';
+export type { PrerequisiteToRevisit, ReviewConversationInput, ReviewConversationScope } from './review-conversation';
+export { calculateReturnPlan, classifyPause, RETURN_PLAN_VERSION } from './pause';
 export type {
   CalculateReturnPlanInput,
+  PauseState,
   ReturnPlanDecision,
   ReturnPlanTargetReason,
 } from './pause';
@@ -95,7 +100,7 @@ export { attachmentPlaceholder, planCompaction, renderSummaryText, summaryProse 
 export type { CompactionEntry, RelevanceNote, SummaryAttachment, SummaryAttachmentStatus, SummaryKind } from './context-summary';
 export { historyExcerpt, searchTerms } from './history-search';
 export { compareRepositoryCodeRef, validateRepositoryCodeRef } from './repository-references';
-export type { CodeRef, CodeRefComparison, CodeRefValidation } from './repository-references';
+export type { CodeRef, CodeRefComparison, CodeRefValidation, RepositoryReferenceSnapshot } from './repository-references';
 export { calculateRoadmapPatch, performanceConcepts, renewCodeLinkedTargets, validateRoadmap } from './roadmap';
 export { layoutRoadmapMap } from './roadmap-map';
 export type { MapConcept } from './roadmap-map';
@@ -257,8 +262,9 @@ export type {
   TutorTurnMode,
   TutorTurnState,
 } from './tutor-turn';
-export { decideReminder, DEFAULT_REMINDER_LIMITS } from './reminders';
-export type { ReminderChannel, ReminderDecision, ReminderInput, ReminderLimits } from './reminders';
+export { isExplicitNextNodeRequest, isExplicitSessionChangeRequest, recommendedNextNodes } from './tutor-next';
+export { decideReminder, DEFAULT_REMINDER_LIMITS, reminderMessage } from './reminders';
+export type { ReminderChannel, ReminderDecision, ReminderInput, ReminderLimits, ReminderMessageInput } from './reminders';
 export { aggregateCosts, costOfInvocation } from './invocation-cost';
 export type { CatalogPrice, CostAggregate, CostProvenance, InvocationCost, InvocationCostInput, TokenUsage } from './invocation-cost';
 export { memoryChronology, RETENTION_WINDOWS } from './retention';
@@ -280,3 +286,9 @@ export type { AdherenceReading, CoverageReading, HistoricalPlanDay, Rate, Return
 export { diagnosticMeasurement, DiagnosticMeasurementSchema } from './diagnostics';
 export type { DiagnosticMeasurement } from './diagnostics';
 export { TECHNICAL_RETENTION_MS } from './technical-retention';
+export { artifactCheckOf, operationalCode, summariseLatency } from './operations';
+export type { ArtifactCheckReading, LatencySummary } from './operations';
+export { isMinorBirthYear, telemetryConsent } from './telemetry-consent';
+export type { TelemetryConsent, TelemetryConsentInput, TelemetryDecisionState } from './telemetry-consent';
+export { minimizePersonalData, minimizePersonalDataIn } from './personal-data';
+export type { PersonalDataOptions } from './personal-data';

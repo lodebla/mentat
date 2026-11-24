@@ -2,10 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { appendProjectEvent, buildExerciseView, runCommand, storeCommand, type CommandOutcome } from './assessment';
+import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import type { CodeCitation } from '@mentat/contract';
-import { DEFAULT_ATTACHMENT_LIMITS, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
+import { DEFAULT_ATTACHMENT_LIMITS, isExplicitSessionChangeRequest, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
 import { isArchivedNode } from './learning-progress';
+import { reviewTrialOpen } from './review-explain-again';
+import { ARTIFACT_CONTENT_VERSION } from './tutor-artifact-reuse';
+import { artifactDataView, ARTIFACT_DATA_COLUMNS, ARTIFACT_DATA_REFRESH_JOIN, type ArtifactDataColumns } from './artifact-data';
 
 type Queryable = Pool | PoolClient;
 
@@ -71,7 +75,9 @@ const OPEN_QUESTION = `a.author = 'tutor' AND a.action = 'ask' AND NOT a.interru
   AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.reply_to_entry_id = a.id)
   AND (s.status <> 'active'
     OR EXISTS (SELECT 1 FROM tutor_resumptions u WHERE u.session_id = a.session_id AND u.seq > a.seq)
-    OR EXISTS (SELECT 1 FROM tutor_entries t WHERE t.session_id = a.session_id AND t.author = 'tutor' AND NOT t.interrupted AND t.seq > a.seq))`;
+    OR EXISTS (SELECT 1 FROM tutor_entries t WHERE t.session_id = a.session_id AND t.author = 'tutor' AND NOT t.interrupted AND t.seq > a.seq)
+    OR EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=a.project_id AND e.session_id=a.session_id
+      AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq > a.seq))`;
 
 /** What of the log to read: all of it (the Tutor's own context), or one page of it, ending before the entry with sequence `before`. */
 export type ConversationWindow = 'all' | { readonly before?: number; readonly limit?: number };
@@ -108,40 +114,59 @@ export async function readConversation(client: Queryable, projectId: string, req
   const reads = sessionId ? await client.query<{ id: string; read_sources: string[] }>(
     "SELECT id, read_sources FROM tutor_turns WHERE session_id=$1 AND jsonb_array_length(read_sources)>0 ORDER BY started_at, id", [sessionId],
   ) : { rows: [] };
-  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; retired_at: Date | null; replaces_artifact_id: string | null; reason: string | null; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null }>(
+  const reuses = sessionId ? await client.query<{ entry_id: string; static_id: string | null; block_id: string | null }>(
+    'SELECT entry_id, static_id, block_id FROM tutor_artifact_reuses WHERE entry_id=ANY($1::uuid[])', [entryIds],
+  ) : { rows: [] };
+  const reusedByEntry = new Map(reuses.rows.map((reuse) => [reuse.entry_id, reuse]));
+  const reusedStatic = reuses.rows.flatMap(({ static_id }) => static_id ? [static_id] : []);
+  const reusedBlocks = reuses.rows.flatMap(({ block_id }) => block_id ? [block_id] : []);
+  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; retired_at: Date | null; replaces_artifact_id: string | null; reason: string | null; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null; outcome: string | null } & ArtifactDataColumns>(
     `SELECT s.id, s.entry_id, s.type, s.status, s.retired_at, s.replaces_artifact_id, s.reason, s.source, s.svg, s.semantic_summary, s.citations,
-            s.block_id, s.step_index, s.fixed_fallback, s.controls, s.sampled_states, e.value, e.version
-     FROM static_artifacts s LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE chart_id=s.id ORDER BY version DESC LIMIT 1) e ON true
-     WHERE s.session_id=$1 AND s.entry_id = ANY($2::uuid[]) AND (NOT $3::boolean OR s.retired_at IS NULL)
-     ORDER BY s.reveal_index, s.retired_at NULLS LAST, s.id`, [sessionId, entryIds, window === 'all'],
+            s.block_id, s.step_index, s.fixed_fallback, s.controls, s.sampled_states, e.value, e.version, o.kind AS outcome,
+            ${ARTIFACT_DATA_COLUMNS}
+     FROM static_artifacts s
+     LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE chart_id=s.id AND kind='controls_set' ORDER BY version DESC LIMIT 1) e ON true
+     LEFT JOIN LATERAL (SELECT kind FROM artifact_events WHERE chart_id=s.id AND kind IN ('report','browser_failure') ORDER BY version DESC LIMIT 1) o ON true
+     ${ARTIFACT_DATA_REFRESH_JOIN}
+     WHERE ((s.session_id=$1 AND s.entry_id=ANY($2::uuid[])) OR s.id=ANY($4::uuid[]) OR s.block_id=ANY($5::uuid[]))
+       AND (NOT $3::boolean OR s.retired_at IS NULL)
+     ORDER BY s.reveal_index, s.retired_at NULLS LAST, s.id`, [sessionId, entryIds, window === 'all', reusedStatic, reusedBlocks],
   ) : { rows: [] };
   const view = (artifact: (typeof artifacts.rows)[number]) => {
     const ready = artifact.status === 'ready';
-    const interactive = artifact.type === 'interactive_chart' && ready && !artifact.fixed_fallback && !artifact.retired_at;
+    const active = ready && !artifact.outcome;
+    const interactive = artifact.type === 'interactive_chart' && active && !artifact.fixed_fallback && !artifact.retired_at;
     return {
-      artifactId: artifact.id, type: ready && artifact.fixed_fallback ? 'chart' : artifact.type, status: artifact.retired_at ? 'retired' : artifact.status,
+      artifactId: artifact.id, type: ready && artifact.fixed_fallback ? 'chart' : artifact.type,
+      status: artifact.retired_at ? 'retired' : artifact.outcome === 'browser_failure' ? 'broken' : artifact.outcome === 'report' ? 'reported' : artifact.status,
+      ...(ready ? { artifactVersion: artifact.content_version, ...artifactDataView(artifact, active && !artifact.retired_at) } : {}),
       ...(artifact.replaces_artifact_id ? { replacesArtifactId: artifact.replaces_artifact_id } : {}),
       ...(artifact.citations.length ? { citations: artifact.citations } : {}),
       // The state that asks the learner to read the generator's information first, distinct from a failed generation.
       ...(artifact.status === 'fallback' && artifact.reason === 'provider_disclosure_required' ? { requires: 'provider_disclosure' } : {}),
-      ...(ready ? { source: artifact.source, svg: artifact.svg, semanticSummary: artifact.semantic_summary } : {}),
+      ...(ready ? { semanticSummary: artifact.semantic_summary, ...(active ? { source: artifact.source, svg: artifact.svg } : {}) } : {}),
       // Interactive charts claim only what the checks proved: the deterministic sample, never correctness.
       ...(interactive ? { controls: artifact.controls ?? [], sampledStates: artifact.sampled_states ?? 1, ...(artifact.value ? { values: artifact.value.values, version: artifact.version } : {}) } : {}),
       note: artifact.retired_at ? 'Artefatto ritirato: si riferisce a una copia precedente del codice.'
+        : artifact.outcome === 'browser_failure' ? 'Il grafico non si è potuto mostrare.'
+        : artifact.outcome === 'report' ? 'Grazie, non lo userò più'
         : interactive ? `Supera il campione deterministico di ${artifact.sampled_states ?? 1} stati: controllato che funzioni, non che sia corretto`
         : ready ? (artifact.fixed_fallback ? 'Il grafico interattivo non è riuscito: ecco una versione fissa. Controllato che funzioni, non che sia corretto' : 'Controllato che funzioni, non che sia corretto')
           : artifact.status === 'fallback' ? (artifact.reason === 'provider_disclosure_required' ? 'Per preparare questo artefatto devi prima leggere e confermare l’informativa del generatore di artefatti (Impostazioni dell’account), poi chiedilo di nuovo. Prosegui con il testo.' : artifact.type === 'interactive_chart' ? 'Non è stato possibile preparare il grafico, nemmeno in versione fissa. Prosegui con il testo.' : 'Non è stato possibile preparare l’artefatto dopo i tentativi disponibili. Prosegui con il testo.')
             : artifact.type === 'interactive_chart' ? 'Sto preparando il grafico interattivo…' : 'Sto preparando il diagramma…',
     };
   };
-  // A block's state is its latest ArtifactEvent: there is no separate state table.
-  const blocks = sessionId ? await client.query<{ id: string; entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { step: number } | { choice: number } | null; version: number | null }>(
-    `SELECT b.id, b.entry_id, b.type, b.content, b.semantic_summary, e.value, e.version FROM tutor_blocks b
-     LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE artifact_id=b.id ORDER BY version DESC LIMIT 1) e ON true
-     WHERE b.session_id=$1 AND b.entry_id = ANY($2::uuid[]) ORDER BY b.id`, [sessionId, entryIds],
+  // A block's state is its latest ArtifactEvent in this session: a block reused elsewhere starts untouched.
+  const blocks = sessionId ? await client.query<{ id: string; entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { step: number } | { choice: number } | null; version: number | null; reported: boolean }>(
+    `SELECT b.id, b.entry_id, b.type, b.content, b.semantic_summary, e.value, e.version,
+            EXISTS (SELECT 1 FROM artifact_events WHERE artifact_id=b.id AND kind='report') AS reported
+     FROM tutor_blocks b
+     LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE artifact_id=b.id AND kind IN ('step_reached','prediction_chosen')
+       AND presentation_session_id=$1 ORDER BY version DESC LIMIT 1) e ON true
+     WHERE (b.session_id=$1 AND b.entry_id = ANY($2::uuid[])) OR b.id=ANY($3::uuid[]) ORDER BY b.id`, [sessionId, entryIds, reusedBlocks],
   ) : { rows: [] };
   const blockView = (block: (typeof blocks.rows)[number]) => {
-    const base = { artifactId: block.id, type: block.type, status: 'ready', semanticSummary: block.semantic_summary };
+    const base = { artifactId: block.id, type: block.type, status: block.reported ? 'reported' : 'ready', semanticSummary: block.semantic_summary, artifactVersion: ARTIFACT_CONTENT_VERSION };
     const belonging = artifacts.rows.filter((artifact) => artifact.block_id === block.id);
     if (block.type === 'steps') {
       return { ...base,
@@ -180,9 +205,18 @@ export async function readConversation(client: Queryable, projectId: string, req
           : 'Il Tutor non è riuscito a rispondere';
   const behindExercise = sessionId ? await exerciseInFlight(client, projectId, sessionId) : false;
   const resumptions = sessionId ? await client.query<{ seq: number; suspended_at: Date }>('SELECT seq, suspended_at FROM tutor_resumptions WHERE session_id=$1 ORDER BY seq', [sessionId]) : { rows: [] };
+  // A pending turn does not replace the last confirmed teaching step.
+  const nextStep = sessionId && before === null ? (await client.query<{ data: unknown }>(
+    `SELECT step.data FROM project_events step
+     WHERE step.project_id=$1 AND step.session_id=$2 AND step.event_type='next_step_proposed'
+       AND step.seq > COALESCE((SELECT max(seq) FROM tutor_resumptions WHERE session_id=$2), 0)
+       AND NOT EXISTS (SELECT 1 FROM tutor_entries e WHERE e.session_id=$2 AND e.author='tutor' AND NOT e.interrupted AND e.seq>step.seq)
+     ORDER BY step.seq DESC LIMIT 1`, [projectId, sessionId],
+  )).rows[0]?.data : undefined;
   return { sessionId, ...(latest.rows[0] ? { turnId: latest.rows[0].id } : {}),
     status: status === 'failed' ? 'failed' : status === 'accepted' || status === 'running' ? 'responding' : 'idle',
     ...(unavailability ? { unavailability } : {}), ...(status === 'failed' ? { message } : {}),
+    ...(nextStep ? { nextStep } : {}),
     ...(reads.rows.length ? { reads: reads.rows.map((row) => ({ turnId: row.id, sources: row.read_sources })) } : {}),
     ...(resumptions.rows.length ? { resumptions: resumptions.rows.map((row) => ({ seq: Number(row.seq), suspendedAt: row.suspended_at.toISOString(), label: `Ripresa · sospesa il ${resumptionDate.format(row.suspended_at)}` })) } : {}),
     ...(hasOlder ? { olderCursor: Number(entries.rows[0]!.seq) } : {}),
@@ -194,9 +228,14 @@ export async function readConversation(client: Queryable, projectId: string, req
       ...(attachmentIds.has(entry.id) ? { attachmentIds: attachmentIds.get(entry.id) } : {}),
       ...(entry.citations.length ? { citations: entry.citations } : {}),
       ...(() => {
+        const reuse = reusedByEntry.get(entry.id);
+        const reusedVisual = reuse?.static_id ? artifacts.rows.find(({ id }) => id === reuse.static_id) : undefined;
+        const reusedBlock = reuse?.block_id ? blocks.rows.find(({ id }) => id === reuse.block_id) : undefined;
         const shown = [
           ...blocks.rows.filter((block) => block.entry_id === entry.id).map(blockView),
           ...artifacts.rows.filter((artifact) => artifact.entry_id === entry.id && artifact.block_id === null).map(view),
+          ...(reusedVisual ? [view(reusedVisual)] : []),
+          ...(reusedBlock ? [blockView(reusedBlock)] : []),
         ];
         return shown.length ? { artifacts: shown } : {};
       })() })) };
@@ -281,9 +320,14 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
        AND evaluation_status IN ('awaiting_answer', 'pending') ORDER BY shown_at DESC LIMIT 1`, [projectId, sessionId],
     );
     if (exercise.rows[0]) return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: exercise.rows[0].id, message: 'The tutor cannot provide help during an exercise.' };
-    const disclosure = await getCurrentProviderDisclosure(scope.client, 'tutor', true);
-    if (!disclosure) return { kind: 'invalid_request', message: 'Configure a tutor model first.' };
-    if (!await isProviderDisclosureAcknowledged(scope.client, accountId, 'tutor', disclosure.disclosureId)) return { kind: 'provider_disclosure_required', role: 'tutor', disclosureId: disclosure.disclosureId };
+    // T21: in a review session the learner may also ask to study; the kind of the session decides which words the code takes.
+    const kind = (await scope.client.query<{ kind: 'study' | 'review' }>('SELECT kind FROM learning_sessions WHERE id = $1 AND project_id = $2', [sessionId, projectId])).rows[0]?.kind ?? 'study';
+    const explicitlyMoving = text !== undefined && !replyToEntryId && !explainAgain && isExplicitSessionChangeRequest(text, kind);
+    if (!explicitlyMoving) {
+      const disclosure = await getCurrentProviderDisclosure(scope.client, 'tutor', true);
+      if (!disclosure) return { kind: 'invalid_request', message: 'Configure a tutor model first.' };
+      if (!await isProviderDisclosureAcknowledged(scope.client, accountId, 'tutor', disclosure.disclosureId)) return { kind: 'provider_disclosure_required', role: 'tutor', disclosureId: disclosure.disclosureId };
+    }
     if (text !== undefined && new TextDecoder('utf-8', { fatal: true }).decode(new TextEncoder().encode(text)) !== text) return { kind: 'invalid_request', message: 'Text must be valid UTF-8.' };
     if (explainAgain) {
       const known = await scope.client.query("SELECT 1 FROM project_roadmaps r, jsonb_array_elements(r.proposal->'targets') target WHERE r.project_id=$1 AND r.status='approved' AND target->>'id'=$2 AND target->>'revision'=$3", [projectId, explainAgain.targetId, explainAgain.targetRevision]);
@@ -295,19 +339,26 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     if (version !== expectedActivationVersion) return { kind: 'stale', currentVersion: version };
     const session = await scope.client.query<{ node_id: string; kind: 'study' | 'review' }>("SELECT node_id, kind FROM learning_sessions WHERE id = $1 AND project_id = $2 AND account_id = $3 AND status = 'active'", [sessionId, projectId, accountId]);
     if (!session.rows[0]) return { kind: 'not_found' };
-    // A review session follows its plan: the Tutor does not converse there (V05 adds the conversation between review prompts).
-    if (session.rows[0].kind === 'review') {
-      return { kind: 'conflict', conflictType: 'review_in_progress', factId: sessionId, message: 'A review session has no Tutor conversation: resume a study session to talk with the Tutor.' };
+    // V05: a review session converses between its trials, never during one: until the learner closes its difficulty the trial is the plan's.
+    if (session.rows[0].kind === 'review' && !explicitlyMoving && await reviewTrialOpen(scope.client, sessionId)) {
+      return { kind: 'conflict', conflictType: 'exercise_answer_required', factId: sessionId, message: 'The tutor cannot provide help during a review trial.' };
     }
     // The conversation of an archived node stays readable; it takes no new turn.
     if (await isArchivedNode(scope.client, projectId, session.rows[0].node_id)) {
       return { kind: 'conflict', conflictType: 'node_archived', factId: session.rows[0].node_id, message: 'This node was archived by a roadmap patch: its conversation stays readable, new turns are not possible.' };
     }
     if (replyToEntryId) {
-      // «Rispondi»: the question must still be open in this very session, and a message that answers one is not a «Riformula» choice or a restart.
-      if (rephrase || text === undefined || retry) return { kind: 'invalid_request', message: 'Only a message can answer an open question.' };
-      const open = await scope.client.query(`SELECT 1 FROM tutor_entries a JOIN learning_sessions s ON s.id = a.session_id WHERE a.id = $1 AND a.session_id = $2 AND ${OPEN_QUESTION}`, [replyToEntryId, sessionId]);
-      if (!open.rowCount) return { kind: 'conflict', conflictType: 'question_not_open', factId: replyToEntryId, message: 'The question is no longer open.' };
+      // Historical replies target an open question; a choice can also answer the current unanswered ask.
+      if (rephrase || text === undefined || retry) return { kind: 'invalid_request', message: 'Only a message can answer a question.' };
+      const question = await scope.client.query(
+        `SELECT 1 FROM tutor_entries a JOIN learning_sessions s ON s.id = a.session_id
+         WHERE a.id=$1 AND a.session_id=$2 AND (
+           (${OPEN_QUESTION}) OR
+           (a.author='tutor' AND a.action='ask' AND NOT a.interrupted AND a.options ? $3
+             AND NOT EXISTS (SELECT 1 FROM tutor_entries e WHERE e.session_id=a.session_id AND e.seq>a.seq)))`,
+        [replyToEntryId, sessionId, text],
+      );
+      if (!question.rowCount) return { kind: 'conflict', conflictType: 'question_not_open', factId: replyToEntryId, message: 'The question is no longer open.' };
     }
     if (rephrase) {
       const target = await scope.client.query("SELECT 1 FROM tutor_entries WHERE id=$1 AND session_id=$2 AND author='tutor' AND NOT interrupted", [rephrase.entryId, sessionId]);
@@ -322,16 +373,19 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
       accepted = decision.attachments;
     }
     const active = await scope.client.query<{ id: string }>("SELECT id FROM tutor_turns WHERE session_id = $1 AND status IN ('accepted', 'running')", [sessionId]);
+    // A direct request to change node must win over an unfinished Tutor action, before it can open another exercise.
+    if (active.rows[0] && explicitlyMoving) await supersedeActiveTutorTurns(scope.client, projectId, now);
     // An exercise the Tutor chose is still being prepared: no ordinary turn may start before its outcome, so the message waits.
-    const holdingTurn = active.rows[0] ?? (text !== undefined && !retry && await exerciseInFlight(scope.client, projectId, sessionId)
+    const holdingTurn = (explicitlyMoving ? undefined : active.rows[0]) ?? (text !== undefined && !retry && await exerciseInFlight(scope.client, projectId, sessionId)
       ? (await scope.client.query<{ id: string }>('SELECT id FROM tutor_turns WHERE session_id=$1 ORDER BY started_at DESC, id LIMIT 1', [sessionId])).rows[0] : undefined);
     if (holdingTurn) {
       if (!retry && text === undefined) return { kind: 'conflict', conflictType: 'tutor_turn_active', factId: holdingTurn.id, message: 'The tutor is responding.' };
       if (text !== undefined) {
-        const entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId: holdingTurn.id, text, delivery: 'queued', now, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
+        const entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId: holdingTurn.id, text, delivery: 'queued', now, explicitlyMoving, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
         await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
         const refs = { projectId, sessionId, turnId: holdingTurn.id, entryId };
         const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
+        await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now });
         const receipt = { status: 'completed', commandId, projectId, refs, seq: event.seq, completedAt: now.toISOString() };
         await storeCommand(scope, receipt, event.seq, null);
         return { kind: 'completed', receipt, queueWorkId: null };
@@ -364,11 +418,13 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     await scope.client.query("INSERT INTO tutor_turns (id, session_id, project_id, account_id, activation_version, status, started_at, confirmed_reads, exercise_id, trigger_key) VALUES ($1,$2,$3,$4,$5,'accepted',$6,$7::jsonb,$8,$9)", [turnId, sessionId, projectId, accountId, version, now, JSON.stringify(confirmedReads), retriedReturn?.exerciseId ?? null, retriedReturn ? `${retriedReturn.kind}:retry:${turnId}` : null]);
     await scope.client.query("UPDATE tutor_entries SET turn_id=$2, delivery_status='delivered' WHERE session_id=$1 AND delivery_status='queued'", [sessionId, turnId]);
     if (text !== undefined) {
-      entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: 'delivered', now, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
+      entryId = await insertLearnerMessage(scope.client, { projectId, sessionId, turnId, text, delivery: 'delivered', now, explicitlyMoving, ...(explainAgain ? { explainAgain } : {}), ...(rephrase ? { rephrase } : {}), ...(replyToEntryId ? { replyToEntryId } : {}) });
       await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
     }
     const refs = { projectId, sessionId, turnId, ...(entryId ? { entryId } : {}) };
     const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
+    // A message to the Tutor is a didactic interaction; opening the conversation or retrying a failed turn is not.
+    if (entryId && !retry) await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now });
     const receipt = text === undefined
       ? { status: 'accepted', commandId, projectId, refs, workId: turnId, seq: event.seq, acceptedAt: now.toISOString() }
       : { status: 'completed', commandId, projectId, refs, seq: event.seq, completedAt: now.toISOString() };
@@ -377,15 +433,18 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
   });
 }
 
-async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; now: Date }): Promise<string> {
+async function insertLearnerMessage(client: PoolClient, input: { projectId: string; sessionId: string; turnId: string; text: string; delivery: 'queued' | 'delivered'; explicitlyMoving: boolean; explainAgain?: ExplainAgainIntent; rephrase?: RephraseRequest; replyToEntryId?: string; now: Date }): Promise<string> {
   const entryId = randomUUID();
   await client.query(
     `INSERT INTO tutor_entries (id, session_id, project_id, turn_id, seq, author, text, delivery_status, reply_to_entry_id, explain_again, rephrase_of, rephrase_choice, rephrase_at)
      VALUES ($1,$2,$3,$4,(SELECT COALESCE(max(seq),0)+1 FROM project_events WHERE project_id=$3),'learner',$5,$6,
-       COALESCE($11::uuid, (SELECT a.id FROM tutor_entries a WHERE a.session_id=$2 AND a.action='ask'
-        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id=a.session_id AND r.author='learner' AND r.seq>a.seq) ORDER BY a.seq DESC LIMIT 1)),$7::jsonb,$8,$9,$10)`,
+       COALESCE($11::uuid, (SELECT a.id FROM tutor_entries a WHERE a.session_id=$2 AND a.action='ask' AND NOT $12::boolean
+        AND NOT EXISTS (SELECT 1 FROM tutor_entries r WHERE r.session_id=a.session_id AND r.author='learner' AND r.seq>a.seq)
+        AND NOT EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=$3 AND e.session_id=$2
+          AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq>a.seq)
+        ORDER BY a.seq DESC LIMIT 1)),$7::jsonb,$8,$9,$10)`,
     [entryId, input.sessionId, input.projectId, input.turnId, input.text, input.delivery, input.explainAgain ? JSON.stringify(input.explainAgain) : null,
-      input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null, input.replyToEntryId ?? null]);
+      input.rephrase?.entryId ?? null, input.rephrase?.choice ?? null, input.rephrase ? input.now : null, input.replyToEntryId ?? null, input.explicitlyMoving]);
   return entryId;
 }
 
@@ -485,7 +544,7 @@ export async function startDeferredExerciseReturn(client: PoolClient, sessionId:
  * turn until its outcome. Otherwise the oldest outcome that arrived while the learner was elsewhere is commented (the others
  * wait their turn) or, with none, the turn is a plain resumption. Without an acknowledged Tutor model no turn starts.
  */
-export async function resumeTutorSession(client: PoolClient, input: { projectId: string; accountId: string; sessionId: string; suspendedAt: Date | null; activationVersion: number; now: Date }): Promise<string | null> {
+export async function resumeTutorSession(client: PoolClient, input: { projectId: string; accountId: string; sessionId: string; suspendedAt: Date | null; activationVersion: number; now: Date; kind?: 'study' | 'review' }): Promise<string | null> {
   const { projectId, accountId, sessionId, now } = input;
   const resumptionId = randomUUID();
   await client.query(
@@ -500,6 +559,13 @@ export async function resumeTutorSession(client: PoolClient, input: { projectId:
     `SELECT 1 FROM exercise_administrations WHERE project_id=$1 AND (session_id=$2 OR session_id IS NULL)
        AND (evaluation_status IN ('awaiting_answer','pending') OR (evaluation_status='evaluated' AND difficulty_status='pending'))`, [projectId, sessionId]);
   if (open.rowCount || await exerciseInFlight(client, projectId, sessionId)) return null;
+  // T21: a review resumes in the same conversation with its separator, without an opening of the Tutor (the code leads its rhythm,
+  // V05); the messages left queued when the learner went elsewhere are read now, by one ordinary turn.
+  if (input.kind === 'review') {
+    const queued = await deliverQueuedTutorMessages(client, sessionId, now);
+    if (queued) await publishStartedTurn(client, projectId, sessionId, queued, now, false);
+    return queued;
+  }
   const row: ReturnTarget = { project_id: projectId, account_id: accountId, session_id: sessionId, activation_version: input.activationVersion };
   // An outcome is commented once: a turn that was closed by a break before it answered did not comment it, so it is due again under a new key.
   const late = await client.query<{ id: string; attempted: boolean }>(

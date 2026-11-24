@@ -36,10 +36,17 @@ let root = '';
 let source = '';
 let baseCommit = '';
 let performanceId = '';
-let providerMode: 'initial' | 'commit' | 'exclusions' = 'initial';
+let providerMode: 'initial' | 'commit' | 'exclusions' | 'artifact-race' = 'initial';
 const refreshInputs: string[] = [];
 const artifactInputs: string[] = [];
 const tutorInputs: string[] = [];
+const LIST_UPDATED_ARTIFACTS = 'Elenca i diagrammi con i riferimenti aggiornati.';
+type ProviderInput = { model: string; tools?: { function: { name: string } }[]; messages: { role: string; content: unknown }[] };
+const ARTIFACT_B = 'snapshotB_05c8';
+const ARTIFACT_C = 'snapshotC_739b';
+let heldArtifact: { entered: boolean; release: PromiseWithResolvers<void> } | undefined;
+let artifactPath = 'src/changed.ts';
+let wholeArtifactFile = false;
 const previousRepositoryRoot = process.env.MENTAT_REPOSITORY_ROOT;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
@@ -89,8 +96,8 @@ const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
-  request.on('end', () => {
-    const input = JSON.parse(body) as { model: string; tools?: { function: { name: string } }[] };
+  request.on('end', async () => {
+    const input: ProviderInput = JSON.parse(body);
     const toolNames = (input.tools ?? []).map((tool) => tool.function.name);
     let call: { name: string; args: object };
     if (input.model === 'roadmap-model' && toolNames.includes('refresh_repository_references')) {
@@ -99,21 +106,34 @@ const provider = createServer((request, response) => {
       const line = refreshInputs.length === 1 ? 900 : 1;
       if (providerMode === 'commit') references.push({ conceptId: 'changed', codeRefs: [{ path: 'src/changed.ts', startLine: line, endLine: line }] });
       call = { name: 'refresh_repository_references', args: { references, operations: [{ type: 'remove_concept', conceptId: 'obsolete' }] } };
+      if (providerMode === 'artifact-race') {
+        call = { name: 'refresh_repository_references', args: { references: [{ conceptId: 'changed', codeRefs: [{ path: artifactPath, startLine: 1, endLine: 1 }] }] } };
+      }
     } else if (input.model === 'artifact-model' && toolNames.includes('submit_artifact')) {
       artifactInputs.push(body);
       call = { name: 'submit_artifact', args: {
         type: 'diagram', source: 'flowchart LR\n A --> B',
-        semanticSummary: providerMode === 'initial' ? 'Diagramma storico.' : 'Diagramma rigenerato.',
-        ...(providerMode === 'commit' ? { codeRefs: [{ path: 'src/changed.ts', startLine: 1, endLine: 1 }] } : {}),
+        semanticSummary: body.includes(ARTIFACT_B) ? 'Diagramma B.' : body.includes(ARTIFACT_C) ? 'Diagramma C.'
+          : providerMode === 'initial' ? 'Diagramma storico.' : 'Diagramma rigenerato.',
+        ...(providerMode === 'commit' || providerMode === 'artifact-race' ? { codeRefs: [{ path: artifactPath, startLine: 1, endLine: 1 }] } : {}),
       } };
+      if (heldArtifact && body.includes(ARTIFACT_B)) {
+        heldArtifact.entered = true;
+        await heldArtifact.release.promise;
+      }
     } else if (input.model === 'tutor-model' && toolNames.includes('explain')) {
       tutorInputs.push(body);
-      call = providerMode === 'exclusions'
+      call = body.includes(LIST_UPDATED_ARTIFACTS)
+        ? input.messages.some(({ role }) => role === 'tool')
+          ? { name: 'explain', args: { conceptId: 'changed', intent: 'Elencare', presentation: { message: 'Ho controllato i diagrammi disponibili.' } } }
+          : { name: 'list_artifacts', args: { conceptId: 'changed' } }
+        : providerMode === 'exclusions'
         ? body.includes(DELETED_MARKER)
           ? { name: 'explain', args: { conceptId: 'foundation', intent: 'Spiegare', presentation: { message: 'La copia corrente contiene di nuovo il file.' } } }
           : { name: 'read_file', args: { path: EXCLUDED_PATH, startLine: 1, endLine: 1 } }
         : { name: 'explain', args: { conceptId: 'changed', intent: 'Spiegare', presentation: { message: 'Ecco il fattore.', artifacts: [{
-          type: 'diagram', goal: 'Spiega il calcolo aggiornato', codeRefs: [{ path: 'src/changed.ts', startLine: 1, endLine: 1 }],
+          type: 'diagram', goal: 'Spiega il calcolo aggiornato',
+          codeRefs: [wholeArtifactFile ? { path: artifactPath } : { path: artifactPath, startLine: 1, endLine: 1 }],
         }] } } };
     } else if (input.model === 'roadmap-model' && toolNames.includes('propose_roadmap')) {
       call = { name: 'propose_roadmap', args: roadmapProposal() };
@@ -309,6 +329,8 @@ beforeEach(() => {
   refreshInputs.length = 0;
   artifactInputs.length = 0;
   tutorInputs.length = 0;
+  artifactPath = 'src/changed.ts';
+  wholeArtifactFile = false;
 });
 
 afterAll(async () => {
@@ -397,6 +419,15 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
     });
     expect(artifactInputs[1]).toContain(CHANGED_MARKER);
     expect(artifactInputs[1]).not.toContain(PREVIOUS_FACTOR);
+
+    const firstListCall = tutorInputs.length;
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: LIST_UPDATED_ARTIFACTS });
+    await expect.poll(() => tutorInputs.length, { timeout: 20_000 }).toBe(firstListCall + 2);
+    const listed: ProviderInput = JSON.parse(tutorInputs[firstListCall + 1]!);
+    const toolResult = listed.messages.findLast(({ role }) => role === 'tool');
+    expect(toolResult).toBeDefined();
+    expect(JSON.stringify(toolResult?.content)).not.toContain(originalArtifact.artifactId);
+    expect(JSON.stringify(toolResult?.content)).toContain(activeArtifacts.find(({ replacesArtifactId }) => replacesArtifactId === originalArtifact.artifactId)!.artifactId);
 
     const patch = proposed.roadmapPatch;
     const roadmap = proposed.roadmap;
@@ -555,4 +586,149 @@ describe('G18 acceptance: riferimenti verificati, report persistenti e patch esp
       await environment.startWorker();
     }
   }, 90_000);
+});
+
+describe('FIXG18 repository updates across consecutive copies', () => {
+  async function readWhen<T>(read: () => Promise<T>, expected: T): Promise<void> {
+    await expect.poll(read, { timeout: 15_000 }).toEqual(expected);
+  }
+
+  it('FIXG18 #1: renews a code target again before its removal is confirmed', async () => {
+    const id = await approvedProject('Legame al codice senza citazione valida');
+    git('rm', EXCLUDED_PATH);
+    git('commit', '-m', 'remove the last citation');
+    providerMode = 'exclusions';
+    await client.updateRepository(id, { commandId: newCommandId() });
+    await readWhen(async () => (await client.getProject(id)).roadmapPatch?.status, 'proposed');
+    const before = await client.getProject(id);
+    writeFileSync(join(source, 'unrelated.md'), 'Second update\n');
+    git('add', '.');
+    git('commit', '-m', 'next repository version');
+    const sha = git('rev-parse', 'HEAD');
+    await client.updateRepository(id, { commandId: newCommandId() });
+    await readWhen(async () => (await client.getProject(id)).repositorySource?.snapshot.commit, sha);
+    const after = await client.getProject(id);
+    expect(targetRevisions(after)['obsolete-target']).not.toBe(targetRevisions(before)['obsolete-target']);
+    expect(targetRevisions(after)['foundation-target']).toBe(targetRevisions(before)['foundation-target']);
+    expect(after.roadmap?.proposal?.targetRevisionHistory).toEqual(expect.arrayContaining([expect.objectContaining({
+      target: expect.objectContaining({ id: 'obsolete-target', revision: targetRevisions(before)['obsolete-target'] }),
+    })]));
+  });
+
+  it('FIXG18 #2: reevaluates an unconfirmed repository patch on the next copy', async () => {
+    const id = await approvedProject('Proposta da rileggere');
+    providerMode = 'exclusions';
+    await client.applyRepositoryExclusions(id, { commandId: newCommandId(), excludedPaths: [EXCLUDED_PATH] });
+    await readWhen(async () => (await client.getProject(id)).roadmapPatch?.status, 'proposed');
+    const first = await client.getProject(id);
+    const firstPatch = first.roadmapPatch!;
+    const command = await client.applyRepositoryExclusions(id, { commandId: newCommandId(), excludedPaths: [EXCLUDED_PATH, 'unrelated.md'] });
+    await readWhen(async () => {
+      const update = (await client.getProject(id)).repositoryUpdate;
+      return update?.updateId === command.refs.repositoryImportId && update?.status === 'updated';
+    }, true);
+    await expect(client.confirmRoadmapPatch(id, { commandId: newCommandId(), workId: firstPatch.workId, expectedRoadmapVersion: first.roadmap!.version, expectedPatchVersion: firstPatch.version })).rejects.toMatchObject({ status: 409 });
+    await readWhen(async () => {
+      const patch = (await client.getProject(id)).roadmapPatch;
+      return patch?.status === 'proposed' && patch.workId !== firstPatch.workId;
+    }, true);
+    const second = await client.getProject(id);
+    await client.confirmRoadmapPatch(id, { commandId: newCommandId(), workId: second.roadmapPatch!.workId, expectedRoadmapVersion: second.roadmap!.version, expectedPatchVersion: second.roadmapPatch!.version });
+    await readWhen(async () => (await client.getProject(id)).roadmapPatch?.status, 'applied');
+  });
+
+  async function historicalArtifact(id: string): Promise<StaticArtifact> {
+    const activation = await client.activateSession(id, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'changed', access: 'learner_request' });
+    await client.sendTutorMessage(id, { commandId: newCommandId(), sessionId: activation.refs.sessionId!, expectedActivationVersion: 1, text: 'Mostra il diagramma.' });
+    await readWhen(async () => artifacts(await client.getProject(id)).find(({ status }) => status === 'ready')?.semanticSummary, 'Diagramma storico.');
+    return artifacts(await client.getProject(id)).find(({ status }) => status === 'ready')!;
+  }
+
+  it('FIXG18 #3: a superseded artifact cannot publish when the held provider response arrives', async () => {
+    const id = await approvedProject('Rigenerazione su due copie');
+    const original = await historicalArtifact(id);
+    expect(original.citations?.[0]?.path).toBe(artifactPath);
+    const gate = { entered: false, release: Promise.withResolvers<void>() };
+    heldArtifact = gate;
+    providerMode = 'artifact-race';
+    async function updateTo(marker: string) {
+      writeFileSync(join(source, artifactPath), `export const factor = 3; // ${marker}\n`);
+      git('add', '.');
+      git('commit', '-m', marker);
+      const sha = git('rev-parse', 'HEAD');
+      await client.updateRepository(id, { commandId: newCommandId() });
+      await readWhen(async () => (await client.getProject(id)).repositorySource?.snapshot.commit, sha);
+    }
+    try {
+      await updateTo(ARTIFACT_B);
+      await expect.poll(() => gate.entered, { timeout: 15_000 }).toBe(true);
+      await updateTo(ARTIFACT_C);
+    } finally {
+      gate.release.resolve();
+      heldArtifact = undefined;
+    }
+    await readWhen(async () => artifacts(await client.getProject(id)).some(({ status }) => status === 'ready'), true);
+    const snapshot = await client.getProject(id);
+    const ready = artifacts(snapshot).filter(({ status }) => status === 'ready');
+    expect(ready.map(({ semanticSummary }) => semanticSummary)).toEqual(['Diagramma C.']);
+    expect(ready[0]?.citations?.[0]).toMatchObject({
+      snapshotId: snapshot.repositorySource?.snapshot.snapshotId, content: expect.stringContaining(ARTIFACT_C),
+    });
+  });
+
+  it('FIXG18 #4: reports a historic citation move only on the transition where it occurred', async () => {
+    const id = await approvedProject('Riferimento storico spostato');
+    artifactPath = 'src/moving.ts';
+    const original = await historicalArtifact(id);
+    expect(original.citations?.[0]).toMatchObject({ path: artifactPath, startLine: 1 });
+    writeFileSync(join(source, artifactPath), `// added\nexport function applyLag() { return '${MOVED_MARKER}'; }\n`);
+    git('add', '.');
+    git('commit', '-m', 'shift the historic citation');
+    await client.updateRepository(id, { commandId: newCommandId() });
+    await readWhen(async () => (await client.getProject(id)).repositoryUpdate?.status, 'updated');
+    const before = await client.getRepositoryImportReport(id);
+    expect(before.changeReport?.references).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'moved', reference: { path: artifactPath, startLine: 1, endLine: 1 } })]));
+    const receipt = await client.applyRepositoryExclusions(id, { commandId: newCommandId(), excludedPaths: ['unrelated.md'] });
+    await readWhen(async () => {
+      const update = (await client.getProject(id)).repositoryUpdate;
+      return update?.updateId === receipt.refs.repositoryImportId && update?.status === 'updated';
+    }, true);
+    expect((await client.getRepositoryImportReport(id)).changeReport).toEqual({ previousSnapshotId: before.snapshotId, references: [] });
+    expect(artifacts(await client.getProject(id)).find(({ artifactId }) => artifactId === original.artifactId)).toEqual(original);
+  });
+
+  it('FIX2G18: reports deletion of a renamed empty file even when another new file was not read', async () => {
+    artifactPath = 'a.txt';
+    wholeArtifactFile = true;
+    writeFileSync(join(source, artifactPath), '');
+    git('add', artifactPath);
+    git('commit', '-m', 'add an empty cited file');
+    const id = await approvedProject('Cancellazione di un file vuoto rinominato');
+    const original = await historicalArtifact(id);
+    const initialCopy = (await client.getRepositoryImportReport(id)).snapshotId;
+    expect(original.citations?.[0]).toMatchObject({ path: 'a.txt', snapshotId: initialCopy, content: '', startLine: 1, endLine: 1 });
+
+    async function updateCopy(message: string) {
+      git('commit', '-m', message);
+      const commit = git('rev-parse', 'HEAD');
+      await client.updateRepository(id, { commandId: newCommandId() });
+      await readWhen(async () => (await client.getProject(id)).repositorySource?.snapshot.commit, commit);
+      return client.getRepositoryImportReport(id);
+    }
+
+    git('mv', 'a.txt', 'b.txt');
+    writeFileSync(join(source, 'z.txt'), 'This file is not empty.\n');
+    git('add', 'z.txt');
+    const renamed = await updateCopy('rename the empty file and add an unrelated file');
+    expect(renamed.changeReport).toEqual({ previousSnapshotId: initialCopy, references: [
+      { status: 'renamed', reference: { path: 'a.txt', startLine: 1, endLine: 1 }, updatedReference: { path: 'b.txt', startLine: 1, endLine: 1 } },
+    ] });
+    expect(artifacts(await client.getProject(id)).find(({ artifactId }) => artifactId === original.artifactId)).toEqual(original);
+
+    git('rm', 'b.txt');
+    const deleted = await updateCopy('delete only the renamed empty file');
+    expect(deleted.changeReport).toEqual({ previousSnapshotId: renamed.snapshotId, references: [
+      { status: 'deleted', reference: { path: 'b.txt', startLine: 1, endLine: 1 } },
+    ] });
+  });
 });

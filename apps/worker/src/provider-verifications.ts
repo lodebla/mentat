@@ -38,7 +38,8 @@ import { Value } from '@sinclair/typebox/value';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import type { FetchFunction, OAuthAuth, OAuthCredential } from '@earendil-works/pi-ai';
 import { CredentialVaultError, type CredentialWrite } from '@mentat/secrets/vault';
-import { createPiModelSession, invokePiAi, ModelVerificationToolArgumentsSchema, PiAiInvocationError, roleRequiresToolVerification, type ProviderRequestCapabilities } from '@mentat/llm';
+import { createPiModelSession, hasScenarioSuite, invokePiAi, ModelVerificationToolArgumentsSchema, PiAiInvocationError, roleRequiresToolVerification, type PiModelSession, type ProviderRequestCapabilities } from '@mentat/llm';
+import { runRoleVerificationSuite } from './role-verification-suites';
 
 interface InstanceCredential {
   readonly credentialId: string;
@@ -79,7 +80,7 @@ export function cycleAttempts(attempts: readonly ProviderAttemptRecord[]): Cycle
   }] : []);
 }
 
-function asConfiguration(verification: ModelVerificationRecord): ModelConfigurationRequest {
+export function asConfiguration(verification: ModelVerificationRecord): ModelConfigurationRequest {
   const candidate = {
     role: verification.role,
     provider: verification.provider,
@@ -238,6 +239,9 @@ export function storedUsage(usage: Partial<TokenUsage> | undefined): Record<stri
   return usage ? Object.fromEntries(Object.entries(usage).filter((entry): entry is [string, number] => typeof entry[1] === 'number')) : null;
 }
 
+/** How undici and Node name a connection that fell after the request was sent (also the expired keep-alive socket: `other side closed`). */
+export const CONNECTION_LOST = /UND_ERR_SOCKET|ECONNRESET|EPIPE|socket hang up|other side closed/i;
+
 export function observationForError(error: unknown): ProviderObservation {
   if (error instanceof PiAiInvocationError) {
     if (error.kind === 'silence') return { kind: 'stopped_by_mentat', reason: 'silence' };
@@ -248,6 +252,10 @@ export function observationForError(error: unknown): ProviderObservation {
     }
     if (error.code && /^(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|CERT_|ERR_TLS|ERR_SSL)/.test(error.code)) {
       return { kind: 'connection_not_established' };
+    }
+    // No status: the connection fell with the request sent and no response begun (pi-ai keeps the socket cause only in the message).
+    if (error.kind === 'provider_error' && CONNECTION_LOST.test(`${error.code ?? ''} ${error.message}`)) {
+      return { kind: 'connection_lost_before_response' };
     }
   }
   return { kind: 'interrupted_after_send' };
@@ -355,6 +363,8 @@ export async function processProviderVerification(input: ProviderVerificationWor
   if (!await startModelVerification(database.pool, verificationId, input.now())) return;
   const verification = await getModelVerification(database.pool, verificationId);
   if (!verification) return;
+  // The Tutor, the Reviewer and the solver are verified by their scenario suites; the other roles by the technical check.
+  if (hasScenarioSuite(verification.role)) return runRoleVerificationSuite(input, verification, verification.role);
 
   while (true) {
     const attempts = await listProviderAttempts(database.pool, verificationId);
@@ -384,7 +394,7 @@ export async function processProviderVerification(input: ProviderVerificationWor
     }
 
     let configuration: ModelConfigurationRequest;
-    let session: ReturnType<typeof createPiModelSession>;
+    let session: PiModelSession;
     try {
       configuration = asConfiguration(verification);
       const secrets = await readProviderSecrets(input.vault, configuration, verification.requestedByAccountId, input.now, input.oauth);

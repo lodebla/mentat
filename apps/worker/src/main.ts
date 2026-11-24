@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { instanceClock } from '../../../packages/instance/src/clock';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { PgBoss } from 'pg-boss';
-import { fixedClock, systemClock, type Clock } from '@mentat/engine';
+import type { Clock } from '@mentat/engine';
 import {
   applyTechnicalRetention,
+  closeOpenWorkOfArchivedProjects,
   eraseExpiredAttachments,
   createDatabase,
   exerciseEvaluationQueue,
@@ -15,6 +17,7 @@ import {
   roadmapGenerationQueue,
   repositoryImportQueue,
   repositoryInteractiveImportQueue,
+  reviewReminderQueue,
   secretRotationQueue,
   type DatabaseConnection,
 } from '@mentat/db';
@@ -39,8 +42,11 @@ import { processExercisePreparation } from './exercise-preparation';
 import { dispatchPending } from './dispatch';
 import { WorkerSlots } from './worker-slots';
 import { processStaticArtifact } from './static-artifacts';
+import { processArtifactDataRefresh } from './artifact-data-refresh';
 import { artifactGenerationQueue } from '@mentat/db';
 import { readBuildInfo } from '../../../packages/instance/src/build-info';
+import { processReviewReminder, scheduleReviewReminders, type ReviewReminderJob } from './review-reminders';
+import { runContentTelemetry } from './content-telemetry';
 
 interface CreateProjectJob {
   readonly workId: string;
@@ -56,13 +62,6 @@ interface WorkRow {
   project_id: string;
   command_id: string;
   status: string;
-}
-
-function configuredClock(): Clock {
-  if (process.env.MENTAT_TEST_MODE === '1' && process.env.MENTAT_TEST_NOW) {
-    return fixedClock(new Date(process.env.MENTAT_TEST_NOW));
-  }
-  return systemClock;
 }
 
 async function startWork(database: DatabaseConnection, workId: string, now: Date): Promise<WorkRow | null> {
@@ -332,7 +331,9 @@ async function main(): Promise<void> {
   }
 
   const database = createDatabase(connectionString);
-  const clock = configuredClock();
+  const clock = instanceClock();
+  // Nothing of an archived project is recovered or redelivered: closed first, without facts (R14).
+  await closeOpenWorkOfArchivedProjects(database.pool, clock.now());
   const configuredSlots = Number(process.env.MENTAT_WORKER_SLOTS || readLimits().workerConcurrency);
   const slotsDatabase = createDatabase(connectionString, Number.isSafeInteger(configuredSlots) && configuredSlots > 0 ? Math.max(32, configuredSlots * 4 + 4) : 32);
   const slots = new WorkerSlots(slotsDatabase, () => clock.now());
@@ -349,9 +350,11 @@ async function main(): Promise<void> {
   await boss.createQueue(exercisePreparationQueue);
   await boss.createQueue(exerciseBackgroundPreparationQueue);
   await boss.createQueue(artifactGenerationQueue);
-  await database.pool.query(`UPDATE work_items w SET status='accepted', queued_at=NULL, lease_token=NULL WHERE work_type='generate_artifact' AND status IN ('accepted','running') AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id=w.id AND e.completed_at IS NULL)`);
+  // A refresh interrupted by a restart starts again from the download: nothing of it was published.
+  await database.pool.query(`UPDATE work_items w SET status='accepted', queued_at=NULL, lease_token=NULL WHERE work_type IN ('generate_artifact','refresh_artifact_data') AND status IN ('accepted','running') AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id=w.id AND e.completed_at IS NULL)`);
   await boss.createQueue(secretRotationQueue);
   await boss.createQueue(exerciseEvaluationQueue);
+  await boss.createQueue(reviewReminderQueue);
   await database.pool.query(`UPDATE work_items w SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE w.work_type IN ('propose_performances', 'generate_roadmap') AND w.status = 'running' AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id = w.id AND e.completed_at IS NULL)`);
   await database.pool.query(`UPDATE pgboss.job j SET state = 'failed', completed_on = now()
     WHERE j.state = 'active' AND EXISTS (
@@ -384,7 +387,12 @@ async function main(): Promise<void> {
   for (const queue of [repositoryImportQueue, repositoryInteractiveImportQueue]) {
     await boss.work<CreateProjectJob>(queue, { localConcurrency: slots.capacity }, async ([job]) => {
       if (job?.data && typeof job.data.workId === 'string') {
-        await slots.run({ jobId: job.id, type: 'import_repository', interactive: queue === repositoryInteractiveImportQueue, workId: job.data.workId }, () => processRepositoryImport(database, vault, () => clock.now(), job.data.workId));
+        const { workId } = job.data;
+        // Updates already delivered before the queue split still need interactive slots.
+        const interactive = queue === repositoryInteractiveImportQueue || (await database.pool.query(
+          "SELECT 1 FROM repository_imports WHERE work_id=$1 AND purpose='update'", [workId],
+        )).rows.length !== 0;
+        await slots.run({ jobId: job.id, type: 'import_repository', interactive, workId }, () => processRepositoryImport(database, vault, () => clock.now(), workId));
       }
     });
   }
@@ -421,16 +429,28 @@ async function main(): Promise<void> {
   });
   await boss.work<CreateProjectJob>(artifactGenerationQueue, { localConcurrency: slots.capacity }, async ([job]) => {
     if (job?.data && typeof job.data.workId === 'string') {
-      await slots.run({ jobId: job.id, type: 'generate_artifact', interactive: true, workId: job.data.workId }, () => processStaticArtifact(database, vault, () => clock.now(), job.data.workId));
+      const { workId } = job.data;
+      const refresh = (await database.pool.query("SELECT 1 FROM work_items WHERE id=$1 AND work_type='refresh_artifact_data'", [workId])).rowCount !== 0;
+      await slots.run({ jobId: job.id, type: refresh ? 'refresh_artifact_data' : 'generate_artifact', interactive: true, workId },
+        () => refresh ? processArtifactDataRefresh(database, vault, () => clock.now(), workId) : processStaticArtifact(database, vault, () => clock.now(), workId));
     }
   });
   await boss.work(secretRotationQueue, { localConcurrency: 1 }, async ([job]) => {
     if (job) await slots.run({ jobId: job.id, type: 'secret_rotation', interactive: false }, () => runCredentialRotation(vault));
   });
+  // A reminder is evaluated without a slot; its delivery is background work that never takes the slot reserved for interactive jobs.
+  await boss.work<ReviewReminderJob>(reviewReminderQueue, { localConcurrency: slots.capacity }, async ([job]) => {
+    if (job?.data && typeof job.data.accountId === 'string') {
+      const { accountId } = job.data;
+      await processReviewReminder(database, () => clock.now(), accountId, readLimits().reminders,
+        (delivery) => slots.run({ jobId: job.id, type: 'review_reminder', interactive: false }, delivery));
+    }
+  });
   if (vaultStatus.rotationInProgress) await enqueueCredentialRotation(boss);
   await applyTechnicalRetention(database.pool, clock.now());
   await eraseExpiredAttachments(database.pool, { now: clock.now(), restoreWindowDays: readLimits().attachments.restoreWindowDays });
   await dispatchPending(database, boss, clock);
+  await scheduleReviewReminders(database, boss, clock.now());
   let stopping = false;
   let dispatchRunning = false;
   let dispatchInProgress: Promise<void> = Promise.resolve();
@@ -462,6 +482,21 @@ async function main(): Promise<void> {
   };
   const dispatchTimer = setInterval(dispatch, 5_000);
   dispatchTimer.unref();
+  const reminderTimer = setInterval(() => {
+    if (!stopping) scheduleReviewReminders(database, boss, clock.now()).catch((error: unknown) => { console.error('Review reminder scheduling failed:', error instanceof Error ? error.message : 'unknown'); });
+  }, 60_000);
+  reminderTimer.unref();
+  // Content telemetry (I13): a periodic background work, never during a turn and never in front of interactive work.
+  let contentRunning = false;
+  let contentInProgress: Promise<void> = Promise.resolve();
+  const contentTimer = setInterval(() => {
+    if (stopping || contentRunning) return;
+    contentRunning = true;
+    contentInProgress = runContentTelemetry(database, slots, () => clock.now())
+      .catch((error: unknown) => { console.error('Content telemetry failed:', error instanceof Error ? error.message : 'unknown'); })
+      .finally(() => { contentRunning = false; });
+  }, readLimits().contentTelemetryIntervalSeconds * 1000);
+  contentTimer.unref();
   console.log('WORKER_READY');
 
   let shutdownPromise: Promise<void> | undefined;
@@ -469,7 +504,9 @@ async function main(): Promise<void> {
     if (shutdownPromise) return shutdownPromise;
     stopping = true;
     clearInterval(dispatchTimer);
+    clearInterval(reminderTimer);
     clearInterval(retentionTimer);
+    clearInterval(contentTimer);
     console.log('WORKER_DRAINING');
     shutdownPromise = (async () => {
       try {
@@ -477,6 +514,7 @@ async function main(): Promise<void> {
           boss.stop({ graceful: true, timeout: 60_000 }),
           dispatchInProgress,
           retentionInProgress,
+          contentInProgress,
         ]);
       } finally {
         await Promise.all([database.pool.end(), slotsDatabase.pool.end()]);

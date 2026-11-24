@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
 import { PgBoss } from 'pg-boss';
-import { fixedClock, systemClock } from '@mentat/engine';
+import { instanceClock } from '../../../packages/instance/src/clock';
 import { applyTechnicalRetention, createDatabase, eraseTargetedObject, secretRotationQueue } from '@mentat/db';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { runModelsCommand } from './models';
@@ -12,10 +12,7 @@ import { readBuildInfo } from '../../../packages/instance/src/build-info';
 const bootstrapLifetimeMilliseconds = 15 * 60 * 1000;
 
 function currentTime(): Date {
-  if (process.env.MENTAT_TEST_MODE === '1' && process.env.MENTAT_TEST_NOW) {
-    return fixedClock(new Date(process.env.MENTAT_TEST_NOW)).now();
-  }
-  return systemClock.now();
+  return instanceClock().now();
 }
 
 function assertSelfHosted(): void {

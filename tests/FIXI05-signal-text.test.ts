@@ -30,6 +30,22 @@ describe('FIXI05: the gap close to the threshold', () => {
     expect(line).toContain('almeno la soglia di 50 punti');
   });
 
+  it('does not show a truncated gap on the wrong side of a fractional threshold', () => {
+    const flaggedThreshold = { ...thresholds, minGapPoints: 66.665 };
+    const flagged = poolSignal(item(2, 3), [item(0, 3)], flaggedThreshold);
+    expect(flagged.passRateGap.status).toBe('flagged');
+    const [flaggedText] = signalText(flagged, { ...views, ...flaggedThreshold });
+    expect(flaggedText).toContain('almeno la soglia di 66,665 punti');
+    expect(flaggedText).not.toContain('+66,66 punti');
+
+    const belowThreshold = { ...thresholds, minGapPoints: 0.01 };
+    const belowFraction = poolSignal(item(9997, 9998), [item(9997, 9999)], belowThreshold);
+    expect(belowFraction.passRateGap.status).toBe('below_threshold');
+    const [belowText] = signalText(belowFraction, { ...views, ...belowThreshold });
+    expect(belowText).toContain('sotto la soglia di 0,01 punti');
+    expect(belowText).not.toContain('+0,01 punti');
+  });
+
   it('never rounds up to the threshold, and keeps a gap that is exactly the threshold on it', () => {
     expect(gapPointsText(-49.999)).toBe('−49,99 punti');
     expect(gapPointsText(49.7777777778)).toBe('+49,77 punti');

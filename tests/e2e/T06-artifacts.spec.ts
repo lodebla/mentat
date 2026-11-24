@@ -84,8 +84,9 @@ test('keeps chat active while checking and mounts the artifact in its original m
     const activation = page.waitForResponse((response) => response.url().endsWith('/commands/activate_session'));
     await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
     expect((await activation).status()).toBe(200);
+    // R13: «Studia questo nodo» opens the study view at once.
+    await expect(dialog.getByTestId('study-active-node')).toHaveText('Nodo attivo: Alfa');
     await expect(dialog.getByText(/Sessione/)).toHaveCount(0);
-    await dialog.getByRole('button', { name: 'Indietro', exact: true }).click();
     const response = await page.reload();
     expect(response?.headers()['content-security-policy']).not.toContain("'unsafe-eval'");
     expect(response?.headers()['content-security-policy']).toContain("script-src 'self' 'nonce-");

@@ -3,7 +3,8 @@ import type { Pool, PoolClient } from 'pg';
 import type { ExerciseItem } from '@mentat/engine';
 import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL, type ExerciseSelectionRecord } from '@mentat/contract';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
-import { readObjectLifecycleEvent } from './object-lifecycle';
+import { isProjectArchived, projectArchivedConflict } from './object-lifecycle';
+import { recordStudyActivity } from './study-activity';
 
 /**
  * Transactional contracts for evaluative work.
@@ -95,14 +96,9 @@ export async function runCommand(
       await client.query('ROLLBACK');
       return { kind: 'not_found' };
     }
-    const lifecycle = await readObjectLifecycleEvent(client, {
-      projectId: input.projectId,
-      objectType: 'project',
-      objectId: input.projectId,
-    });
-    if (lifecycle?.transition === 'archived') {
+    if (await isProjectArchived(client, input.projectId)) {
       await client.query('ROLLBACK');
-      return { kind: 'not_found' };
+      return projectArchivedConflict(input.projectId);
     }
 
     const prior = await client.query<{
@@ -129,6 +125,12 @@ export async function runCommand(
       return previous.receipt.status === 'completed'
         ? { kind: 'completed', receipt: previous.receipt, queueWorkId }
         : { kind: 'accepted', receipt: previous.receipt, queueWorkId };
+    }
+    // One commandId is one command of the learner: a command of no project (V03, set_review_duration) may hold it already.
+    const learnerCommand = await client.query('SELECT 1 FROM learner_commands WHERE account_id = $1 AND command_id = $2', [input.accountId, input.commandId]);
+    if (learnerCommand.rowCount) {
+      await client.query('ROLLBACK');
+      return { kind: 'command_id_reused' };
     }
 
     const outcome = await body(scope);
@@ -431,6 +433,11 @@ export async function recordExerciseAnswer(
     causedBy: input.commandId,
     refs: { exerciseId: exercise.id, workId, evaluationRunId: runId },
     data: view,
+  });
+  // A saved answer, «Non lo so» included, is effective study: a lampo or review answer takes the same path.
+  await recordStudyActivity(client, {
+    projectId: input.projectId, sessionId: exercise.session_id, commandId: input.commandId, kind: 'exercise_answered',
+    targetIds: [exercise.target_id], refs: { exerciseId: exercise.id }, now: input.now,
   });
   return { workId, runId, seq };
 }

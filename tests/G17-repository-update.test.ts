@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import type { AcceptedReceipt, ProjectEvent, ProjectSnapshot } from '../packages/contract/src/index';
+import type { ProgressReading } from '../packages/engine/src/progress-reading';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
@@ -20,6 +21,7 @@ let client: MentatClient;
 let cookie = '';
 let root = '';
 let source = '';
+let now = new Date('2026-01-02T03:04:05.000Z');
 const performanceId = crypto.randomUUID();
 const previousRoot = process.env.MENTAT_REPOSITORY_ROOT;
 
@@ -63,9 +65,11 @@ const roadmap = () => ({
 });
 
 /** Closed items by level (multiple choice at 1, completion at 2) and an open one at 3: `applyLag` is the right answer. */
+// The controlled exercise model cites the repository for code targets, so measured attempts carry their copy ID.
 const poolItem = (request: { itemId: string; knowledgeTarget: string; level: number; targetRevision: string; difficultyBand?: string }): object => ({
   itemId: request.itemId, knowledgeTarget: request.knowledgeTarget, targetRevision: request.targetRevision, memoryMeasurement: 'none',
   difficultyBand: request.difficultyBand ?? 'intermediate', level: request.level, estimatedDurationSeconds: 45, version: 1, status: 'draft',
+  ...(request.knowledgeTarget.startsWith('replica') ? { codeRefs: [{ path: 'src/replica.ts', startLine: 1, endLine: 3 }] } : {}),
   ...(request.level === 1 ? {
     type: 'multiple_choice', prompt: `Domanda ${request.itemId}: quale funzione applica il ritardo della replica?`,
     options: [{ id: 'o1', text: 'applyLag', correct: true }, { id: 'o2', text: 'applyLead', correct: false }],
@@ -166,7 +170,7 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Provider not listening');
 
-    environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true });
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true, clock: { now: () => now } });
     database = createDatabase(environment.databaseUrl);
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 'g17-update@example.test', username: 'learner', password: 'a-long-g17-update-password', birthYear: 1990 });
@@ -257,6 +261,98 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     expect(chosen.repositorySource).toMatchObject({ ref: 'refs/heads/main', snapshot: { commit: later } });
   }, 300_000);
 
+  it('FIXG17 #1: keeps snapshots and history readable for long Git branch names on both terminal outcomes', async () => {
+    git('checkout', '-q', 'main');
+    const name = ['long', ...Array.from({ length: 6 }, (_, index) => `branch-${index}-${'q'.repeat(85)}`)].join('/');
+    const reference = `refs/heads/${name}`;
+    git('branch', name);
+    const id = await imported('Branch dal nome lungo', name);
+    const newer = commitFile(code(12), 'new commit on the long branch');
+    git('branch', '-f', name, newer);
+    const updated = await outcome(id, await client.updateRepository(id, { commandId: newCommandId() }));
+    expect(updated.repositoryUpdate).toMatchObject({ status: 'updated', reference, newCommit: newer });
+    expect(updated.repositoryUpdate!.message!.length).toBeLessThanOrEqual(500);
+    git('branch', '-D', name);
+    const missing = await outcome(id, await client.updateRepository(id, { commandId: newCommandId() }));
+    expect(missing.repositoryUpdate).toMatchObject({ status: 'reference_missing', reference });
+    expect(missing.repositorySource).toEqual(updated.repositorySource);
+    const { events } = await client.getProjectEventHistory(id);
+    expect(events.map(({ type }) => type)).toEqual(expect.arrayContaining(['repository_update_completed', 'repository_update_failed']));
+  });
+
+  it('FIXG17 #2: changes the tracked ref at the same SHA, keeping the entire immutable snapshot', async () => {
+    git('checkout', '-q', 'main');
+    const id = await imported('Cambio riferimento sullo stesso SHA', git('rev-parse', 'HEAD'));
+    const before = (await client.getProject(id)).repositorySource!;
+    const tracked = await outcome(id, await client.updateRepository(id, { commandId: newCommandId(), reference: 'main' }));
+    expect(tracked.repositoryUpdate).toMatchObject({ status: 'up_to_date', reference: 'refs/heads/main' });
+    expect(tracked.repositorySource).toEqual({ ...before, ref: 'refs/heads/main' });
+    const newer = commitFile(code(13), 'advance main');
+    const updated = await outcome(id, await client.updateRepository(id, { commandId: newCommandId() }));
+    expect(updated.repositorySource?.snapshot.commit).toBe(newer);
+  });
+
+  it('FIXG17 #4: remembers the missing reference even when the origin publishes no branch or tag', async () => {
+    const id = await imported('Origine senza riferimenti', 'main');
+    const before = (await client.getProject(id)).repositorySource!;
+    const refs = git('for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/tags').split('\n');
+    git('checkout', '-q', '--detach');
+    try {
+      for (const ref of refs) git('update-ref', '-d', ref.split(' ')[1]!);
+      const missing = await outcome(id, await client.updateRepository(id, { commandId: newCommandId() }));
+      expect(missing.repositoryUpdate).toMatchObject({ status: 'reference_missing', reference: 'refs/heads/main', availableReferences: [] });
+      expect(missing.repositorySource).toEqual(before);
+    } finally {
+      for (const ref of refs) {
+        const [commit, name] = ref.split(' ');
+        git('update-ref', name!, commit!);
+      }
+      git('checkout', '-q', 'main');
+    }
+  });
+
+  it('FIXG17 #10: starts a manual update using a reserved slot when general slots are occupied', async () => {
+    const id = await imported('Aggiornamento interattivo');
+    const before = (await client.getProject(id)).repositorySource!;
+    const slots = await database.pool.connect();
+    try {
+      await slots.query('SELECT pg_advisory_lock(1296389185, slot) FROM generate_series(1, 3) AS slot');
+      const receipt = await client.updateRepository(id, { commandId: newCommandId() });
+      await expect.poll(async () => {
+        const result = await database.pool.query<{ slot: number; priority: number }>(
+          `SELECT slot, priority FROM worker_executions WHERE work_id=$1`, [receipt.workId]);
+        return result.rows[0];
+      }, { timeout: 8000 }).toEqual({ slot: 4, priority: 1 });
+      expect((await outcome(id, receipt)).repositorySource).toEqual(before);
+    } finally {
+      await slots.query('SELECT pg_advisory_unlock_all()');
+      slots.release();
+    }
+  });
+
+  it('FIX2G17: processes an accepted update already queued by the previous worker version', async () => {
+    const id = await imported('Aggiornamento già accodato');
+    const before = (await client.getProject(id)).repositorySource!;
+    await environment.stopWorkersGracefully();
+    let receipt: AcceptedReceipt;
+    try {
+      receipt = await client.updateRepository(id, { commandId: newCommandId() });
+      // A pre-upgrade producer persisted this exact payload and queue claim on repository.import.
+      const job = await database.pool.query(
+        `UPDATE pgboss.job SET name='repository.import', priority=-1
+         WHERE name='repository.import-interactive' AND state='created' AND data->>'workId'=$1`, [receipt.workId]);
+      expect(job.rowCount).toBe(1);
+    } finally {
+      await environment.startWorker();
+    }
+    await expect.poll(async () => (await database.pool.query<{ slot: number | null; priority: number }>(
+      'SELECT slot, priority FROM worker_executions WHERE work_id=$1', [receipt.workId])).rows[0],
+    { timeout: 8_000 }).toMatchObject({ slot: expect.any(Number), priority: 1 });
+    const finished = await outcome(id, receipt);
+    expect(finished.repositoryUpdate?.status).toBe('up_to_date');
+    expect(finished.repositorySource).toEqual(before);
+  });
+
   it('renews the code-linked targets in the same fact as the new copy, keeping learned targets, access, evidence and memory history; superseded items are retired and regenerated', async () => {
     git('checkout', '-q', 'main');
     const oldCommit = git('rev-parse', 'HEAD');
@@ -277,8 +373,22 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     expect(original.length).toBeGreaterThan(0);
     const general = (await settled(id)).filter((entry) => entry.status === 'admitted' && !entry.targetId.startsWith('replica'));
     const before = await client.getProject(id);
+    const progress = async () => {
+      const result = await authenticatedFetch(`${environment.baseUrl}/api/projects/${id}/progress-reading`);
+      expect(result.status).toBe(200);
+      return result.json() as Promise<ProgressReading>;
+    };
+    const firstMilestones = (await progress()).history;
+    expect(firstMilestones.targets.map(({ targetId, revision }) => [targetId, revision])).toEqual([['replica-1', '1'], ['replica-2', '1']]);
     expect(nodeOf(before, 'replica')).toMatchObject({ progress: 'learned', learnedTargetCount: 2, reconfirmTargetIds: [] });
     expect(nodeOf(before, 'uso').availability).not.toBe('locked');
+
+    // The old version must be in force for a nonzero interval before the update.
+    now = new Date(now.getTime() + 60_000);
+    await environment.restart();
+    cookie = '';
+    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+    await client.login({ identifier: 'g17-update@example.test', password: 'a-long-g17-update-password' });
 
     const newCommit = commitFile(code(10), 'new code');
     // Two concurrent updates: one is accepted, the other finds it in progress; never a second copy or a second revision.
@@ -325,6 +435,8 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     expect(facts).toHaveLength(1);
     const fact = facts[0]!.data as ProjectSnapshot;
     expect(fact.repositorySource!.snapshot.commit).toBe(newCommit);
+    expect(facts[0]?.refs.snapshotId).toBe(after.repositorySource?.snapshot.snapshotId);
+    expect(fact.roadmap?.version).toBe(after.roadmap?.version);
     expect(revisionsOf(fact)).toEqual({ 'replica-1': '2', 'replica-2': '2', 'uso-1': '1', 'base-1': '1' });
     // The new revisions start their own memory at that fact.
     const memory = await database.pool.query<{ target_id: string; target_revision: string }>('SELECT target_id, target_revision FROM memory_snapshots WHERE project_id = $1 AND event_id = $2 ORDER BY target_id', [id, facts[0]!.eventId]);
@@ -338,5 +450,22 @@ describe('G17: «Aggiorna» moves the project to the current commit of its refer
     const replacements = (await settled(id)).filter((entry) => entry.replacesItemId && original.some((item) => item.itemId === entry.replacesItemId));
     expect(replacements.map((entry) => entry.replacesItemId).sort()).toEqual(original.map((item) => item.itemId).sort());
     expect(replacements.every((entry) => entry.targetRevision === '2')).toBe(true);
+
+    await passed(id, 'replica-1');
+    const reconfirmed = await progress();
+    expect(reconfirmed.history).toEqual(firstMilestones);
+    expect(reconfirmed.currentMastery).toEqual(expect.arrayContaining([
+      { targetId: 'replica-1', revision: '2', state: 'mastered' },
+      { targetId: 'replica-2', revision: '2', state: 'to_reconfirm' },
+    ]));
+    expect(reconfirmed.velocity.firstMilestone.completed.firstMilestones).toBe(2);
+    expect(reconfirmed.velocity.context).toMatchObject({
+      roadmapVersions: [before.roadmap!.proposal!.version, after.roadmap!.proposal!.version],
+      targetRevisions: expect.arrayContaining([
+        { targetId: 'replica-1', revision: '1', requiredLevel: 2 },
+        { targetId: 'replica-1', revision: '2', requiredLevel: 2 },
+      ]),
+      repositorySnapshotIds: [before.repositorySource!.snapshot.snapshotId, after.repositorySource!.snapshot.snapshotId].sort(),
+    });
   }, 600_000);
 });
