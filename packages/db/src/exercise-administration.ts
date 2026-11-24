@@ -264,7 +264,7 @@ export async function probeExerciseAdministration(pool: Pool, input: Omit<Admini
 
 async function probeDecision(client: CommandScope['client'], input: Omit<AdministrationInput, 'commandId'> & { conceptId: string; sessionId: string }): Promise<{ outcome: { available: true } | { available: false; reason: string }; blocked?: { decision: BlockedDecision; target: { id: string; revision: string }; level: 1 | 2 | 3 } }> {
   const commandId = randomUUID();
-  const decided = await decideAdministration(client, { ...input, commandId });
+  const decided = await decideAdministration(client, input);
   if (decided.conflict) return { outcome: { available: false, reason: decided.conflict.conflictType } };
   const { decision, target, level, roadmapVersion } = decided;
   if (decision.status === 'selected') return { outcome: { available: true } };
