@@ -193,8 +193,8 @@ describe('I11: personal dashboard, access and history before I11', () => {
     const blockId = randomUUID();
     await pool.query(`INSERT INTO tutor_blocks (id, entry_id, session_id, project_id, type, content, semantic_summary) VALUES ($1, $2, $3, $4, 'steps', '{}'::jsonb, 'I passi di una join')`,
       [blockId, await entry(2), sessionId, projectId]);
-    await pool.query(`INSERT INTO artifact_events (id, artifact_id, project_id, version, kind, value, created_at) VALUES ($1, $2, $3, 1, 'report', '{}'::jsonb, $4)`,
-      [randomUUID(), blockId, projectId, at(4005)]);
+    await pool.query(`INSERT INTO artifact_events (id, artifact_id, project_id, version, kind, value, created_at, presentation_session_id) VALUES ($1, $2, $3, 1, 'report', '{}'::jsonb, $4, $5)`,
+      [randomUUID(), blockId, projectId, at(4005), sessionId]);
 
     // Retired items: one replaced, one retired by hand without a replacement, one whose replacement failed.
     const preparation = async (status: string, itemId: string | null, replaces: string | null) => {
