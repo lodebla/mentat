@@ -28,8 +28,17 @@ interface AdministrationInput {
   assessmentRunId?: string;
   /** What the Tutor's `exercise` action quoted from the learner; the code checks the quote, the Tutor's word is not a signal. */
   learnerRequest?: { kind: 'more_challenge' | 'consolidate' | 'less_load'; quote: string };
-  /** The next planned item of a review session (V03): a ready item that fits the time left, never a preparation to wait for. */
-  review?: { maxDurationSeconds: number };
+  /** The next planned item of a review session (V03): a ready item of the planned revision that fits the time left, never a preparation to wait for. */
+  review?: { maxDurationSeconds: number; targetRevision: string };
+}
+
+/** The project's last exercise, as the selection reads it: Exercises never administers its item twice in a row. */
+export async function readLastExercise(client: CommandScope['client'] | Pool, projectId: string): Promise<{ itemId: string; sequence: number } | null> {
+  const previous = await client.query<{ item: ExerciseItem; seq: number | null }>(
+    `SELECT a.item, (SELECT e.seq FROM project_events e WHERE e.project_id = a.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = a.id::text ORDER BY e.seq LIMIT 1) AS seq
+     FROM exercise_administrations a WHERE a.project_id = $1 ORDER BY 2 DESC NULLS LAST, a.shown_at DESC LIMIT 1`, [projectId],
+  );
+  return previous.rows[0] ? { itemId: previous.rows[0].item.itemId, sequence: Number(previous.rows[0].seq ?? 0) } : null;
 }
 
 type ContinuationIntent = Pick<AdministrationInput, 'assessmentRunId' | 'testOut' | 'learnerRequest'>;
@@ -83,6 +92,10 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
     );
     const target = roadmap.rows[0]?.proposal.targets.find((entry) => entry.id === input.targetId && (!input.conceptId || entry.conceptId === input.conceptId));
     if (!target) return { conflict: { kind: 'conflict', conflictType: 'target_unavailable', factId: input.projectId, message: 'An approved target is required.' } satisfies CommandOutcome };
+    // A review administers the revision its plan named: a target revised since the start leaves the item undone.
+    if (input.review && target.revision !== input.review.targetRevision) {
+      return { conflict: { kind: 'conflict', conflictType: 'target_revision_changed', factId: input.projectId, message: 'The planned revision of this target is no longer current.' } satisfies CommandOutcome };
+    }
     const session = await client.query<{ id: string; kind: 'study' | 'review' }>("SELECT id, kind FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [input.projectId]);
     const sessionId = input.testOut ? null : input.sessionId === undefined ? session.rows[0]?.id ?? null : input.sessionId;
     // A review session serves only its plan: any other administration waits for a study session.
@@ -99,11 +112,7 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
        FROM exercise_preparations p WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL`, [input.projectId],
     );
     const evidence = await readProjectEvidence(client, input.projectId);
-    const previous = await client.query<{ item: ExerciseItem; seq: number | null }>(
-      `SELECT a.item, (SELECT e.seq FROM project_events e WHERE e.project_id = a.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = a.id::text ORDER BY e.seq LIMIT 1) AS seq
-       FROM exercise_administrations a WHERE a.project_id = $1 ORDER BY 2 DESC NULLS LAST, a.shown_at DESC LIMIT 1`, [input.projectId],
-    );
-    const lastExercise = previous.rows[0] ? { itemId: previous.rows[0].item.itemId, sequence: Number(previous.rows[0].seq ?? 0) } : null;
+    const lastExercise = await readLastExercise(client, input.projectId);
     const seen = await client.query<{ item_id: string }>('SELECT DISTINCT item->>\'itemId\' AS item_id FROM exercise_administrations WHERE project_id = $1', [input.projectId]);
     // Only what the learner wrote after the last exercise can carry a request; the engine checks the quote against these.
     const learnerMessages = input.learnerRequest
