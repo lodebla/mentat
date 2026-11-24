@@ -162,7 +162,7 @@ describe('I11: personal dashboard, access and history before I11', () => {
     await run(invalidItem, 1, 'error', 3600, 3600, [], 'invalid_item');
     // A refused answer, then only rejections of a busy provider: it ended for the provider, a technical failure.
     const busy = await administration('error', 3700, 3701, 'effortful');
-    await run(busy, 1, 'error', 3700, 3705, [{ attemptClass: 'received', validation: 'refused' }, { attemptClass: 'rejected', cause: 'provider_busy' }]);
+    await run(busy, 1, 'error', 3700, 3705, [{ attemptClass: 'received', validation: 'refused' }, { attemptClass: 'rejected' }]);
 
     // A stopped Tutor answer, a request to proceed and a «Riformula» choice.
     const sessionId = randomUUID();

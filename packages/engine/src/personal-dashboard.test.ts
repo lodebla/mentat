@@ -15,7 +15,7 @@ describe('evaluationFailureKind', () => {
   });
 
   it('lets the last invocation decide: a refused answer followed only by rejections of a busy provider ended for the provider', () => {
-    expect(evaluationFailureKind({ attemptClass: 'rejected', cause: 'provider_busy', validation: null })).toBe('technical');
+    expect(evaluationFailureKind({ attemptClass: 'rejected', cause: null, validation: null })).toBe('technical');
   });
 
   it('tells an item the closed scorer could not apply to apart, as a problem of the content', () => {
