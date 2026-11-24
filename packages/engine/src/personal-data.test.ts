@@ -4,7 +4,9 @@ import { minimizePersonalData, minimizePersonalDataIn } from './personal-data';
 describe('personal data minimization (controlled cases)', () => {
   it.each([
     ['Sono Giulia Bianchi, scrivimi a giulia.bianchi@example.org o chiamami al +39 333 123 4567: ok', 'Sono [nome], scrivimi a [email] o chiamami al [telefono]: ok'],
-    ['mi chiamo Marco e studio Git', 'mi chiamo [nome] e studio Git'],
+    ['mi chiamo Marco e studio Git', 'mi chiamo [nome] e studio [nome]'],
+    ['Ne ho parlato con Giulia ieri', 'Ne ho parlato con [nome] ieri'],
+    ['Ciao, oggi con Paolo, Sara e Luca ripasso', 'Ciao, oggi con [nome], [nome] e [nome] ripasso'],
     ['Ieri ho parlato con Anna Maria Rossi del progetto', 'Ieri ho parlato con [nome] del progetto'],
     ['My name is Jane Doe, call me at (555) 123-4567', 'My name is [nome], call me at [telefono]'],
     ['Telefono fisso 06 1234 5678, cellulare 3331234567.', 'Telefono fisso [telefono], cellulare [telefono].'],
@@ -31,9 +33,13 @@ describe('personal data minimization (controlled cases)', () => {
     expect(minimizePersonalData(text)).toBe(text);
   });
 
-  it('declares its limits: a lone name without a cue and a lower-case name are not recognized', () => {
-    expect(minimizePersonalData('Ne ho parlato con Giulia ieri')).toBe('Ne ho parlato con Giulia ieri');
+  it('in doubt removes a capitalized word inside a sentence: a technology or a place goes too (accepted false positive)', () => {
+    expect(minimizePersonalData('Studio Python a Roma')).toBe('Studio [nome] a [nome]');
+  });
+
+  it('declares its limits: a lower-case name and a name opening a sentence without a cue are not recognized', () => {
     expect(minimizePersonalData('firmato giulia bianchi')).toBe('firmato giulia bianchi');
+    expect(minimizePersonalData('Giulia mi ha aiutato')).toBe('Giulia mi ha aiutato');
   });
 
   it('minimizes every string of a structured answer and keeps the rest', () => {

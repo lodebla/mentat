@@ -1,8 +1,10 @@
 /**
  * Minimization of personal data in the texts a Content copy carries (§16.9). It is a best effort, never declared infallible:
  * it removes email addresses, telephone numbers, links, secret-looking tokens, the identifiers the instance knows and the proper
- * names it recognizes (two or more capitalized words in a row, or capitalized words introduced as a name). A single name
- * without such a cue, a name written in lower case or a number written in words are not recognized.
+ * names it recognizes: capitalized words introduced as a name, two or more capitalized words in a row, and any capitalized word
+ * inside a sentence. In doubt a word goes: a place, a product or a technology written with a capital inside a sentence is removed
+ * too (accepted false positives). A name written in lower case, a name at the start of a sentence without a cue or a number
+ * written in words are not recognized.
  */
 export interface PersonalDataOptions {
   /** Identifiers the instance knows to be personal (username, email address, file names of attachments). */
@@ -23,6 +25,8 @@ const NAME_CUE = new RegExp(
     'my name is', 'i am', "i'm", 'call me', 'regards', 'dear', 'hi'].map((cue) => `[${cue[0]!.toUpperCase()}${cue[0]}]${cue.slice(1)}`).join('|')})[,:]?\s+)(${CAPITALIZED}(?:\s+${CAPITALIZED}){0,2})(?![\p{L}\p{N}_])`,
   'gu',
 );
+/** A capitalized word inside a sentence (after a word or a comma, never after a full stop or at the start of a line). */
+const LONE_NAME = new RegExp(String.raw`(?<=[\p{L}\p{N},;:)\]»"'’]\s+)${CAPITALIZED}(?![\p{L}\p{N}_])`, 'gu');
 /** Capitalized words that start a sentence or name a weekday or month, not a person. */
 const NOT_A_NAME = new Set([
   'il', 'lo', 'la', 'i', 'gli', 'le', 'un', 'uno', 'una', 'questo', 'questa', 'quello', 'quella', 'per', 'con', 'nel', 'nella', 'in', 'di',
@@ -59,7 +63,8 @@ export function minimizePersonalData(text: string, options: PersonalDataOptions 
         return rest.length >= 2 && rest.every((word) => !NOT_A_NAME.has(word.toLowerCase())) ? `${words[0]} [nome]` : match;
       }
       return words.some((word) => NOT_A_NAME.has(word.toLowerCase())) ? match : '[nome]';
-    });
+    })
+    .replace(LONE_NAME, (word) => (NOT_A_NAME.has(word.toLowerCase()) ? word : '[nome]'));
 }
 
 /** Every string of a JSON value minimized; keys and other values are kept. */

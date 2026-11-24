@@ -22,6 +22,34 @@ UPDATE repository_imports i SET is_private = true
 WHERE i.private OR i.url LIKE 'local:%'
    OR EXISTS (SELECT 1 FROM repository_sources s WHERE s.project_id = i.project_id AND (s.is_private OR s.private));
 
+-- What a turn read is decided when the turn records it, not when its copies are prepared: an erasure rewrites the reads of other
+-- turns (history labels, confirmed reads, attachment citations) but never widens what may leave. Any removal from those marks
+-- excludes the turn from Content for good; in doubt nothing of it is sent.
+ALTER TABLE tutor_turns ADD COLUMN content_excluded boolean NOT NULL DEFAULT false;
+CREATE FUNCTION exclude_turn_from_content() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_TABLE_NAME = 'tutor_turns' THEN
+    IF NOT (NEW.read_sources @> OLD.read_sources AND NEW.confirmed_reads @> OLD.confirmed_reads) THEN
+      NEW.content_excluded := true;
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF NOT (NEW.citations @> OLD.citations) THEN
+    IF TG_TABLE_NAME = 'tutor_entries' THEN
+      UPDATE tutor_turns SET content_excluded = true WHERE id = NEW.turn_id;
+    ELSE
+      UPDATE tutor_turns SET content_excluded = true WHERE id = (SELECT e.turn_id FROM tutor_entries e WHERE e.id = NEW.entry_id);
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER tutor_turns_exclude_from_content BEFORE UPDATE OF read_sources, confirmed_reads ON tutor_turns
+  FOR EACH ROW EXECUTE FUNCTION exclude_turn_from_content();
+CREATE TRIGGER tutor_entries_exclude_from_content AFTER UPDATE OF citations ON tutor_entries
+  FOR EACH ROW EXECUTE FUNCTION exclude_turn_from_content();
+CREATE TRIGGER static_artifacts_exclude_from_content AFTER UPDATE OF citations ON static_artifacts
+  FOR EACH ROW EXECUTE FUNCTION exclude_turn_from_content();
+
 -- The pseudonym under which the copies of an account are sent, and the key of the pseudonyms of its conversations.
 CREATE TABLE content_telemetry_subjects (
   account_id uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
@@ -30,25 +58,28 @@ CREATE TABLE content_telemetry_subjects (
 );
 
 -- Telemetry copies, distinct from the originals. A source is considered once: `record` is null when nothing of it may be sent.
--- A copy keeps the expiry of its collection (90 days) through every retry; an erased one keeps only what a deletion request needs.
+-- A copy keeps the expiry of its collection (90 days) through every retry. `attempted_at` is set, under the account lock, before a
+-- copy is handed to the collector: from then on an erasure keeps a reference to it (id, account, expiry) for a remote deletion
+-- request, with no link to the source, its project, session or category; the reference goes at the expiry.
 CREATE TABLE content_telemetry_copies (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
-  -- An erased copy keeps no link to the erased project or session: only its id, account and expiry, for a remote deletion request.
   project_id uuid CHECK (project_id IS NOT NULL OR erased_at IS NOT NULL),
   session_id uuid,
   source_kind text NOT NULL CHECK (source_kind IN ('tutor_entry', 'exercise', 'evidence', 'contestation', 'artifact')),
-  source_id uuid NOT NULL,
+  source_id uuid CHECK (source_id IS NOT NULL OR erased_at IS NOT NULL),
   source_seq bigint NOT NULL,
   category text CHECK (category IN ('answer_verdict', 'contestation', 'transcript', 'exercise', 'artifact')),
   record jsonb CHECK (record IS NULL OR jsonb_typeof(record) = 'object'),
   collected_at timestamptz NOT NULL,
   expires_at timestamptz NOT NULL,
+  attempted_at timestamptz,
   sent_at timestamptz,
   erased_at timestamptz,
   UNIQUE (source_kind, source_id),
-  CHECK ((record IS NULL) = (category IS NULL) OR erased_at IS NOT NULL),
-  CHECK (erased_at IS NULL OR (record IS NULL AND sent_at IS NOT NULL))
+  CHECK ((record IS NULL) = (category IS NULL)),
+  CHECK (sent_at IS NULL OR attempted_at IS NOT NULL),
+  CHECK (erased_at IS NULL OR (record IS NULL AND source_id IS NULL AND project_id IS NULL AND session_id IS NULL AND attempted_at IS NOT NULL))
 );
 CREATE INDEX content_telemetry_copies_pending_idx ON content_telemetry_copies (source_seq) WHERE sent_at IS NULL AND record IS NOT NULL;
 CREATE INDEX content_telemetry_copies_project_idx ON content_telemetry_copies (project_id);

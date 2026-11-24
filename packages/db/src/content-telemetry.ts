@@ -121,9 +121,16 @@ async function readProjectFacts(database: PoolClient, projectIds: readonly strin
   }]));
 }
 
-/** In a project with a repository, code written in a text may be the repository's: it never leaves, only references do. */
+/** A line that looks like code rather than prose: indented, ending in a block or statement mark, or with operators of a language. */
+const CODE_LINE = /^(?:\t| {4})|[;{}]\s*$|=>|[=!<>]=|\b(?:def|class|function|import|from|return|const|let|var|public|private|static|void|elif|SELECT|INSERT|UPDATE|DELETE|WHERE|#include)\b.*[(){}=:;,]|\w\([^)]*\)\s*[:{;]?\s*$/;
+
+/**
+ * In a project with a repository, code written in a text may be the repository's: it never leaves, only references do. Fenced and
+ * inline code goes, and so does every line that looks like code; in doubt a line of prose with operators goes too.
+ */
 function withoutCode(text: string): string {
-  return text.replace(/```[\s\S]*?(?:```|$)/g, '[codice omesso]').replace(/`[^`\n]+`/g, '[codice omesso]');
+  return text.replace(/```[\s\S]*?(?:```|$)/g, '[codice omesso]').replace(/`[^`\n]+`/g, '[codice omesso]')
+    .split('\n').map((line) => (CODE_LINE.test(line) ? '[codice omesso]' : line)).join('\n');
 }
 
 interface Prepared {
@@ -152,13 +159,17 @@ function references(facts: ProjectFacts, citations: readonly CitationLike[], rea
   return [...cited, ...read];
 }
 
-/** What a turn read beyond the roadmap: another project's history, an attachment, or the repository. */
-function turnReads(readSources: readonly string[], confirmedReads: unknown, citations: readonly CitationLike[]) {
+/**
+ * What a turn read beyond the roadmap: another project's history, an attachment, or the repository. A turn whose read marks an
+ * erasure rewrote (`content_excluded`, fixed by a trigger of migration 0062) counts as a private read: in doubt nothing of it leaves.
+ */
+function turnReads(turn: { readonly read_sources: readonly string[]; readonly confirmed_reads: unknown; readonly content_excluded: boolean }, citations: readonly CitationLike[]) {
   return {
-    privateRead: readSources.some((label) => label.startsWith('storico:'))
+    privateRead: turn.content_excluded
+      || turn.read_sources.some((label) => label.startsWith('storico:'))
       || citations.some((citation) => citation.source !== undefined)
-      || JSON.stringify(confirmedReads ?? []).includes('"attachmentId"'),
-    repositoryRead: readSources.some((label) => label.startsWith('repository:')) || citations.length > 0,
+      || JSON.stringify(turn.confirmed_reads ?? []).includes('"attachmentId"'),
+    repositoryRead: turn.read_sources.some((label) => label.startsWith('repository:')) || citations.length > 0,
   };
 }
 
@@ -198,8 +209,8 @@ async function candidates(client: PoolClient, accounts: ReadonlyMap<string, Auth
     LEFT JOIN tutor_turns xt ON xt.id = x.tutor_turn_id`;
   const parameters = [ids, since, PREPARATION_BATCH];
   const [entries, exercises, evidences, contestations, artifacts] = await Promise.all([
-    client.query<{ id: string; project_id: string; session_id: string; account_id: string; content_seq: string; seq: number; author: 'learner' | 'tutor'; text: string; citations: CitationLike[]; read_sources: string[]; confirmed_reads: unknown }>(
-      `SELECT e.id, e.project_id, e.session_id, p.account_id, e.content_seq, e.seq, e.author, e.text, e.citations, t.read_sources, t.confirmed_reads
+    client.query<{ id: string; project_id: string; session_id: string; account_id: string; content_seq: string; seq: number; author: 'learner' | 'tutor'; text: string; citations: CitationLike[]; read_sources: string[]; confirmed_reads: unknown; content_excluded: boolean }>(
+      `SELECT e.id, e.project_id, e.session_id, p.account_id, e.content_seq, e.seq, e.author, e.text, e.citations, t.read_sources, t.confirmed_reads, t.content_excluded
        FROM tutor_entries e JOIN tutor_turns t ON t.id = e.turn_id ${covered('e')}
        WHERE t.status IN ('completed', 'failed') AND e.delivery_status = 'delivered' AND NOT e.interrupted
          AND ${notConsidered('tutor_entry', 'e.id')} AND ${ADMISSIBLE_PROJECT}
@@ -220,9 +231,9 @@ async function candidates(client: PoolClient, accounts: ReadonlyMap<string, Auth
          ${preparation} ${covered('k')}
        WHERE ${notConsidered('contestation', 'k.event_id')} AND ${ADMISSIBLE_PROJECT}
        ORDER BY k.content_seq LIMIT $3`, parameters),
-    client.query<{ id: string; project_id: string; session_id: string; account_id: string; content_seq: string; type: string; goal: string; status: string; source: string | null; semantic_summary: string | null; citations: CitationLike[]; entry_citations: CitationLike[]; read_sources: string[]; confirmed_reads: unknown }>(
+    client.query<{ id: string; project_id: string; session_id: string; account_id: string; content_seq: string; type: string; goal: string; status: string; source: string | null; semantic_summary: string | null; citations: CitationLike[]; entry_citations: CitationLike[]; read_sources: string[]; confirmed_reads: unknown; content_excluded: boolean }>(
       `SELECT a.id, a.project_id, a.session_id, p.account_id, a.content_seq, a.type, a.goal, a.status, a.source, a.semantic_summary,
-              a.citations, e.citations AS entry_citations, t.read_sources, t.confirmed_reads
+              a.citations, e.citations AS entry_citations, t.read_sources, t.confirmed_reads, t.content_excluded
        FROM static_artifacts a JOIN tutor_entries e ON e.id = a.entry_id JOIN tutor_turns t ON t.id = e.turn_id ${covered('a')}
        WHERE a.status IN ('ready', 'fallback') AND ${notConsidered('artifact', 'a.id')} AND ${ADMISSIBLE_PROJECT}
        ORDER BY a.content_seq LIMIT $3`, parameters),
@@ -236,7 +247,9 @@ export async function prepareContentCopies(pool: Pool, context: ContentTelemetry
   if (accounts.size === 0) return 0;
   const client = await pool.connect();
   try {
-    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+    // Read committed after the account locks: a source erased before is not seen, an erasure after waits and sees these copies.
+    await client.query('BEGIN');
+    await lockContents(client, accounts.keys());
     const found = await candidates(client, accounts);
     const projectIds = [...new Set([...found.entries, ...found.exercises, ...found.evidences, ...found.contestations, ...found.artifacts].map((row) => row.project_id))];
     const projects = await readProjectFacts(client, projectIds);
@@ -252,7 +265,7 @@ export async function prepareContentCopies(pool: Pool, context: ContentTelemetry
     for (const row of found.entries) {
       const facts = projects.get(row.project_id)!;
       const minimize = minimizer(row.account_id, row.project_id);
-      const reads = turnReads(row.read_sources, row.confirmed_reads, row.citations);
+      const reads = turnReads(row, row.citations);
       let copy: Prepared['copy'] = { category: 'transcript', fields: { author: row.author, position: row.seq, text: minimize(row.text) } };
       if (row.author === 'tutor' && (reads.privateRead || (reads.repositoryRead && (facts.hasAttachments || !facts.repository)))) copy = null;
       else if (row.author === 'tutor' && reads.repositoryRead) {
@@ -287,7 +300,7 @@ export async function prepareContentCopies(pool: Pool, context: ContentTelemetry
       const facts = projects.get(row.project_id)!;
       const minimize = minimizer(row.account_id, row.project_id);
       const allCitations = [...row.citations, ...row.entry_citations];
-      const reads = turnReads(row.read_sources, row.confirmed_reads, allCitations);
+      const reads = turnReads(row, allCitations);
       let copy: Prepared['copy'] = null;
       if (!reads.privateRead && !(facts.hasAttachments && reads.repositoryRead)) {
         copy = facts.hasRepository
@@ -344,55 +357,94 @@ async function contentSubjects(client: PoolClient, accountIds: readonly string[]
 }
 
 /**
- * The copies that may be sent now, after the consent, the revocation and the sources are checked again: a copy whose account is no
- * longer authorized, whose source the current decisions do not cover, or whose project was archived or became private meanwhile is
- * withdrawn without being sent. An expired copy is never sent: only the fact that its source was considered remains.
+ * The same per-account lock the targeted erasure and the attachment sweep take first (`lockAccountContents`), taken here in a stable
+ * order before any read: an erasure either committed before (its sources are no longer seen) or waits for this transaction (and
+ * then sees the copies it wrote).
  */
-export async function takeContentCopies(pool: Pool, context: ContentTelemetryContext, limit: number): Promise<{ id: string; record: Record<string, unknown> }[]> {
-  await pool.query(
-    `UPDATE content_telemetry_copies SET record = NULL, category = NULL
-     WHERE expires_at <= $1 AND record IS NOT NULL AND erased_at IS NULL`, [context.now]);
-  const accounts = await authorizedAccounts(pool, context);
-  const ids = [...accounts.keys()];
-  await pool.query(
-    `DELETE FROM content_telemetry_copies k
-     WHERE k.sent_at IS NULL AND k.record IS NOT NULL AND (
-       NOT EXISTS (SELECT 1 FROM unnest($1::uuid[], $2::bigint[]) AS c(account_id, since) WHERE c.account_id = k.account_id AND k.source_seq > c.since)
-       OR NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = k.project_id AND ${ADMISSIBLE_PROJECT}))`,
-    [ids, ids.map((id) => String(accounts.get(id)!.since))],
-  );
-  const rows = await pool.query<{ id: string; record: Record<string, unknown> }>(
-    `SELECT id, record FROM content_telemetry_copies WHERE sent_at IS NULL AND record IS NOT NULL AND account_id = ANY($1::uuid[])
-     ORDER BY source_seq LIMIT $2`,
-    [ids, limit],
-  );
-  return rows.rows;
+async function lockContents(client: PoolClient, accountIds: Iterable<string>): Promise<void> {
+  for (const accountId of [...accountIds].sort()) {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`mentat.contents.${accountId}`]);
+  }
 }
 
-export async function markContentCopiesSent(pool: Pool, ids: readonly string[], now: Date): Promise<void> {
-  await pool.query('UPDATE content_telemetry_copies SET sent_at = $2 WHERE id = ANY($1::uuid[]) AND sent_at IS NULL AND record IS NOT NULL', [ids, now]);
-}
-
-/** In the archive transaction: the copies of the project not yet sent are open work, closed with it (R14). */
-export async function closeContentCopiesOfArchivedProject(client: PoolClient, projectId: string): Promise<void> {
-  await client.query('DELETE FROM content_telemetry_copies WHERE project_id = $1 AND sent_at IS NULL AND record IS NOT NULL', [projectId]);
-}
-
-/**
- * Targeted erasure: the copies of erased sources (all those of an erased project) go. A copy not yet sent is deleted; of one already
- * sent only its identifier, account and expiry remain, so that a deletion request can name it to the collection service.
- */
-export async function eraseContentCopies(client: PoolClient, input: { readonly projectIds: readonly string[]; readonly wholeProject: boolean; readonly now: Date }): Promise<void> {
-  const erased = `k.project_id = ANY($1::uuid[]) AND ($2::boolean OR NOT CASE k.source_kind
+/** The source of the copy `k` still exists. */
+const SOURCE_EXISTS = `CASE k.source_kind
       WHEN 'tutor_entry' THEN EXISTS (SELECT 1 FROM tutor_entries s WHERE s.id = k.source_id)
       WHEN 'exercise' THEN EXISTS (SELECT 1 FROM exercise_administrations s WHERE s.id = k.source_id)
       WHEN 'evidence' THEN EXISTS (SELECT 1 FROM exercise_evidences s WHERE s.id = k.source_id)
       WHEN 'contestation' THEN EXISTS (SELECT 1 FROM evidence_contestations s WHERE s.event_id = k.source_id)
-      ELSE EXISTS (SELECT 1 FROM static_artifacts s WHERE s.id = k.source_id) END)`;
-  await client.query(`DELETE FROM content_telemetry_copies k WHERE ${erased} AND k.sent_at IS NULL`, [input.projectIds, input.wholeProject]);
+      ELSE EXISTS (SELECT 1 FROM static_artifacts s WHERE s.id = k.source_id) END`;
+
+/**
+ * Withdraws the unsent copies matching `condition` (on alias `k`): one never handed to the collector is deleted; one already handed
+ * to it keeps its row without content, so that its identifier remains for a deletion request.
+ */
+async function withdrawCopies(client: PoolClient, condition: string, parameters: unknown[]): Promise<void> {
+  await client.query(`DELETE FROM content_telemetry_copies k WHERE k.sent_at IS NULL AND k.record IS NOT NULL AND k.attempted_at IS NULL AND (${condition})`, parameters);
   await client.query(
-    `UPDATE content_telemetry_copies k SET record = NULL, project_id = NULL, session_id = NULL, erased_at = $3
-     WHERE ${erased} AND k.sent_at IS NOT NULL AND k.erased_at IS NULL`,
+    `UPDATE content_telemetry_copies k SET record = NULL, category = NULL
+     WHERE k.sent_at IS NULL AND k.record IS NOT NULL AND k.attempted_at IS NOT NULL AND (${condition})`, parameters);
+}
+
+/**
+ * The copies that may be sent now, after the consent, the revocation and the sources are checked again under the account locks: a
+ * copy whose account is no longer authorized, whose source the current decisions do not cover or no longer exists, or whose project
+ * was archived or became private meanwhile is withdrawn without being sent. The copies returned are marked as handed to the
+ * collector before the request starts. An expired copy is never sent: only the fact that its source was considered remains, and
+ * an erased copy's reference goes at its expiry.
+ */
+export async function takeContentCopies(pool: Pool, context: ContentTelemetryContext, limit: number): Promise<{ id: string; record: Record<string, unknown> }[]> {
+  await pool.query('DELETE FROM content_telemetry_copies WHERE erased_at IS NOT NULL AND expires_at <= $1', [context.now]);
+  await pool.query(
+    `UPDATE content_telemetry_copies SET record = NULL, category = NULL
+     WHERE expires_at <= $1 AND record IS NOT NULL`, [context.now]);
+  const accounts = await authorizedAccounts(pool, context);
+  const ids = [...accounts.keys()];
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await lockContents(client, ids);
+    await withdrawCopies(client, `NOT EXISTS (SELECT 1 FROM unnest($1::uuid[], $2::bigint[]) AS c(account_id, since) WHERE c.account_id = k.account_id AND k.source_seq > c.since)
+       OR NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = k.project_id AND ${ADMISSIBLE_PROJECT})
+       OR NOT ${SOURCE_EXISTS}`, [ids, ids.map((id) => String(accounts.get(id)!.since))]);
+    const rows = await client.query<{ id: string; record: Record<string, unknown> }>(
+      `UPDATE content_telemetry_copies SET attempted_at = $3
+       WHERE id IN (SELECT id FROM content_telemetry_copies WHERE sent_at IS NULL AND record IS NOT NULL AND account_id = ANY($1::uuid[])
+                    ORDER BY source_seq LIMIT $2)
+       RETURNING id, record`,
+      [ids, limit, context.now],
+    );
+    await client.query('COMMIT');
+    return rows.rows;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** After a 2xx response: also on a copy erased while it was in flight, whose reference then records the send. */
+export async function markContentCopiesSent(pool: Pool, ids: readonly string[], now: Date): Promise<void> {
+  await pool.query('UPDATE content_telemetry_copies SET sent_at = $2 WHERE id = ANY($1::uuid[]) AND sent_at IS NULL AND attempted_at IS NOT NULL', [ids, now]);
+}
+
+/** In the archive transaction: the copies of the project not yet sent are open work, closed with it (R14). */
+export async function closeContentCopiesOfArchivedProject(client: PoolClient, projectId: string): Promise<void> {
+  await withdrawCopies(client, 'k.project_id = $1', [projectId]);
+}
+
+/**
+ * Targeted erasure, under the account lock its caller holds: the copies of erased sources (all those of an erased project) go. A
+ * copy never handed to the collector is deleted; of one handed to it (sent, or in flight) only its identifier, account and expiry
+ * remain, so that a deletion request can name it to the collection service; nothing leads back to the source, project or session.
+ */
+export async function eraseContentCopies(client: PoolClient, input: { readonly projectIds: readonly string[]; readonly wholeProject: boolean; readonly now: Date }): Promise<void> {
+  const erased = `k.project_id = ANY($1::uuid[]) AND ($2::boolean OR NOT ${SOURCE_EXISTS})`;
+  await client.query(`DELETE FROM content_telemetry_copies k WHERE ${erased} AND k.attempted_at IS NULL`, [input.projectIds, input.wholeProject]);
+  await client.query(
+    `UPDATE content_telemetry_copies k SET record = NULL, category = NULL, source_id = NULL, project_id = NULL, session_id = NULL, erased_at = $3
+     WHERE ${erased} AND k.attempted_at IS NOT NULL AND k.erased_at IS NULL`,
     [input.projectIds, input.wholeProject, input.now],
   );
 }

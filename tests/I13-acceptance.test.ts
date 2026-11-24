@@ -79,21 +79,29 @@ function connect(account: Account): void {
   });
 }
 
-// The Tutor always asks one question: the learner's own words are what the Content level may copy.
+// The Tutor asks one question; when the learner writes «leggi:<file>» it first reads that file (an attachment or a file of the
+// repository) and repeats what it read: the exclusion of private sources is then proved on a text that really holds them.
 const provider = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
   request.on('end', () => {
-    const input = JSON.parse(body) as { model: string; tools?: { function: { name: string } }[] };
+    const input = JSON.parse(body) as { model: string; tools?: { function: { name: string } }[]; messages?: { role: string; content: unknown }[] };
     if (input.model !== TUTOR_MODEL || !(input.tools ?? []).some((tool) => tool.function.name === 'ask')) {
       response.writeHead(400).end('Unexpected model or tool set.');
       return;
     }
-    const args = JSON.stringify({ conceptId: 'node-a', intent: 'Capire il procedimento', presentation: { message: TUTOR_TEXT }, response: { kind: 'free_text' } });
+    const messages = input.messages ?? [];
+    const lastUser = messages.map((message) => message.role).lastIndexOf('user');
+    const learnerText = lastUser < 0 ? '' : JSON.stringify(messages[lastUser]!.content);
+    const read = messages.slice(lastUser + 1).find((message) => message.role === 'tool');
+    const file = /leggi:([\w./-]+)/.exec(learnerText)?.[1];
+    const call = file && !read && (input.tools ?? []).some((tool) => tool.function.name === 'read_file')
+      ? { name: 'read_file', arguments: JSON.stringify({ path: file }) }
+      : { name: 'ask', arguments: JSON.stringify({ conceptId: 'node-a', intent: 'Capire il procedimento', presentation: { message: read ? `Ho letto: ${JSON.stringify(read.content).slice(0, 400)}` : TUTOR_TEXT }, response: { kind: 'free_text' } }) };
     const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: 'i13-controlled', object: 'chat.completion.chunk', created: 1, model: input.model, choices: [{ index: 0, delta, finish_reason: finish }], ...(finish ? { usage: { prompt_tokens: 40, completion_tokens: 9, total_tokens: 49 } } : {}) })}\n\n`;
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
-    response.write(chunk({ tool_calls: [{ index: 0, id: 'call-0', type: 'function', function: { name: 'ask', arguments: args } }] }, null));
+    response.write(chunk({ tool_calls: [{ index: 0, id: 'call-0', type: 'function', function: call }] }, null));
     response.write(chunk({}, 'tool_calls'));
     response.end('data: [DONE]\n\n');
   });
@@ -330,9 +338,15 @@ describe('I13 acceptance: Contenuti solo con consenso corrente, senza fonti priv
     expect(gitRequests.length).toBeGreaterThan(0);
     expect(gitRequests.every(({ authorization }) => authorization === undefined)).toBe(true);
 
-    await say(admin, await activate(admin, localProjectId), `Nel mio repository locale ${LOCAL_TEXT_MARKER}`);
-    await say(admin, await activate(admin, internalProjectId), `Nel repository del team ${INTERNAL_TEXT_MARKER}`);
-    await say(admin, await study(admin, 'Allegati'), 'Ti allego i miei appunti.', [{ name: 'appunti.md', contentBase64: Buffer.from(`# Appunti\n${ATTACHMENT_MARKER}\n`).toString('base64') }]);
+    const attachmentsProjectId = await readyProject(admin, 'Allegati');
+    await say(admin, await activate(admin, localProjectId), `Nel mio repository locale ${LOCAL_TEXT_MARKER} leggi:appunti.md`);
+    await say(admin, await activate(admin, internalProjectId), `Nel repository del team ${INTERNAL_TEXT_MARKER} leggi:README.md`);
+    await say(admin, await activate(admin, attachmentsProjectId), 'Ti allego i miei appunti, leggi:allegati/appunti.md', [{ name: 'appunti.md', contentBase64: Buffer.from(`# Appunti\n${ATTACHMENT_MARKER}\n`).toString('base64') }]);
+    // The private files really reached a text the Content level could copy: the Tutor's replies hold them.
+    const tutorSaid = async (projectId: string) => JSON.stringify((await admin.client.getProject(projectId)).conversation?.entries.filter((entry) => entry.author === 'tutor'));
+    expect(await tutorSaid(localProjectId)).toContain(LOCAL_FILE_MARKER);
+    expect(await tutorSaid(internalProjectId)).toContain(INTERNAL_FILE_MARKER);
+    expect(await tutorSaid(attachmentsProjectId)).toContain(ATTACHMENT_MARKER);
     await say(admin, await study(admin, 'Barriera'), `Ultimo messaggio ${BARRIER_MARKER}`);
     await expect.poll(sentContent, { timeout: 30_000 }).toContain(BARRIER_MARKER);
 
