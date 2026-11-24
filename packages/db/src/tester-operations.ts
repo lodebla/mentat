@@ -164,27 +164,36 @@ async function readTurns(client: PoolClient, projectId: string, turns: readonly 
 /**
  * The waits of the given projects by phase (I12), with median, p95 and sample size; the tester diagnostics read one project, the personal dashboard (I11)
  * all of the owner's. The evaluation wait starts when the cycle can run: the answer is not evaluated while the self-assessment is open (the lease waits for
- * it), so the time the learner spends on it, voluntary, is never part of the wait. With `perPhaseLimit`, only the most recent samples of each phase.
+ * it), so the time the learner spends on it, voluntary, is never part of the wait. With `perPhaseLimit`, only the most recent samples of each phase (the id
+ * breaks ties between equal instants), and `reached` says per phase whether older ones were left out.
  */
-export async function readLatencies(client: PoolClient, projectIds: readonly string[], perPhaseLimit: number | null = null): Promise<OperationsLatency[]> {
-  const samples = await client.query<{ phase: OperationsLatency['phase']; ms: number }>(
-    `SELECT phase, ms FROM (SELECT phase, ms, row_number() OVER (PARTITION BY phase ORDER BY at DESC) AS recency FROM (
-     SELECT 'tutor_first_token' AS phase, ${millisecondsBetween('first.started_at', 't.started_at')} + first.first_token_ms AS ms, t.started_at AS at
+export async function readLatencies(client: PoolClient, projectIds: readonly string[], perPhaseLimit: number | null = null): Promise<{
+  latencies: OperationsLatency[]; reached: Record<OperationsLatency['phase'], boolean>;
+}> {
+  // One sample more than the cap says the cap was reached.
+  const samples = await client.query<{ phase: OperationsLatency['phase']; ms: number; recency: string }>(
+    `SELECT phase, ms, recency FROM (SELECT phase, ms, row_number() OVER (PARTITION BY phase ORDER BY at DESC, id DESC) AS recency FROM (
+     SELECT 'tutor_first_token' AS phase, ${millisecondsBetween('first.started_at', 't.started_at')} + first.first_token_ms AS ms, t.started_at AS at, t.id::text AS id
        FROM tutor_turns t JOIN LATERAL (SELECT a.started_at, a.first_token_ms FROM provider_attempts a WHERE a.tutor_turn_id = t.id AND a.first_token_ms IS NOT NULL
          ORDER BY a.attempt_number LIMIT 1) first ON true WHERE t.project_id = ANY($1::uuid[])
-     UNION ALL SELECT 'tutor_turn_end', ${millisecondsBetween('t.completed_at', 't.started_at')}, t.completed_at FROM tutor_turns t
+     UNION ALL SELECT 'tutor_turn_end', ${millisecondsBetween('t.completed_at', 't.started_at')}, t.completed_at, t.id::text FROM tutor_turns t
        WHERE t.project_id = ANY($1::uuid[]) AND t.status IN ('completed', 'failed') AND t.completed_at IS NOT NULL
-     UNION ALL SELECT 'evaluation_wait', ${millisecondsBetween('r.closed_at', 'GREATEST(r.created_at, x.difficulty_reported_at)')}, r.closed_at
+     UNION ALL SELECT 'evaluation_wait', ${millisecondsBetween('r.closed_at', 'GREATEST(r.created_at, x.difficulty_reported_at)')}, r.closed_at, r.id::text
        FROM exercise_evaluation_runs r JOIN exercise_administrations x ON x.id = r.exercise_id
        WHERE x.project_id = ANY($1::uuid[]) AND r.closed_at IS NOT NULL AND EXISTS (SELECT 1 FROM provider_attempts a WHERE a.evaluation_run_id = r.id)
-     UNION ALL SELECT CASE w.work_type WHEN 'generate_roadmap' THEN 'roadmap_generation' ELSE 'pool_generation' END, ${millisecondsBetween('w.completed_at', 'w.accepted_at')}, w.completed_at
+     UNION ALL SELECT CASE w.work_type WHEN 'generate_roadmap' THEN 'roadmap_generation' ELSE 'pool_generation' END, ${millisecondsBetween('w.completed_at', 'w.accepted_at')}, w.completed_at, w.id::text
        FROM work_items w WHERE w.project_id = ANY($1::uuid[]) AND w.work_type IN ('generate_roadmap', 'prepare_exercise') AND w.status IN ('completed', 'failed') AND w.completed_at IS NOT NULL
-     UNION ALL SELECT 'queue_wait', ${millisecondsBetween('e.started_at', 'COALESCE(e.queued_at, e.claimed_at)')}, e.started_at FROM worker_executions e
+     UNION ALL SELECT 'queue_wait', ${millisecondsBetween('e.started_at', 'COALESCE(e.queued_at, e.claimed_at)')}, e.started_at, e.id::text FROM worker_executions e
        WHERE e.project_id = ANY($1::uuid[]) AND e.priority > 0 AND e.started_at IS NOT NULL) samples) ranked
-     WHERE $2::int IS NULL OR recency <= $2::int`, [projectIds, perPhaseLimit]);
+     WHERE $2::int IS NULL OR recency <= $2::int + 1`, [projectIds, perPhaseLimit]);
   const phases: OperationsLatency['phase'][] = ['tutor_first_token', 'tutor_turn_end', 'evaluation_wait', 'roadmap_generation', 'pool_generation', 'queue_wait'];
-  const byPhase = groupBy(samples.rows, (row) => row.phase);
-  return phases.map((phase) => ({ phase, ...summariseLatency((byPhase.get(phase) ?? []).map((row) => Math.round(row.ms))) }));
+  const kept = perPhaseLimit === null ? samples.rows : samples.rows.filter((row) => Number(row.recency) <= perPhaseLimit);
+  const byPhase = groupBy(kept, (row) => row.phase);
+  const reached = new Set(samples.rows.filter((row) => perPhaseLimit !== null && Number(row.recency) > perPhaseLimit).map((row) => row.phase));
+  return {
+    latencies: phases.map((phase) => ({ phase, ...summariseLatency((byPhase.get(phase) ?? []).map((row) => Math.round(row.ms))) })),
+    reached: Object.fromEntries(phases.map((phase) => [phase, reached.has(phase)])) as Record<OperationsLatency['phase'], boolean>,
+  };
 }
 
 async function readTechnicalProblems(client: PoolClient, projectId: string, attempts: readonly AttemptRow[]): Promise<OperationsTechnicalProblem[]> {
@@ -250,7 +259,7 @@ export async function readTesterOperations(pool: Pool, accountId: string, projec
     const turns = await readTurnRows(client, projectId);
     const rejected = attempts.filter((attempt) => attempt.attempt_class === 'rejected');
     return {
-      latencies: await readLatencies(client, [projectId]),
+      latencies: (await readLatencies(client, [projectId])).latencies,
       providerRejections: {
         rateLimited: rejected.filter((attempt) => attempt.unavailability === 'provider_busy' && (attempt.provider_status === 429 || attempt.provider_status === 529)).length,
         quota: rejected.filter((attempt) => attempt.unavailability === 'quota_exhausted').length,

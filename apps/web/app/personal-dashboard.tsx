@@ -41,7 +41,10 @@ export function PersonalDashboardPanel({ projectId, topic, version }: { projectI
       {!view && !failed && <p>Dashboard in caricamento.</p>}
       {view && (() => {
         const archived = view.projects.find((project) => project.projectId === projectId)?.archived ?? false;
-        const nodeLink = <a href={`#focus-node-${projectId}`}>vai al nodo</a>;
+        // «vai al nodo» opens the node of the roadmap by its id (read by the project page); a node no longer in the roadmap has none.
+        const nodeLink = (nodeId: string) => <a href={`#nodo/${projectId}/${encodeURIComponent(nodeId)}`}>vai al nodo</a>;
+        const olderLeftOut = <li>Sono mostrati i {view.limits.listEntries} casi più recenti: i precedenti non sono in questo elenco.</li>;
+        const samples = view.limits.samplesPerPhase.toLocaleString('it-IT');
         return (
         <>
           {!view.realSample && <p>Account di prova: questi dati non entrano nel campione reale.</p>}
@@ -65,23 +68,30 @@ export function PersonalDashboardPanel({ projectId, topic, version }: { projectI
             {view.reliability.unresolvedErrors.length === 0 && <li>Nessuna valutazione in errore.</li>}
             {view.reliability.unresolvedErrors.map((entry) => (
               <li key={entry.exerciseId}>Esercizio {onNode(entry.node)}: {kindWords[entry.kind]}.{' '}
-                {archived || entry.kind === 'invalid_item' ? null : <>Puoi riprovare la valutazione dall’esercizio: {nodeLink}.</>}
+                {archived || entry.kind === 'invalid_item' ? null : <>Puoi riprovare la valutazione dall’esercizio{entry.nodeId !== null && <>: {nodeLink(entry.nodeId)}</>}.</>}
               </li>
             ))}
+            {view.limits.reached.unresolvedErrors && olderLeftOut}
           </ul>
           <ul aria-label="Contenuti sospesi" data-testid="dashboard-suspended">
             {view.reliability.suspendedContents.length === 0 && <li>Nessun contenuto sospeso.</li>}
             {view.reliability.suspendedContents.map((entry) => <li key={entry.itemId}>Esercizio {onNode(entry.node)}: {retirementWords[entry.reason] ?? entry.reason}, {replacementWords[entry.replacement]}.</li>)}
+            {view.limits.reached.suspendedContents && olderLeftOut}
           </ul>
           <ul aria-label="Validità degli artefatti" data-testid="dashboard-artifacts">
             {view.reliability.artifacts.length === 0 && <li>Nessun artefatto generato o segnalato.</li>}
             {view.reliability.artifacts.map((entry) => (
-              <li key={entry.artifactId}>{artifactWords[entry.type] ?? entry.type}{entry.goal === null ? '' : ` «${entry.goal}»`} {onNode(entry.node)}: {validityWords[entry.validity] ?? entry.validity}. {nodeLink}.</li>
+              <li key={entry.artifactId}>
+                {artifactWords[entry.type] ?? entry.type}{entry.summary === null ? '' : ` «${entry.summary}»`} {onNode(entry.node)}: {validityWords[entry.validity] ?? entry.validity}.
+                {entry.nodeId !== null && <> {nodeLink(entry.nodeId)}.</>}
+              </li>
             ))}
+            {view.limits.reached.artifacts && olderLeftOut}
           </ul>
           <ul aria-label="Riferimenti al codice" data-testid="dashboard-code-references">
             {view.reliability.codeReferences.length === 0 && <li>Nessun riferimento al codice.</li>}
             {view.reliability.codeReferences.map((entry) => <li key={entry.reference}><code>{entry.reference}</code>: {validityWords[entry.validity] ?? entry.validity}.</li>)}
+            {view.limits.reached.codeReferences && olderLeftOut}
           </ul>
           <h4>Prestazioni e costi</h4>
           <ul aria-label="Attese" data-testid="dashboard-latencies">
@@ -89,16 +99,17 @@ export function PersonalDashboardPanel({ projectId, topic, version }: { projectI
               <li key={latency.phase} data-testid={`dashboard-latency-${latency.phase}`}>
                 {phaseNames[latency.phase] ?? latency.phase}: {latency.sampleSize === 0 || latency.median === null || latency.p95 === null
                   ? 'nessuna osservazione, non valutabile.'
-                  : `mediana ${seconds(latency.median)}, p95 ${seconds(latency.p95)}, su ${latency.sampleSize} ${latency.sampleSize === 1 ? 'osservazione' : 'osservazioni'}.`}
+                  : `mediana ${seconds(latency.median)}, p95 ${seconds(latency.p95)}, ${view.limits.reached.phases[latency.phase]
+                    ? `sulle ultime ${samples} osservazioni` : `su ${latency.sampleSize} ${latency.sampleSize === 1 ? 'osservazione' : 'osservazioni'}`}.`}
               </li>
             ))}
           </ul>
           <p data-testid="dashboard-costs">
             Chiamate ai modelli: {view.performance.costs.calls}. Totale noto: {view.performance.costs.knownTotalUsd === null ? 'nessun importo noto' : `${view.performance.costs.knownTotalUsd.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 6 })} USD`}.
-            {' '}Chiamate senza costo noto, escluse dalla somma: {view.performance.costs.callsWithoutKnownCost}. Il dettaglio per sessione e ruolo è nei costi del progetto.
-          </p>
-          <p data-testid="dashboard-limits">
-            Attese e chiamate contano le ultime {view.limits.samplesPerPhase.toLocaleString('it-IT')} osservazioni per fase e le ultime {view.limits.callsPerProject.toLocaleString('it-IT')} chiamate per progetto; gli elenchi mostrano i {view.limits.listEntries} casi più recenti.
+            {' '}Chiamate senza costo noto, escluse dalla somma: {view.performance.costs.callsWithoutKnownCost}.
+            {' '}{view.limits.reached.calls
+              ? `Costi parziali: contano solo le ultime ${view.limits.callsPerProject.toLocaleString('it-IT')} chiamate di ogni progetto; il totale completo è nei costi del progetto.`
+              : 'Il dettaglio per sessione e ruolo è nei costi del progetto.'}
           </p>
         </>
         );

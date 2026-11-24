@@ -140,6 +140,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [leaving, setLeaving] = useState<{ projectId: string; nodeId: string; sessionId?: string; access?: 'recommendation' | 'learner_request'; exerciseId: string; expectedActivationVersion: number; onConfirmation?: (message: string) => void } | null>(null);
   // «Parti da qui», «Studia questo nodo» and «Prosegui comunque» open the study view when the confirmed focus reaches `atVersion` on that node, never from the command's answer.
   const [studyRequest, setStudyRequest] = useState<{ projectId: string; nodeId: string; atVersion: number } | null>(null);
+  // I11: «vai al nodo» of the personal dashboard is `#nodo/<projectId>/<nodeId>`: the roadmap of that project opens the node by its id.
+  const [nodeRequest, setNodeRequest] = useState<{ projectId: string; nodeId: string } | null>(null);
   const [topic, setTopic] = useState('');
   const [expectedKnowledge, setExpectedKnowledge] = useState('');
   const [expectedCapabilities, setExpectedCapabilities] = useState('');
@@ -179,6 +181,19 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     void client.getProviderDisclosures().then((items) => { if (mounted) setProviderDisclosures(items); }).catch(() => undefined);
     return () => { mounted = false; };
   }, [client]);
+
+  useEffect(() => {
+    const readNodeRequest = () => {
+      const match = /^#nodo\/([^/]+)\/(.+)$/.exec(window.location.hash);
+      if (!match) return;
+      setNodeRequest({ projectId: match[1]!, nodeId: decodeURIComponent(match[2]!) });
+      // The hash is consumed: the same link opens the node again, and a reload does not.
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    };
+    readNodeRequest();
+    window.addEventListener('hashchange', readNodeRequest);
+    return () => window.removeEventListener('hashchange', readNodeRequest);
+  }, []);
 
   useEffect(() => {
     const restored = restorePendingCommand(pendingStorageKey);
@@ -1014,6 +1029,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     }} />
                     <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null}
                       study={studyRequest?.projectId === snapshot.projectId ? studyRequest : null} onStudyHandled={() => setStudyRequest(null)}
+                      open={nodeRequest?.projectId === snapshot.projectId ? nodeRequest : null} onOpenHandled={() => setNodeRequest(null)}
                       onChoose={(nodeId, access, next, onConfirmation) => {
                         // «Studia questo nodo» and «Prosegui comunque» open the study view once the change is confirmed; the «Prossimo nodo» chooser opens it itself.
                         if (!next) setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: snapshot.focus.activationVersion + 1 });
