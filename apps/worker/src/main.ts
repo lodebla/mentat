@@ -46,6 +46,7 @@ import { processArtifactDataRefresh } from './artifact-data-refresh';
 import { artifactGenerationQueue } from '@mentat/db';
 import { readBuildInfo } from '../../../packages/instance/src/build-info';
 import { processReviewReminder, scheduleReviewReminders, type ReviewReminderJob } from './review-reminders';
+import { runContentTelemetry } from './content-telemetry';
 
 interface CreateProjectJob {
   readonly workId: string;
@@ -485,6 +486,17 @@ async function main(): Promise<void> {
     if (!stopping) scheduleReviewReminders(database, boss, clock.now()).catch((error: unknown) => { console.error('Review reminder scheduling failed:', error instanceof Error ? error.message : 'unknown'); });
   }, 60_000);
   reminderTimer.unref();
+  // Content telemetry (I13): a periodic background work, never during a turn and never in front of interactive work.
+  let contentRunning = false;
+  let contentInProgress: Promise<void> = Promise.resolve();
+  const contentTimer = setInterval(() => {
+    if (stopping || contentRunning) return;
+    contentRunning = true;
+    contentInProgress = runContentTelemetry(database, slots, () => clock.now())
+      .catch((error: unknown) => { console.error('Content telemetry failed:', error instanceof Error ? error.message : 'unknown'); })
+      .finally(() => { contentRunning = false; });
+  }, readLimits().contentTelemetryIntervalSeconds * 1000);
+  contentTimer.unref();
   console.log('WORKER_READY');
 
   let shutdownPromise: Promise<void> | undefined;
@@ -494,6 +506,7 @@ async function main(): Promise<void> {
     clearInterval(dispatchTimer);
     clearInterval(reminderTimer);
     clearInterval(retentionTimer);
+    clearInterval(contentTimer);
     console.log('WORKER_DRAINING');
     shutdownPromise = (async () => {
       try {
@@ -501,6 +514,7 @@ async function main(): Promise<void> {
           boss.stop({ graceful: true, timeout: 60_000 }),
           dispatchInProgress,
           retentionInProgress,
+          contentInProgress,
         ]);
       } finally {
         await Promise.all([database.pool.end(), slotsDatabase.pool.end()]);

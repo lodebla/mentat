@@ -286,3 +286,7 @@ export type { AdherenceReading, CoverageReading, HistoricalPlanDay, Rate, Return
 export { diagnosticMeasurement, DiagnosticMeasurementSchema } from './diagnostics';
 export type { DiagnosticMeasurement } from './diagnostics';
 export { TECHNICAL_RETENTION_MS } from './technical-retention';
+export { isMinorBirthYear, telemetryConsent } from './telemetry-consent';
+export type { TelemetryConsent, TelemetryConsentInput, TelemetryDecisionState } from './telemetry-consent';
+export { minimizePersonalData, minimizePersonalDataIn } from './personal-data';
+export type { PersonalDataOptions } from './personal-data';
