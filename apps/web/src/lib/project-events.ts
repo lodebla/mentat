@@ -47,6 +47,25 @@ function withoutRemovedSelectionFields(value: unknown): unknown {
   return changed ? Object.fromEntries(entries) : value;
 }
 
+const REVIEW_VIEW_EVENT_TYPES = ['review_started', 'review_advanced', 'review_completed'];
+
+/** A review session view recorded before V04 has no mode: every review was then the ordinary one. */
+function withReviewMode(view: unknown): unknown {
+  if (view === null || typeof view !== 'object' || Array.isArray(view) || 'mode' in view || !('reviewId' in view) || !('planDay' in view)) return view;
+  return { ...view, mode: 'ordinary' };
+}
+
+/**
+ * Review facts and stored snapshots written before V04 carry the review session without `mode`: they are read as the ordinary review
+ * they were, at the top of a review fact and under `review` in a snapshot, so the history and the stream stay readable.
+ */
+function withHistoricalReviewMode(type: string, data: unknown): unknown {
+  if (REVIEW_VIEW_EVENT_TYPES.includes(type)) return withReviewMode(data);
+  if (data === null || typeof data !== 'object' || Array.isArray(data) || !('review' in data)) return data;
+  const review = withReviewMode(data.review);
+  return review === data.review ? data : { ...data, review };
+}
+
 export function projectEventFromRow(row: ProjectEventRow): ProjectEvent | null {
   const event: unknown = {
     v: row.schema_version,
@@ -60,7 +79,7 @@ export function projectEventFromRow(row: ProjectEventRow): ProjectEvent | null {
     ...(row.caused_by ? { causedBy: row.caused_by } : {}),
     refs: row.refs,
     ...(row.support_deleted ? { supportDeletionNote: 'supporto cancellato su richiesta' } : {}),
-    data: withoutRemovedSelectionFields(row.data),
+    data: withHistoricalReviewMode(row.event_type, withoutRemovedSelectionFields(row.data)),
   };
   return Value.Check(ProjectEventSchema, event) ? (event as ProjectEvent) : null;
 }

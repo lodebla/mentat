@@ -3,6 +3,7 @@ import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
 import { ReviewPlanVersionedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
 import { NextStepSchema, ProjectSessionFocusSchema } from './session-focus';
+import { StudyActivityRecordedDataSchema } from './study-activity';
 
 const CapabilitySchema = Type.Union([
   Type.Object({ available: Type.Literal(true), reason: Type.Null() }, { additionalProperties: false }),
@@ -1207,6 +1208,11 @@ export const ChartControlSchema = Type.Union([
   Type.Object({ kind: Type.Literal('menu'), name: Type.String(), options: Type.Array(Type.Union([Type.Number(), Type.String(), Type.Boolean()])), initial: Type.Union([Type.Number(), Type.String(), Type.Boolean()]) }, { additionalProperties: false }),
 ]);
 export type ChartControlView = Static<typeof ChartControlSchema>;
+export const ArtifactDataSourceSchema = Type.Object({
+  url: Type.String(),
+  retrievedAt: IsoDateTimeSchema,
+  label: Type.String(),
+}, { additionalProperties: false });
 export const StaticArtifactSchema = Type.Object({
   artifactId: UuidSchema,
   type: Type.Union([Type.Literal('diagram'), Type.Literal('chart'), Type.Literal('interactive_chart')]),
@@ -1227,8 +1233,32 @@ export const StaticArtifactSchema = Type.Object({
   /** Interactive charts: values of the latest `ArtifactEvent`, and its version. */
   values: Type.Optional(ChartControlValuesSchema),
   version: Type.Optional(Type.Integer({ minimum: 1 })),
+  /** Charts whose data the worker downloaded from `dataSource`: address and day of the copy shown, «Dati del … · Fonte». */
+  dataSource: Type.Optional(ArtifactDataSourceSchema),
+  /** The latest «Aggiorna dati»: `running` until the worker has published or refused the new version. */
+  refresh: Type.Optional(Type.Object({
+    workId: UuidSchema,
+    status: Type.Union([Type.Literal('running'), Type.Literal('updated'), Type.Literal('up_to_date'), Type.Literal('failed')]),
+    message: Type.Union([Type.String(), Type.Null()]),
+  }, { additionalProperties: false })),
 }, { additionalProperties: false });
 export type StaticArtifact = Static<typeof StaticArtifactSchema>;
+/** «Aggiorna dati»: an asynchronous command whose receipt is `accepted`, never an outcome. */
+export const RefreshArtifactDataRequestSchema = Type.Object({ commandId: UuidV7Schema, artifactId: UuidSchema }, { additionalProperties: false });
+export type RefreshArtifactDataRequest = Static<typeof RefreshArtifactDataRequestSchema>;
+/** One immutable version of a static artifact: the current one or one that «Aggiorna dati» replaced. */
+export const ArtifactVersionSchema = Type.Object({
+  artifactId: UuidSchema,
+  artifactVersion: Type.Integer({ minimum: 1 }),
+  type: Type.Union([Type.Literal('diagram'), Type.Literal('chart'), Type.Literal('interactive_chart')]),
+  source: Type.String(),
+  svg: Type.String(),
+  semanticSummary: Type.String(),
+  controls: Type.Optional(Type.Array(ChartControlSchema)),
+  sampledStates: Type.Optional(Type.Integer({ minimum: 1 })),
+  dataSource: Type.Optional(ArtifactDataSourceSchema),
+}, { additionalProperties: false });
+export type ArtifactVersion = Static<typeof ArtifactVersionSchema>;
 /** A Mentat component whose contents the Tutor wrote; the description is composed by code. */
 export const TutorBlockSchema = Type.Union([
   Type.Object({
@@ -1464,9 +1494,12 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('pretest_skipped', PretestViewSchema),
   confirmedProjectEventSchema('pretest_started', PretestViewSchema),
   confirmedProjectEventSchema('pretest_question_requested', PretestViewSchema),
+  /** E20: the run goes on after an evaluation and its next trial comes after two non-pass outcomes; the view carries `explainAgain`. */
+  confirmedProjectEventSchema('pretest_explain_again_offered', PretestViewSchema),
   confirmedProjectEventSchema('pretest_concluded', PretestViewSchema),
   confirmedProjectEventSchema('test_out_started', TestOutViewSchema),
   confirmedProjectEventSchema('test_out_question_requested', TestOutViewSchema),
+  confirmedProjectEventSchema('test_out_explain_again_offered', TestOutViewSchema),
   confirmedProjectEventSchema('test_out_concluded', TestOutViewSchema),
   confirmedProjectEventSchema('exercise_clarification_requested', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_clarification_answered', ExerciseViewSchema),
@@ -1478,6 +1511,7 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('review_plan_versioned', ReviewPlanVersionedDataSchema),
   confirmedProjectEventSchema('review_session_started', ReviewSessionSummarySchema),
   confirmedProjectEventSchema('review_continuation_started', ReviewSessionSummarySchema),
+  confirmedProjectEventSchema('study_activity_recorded', StudyActivityRecordedDataSchema),
   confirmedProjectEventSchema('conversation_updated', ConversationSchema),
   confirmedProjectEventSchema('next_node_requested', Type.Object({ activationVersion: Type.Integer({ minimum: 1 }) }, { additionalProperties: false })),
   confirmedProjectEventSchema('next_step_proposed', NextStepSchema),
@@ -1627,6 +1661,7 @@ export * from './exercise-assessment';
 export * from './tester-elo';
 export * from './tester-selection';
 export * from './provider-status';
+export * from './study-activity';
 export * from './provider-disclosure';
 
 

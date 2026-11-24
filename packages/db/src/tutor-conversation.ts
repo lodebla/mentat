@@ -2,11 +2,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
 import { appendProjectEvent, buildExerciseView, runCommand, storeCommand, type CommandOutcome } from './assessment';
+import { recordStudyActivity, sessionTargetIds } from './study-activity';
 import type { CodeCitation } from '@mentat/contract';
 import { DEFAULT_ATTACHMENT_LIMITS, isExplicitNextNodeRequest, REPHRASE_LABELS, type AcceptedAttachment, type AttachmentLimits, type RephraseChoice } from '@mentat/engine';
 import { decideProjectAttachments, storeMessageAttachments, type AttachmentFile } from './attachments';
 import { isArchivedNode } from './learning-progress';
 import { ARTIFACT_CONTENT_VERSION } from './tutor-artifact-reuse';
+import { artifactDataView, ARTIFACT_DATA_COLUMNS, ARTIFACT_DATA_REFRESH_JOIN, type ArtifactDataColumns } from './artifact-data';
 
 type Queryable = Pool | PoolClient;
 
@@ -117,12 +119,14 @@ export async function readConversation(client: Queryable, projectId: string, req
   const reusedByEntry = new Map(reuses.rows.map((reuse) => [reuse.entry_id, reuse]));
   const reusedStatic = reuses.rows.flatMap(({ static_id }) => static_id ? [static_id] : []);
   const reusedBlocks = reuses.rows.flatMap(({ block_id }) => block_id ? [block_id] : []);
-  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; retired_at: Date | null; replaces_artifact_id: string | null; reason: string | null; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null; outcome: string | null }>(
+  const artifacts = sessionId ? await client.query<{ id: string; entry_id: string; type: string; status: string; retired_at: Date | null; replaces_artifact_id: string | null; reason: string | null; source: string | null; svg: string | null; semantic_summary: string | null; citations: CodeCitation[]; block_id: string | null; step_index: number | null; fixed_fallback: boolean; controls: unknown[] | null; sampled_states: number | null; value: { values: Record<string, unknown> } | null; version: number | null; outcome: string | null } & ArtifactDataColumns>(
     `SELECT s.id, s.entry_id, s.type, s.status, s.retired_at, s.replaces_artifact_id, s.reason, s.source, s.svg, s.semantic_summary, s.citations,
-            s.block_id, s.step_index, s.fixed_fallback, s.controls, s.sampled_states, e.value, e.version, o.kind AS outcome
+            s.block_id, s.step_index, s.fixed_fallback, s.controls, s.sampled_states, e.value, e.version, o.kind AS outcome,
+            ${ARTIFACT_DATA_COLUMNS}
      FROM static_artifacts s
      LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE chart_id=s.id AND kind='controls_set' ORDER BY version DESC LIMIT 1) e ON true
      LEFT JOIN LATERAL (SELECT kind FROM artifact_events WHERE chart_id=s.id AND kind IN ('report','browser_failure') ORDER BY version DESC LIMIT 1) o ON true
+     ${ARTIFACT_DATA_REFRESH_JOIN}
      WHERE ((s.session_id=$1 AND s.entry_id=ANY($2::uuid[])) OR s.id=ANY($4::uuid[]) OR s.block_id=ANY($5::uuid[]))
        AND (NOT $3::boolean OR s.retired_at IS NULL)
      ORDER BY s.reveal_index, s.retired_at NULLS LAST, s.id`, [sessionId, entryIds, window === 'all', reusedStatic, reusedBlocks],
@@ -134,7 +138,7 @@ export async function readConversation(client: Queryable, projectId: string, req
     return {
       artifactId: artifact.id, type: ready && artifact.fixed_fallback ? 'chart' : artifact.type,
       status: artifact.retired_at ? 'retired' : artifact.outcome === 'browser_failure' ? 'broken' : artifact.outcome === 'report' ? 'reported' : artifact.status,
-      ...(ready ? { artifactVersion: ARTIFACT_CONTENT_VERSION } : {}),
+      ...(ready ? { artifactVersion: artifact.content_version, ...artifactDataView(artifact, active && !artifact.retired_at) } : {}),
       ...(artifact.replaces_artifact_id ? { replacesArtifactId: artifact.replaces_artifact_id } : {}),
       ...(artifact.citations.length ? { citations: artifact.citations } : {}),
       // The state that asks the learner to read the generator's information first, distinct from a failed generation.
@@ -151,12 +155,13 @@ export async function readConversation(client: Queryable, projectId: string, req
             : artifact.type === 'interactive_chart' ? 'Sto preparando il grafico interattivo…' : 'Sto preparando il diagramma…',
     };
   };
-  // A block's state is its latest ArtifactEvent: there is no separate state table.
+  // A block's state is its latest ArtifactEvent in this session: a block reused elsewhere starts untouched.
   const blocks = sessionId ? await client.query<{ id: string; entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { step: number } | { choice: number } | null; version: number | null; reported: boolean }>(
     `SELECT b.id, b.entry_id, b.type, b.content, b.semantic_summary, e.value, e.version,
             EXISTS (SELECT 1 FROM artifact_events WHERE artifact_id=b.id AND kind='report') AS reported
      FROM tutor_blocks b
-     LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE artifact_id=b.id AND kind IN ('step_reached','prediction_chosen') ORDER BY version DESC LIMIT 1) e ON true
+     LEFT JOIN LATERAL (SELECT value, version FROM artifact_events WHERE artifact_id=b.id AND kind IN ('step_reached','prediction_chosen')
+       AND presentation_session_id=$1 ORDER BY version DESC LIMIT 1) e ON true
      WHERE (b.session_id=$1 AND b.entry_id = ANY($2::uuid[])) OR b.id=ANY($3::uuid[]) ORDER BY b.id`, [sessionId, entryIds, reusedBlocks],
   ) : { rows: [] };
   const blockView = (block: (typeof blocks.rows)[number]) => {
@@ -377,6 +382,7 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
         await storeMessageAttachments(scope.client, { accountId, projectId, commandId, messageEntryId: entryId, now, attachments: accepted });
         const refs = { projectId, sessionId, turnId: holdingTurn.id, entryId };
         const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
+        await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now });
         const receipt = { status: 'completed', commandId, projectId, refs, seq: event.seq, completedAt: now.toISOString() };
         await storeCommand(scope, receipt, event.seq, null);
         return { kind: 'completed', receipt, queueWorkId: null };
@@ -414,6 +420,8 @@ export async function sendTutorMessage(pool: Pool, input: { accountId: string; p
     }
     const refs = { projectId, sessionId, turnId, ...(entryId ? { entryId } : {}) };
     const event = await appendProjectEvent(scope.client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: commandId, refs, data: await readConversation(scope.client, projectId) });
+    // A message to the Tutor is a didactic interaction; opening the conversation or retrying a failed turn is not.
+    if (entryId && !retry) await recordStudyActivity(scope.client, { projectId, sessionId, commandId, kind: 'tutor_interaction', targetIds: await sessionTargetIds(scope.client, projectId, sessionId), refs: { entryId }, now });
     const receipt = text === undefined
       ? { status: 'accepted', commandId, projectId, refs, workId: turnId, seq: event.seq, acceptedAt: now.toISOString() }
       : { status: 'completed', commandId, projectId, refs, seq: event.seq, completedAt: now.toISOString() };

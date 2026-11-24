@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { calculateReturnPlan } from './index.js';
+import { calculateReturnPlan, classifyPause } from './index.js';
 import type {
   CalculateReturnPlanInput,
   ReturnPlanDecision,
@@ -72,6 +72,14 @@ describe('calculateReturnPlan', () => {
     expect(calculateReturnPlan(input()).kind).toBe('return');
   });
 
+  it('applies a configured threshold in UTC, still exclusive at its exact value', () => {
+    const at = (hours: number) => activity({ occurredAt: new Date(now.getTime() - hours * 60 * 60 * 1000).toISOString() });
+
+    expect(calculateReturnPlan(input({ lastStudyActivity: at(49), significantPauseHours: 72 })).kind).toBe('no_pause');
+    expect(calculateReturnPlan(input({ lastStudyActivity: at(72), significantPauseHours: 72 })).kind).toBe('no_pause');
+    expect(calculateReturnPlan(input({ lastStudyActivity: at(72.001), significantPauseHours: 72 })).kind).toBe('return');
+  });
+
   it('preserves the return event and reference while selecting eligible targets within budget', () => {
     const candidates = [
       candidate('needs-check', 60, '2026-11-13T12:00:00.000Z', '2026-11-10T12:00:00.000Z', {
@@ -136,5 +144,20 @@ describe('calculateReturnPlan', () => {
 
     expect(retry.plan).toEqual(first.plan);
     expect(retry.replacedPlanIds).toEqual(['old-proposal']);
+  });
+});
+
+describe('classifyPause', () => {
+  it('distinguishes the first access, a short pause and a significant one, one millisecond past the threshold', () => {
+    const threshold = 48 * 60 * 60 * 1000;
+    expect(classifyPause(null, now, 48)).toBe('first_access');
+    expect(classifyPause(new Date(now.getTime() - threshold).toISOString(), now, 48)).toBe('no_pause');
+    expect(classifyPause(new Date(now.getTime() - threshold - 1).toISOString(), now, 48)).toBe('significant_pause');
+    expect(classifyPause(new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString(), now, 1)).toBe('significant_pause');
+  });
+
+  it('refuses a threshold that is not a positive number of hours', () => {
+    expect(() => classifyPause(null, now, 0)).toThrow(RangeError);
+    expect(() => classifyPause(null, now, Number.NaN)).toThrow(RangeError);
   });
 });

@@ -1,6 +1,6 @@
 ---
 title: Uscita di rete controllata
-lastUpdated: 2026-11-12
+lastUpdated: 2026-11-20
 knowledge:
   - decision
   - observed
@@ -8,7 +8,7 @@ knowledge:
 
 # Uscita di rete controllata (`@mentat/egress`)
 
-Unico modulo per ogni connessione verso indirizzi scelti da un modello o da un learner (dati dei grafici del Tutor, importazione Git). Non contiene policy di prodotto.
+Unico modulo per ogni connessione verso indirizzi scelti da un modello o da un learner (dati dei grafici del Tutor, importazione Git, endpoint delle notifiche push). Non contiene policy di prodotto.
 
 ## Cosa fa il modulo
 
@@ -24,6 +24,21 @@ Unico modulo per ogni connessione verso indirizzi scelti da un modello o da un l
 - Limiti di tempo (`signal`), dimensione, decompressione e formato del contenuto.
 - Git non passa da `egressGet`: l'importatore chiama `approveUrl` e fissa l'IP restituito nella connessione di git, senza reimplementare il controllo.
 
+## Dati dei grafici (T22)
+
+- Il generatore di artefatti può indicare `dataSource {url, format: csv|json}` invece di scrivere i valori. Li scarica solo il worker (`apps/worker/src/chart-data.ts`), una volta, con `chartDataPolicy` a ogni passaggio: `MENTAT_CHART_DATA_ENABLED=false` li disattiva, `MENTAT_CHART_DATA_HOSTS` limita i siti (anche dopo un redirect). Il browser non contatta mai la fonte: vede la copia incorporata nella specifica e, sotto il grafico, data e URL come testo.
+- Limiti: 10 s in tutto (DNS compreso), 1 MB dopo la decompressione, solo `200`, UTF-8; CSV con intestazione e righe complete, JSON array di record con profondità al massimo 8, poi le regole dei grafici del T09 (righe, testo, mark).
+- Un rifiuto è un errore del tentativo (`data_source_<motivo>`): il generatore riceve il motivo e ha i suoi 3 tentativi, poi resta la sostituzione testuale.
+- «Aggiorna dati» (`refresh_artifact_data`, coda degli artefatti) riscarica, confronta lo SHA-256 dei byte e pubblica tutto o niente: nuova versione con la stessa specifica e i nuovi dati, nuova descrizione del generatore. Le versioni precedenti restano in `static_artifact_versions`; versioni e copie vanno via con la sessione, il progetto e l'account.
+- In self-hosting conviene comunque un firewall di uscita per il solo worker (solo `443` verso Internet, niente reti interne): è una seconda difesa, non sostituisce i controlli del modulo.
+
+## Notifiche push (V08, FIXV08)
+
+- L'endpoint di una sottoscrizione push lo sceglie il browser del learner. `approvePushEndpoint` lo controlla alla registrazione (comando `set_push_subscription`, nel web) e il worker consegna solo con `egressRequest` POST (`apps/worker/src/web-push.ts`): `https`, porta 443, indirizzi pubblici, IP fissato. `pushEndpointPolicy` rifiuta ogni redirect (un servizio push non ne fa: l'autorizzazione VAPID non arriva mai a un altro host) e, se `MENTAT_PUSH_ENDPOINT_ORIGINS` è configurata, le origini non elencate.
+- Un `connect_failed` porta la causa (`cause.code`): connessione rifiutata o rete irraggiungibile vogliono dire che la richiesta non è partita.
+
 ## Test
 
 I sostituti stanno solo al confine di sistema: `resolver` (DNS copionato) e `dialer` (porta la connessione verso l'IP pubblico già verificato a un'origine TLS locale). I controlli girano invariati su ciò che il DNS risponde; in produzione i default sono il DNS e il TLS di sistema e nessuna opzione rende «pubblico» un indirizzo interno salvo l'autorizzazione esplicita del consumatore.
+
+In modalità di test (`MENTAT_TEST_MODE=1`) e solo lì, `testEgressBoundary` (web e worker) legge `MENTAT_TEST_DNS_SERVER` (`host:porta` di un DNS copionato) e `MENTAT_TEST_EGRESS_ROUTES` (`{"ip:443":"127.0.0.1:porta"}`): sostituiscono il risolutore e la connessione, mai i controlli su indirizzo, porta, TLS, redirect e limiti. Nei test d'integrazione `createTestHttpsOrigin` (`@mentat/testing`) crea l'origine TLS locale, il DNS e il certificato, passati ai processi con l'opzione `egress` di `createTestEnvironment`.

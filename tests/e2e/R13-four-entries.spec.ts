@@ -141,7 +141,7 @@ test('«Parti da qui» apre lo studio sul nodo proposto quando lo conferma il fl
   await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo ${start}.`);
 });
 
-test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilità e riprendono la sessione sospesa', async ({ page }) => {
+test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilità, aprono subito lo studio e riprendono la sessione sospesa', async ({ page }) => {
   const screen = screenOf(page);
   // «Finestre» waits for «Query»: the detail offers only «Prosegui comunque», which opens it without touching the prerequisite.
   await nodeList(page).getByRole('button', { name: 'Finestre: non ancora raccomandato' }).click();
@@ -152,10 +152,9 @@ test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilit�
   expect(opened.focus.access.find((grant) => grant.conceptId === 'windows')).toMatchObject({ mode: 'relaxed', reasons: [expect.objectContaining({ prerequisiteId: 'query', reason: 'learner_request', learnedTargetCount: 0 })] });
   expect(opened.focus.availability.find((entry) => entry.conceptId === 'query')).toMatchObject({ learnedTargetCount: 0 });
   sessions.windows = opened.focus.activeSessionId!;
-  await expect(screen.getByRole('status').filter({ hasText: 'sospesa' })).toHaveText(`Sessione su ${titles[start]} sospesa: la ritrovi dal suo nodo.`);
-  await expect(screen.getByText(/Disponibilità: aperto con riserva/)).toBeVisible();
-  await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
+  // One click: the study view opens on the confirmed node and keeps the outcome of the change readable.
   await expect(screen.getByTestId('study-active-node')).toHaveText('Nodo attivo: Finestre');
+  await expect(screen.getByRole('status').filter({ hasText: 'sospesa' })).toHaveText(`Sessione su ${titles[start]} sospesa: la ritrovi dal suo nodo.`);
   await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
   await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText('Sessione attiva sul nodo windows.');
 
@@ -164,17 +163,17 @@ test('«Prosegui comunque» e «Studia questo nodo» rispettano la disponibilit�
   await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
   await expect.poll(activeNode).toBe(other);
   sessions[other] = (await snapshot()).focus.activeSessionId!;
+  await expect(screen.getByTestId('study-active-node')).toHaveText(`Nodo attivo: ${titles[other]}`);
   await expect(screen.getByRole('status').filter({ hasText: 'sospesa' })).toHaveText('Sessione su Finestre sospesa: la ritrovi dal suo nodo.');
-  await screen.getByRole('button', { name: 'Indietro', exact: true }).click();
+  await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
 
-  // The suspended session of the proposed node is resumed, not duplicated.
+  // The suspended session of the proposed node is resumed, not duplicated, and its study view opens at once.
   await nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile` }).click();
   await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
   await expect.poll(async () => (await snapshot()).focus.activeSessionId).toBe(sessions[start]);
   const resumed = await snapshot();
   expect(resumed.focus.activationVersion).toBe(4);
   expect(resumed.focus.sessions).toHaveLength(3);
-  await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
   await expect(screen.getByTestId('study-active-node')).toHaveText(`Nodo attivo: ${titles[start]}`);
   expect((await snapshot()).focus.activationVersion).toBe(4);
 });
@@ -219,6 +218,30 @@ test('dopo il ricaricamento lo snapshot mostra lo stesso nodo attivo e il segno 
   await nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile, 1 esito da vedere` }).click();
   await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
   await expect.poll(async () => (await snapshot()).focus.activeSessionId).toBe(sessions[start]);
-  await screen.getByRole('button', { name: 'Indietro', exact: true }).click();
+  await expect(screen.getByTestId('study-active-node')).toHaveText(`Nodo attivo: ${titles[start]}`);
+  await screen.getByRole('button', { name: 'Indietro al progetto' }).click();
   await expect(nodeList(page).getByRole('button', { name: `${titles[start]}: disponibile`, exact: true })).toBeVisible();
+});
+
+test('dopo «Torna all’esercizio» la richiesta di aprire lo studio cade: un cambio arrivato da un’altra scheda non apre la vista', async ({ page }) => {
+  const screen = screenOf(page);
+  const { workId } = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: `${start}-target`, level: 1 });
+  await expect.poll(async () => (await snapshot()).exercisePreparations?.find((entry) => entry.workId === workId)?.status, { timeout: 30_000 }).toBe('admitted');
+  const openId = (await client.administerExercise(projectId, { commandId: newCommandId(), targetId: `${start}-target`, level: 1 })).refs.exerciseId!;
+  const version = (await snapshot()).focus.activationVersion;
+
+  await nodeList(page).getByRole('button', { name: `${titles[other]}: disponibile` }).click();
+  await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
+  const leaving = page.getByRole('dialog', { name: 'Hai un esercizio senza risposta' });
+  await leaving.getByRole('button', { name: 'Torna all’esercizio' }).click();
+  await expect(leaving).toHaveCount(0);
+  await screen.getByRole('button', { name: 'Indietro', exact: true }).click();
+  await expect(screen).toHaveCount(0);
+  expect((await snapshot()).focus.activationVersion).toBe(version);
+
+  // Another tab makes the same change at the very version the abandoned request waited for.
+  await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: other, sessionId: sessions[other]!, dontKnowExerciseId: openId });
+  await expect.poll(activeNode).toBe(other);
+  await expect(page.getByTestId(`active-session-${projectId}`)).toHaveText(`Sessione attiva sul nodo ${other}.`);
+  await expect(screen).toHaveCount(0);
 });

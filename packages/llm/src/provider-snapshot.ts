@@ -2,6 +2,7 @@ import type {
   ModelVerificationSnapshot,
   ProviderAttemptSnapshot,
 } from '@mentat/contract';
+import { configurationVerificationView, hasScenarioSuite, scenarioResults, type ScenarioRunRecord } from './role-verification';
 
 interface ProviderAttemptRecord {
   readonly providerAttemptId: string;
@@ -75,10 +76,26 @@ export function providerAttemptSnapshot(attempt: ProviderAttemptRecord): Provide
   };
 }
 
+const CLASSIFICATIONS: Readonly<Record<string, ModelVerificationSnapshot['classification']>> = {
+  passed: 'suitable',
+  limited: 'limited',
+  unsuitable: 'unsuitable',
+};
+const CONFIGURATION_STATUS: Readonly<Record<string, string>> = { passed: 'verified', limited: 'limited', unsuitable: 'unsuitable' };
+
+/**
+ * The public view of a verification. A role suite stores its classification in `outcome` and its runs apart; a technical check (and
+ * every verification stored before T23) keeps the original outcome, and its classification is read from the status.
+ */
 export function modelVerificationSnapshot(
   verification: ModelVerificationRecord,
   attempts: readonly ProviderAttemptRecord[],
+  runs: readonly ScenarioRunRecord[] = [],
 ): ModelVerificationSnapshot {
+  const role = verification.role as ModelVerificationSnapshot['role'];
+  const technicalOutcome = verification.outcome && 'result' in verification.outcome ? verification.outcome as ModelVerificationSnapshot['outcome'] : null;
+  const concluded = CONFIGURATION_STATUS[verification.status];
+  const view = concluded ? configurationVerificationView(role, concluded, verification.outcome) : null;
   const latestAttempt = attempts.at(-1);
   const interruptedResponse =
     (verification.status === 'failed' || verification.status === 'uncertain') &&
@@ -105,7 +122,11 @@ export function modelVerificationSnapshot(
     startedAt: verification.startedAt?.toISOString() ?? null,
     completedAt: verification.completedAt?.toISOString() ?? null,
     attempts: attempts.map(providerAttemptSnapshot),
-    outcome: verification.outcome as ModelVerificationSnapshot['outcome'],
+    outcome: technicalOutcome,
+    classification: CLASSIFICATIONS[verification.status] ?? null,
+    blockedReason: view?.blockedReason ?? null,
+    failedScenarios: view?.failedScenarios ?? [],
+    scenarios: hasScenarioSuite(role) && runs.length > 0 ? scenarioResults(role, runs) : [],
     interruptedResponse,
   };
 }

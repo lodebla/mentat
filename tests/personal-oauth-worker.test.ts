@@ -79,10 +79,10 @@ describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => 
   it('records a subscription estimate as equivalent consumption rather than a charge', async () => {
     const client = adminClient();
     const config = await client.configureModel({
-      role: 'solver', provider: 'openai', api: 'openai-responses', accessMode: 'subscription',
+      role: 'continuity_summary', provider: 'openai', api: 'openai-responses', accessMode: 'subscription',
       model: 'gpt-4o', endpointCredentialId: null, apiKeyCredentialId: null, parameters: {},
     });
-    const receipt = await client.verifyModel({ role: 'solver', modelConfigId: config.modelConfigId, approved: true });
+    const receipt = await client.verifyModel({ role: 'continuity_summary', modelConfigId: config.modelConfigId, approved: true });
     const events = [
       { type: 'response.output_item.added', output_index: 0, item: { type: 'message', id: 'msg-1', role: 'assistant', content: [] } },
       { type: 'response.output_text.delta', output_index: 0, delta: 'Ready.' },
@@ -288,4 +288,58 @@ describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => 
     expect(calls).toBe(1);
     expect(await client.getExercise(project.projectId, exerciseId)).toMatchObject({ phase: 'error' });
   }, 90_000);
+
+  it('verifies the solver on the ChatGPT path: no namespace, no refused parameter, a streamed reasoning summary', async () => {
+    const client = adminClient();
+    const bodies: Record<string, unknown>[] = [];
+    const responsesStream = (withReasoning: boolean) => async (request: Parameters<NonNullable<ProviderVerificationWorkerInput['fetch']>>[0], init?: RequestInit) => {
+      bodies.push(await new Request(request, init).json() as Record<string, unknown>);
+      const args = JSON.stringify({ answer: 'LEFT JOIN', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false });
+      const call = { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'submit_solver_feedback' };
+      const events = [
+        { type: 'response.created', response: { id: 'resp-1' } },
+        ...(withReasoning ? [
+          { type: 'response.output_item.added', output_index: 0, item: { type: 'reasoning', id: 'rs_1', summary: [] } },
+          { type: 'response.reasoning_summary_text.delta', output_index: 0, delta: 'Confronto le join.' },
+          { type: 'response.output_item.done', output_index: 0, item: { type: 'reasoning', id: 'rs_1', summary: [{ type: 'summary_text', text: 'Confronto le join.' }] } },
+        ] : []),
+        { type: 'response.output_item.added', output_index: 1, item: { ...call, arguments: '' } },
+        { type: 'response.function_call_arguments.delta', output_index: 1, delta: args },
+        { type: 'response.output_item.done', output_index: 1, item: { ...call, arguments: args } },
+        { type: 'response.completed', response: { id: 'resp-1', status: 'completed', output: [], usage: { input_tokens: 100, output_tokens: 10, total_tokens: 110 } } },
+      ];
+      return new Response(`${events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')}data: [DONE]\n\n`, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+    const oauth = {
+      refresh: async (credential: Record<string, unknown>) => ({ ...credential, access: 'fresh-first', expires: environment.clock.now().getTime() + 600_000 }),
+    } as unknown as NonNullable<ProviderVerificationWorkerInput['oauth']>;
+    const verify = async (reasoningEffort: 'medium' | 'high', withReasoning: boolean) => {
+      const config = await client.configureModel({
+        role: 'solver', provider: 'openai', api: 'openai-responses', accessMode: 'subscription',
+        model: 'gpt-6.1-sol', endpointCredentialId: null, apiKeyCredentialId: null, parameters: { reasoningEffort },
+      });
+      const receipt = await client.verifyModel({ role: 'solver', modelConfigId: config.modelConfigId, approved: true });
+      await processProviderVerification({ database, vault, now: () => environment.clock.now(), oauth, fetch: responsesStream(withReasoning) }, receipt.verificationId);
+      return client.getModelVerification(receipt.verificationId);
+    };
+    await vault.store({ ownerKind: 'account', kind: 'provider_oauth', accountId: firstAdminId, provider: 'openai', oauthCredential: expiredCredential('first', environment.clock.now().getTime()) });
+    try {
+      const streamed = await verify('medium', true);
+      expect(bodies).toHaveLength(15);
+      for (const body of bodies) {
+        for (const refused of ['max_output_tokens', 'temperature', 'top_p', 'prompt_cache_retention', 'prompt_cache_options']) expect(body).not.toHaveProperty(refused);
+        const offered = [...(body.tools as Record<string, unknown>[] | undefined ?? []), ...(body.input as Record<string, unknown>[]).flatMap((item) => item.type === 'additional_tools' ? item.tools as Record<string, unknown>[] : [])];
+        expect(offered.map((tool) => tool.name)).toEqual(['submit_solver_feedback']);
+        expect(offered.every((tool) => tool.type === 'function' && !('namespace' in tool))).toBe(true);
+      }
+      // The fixed answer misses ambiguity and missing material: limited, never unsuitable.
+      expect(streamed).toMatchObject({ classification: 'limited', blockedReason: null });
+      expect(streamed.attempts).toHaveLength(15);
+
+      const silent = await verify('high', false);
+      expect(silent).toMatchObject({ classification: 'unsuitable', blockedReason: expect.stringMatching(/risolutore non è adatto: .*riassunto del ragionamento/) });
+    } finally {
+      await vault.store({ ownerKind: 'account', kind: 'provider_oauth', accountId: firstAdminId, provider: 'openai', oauthCredential: expiredCredential('first', environment.clock.now().getTime()) });
+    }
+  }, 60_000);
 });

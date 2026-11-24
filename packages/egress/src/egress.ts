@@ -1,4 +1,4 @@
-import { resolve4, resolve6 } from 'node:dns/promises';
+import { Resolver as DnsResolver, resolve4, resolve6 } from 'node:dns/promises';
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import { isIP } from 'node:net';
@@ -93,14 +93,23 @@ export const USER_AGENT = 'Mentat';
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const FORBIDDEN_REQUEST_HEADERS: Record<string, true> = { cookie: true, referer: true, host: true, 'user-agent': true, 'proxy-authorization': true };
 
-async function systemResolver(hostname: string): Promise<readonly string[]> {
-  const settled = await Promise.allSettled([resolve4(hostname), resolve6(hostname)]);
+async function resolveAll(hostname: string, lookups: Pick<DnsResolver, 'resolve4' | 'resolve6'>): Promise<readonly string[]> {
+  const settled = await Promise.allSettled([lookups.resolve4(hostname), lookups.resolve6(hostname)]);
   const addresses = settled.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
   if (addresses.length === 0) {
     const failure = settled.find((result) => result.status === 'rejected');
     throw failure?.status === 'rejected' ? failure.reason : new Error('No address records');
   }
   return addresses;
+}
+
+const systemResolver: Resolver = (hostname) => resolveAll(hostname, { resolve4, resolve6 });
+
+/** Every A and AAAA record from the given DNS servers (`ip` or `ip:port`) instead of the system ones. */
+export function dnsResolver(servers: readonly string[]): Resolver {
+  const resolver = new DnsResolver();
+  resolver.setServers([...servers]);
+  return (hostname) => resolveAll(hostname, resolver);
 }
 
 const systemDialer: Dialer = ({ address, port, servername }) =>
@@ -233,7 +242,8 @@ export async function egressRequest(input: string | URL, request: EgressRequest)
     }
     if (!response) {
       if (request.signal?.aborted) throw new EgressError('aborted', current, 'The request was aborted.');
-      throw new EgressError('connect_failed', current, `The host could not be reached: ${failure instanceof Error ? failure.message : String(failure)}`);
+      // The cause (its `code`, such as ECONNREFUSED) tells a consumer whether the request could have been sent.
+      throw Object.assign(new EgressError('connect_failed', current, `The host could not be reached: ${failure instanceof Error ? failure.message : String(failure)}`), { cause: failure });
     }
     hops.push({ url: current, address: used });
 
