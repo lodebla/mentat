@@ -686,6 +686,7 @@ export const providerAttempts = pgTable(
     retryAfterMs: integer('retry_after_ms'),
     requestCapabilities: jsonb('request_capabilities').$type<{ strictTools: boolean; parallelToolCallsDisabled: boolean }>(),
     errorMessage: text('error_message'),
+    stopReason: text('stop_reason'),
     rawOutput: jsonb('raw_output').$type<Record<string, unknown>>(),
     tokenUsage: jsonb('token_usage').$type<Record<string, number>>(),
     costUsd: numeric('cost_usd'),

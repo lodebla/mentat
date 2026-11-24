@@ -173,9 +173,11 @@ async function refreshSummary(input: EnsureSummaryInput): Promise<SummaryResult>
       await settle('failed', { failure: error instanceof PiAiInvocationError ? `${error.kind}${error.status === undefined ? '' : `_${error.status}`}` : 'error', tokenUsage: storedUsage(observed), costUsd: cost.usd, costProvenance: cost.provenance });
       history.push({ class: classification.class, ...(classification.cause ? { cause: classification.cause } : {}), ...(classification.unavailability ? { unavailability: classification.unavailability } : {}) });
     }
-    // One automatic repetition after a failed attempt; a rejection or a configuration fault is not worth waiting for here.
+    // One automatic repetition after a failed attempt or a connection that fell before any response (observed as uncertain since I12);
+    // a rejection or a configuration fault is not worth waiting for here.
     const next = decideNextInvocation('continuity_summary', history);
-    if (next.action !== 'send' || history.at(-1)?.class !== 'failed') return { summary: await confirmSummary(pool, previous), outcome: 'failed' };
+    const last = history.at(-1);
+    if (next.action !== 'send' || !(last?.class === 'failed' || (last?.class === 'uncertain' && last.cause === 'provider_fault'))) return { summary: await confirmSummary(pool, previous), outcome: 'failed' };
   }
 }
 

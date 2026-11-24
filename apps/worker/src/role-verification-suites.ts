@@ -61,6 +61,7 @@ import { readLimits } from '../../../packages/instance/src/limits';
 import {
   asConfiguration,
   configurationUnavailability,
+  CONNECTION_LOST,
   failureMessage,
   observationForError,
   readProviderSecrets,
@@ -279,6 +280,8 @@ function tutorObservation(message: AssistantMessage, status: number | undefined,
   if (message.stopReason === 'aborted') return { kind: 'stopped_by_mentat', reason: 'silence' };
   if (status !== undefined && status >= 400) return { kind: 'http_error', status, quotaExhausted: QUOTA_MESSAGE.test(message.errorMessage ?? '') };
   if (transportErrorCode && CONNECTION_NOT_ESTABLISHED.test(transportErrorCode)) return { kind: 'connection_not_established' };
+  // As `observationForError`: no status and a fallen socket is a connection lost before any response (I12).
+  if (status === undefined && message.stopReason === 'error' && CONNECTION_LOST.test(`${transportErrorCode ?? ''} ${message.errorMessage ?? ''}`)) return { kind: 'connection_lost_before_response' };
   return { kind: 'interrupted_after_send' };
 }
 

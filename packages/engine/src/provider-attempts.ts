@@ -43,7 +43,10 @@ export interface AttemptClassification {
   readonly class: AttemptClass;
   readonly consumesRoleLimit: boolean;
   readonly unavailability?: ProviderUnavailability;
-  /** Only a failure of the provider (not an invalid output) may use the Tutor's automatic repetition. */
+  /**
+   * Only a failure of the provider (not an invalid output) may use the Tutor's automatic repetition. An `uncertain` invocation carries
+   * `provider_fault` when the connection fell before any response (nothing can have been shown): it is repeated as before I12.
+   */
   readonly cause?: 'provider_fault' | 'invalid_output' | 'stopped';
 }
 
@@ -81,6 +84,8 @@ export function classifyProviderAttempt(observation: ProviderObservation): Attem
     case 'interrupted_after_send':
       return { class: 'failed', consumesRoleLimit: true, cause: 'provider_fault' };
     case 'connection_lost_before_response':
+      // Observed as uncertain (I12 diagnostics), repeated like a provider fault: no response began, so nothing reached the learner.
+      return { class: 'uncertain', consumesRoleLimit: true, cause: 'provider_fault' };
     case 'sending_without_response':
       return { class: 'uncertain', consumesRoleLimit: true };
   }
@@ -144,17 +149,17 @@ export function decideNextInvocation(role: ProviderRole, attempts: readonly Cycl
   }
 
   if (role === 'tutor') {
-    // An uncertain invocation may have produced visible text: never repeated automatically.
-    if (last.class === 'uncertain') return { action: 'stop', reason: 'interrupted' };
+    // An uncertain invocation may have produced visible text: never repeated automatically, unless no response began (`provider_fault`).
+    if (last.class === 'uncertain' && last.cause !== 'provider_fault') return { action: 'stop', reason: 'interrupted' };
     let corrections = 0;
     let faults = 0;
     for (const attempt of attempts) {
-      if (attempt.class === 'failed' && attempt.cause !== 'invalid_output') faults += 1;
+      if ((attempt.class === 'failed' && attempt.cause !== 'invalid_output') || (attempt.class === 'uncertain' && attempt.cause === 'provider_fault')) faults += 1;
       else if (attempt.class === 'failed' || (attempt.class === 'received' && attempt.validation === 'refused')) corrections += 1;
     }
     if (corrections >= tutorCorrectionLimit || faults > TUTOR_FAULT_REPETITION_LIMIT) return { action: 'stop', reason: 'limit_reached' };
     if (last.class === 'rejected') return { action: 'send', reason: 'after_rejection' };
-    if (last.class === 'failed' && last.cause !== 'invalid_output') return { action: 'send', reason: 'repetition' };
+    if ((last.class === 'failed' && last.cause !== 'invalid_output') || last.class === 'uncertain') return { action: 'send', reason: 'repetition' };
     return { action: 'send', reason: 'correction' };
   }
 

@@ -53,6 +53,9 @@ test('the tester reads waits, jobs and a failed roadmap as a technical problem i
     await page.reload();
     const panel = page.getByTestId(`tester-operations-${projectId}`);
     await expect(panel).toBeVisible();
+    // Nothing is read until the tester asks for it.
+    await expect(panel.getByTestId('operations-sample-roadmap_generation')).toHaveCount(0);
+    await panel.getByRole('button', { name: 'Mostra la diagnostica operativa' }).click();
     await expect(panel.getByTestId('operations-latency-roadmap_generation')).toContainText('Generazione della roadmap');
     await expect(panel.getByTestId('operations-sample-roadmap_generation')).toHaveText('1');
     await expect(panel.getByTestId('operations-latency-tutor_first_token')).toContainText('nessuna osservazione');

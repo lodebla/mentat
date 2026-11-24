@@ -132,6 +132,15 @@ describe('decideNextInvocation', () => {
     expect(decideNextInvocation('tutor', [uncertain])).toEqual({ action: 'stop', reason: 'interrupted' });
     expect(decideNextInvocation('tutor', [refused, uncertain])).toEqual({ action: 'stop', reason: 'interrupted' });
   });
+
+  it('repeats once a Tutor turn whose connection fell before any response, observed as uncertain (I12), as it did before', () => {
+    const lost: CycleAttempt = { class: 'uncertain', cause: 'provider_fault' };
+    expect(classifyProviderAttempt({ kind: 'connection_lost_before_response' })).toMatchObject({ class: 'uncertain', cause: 'provider_fault' });
+    expect(decideNextInvocation('tutor', [lost])).toEqual({ action: 'send', reason: 'repetition' });
+    expect(decideNextInvocation('tutor', [lost, lost])).toEqual({ action: 'stop', reason: 'limit_reached' });
+    expect(decideNextInvocation('tutor', [fault, lost])).toEqual({ action: 'stop', reason: 'limit_reached' });
+    expect(decideNextInvocation('continuity_summary', [lost])).toEqual({ action: 'send', reason: 'repetition' });
+  });
 });
 
 describe('waitAfterRejection', () => {

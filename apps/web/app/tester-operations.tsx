@@ -29,7 +29,8 @@ const time = (value: string | null) => value === null ? 'non ancora' : new Date(
 /**
  * I12: the operations of the project as its owner reads them in the tester view: waits with median, p95 and sample size, provider refusals, jobs,
  * evaluation cycles and invocations, Tutor corrections and missing summaries, artifact checks, technical problems. Observations in words, with no
- * threshold, alarm or penalty, and no text of answers or code. Opening it starts nothing; «Aggiorna» reads it again.
+ * threshold, alarm or penalty, and no text of answers or code. Nothing is read until the tester asks for it («Mostra»): the surface lists every project,
+ * and each reading goes through the project's whole history. «Aggiorna» reads it again.
  */
 export function TesterOperations({ snapshot, client }: { snapshot: ProjectSnapshot; client: MentatClient }) {
   const [view, setView] = useState<TesterOperationsView | null>(null);
@@ -37,16 +38,22 @@ export function TesterOperations({ snapshot, client }: { snapshot: ProjectSnapsh
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => {
+    if (revision === 0) return;
     let current = true;
     setFailed(false);
     client.getTesterOperations(snapshot.projectId).then((loaded) => { if (current) setView(loaded); }).catch(() => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [client, snapshot.projectId, revision]);
   if (failed) return <p role="status">Diagnostica operativa non disponibile per {snapshot.topic}.</p>;
-  if (!view) return null;
+  if (!view) {
+    return <section aria-label={`Diagnostica operativa del progetto ${snapshot.topic}`} data-testid={`tester-operations-${snapshot.projectId}`}>
+      <h4>Diagnostica operativa: {snapshot.topic}</h4>
+      <button type="button" onClick={reload} disabled={revision > 0} data-testid={`tester-operations-open-${snapshot.projectId}`}>Mostra la diagnostica operativa</button>
+    </section>;
+  }
   return <section aria-label={`Diagnostica operativa del progetto ${snapshot.topic}`} data-testid={`tester-operations-${snapshot.projectId}`}>
     <h4>Diagnostica operativa: {snapshot.topic}</h4>
-    <p>Misure osservative: mediana, 95° percentile e numero di osservazioni. Non sono confrontate con soglie e non producono avvisi.</p>
+    <p>Misure osservative: mediana, 95° percentile e numero di osservazioni. Non sono confrontate con soglie e non producono avvisi. Gli elenchi mostrano le voci più recenti, al massimo cento.</p>
     <button type="button" onClick={reload} data-testid={`tester-operations-reload-${snapshot.projectId}`}>Aggiorna la diagnostica operativa</button>
     <table aria-label="Tempi di attesa">
       <thead><tr><th>Attesa</th><th>Mediana</th><th>95° percentile</th><th>Osservazioni</th></tr></thead>
