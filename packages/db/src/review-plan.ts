@@ -3,7 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import { composeReviewPlan, reviewPlanDay, type ExerciseItem, type ReconstructedMemoryState, type ReviewNeedFact, type ReviewPlanCandidate, type ReviewPlanItem, type ReviewReason } from '@mentat/engine';
 import { appendProjectEvent, canonicalJson } from './assessment';
 import { calculateProjectLearning } from './learning-progress';
-import { isProjectArchived, readObjectLifecycleEvent } from './object-lifecycle';
+import { isProjectArchived } from './object-lifecycle';
 import { reviewExplainAgain } from './review-explain-again';
 
 type Queryable = Pool | PoolClient;
