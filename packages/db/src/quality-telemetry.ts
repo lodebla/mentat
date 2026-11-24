@@ -184,6 +184,11 @@ export async function prepareQualityAggregates(pool: Pool, context: QualityTelem
       if (row.fact_type === 'TargetLearned' && row.fact.targetId) targets.push({ projectId: row.project_id, targetId: row.fact.targetId });
       for (const prerequisite of row.fact_type === 'RelaxedUnlock' ? row.fact.scope?.prerequisiteTargetRevisions ?? [] : []) targets.push({ projectId: row.project_id, targetId: prerequisite.targetId });
     }
+    // A project in doubt is marked as soon as any of its facts is prepared, even one that names no target: the mark never waits for a slug.
+    const factRows: readonly (readonly { readonly project_id: string | null }[])[] = [
+      found.evidences, found.contestations, found.rephrases, found.concessions, found.reports, found.verifications, found.retirements];
+    const withFacts = factRows.flatMap((rows) => rows.flatMap((row) => (row.project_id ? [row.project_id] : [])));
+    await sensitiveProjects(client, [...new Set(withFacts)]);
     const target = await targetNamer(client, targets);
     const items = await pseudonyms(client, 'item', [...found.evidences, ...found.contestations, ...found.retirements].map((row) => ({ projectId: row.project_id, localId: row.item_id })));
     const itemOf = (projectId: string, row: ItemRow): QualityItem => ({ pseudonym: items.get(`${projectId}\u0000${row.item_id}`)!, level: row.level, band: row.band, type: row.type });
