@@ -24,13 +24,21 @@ export async function runTutorAgent(input: {
   readonly session: PiModelSession;
   readonly context: unknown;
   readonly conceptId: string;
+  /**
+   * Other concepts an `ask`, `explain` or `artifact` may name besides the active node: in a review, the concepts of its planned items and
+   * the learned prerequisites to revisit (V05). Defaults to none.
+   */
+  readonly otherConceptIds?: readonly string[];
   readonly consecutiveExplains: number;
   readonly rejectedResponses?: number;
   readonly correctionLimit?: number;
   readonly previousInternalReads?: number;
   readonly hasRepository?: boolean;
-  /** `explain_again`: the turn answers «Spiegami di nuovo questo» and may only explain. Defaults to ordinary study. */
-  readonly mode?: 'study' | 'explain_again';
+  /**
+   * `explain_again`: the turn answers «Spiegami di nuovo questo» and may only explain. `review`: the turn sits between the trials of a
+   * review and may neither administer an exercise nor close it with `next`. Defaults to ordinary study.
+   */
+  readonly mode?: 'study' | 'explain_again' | 'review';
   /** The turn answers a «Riformula» choice: it may only explain, and the explanation is not an ordinary one. */
   readonly rephrase?: boolean;
   readonly readNode: (conceptId: string) => Promise<unknown>;
@@ -43,10 +51,15 @@ export async function runTutorAgent(input: {
   readonly onInvocationStart?: () => Promise<void>;
   readonly onProvisional?: (text: string) => Promise<void>;
   readonly onFirstToken?: () => Promise<void>;
+  /** A streamed delta of the reasoning summary (the ChatGPT verification checks it arrives). */
+  readonly onReasoningDelta?: () => void;
+  /** The HTTP client of the provider calls; defaults to the global fetch. */
+  readonly fetch?: typeof fetch;
   readonly onMessage?: (message: AssistantMessage, usage: ObservedUsage | undefined, reportedUsd: number | undefined, accepted: boolean, status: number | undefined, retryAfterMs: number | undefined, rejectionReason: string | undefined, transportErrorCode?: string) => Promise<void>;
 }): Promise<TutorAgentAction> {
   const registry = input.registry ?? createTutorToolRegistry();
   const limits = { ...DEFAULT_TUTOR_TURN_LIMITS, rejectedResponses: input.correctionLimit ?? DEFAULT_TUTOR_TURN_LIMITS.rejectedResponses };
+  const inScope = (conceptId: unknown) => conceptId === input.conceptId || (typeof conceptId === 'string' && (input.otherConceptIds ?? []).includes(conceptId));
   const handlers: Readonly<Record<string, (args: unknown) => Promise<unknown>>> = {
     ...input.internalTools,
     read_node: async (args) => {
@@ -105,7 +118,7 @@ export async function runTutorAgent(input: {
       const fetchWithUsage: typeof fetch = async (...args) => {
         let response: Response;
         try {
-          response = await fetch(...args);
+          response = await (input.fetch ?? fetch)(...args);
         } catch (error) {
           transportErrorCode = errorCode(error);
           throw error;
@@ -140,7 +153,7 @@ export async function runTutorAgent(input: {
       }
       const args = registry.parse(toolCall.name, toolCall.arguments).args as Exclude<TutorAgentAction, { action: 'next' }>['args'] | undefined;
       if (decision.action === 'next') return undefined;
-      if (args?.conceptId !== input.conceptId) return { block: true, reason: 'Usa il nodo attivo.' };
+      if (!args || !inScope(args.conceptId)) return { block: true, reason: 'Usa il nodo attivo.' };
       actionRefusal = await input.validateAction?.(args);
       if (actionRefusal) return { block: true, reason: actionRefusal };
       return undefined;
@@ -167,6 +180,7 @@ export async function runTutorAgent(input: {
     if (event.type === 'message_update') {
       armSilence();
       const update = event.assistantMessageEvent;
+      if (update.type === 'thinking_delta') input.onReasoningDelta?.();
       if (!receivedToken && ['text_delta', 'thinking_delta', 'toolcall_delta'].includes(update.type)) {
         receivedToken = true;
         await input.onFirstToken?.();
@@ -179,7 +193,7 @@ export async function runTutorAgent(input: {
           const state: TutorTurnState = { mode: input.mode ?? 'study', rephrase: input.rephrase ?? false, consecutiveOrdinaryExplains: input.consecutiveExplains, internalReads, hasRepository: input.hasRepository ?? false, rejectedResponses: rejected, learnerRequestedNext: false };
           const decision = judgeTutorResponse(state, [{ kind: 'pedagogical', action: call.name }], limits);
           const args = call.arguments as { conceptId?: unknown; presentation?: { message?: unknown } };
-          if (decision.decision === 'confirm_action' && args.conceptId === input.conceptId && typeof args.presentation?.message === 'string' && args.presentation.message) {
+          if (decision.decision === 'confirm_action' && inScope(args.conceptId) && typeof args.presentation?.message === 'string' && args.presentation.message) {
             await input.onProvisional?.(args.presentation.message);
           }
         }

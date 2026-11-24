@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, ReviewPlanView, Session, TesterViewState } from '@mentat/contract';
+import type { NextNodeRequest, ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, ReviewPlanView, Session, TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
@@ -14,6 +14,7 @@ import { SearchExclusion } from './search-exclusion';
 import { LearnMentat } from './learn-mentat';
 import { TesterElo, TesterEloCalibration } from './tester-elo';
 import { TesterSelections } from './tester-selections';
+import { TesterOperations } from './tester-operations';
 import { nextEloRevisions, type EloReadingSignal } from './tester-elo-events';
 import { nextPoolRevisions } from './tester-pool-events';
 import { TesterPoolDiagnostics } from './tester-pool-diagnostics';
@@ -24,8 +25,10 @@ import { LeaveExerciseDialog } from './leave-exercise-dialog';
 import { providerRecipients } from './attachments-view';
 import { refreshesSnapshot } from './dashboard-events';
 import { ReviewSession } from './review-session';
+import { suspendedStudySession } from './session-choice';
 import { TodayPlan } from './today-plan';
 import { RepositoryUpdate } from './repository-update';
+import { ArchivedProjects, ArchiveProjectControl } from './project-archive';
 
 interface PendingCommand {
   readonly commandId: string;
@@ -133,7 +136,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [provisionalTurns, setProvisionalTurns] = useState<ReadonlyMap<string, ProvisionalDisplay>>(() => new Map());
   const [resumeRequest, setResumeRequest] = useState<{ projectId: string; exerciseId: string; nonce: number } | null>(null);
   const [reviewFocus, setReviewFocus] = useState<{ projectId: string; plan: ReviewPlanView }>();
-  const [leaving, setLeaving] = useState<{ projectId: string; nodeId: string; sessionId?: string; access?: 'recommendation' | 'learner_request'; exerciseId: string; expectedActivationVersion: number } | null>(null);
+  const [leaving, setLeaving] = useState<{ projectId: string; nodeId: string; sessionId?: string; access?: 'recommendation' | 'learner_request'; exerciseId: string; expectedActivationVersion: number; onConfirmation?: (message: string) => void } | null>(null);
+  // «Parti da qui», «Studia questo nodo» and «Prosegui comunque» open the study view when the confirmed focus reaches `atVersion` on that node, never from the command's answer.
+  const [studyRequest, setStudyRequest] = useState<{ projectId: string; nodeId: string; atVersion: number } | null>(null);
   const [topic, setTopic] = useState('');
   const [expectedKnowledge, setExpectedKnowledge] = useState('');
   const [expectedCapabilities, setExpectedCapabilities] = useState('');
@@ -144,6 +149,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [hydrated, setHydrated] = useState(false);
   const streams = useRef(new Map<string, EventSource>());
   const archivedProjects = useRef(new Set<string>());
+  const [archiveRevision, setArchiveRevision] = useState(0);
   const minimumSnapshotSeq = useRef(new Map<string, number>());
   const [repositoryUrls, setRepositoryUrls] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [localProject, setLocalProject] = useState<string | null>(null);
@@ -222,25 +228,31 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     setPoolRevisions((current) => nextPoolRevisions(current, signal));
   }, []);
 
+  // An archived project leaves the active views at once, whether this tab archived it or the event arrived from another one.
+  const forgetArchivedProject = useCallback((projectId: string) => {
+    archivedProjects.current.add(projectId);
+    streams.current.get(projectId)?.close();
+    streams.current.delete(projectId);
+    setProjects((current) => current.filter((project) => project.projectId !== projectId));
+    setProjectSnapshots((current) => {
+      const next = new Map(current);
+      next.delete(projectId);
+      return next;
+    });
+    setProvisionalTurns((current) => clearProjectProvisionals(current, projectId));
+    setRepositoryReports((current) => {
+      const next = new Map(current);
+      next.delete(projectId);
+      return next;
+    });
+    setArchiveRevision((current) => current + 1);
+    setMessage('Il progetto è stato archiviato: lo trovi in «Progetti archiviati».');
+  }, []);
+
   const applyEvent = useCallback((event: ProjectEvent) => {
     reloadTesterReadings({ kind: 'event', projectId: event.projectId, type: event.type });
     if (event.type === 'project_archived') {
-      archivedProjects.current.add(event.projectId);
-      streams.current.get(event.projectId)?.close();
-      streams.current.delete(event.projectId);
-      setProjects((current) => current.filter((project) => project.projectId !== event.projectId));
-      setProjectSnapshots((current) => {
-        const next = new Map(current);
-        next.delete(event.projectId);
-        return next;
-      });
-      setProvisionalTurns((current) => clearProjectProvisionals(current, event.projectId));
-      setRepositoryReports((current) => {
-        const next = new Map(current);
-        next.delete(event.projectId);
-        return next;
-      });
-      setMessage('Il progetto è stato archiviato.');
+      forgetArchivedProject(event.projectId);
       return;
     }
     if (event.type === 'session_support_deleted' || event.type === 'project_support_deleted') {
@@ -474,7 +486,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         if (active.current) setMessage('L’attività è stata aggiornata; ricarica per riallineare la sessione sospesa.');
       });
     }
-  }, [applySnapshot, client, reloadTesterReadings]);
+  }, [applySnapshot, client, forgetArchivedProject, reloadTesterReadings]);
   const applyProvisional = useCallback((event: ProvisionalProjectEvent) => {
     setProvisionalTurns((current) => applyProvisionalEvent(current, event));
   }, []);
@@ -618,6 +630,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
     staleFocusProjects.current.delete(projectId);
     let outcome = '';
     const report = (text: string) => { outcome = text; setMessage(text); };
+    // A change refused for good leaves no request to open the study view behind it; an unknown outcome keeps it for the same command's retry.
+    const dropStudyRequest = () => setStudyRequest((current) => current?.projectId === projectId ? null : current);
 
     let attempt = pendingFocusCommands.current.get(projectId);
     const prior = attempt?.command;
@@ -646,12 +660,14 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       await client.activateSession(projectId, command);
       pendingFocusCommands.current.delete(projectId);
       report(attempt.confirmation);
+      attempt.onConfirmation?.(attempt.confirmation);
     } catch (error) {
       if (attempt.confirmed) {
         report(attempt.confirmation);
       } else if (error instanceof MentatApiError && error.code === 'stale') {
         pendingFocusCommands.current.delete(projectId);
         staleFocusProjects.current.add(projectId);
+        dropStudyRequest();
         report('Questa scheda non era aggiornata. La sessione precedente è in sola lettura; riallineamento in corso.');
         try {
           applySnapshot(await client.getProject(projectId));
@@ -664,18 +680,25 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         const exerciseId = error.details && 'factId' in error.details ? error.details.factId : null;
         if (conflictType === 'exercise_answer_required' && typeof exerciseId === 'string') {
           // Opening the window records nothing: the learner decides there.
-          setLeaving({ projectId, nodeId: destinationNodeId, ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), exerciseId, expectedActivationVersion: version });
-        }
+          setLeaving({ projectId, nodeId: destinationNodeId, ...(sessionId ? { sessionId } : {}), ...(access ? { access } : {}), exerciseId, expectedActivationVersion: version, ...(onConfirmation ? { onConfirmation } : {}) });
+        } else dropStudyRequest();
         report(conflictType === 'exercise_answer_required'
           ? 'Rispondi all’esercizio aperto o scegli «Non lo so» prima di cambiare nodo.'
           : error.message);
       } else {
+        if (error instanceof MentatApiError && error.status < 500) dropStudyRequest();
         report(error instanceof MentatApiError ? error.message : 'Il cambio non è stato confermato. Riprova lo stesso comando.');
       }
     } finally {
       setBusy(false);
     }
     return outcome;
+  }
+
+  /** The one entry of every Roadmap action into the shared node change: a suspended study session of the node is resumed, never duplicated. */
+  function chooseNode(snapshot: ProjectSnapshot, nodeId: string, access?: 'recommendation' | 'learner_request', next?: Omit<NextNodeRequest, 'commandId'>, onConfirmation?: (message: string) => void): Promise<string> {
+    const suspended = suspendedStudySession(snapshot.focus.sessions, nodeId);
+    return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access, next?.dontKnowExerciseId, next?.expectedActivationVersion, onConfirmation);
   }
 
   function submitNodeFocus(event: FormEvent<HTMLFormElement>, projectId: string) {
@@ -848,8 +871,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       {leaving && (
         <LeaveExerciseDialog
           busy={busy}
-          onBack={() => { setResumeRequest({ projectId: leaving.projectId, exerciseId: leaving.exerciseId, nonce: Date.now() }); setLeaving(null); }}
-          onDontKnow={() => { const choice = leaving; setLeaving(null); void changeFocus(choice.projectId, choice.nodeId, choice.sessionId, choice.access, choice.exerciseId, choice.expectedActivationVersion); }}
+          onBack={() => { setStudyRequest(null); setResumeRequest({ projectId: leaving.projectId, exerciseId: leaving.exerciseId, nonce: Date.now() }); setLeaving(null); }}
+          onDontKnow={() => { const choice = leaving; setLeaving(null); void changeFocus(choice.projectId, choice.nodeId, choice.sessionId, choice.access, choice.exerciseId, choice.expectedActivationVersion, choice.onConfirmation); }}
         />
       )}
       <h1>Mentat</h1>
@@ -897,7 +920,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
               )}
               {testerView.panel.projects.map((project) => {
                 const loaded = projectSnapshots.get(project.projectId);
-                return loaded ? <div key={project.projectId}><TesterPool snapshot={loaded} client={client} onReload={applySnapshot} /><TesterPoolDiagnostics snapshot={loaded} client={client} revision={poolRevisions.get(project.projectId) ?? 0} /><TesterElo snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /><TesterEloCalibration snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /><TesterSelections snapshot={loaded} client={client} /></div> : null;
+                return loaded ? <div key={project.projectId}><TesterPool snapshot={loaded} client={client} onReload={applySnapshot} /><TesterPoolDiagnostics snapshot={loaded} client={client} revision={poolRevisions.get(project.projectId) ?? 0} /><TesterElo snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /><TesterEloCalibration snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /><TesterSelections snapshot={loaded} client={client} /><TesterOperations snapshot={loaded} client={client} /></div> : null;
               })}
             </div>
           )}
@@ -967,6 +990,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
               <li key={project.projectId} id={`project-${project.projectId}`}>
                 <strong>{project.topic}</strong> — {project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}
                 {snapshot?.learnMentat?.follow === 'installed_version' && <> — Segue la versione installata</>}
+                {project.status !== 'creating' && <ArchiveProjectControl client={client} projectId={project.projectId} topic={project.topic} onArchived={forgetArchivedProject} />}
                 {snapshot && (
                   <>
                     <section aria-label={`Conversazione iniziale per ${snapshot.topic}`}>
@@ -977,14 +1001,23 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                     </section>
                     <PerformanceEditor snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <RoadmapReview snapshot={snapshot} client={client} onReload={applySnapshot} />
-                    <PretestPanel snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} client={client} onReload={applySnapshot} onChoose={(nodeId, access) => {
-                      const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended');
-                      return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access);
+                    <PretestPanel snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional)} client={client} onReload={applySnapshot} onChoose={(nodeId, access, startHere, onConfirmation) => {
+                      const { activationVersion, activeSessionId, sessions } = snapshot.focus;
+                      // The node already being studied is not activated again: its study view opens.
+                      if (sessions.find((session) => session.sessionId === activeSessionId)?.nodeId === nodeId) {
+                        setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: activationVersion });
+                        return Promise.resolve('');
+                      }
+                      if (startHere) setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: activationVersion + 1 });
+                      return chooseNode(snapshot, nodeId, access, undefined, onConfirmation);
                     }} />
-                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null} onChoose={(nodeId, access, next, onConfirmation) => {
-                      const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended' && session.kind === 'study');
-                      return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access, next?.dontKnowExerciseId, next?.expectedActivationVersion, onConfirmation);
-                    }} onReview={setReviewFocus} />
+                    <RoadmapMap snapshot={snapshot} provisionals={provisionals.map(([, provisional]) => provisional).filter((provisional) => provisional.turnId !== null || provisional.state === 'provider_busy')} client={client} onReload={applySnapshot} away={away.get(snapshot.projectId) ?? null} onFollow={(stale) => followActiveSession(snapshot.projectId, stale)} resume={resumeRequest?.projectId === snapshot.projectId ? resumeRequest : null}
+                      study={studyRequest?.projectId === snapshot.projectId ? studyRequest : null} onStudyHandled={() => setStudyRequest(null)}
+                      onChoose={(nodeId, access, next, onConfirmation) => {
+                        // «Studia questo nodo» and «Prosegui comunque» open the study view once the change is confirmed; the «Prossimo nodo» chooser opens it itself.
+                        if (!next) setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: snapshot.focus.activationVersion + 1 });
+                        return chooseNode(snapshot, nodeId, access, next, onConfirmation);
+                      }} onReview={setReviewFocus} />
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
                       <h3>Informazioni sul percorso</h3>
@@ -992,7 +1025,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                       {!snapshot.roadmapPatch && <p>Patch pendenti: nessuna.</p>}
                       <p>Memoria e piano di review: non ancora disponibili.</p>
                     </section>
-                    <ReviewSession snapshot={snapshot} client={client} onReload={applySnapshot} focusPlan={reviewFocus?.projectId === snapshot.projectId ? reviewFocus.plan : undefined} />
+                    <ReviewSession snapshot={snapshot} client={client} onReload={applySnapshot} focusPlan={reviewFocus?.projectId === snapshot.projectId ? reviewFocus.plan : undefined}
+                      onChoose={(nodeId, access, expectedActivationVersion, onConfirmation) => {
+                        // T21: the study view opens on the node chosen from a review, once the change is confirmed.
+                        setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: expectedActivationVersion + 1 });
+                        return chooseNode(snapshot, nodeId, access, { expectedActivationVersion }, onConfirmation);
+                      }} />
                     <ProgressReadingPanel projectId={snapshot.projectId} topic={snapshot.topic} version={snapshot.asOfSeq} />
                     <CostsPanel snapshot={snapshot} />
                     <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
@@ -1092,6 +1130,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                           <button type="button" onClick={() => void loadRepositoryHistory(project.projectId, repositoryHistory.get(project.projectId)?.nextBefore ?? undefined)}>Mostra importazioni precedenti</button>
                         )}
                       </section>
+                    )}
+                    {(repositorySource?.contentNotice ?? repositoryImport?.contentNotice) && (
+                      <p role="note" data-testid="private-source-notice">{repositorySource?.contentNotice ?? repositoryImport?.contentNotice}</p>
                     )}
                     {repositorySource ? (
                       <>
@@ -1301,6 +1342,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           })}
         </ul>
       )}
+      <ArchivedProjects client={client} revision={archiveRevision} />
     </main>
   );
 }

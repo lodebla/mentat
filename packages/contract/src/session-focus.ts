@@ -23,6 +23,8 @@ export const LearningSessionSchema = Type.Object(
     startedAt: IsoDateTime,
     activatedAt: IsoDateTime,
     suspendedAt: Type.Optional(IsoDateTime),
+    /** A suspended session's administrations whose outcome concluded after it was suspended: «N esiti da vedere» on its node, until it is resumed. */
+    outcomesToSee: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
     activities: Type.Array(ExerciseViewSchema),
   },
   { additionalProperties: false },

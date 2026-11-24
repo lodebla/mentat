@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Client, type Pool, type PoolClient } from 'pg';
 import { appendProjectEvent } from './assessment';
+import { isProjectArchived } from './object-lifecycle';
 import type { CompactionEntry, SummaryAttachment, SummaryAttachmentStatus, SummaryKind } from '@mentat/engine';
 
 type Queryable = Pool | PoolClient;
@@ -138,7 +139,8 @@ export async function readSummarySources(client: Queryable, input: { projectId: 
   const cited = await readAttachmentsById(client, input.projectId, [...new Set(entries.rows.flatMap((row) => citedAttachmentIds(row.citations)))]);
   const blocks = ids.length === 0 ? [] : (await client.query<{ entry_id: string; type: string; content: Record<string, unknown>; semantic_summary: string; value: { choice?: number } | null }>(
     `SELECT b.entry_id, b.type, b.content, b.semantic_summary, e.value FROM tutor_blocks b
-     LEFT JOIN LATERAL (SELECT value FROM artifact_events WHERE artifact_id = b.id AND kind = 'prediction_chosen' ORDER BY version DESC LIMIT 1) e ON true
+     LEFT JOIN LATERAL (SELECT value FROM artifact_events WHERE artifact_id = b.id AND kind = 'prediction_chosen'
+       AND presentation_session_id = b.session_id ORDER BY version DESC LIMIT 1) e ON true
      WHERE b.entry_id = ANY($1::uuid[]) ORDER BY b.id`, [ids])).rows;
   return entries.rows.map((row) => {
     const own = attachments.get(row.id) ?? [];
@@ -199,7 +201,7 @@ export async function storeSummary(pool: Pool, input: NewSummary): Promise<Store
     const base = input.basedOnId ? await client.query('SELECT 1 FROM context_summaries WHERE id = $1 AND invalidated_at IS NULL', [input.basedOnId]) : null;
     const session = input.sessionId ? await client.query('SELECT 1 FROM learning_sessions WHERE id = $1 AND project_id = $2', [input.sessionId, input.projectId]) : null;
     if (!project.rowCount || Number(entries.rows[0]?.count) !== input.sourceEntryIds.length || Number(attachments.rows[0]?.count) !== input.attachmentIds.length
-      || (base && !base.rowCount) || (session && !session.rowCount)) {
+      || (base && !base.rowCount) || (session && !session.rowCount) || await isProjectArchived(client, input.projectId)) {
       await client.query('ROLLBACK');
       return null;
     }
@@ -255,7 +257,8 @@ export async function recordSummaryAttempt(pool: Pool, record: SummaryAttemptRec
        SELECT $1::uuid, $2::uuid, p.id, $4::text, $5::integer, $6::text, $7::text, $8::text, $9::timestamptz, $10::integer, $11::jsonb, $12::numeric, $13::text, $14::uuid FROM projects p WHERE p.id = $3::uuid AND p.account_id = $2::uuid`,
       [randomUUID(), record.accountId, record.projectId, record.kind, record.attemptNumber, record.modelConfigId, record.outcome, record.failure ?? null, record.startedAt, record.durationMs,
         record.tokenUsage ? JSON.stringify(record.tokenUsage) : null, record.costUsd ?? null, record.costProvenance ?? null, record.sessionId]);
-    if (inserted.rowCount === 1 && record.outcome !== 'unavailable') {
+    // The attempt stays as a diagnostic row; an archived project announces nothing more (R14).
+    if (inserted.rowCount === 1 && record.outcome !== 'unavailable' && !await isProjectArchived(client, record.projectId)) {
       await appendProjectEvent(client, {
         projectId: record.projectId, sessionId: record.sessionId, type: 'costs_updated', now: record.recordedAt, refs: { projectId: record.projectId, ...(record.sessionId ? { sessionId: record.sessionId } : {}) },
         data: { sessionId: record.sessionId },

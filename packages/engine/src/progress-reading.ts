@@ -65,6 +65,7 @@ export interface ReadingObservation extends MemoryEvidence {
   /** Answered in a pretest or a test-out: in an assessment run or in a direct `testOut` administration. */
   readonly assessment: boolean;
   readonly exerciseType: string | null;
+  readonly repositorySnapshotId?: string | null;
   readonly reviewerVersion: string | null;
   /** Model configuration of the reviewer run that produced this evidence, if a model reviewed it. */
   readonly modelConfigId: string | null;
@@ -124,6 +125,8 @@ export interface MeasureContext {
   readonly domain: string;
   readonly roadmapVersions: readonly string[];
   readonly targetRevisions: readonly { readonly targetId: string; readonly revision: string; readonly requiredLevel: number }[];
+  /** Copies cited by the measured exercises, not whatever copy is current when the reading is requested. */
+  readonly repositorySnapshotIds?: readonly string[];
   readonly exerciseTypes: readonly string[];
   readonly reviewerVersions: readonly string[];
   readonly policyVersions: readonly string[];
@@ -349,10 +352,12 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
   const observed = input.observations.filter(({ answeredAt }) => inPeriod(answeredAt, period));
   const targetRevisions = new Map(inForce.flatMap(({ roadmap: version }) => version.targets)
     .map((target) => [`${target.id}\u0000${target.revision}\u0000${target.requiredLevel}`, { targetId: target.id, revision: target.revision, requiredLevel: target.requiredLevel }] as const));
+  const repositorySnapshotIds = distinct(observed.map(({ repositorySnapshotId }) => repositorySnapshotId ?? null));
   const context: MeasureContext = {
     domain: input.domain,
     roadmapVersions: [...new Set(inForce.map(({ roadmap: version }) => version.version))],
     targetRevisions: [...targetRevisions.values()],
+    ...(repositorySnapshotIds.length ? { repositorySnapshotIds } : {}),
     exerciseTypes: distinct(observed.map(({ exerciseType }) => exerciseType)),
     reviewerVersions: distinct(observed.map(({ reviewerVersion }) => reviewerVersion)),
     policyVersions: distinct(observed.map(({ policyVersion }) => policyVersion)),
@@ -454,11 +459,13 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
     return requiredLevel === undefined ? [] : [{ targetId, revision, requiredLevel }];
   });
   const speedRevisions = new Map([...context.targetRevisions, ...countedRevisions].map((entry) => [`${revisionKey(entry.targetId, entry.revision)}\u0000${entry.requiredLevel}`, entry] as const));
+  const speedSnapshots = distinct([...repositorySnapshotIds, ...counted.map(({ repositorySnapshotId }) => repositorySnapshotId ?? null)]);
   const velocity: VelocityReading = {
     ...declaration(speedDefinition),
     context: {
       ...context,
       targetRevisions: [...speedRevisions.values()],
+      ...(speedSnapshots.length ? { repositorySnapshotIds: speedSnapshots } : {}),
       exerciseTypes: distinct([...context.exerciseTypes, ...counted.map(({ exerciseType }) => exerciseType)]),
       reviewerVersions: distinct([...context.reviewerVersions, ...counted.map(({ reviewerVersion }) => reviewerVersion)]),
       policyVersions: distinct([...context.policyVersions, ...counted.map(({ policyVersion }) => policyVersion)]),

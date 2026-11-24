@@ -3,7 +3,25 @@ import type { BudgetPlan, ReviewQueueCandidate } from './budget';
 import type { ReviewPlanProposal, ReviewPlanVersion, StudyActivityFact } from './history';
 
 export const RETURN_PLAN_VERSION = 'return-plan-v1';
-const SIGNIFICANT_PAUSE_MILLISECONDS = 48 * 60 * 60 * 1000;
+const DEFAULT_SIGNIFICANT_PAUSE_HOURS = 48;
+
+export type PauseState = 'first_access' | 'no_pause' | 'significant_pause';
+
+/**
+ * How long the learner has been away from effective study, measured in UTC from the last study activity: none is the first access,
+ * a significant pause starts strictly beyond the threshold (exactly at it there is none).
+ */
+export function classifyPause(lastStudyActivityAt: string | null, now: Date, significantPauseHours: number = DEFAULT_SIGNIFICANT_PAUSE_HOURS): PauseState {
+  if (!Number.isFinite(significantPauseHours) || significantPauseHours <= 0) {
+    throw new RangeError('The significant pause threshold must be a positive number of hours.');
+  }
+  if (lastStudyActivityAt === null) return 'first_access';
+  const last = Date.parse(lastStudyActivityAt);
+  if (!Number.isFinite(last) || !Number.isFinite(now.getTime())) {
+    throw new RangeError('Pause times must be valid timestamps.');
+  }
+  return now.getTime() - last > significantPauseHours * 60 * 60 * 1000 ? 'significant_pause' : 'no_pause';
+}
 
 type ReturnPlanCommon = {
   readonly calculatedAt: string;
@@ -59,6 +77,8 @@ export interface CalculateReturnPlanInput {
   readonly budgetSeconds: number;
   readonly timeZone?: string;
   readonly currentPlans?: readonly ReviewPlanVersion[];
+  /** The instance threshold beyond which a pause is significant; 48 hours by default. */
+  readonly significantPauseHours?: number;
 }
 
 function copyActivity(activity: StudyActivityFact): StudyActivityFact {
@@ -93,11 +113,10 @@ export function calculateReturnPlan(input: CalculateReturnPlanInput): ReturnPlan
     };
   }
 
-  const lastActivityMilliseconds = Date.parse(lastStudyActivity.occurredAt);
-  if (!Number.isFinite(lastActivityMilliseconds)) {
+  if (!Number.isFinite(Date.parse(lastStudyActivity.occurredAt))) {
     throw new RangeError('Last study activity time must be a valid timestamp.');
   }
-  if (nowMilliseconds - lastActivityMilliseconds <= SIGNIFICANT_PAUSE_MILLISECONDS) {
+  if (classifyPause(lastStudyActivity.occurredAt, input.now, input.significantPauseHours) === 'no_pause') {
     return {
       ...common,
       kind: 'no_pause',

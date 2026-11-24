@@ -19,6 +19,8 @@ export const exercisePreparationQueue = 'exercise.prepare';
 export const exerciseBackgroundPreparationQueue = 'exercise.prepare.background';
 export const artifactGenerationQueue = 'artifact.generate';
 export const secretRotationQueue = 'secret.rotate';
+/** Background jobs that evaluate and deliver one learner's review reminder (V06): never an interactive slot. */
+export const reviewReminderQueue = 'review.reminder';
 export interface DatabaseConnection {
   readonly db: NodePgDatabase<typeof schema>;
   readonly pool: Pool;
@@ -46,6 +48,9 @@ export * from './learning-sessions';
 export * from './review-offers';
 export * from './review-plan';
 export * from './review-sessions';
+export * from './study-activity';
+export * from './reminders';
+export * from './push-configuration';
 export { calculateProjectLearning, persistProjectLearning } from './learning-progress';
 export * from './progress-reading';
 export * from './session-costs';
@@ -55,6 +60,7 @@ export * from './tutor-conversation';
 export * from './attachments';
 export * from './static-artifacts';
 export * from './tutor-artifact-reuse';
+export * from './artifact-data';
 export * from './tutor-blocks';
 export * from './context-summaries';
 export * from './evaluation-runs';
@@ -69,6 +75,7 @@ export * from './history-tools';
 export * from './tester-elo';
 export * from './tester-selection';
 export * from './tester-pool';
+export * from './tester-operations';
 
 /** Queue that delivers a work item of this type; one place decides it for the web and the worker. */
 export function queueForWorkType(workType: string): string {
@@ -76,7 +83,8 @@ export function queueForWorkType(workType: string): string {
   if (workType === 'propose_performances') return performanceProposalQueue;
   if (workType === 'generate_roadmap') return roadmapGenerationQueue;
   if (workType === 'prepare_exercise') return exercisePreparationQueue;
-  if (workType === 'generate_artifact') return artifactGenerationQueue;
+  // «Aggiorna dati» runs on the artifact queue: same interactive slot, same child process for the checks.
+  if (workType === 'generate_artifact' || workType === 'refresh_artifact_data') return artifactGenerationQueue;
   if (workType === repositoryImportWorkType) return repositoryImportQueue;
   return projectCreationQueue;
 }
@@ -100,3 +108,4 @@ export async function deliveryForClaimedWork(client: Pick<PoolClient, 'query'>, 
 }
 export * from './attachment-archive';
 export * from './attachment-erasure';
+export * from './content-telemetry';

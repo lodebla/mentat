@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import type { ExerciseItem } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, learnerItem, runCommand, storeCommand, type CommandOutcome } from './assessment';
+import { isProjectArchived } from './object-lifecycle';
+import { recordStudyActivity } from './study-activity';
 
 /**
  * «La domanda non è chiara» (Esercizi spec, «Chiarimento sul testo»): a sub-phase of the same
@@ -35,8 +37,8 @@ export async function askExerciseClarification(
     },
     async (scope) => {
       const { client } = scope;
-      const found = await client.query<{ id: string; session_id: string | null; evaluation_status: string; answer: unknown }>(
-        'SELECT id, session_id, evaluation_status, answer FROM exercise_administrations WHERE id = $1 AND project_id = $2 AND account_id = $3 FOR UPDATE',
+      const found = await client.query<{ id: string; session_id: string | null; target_id: string; evaluation_status: string; answer: unknown }>(
+        'SELECT id, session_id, target_id, evaluation_status, answer FROM exercise_administrations WHERE id = $1 AND project_id = $2 AND account_id = $3 FOR UPDATE',
         [input.exerciseId, input.projectId, input.accountId],
       );
       const exercise = found.rows[0];
@@ -63,6 +65,11 @@ export async function askExerciseClarification(
       const event = await appendProjectEvent(client, {
         projectId: input.projectId, sessionId: exercise.session_id, type: 'exercise_clarification_requested',
         now: input.now, causedBy: input.commandId, refs, data: view,
+      });
+      // Asking about an exercise is a didactic interaction, even before any answer.
+      await recordStudyActivity(client, {
+        projectId: input.projectId, sessionId: exercise.session_id, commandId: input.commandId, kind: 'exercise_clarification',
+        targetIds: [exercise.target_id], refs: { exerciseId: exercise.id }, now: input.now,
       });
       const receipt = completedReceipt(input, refs, event.seq);
       await storeCommand(scope, receipt, event.seq, null);
@@ -148,6 +155,12 @@ export async function finishExerciseClarification(
     const round = found.rows[0];
     if (!round) { await client.query('ROLLBACK'); return false; }
     await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [round.project_id]);
+    // A late explanation or failure of an archived project is discarded: the round closes without a fact (R14).
+    if (await isProjectArchived(client, round.project_id)) {
+      await client.query(`UPDATE exercise_clarifications SET status = 'failed', failure_reason = 'project_archived' WHERE id = $1 AND status IN ('pending', 'running')`, [clarificationId]);
+      await client.query('COMMIT');
+      return false;
+    }
     const account = await client.query<{ deactivated_at: Date | null }>('SELECT deactivated_at FROM accounts WHERE id = $1 FOR SHARE', [round.account_id]);
     if (!account.rows[0] || account.rows[0].deactivated_at) {
       if ('explanation' in result) await client.query(`UPDATE exercise_clarifications SET status = 'pending' WHERE id = $1 AND status = 'running'`, [clarificationId]);

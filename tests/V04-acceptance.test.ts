@@ -185,13 +185,16 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
     providerUrl = `http://127.0.0.1:${address.port}/v1`;
   });
 
-  beforeEach(async () => {
+  beforeEach(async ({ task }) => {
     cookie = '';
     now = new Date('2026-01-02T03:04:05.000Z');
     environment = await createTestEnvironment({
       startWeb: true,
       startWorker: true,
       clock: { now: () => now },
+      // The days travelled make recalls due; they are not a return after a pause (V07), so this instance's pause is beyond them.
+      // «Ripassa ancora» runs with the default pause instead: its plan is a real return's (V07 review F2).
+      ...(task.name.startsWith('finishes the ordinary plan without auto-continuing') ? {} : { limits: { significantPauseHours: 24 * 3650 } }),
     });
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({
@@ -287,6 +290,18 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
     return projectId;
   }
 
+  /**
+   * Waits until Exercises has filled the pool of the approved project in the background: the worker schedules every preparation of an
+   * unlocked node in one transaction (beyond the ones the test asked for), then each completes on its own, with no command behind it.
+   * Once none is pending nothing else is recorded on the project until the learner acts.
+   */
+  async function settledPool(projectId: string): Promise<void> {
+    await expect.poll(async () => {
+      const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
+      return preparations.length > TARGET_IDS.length && preparations.every(({ status }) => status !== 'pending');
+    }, { timeout: 90_000 }).toBe(true);
+  }
+
   async function addDueReviews(projectId: string): Promise<void> {
     const activation = await client.activateSession(projectId, {
       commandId: newCommandId(),
@@ -363,6 +378,8 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
 
   it('keeps the quick option available when the queue is empty, then takes only the head project within two minutes', async () => {
     const emptyProjectId = await approvedProject('Coda senza review');
+    // The window below asserts that nothing at all is recorded on this project: the background refill must be over first.
+    await settledPool(emptyProjectId);
     const emptyPlan = await planOf();
     expect(emptyPlan.projects.flatMap(({ items }) => items)).toEqual([]);
     expect(emptyPlan.quickReviewAvailable).toBe(true);
@@ -391,7 +408,10 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
     expect(retryResponse.status).toBe(noReviewResponse.status);
     expect(await retryResponse.json()).toEqual(noReviewResult);
     const emptyProjectEvents = (await eventsOf(emptyProjectId)).filter((event) => event.seq > emptyProjectBefore.asOfSeq);
-    // Neither the original command nor its retry may add any project fact. Unrelated background work may advance the global cursor.
+    // Nothing at all is recorded on the project between the first call and the snapshot after its retry (listed first, for the failure).
+    expect(emptyProjectEvents.filter((event) => event.seq > afterNoReview.asOfSeq).map(({ type, causedBy }) => ({ type, causedBy }))).toEqual([]);
+    expect((await client.getProject(emptyProjectId)).asOfSeq).toBe(afterNoReview.asOfSeq);
+    // Neither the original command nor its retry may add any project fact, from the snapshot before the first call.
     expect(emptyProjectEvents.filter(({ causedBy }) => causedBy === noReviewCommand.commandId)).toEqual([]);
     expect(emptyProjectEvents.filter(({ type }) =>
       type.startsWith('review_') || type.startsWith('exercise_administered') || type === 'session_switched' ||
@@ -416,6 +436,7 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
     expect(expectedDuration).toBeLessThanOrEqual(120);
 
     const memoryBeforeQuickStart = await memoryOf(head.projectId);
+    const activityBeforeQuickStart = await client.getStudyActivity();
     const quickCommand = { commandId: newCommandId() };
     const quickResponse = await projectCommand(head.projectId, 'start_quick_review', quickCommand);
     expect(quickResponse.status).toBeLessThan(300);
@@ -470,6 +491,21 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
         reviewIds: quickSession.reviewIds,
       },
     });
+
+    // V06: starting the lampo is not study, a saved answer in it is, on the reviewed target and caused by the answer command.
+    expect((await client.getStudyActivity()).lastStudyActivity).toEqual(activityBeforeQuickStart.lastStudyActivity);
+    const lampoExercise = exercisesInSession(quickProjectSnapshot, quickSessionId)[0]!;
+    const lampoAnswer = {
+      commandId: newCommandId(),
+      exerciseId: lampoExercise.exerciseId,
+      answer: { kind: 'answer' as const, response: { type: 'completion' as const, answers: [{ spaceId: 's1', value: 'LEFT JOIN' }] } },
+    };
+    await client.submitExerciseAnswer(head.projectId, lampoAnswer);
+    const afterLampoAnswer = await client.getStudyActivity();
+    expect(afterLampoAnswer.lastStudyActivity).toMatchObject({ kind: 'exercise_answered', projectId: head.projectId, targetIds: [lampoExercise.targetId] });
+    expect(afterLampoAnswer.lastStudyActivity!.activityId).not.toBe(activityBeforeQuickStart.lastStudyActivity?.activityId);
+    const lampoActivities = (await eventsOf(head.projectId)).filter((event) => event.type === 'study_activity_recorded' && event.causedBy === lampoAnswer.commandId);
+    expect(lampoActivities).toHaveLength(1);
   }, 600_000);
 
   it('finishes the ordinary plan without auto-continuing, and records a voluntary over-budget continuation only on choice', async () => {
@@ -487,6 +523,8 @@ describe('V04 acceptance: quick reviews stay within two minutes and more review 
 
     const plan = await planOf();
     expect(plan.budgetSeconds).toBe(60);
+    // V07: thirty days after the study, today's plan is a real return's.
+    expect((plan as { reentry?: unknown }).reentry).toBeTruthy();
     const projectPlan = plan.projects.find(({ projectId: id }) => id === projectId)!;
     expect(projectPlan.items).toHaveLength(1);
     const ordinaryItem = projectPlan.items[0]!;
