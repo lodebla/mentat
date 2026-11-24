@@ -94,10 +94,11 @@ export const ReviewPlanViewSchema = Type.Object({
   totalEstimatedSeconds: Type.Integer({ minimum: 0 }),
   projects: Type.Array(ReviewPlanProjectSchema),
   /**
-   * Why the day offers no review at all, when it offers none: `queue_empty` (nothing needs review) or `no_exercises` (something does but no
-   * ready exercise serves it yet). Null when the plan has any project, started, completed or proposed.
+   * Why the day offers no review at all, when it offers none, read from the queue as it is now: `queue_empty` (nothing needs review),
+   * `over_budget` (reviews are ready, none fits the day's time) or `no_exercises` (something needs review but no ready exercise serves
+   * it yet). Null when the plan has any project, started, completed or proposed.
    */
-  emptyReason: Type.Union([Type.Literal('queue_empty'), Type.Literal('no_exercises'), Type.Null()]),
+  emptyReason: Type.Union([Type.Literal('queue_empty'), Type.Literal('over_budget'), Type.Literal('no_exercises'), Type.Null()]),
   /** The quick session can be asked for whenever the learner has a project: with nothing to review it says so. */
   quickReviewAvailable: Type.Boolean(),
   /** Project for the lampo command: open lampo, queue head, or a live project to explain an empty queue. */
