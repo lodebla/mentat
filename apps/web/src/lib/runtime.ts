@@ -29,6 +29,7 @@ import { processTutorTurn } from './tutor-conversation';
 import { processExerciseClarification } from './exercise-clarification';
 import { DiagnosticsExporter } from '../../../../packages/instance/src/diagnostics';
 import { readBuildInfo, type BuildInfo } from '../../../../packages/instance/src/build-info';
+import { telemetryDestination } from '../../../../packages/instance/src/telemetry';
 import { authorizeTelemetry } from './telemetry';
 
 export interface WebRuntime {
@@ -62,14 +63,6 @@ export function beginWebShutdown(): void {
       runtime.projectEventNotifications.emit('draining');
     }).catch(() => undefined);
   }
-}
-function configuredTelemetryDestination(): string | null {
-  const destination = process.env.MENTAT_TELEMETRY_DESTINATION?.trim() ?? '';
-  if (!destination) return null;
-  if (destination.length > 200 || /[\r\n]/.test(destination)) {
-    throw new Error('MENTAT_TELEMETRY_DESTINATION must be a short, single-line public destination label.');
-  }
-  return destination;
 }
 
 export function getRuntime(): Promise<WebRuntime> {
@@ -128,7 +121,7 @@ async function startRuntime(): Promise<WebRuntime> {
       console.error('Project event notification connection failed:', error);
     });
     const diagnostics = new DiagnosticsExporter({
-      destination: configuredTelemetryDestination(),
+      destination: telemetryDestination(),
       now: () => runtime.clock.now(),
       authorize: async (sourceId) => {
         const source = await database.pool.query<{ account_id: string }>(
@@ -149,7 +142,7 @@ async function startRuntime(): Promise<WebRuntime> {
       clock: instanceClock(),
       auth,
       build,
-      telemetryDestination: configuredTelemetryDestination(),
+      telemetryDestination: telemetryDestination(),
       diagnostics,
       projectEventNotifications,
       eventListener,
