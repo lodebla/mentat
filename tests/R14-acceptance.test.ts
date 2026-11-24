@@ -10,7 +10,7 @@
 import { once } from 'node:events';
 import { createServer, type ServerResponse } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Pool } from 'pg';
+import { createDatabase } from '../packages/db/src/index';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -338,7 +338,7 @@ describe('R14 acceptance: archiviare conserva e ferma, la cancellazione invalida
 
     // The erasure completes while the provider still holds its answers (account erasure is F23's: decisions/R14.md).
     expect(await environment.runCli(['erase', '--project', projectId])).toBe('Project erased.');
-    const pool = new Pool({ connectionString: environment.databaseUrl, max: 1 });
+    const { pool } = createDatabase(environment.databaseUrl);
     try {
       expect((await pool.query('SELECT 1 FROM projects WHERE id = $1', [projectId])).rowCount).toBe(0);
 
