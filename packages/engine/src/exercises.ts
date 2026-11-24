@@ -777,7 +777,8 @@ export function evaluateReviewerVerdict(
   verdictValue: unknown,
   reviewerVersion: string,
 ): ReviewerEvaluationResult {
-  const itemValidation = validateExerciseItem(itemValue);
+  // The item is the administered copy: its references were verified at admission against `snapshotId`, never re-read (G19).
+  const itemValidation = validateExerciseItem(itemValue, { admittedReferences: true });
   if (!itemValidation.valid) return { status: 'invalid_item', errors: itemValidation.errors };
   if (itemValidation.item.type !== 'open_short') {
     return { status: 'invalid_item', errors: ['Reviewer verdicts only apply to open_short items'] };
