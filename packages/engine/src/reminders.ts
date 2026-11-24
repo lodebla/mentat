@@ -93,8 +93,13 @@ export function decideReminder(input: ReminderInput, now: Date, limits: Reminder
   return { send: true, channel: input.channel, localDate: local.date };
 }
 
+/** V10: the learner's plan is the completion of «Quando ___, faccio le review»; this is the whole sentence, as reminders and «Oggi» show it. */
+export function returnPlanSentence(text: string): string {
+  return `Quando ${text}, faccio le review`;
+}
+
 export interface ReminderMessageInput {
-  /** The learner's «se… allora» plan, repeated verbatim when saved; null otherwise. */
+  /** The learner's «se… allora» plan as a whole sentence (`returnPlanSentence`), repeated verbatim when saved; null otherwise. */
   readonly returnPlan: string | null;
   /** Where the instance is reachable, when configured. */
   readonly appUrl: string | null;
