@@ -8,9 +8,10 @@
 //                    suspendedContents: { projectId, itemId, reason }[],
 //                    artifacts: { artifactId, validity }[], codeReferences: { reference, validity }[] },
 //     performance: { latencies: { phase, median, p95, sampleSize }[], costs: { callsWithoutKnownCost, knownTotalUsd } } };
-//   la fase 'evaluation' misura dall'ultimo fra risposta e chiusura dell'autovalutazione alla valutazione;
+//   la fase 'evaluation_wait' (nome delle fasi di I12) misura dall'ultimo fra risposta e chiusura dell'autovalutazione alla valutazione;
 // - «chiedere di proseguire» = `next_node`; «interruzione» = `stop_turn`; «feedback» = scelte «Riformula» e segnalazioni;
-// - la vista dell'esercizio espone `answeredAt` e `evidence.occurredAt` (istanti dell'orologio iniettato).
+// - la vista dell'esercizio espone `answeredAt`; l'istante della valutazione è `occurredAt` del fatto `exercise_evaluation_completed`
+//   (istanti dell'orologio iniettato).
 import { once } from 'node:events';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -319,12 +320,15 @@ describe('I11 acceptance: Esperienza, Affidabilità e attese nella dashboard per
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
 
     // The wall span between answer and grade includes the voluntary wait…
-    const evaluated = await client.getExercise(projectId, exerciseId) as unknown as { answeredAt: string; evidence: { occurredAt: string } };
-    expect(Date.parse(evaluated.evidence.occurredAt) - Date.parse(evaluated.answeredAt)).toBeGreaterThanOrEqual(VOLUNTARY_MS);
+    const evaluated = await client.getExercise(projectId, exerciseId) as unknown as { answeredAt: string };
+    const graded = (await sseText(projectId)).split('\n').filter((line) => line.startsWith('data: {'))
+      .map((line) => JSON.parse(line.slice('data: '.length)) as { type?: string; occurredAt?: string; refs?: { exerciseId?: string } })
+      .find((event) => event.type === 'exercise_evaluation_completed' && event.refs?.exerciseId === exerciseId)!;
+    expect(Date.parse(graded.occurredAt!) - Date.parse(evaluated.answeredAt)).toBeGreaterThanOrEqual(VOLUNTARY_MS);
 
     // …the evaluation latency does not.
     const latencies = (await dashboard()).performance.latencies;
-    const evaluation = latencies.find((entry) => entry.phase === 'evaluation')!;
+    const evaluation = latencies.find((entry) => entry.phase === 'evaluation_wait')!;
     expect(evaluation).toMatchObject({ median: expect.any(Number), p95: expect.any(Number) });
     expect(evaluation.sampleSize).toBeGreaterThanOrEqual(1);
     expect(evaluation.p95!).toBeLessThan(VOLUNTARY_MS);
@@ -333,6 +337,6 @@ describe('I11 acceptance: Esperienza, Affidabilità e attese nella dashboard per
       expect(entry).toMatchObject({ phase: expect.any(String), sampleSize: expect.any(Number) });
       expect(entry.sampleSize === 0 || (typeof entry.median === 'number' && typeof entry.p95 === 'number')).toBe(true);
     }
-    expect(latencies.map(({ phase }) => phase)).toEqual(expect.arrayContaining(['evaluation', 'tutor_first_token', 'tutor_turn_end']));
+    expect(latencies.map(({ phase }) => phase)).toEqual(expect.arrayContaining(['evaluation_wait', 'tutor_first_token', 'tutor_turn_end']));
   }, 600_000);
 });
