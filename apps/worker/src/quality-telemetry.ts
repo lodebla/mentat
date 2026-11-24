@@ -50,7 +50,7 @@ export async function runQualityTelemetry(database: DatabaseConnection, slots: W
   const endpoint = qualityEndpoint(destination);
   const context = (): QualityTelemetryContext => ({
     now: now(), destination, informationVersion: telemetryInformationVersion(), deploymentMode: deploymentMode(),
-    minimumLearners: readLimits().qualityMinimumLearners,
+    minimumLearners: readLimits().qualityMinimumLearners, readBatch: readLimits().qualityReadBatch,
   });
   await slots.run({ jobId: randomUUID(), type: 'quality_telemetry', interactive: false }, async () => {
     await expireQualityTelemetry(database.pool, now());

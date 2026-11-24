@@ -38,6 +38,8 @@ export interface InstanceLimits {
   qualityTelemetryIntervalSeconds: number;
   /** Distinct learners below which no Quality group leaves (it waits for a later report); 5 by default, to be confirmed. */
   qualityMinimumLearners: number;
+  /** Facts the Quality work reads per kind and step (1000 by default); lowered only by tests. */
+  qualityReadBatch: number;
 }
 
 export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE || new URL('../../../config/limits.json', import.meta.url)): InstanceLimits {
@@ -73,7 +75,8 @@ export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE |
   limits.contentTelemetryIntervalSeconds ??= 300;
   limits.qualityTelemetryIntervalSeconds ??= 300;
   limits.qualityMinimumLearners ??= 5;
-  for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency', 'contentTelemetryIntervalSeconds', 'qualityTelemetryIntervalSeconds', 'qualityMinimumLearners']) {
+  limits.qualityReadBatch ??= 1000;
+  for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency', 'contentTelemetryIntervalSeconds', 'qualityTelemetryIntervalSeconds', 'qualityMinimumLearners', 'qualityReadBatch']) {
     if (!Number.isSafeInteger(limits[key]) || (limits[key] as number) < 1) throw new Error(`Invalid resource limit: ${key}.`);
   }
   if (!Number.isSafeInteger(limits.roadmapRestarts) || (limits.roadmapRestarts as number) < 0 ||

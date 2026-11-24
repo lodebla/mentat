@@ -26,10 +26,9 @@ import { requestedOpeningsAfterErrors } from './tester-pool';
 export type QualityTelemetryContext = ContentTelemetryContext & {
   /** The minimum of distinct learners behind every group that leaves (`qualityMinimumLearners`). */
   readonly minimumLearners: number;
+  /** Facts read per kind and step (`qualityReadBatch`). */
+  readonly readBatch: number;
 };
-
-/** Facts per kind and run: what waits below the threshold is read again at every run, the oldest first. */
-const FACT_BATCH = 1_000;
 
 /** A reservation still unconfirmed after this long belongs to a run that died: its facts wait again. */
 const STALE_RESERVATION_MS = 60 * 60 * 1_000;
@@ -75,9 +74,9 @@ function open(kind: SourceKind, id: string): string {
   return `NOT EXISTS (SELECT 1 FROM quality_telemetry_sources qs WHERE qs.source_kind = '${kind}' AND qs.source_id = ${id} AND qs.state <> 'pending')`;
 }
 
-async function readFacts(client: PoolClient, accounts: ReadonlyMap<string, AuthorizedAccount>) {
+async function readFacts(client: PoolClient, accounts: ReadonlyMap<string, AuthorizedAccount>, batch: number) {
   const ids = [...accounts.keys()];
-  const parameters = [ids, ids.map((id) => String(accounts.get(id)!.since)), FACT_BATCH];
+  const parameters = [ids, ids.map((id) => String(accounts.get(id)!.since)), batch];
   const item = `x.item->>'itemId' AS item_id, (x.item->>'level')::int AS level, x.item->>'difficultyBand' AS band, COALESCE(x.item->>'type', 'unknown') AS type`;
   const [evidences, contestations, rephrases, concessions, reports, verifications, retirements] = await Promise.all([
     client.query<{ id: string; project_id: string; account_id: string; seq: string; exercise_id: string; target_id: string; target_revision: string;
@@ -316,7 +315,7 @@ export async function expireQualityTelemetry(pool: Pool, now: Date): Promise<voi
  */
 export async function reserveQualityReport(pool: Pool, context: QualityTelemetryContext): Promise<ReservedQualityReport | null> {
   // The accounts with facts at hand, read without locks: only these are locked below.
-  const candidates = accountsOf(await transaction(pool, async (client) => readFacts(client, await authorizedAccounts(client, context, 'quality'))));
+  const candidates = accountsOf(await transaction(pool, async (client) => readFacts(client, await authorizedAccounts(client, context, 'quality'), context.readBatch)));
   if (candidates.size === 0) return null;
   return transaction(pool, async (client) => {
     await decisionsShared(client);
@@ -328,7 +327,7 @@ export async function reserveQualityReport(pool: Pool, context: QualityTelemetry
     await client.query(
       `UPDATE quality_telemetry_sources SET state = 'expired' WHERE state = 'pending' AND account_id = ANY($1::uuid[]) AND first_seen_at <= $2`,
       [[...accounts.keys()], new Date(context.now.getTime() - TECHNICAL_RETENTION_MS)]);
-    const { input, seen } = await reportInput(client, await readFacts(client, accounts));
+    const { input, seen } = await reportInput(client, await readFacts(client, accounts, context.readBatch));
     if (seen.length === 0) return null;
     await client.query(
       `INSERT INTO quality_telemetry_sources (source_kind, source_id, account_id, project_id, seq, first_seen_at, state)
