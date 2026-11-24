@@ -95,7 +95,8 @@ const provider = createServer((request, response) => {
     const content = input.messages.findLast((entry) => entry.role === 'user')?.content ?? '';
     const text = typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
     if (input.model === 'tutor') {
-      const step = tutorSteps.shift() ?? { kind: 'call', name: 'explain', args: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: TUTOR_TEXT } } };
+      // An unscripted turn asks: the Tutor may explain at most three times in a row (ORDINARY_EXPLAIN_LIMIT), and the returns after each evaluation cycle are unscripted turns.
+      const step = tutorSteps.shift() ?? { kind: 'call', name: 'ask', args: { conceptId: 'joins', intent: 'Ragionare', presentation: { message: TUTOR_TEXT }, response: { kind: 'free_text' } } };
       if (step.kind === 'rate_limit') {
         response.writeHead(429, { 'content-type': 'application/json', 'retry-after': '1' }).end(JSON.stringify({ error: { message: 'Rate limit reached' } }));
       } else if (step.kind === 'silent') {

@@ -49,8 +49,8 @@ describe('artifactCheckOf', () => {
       .toMatchObject({ outcome: 'discarded', discardRule: 'click', dataBytes: 0 });
   });
 
-  it('keeps every rule a source broke at once, and no text', () => {
-    expect(artifactCheckOf({ type: 'diagram', checked: true, bytes: 0, validationMs: 0, totalMs: 1, attempt: 1, outcome: 'refused', rule: 'click, too_long' }, 'diagram')!.discardRule).toBe('click, too_long');
+  it('names the first rule a source broke when it broke several at once, and never a text', () => {
+    expect(artifactCheckOf({ type: 'diagram', checked: true, bytes: 0, validationMs: 0, totalMs: 1, attempt: 1, outcome: 'refused', rule: 'click, link' }, 'diagram')!.discardRule).toBe('click');
     expect(artifactCheckOf({ type: 'diagram', checked: true, bytes: 0, validationMs: 0, totalMs: 1, attempt: 1, outcome: 'refused', rule: 'Il diagramma è vuoto' }, 'diagram')!.discardRule).toBe('technical_error');
   });
 

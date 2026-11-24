@@ -54,7 +54,7 @@ test('the tester reads waits, jobs and a failed roadmap as a technical problem i
     const panel = page.getByTestId(`tester-operations-${projectId}`);
     await expect(panel).toBeVisible();
     await expect(panel.getByTestId('operations-latency-roadmap_generation')).toContainText('Generazione della roadmap');
-    await expect(panel.getByTestId('operations-latency-roadmap_generation')).toContainText(/\b1\b/);
+    await expect(panel.getByTestId('operations-sample-roadmap_generation')).toHaveText('1');
     await expect(panel.getByTestId('operations-latency-tutor_first_token')).toContainText('nessuna osservazione');
     await expect(panel.getByTestId('operations-problem-roadmap_error')).toContainText('problema tecnico, non un voto');
     await expect(panel.getByTestId('operations-problem-roadmap_restart')).toContainText('Ripartenza della roadmap');

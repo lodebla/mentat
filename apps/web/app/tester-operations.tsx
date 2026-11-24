@@ -51,7 +51,7 @@ export function TesterOperations({ snapshot, client }: { snapshot: ProjectSnapsh
     <table aria-label="Tempi di attesa">
       <thead><tr><th>Attesa</th><th>Mediana</th><th>95° percentile</th><th>Osservazioni</th></tr></thead>
       <tbody>{view.latencies.map((latency) => <tr key={latency.phase} data-testid={`operations-latency-${latency.phase}`}>
-        <td>{phaseText[latency.phase]}</td><td>{seconds(latency.median)}</td><td>{seconds(latency.p95)}</td><td>{latency.sampleSize}</td>
+        <td>{phaseText[latency.phase]}</td><td>{seconds(latency.median)}</td><td>{seconds(latency.p95)}</td><td data-testid={`operations-sample-${latency.phase}`}>{latency.sampleSize}</td>
       </tr>)}</tbody>
     </table>
     <p data-testid="operations-rejections">Rifiuti del provider: {view.providerRejections.rateLimited} per frequenza, {view.providerRejections.quota} per quota esaurita (non eseguiti).</p>

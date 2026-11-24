@@ -43,7 +43,8 @@ export interface ArtifactCheckReading {
 
 const PHASES = [['compileMs', 'compile'], ['parseMs', 'parse'], ['statesMs', 'states'], ['renderMs', 'render'], ['validationMs', 'validation']] as const;
 const count = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
-const RULE_LIST = /^[a-z][a-z0-9_]*(?:, [a-z][a-z0-9_]*)+$/;
+/** The worker writes the codes of every rule a source broke, joined by `, ` (`click, link`), in the order of the checks. */
+const RULE_LIST = /^[a-z][a-z0-9_]*(?:, [a-z][a-z0-9_]*)*$/;
 
 /**
  * One check of a generated artifact, from the measurement the worker stored for an attempt (T06, T08): type, size of the data, number of
@@ -72,7 +73,7 @@ export function artifactCheckOf(measurement: unknown, artifactType: string): Art
     phaseMs,
     totalMs: count(entry.totalMs) ?? 0,
     outcome: accepted ? 'accepted' : 'discarded',
-    // A source can break several rules at once: the worker writes their codes joined by `, ` (`click, too_long`).
-    discardRule: accepted ? null : typeof entry.rule === 'string' && RULE_LIST.test(entry.rule) ? entry.rule : operationalCode(typeof entry.rule === 'string' ? entry.rule : null) ?? 'technical_error',
+    // The rule that discarded it is the first one broken (a `click` line pointing to a URL is also a link: `click, link`).
+    discardRule: accepted ? null : typeof entry.rule === 'string' && RULE_LIST.test(entry.rule) ? entry.rule.split(', ', 1)[0]! : 'technical_error',
   };
 }
