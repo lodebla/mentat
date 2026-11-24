@@ -341,6 +341,9 @@ describe('R14 acceptance: archiviare conserva e ferma, la cancellazione invalida
     const { pool } = createDatabase(environment.databaseUrl);
     try {
       expect((await pool.query('SELECT 1 FROM projects WHERE id = $1', [projectId])).rowCount).toBe(0);
+      // The targeted erasure keeps one content-free tombstone per commandId (F21), so no commandId is ever reused: nothing else may stay.
+      const tombstones = `command_type = 'erased' AND payload = '{}'::jsonb AND receipt = '{}'::jsonb AND work_id IS NULL`;
+      const tombstonesBefore = (await pool.query(`SELECT 1 FROM commands WHERE project_id = $1 AND ${tombstones}`, [projectId])).rowCount;
 
       await releaseLateAnswers();
       const columns = await pool.query<{ table_name: string }>(
@@ -348,9 +351,10 @@ describe('R14 acceptance: archiviare conserva e ferma, la cancellazione invalida
       );
       const recreated: string[] = [];
       for (const { table_name: table } of columns.rows) {
-        const { rows } = await pool.query<{ count: number }>(`SELECT count(*)::int AS count FROM "${table}" WHERE project_id::text = $1`, [projectId]);
+        const { rows } = await pool.query<{ count: number }>(`SELECT count(*)::int AS count FROM "${table}" WHERE project_id::text = $1${table === 'commands' ? ` AND NOT (${tombstones})` : ''}`, [projectId]);
         if (rows[0]!.count > 0) recreated.push(table);
       }
+      expect((await pool.query(`SELECT 1 FROM commands WHERE project_id = $1 AND ${tombstones}`, [projectId])).rowCount).toBe(tombstonesBefore);
       expect(recreated).toEqual([]);
       expect((await pool.query('SELECT 1 FROM projects WHERE id = $1', [projectId])).rowCount).toBe(0);
     } finally {
