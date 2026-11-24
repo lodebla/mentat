@@ -675,7 +675,9 @@ describe('V05 acceptance: conversazione e aiuto non alterano il piano né valuta
       }],
     );
     const answered = artifact.conversation?.entries ?? [];
-    expect(answered[answered.findIndex((entry) => entry.entryId === currentQuestion.entryId) + 1]).toMatchObject({ author: 'learner', text: 'Mostrami i passaggi.' });
+    // The next message answers the current question: it is linked to it, as the original asked with replyToEntryId (FIXV05).
+    expect(answered[answered.findIndex((entry) => entry.entryId === currentQuestion.entryId) + 1])
+      .toMatchObject({ author: 'learner', text: 'Mostrami i passaggi.', replyToEntryId: currentQuestion.entryId });
     expect(artifact.conversation?.entries.some((entry) =>
       entry.author === 'tutor' && entry.action === 'artifact',
     )).toBe(true);

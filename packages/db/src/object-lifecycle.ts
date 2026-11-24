@@ -88,7 +88,41 @@ export async function invalidateWorkOfArchivedProject(client: PoolClient, projec
     [projectId, now],
   );
   await client.query(`UPDATE tutor_turns SET status = 'failed', completed_at = $2 WHERE project_id = $1 AND status IN ('accepted', 'running')`, [projectId, now]);
+  await client.query(
+    `UPDATE exercise_clarifications SET status = 'failed', failure_reason = 'project_archived' WHERE project_id = $1 AND status IN ('pending', 'running')`,
+    [projectId],
+  );
   for (const { work_id: workId } of imports.rows) await client.query("SELECT pg_notify('repository_import_cancelled', $1)", [workId]);
+}
+
+/**
+ * Startup defense in depth (web and worker): whatever is still open on an archived project, from any origin, is closed as the archive
+ * closes it, before any recovery resumes it; a recovery never meets a write the archived project refuses, and never calls a provider.
+ */
+export async function closeOpenWorkOfArchivedProjects(pool: Pool, now: Date): Promise<void> {
+  const projects = await pool.query<{ id: string }>(
+    `SELECT p.id FROM projects p
+     WHERE (SELECT l.transition FROM object_lifecycle_events l WHERE l.project_id = p.id AND l.object_type = 'project' AND l.object_id = p.id::text
+            ORDER BY l.transition_order DESC LIMIT 1) = 'archived'
+       AND (EXISTS (SELECT 1 FROM work_items w WHERE w.project_id = p.id AND w.status IN ('accepted', 'blocked', 'running'))
+         OR EXISTS (SELECT 1 FROM tutor_turns t WHERE t.project_id = p.id AND t.status IN ('accepted', 'running'))
+         OR EXISTS (SELECT 1 FROM exercise_clarifications c WHERE c.project_id = p.id AND c.status IN ('pending', 'running'))
+         OR EXISTS (SELECT 1 FROM repository_imports i WHERE i.project_id = p.id AND i.status IN ('accepted', 'running')))`,
+  );
+  for (const { id } of projects.rows) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [id]);
+      if (await isProjectArchived(client, id)) await invalidateWorkOfArchivedProject(client, id, now);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
 }
 
 /** The caller MUST hold a transaction; advisory locking serializes transitions on this object. */

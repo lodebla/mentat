@@ -5,6 +5,7 @@ import type { Clock } from '@mentat/engine';
 import { instanceClock } from '../../../../packages/instance/src/clock';
 import {
   claimWorkForQueue,
+  closeOpenWorkOfArchivedProjects,
   createDatabase,
   deliveryForClaimedWork,
   exerciseEvaluationQueue,
@@ -156,6 +157,8 @@ async function startRuntime(): Promise<WebRuntime> {
       tutorOwners: createDatabase(connectionString).pool,
     };
     diagnostics.start();
+    // Nothing of an archived project is resumed: closed first, without facts (R14).
+    await closeOpenWorkOfArchivedProjects(database.pool, runtime.clock.now());
     await dispatchAcceptedWorks(runtime);
     const turns = await database.pool.query<{ id: string; status: string }>("SELECT id, status FROM tutor_turns WHERE status IN ('accepted', 'running') ORDER BY started_at");
     for (const turn of turns.rows) {

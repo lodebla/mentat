@@ -39,7 +39,7 @@ test('archives a project with one informed confirmation and keeps it readable am
   await expect.poll(async () => (await (await page.request.get('/api/projects')).json() as { projectId: string }[]).map(({ projectId }) => projectId), { timeout: 30_000 })
     .not.toContain(receipt.projectId);
   await expect(project).toHaveCount(0);
-  await expect(page.getByText('Il progetto è stato archiviato: lo trovi in «Archiviati».')).toBeVisible();
+  await expect(page.getByText('Il progetto è stato archiviato: lo trovi in «Progetti archiviati».')).toBeVisible();
 
   // The archive area keeps it readable, without any action to start new activity.
   const archive = page.getByRole('region', { name: 'Progetti in archivio' });
