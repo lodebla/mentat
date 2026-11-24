@@ -12,7 +12,7 @@
 //   NotSentEntry { level, copyId, collectedAt, expiresAt, status: 'prepared' | 'never_sent' } (preparati e mai partiti; i ritirati
 //               per revoca restano `never_sent`; nessun testo della copia);
 //   DeletionRequest { requestId, commandId | null, origin: 'learner' | 'targeted_erasure' | 'account_deletion', requestedAt,
-//               copyIds, reportIds, local: 'pending' | 'removed', remote: 'pending' | 'delivered_unconfirmed' | 'undeliverable' }
+//               copyIds, reportIds, local: 'pending' | 'removed', remote: 'pending' | 'delivered_unconfirmed' | 'undeliverable' | 'not_needed' }
 //   (`remote` non vale mai 'confirmed': senza servizio, protocollo e credenziali reali una cancellazione remota non è verificabile);
 // - POST /api/commands/request_telemetry_deletion { commandId } → 202 { status: 'accepted', requestId, cursor }; stesso commandId →
 //   stessa ricevuta, una sola riga nel registro delle cancellazioni di Fondamenta (`deletion_events`, `object_type =
@@ -21,16 +21,13 @@
 // - richiesta di cancellazione al collettore: `POST <origine>/v1/deletions` { requestId, subject, copyIds, reportIds }, solo
 //   identificativi pseudonimi; una risposta 2xx dà `delivered_unconfirmed`, mai una conferma;
 // - pagina «Dati inviati» su `/telemetry/sent`, sezioni intitolate «Inviati» e «Preparati o mai inviati»;
-// - Fondamenta, solo nel terzo test: F22 (`request_data_export`, ZIP), F23 (`request_account_deletion` con «Cancella subito»),
-//   F24 (`mentat dump --output`, `mentat restore --input`). I16 li precede nell'ordine dei ticket: vedi le assunzioni.
+// - adattamenti di I16 (decisions/I16.md, «Modifiche ai test di acceptance»): un messaggio e la risposta del Tutor sono due copie, quindi le
+//   liste si confrontano con tutte le copie di Ada accettate o rifiutate dal collettore; le parti di F22/F23/F24 del terzo test sono in
+//   `/workspace/mentat-shared/acceptance/F22|F23|F24/*-from-I16.md`; la vista porta anche `totals`.
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { inflateRawSync } from 'node:zlib';
 import { chromium } from '@playwright/test';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase } from '../packages/db/src/index';
@@ -128,6 +125,9 @@ function acceptedContent(): ContentRecord[] {
   return deliveries.filter(({ path, status }) => path.endsWith('/v1/content') && status < 300)
     .flatMap(({ body }) => (JSON.parse(body) as { records: ContentRecord[] }).records);
 }
+/** Content records the collector refused (503): handed to it and not taken. */
+const refusedRecords = (): ContentRecord[] => deliveries.filter(({ path, status }) => path.endsWith('/v1/content') && status >= 300)
+  .flatMap(({ body }) => (JSON.parse(body) as { records: ContentRecord[] }).records);
 const acceptedQuality = () => deliveries.filter(({ path, status }) => path.endsWith('/v1/quality') && status < 300).map(({ body }) => JSON.parse(body) as { reportId: string; collectedAt: string; expiresAt: string });
 const deletionRequests = () => deliveries.filter(({ path }) => path.endsWith('/v1/deletions')).map(({ body }) => ({ raw: body, ...(JSON.parse(body) as { requestId: string; subject: string; copyIds: string[]; reportIds: string[] }) }));
 const recordWith = (marker: string) => acceptedContent().find((record) => JSON.stringify(record).includes(marker));
@@ -227,25 +227,6 @@ async function readEvents(account: Account, lastEventId: string, done: (events: 
   return events;
 }
 
-/** Text of every entry of a ZIP (store or deflate, no ZIP64): enough to read the account export without Mentat. */
-function zipText(archive: Buffer): string {
-  let end = archive.length - 22;
-  while (end >= 0 && archive.readUInt32LE(end) !== 0x06054b50) end -= 1;
-  const texts: string[] = [];
-  let offset = archive.readUInt32LE(end + 16);
-  for (let index = 0; index < archive.readUInt16LE(end + 10); index += 1) {
-    const method = archive.readUInt16LE(offset + 10);
-    const size = archive.readUInt32LE(offset + 20);
-    const nameLength = archive.readUInt16LE(offset + 28);
-    const local = archive.readUInt32LE(offset + 42);
-    const start = local + 30 + archive.readUInt16LE(local + 26) + archive.readUInt16LE(local + 28);
-    const data = archive.subarray(start, start + size);
-    texts.push((method === 8 ? inflateRawSync(data) : data).toString('utf8'));
-    offset += 46 + nameLength + archive.readUInt16LE(offset + 30) + archive.readUInt16LE(offset + 32);
-  }
-  return texts.join('\n');
-}
-
 const directIdentities = (account: Account) => [account.email, account.accountId, account.password];
 
 describe('I16 acceptance: «Dati inviati», revoca e cancellazione delle copie telemetriche senza fingere la cancellazione remota', () => {
@@ -285,10 +266,19 @@ describe('I16 acceptance: «Dati inviati», revoca e cancellazione delle copie t
     const brunoRecord = recordWith(BRUNO_MARKER)!;
     const report = acceptedQuality()[0]!;
 
-    // Prepared but refused by the collector: never claimed as sent.
+    // Prepared but refused by the collector: never claimed as sent. A message and the Tutor's reply are two copies: «Dati inviati» lists
+    // as not sent exactly the copies of Ada the collector refused and never accepted, the one with the marker among them.
     collectorMode = 'refuse';
     await say(ada, adaStudy, `Questo non parte ${REFUSED_MARKER}`);
     await expect.poll(() => deliveries.some(({ body, status }) => status === 503 && body.includes(REFUSED_MARKER)), { timeout: 30_000 }).toBe(true);
+    const refusedRecord = refusedRecords().find((record) => JSON.stringify(record).includes(REFUSED_MARKER))!;
+    const refusedOfAda = () => [...new Set(refusedRecords().filter(({ subject }) => subject === sentRecord.subject).map(({ copyId }) => copyId))]
+      .filter((copyId) => !acceptedContent().some((record) => record.copyId === copyId)).sort();
+    await expect.poll(async () => {
+      const listed = (await sentView(ada)).notSent.map(({ copyId }) => copyId).sort();
+      return listed.length > 0 && listed.join() === refusedOfAda().join();
+    }, { timeout: 30_000 }).toBe(true);
+    const adaSent = acceptedContent().filter(({ subject }) => subject === sentRecord.subject).map(({ copyId }) => copyId).sort();
 
     const view = await sentView(ada);
     expect(view.subject).toBe(sentRecord.subject);
@@ -296,10 +286,13 @@ describe('I16 acceptance: «Dati inviati», revoca e cancellazione delle copie t
     expect(sentCopy).toMatchObject({ level: 'content', destination: collectorOrigin, status: 'sent', collectedAt: sentRecord.collectedAt, expiresAt: sentRecord.expiresAt });
     expect(Date.parse(sentCopy!.expiresAt) - Date.parse(sentCopy!.collectedAt)).toBe(90 * DAY);
     expect(Date.parse(sentCopy!.period.from)).toBeLessThanOrEqual(Date.parse(sentCopy!.collectedAt));
+    expect(view.sent.filter(({ level }) => level === 'content').map(({ copyId }) => copyId).sort()).toEqual(adaSent);
     expect(view.sent.find(({ reportId }) => reportId === report.reportId)).toMatchObject({ level: 'quality', destination: collectorOrigin, status: 'sent', expiresAt: report.expiresAt });
-    expect(view.notSent).toHaveLength(1);
-    expect(view.notSent[0]).toMatchObject({ level: 'content', status: 'prepared' });
-    expect(view.sent.map(({ copyId }) => copyId)).not.toContain(view.notSent[0]!.copyId);
+    const adaReports = view.sent.filter(({ level }) => level === 'quality').map(({ reportId }) => reportId!).sort();
+    expect(view.notSent.map(({ copyId }) => copyId).sort()).toEqual(refusedOfAda());
+    expect(view.notSent.map(({ copyId }) => copyId)).toContain(refusedRecord.copyId);
+    for (const entry of view.notSent) expect(entry).toMatchObject({ level: 'content', status: 'prepared' });
+    expect(view.sent.map(({ copyId }) => copyId)).not.toContain(refusedRecord.copyId);
     // Only Ada's own copies, with no text and no direct identity.
     const viewText = JSON.stringify(view);
     for (const absent of [brunoRecord.copyId, brunoRecord.subject, SENT_MARKER, REFUSED_MARKER, ...directIdentities(ada)]) expect(viewText).not.toContain(absent);
@@ -318,24 +311,31 @@ describe('I16 acceptance: «Dati inviati», revoca e cancellazione delle copie t
       expect(await sentSection.textContent()).toMatch(/Contenuti[\s\S]*Qualità|Qualità[\s\S]*Contenuti/);
       expect(await sentSection.textContent()).toContain(collectorOrigin);
       expect(await sentSection.textContent()).toMatch(/scade/i);
-      expect(await notSentSection.textContent()).toContain(view.notSent[0]!.copyId);
+      for (const { copyId } of view.notSent) expect(await notSentSection.textContent()).toContain(copyId);
       expect(await notSentSection.textContent()).not.toContain(sentRecord.copyId);
     } finally {
       await browser.close();
     }
 
-    // Revocation: from the next periodic run nothing of Ada leaves, not even the copy already prepared; Bruno's still does.
+    // Revocation: from the next periodic run nothing of Ada leaves, not even the copies already prepared; Bruno's still does. The
+    // collector accepts again only once that run withdrew them, so that a run already in flight at the revocation is not mistaken for it.
     await ada.client.saveTelemetryPreferences({ account: { quality: false, content: false } });
+    await expect.poll(async () => {
+      const { notSent } = await sentView(ada);
+      return notSent.length > 0 && notSent.every(({ status }) => status === 'never_sent');
+    }, { timeout: 30_000 }).toBe(true);
     collectorMode = 'ok';
     await say(ada, adaStudy, `Dopo la revoca ${REVOKED_MARKER}`);
     await say(bruno, brunoStudy, `Continuo ${BRUNO_LATER_MARKER}`);
     await expect.poll(() => recordWith(BRUNO_LATER_MARKER)?.copyId ?? null, { timeout: 30_000 }).not.toBeNull();
     await delay(QUIET_MS);
-    expect(acceptedContent().filter(({ subject }) => subject === sentRecord.subject).map(({ copyId }) => copyId)).toEqual([sentRecord.copyId]);
+    expect(acceptedContent().filter(({ subject }) => subject === sentRecord.subject).map(({ copyId }) => copyId).sort()).toEqual(adaSent);
+    expect(adaSent).toContain(sentRecord.copyId);
     expect(JSON.stringify(acceptedContent())).not.toContain(REFUSED_MARKER);
     expect(JSON.stringify(deliveries.map(({ body }) => body))).not.toContain(REVOKED_MARKER);
     const revoked = await sentView(ada);
-    expect(revoked.notSent).toEqual([expect.objectContaining({ copyId: view.notSent[0]!.copyId, status: 'never_sent' })]);
+    expect(revoked.notSent.map(({ copyId }) => copyId).sort()).toEqual(view.notSent.map(({ copyId }) => copyId).sort());
+    for (const entry of revoked.notSent) expect(entry).toMatchObject({ status: 'never_sent' });
     // What was already sent stays listed with its expiry, until it expires or a separate request asks for its removal.
     expect(revoked.sent.find(({ copyId }) => copyId === sentRecord.copyId)).toMatchObject({ status: 'sent', expiresAt: sentRecord.expiresAt });
     expect(revoked.deletionRequests).toEqual([]);
@@ -361,15 +361,18 @@ describe('I16 acceptance: «Dati inviati», revoca e cancellazione delle copie t
     expect(updates.at(-1)?.data).toMatchObject({ local: 'removed', remote: 'delivered_unconfirmed' });
     expect(updates.some(({ data }) => data.remote === 'confirmed')).toBe(false);
 
-    // The collector received it with pseudonymous identifiers only.
+    // The collector received it with pseudonymous identifiers only: every copy of Ada it accepted and every report she contributed to.
     expect(deletionRequests()).toHaveLength(1);
     const remote = deletionRequests()[0]!;
-    expect(remote).toMatchObject({ requestId: receipt.requestId, subject: sentRecord.subject, copyIds: [sentRecord.copyId], reportIds: [report.reportId] });
+    expect(remote).toMatchObject({ requestId: receipt.requestId, subject: sentRecord.subject });
+    expect([...remote.copyIds].sort()).toEqual(adaSent);
+    expect([...remote.reportIds].sort()).toEqual(adaReports);
+    expect(remote.reportIds).toContain(report.reportId);
     for (const absent of [...directIdentities(ada), adaStudy.projectId, adaStudy.sessionId, brunoRecord.copyId, brunoRecord.subject]) expect(remote.raw).not.toContain(absent);
 
     // The snapshot agrees and never claims a remote completion; the product originals stay with the account.
     const requested = await sentView(ada);
-    expect(requested.deletionRequests).toEqual([expect.objectContaining({ requestId: receipt.requestId, commandId, origin: 'learner', local: 'removed', remote: 'delivered_unconfirmed', copyIds: [sentRecord.copyId], reportIds: [report.reportId] })]);
+    expect(requested.deletionRequests).toEqual([expect.objectContaining({ requestId: receipt.requestId, commandId, origin: 'learner', local: 'removed', remote: 'delivered_unconfirmed', copyIds: adaSent, reportIds: adaReports })]);
     expect(requested.sent.find(({ copyId }) => copyId === sentRecord.copyId)?.status).toBe('deletion_requested');
     expect(JSON.stringify((await ada.client.getProject(adaStudy.projectId)).conversation?.entries)).toContain(SENT_MARKER);
     expect((await sentView(bruno)).sent.find(({ copyId }) => copyId === brunoRecord.copyId)).toMatchObject({ status: 'sent' });
@@ -393,7 +396,11 @@ describe('I16 acceptance: «Dati inviati», revoca e cancellazione delle copie t
     expect(output).not.toContain(ERASED_SESSION_MARKER);
     await expect.poll(() => deletionRequests().length, { timeout: 30_000 }).toBe(1);
     const remote = deletionRequests()[0]!;
-    expect(remote).toMatchObject({ subject: erasedCopy.subject, copyIds: [erasedCopy.copyId] });
+    // The erased session's copies the collector accepted (the message and the Tutor's reply share the pseudonym of the conversation).
+    const erasedConversation = acceptedContent().filter(({ conversation }) => conversation === erasedCopy.conversation).map(({ copyId }) => copyId).sort();
+    expect(remote).toMatchObject({ subject: erasedCopy.subject });
+    expect([...remote.copyIds].sort()).toEqual(erasedConversation);
+    expect(remote.copyIds).toContain(erasedCopy.copyId);
     for (const absent of [...directIdentities(ada), erasedSession, projectId, keptCopy.copyId]) expect(remote.raw).not.toContain(absent);
     await expect.poll(async () => (await sentView(ada)).deletionRequests.map(({ origin, remote: state }) => `${origin}:${state}`), { timeout: 30_000 }).toEqual(['targeted_erasure:delivered_unconfirmed']);
     const afterErase = await sentView(ada);
@@ -424,69 +431,35 @@ describe('I16 acceptance: «Dati inviati», revoca e cancellazione delle copie t
     expect(conversation).toContain(LATE_MARKER);
   }, 900_000);
 
-  it('cancellazione dell’account, export e restore di Fondamenta non incorporano né riattivano copie o invii cancellati', async () => {
+  // The export (F22), the dump and restore (F24) and the account deletion (F23) of the draft moved to their acceptance
+  // (`acceptance/F22|F23|F24/*-from-I16.md`); here the parts that run today: the waiting copy removed by the request never leaves.
+  it('la richiesta di cancellazione rimuove anche la copia in attesa, che non parte più, e nulla di ciò che è stato inviato riparte', async () => {
     await start();
     const adaStudy = await study(ada, 'Ada prima del dump');
     await say(ada, adaStudy, `Inviato ${SENT_MARKER}`);
     await expect.poll(() => recordWith(SENT_MARKER)?.copyId ?? null, { timeout: 30_000 }).not.toBeNull();
     const sentRecord = recordWith(SENT_MARKER)!;
 
-    // The account export (F22) leaves telemetry copies out: they are read in «Dati inviati».
-    const requested = await fetch(`${environment!.baseUrl}/api/commands/request_data_export`, { method: 'POST', headers: { cookie: ada.cookie, 'content-type': 'application/json' }, body: JSON.stringify({ commandId: newCommandId() }) });
-    expect(requested.status).toBe(202);
-    await expect.poll(async () => (await (await fetch(`${environment!.baseUrl}/api/account/data-export`, { headers: { cookie: ada.cookie } })).json() as { status: string }).status, { timeout: 300_000 }).toBe('completed');
-    const exportView = await (await fetch(`${environment!.baseUrl}/api/account/data-export`, { headers: { cookie: ada.cookie } })).json() as { downloadUrl: string };
-    const exported = zipText(Buffer.from(await (await fetch(`${environment!.baseUrl}${exportView.downloadUrl}`, { headers: { cookie: ada.cookie } })).arrayBuffer()));
-    expect(exported).toContain(SENT_MARKER);
-    expect(exported).not.toContain(sentRecord.copyId);
-    expect(exported).not.toContain(sentRecord.subject);
-
-    // A copy waits, refused, when the dump is taken; then Ada asks for the removal of everything.
+    // A copy waits, refused; then Ada asks for the removal of everything.
     collectorMode = 'refuse';
     await say(ada, adaStudy, `Nel dump ${DUMPED_MARKER}`);
     await expect.poll(() => deliveries.some(({ body, status }) => status === 503 && body.includes(DUMPED_MARKER)), { timeout: 30_000 }).toBe(true);
-    const dumpDirectory = mkdtempSync(join(tmpdir(), 'mentat-i16-dump-'));
-    try {
-      const dump = join(dumpDirectory, 'before.dump');
-      await environment!.runCli(['dump', '--output', dump]);
-      const receipt = await (await requestDeletion(ada, newCommandId())).json() as { requestId: string };
-      await expect.poll(async () => (await sentView(ada)).deletionRequests.find(({ requestId }) => requestId === receipt.requestId)?.local ?? null, { timeout: 30_000 }).toBe('removed');
-      expect((await sentView(ada)).notSent).toEqual([]);
+    const receipt = await (await requestDeletion(ada, newCommandId())).json() as { requestId: string };
+    await expect.poll(async () => (await sentView(ada)).deletionRequests.find(({ requestId }) => requestId === receipt.requestId)?.local ?? null, { timeout: 30_000 }).toBe('removed');
+    expect((await sentView(ada)).notSent).toEqual([]);
 
-      // Restore of the earlier dump (F24): the register is applied first, so the waiting copy never leaves and nothing is re-sent.
-      await environment!.stopWorkersGracefully();
-      await environment!.runCli(['restore', '--input', dump]);
-      collectorMode = 'ok';
-      const before = deliveries.length;
-      await travelTo(START + DAY);
-      await delay(QUIET_MS);
-      const after = deliveries.slice(before);
-      expect(after.filter(({ path }) => path.endsWith('/v1/content') || path.endsWith('/v1/quality')).filter(({ body }) => body.includes(DUMPED_MARKER) || body.includes(sentRecord.copyId))).toEqual([]);
-      const restored = await sentView(ada);
-      expect(restored.notSent).toEqual([]);
-      expect(restored.deletionRequests.find(({ requestId }) => requestId === receipt.requestId)).toMatchObject({ local: 'removed' });
-      expect(restored.deletionRequests.find(({ requestId }) => requestId === receipt.requestId)?.remote).not.toBe('confirmed');
-      expect(restored.sent.find(({ copyId }) => copyId === sentRecord.copyId)?.status).toBe('deletion_requested');
-    } finally {
-      rmSync(dumpDirectory, { recursive: true, force: true });
-    }
-
-    // Account deletion with «Cancella subito» (F23): Bruno's copies are removed by pseudonym, never by email or account id.
-    const brunoStudy = await study(bruno, 'Bruno prima della cancellazione');
-    await say(bruno, brunoStudy, `Ultimo messaggio ${BRUNO_MARKER}`);
-    await expect.poll(() => recordWith(BRUNO_MARKER)?.copyId ?? null, { timeout: 30_000 }).not.toBeNull();
-    const brunoRecord = recordWith(BRUNO_MARKER)!;
-    const deletions = deletionRequests().length;
-    const deletion = await fetch(`${environment!.baseUrl}/api/commands/request_account_deletion`, {
-      method: 'POST', headers: { cookie: bruno.cookie, 'content-type': 'application/json' },
-      body: JSON.stringify({ commandId: newCommandId(), password: bruno.password, confirm: true, immediate: true }),
-    });
-    expect(deletion.status).toBeLessThan(300);
-    await expect.poll(() => deletionRequests().length, { timeout: 60_000 }).toBe(deletions + 1);
-    const accountRemote = deletionRequests().at(-1)!;
-    expect(accountRemote).toMatchObject({ subject: brunoRecord.subject });
-    expect(accountRemote.copyIds).toContain(brunoRecord.copyId);
-    for (const absent of [...directIdentities(bruno), 'i16-bruno']) expect(accountRemote.raw).not.toContain(absent);
-    expect(accountRemote.raw).not.toContain(sentRecord.subject);
+    // The collector accepts again, days later: the waiting copy never leaves and nothing is re-sent.
+    collectorMode = 'ok';
+    const before = deliveries.length;
+    await travelTo(START + DAY);
+    await delay(QUIET_MS);
+    const after = deliveries.slice(before);
+    expect(after.filter(({ path }) => path.endsWith('/v1/content') || path.endsWith('/v1/quality')).filter(({ body }) => body.includes(DUMPED_MARKER) || body.includes(sentRecord.copyId))).toEqual([]);
+    const later = await sentView(ada);
+    expect(later.notSent).toEqual([]);
+    expect(later.deletionRequests.find(({ requestId }) => requestId === receipt.requestId)).toMatchObject({ local: 'removed' });
+    expect(later.deletionRequests.find(({ requestId }) => requestId === receipt.requestId)?.remote).not.toBe('confirmed');
+    expect(later.sent.find(({ copyId }) => copyId === sentRecord.copyId)?.status).toBe('deletion_requested');
+    expect(JSON.stringify((await ada.client.getProject(adaStudy.projectId)).conversation?.entries)).toContain(DUMPED_MARKER);
   }, 1_200_000);
 });
