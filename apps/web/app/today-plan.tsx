@@ -174,6 +174,10 @@ export function TodayPlan({ client, projects, snapshots, onStarted }: {
                           {verb}
                         </button>
                       )}
+                      {/* V07: the plan after a pause looks like any other; only the reason of its order is said. */}
+                      {entry.status !== 'completed' && plan.reentry?.orderReason && plan.reentry.referenceProjectId === entry.projectId && (
+                        <p data-testid={`today-order-reason-${entry.projectId}`}>{plan.reentry.orderReason}</p>
+                      )}
                     </li>
                   );
                 })}

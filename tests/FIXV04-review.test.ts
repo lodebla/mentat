@@ -103,7 +103,8 @@ describe('FIXV04: review facts stay readable and public, offers have no effect b
     cookie = '';
     now = new Date('2026-03-02T03:04:05.000Z');
     durationSeconds = 60;
-    environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => now } });
+    // The days travelled make recalls due; they are not a return after a pause (V07), so this instance's pause is beyond them.
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => now }, limits: { significantPauseHours: 24 * 3650 } });
     database = createDatabase(environment.databaseUrl);
     client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
     await client.bootstrap({ code: await createBootstrapCode(environment), email: EMAIL, password: PASSWORD, birthYear: 1990 });
