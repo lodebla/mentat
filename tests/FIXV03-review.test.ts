@@ -27,6 +27,8 @@ let cookie = '';
 const performanceId = crypto.randomUUID();
 let nextPatch: unknown = null;
 let generated = 0;
+// While set, the generator refuses every draft: no item is admitted, so a pool stays as the test left it.
+let refuseDrafts = false;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -69,6 +71,11 @@ describe('FIXV03: the corrections of the V03 review', () => {
       request.on('end', () => {
         const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { type: string; text?: string }[] }[] };
         const name = input.tools[0]!.function.name;
+        if (refuseDrafts && name === 'submit_exercise_draft') {
+          response.writeHead(500, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ error: { message: 'Drafts refused by the test.' } }));
+          return;
+        }
         const content = input.messages.findLast((message) => message.role === 'user')!.content;
         const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
           ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; targetRevision?: string; level?: number; difficultyBand?: string; draft?: object } : {};
@@ -268,25 +275,40 @@ describe('FIXV03: the corrections of the V03 review', () => {
   it('6 — the plan spends no budget on a target whose only ready item is the one Exercises will not administer again', async () => {
     // Before any review reserves time: the day's budget is the minute chosen here.
     expect((await setDuration({ commandId: newCommandId(), minutes: 1 })).status).toBe(200);
-    // X, later: the only ready recall item of t1 is the project's last exercise, which the selection never repeats.
+    // X, later: t1 checked once. Y: t1 has a ready item that is not the last exercise (t2 was checked after it).
     const x = await studiedProject('Solo l’ultimo esercizio', ['t1'], 0);
-    expect(admitted(await client.getProject(x.projectId), 't1')).toBe(1);
     await makeDue(x.projectId, ['t1'], 5);
-    // Y: t1 has a ready item that is not the last exercise (t2 was checked after it).
     const y = await studiedProject('Un esercizio pronto', ['t1', 't2'], 0);
     await makeDue(y.projectId, ['t1'], 1);
-    // The premise, read where the plan reads it: X's ready items of t1 are exactly the item of its last administration.
-    const readyOfX = await database.pool.query<{ item_id: string | null; final_item_id: string | null; level: number; measurement: string | null; status: string | null }>(
-      `SELECT p.item_id, p.final_item->>'itemId' AS final_item_id, (p.final_item->>'level')::int AS level, p.final_item->>'memoryMeasurement' AS measurement, p.final_item->>'status' AS status
-       FROM exercise_preparations p WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item->>'knowledgeTarget' = 't1'`, [x.projectId]);
-    const lastOfX = await database.pool.query<{ item_id: string }>(
-      "SELECT a.item->>'itemId' AS item_id FROM exercise_administrations a WHERE a.project_id = $1 ORDER BY a.shown_at DESC LIMIT 1", [x.projectId]);
-    expect({ ready: readyOfX.rows, last: lastOfX.rows }).toEqual({ ready: [expect.objectContaining({ final_item_id: lastOfX.rows[0]?.item_id })], last: [expect.anything()] });
+    try {
+      // Exercises refills X's pool after the check. Once it settles no new item is generated, and every other ready item of X is retired:
+      // the only ready recall item of t1 is the project's last exercise, which the selection never repeats.
+      for (const projectId of [x.projectId, y.projectId]) {
+        await eventually(() => client.getProject(projectId), (snapshot) => (snapshot.exercisePreparations ?? []).every(({ status }) => status !== 'pending'), 'The pool did not settle.');
+      }
+      refuseDrafts = true;
+      await client.updateAccount(accountId, { testerViewEnabled: true });
+      await client.setTesterView({ active: true });
+      const lastOfX = (await database.pool.query<{ item_id: string }>(
+        "SELECT a.item->>'itemId' AS item_id FROM exercise_administrations a WHERE a.project_id = $1 ORDER BY a.shown_at DESC LIMIT 1", [x.projectId])).rows[0]!.item_id;
+      const others = ((await client.getProject(x.projectId)).exercisePreparations ?? [])
+        .filter((entry) => entry.status === 'admitted' && entry.itemId && entry.itemId !== lastOfX && !entry.retirement);
+      for (const entry of others) await client.retireExerciseItem(x.projectId, { commandId: newCommandId(), itemId: entry.itemId!, note: 'Ritirato: resta solo l’ultimo esercizio' });
+      await client.setTesterView({ active: false });
+      // The premise, read where the plan reads it: X's ready items of t1 are exactly the item of its last administration.
+      const readyOfX = await database.pool.query<{ item_id: string }>(
+        `SELECT p.final_item->>'itemId' AS item_id FROM exercise_preparations p
+         WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item->>'knowledgeTarget' = 't1'
+           AND NOT EXISTS (SELECT 1 FROM exercise_item_retirements r WHERE r.project_id = p.project_id AND r.item_id = p.item_id)`, [x.projectId]);
+      expect(readyOfX.rows).toEqual([{ item_id: lastOfX }]);
 
-    expect(proposals(await planOf())).toEqual([{ projectId: y.projectId, targetIds: ['t1'] }]);
-    expect((await setDuration({ commandId: newCommandId(), minutes: 60 })).status).toBe(200);
-    await archive(x.projectId);
-    await archive(y.projectId);
+      expect(proposals(await planOf())).toEqual([{ projectId: y.projectId, targetIds: ['t1'] }]);
+    } finally {
+      refuseDrafts = false;
+      expect((await setDuration({ commandId: newCommandId(), minutes: 60 })).status).toBe(200);
+      await archive(x.projectId);
+      await archive(y.projectId);
+    }
   }, 300_000);
 
   it('9 — one commandId is one command of the learner across set_review_duration and the project commands, in both orders and concurrently', async () => {

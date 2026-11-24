@@ -14,6 +14,8 @@ let cookie = '';
 let projectId = '';
 let studySessionId = '';
 let generated = 0;
+// While set, the generator refuses every draft: no item is admitted, so the pool stays as the setup left it.
+let refuseDrafts = false;
 const performanceId = crypto.randomUUID();
 
 test.beforeAll(async ({ baseURL }) => {
@@ -23,6 +25,11 @@ test.beforeAll(async ({ baseURL }) => {
     request.on('end', () => {
       const input = JSON.parse(body) as { tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
       const name = input.tools[0]!.function.name;
+      if (refuseDrafts && name === 'submit_exercise_draft') {
+        response.writeHead(500, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ error: { message: 'Drafts refused by the test.' } }));
+        return;
+      }
       const content = input.messages.findLast((entry) => entry.role === 'user')?.content ?? '';
       const preparation = name === 'submit_exercise_draft' || name === 'submit_exercise_decision'
         ? JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as { targetId?: string; draft?: object } : {} as { targetId?: string; draft?: object };
@@ -112,6 +119,19 @@ test.beforeAll(async () => {
          to_jsonb(to_char(((memory->>'lastMemoryReviewAt')::timestamptz - interval '1 day') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')))
        WHERE project_id = $1 AND target_id = 't2' AND memory->>'status' = 'scheduled'`, [projectId]);
     expect(moved.rowCount).toBe(1);
+    // Exercises refills the pool after the checks. Once it settles no new item is generated, and every other ready item of t2 is retired:
+    // its only ready item is the last exercise.
+    await expect.poll(async () => ((await client.getProject(projectId)).exercisePreparations ?? []).every(({ status }) => status !== 'pending'), { timeout: 60_000 }).toBe(true);
+    refuseDrafts = true;
+    const last = (await pool.query<{ item_id: string }>(
+      "SELECT item->>'itemId' AS item_id FROM exercise_administrations WHERE project_id = $1 ORDER BY shown_at DESC LIMIT 1", [projectId])).rows[0]!.item_id;
+    const self = (await client.listAccounts()).find((account) => account.email === 'fixv03-browser@example.test')!;
+    await client.updateAccount(self.accountId, { testerViewEnabled: true });
+    await client.setTesterView({ active: true });
+    const others = ((await client.getProject(projectId)).exercisePreparations ?? [])
+      .filter((entry) => entry.targetId === 't2' && entry.status === 'admitted' && entry.itemId && entry.itemId !== last && !entry.retirement);
+    for (const entry of others) await client.retireExerciseItem(projectId, { commandId: newCommandId(), itemId: entry.itemId!, note: 'Ritirato: resta solo l’ultimo esercizio' });
+    await client.setTesterView({ active: false });
   } finally {
     await pool.end();
   }
@@ -124,6 +144,7 @@ test('a ready item admitted after the page loaded brings «Inizia la review» wi
   const review = page.getByRole('region', { name: 'Review di SQL ripasso' });
   await expect(review).toHaveCount(0);
   const { activationVersion } = (await client.getProject(projectId)).focus;
+  refuseDrafts = false;
   await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 2 });
   await expect.poll(async () => (await client.getReviewPlan()).projects.map(({ status, items }) => [status, items.map(({ targetId }) => targetId)]))
     .toEqual([['proposed', ['t2']]]);
