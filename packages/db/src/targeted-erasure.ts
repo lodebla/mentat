@@ -4,6 +4,7 @@ import { appendProjectEvent } from './assessment';
 import { normalizeCitation, reconstructMemory, type RoadmapStructure } from '@mentat/engine';
 import { calculateProjectLearning, persistProjectLearning, readMemoryObservations } from './learning-progress';
 import { eraseContentCopies } from './content-telemetry';
+import { eraseQualityAggregates } from './quality-telemetry';
 
 export type ErasureObjectType = 'project' | 'session';
 /** What the deletion register records: besides the targeted objects, an attachment erased once its window ran out (G16). */
@@ -651,6 +652,7 @@ async function eraseProject(
   // The project cascade removed its attachments; now remove contents nothing else references.
   if (accountId) await deleteUnreferencedContents(client, accountId);
   await eraseContentCopies(client, { projectIds: [projectId], wholeProject: true, now });
+  await eraseQualityAggregates(client, { projectIds: [projectId], wholeProject: true, now });
   return existing ? 'already_erased' : 'erased';
 }
 
@@ -1029,8 +1031,9 @@ async function eraseSession(
       [session.project_id],
     );
   }
-  // Telemetry copies of what the session erasure removed (I13): withdrawn, or reduced to what a deletion request needs.
+  // Telemetry copies of what the session erasure removed (I13): withdrawn, or reduced to what a deletion request needs; Quality aggregates the same (I14).
   await eraseContentCopies(client, { projectIds, wholeProject: false, now });
+  await eraseQualityAggregates(client, { projectIds, wholeProject: false, now });
   // Later switches can contain a snapshot of this session without referencing it.
   await client.query(
     `UPDATE project_events

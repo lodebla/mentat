@@ -47,3 +47,24 @@ describe('Content consent', () => {
     expect(consent({ decisions }).contentSince).toBe(40);
   });
 });
+
+describe('Quality consent', () => {
+  const choices = (quality: { instance: boolean; account: boolean }): TelemetryDecisionState[] => [
+    decision('instance', 'diagnostics', false, 1), decision('instance', 'quality', quality.instance, 2), decision('instance', 'content', false, 3),
+    decision('account', 'quality', quality.account, 4), decision('account', 'content', false, 5),
+  ];
+
+  it('needs the completed choice, the instance and the learner, and places the authorization after the decisions', () => {
+    expect(consent({ decisions: choices({ instance: true, account: true }) })).toMatchObject({ authorized: { quality: true }, qualitySince: 5 });
+    expect(consent({ decisions: choices({ instance: false, account: true }) })).toMatchObject({ authorized: { quality: false }, qualitySince: null });
+    expect(consent({ decisions: choices({ instance: true, account: false }) })).toMatchObject({ authorized: { quality: false }, qualitySince: null });
+    expect(consent({ decisions: choices({ instance: true, account: true }).slice(0, 4) })).toMatchObject({ requiresChoice: true, authorized: { quality: false }, qualitySince: null });
+  });
+
+  it('never includes minors, test accounts or an instance without destination', () => {
+    const decisions = choices({ instance: true, account: true });
+    expect(consent({ decisions, birthYear: 2012 })).toMatchObject({ authorized: { quality: false }, qualitySince: null });
+    expect(consent({ decisions, isTest: true })).toMatchObject({ authorized: { quality: false }, qualitySince: null });
+    expect(consent({ decisions: decisions.map((entry) => ({ ...entry, destination: null })), destination: null })).toMatchObject({ authorized: { quality: false }, qualitySince: null });
+  });
+});
