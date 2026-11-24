@@ -122,7 +122,8 @@ export interface TestEnvironment {
   readonly logs: string;
   readonly masterKeyFile: string;
   runCli(args: readonly string[], input?: string): Promise<string>;
-  restart(): Promise<void>;
+  /** Restarts web and worker; `telemetryInformationVersion` stands in a new telemetry information text from then on. */
+  restart(options?: { readonly telemetryInformationVersion?: string }): Promise<void>;
   /** Kills every worker process without a graceful stop (a crash). */
   killWorkers(): Promise<void>;
   /** Kills only the oldest worker process (a crash) and leaves the others running. */
@@ -165,6 +166,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   childEnvironment.MENTAT_TEST_NOW = testNow;
   childEnvironment.MENTAT_ALLOW_INSECURE_COOKIES = options.allowInsecureCookies === false ? '0' : '1';
   childEnvironment.MENTAT_DEPLOYMENT_MODE = options.deploymentMode ?? 'self-hosted';
+  delete childEnvironment.MENTAT_TEST_TELEMETRY_INFORMATION_VERSION;
   const limitOverrides = {
     ...(options.compactionThresholdEntries === undefined ? {} : { compactionThresholdEntries: options.compactionThresholdEntries }),
     ...(options.rephraseWindowDays === undefined ? {} : { rephraseWindowDays: options.rephraseWindowDays }),
@@ -288,10 +290,11 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
         });
         return result.stdout.trim();
       },
-      async restart() {
+      async restart(restartOptions = {}) {
         await stopProcesses(children);
         children.length = 0;
         currentBaseUrl = null;
+        if (restartOptions.telemetryInformationVersion) childEnvironment.MENTAT_TEST_TELEMETRY_INFORMATION_VERSION = restartOptions.telemetryInformationVersion;
         await startServices();
       },
       async killWeb() {

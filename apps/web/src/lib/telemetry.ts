@@ -1,11 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import {
-  TelemetryInformationVersion,
-  type SaveTelemetryPreferencesRequest,
-  type TelemetryDecision,
-  type TelemetryPreferences,
-} from '@mentat/contract';
-import { isMinorBirthYear } from './auth';
+import type { SaveTelemetryPreferencesRequest, TelemetryDecision, TelemetryPreferences } from '@mentat/contract';
+import { isMinorBirthYear, telemetryConsent, type TelemetryDecisionState } from '@mentat/engine';
+import { telemetryInformationVersion } from '../../../../packages/instance/src/telemetry';
 import type { WebRuntime } from './runtime.js';
 
 const purposes = {
@@ -26,11 +22,7 @@ interface PreferenceRow {
   readonly destination: string | null;
   readonly information_version: string | null;
   readonly decided_at: Date | null;
-}
-
-interface DecisionRecord {
-  readonly decision: TelemetryDecision;
-  readonly current: boolean;
+  readonly content_seq: string | null;
 }
 
 export class TelemetryPolicyError extends Error {
@@ -53,12 +45,12 @@ export async function readTelemetryPreferences(
   const result = await runtime.database.pool.query<PreferenceRow>(
     `SELECT a.birth_year, a.is_test,
             d.id AS decision_id, d.scope, d.account_id, d.author_account_id, d.level,
-            d.enabled, d.destination, d.information_version, d.decided_at
+            d.enabled, d.destination, d.information_version, d.decided_at, d.content_seq
      FROM accounts a
      LEFT JOIN LATERAL (
        SELECT DISTINCT ON (scope, level)
               id, scope, account_id, author_account_id, level, enabled,
-              destination, information_version, decided_at
+              destination, information_version, decided_at, content_seq
        FROM telemetry_decisions
        WHERE (scope = 'instance' AND account_id IS NULL)
           OR (scope = 'account' AND account_id = $1)
@@ -70,9 +62,8 @@ export async function readTelemetryPreferences(
   const account = result.rows[0];
   if (!account) return null;
 
-  const isMinor = isMinorBirthYear(account.birth_year, now);
-  const isTestAccount = account.is_test;
-  const latest = new Map<string, DecisionRecord>();
+  const decisions: TelemetryDecision[] = [];
+  const states: TelemetryDecisionState[] = [];
   for (const row of result.rows) {
     if (!row.decision_id || !row.scope || !row.level || !row.author_account_id || !row.decided_at) continue;
     const decision: TelemetryDecision = {
@@ -85,63 +76,28 @@ export async function readTelemetryPreferences(
       informationVersion: row.information_version ?? '',
       decidedAt: row.decided_at.toISOString(),
     };
-    latest.set(`${decision.scope}:${decision.level}`, {
-      decision,
-      current: decision.destination === runtime.telemetryDestination &&
-        decision.informationVersion === TelemetryInformationVersion,
-    });
+    decisions.push(decision);
+    states.push({ ...decision, order: Number(row.content_seq) });
   }
-
-  const defaultChoice = (scope: 'instance' | 'account', level: TelemetryDecision['level']): boolean => {
-    if (scope === 'account' && (isMinor || isTestAccount) && level !== 'diagnostics') return false;
-    return level !== 'content';
-  };
-  const choice = (scope: 'instance' | 'account', level: TelemetryDecision['level']): boolean => {
-    const stored = latest.get(`${scope}:${level}`);
-    return stored?.current ? stored.decision.enabled : defaultChoice(scope, level);
-  };
-  const decisionIsCurrent = (scope: 'instance' | 'account', level: TelemetryDecision['level']): boolean =>
-    latest.get(`${scope}:${level}`)?.current === true;
-  const selfHosted = runtime.auth.deploymentMode === 'self-hosted';
-  const requiredDecisions: ReadonlyArray<readonly ['instance' | 'account', TelemetryDecision['level']]> = selfHosted
-    ? [['instance', 'diagnostics'], ['instance', 'quality'], ['instance', 'content'], ['account', 'quality'], ['account', 'content']]
-    : [['account', 'diagnostics'], ['account', 'quality'], ['account', 'content']];
-  const requiresChoice = account.birth_year === null || requiredDecisions.some(([scope, level]) => !decisionIsCurrent(scope, level));
-  const destinationReady = runtime.telemetryDestination !== null;
-  const authorized = {
-    diagnostics: !requiresChoice && destinationReady && choice(selfHosted ? 'instance' : 'account', 'diagnostics'),
-    quality: !requiresChoice && destinationReady && !isMinor && !isTestAccount &&
-      choice(selfHosted ? 'instance' : 'account', 'quality') && choice('account', 'quality'),
-    content: !requiresChoice && destinationReady && !isMinor && !isTestAccount &&
-      choice(selfHosted ? 'instance' : 'account', 'content') && choice('account', 'content'),
-  };
+  const informationVersion = telemetryInformationVersion();
+  const consent = telemetryConsent({
+    deploymentMode: runtime.auth.deploymentMode, birthYear: account.birth_year, isTest: account.is_test, now,
+    destination: runtime.telemetryDestination, informationVersion, decisions: states,
+  });
 
   return {
     deploymentMode: runtime.auth.deploymentMode,
     destination: runtime.telemetryDestination,
-    informationVersion: TelemetryInformationVersion,
+    informationVersion,
     purposes,
-    isMinor,
+    isMinor: consent.isMinor,
     birthYearRequired: account.birth_year === null,
-    isTestAccount,
-    requiresChoice,
-    canConfigureInstance: selfHosted && isAdmin,
-    choices: {
-      account: {
-        diagnostics: selfHosted ? null : choice('account', 'diagnostics'),
-        quality: choice('account', 'quality'),
-        content: choice('account', 'content'),
-      },
-      instance: selfHosted
-        ? {
-            diagnostics: choice('instance', 'diagnostics'),
-            quality: choice('instance', 'quality'),
-            content: choice('instance', 'content'),
-          }
-        : null,
-    },
-    authorized,
-    decisions: [...latest.values()].map(({ decision }) => decision),
+    isTestAccount: account.is_test,
+    requiresChoice: consent.requiresChoice,
+    canConfigureInstance: runtime.auth.deploymentMode === 'self-hosted' && isAdmin,
+    choices: consent.choices,
+    authorized: consent.authorized,
+    decisions,
   };
 }
 
@@ -231,7 +187,7 @@ export async function saveTelemetryPreferences(
           decision.level,
           decision.enabled,
           runtime.telemetryDestination,
-          TelemetryInformationVersion,
+          telemetryInformationVersion(),
           now,
         ],
       );
