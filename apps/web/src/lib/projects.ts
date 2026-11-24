@@ -20,6 +20,8 @@ import { PRIVATE_SOURCE_CONTENT_NOTICE } from '../../../../packages/instance/src
  */
 function learnMentatView(project: ProjectSnapshotRow): LearnMentatView {
   const follow = project.learn_follows ? 'installed_version' as const : 'manual' as const;
+  // A build without commit (local development) has nothing to follow: the project is only the learner's choice of G10.
+  if (!project.installed_commit) return { follow };
   const studiedCommit = project.snapshot_commit;
   const view = {
     follow,
