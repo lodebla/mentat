@@ -27,6 +27,7 @@ export type ReferenceLabelResult =
 export function labelReferenceCase(criterionIds: readonly string[], promptAuthors: readonly string[], input: ReferenceLabelInput): ReferenceLabelResult {
   const labeler = input.labeler.trim();
   if (!labeler) return { status: 'rejected', error: 'Indica chi valuta il caso.' };
+  if (labeler.length > 120) return { status: 'rejected', error: 'Il nome di chi valuta il caso supera 120 caratteri.' };
   if (promptAuthors.some((author) => author.trim().toLowerCase() === labeler.toLowerCase())) {
     return { status: 'rejected', error: 'Chi scrive il prompt del Reviewer non può valutare i casi di riferimento.' };
   }

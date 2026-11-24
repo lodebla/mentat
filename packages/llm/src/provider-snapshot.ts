@@ -49,22 +49,34 @@ export interface ReferenceResult {
   readonly category: string;
   readonly humanOutcome: 'pass' | 'partial' | 'fail';
   readonly reviewerOutcome: 'pass' | 'partial' | 'fail' | null;
-  readonly status: 'evaluated' | 'invalid_verdict' | 'unevaluable' | 'unavailable';
+  /** `pending`: a case still in the set with no result yet. */
+  readonly status: 'evaluated' | 'invalid_verdict' | 'unevaluable' | 'unavailable' | 'pending';
+  readonly reason?: string | null;
 }
 
-/** The Reviewer against the human outcome on each reference case; cases erased before their run count as unavailable once it concluded. */
-function referenceResultsSnapshot(verification: ModelVerificationRecord, results: readonly ReferenceResult[]): ModelVerificationSnapshot['referenceResults'] {
-  if (!verification.referenceSet) return null;
+/**
+ * The Reviewer against the human outcome on each reference case. Once the verification concluded, a case still in the set without a
+ * result was not run, and a case missing from both was erased with its material before its run.
+ */
+export function referenceResultsSnapshot(
+  set: { readonly caseCount: number; readonly concluded: boolean },
+  results: readonly ReferenceResult[],
+): NonNullable<ModelVerificationSnapshot['referenceResults']> {
   const count = (status: ReferenceResult['status']) => results.filter((result) => result.status === status).length;
-  const missing = verification.completedAt ? Math.max(0, verification.referenceSet.caseCount - results.length) : 0;
   return {
-    caseCount: verification.referenceSet.caseCount,
+    caseCount: set.caseCount,
     evaluatedCases: count('evaluated'),
     matchingOutcomes: results.filter((result) => result.status === 'evaluated' && result.reviewerOutcome === result.humanOutcome).length,
     invalidVerdicts: count('invalid_verdict'),
     unevaluableCases: count('unevaluable'),
-    unavailableCases: count('unavailable') + missing,
-    cases: results.map(({ caseId, category, humanOutcome, reviewerOutcome, status }) => ({ caseId, category, humanOutcome, reviewerOutcome, status })),
+    unavailableCases: count('unavailable'),
+    notRunCases: set.concluded ? count('pending') : 0,
+    erasedCases: set.concluded ? Math.max(0, set.caseCount - results.length) : 0,
+    cases: results.map(({ caseId, category, humanOutcome, reviewerOutcome, status, reason }) => ({
+      caseId, category, humanOutcome, reviewerOutcome,
+      status: status === 'pending' && set.concluded ? 'not_run' as const : status,
+      ...(reason ? { reason } : {}),
+    })),
   };
 }
 
@@ -154,7 +166,9 @@ export function modelVerificationSnapshot(
     failedScenarios: view?.failedScenarios ?? [],
     scenarios: hasScenarioSuite(role) && runs.length > 0 ? scenarioResults(role, runs) : [],
     referenceSet: verification.referenceSet ? { setId: verification.referenceSet.setId, version: verification.referenceSet.version } : null,
-    referenceResults: referenceResultsSnapshot(verification, references),
+    referenceResults: verification.referenceSet
+      ? referenceResultsSnapshot({ caseCount: verification.referenceSet.caseCount, concluded: verification.completedAt !== null }, references)
+      : null,
     interruptedResponse,
   };
 }

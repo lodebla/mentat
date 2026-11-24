@@ -20,6 +20,9 @@ CREATE TABLE reference_cases (
   CHECK ((source = 'sample') = (sample_seed IS NOT NULL))
 );
 CREATE INDEX reference_cases_admitted_idx ON reference_cases (admitted_at, id);
+-- The same prepared case and the same sample seed are admitted once: the commands are repeatable.
+CREATE UNIQUE INDEX reference_cases_prepared_key ON reference_cases (md5(prepared::text)) WHERE prepared IS NOT NULL;
+CREATE INDEX reference_cases_sample_seed_idx ON reference_cases (sample_seed) WHERE sample_seed IS NOT NULL;
 
 -- Whoever writes the Reviewer prompt: never a labeler.
 CREATE TABLE reviewer_prompt_authors (
@@ -62,7 +65,8 @@ ALTER TABLE model_verifications ADD COLUMN reference_set_id uuid REFERENCES refe
 ALTER TABLE model_verifications ADD COLUMN reference_case_count integer CHECK (reference_case_count IS NULL OR reference_case_count >= 0);
 
 -- The Reviewer's grade of each case of the set in one verification. No texts and no foreign key to the case: an erased case leaves
--- only its outcome here, and the results of a verification stay readable.
+-- only its outcome here, and the results of a verification stay readable. `unavailable`: the case was still in the set but no longer
+-- admissible or authorized when the verification reached it, so it was not sent (`reason`: the exclusion or `no_authorization`).
 CREATE TABLE reviewer_reference_results (
   verification_id uuid NOT NULL REFERENCES model_verifications(id) ON DELETE CASCADE,
   case_id uuid NOT NULL,
@@ -70,7 +74,9 @@ CREATE TABLE reviewer_reference_results (
   human_outcome text NOT NULL CHECK (human_outcome IN ('pass', 'partial', 'fail')),
   reviewer_outcome text CHECK (reviewer_outcome IN ('pass', 'partial', 'fail')),
   status text NOT NULL CHECK (status IN ('evaluated', 'invalid_verdict', 'unevaluable', 'unavailable')),
+  reason text CHECK (reason IS NULL OR length(reason) BETWEEN 1 AND 64),
   completed_at timestamptz NOT NULL,
   PRIMARY KEY (verification_id, case_id),
-  CHECK ((status = 'evaluated') = (reviewer_outcome IS NOT NULL))
+  CHECK ((status = 'evaluated') = (reviewer_outcome IS NOT NULL)),
+  CHECK ((status = 'unavailable') = (reason IS NOT NULL))
 );
