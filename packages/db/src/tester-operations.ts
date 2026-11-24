@@ -161,19 +161,25 @@ async function readTurns(client: PoolClient, projectId: string, turns: readonly 
   }));
 }
 
-async function readLatencies(client: PoolClient, projectId: string): Promise<OperationsLatency[]> {
+/**
+ * The waits of the given projects by phase (I12), with median, p95 and sample size; the tester diagnostics read one project, the personal dashboard (I11)
+ * all of the owner's. The evaluation wait starts when the cycle can run: the answer is not evaluated while the self-assessment is open (the lease waits for
+ * it), so the time the learner spends on it, voluntary, is never part of the wait.
+ */
+export async function readLatencies(client: PoolClient, projectIds: readonly string[]): Promise<OperationsLatency[]> {
   const samples = await client.query<{ phase: OperationsLatency['phase']; ms: number }>(
     `SELECT 'tutor_first_token' AS phase, ${millisecondsBetween('first.started_at', 't.started_at')} + first.first_token_ms AS ms
        FROM tutor_turns t JOIN LATERAL (SELECT a.started_at, a.first_token_ms FROM provider_attempts a WHERE a.tutor_turn_id = t.id AND a.first_token_ms IS NOT NULL
-         ORDER BY a.attempt_number LIMIT 1) first ON true WHERE t.project_id = $1
+         ORDER BY a.attempt_number LIMIT 1) first ON true WHERE t.project_id = ANY($1::uuid[])
      UNION ALL SELECT 'tutor_turn_end', ${millisecondsBetween('t.completed_at', 't.started_at')} FROM tutor_turns t
-       WHERE t.project_id = $1 AND t.status IN ('completed', 'failed') AND t.completed_at IS NOT NULL
-     UNION ALL SELECT 'evaluation_wait', ${millisecondsBetween('r.closed_at', 'r.created_at')} FROM exercise_evaluation_runs r JOIN exercise_administrations x ON x.id = r.exercise_id
-       WHERE x.project_id = $1 AND r.closed_at IS NOT NULL AND EXISTS (SELECT 1 FROM provider_attempts a WHERE a.evaluation_run_id = r.id)
+       WHERE t.project_id = ANY($1::uuid[]) AND t.status IN ('completed', 'failed') AND t.completed_at IS NOT NULL
+     UNION ALL SELECT 'evaluation_wait', ${millisecondsBetween('r.closed_at', 'GREATEST(r.created_at, x.difficulty_reported_at)')}
+       FROM exercise_evaluation_runs r JOIN exercise_administrations x ON x.id = r.exercise_id
+       WHERE x.project_id = ANY($1::uuid[]) AND r.closed_at IS NOT NULL AND EXISTS (SELECT 1 FROM provider_attempts a WHERE a.evaluation_run_id = r.id)
      UNION ALL SELECT CASE w.work_type WHEN 'generate_roadmap' THEN 'roadmap_generation' ELSE 'pool_generation' END, ${millisecondsBetween('w.completed_at', 'w.accepted_at')}
-       FROM work_items w WHERE w.project_id = $1 AND w.work_type IN ('generate_roadmap', 'prepare_exercise') AND w.status IN ('completed', 'failed') AND w.completed_at IS NOT NULL
+       FROM work_items w WHERE w.project_id = ANY($1::uuid[]) AND w.work_type IN ('generate_roadmap', 'prepare_exercise') AND w.status IN ('completed', 'failed') AND w.completed_at IS NOT NULL
      UNION ALL SELECT 'queue_wait', ${millisecondsBetween('e.started_at', 'COALESCE(e.queued_at, e.claimed_at)')} FROM worker_executions e
-       WHERE e.project_id = $1 AND e.priority > 0 AND e.started_at IS NOT NULL`, [projectId]);
+       WHERE e.project_id = ANY($1::uuid[]) AND e.priority > 0 AND e.started_at IS NOT NULL`, [projectIds]);
   const phases: OperationsLatency['phase'][] = ['tutor_first_token', 'tutor_turn_end', 'evaluation_wait', 'roadmap_generation', 'pool_generation', 'queue_wait'];
   const byPhase = groupBy(samples.rows, (row) => row.phase);
   return phases.map((phase) => ({ phase, ...summariseLatency((byPhase.get(phase) ?? []).map((row) => Math.round(row.ms))) }));
@@ -242,7 +248,7 @@ export async function readTesterOperations(pool: Pool, accountId: string, projec
     const turns = await readTurnRows(client, projectId);
     const rejected = attempts.filter((attempt) => attempt.attempt_class === 'rejected');
     return {
-      latencies: await readLatencies(client, projectId),
+      latencies: await readLatencies(client, [projectId]),
       providerRejections: {
         rateLimited: rejected.filter((attempt) => attempt.unavailability === 'provider_busy' && (attempt.provider_status === 429 || attempt.provider_status === 529)).length,
         quota: rejected.filter((attempt) => attempt.unavailability === 'quota_exhausted').length,

@@ -32,21 +32,21 @@ function tokensOf(usage: Record<string, unknown> | null): CallTokens | null {
  * Every call of the project's own sessions and of the project outside them, as recorded. The owner of a call decides its session: the Tutor turn, the artifact,
  * the administration whose answer was evaluated, the session of a continuity or compaction summary. The preparation of the pool, the roadmap and the performance
  * proposals belong to the project only. Model verifications belong to the instance, not to a project, and a summary attempt that never reached a provider
- * (`unavailable`) is not a call.
+ * (`unavailable`) is not a call. Each owner is reached from the project (I11: indexed on every owner table), so a project reads only its own invocations.
  */
 const CALLS = `
+  WITH owner AS (
+    SELECT a.id, t.session_id FROM tutor_turns t JOIN provider_attempts a ON a.tutor_turn_id = t.id WHERE t.project_id = $1
+    UNION ALL SELECT a.id, s.session_id FROM static_artifacts s JOIN provider_attempts a ON a.artifact_id = s.id WHERE s.project_id = $1
+    UNION ALL SELECT a.id, x.session_id FROM exercise_administrations x JOIN exercise_evaluation_runs r ON r.exercise_id = x.id JOIN provider_attempts a ON a.evaluation_run_id = r.id
+      WHERE x.project_id = $1
+    UNION ALL SELECT a.id, NULL::uuid FROM exercise_preparations p JOIN provider_attempts a ON a.exercise_preparation_work_id = p.work_id WHERE p.project_id = $1
+    UNION ALL SELECT a.id, NULL::uuid FROM roadmap_generation_runs g JOIN provider_attempts a ON a.roadmap_generation_work_id = g.work_id WHERE g.project_id = $1
+    UNION ALL SELECT a.id, NULL::uuid FROM performance_proposal_runs q JOIN provider_attempts a ON a.performance_proposal_work_id = q.work_id WHERE q.project_id = $1
+  )
   SELECT a.id AS call_id, owner.session_id, a.role, mc.model, mc.pi_ai_version, mc.access_mode, a.status, a.cost_provenance, a.cost_usd::text AS cost_usd, a.token_usage, a.started_at
-  FROM provider_attempts a
-  JOIN LATERAL (
-    SELECT t.session_id, t.project_id FROM tutor_turns t WHERE t.id = a.tutor_turn_id
-    UNION ALL SELECT s.session_id, s.project_id FROM static_artifacts s WHERE s.id = a.artifact_id
-    UNION ALL SELECT x.session_id, x.project_id FROM exercise_evaluation_runs r JOIN exercise_administrations x ON x.id = r.exercise_id WHERE r.id = a.evaluation_run_id
-    UNION ALL SELECT NULL::uuid, p.project_id FROM exercise_preparations p WHERE p.work_id = a.exercise_preparation_work_id
-    UNION ALL SELECT NULL::uuid, g.project_id FROM roadmap_generation_runs g WHERE g.work_id = a.roadmap_generation_work_id
-    UNION ALL SELECT NULL::uuid, q.project_id FROM performance_proposal_runs q WHERE q.work_id = a.performance_proposal_work_id
-  ) owner ON true
+  FROM owner JOIN provider_attempts a ON a.id = owner.id
   LEFT JOIN model_configurations mc ON mc.model_config_id = a.model_config_id
-  WHERE owner.project_id = $1
   UNION ALL
   SELECT c.id, c.session_id, 'continuity_summary', mc.model, mc.pi_ai_version, mc.access_mode,
          CASE WHEN c.outcome <> 'failed' THEN 'received' WHEN c.cost_provenance = 'not_executed' THEN 'rejected' ELSE 'failed' END, c.cost_provenance, c.cost_usd::text, c.token_usage, c.started_at
@@ -57,6 +57,15 @@ const CALLS = `
     -- allow an exact backfill: they are neither costs outside the sessions nor costs that outlive the erasure of their session, so they are not read at all.
     AND (c.kind = 'chat' OR c.session_id IS NOT NULL)
   ORDER BY started_at, call_id`;
+
+/** The recorded calls of one project, inside the caller's snapshot; the caller has checked that the project is the account's. */
+export async function readProjectCalls(client: PoolClient, projectId: string): Promise<RecordedCall[]> {
+  const rows = await client.query<CallRow>(CALLS, [projectId]);
+  return rows.rows.map((row): RecordedCall => ({
+    callId: row.call_id, sessionId: row.session_id, role: row.role, model: row.model, piAiVersion: row.pi_ai_version, accessMode: row.access_mode, status: row.status,
+    provenance: row.cost_provenance, usd: row.cost_usd === null ? null : Number(row.cost_usd), tokens: tokensOf(row.token_usage), startedAt: row.started_at.toISOString(),
+  }));
+}
 
 /**
  * What the owner's sessions consumed, per role, with the provenance of every call (I09). Read from one snapshot, like the other personal readings; `null` when
@@ -77,9 +86,5 @@ export async function readProjectCosts(pool: Pool, input: { accountId: string; p
 async function readInSnapshot(client: PoolClient, input: { accountId: string; projectId: string }): Promise<ProjectCosts | null> {
   const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2', [input.projectId, input.accountId]);
   if (project.rowCount === 0) return null;
-  const rows = await client.query<CallRow>(CALLS, [input.projectId]);
-  return summariseProjectCosts(rows.rows.map((row): RecordedCall => ({
-    callId: row.call_id, sessionId: row.session_id, role: row.role, model: row.model, piAiVersion: row.pi_ai_version, accessMode: row.access_mode, status: row.status,
-    provenance: row.cost_provenance, usd: row.cost_usd === null ? null : Number(row.cost_usd), tokens: tokensOf(row.token_usage), startedAt: row.started_at.toISOString(),
-  })));
+  return summariseProjectCosts(await readProjectCalls(client, input.projectId));
 }

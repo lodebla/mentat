@@ -20,6 +20,7 @@ import { nextPoolRevisions } from './tester-pool-events';
 import { TesterPoolDiagnostics } from './tester-pool-diagnostics';
 import { TesterPool } from './tester-pool';
 import { ProgressReadingPanel } from './progress-reading';
+import { PersonalDashboardPanel } from './personal-dashboard';
 import { CostsPanel } from './costs-reading';
 import { LeaveExerciseDialog } from './leave-exercise-dialog';
 import { providerRecipients } from './attachments-view';
@@ -1032,6 +1033,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         return chooseNode(snapshot, nodeId, access, { expectedActivationVersion }, onConfirmation);
                       }} />
                     <ProgressReadingPanel projectId={snapshot.projectId} topic={snapshot.topic} version={snapshot.asOfSeq} />
+                    <PersonalDashboardPanel projectId={snapshot.projectId} topic={snapshot.topic} version={snapshot.asOfSeq} />
                     <CostsPanel snapshot={snapshot} />
                     <section aria-label={`Focus didattico per ${snapshot.topic}`} data-testid={`project-focus-${snapshot.projectId}`}>
                       <h3>Focus didattico</h3>
