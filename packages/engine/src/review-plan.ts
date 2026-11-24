@@ -19,6 +19,11 @@ export interface ReviewPlanCandidate {
   readonly recallOnly: boolean;
   /** The longest ready item the review could administer, so the plan never under-estimates; null when no item is ready. */
   readonly estimatedDurationSeconds: number | null;
+  /**
+   * V07: false when no item can come for a target without a ready one (held for review, last preparation in hold or failed, only
+   * non-recall items for a recall): a return never samples it, so it takes no budget place. Absent means it can.
+   */
+  readonly itemObtainable?: boolean;
   readonly dueAt: string | null;
   readonly lastRecallAt: string | null;
   readonly needsVerification: boolean;
@@ -214,6 +219,8 @@ export function composeReviewPlan(input: ComposeReviewPlanInput): ComposedReview
 function reentrySample<E extends { readonly candidate: { readonly source: ReviewPlanCandidate } }>(ordered: readonly E[], reentry: ReviewReentryOrder): E[] {
   const concepts = new Set<string>();
   const samples = ordered.filter(({ candidate: { source } }) => {
+    // A target no item can come for is never the concept's sample: the next target of the concept is, or none.
+    if (source.estimatedDurationSeconds === null && source.itemObtainable === false) return false;
     const concept = `${source.projectId}\u0000${source.conceptId}`;
     if (concepts.has(concept)) return false;
     concepts.add(concept);

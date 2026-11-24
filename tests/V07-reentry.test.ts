@@ -332,7 +332,7 @@ describe('V07: the return on earlier histories and the sampled item Exercises ge
     expect(await memoryOf(projectId)).toEqual(memoryBefore);
   }, 900_000);
 
-  it('asks Exercises only for the samples the budget lets in, and never for a target held for review (E18)', async () => {
+  it('asks Exercises only for the samples the budget lets in; a target held for review (E18) is never sampled and takes no place', async () => {
     await start();
     const projectId = await approvedProject('Join SQL', ROADMAP_SAMPLES);
     for (const targetId of ['z1', 'z2', 's1', 'j1']) await passTarget(projectId, targetId);
@@ -354,15 +354,16 @@ describe('V07: the return on earlier histories and the sampled item Exercises ge
     await travel(10);
     const plan = await reviewPlan();
     expect(plan.reentry).toMatchObject({ referenceProjectId: projectId, referenceNodeId: 'joins' });
-    // s1 takes the minute (45 s placed); z1 and j1 would pass the budget. Nothing is asked: s1 is held for review, the others do not
-    // fit (the pool's own background refill may still run; the return asks only interactive work).
-    await reviewPlan();
+    // s1 is held for review: no item can come, so Insiemi has no sample and takes no place. z1 (Basi) fills the minute (45 s placed,
+    // or its ready item if the pool refilled it); j1 would pass the budget. Only z1 may be asked of Exercises, interactively.
+    await expect.poll(async () => planTargets(await reviewPlan(), projectId), { timeout: 120_000 }).toEqual(['z1']);
     await delay(6_000);
-    for (const id of ['s1', 'z1', 'j1']) {
-      expect((await preparationsOf(projectId, id)).slice(before[id]).filter(({ priority }) => priority === 'interactive')).toEqual([]);
-    }
     expect((await preparationsOf(projectId, 's1')).length).toBe(before.s1);
-    expect((await database!.pool.query('SELECT target_id, work_id FROM review_reentry_preparations')).rows).toEqual([{ target_id: 's1', work_id: null }]);
+    expect((await preparationsOf(projectId, 'j1')).slice(before.j1).filter(({ priority }) => priority === 'interactive')).toEqual([]);
+    expect((await preparationsOf(projectId, 'z1')).slice(before.z1).filter(({ priority }) => priority === 'interactive').length).toBeLessThanOrEqual(1);
+    const asked = (await database!.pool.query<{ target_id: string }>('SELECT target_id FROM review_reentry_preparations')).rows.map(({ target_id }) => target_id);
+    expect(asked.filter((id) => id !== 'z1')).toEqual([]);
+    expect((await reviewPlan()).reentry?.eventId).toBe(plan.reentry!.eventId);
   }, 900_000);
 
   it('records the return of a learner whose last study was in a project archived since, with no fact in that project and no reason shown', async () => {

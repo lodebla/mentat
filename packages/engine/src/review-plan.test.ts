@@ -220,6 +220,22 @@ describe('composeReviewPlan at a return after a significant pause (V07)', () => 
     expect(plan.samplesWithoutItem.map(({ targetId }) => targetId)).toEqual(['a1']);
   });
 
+  it('never samples a target no item can come for: the next target of the concept is the sample, or the concept takes no place', () => {
+    const plan = composeReviewPlan({
+      now, timeZone: null, budgetSeconds: 90, reservedSeconds: 0,
+      reentry: { projectId: 'p', prerequisiteConceptIds: [] },
+      candidates: [
+        candidate('p', 'a1', { ...equal, conceptId: 'alpha', estimatedDurationSeconds: null, itemObtainable: false }),
+        candidate('p', 'a2', { ...equal, conceptId: 'alpha', estimatedDurationSeconds: 45 }),
+        candidate('p', 'b1', { ...equal, conceptId: 'beta', estimatedDurationSeconds: null, itemObtainable: false }),
+        candidate('p', 'c1', { ...equal, conceptId: 'gamma', estimatedDurationSeconds: 45 }),
+      ],
+    });
+    // a2 stands in for a1; beta has no sample and no place, so c1 still fits the 90 s.
+    expect(plan.items.map(({ targetId }) => targetId)).toEqual(['a2', 'c1']);
+    expect(plan.samplesWithoutItem).toEqual([]);
+  });
+
   it('stays within the budget left: the prerequisites first, then what still fits in the ordinary order', () => {
     const plan = composeReviewPlan({
       now, timeZone: null, budgetSeconds: 120, reservedSeconds: 0,

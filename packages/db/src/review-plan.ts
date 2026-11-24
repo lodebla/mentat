@@ -73,6 +73,17 @@ export async function projectCandidates(client: Queryable, projectId: string, no
   );
   // Exercises never administers the project's last exercise again right away: the plan cannot count on its item.
   const lastItemId = (await readLastExercise(client, projectId))?.itemId;
+  // V07: where no item can come for a target without a ready one (E18 review hold, last preparation in hold or failed).
+  const held = new Set((await client.query<{ key: string }>(
+    "SELECT target_id || E'\\x01' || target_revision || E'\\x01' || level AS key FROM target_reviews WHERE project_id = $1", [projectId],
+  )).rows.map(({ key }) => key));
+  const stopped = new Set((await client.query<{ key: string }>(
+    `SELECT key FROM (
+       SELECT DISTINCT ON (p.target_id, p.target_revision, p.level) p.target_id || E'\\x01' || p.target_revision || E'\\x01' || p.level AS key, p.status
+       FROM exercise_preparations p JOIN work_items w ON w.id = p.work_id WHERE p.project_id = $1
+       ORDER BY p.target_id, p.target_revision, p.level, (p.status = 'pending') DESC, w.accepted_seq DESC, w.accepted_at DESC) last
+     WHERE status IN ('hold', 'failed')`, [projectId],
+  )).rows.map(({ key }) => key));
   return targets.map((target): ReviewPlanCandidate => {
     const memory = memories.rows.find((row) => row.target_id === target.id && row.target_revision === target.revision)?.memory;
     const scheduled = memory?.status === 'scheduled' ? memory : null;
@@ -84,6 +95,10 @@ export async function projectCandidates(client: Queryable, projectId: string, no
       .filter((item) => item.knowledgeTarget === target.id && String(item.targetRevision) === target.revision && item.level === level
         && item.status === 'validated' && (!recallOnly || item.memoryMeasurement === 'recall') && item.itemId !== lastItemId)
       .map((item) => item.estimatedDurationSeconds);
+    const key = `${target.id}\u0001${target.revision}\u0001${level}`;
+    // A recall served only by non-recall items: what Exercises generates for the target is not a recall either.
+    const onlyOtherMeasures = recallOnly && ready.rows.some(({ final_item: item }) => item.knowledgeTarget === target.id && String(item.targetRevision) === target.revision
+      && item.level === level && item.status === 'validated' && item.memoryMeasurement !== 'recall');
     const engagement = engaged.rows.find((row) => row.target_id === target.id);
     return {
       projectId,
@@ -93,6 +108,7 @@ export async function projectCandidates(client: Queryable, projectId: string, no
       level,
       recallOnly,
       estimatedDurationSeconds: durations.length > 0 ? Math.max(...durations) : null,
+      itemObtainable: !held.has(key) && !stopped.has(key) && !onlyOtherMeasures,
       dueAt: scheduled?.dueAt ?? null,
       lastRecallAt: scheduled?.lastMemoryReviewAt ?? null,
       needsVerification,
