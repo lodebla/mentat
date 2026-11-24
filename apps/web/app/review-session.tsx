@@ -36,7 +36,7 @@ const refusalMessages: Record<string, string> = {
  * «Review · 2 di 4 · circa 4 min», the reduced map with the current concept, the current exercise and «Prossimo ripasso»; at the end
  * «Review di oggi fatte», in words. Every command carries its commandId and the state shown is the confirmed one, never assumed.
  */
-export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; focusPlan?: ReviewPlanView | undefined; onChoose: ReviewNodeChoice }) {
+export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose }: { snapshot: ProjectSnapshot; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; focusPlan?: ReviewPlanView | undefined; onChoose?: ReviewNodeChoice | undefined }) {
   const projectId = snapshot.projectId;
   const [plan, setPlan] = useState<ReviewPlanView | null>(null);
   const [busy, setBusy] = useState(false);
@@ -172,7 +172,7 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose 
           </li>)}
         </ol>}
         {conversation?.status === 'responding' && <p role="status">Il Tutor sta rispondendo…</p>}
-        <ReviewNextStep snapshot={snapshot} review={activeReview} client={client} title={title} onChoose={onChoose} />
+        {onChoose && <ReviewNextStep snapshot={snapshot} review={activeReview} client={client} title={title} onChoose={onChoose} />}
         <form onSubmit={(event) => { event.preventDefault(); ask(activeReview); }}>
           <label>Chiedi al Tutor <textarea value={question} onChange={(event) => setQuestion(event.target.value)} /></label>
           <button type="submit" disabled={busy || !question.trim()}>Invia</button>
