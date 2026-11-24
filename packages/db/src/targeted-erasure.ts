@@ -960,11 +960,26 @@ async function eraseSession(
     'DELETE FROM exercise_evidences WHERE exercise_id = ANY($1::uuid[])',
     [exerciseIds],
   );
+  // A receipt can name the session without a fact of its own: a second tab that started the same review got its IDs back (V03).
+  const erasedReviewIds = (await client.query<{ id: string }>('SELECT id FROM reviews WHERE session_id = $1', [sessionId])).rows.map((row) => row.id);
   await client.query(
     `UPDATE commands
      SET command_type = 'erased', payload = '{}'::jsonb, work_id = NULL, receipt = '{}'::jsonb
-     WHERE project_id = ANY($1::uuid[]) AND command_id = ANY($2::uuid[])`,
-    [projectIds, affectedCommandIds],
+     WHERE project_id = ANY($1::uuid[]) AND (command_id = ANY($2::uuid[])
+       OR EXISTS (SELECT 1 FROM jsonb_each_text(CASE WHEN jsonb_typeof(receipt->'refs') = 'object' THEN receipt->'refs' ELSE '{}'::jsonb END) reference
+                  WHERE reference.value = ANY($3::text[])))`,
+    [projectIds, affectedCommandIds, [sessionId, ...erasedReviewIds]],
+  );
+  // Project snapshots copy the project's review (V03): the review of this session goes from them, and one it interrupted no longer offers it.
+  await client.query(
+    `UPDATE project_events SET data = data - 'review'
+     WHERE project_id = ANY($1::uuid[]) AND data#>>'{review,sessionId}' = $2`,
+    [projectIds, sessionId],
+  );
+  await client.query(
+    `UPDATE project_events SET data = jsonb_set(data, '{review,resumeSession}', 'null'::jsonb)
+     WHERE project_id = ANY($1::uuid[]) AND data#>>'{review,resumeSession,sessionId}' = $2`,
+    [projectIds, sessionId],
   );
   await client.query(
     `DELETE FROM work_items

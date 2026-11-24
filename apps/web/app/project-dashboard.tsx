@@ -24,6 +24,7 @@ import { LeaveExerciseDialog } from './leave-exercise-dialog';
 import { providerRecipients } from './attachments-view';
 import { refreshesSnapshot } from './dashboard-events';
 import { ReviewSession } from './review-session';
+import { suspendedStudySession } from './session-choice';
 import { TodayPlan } from './today-plan';
 import { RepositoryUpdate } from './repository-update';
 import { ArchivedProjects, ArchiveProjectControl } from './project-archive';
@@ -695,7 +696,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
 
   /** The one entry of every Roadmap action into the shared node change: a suspended study session of the node is resumed, never duplicated. */
   function chooseNode(snapshot: ProjectSnapshot, nodeId: string, access?: 'recommendation' | 'learner_request', next?: Omit<NextNodeRequest, 'commandId'>, onConfirmation?: (message: string) => void): Promise<string> {
-    const suspended = snapshot.focus.sessions.find((session) => session.nodeId === nodeId && session.status === 'suspended' && session.kind === 'study');
+    const suspended = suspendedStudySession(snapshot.focus.sessions, nodeId);
     return changeFocus(snapshot.projectId, nodeId, suspended?.sessionId, access, next?.dontKnowExerciseId, next?.expectedActivationVersion, onConfirmation);
   }
 
