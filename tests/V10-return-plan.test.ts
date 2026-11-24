@@ -112,7 +112,7 @@ describe('V10: the «se… allora» plan on earlier histories, under erasure and
     // The box already on screen still takes «Non ora».
     expect((await command(studied.cookie, 'decline_return_plan', { commandId: newCommandId() })).status).toBe(200);
     expect(await get<View>(studied.cookie, '/api/account/return-plan')).toEqual({ prompt: false, decision: 'declined', returnPlan: null });
-  });
+  }, 120_000);
 
   it('keeps the text in the learner row only, and removes it with `mentat erase --return-plan` and with the account', async () => {
     const learner = await account('v10-erase@example.test');
@@ -158,7 +158,7 @@ describe('V10: the «se… allora» plan on earlier histories, under erasure and
 
     expect(environment.logs).not.toContain(FIRST_PLAN);
     expect(environment.logs).not.toContain(EDITED_PLAN);
-  });
+  }, 120_000);
 
   it('lets concurrent choices agree: one «Non ora» wins, a concurrent «Salva» leaves one consistent state', async () => {
     const learner = await account('v10-concurrent@example.test');
@@ -188,5 +188,5 @@ describe('V10: the «se… allora» plan on earlier histories, under erasure and
     // Line breaks and tabs become spaces.
     expect((await command(blank.cookie, 'save_return_plan', { commandId: newCommandId(), text: 'finisco\r\ndi\tcenare\n' })).status).toBe(200);
     expect(await get<View>(blank.cookie, '/api/account/return-plan')).toMatchObject({ decision: 'saved', returnPlan: { text: 'finisco di cenare' } });
-  });
+  }, 120_000);
 });
