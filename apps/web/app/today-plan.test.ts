@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LearningSession, ReviewPlanView, ReviewSessionView } from '@mentat/contract';
-import { openSessions, reviewCardTitle } from './today-plan';
+import { notNowKey, openSessions, reviewCardTitle, studySessionControl, todayCards } from './today-plan';
 
 const projectId = '00000000-0000-4000-8000-0000000000a1';
 const reviewSessionId = '00000000-0000-4000-8000-0000000000b1';
@@ -44,5 +44,28 @@ describe('the title of a review card', () => {
     expect(reviewCardTitle('System Design', { items: [item('r1', 'replicas'), item('s1', 'sharding')], estimatedSeconds: 90 })).toBe('Review · System Design · 2 concetti · ~2 min');
     expect(reviewCardTitle('SQL', { items: [item('t1', 'joins'), item('t2', 'joins')], estimatedSeconds: 61 })).toBe('Review · SQL · 1 concetto · ~2 min');
     expect(reviewCardTitle('SQL', { items: [item('t1', 'joins')], estimatedSeconds: 45 })).toBe('Review · SQL · 1 concetto · ~1 min');
+  });
+});
+
+// V11 (review M1/L1): a suspended study session is resumed from «Oggi»; an active one is only opened.
+describe('the control of a study session in «Oggi»', () => {
+  it('resumes a suspended session and opens an active one', () => {
+    expect(studySessionControl({ topic: 'SQL ripasso', status: 'suspended' })).toEqual({ kind: 'resume', label: 'Riprendi la sessione di studio di SQL ripasso' });
+    expect(studySessionControl({ topic: 'SQL ripasso', status: 'active' })).toEqual({ kind: 'open', label: 'Apri SQL ripasso' });
+  });
+});
+
+// V11 (review L2/L3): what «Non ora» leaves on the page: the other cards, their total, the quick session.
+describe('the cards of «Oggi» after «Non ora»', () => {
+  const other = '00000000-0000-4000-8000-0000000000a2';
+  const entry = (id: string, seconds: number) => ({ projectId: id, reviewId: id, status: 'proposed' as const, estimatedSeconds: seconds, items: [] });
+  const plan: ReviewPlanView = { ...today, totalEstimatedSeconds: 150, projects: [entry(projectId, 90), entry(other, 60)], emptyReason: null };
+  it('shows the quick session in the card of the head project, and below the plan once that card is hidden', () => {
+    expect(todayCards(plan, new Set())).toEqual({ cards: plan.projects, estimatedSeconds: 150, quickInCard: projectId, quickOutside: false });
+    expect(todayCards(plan, new Set([notNowKey(plan.planDay, projectId)]))).toEqual({ cards: [plan.projects[1]], estimatedSeconds: 60, quickInCard: null, quickOutside: true });
+  });
+  it('never hides a started review', () => {
+    const started = { ...plan, projects: [{ ...entry(projectId, 90), status: 'started' as const }] };
+    expect(todayCards(started, new Set([notNowKey(plan.planDay, projectId)])).cards).toEqual(started.projects);
   });
 });

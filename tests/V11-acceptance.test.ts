@@ -272,14 +272,20 @@ describe('V11 acceptance: il rientro è una review ordinaria con il solo motivo 
     const address = provider.address();
     if (!address || typeof address === 'string') throw new Error('Controlled provider did not bind.');
     providerUrl = `http://127.0.0.1:${address.port}/v1`;
-    browser = await chromium.launch();
+    browser = await chromium.launch({ timeout: 90_000 });
   }, 120_000);
 
   afterEach(async () => {
-    await context?.close();
-    context = undefined;
-    await environment?.close();
-    environment = undefined;
+    try {
+      await context?.close();
+    } finally {
+      context = undefined;
+      try {
+        await environment?.close();
+      } finally {
+        environment = undefined;
+      }
+    }
   }, 60_000);
 
   afterAll(async () => {
@@ -324,6 +330,9 @@ describe('V11 acceptance: il rientro è una review ordinaria con il solo motivo 
     await start();
     const projectId = await approvedProject();
     const studySessionId = await study(projectId);
+    // The study session on «Repliche» is left suspended: the learner moved on to «Sharding» before the pause (no study there).
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: (await client.getProject(projectId)).focus.activationVersion, nodeId: 'sharding', access: 'learner_request' });
+    await expect.poll(async () => (await client.getProject(projectId)).focus.sessions.find(({ sessionId }) => sessionId === studySessionId)?.status, { timeout: 30_000 }).toBe('suspended');
     await travel(10);
     const plan = await reviewPlan();
     expect(plan.reentry!.orderReason).toMatch(REASON);
@@ -340,7 +349,8 @@ describe('V11 acceptance: il rientro è una review ordinaria con il solo motivo 
     await card.waitFor({ timeout: 60_000 });
     expect(await card.count()).toBe(1);
     const buttons = (await card.getByRole('button').allInnerTexts()).map((text) => text.trim());
-    expect((await textLines(card)).filter((line) => !buttons.includes(line))).toEqual([title, plan.reentry!.orderReason]);
+    // The number of reviews stays in the card's body (V04), between the title and the reason.
+    expect((await textLines(card)).filter((line) => !buttons.includes(line))).toEqual([title, `${items.length} review`, plan.reentry!.orderReason]);
     for (const name of [/^Inizia/, /^Sessione lampo/, /^Non ora/]) expect(await card.getByRole('button', { name }).count()).toBe(1);
     expect(await card.innerText()).not.toMatch(ABSENCE);
     expect(await today.innerText()).not.toMatch(ABSENCE);
@@ -374,6 +384,8 @@ describe('V11 acceptance: il rientro è una review ordinaria con il solo motivo 
     expect(await page.getByRole('region', { name: `Review di ${TOPIC}` }).count()).toBe(0);
     expect(await page.getByRole('dialog').count()).toBe(0);
     expect((await client.getProject(projectId)).focus.activeSessionId).toBe(studySessionId);
+    // The keyboard focus is not lost: it stays on the row of the resumed session in «Sessioni aperte o sospese».
+    await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest('[aria-label="Sessioni aperte o sospese"]'))), { timeout: 30_000 }).toBe(true);
     expect((await historyOf(projectId)).filter(({ type }) => type === 'review_session_started')).toEqual([]);
 
     // A new visit of «Oggi» shows the same card again: «Non ora» hid it for the visit only.

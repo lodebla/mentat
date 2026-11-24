@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ReviewPlanView, ReviewSessionView } from '@mentat/contract';
-import { reviewPanel } from './review-session';
+import { distributionSentences, reviewPanel } from './review-session';
 
 const projectId = '00000000-0000-4000-8000-0000000000a1';
 const reviewSessionId = '00000000-0000-4000-8000-0000000000b1';
@@ -45,5 +45,16 @@ describe('what the review panel of a project shows', () => {
     expect(reviewPanel({ projectId, review: started, plan: today, activeSessionId: reviewSessionId })).toEqual({ kind: 'in_progress', review: started });
     expect(reviewPanel({ projectId, review: started, plan: null, activeSessionId: reviewSessionId })).toEqual({ kind: 'in_progress', review: started });
     expect(reviewPanel({ projectId, review: started, plan: today, activeSessionId: studySessionId })).toEqual({ kind: 'proposal', proposal: today.projects[0] });
+  });
+});
+
+// V11 (review L4): the closing words on the other reviews of a return, the ones within the horizon apart from those left in the queue.
+describe('the words on the distributed reviews', () => {
+  it('lists the concepts as «A, B e C» and says «nei prossimi giorni» only for the reviews within the horizon', () => {
+    expect(distributionSentences(['Repliche'], [])).toEqual(['Le altre review di Repliche arrivano nei prossimi giorni, nel tempo che hai scelto per le review.']);
+    expect(distributionSentences(['Repliche', 'Sharding', 'Indici'], [])).toEqual(['Le altre review di Repliche, Sharding e Indici arrivano nei prossimi giorni, nel tempo che hai scelto per le review.']);
+    expect(distributionSentences([], ['Repliche', 'Sharding'])).toEqual(['Altre review di Repliche e Sharding restano in coda e tornano quando c’è posto nel tempo per le review.']);
+    expect(distributionSentences([], []).join(' ')).not.toMatch(/nei prossimi giorni/);
+    expect(distributionSentences(['Repliche'], ['Sharding'])).toHaveLength(2);
   });
 });
