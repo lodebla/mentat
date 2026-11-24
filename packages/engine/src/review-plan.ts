@@ -166,9 +166,7 @@ export function composeReviewPlan(input: ComposeReviewPlanInput): ComposedReview
   const ready = ordered.flatMap(({ candidate }) => candidate.source.estimatedDurationSeconds ?? []);
   const sampleSeconds = ready.length > 0 ? Math.min(...ready) : REENTRY_SAMPLE_SECONDS;
   const budgeted = reentry
-    ? sampled.map((entry) => entry.candidate.source.estimatedDurationSeconds === null
-      ? { ...entry, candidate: { ...entry.candidate, estimatedDurationSeconds: sampleSeconds } }
-      : entry)
+    ? sampled.map((entry) => entry.candidate.source.estimatedDurationSeconds === null ? { ...entry, estimatedDurationSeconds: sampleSeconds } : entry)
     : sampled.filter(({ candidate }) => candidate.source.estimatedDurationSeconds !== null);
   const selected = new Set(planWithinBudget(budgeted, availableSeconds).selectedIds);
   const reason = (candidate: ReviewPlanCandidate): ReviewReason => candidate.needsVerification ? 'needs_verification' : 'due';

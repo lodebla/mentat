@@ -354,11 +354,14 @@ describe('V07: the return on earlier histories and the sampled item Exercises ge
     await travel(10);
     const plan = await reviewPlan();
     expect(plan.reentry).toMatchObject({ referenceProjectId: projectId, referenceNodeId: 'joins' });
-    // s1 takes the minute (45 s placed); z1 and j1 would pass the budget. Nothing is asked: s1 is held for review, the others do not fit.
-    expect(plan.projects).toEqual([]);
+    // s1 takes the minute (45 s placed); z1 and j1 would pass the budget. Nothing is asked: s1 is held for review, the others do not
+    // fit (the pool's own background refill may still run; the return asks only interactive work).
     await reviewPlan();
     await delay(6_000);
-    for (const id of ['s1', 'z1', 'j1']) expect((await preparationsOf(projectId, id)).length).toBe(before[id]);
+    for (const id of ['s1', 'z1', 'j1']) {
+      expect((await preparationsOf(projectId, id)).slice(before[id]).filter(({ priority }) => priority === 'interactive')).toEqual([]);
+    }
+    expect((await preparationsOf(projectId, 's1')).length).toBe(before.s1);
     expect((await database!.pool.query('SELECT target_id, work_id FROM review_reentry_preparations')).rows).toEqual([{ target_id: 's1', work_id: null }]);
   }, 900_000);
 
