@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
+import type { TelemetryDeletionRequestView, TelemetrySentView } from '@mentat/contract';
 import { contentSubjects, lockContents, type TelemetryHeldObject } from './content-telemetry';
 
 /** Fondamenta's deletion register learns the request, once (a new identifier: nothing to replay). */
@@ -22,9 +23,9 @@ async function registerRequest(client: PoolClient, requestId: string, now: Date)
  *
  * Locks, in the order of the Content and Quality works: the account lock of the targeted erasure (`mentat.contents.<id>`), then rows.
  */
-export type TelemetryDeletionOrigin = 'learner' | 'targeted_erasure' | 'account_deletion';
-export type TelemetryDeletionLocal = 'pending' | 'removed';
-export type TelemetryDeletionRemote = 'pending' | 'delivered_unconfirmed' | 'undeliverable' | 'not_needed';
+type TelemetryDeletionOrigin = TelemetryDeletionRequestView['origin'];
+type TelemetryDeletionLocal = TelemetryDeletionRequestView['local'];
+type TelemetryDeletionRemote = TelemetryDeletionRequestView['remote'];
 
 /** What «Dati inviati» shows at most per list, newest first; the totals say how many there are. */
 const VIEW_LIMIT = 1_000;
@@ -242,22 +243,6 @@ export async function processTelemetryDeletions(pool: Pool, input: { readonly no
       if (changed.rowCount) await recordChange(client, request.id, now);
     });
   }
-}
-
-export interface TelemetrySentView {
-  readonly subject: string | null;
-  readonly sent: readonly {
-    readonly level: 'content' | 'quality'; readonly copyId?: string; readonly reportId?: string; readonly destination: string | null;
-    readonly period: { readonly from: string; readonly to: string }; readonly collectedAt: string; readonly sentAt: string; readonly expiresAt: string;
-    readonly status: 'sent' | 'deletion_requested';
-  }[];
-  readonly notSent: readonly { readonly level: 'content'; readonly copyId: string; readonly collectedAt: string; readonly expiresAt: string; readonly status: 'prepared' | 'never_sent' }[];
-  readonly totals: { readonly sent: number; readonly notSent: number };
-  readonly deletionRequests: readonly {
-    readonly requestId: string; readonly commandId: string | null; readonly origin: TelemetryDeletionOrigin; readonly requestedAt: string;
-    readonly copyIds: readonly string[]; readonly reportIds: readonly string[]; readonly local: TelemetryDeletionLocal; readonly remote: TelemetryDeletionRemote;
-  }[];
-  readonly cursor: string;
 }
 
 /**
