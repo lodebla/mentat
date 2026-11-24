@@ -296,7 +296,7 @@ describe('distributeReentryReviews and the days it shapes (V09)', () => {
 
   it('distributes nothing for a sample without an outcome, never a sampled target, never a residual no ready item serves', () => {
     const distribution = distributeReentryReviews({
-      now, timeZone: null, horizonDays: 2, budgetSeconds: 45, candidates: [
+      now, timeZone: null, horizonDays: 2, budgetSeconds: 90, candidates: [
         ...basics.slice(0, 2),
         candidate('p', 'z3', { ...equal, conceptId: 'basics', estimatedDurationSeconds: null, itemObtainable: false }),
         candidate('p', 'z4', { ...equal, conceptId: 'basics', estimatedDurationSeconds: 45 }),
@@ -312,7 +312,8 @@ describe('distributeReentryReviews and the days it shapes (V09)', () => {
       ],
     });
     // z3 takes no place; f1 (its own `Again`) and r2 (no outcome yet) are not residuals; the other project's «basics» is another concept.
-    expect(distribution.days.map(({ items }) => items.map(({ targetId }) => targetId))).toEqual([['f2'], ['z2']]);
+    // r2 and z9 are ordinary reviews due now: they fill the first day.
+    expect(distribution.days.map(({ items }) => items.map(({ targetId }) => targetId))).toEqual([[], ['f2', 'z2']]);
     expect(distribution.deferred.map(({ targetId }) => targetId)).toEqual(['z4']);
     expect(distribution.priorityConcepts).toEqual([{ projectId: 'p', conceptId: 'fails' }]);
   });
