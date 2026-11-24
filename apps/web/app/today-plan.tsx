@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProjectSnapshot, ReviewMode, ReviewPlanView } from '@mentat/contract';
+import { returnPlanSentence } from '@mentat/engine';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
+import { ReturnPlanEditor } from './return-plan';
 
 interface TodayProject {
   readonly projectId: string;
@@ -84,6 +86,14 @@ export function TodayPlan({ client, projects, snapshots, onStarted }: {
   // The exercise of the session being left, when the learner must choose «Non lo so» before a review can start.
   const [openExercise, setOpenExercise] = useState<{ readonly projectId: string; readonly exerciseId: string; readonly command: ReviewCommand } | null>(null);
   const pending = useRef<{ readonly key: string; readonly commandId: string } | null>(null);
+  // V10: «Modifica» opens the plan's editor in place; leaving it gives the focus back to «Modifica».
+  const [editingPlan, setEditingPlan] = useState(false);
+  const editPlanButton = useRef<HTMLButtonElement>(null);
+  const wasEditingPlan = useRef(false);
+  useEffect(() => {
+    if (wasEditingPlan.current && !editingPlan) editPlanButton.current?.focus();
+    wasEditingPlan.current = editingPlan;
+  }, [editingPlan]);
   const topicOf = useCallback((projectId: string) => projects.find((project) => project.projectId === projectId)?.topic ?? 'Progetto', [projects]);
   // The facts of every project move the plan: its reading follows the sum of what the tab knows of them.
   const revision = [...snapshots.values()].reduce((sum, snapshot) => sum + snapshot.asOfSeq, 0);
@@ -149,6 +159,18 @@ export function TodayPlan({ client, projects, snapshots, onStarted }: {
       {unavailable && !plan && <p role="status">Il piano di oggi non è disponibile: riprova tra poco.</p>}
       {plan && (
         <>
+          {plan.returnPlan && (editingPlan ? (
+            <section aria-label="Modifica il piano per le review">
+              <ReturnPlanEditor client={client} initial={plan.returnPlan.text} submitLabel="Salva"
+                onSaved={(text) => { setEditingPlan(false); setMessage(`Piano aggiornato: «${returnPlanSentence(text)}».`); load(); }}
+                onCancel={() => setEditingPlan(false)} />
+            </section>
+          ) : (
+            <p data-testid="today-return-plan">
+              {`Il tuo piano: «${returnPlanSentence(plan.returnPlan.text)}». `}
+              <button ref={editPlanButton} type="button" aria-label="Modifica il piano per le review" onClick={() => setEditingPlan(true)}>Modifica</button>
+            </p>
+          ))}
           {plan.projects.length === 0 ? (
             <p data-testid="today-empty">
               {plan.emptyReason === 'no_exercises'

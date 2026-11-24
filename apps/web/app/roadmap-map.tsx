@@ -10,6 +10,7 @@ import { ExercisePanel } from './exercise-panel';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePreparationStatus } from './exercise-preparation-status';
 import { TestOutPanel } from './assessment-panels';
+import { ReturnPlanPrompt } from './return-plan';
 import { ConceptCodeRefs } from './concept-code-refs';
 import { LeaveExerciseDialog } from './leave-exercise-dialog';
 
@@ -273,6 +274,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
         {activeTitle && <p data-testid="study-active-node">Nodo attivo: {activeTitle}</p>}
         {nextStatus.message && <p role="status">{nextStatus.message}</p>}
         <div className="roadmap-study"><section>
+          {!away && <ReturnPlanPrompt client={client} />}
           {nextStep && <section aria-label="Passo proposto">
             <p role="status">{nextStep.kind === 'review' ? 'Hai review in scadenza nel budget di oggi.'
               : nextStep.kind === 'optional_recap' ? 'Se vuoi, puoi chiedere al Tutor un breve ripasso prima di proseguire.'

@@ -392,6 +392,10 @@ async function planView(client: PoolClient, accountId: string, now: Date): Promi
   if (queue && projects.length === 0) {
     emptyReason = queue.items.length > 0 ? 'over_budget' : queue.need.some((entry) => !entry.plannable) ? 'no_exercises' : 'queue_empty';
   }
+  // V10: the learner's «se… allora» plan, one line of «Oggi» with «Modifica»; none until a plan is saved.
+  const returnPlan = (await client.query<{ plan_text: string; updated_at: Date }>(
+    'SELECT plan_text, updated_at FROM learner_return_plans WHERE account_id = $1 AND plan_text IS NOT NULL', [accountId],
+  )).rows[0];
   return {
     version: Number(current.version),
     planDay: current.plan_day,
@@ -404,6 +408,7 @@ async function planView(client: PoolClient, accountId: string, now: Date): Promi
     quickReviewAvailable: quickReviewProjectId !== null,
     quickReviewProjectId,
     sessions,
+    returnPlan: returnPlan ? { text: returnPlan.plan_text, updatedAt: returnPlan.updated_at.toISOString() } : null,
   };
 }
 

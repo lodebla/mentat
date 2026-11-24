@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
 import { PgBoss } from 'pg-boss';
 import { instanceClock } from '../../../packages/instance/src/clock';
-import { applyTechnicalRetention, createDatabase, eraseTargetedObject, secretRotationQueue } from '@mentat/db';
+import { applyTechnicalRetention, createDatabase, eraseReturnPlan, eraseTargetedObject, secretRotationQueue } from '@mentat/db';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { runModelsCommand } from './models';
 import { runVerifyReleaseCommand } from './release-verification';
@@ -354,10 +354,22 @@ async function runCredentialsCommand(args: readonly string[]): Promise<void> {
 const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 async function eraseTarget(args: readonly string[]): Promise<void> {
-  if (args.length !== 2 || (args[0] !== '--project' && args[0] !== '--session')) {
-    throw new Error('Usage: mentat erase --project <id> | --session <id>');
+  if (args.length !== 2 || (args[0] !== '--project' && args[0] !== '--session' && args[0] !== '--return-plan')) {
+    throw new Error('Usage: mentat erase --project <id> | --session <id> | --return-plan <account-id>');
   }
   const [option, objectId] = args;
+  if (option === '--return-plan') {
+    if (!objectId || !uuidPattern.test(objectId)) throw new Error('Provide a valid UUID.');
+    const database = createDatabase();
+    try {
+      const result = await eraseReturnPlan(database.pool, { accountId: objectId, now: currentTime() });
+      if (result === 'not_found') throw new Error('Account not found.');
+      console.log(result === 'erased' ? 'Return plan erased.' : 'Return plan already erased.');
+    } finally {
+      await database.pool.end();
+    }
+    return;
+  }
   if (!objectId || !uuidPattern.test(objectId)) throw new Error('Provide a valid UUID.');
   const objectType = option === '--project' ? 'project' : 'session';
   const database = createDatabase();
@@ -519,7 +531,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.error('Usage: mentat retention apply | mentat erase --project <id> | --session <id> | mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance> | mentat models <list|configure|verify|status> | mentat measurements <costs|jobs> | mentat verify-release --commit <sha> --email <email> --password-stdin --model <real|controlled> [--base-url <url>] [--output <file>]');
+  console.error('Usage: mentat retention apply | mentat erase --project <id> | --session <id> | --return-plan <account-id> | mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance> | mentat models <list|configure|verify|status> | mentat measurements <costs|jobs> | mentat verify-release --commit <sha> --email <email> --password-stdin --model <real|controlled> [--base-url <url>] [--output <file>]');
   process.exitCode = 2;
 }
 

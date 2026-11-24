@@ -105,6 +105,8 @@ export const ReviewPlanViewSchema = Type.Object({
   quickReviewProjectId: Type.Union([Uuid, Type.Null()]),
   /** Today's review sessions, whatever their mode; the plan above is the ordinary one only. */
   sessions: Type.Array(ReviewPlanSessionSchema),
+  /** V10: the learner's saved «se… allora» plan, shown in one line with «Modifica»; null when there is none (also after «Non ora»). */
+  returnPlan: Type.Union([Type.Object({ text: Type.String({ minLength: 1, maxLength: 200 }), updatedAt: IsoDateTime }, { additionalProperties: false }), Type.Null()]),
 }, { additionalProperties: false });
 
 export const SetReviewDurationRequestSchema = Type.Object({

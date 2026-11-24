@@ -121,11 +121,53 @@ export const AdminDiagnosticsSchema = Type.Object({
   reminders: Type.Object({ email: ServiceAvailabilitySchema, push: ServiceAvailabilitySchema }, { additionalProperties: false }),
 }, { additionalProperties: false });
 
+/** V10: the learner's «se… allora» plan, the completion of «Quando ___, faccio le review». */
+export const ReturnPlanTextSchema = Type.String({ minLength: 1, maxLength: 200 });
+
+/** V10 `GET /api/account/return-plan`: whether the box is due, the learner's choice and the saved plan. */
+export const ReturnPlanViewSchema = Type.Object({
+  /** True from the first study session, in any project, until the learner chooses «Salva» or «Non ora». */
+  prompt: Type.Boolean(),
+  decision: Type.Union([Type.Literal('saved'), Type.Literal('declined'), Type.Null()]),
+  returnPlan: Type.Union([Type.Object({ text: ReturnPlanTextSchema, updatedAt: IsoDateTime }, { additionalProperties: false }), Type.Null()]),
+}, { additionalProperties: false });
+
+/** The reminder «Ricordamelo alle» sets with the plan: the same choice as `set_reminder_preferences`, applied all or nothing with it. */
+const ReminderChoiceSchema = Type.Object({
+  enabled: Type.Boolean(),
+  channel: Type.Union([ReminderChannelSchema, Type.Null()]),
+  localTime: Type.Union([LocalTime, Type.Null()]),
+  timeZone: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+}, { additionalProperties: false });
+
+/** V10 `POST /api/commands/save_return_plan`: «Salva» from the box, «Oggi» («Modifica») or the settings. */
+export const SaveReturnPlanRequestSchema = Type.Object({
+  commandId: UuidV7,
+  text: ReturnPlanTextSchema,
+  reminder: Type.Optional(ReminderChoiceSchema),
+}, { additionalProperties: false });
+
+/** V10 `POST /api/commands/decline_return_plan`: «Non ora». */
+export const DeclineReturnPlanRequestSchema = Type.Object({ commandId: UuidV7 }, { additionalProperties: false });
+
+export const ReturnPlanReceiptSchema = Type.Object({
+  status: Type.Literal('completed'),
+  commandId: UuidV7,
+  completedAt: IsoDateTime,
+  decision: Type.Union([Type.Literal('saved'), Type.Literal('declined')]),
+  /** The reminder as the command set it; null when it left the reminder alone. */
+  reminder: Type.Union([ReminderPreferencesReceiptSchema.properties.preferences, Type.Null()]),
+}, { additionalProperties: false });
+
 export type StudyActivityKind = Static<typeof StudyActivityKindSchema>;
 export type StudyActivityRecordedData = Static<typeof StudyActivityRecordedDataSchema>;
 export type StudyActivityView = Static<typeof StudyActivityViewSchema>;
 export type ReminderChannel = Static<typeof ReminderChannelSchema>;
 export type ReminderPreferencesView = Static<typeof ReminderPreferencesViewSchema>;
+export type ReturnPlanView = Static<typeof ReturnPlanViewSchema>;
+export type SaveReturnPlanRequest = Static<typeof SaveReturnPlanRequestSchema>;
+export type DeclineReturnPlanRequest = Static<typeof DeclineReturnPlanRequestSchema>;
+export type ReturnPlanReceipt = Static<typeof ReturnPlanReceiptSchema>;
 export type SetReminderPreferencesRequest = Static<typeof SetReminderPreferencesRequestSchema>;
 export type ReminderPreferencesReceipt = Static<typeof ReminderPreferencesReceiptSchema>;
 export type AdminDiagnostics = Static<typeof AdminDiagnosticsSchema>;
