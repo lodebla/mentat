@@ -188,6 +188,7 @@ export const telemetryDecisions = pgTable(
     destination: text('destination'),
     informationVersion: text('information_version').notNull(),
     decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'date' }).notNull(),
+    contentSeq: bigint('content_seq', { mode: 'number' }).notNull(),
   },
   (table) => [
     check('telemetry_decisions_scope_check', sql`${table.scope} in ('instance', 'account')`),
@@ -526,6 +527,7 @@ export const repositoryImports = pgTable(
     workId: uuid('work_id').notNull().unique().references(() => workItems.id, { onDelete: 'cascade' }),
     url: text('url').notNull(),
     private: boolean('private').notNull().default(false),
+    isPrivate: boolean('is_private').notNull().default(false),
     reference: text('reference'),
     status: text('status').notNull(),
     redirectUrl: text('redirect_url'),

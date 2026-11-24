@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import type { LifecycleObjectType, ObjectLifecycleTransition } from '@mentat/contract';
+import { closeContentCopiesOfArchivedProject } from './content-telemetry';
 
 type Queryable = Pool | PoolClient;
 export type LifecycleTransition = ObjectLifecycleTransition;
@@ -93,6 +94,7 @@ export async function invalidateWorkOfArchivedProject(client: PoolClient, projec
     [projectId],
   );
   for (const { work_id: workId } of imports.rows) await client.query("SELECT pg_notify('repository_import_cancelled', $1)", [workId]);
+  await closeContentCopiesOfArchivedProject(client, projectId);
 }
 
 /**
@@ -107,7 +109,8 @@ export async function closeOpenWorkOfArchivedProjects(pool: Pool, now: Date): Pr
        AND (EXISTS (SELECT 1 FROM work_items w WHERE w.project_id = p.id AND w.status IN ('accepted', 'blocked', 'running'))
          OR EXISTS (SELECT 1 FROM tutor_turns t WHERE t.project_id = p.id AND t.status IN ('accepted', 'running'))
          OR EXISTS (SELECT 1 FROM exercise_clarifications c WHERE c.project_id = p.id AND c.status IN ('pending', 'running'))
-         OR EXISTS (SELECT 1 FROM repository_imports i WHERE i.project_id = p.id AND i.status IN ('accepted', 'running')))`,
+         OR EXISTS (SELECT 1 FROM repository_imports i WHERE i.project_id = p.id AND i.status IN ('accepted', 'running'))
+         OR EXISTS (SELECT 1 FROM content_telemetry_copies k WHERE k.project_id = p.id AND k.sent_at IS NULL AND k.record IS NOT NULL))`,
   );
   for (const { id } of projects.rows) {
     const client = await pool.connect();

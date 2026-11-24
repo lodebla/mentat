@@ -1131,6 +1131,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         )}
                       </section>
                     )}
+                    {(repositorySource?.contentNotice ?? repositoryImport?.contentNotice) && (
+                      <p role="note" data-testid="private-source-notice">{repositorySource?.contentNotice ?? repositoryImport?.contentNotice}</p>
+                    )}
                     {repositorySource ? (
                       <>
                         {repositorySource.private && !repositorySource.credential && (

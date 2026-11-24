@@ -288,3 +288,7 @@ export type { DiagnosticMeasurement } from './diagnostics';
 export { TECHNICAL_RETENTION_MS } from './technical-retention';
 export { artifactCheckOf, operationalCode, summariseLatency } from './operations';
 export type { ArtifactCheckReading, LatencySummary } from './operations';
+export { isMinorBirthYear, telemetryConsent } from './telemetry-consent';
+export type { TelemetryConsent, TelemetryConsentInput, TelemetryDecisionState } from './telemetry-consent';
+export { minimizePersonalData, minimizePersonalDataIn } from './personal-data';
+export type { PersonalDataOptions } from './personal-data';

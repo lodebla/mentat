@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Value } from '@sinclair/typebox/value';
 import { LoginRequestSchema } from '@mentat/contract';
-import { clearLoginAttempts, consumeLoginAttempt, createSession, isMinorBirthYear, verifyPassword } from '../../../../src/lib/auth';
+import { isMinorBirthYear } from '@mentat/engine';
+import { clearLoginAttempts, consumeLoginAttempt, createSession, verifyPassword } from '../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../src/lib/http';
 import { getRuntime } from '../../../../src/lib/runtime';
 

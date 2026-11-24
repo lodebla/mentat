@@ -578,6 +578,8 @@ export const RepositorySourceSchema = Type.Object(
     private: Type.Optional(Type.Boolean()),
     credential: Type.Optional(Type.Union([RepositoryCredentialSchema, Type.Null()])),
     isPrivate: Type.Optional(Type.Boolean()),
+    /** The notice of a private source (I13); absent from the facts recorded before it. */
+    contentNotice: Type.Optional(Type.String({ minLength: 1 })),
     ref: Type.String({ minLength: 1, maxLength: 1024 }),
     excludedPaths: Type.Optional(RepositoryExcludedPathsSchema),
     snapshot: RepositorySnapshotSchema,
@@ -599,6 +601,9 @@ export const RepositoryImportStateSchema = Type.Object(
     reference: Type.Union([Type.String({ minLength: 1, maxLength: 1024 }), Type.Null()]),
     private: Type.Optional(Type.Boolean()),
     credential: Type.Optional(Type.Union([RepositoryCredentialSchema, Type.Null()])),
+    /** Fixed by the producer when the import is accepted (I13); absent from the facts recorded before it. */
+    isPrivate: Type.Optional(Type.Boolean()),
+    contentNotice: Type.Optional(Type.String({ minLength: 1 })),
     availableReferences: Type.Array(RepositoryReferenceSchema),
     redirectUrl: Type.Optional(Type.String({ minLength: 9, maxLength: 2048 })),
     errorCode: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),

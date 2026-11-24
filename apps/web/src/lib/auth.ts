@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import argon2 from 'argon2';
 import type { Session } from '@mentat/contract';
+import { isMinorBirthYear } from '@mentat/engine';
 import type { WebRuntime } from './runtime.js';
 
 export const sessionCookieName = 'mentat_session';
@@ -21,10 +22,6 @@ export interface SessionAccount {
   readonly isTestAccount: boolean;
   readonly isMinor: boolean;
   readonly passwordChangeRequired: boolean;
-}
-
-export function isMinorBirthYear(birthYear: number | null, now: Date): boolean {
-  return birthYear === null || now.getUTCFullYear() <= birthYear + 18;
 }
 
 export function meetsManagedMinimumAge(birthYear: number, now: Date): boolean {
