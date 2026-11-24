@@ -17,6 +17,8 @@ const ORIGINAL_LINE = `  return ms * 2; // ${ORIGINAL_MARKER}`;
 const IN_FLIGHT_ANSWER = `Nella copia ${ORIGINAL_MARKER}, applyLag(2) restituisce 4 perché moltiplica per 2 (valutazione in corso).`;
 // Scadenza della durata di un lavoro del worker per le attese lato server (come in G17/G18).
 const JOB_WAIT = { timeout: 30_000 };
+// Item preparati in lotto (generatore, risolutore, decisione per ciascuno): la scadenza di G17 per le preparazioni.
+const PREPARATION_WAIT = { timeout: 90_000 };
 
 type ProviderInput = {
   model: string;
@@ -281,12 +283,17 @@ async function prepareItems(projectId: string, count: number): Promise<void> {
       targetId: 'replica-1',
       level: 2,
     });
+    if (!receipt.workId) throw new Error('The preparation was not accepted as work.');
     workIds.push(receipt.workId);
   }
+  // Stato e motivo di ogni preparazione: un rosso mostra perché un item non è stato ammesso.
   await expect.poll(async () => {
     const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
-    return workIds.every((workId) => preparations.find((entry) => entry.workId === workId)?.status === 'admitted');
-  }, JOB_WAIT).toBe(true);
+    return workIds.map((workId) => {
+      const entry = preparations.find((candidate) => candidate.workId === workId);
+      return `${entry?.status}:${entry?.failure}`;
+    });
+  }, PREPARATION_WAIT).toEqual(workIds.map(() => 'admitted:null'));
 }
 
 async function administer(projectId: string): Promise<string> {
@@ -393,7 +400,7 @@ describe('G19: la valutazione sospesa e il commit dell’aggiornamento', () => {
   });
 
   afterAll(async () => {
-    await database?.close();
+    await database?.pool.end();
     await environment?.close();
     if (provider.listening) {
       const closed = once(provider, 'close');
@@ -423,9 +430,12 @@ describe('G19: la valutazione sospesa e il commit dell’aggiornamento', () => {
     await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase).toBe('evaluating');
 
     // Il lock del progetto ordina i due commit: la valutazione si mette in coda per prima, l'aggiornamento dopo.
+    // Si contano solo le attese sul lock con cui il commit di valutazione e l'aggiornamento (comando e worker) aprono la transazione,
+    // non quelle del pianificatore del pool o delle preparazioni.
     database = createDatabase(environment.databaseUrl);
     const waiting = async () => (await database!.pool.query<{ n: number }>(
-      "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+      `SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
+         AND query = 'SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE'`,
     )).rows[0]!.n;
     const holder = await database.pool.connect();
     let updating: Promise<unknown> | undefined;

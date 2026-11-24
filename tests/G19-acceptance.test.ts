@@ -18,6 +18,8 @@ const IN_FLIGHT_ANSWER = `Nella copia ${ORIGINAL_MARKER}, applyLag(2) restituisc
 const AFTER_UPDATE_ANSWER = `Nella copia ${ORIGINAL_MARKER}, applyLag(2) restituisce 4 perché moltiplica per 2 (risposta dopo l'aggiornamento).`;
 // Scadenza della durata di un lavoro del worker per le attese lato server (come in G17/G18).
 const JOB_WAIT = { timeout: 30_000 };
+// Item preparati in lotto (generatore, risolutore, decisione per ciascuno): la scadenza di G17 per le preparazioni.
+const PREPARATION_WAIT = { timeout: 90_000 };
 
 type ProviderInput = {
   model: string;
@@ -285,12 +287,17 @@ async function prepareItems(projectId: string, count: number): Promise<void> {
       targetId: 'replica-1',
       level: 2,
     });
+    if (!receipt.workId) throw new Error('The preparation was not accepted as work.');
     workIds.push(receipt.workId);
   }
+  // Stato e motivo di ogni preparazione: un rosso mostra perché un item non è stato ammesso.
   await expect.poll(async () => {
     const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
-    return workIds.every((workId) => preparations.find((entry) => entry.workId === workId)?.status === 'admitted');
-  }, JOB_WAIT).toBe(true);
+    return workIds.map((workId) => {
+      const entry = preparations.find((candidate) => candidate.workId === workId);
+      return `${entry?.status}:${entry?.failure}`;
+    });
+  }, PREPARATION_WAIT).toEqual(workIds.map(() => 'admitted:null'));
 }
 
 async function administer(projectId: string): Promise<string> {
