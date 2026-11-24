@@ -137,9 +137,9 @@ async function decideAdministration(client: Pool | PoolClient, input: Omit<Decis
  * Reads only: whether a review would serve this planned item now, within `maxDurationSeconds`, as `administerExerciseInTransaction` decides
  * it (a review never waits for a preparation). What «Prossimo ripasso» will present is read with it (FIXV05).
  */
-export async function reviewItemServable(client: Pool | PoolClient, input: Omit<AdministrationInput, 'accountId' | 'commandId' | 'review'> & { sessionId: string; maxDurationSeconds: number }): Promise<boolean> {
-  const { maxDurationSeconds, ...request } = input;
-  const decided = await decideAdministration(client, { ...request, review: { maxDurationSeconds } });
+export async function reviewItemServable(client: Pool | PoolClient, input: Omit<AdministrationInput, 'accountId' | 'commandId' | 'review'> & { sessionId: string; maxDurationSeconds: number; targetRevision: string }): Promise<boolean> {
+  const { maxDurationSeconds, targetRevision, ...request } = input;
+  const decided = await decideAdministration(client, { ...request, review: { maxDurationSeconds, targetRevision } });
   return !decided.conflict && decided.decision.status === 'selected';
 }
 

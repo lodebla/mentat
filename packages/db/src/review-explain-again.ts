@@ -72,7 +72,7 @@ export async function reviewExplainAgain(client: Queryable, review: ReviewProgre
   const sessionId = review.session_id;
   if (review.status !== 'started' || !sessionId || await reviewTrialOpen(client, sessionId)) return null;
   const next = await firstServedItem(client, review, sessionId, Number(review.position), async (item, remainingSeconds) =>
-    await reviewItemServable(client, { projectId: review.project_id, targetId: item.targetId, level: item.level, now, sessionId, maxDurationSeconds: remainingSeconds }) ? item : null);
+    await reviewItemServable(client, { projectId: review.project_id, targetId: item.targetId, level: item.level, now, sessionId, maxDurationSeconds: remainingSeconds, targetRevision: item.targetRevision }) ? item : null);
   return next ? reviewItemExplainAgain(client, review.project_id, next.value, now) : null;
 }
 
