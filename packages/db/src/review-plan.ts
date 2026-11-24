@@ -147,8 +147,8 @@ async function heldReviewTargets(client: Queryable, accountId: string, planDay: 
  * a review now, servable or not. A target a review session of the day still holds is left to it; with `heldBy: 'ordinary'` only the
  * ordinary review's holds are, so a review a quick session or a continuation left halfway still counts as one to do (the reminder).
  * With `dayOrder` the queue keeps the order of the day's plan: on the day of a return (V07) it is sampled and ordered as the return's,
- * so the quick session starts where the plan does; on the days a return's distribution covers (V09) it leaves out the residual reviews
- * not yet due by it and puts the priority concepts first.
+ * so the quick session starts where the plan does; on the days of a return's distribution (V09) the priority concepts come first. The
+ * distribution moves the plan only: what it places on later days, or beyond the horizon, stays in this queue.
  */
 export async function readReviewQueue(client: Queryable, accountId: string, now: Date, heldBy: 'any' | 'ordinary' = 'any', dayOrder = false): Promise<{ items: readonly ReviewPlanItem[]; need: readonly ReviewNeedFact[]; firstLiveProjectId: string | null }> {
   const { planDay } = reviewPlanDay(now, null);
@@ -161,8 +161,7 @@ export async function readReviewQueue(client: Queryable, accountId: string, now:
     if (await isProjectArchived(client, id)) continue;
     firstLiveProjectId ??= id;
     for (const candidate of await projectCandidates(client, id, now)) {
-      const key = `${id}\u0000${candidate.targetId}`;
-      if (!held.has(key) && !distribution?.onDay.held.has(key)) candidates.push(candidate);
+      if (!held.has(`${id}\u0000${candidate.targetId}`)) candidates.push(candidate);
     }
   }
   const reentry = dayOrder ? await recordedDayReentry(client, accountId, planDay) : null;
