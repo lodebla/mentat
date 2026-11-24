@@ -10,6 +10,7 @@ import { ExercisePanel } from './exercise-panel';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePreparationStatus } from './exercise-preparation-status';
 import { TestOutPanel } from './assessment-panels';
+import { ReturnPlanPrompt, useReturnPlanGate } from './return-plan';
 import { ConceptCodeRefs } from './concept-code-refs';
 import { LeaveExerciseDialog } from './leave-exercise-dialog';
 
@@ -109,6 +110,8 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
   const [nextStatus, setNextStatus] = useState({ busy: false, message: '' });
   const nextCommand = useRef<NextNodeRequest>(undefined);
   const inNextChoice = view === 'next' || (origin === 'next' && (view === 'map' || (view === 'detail' && detailBack === 'map')));
+  // V10: the «se… allora» box of the study session on screen; the Tutor's first turn waits for it when it is due.
+  const returnPlan = useReturnPlanGate(client, (view === 'study' || inNextChoice) && !away ? snapshot.focus.activeSessionId ?? null : null);
   useEffect(() => { if (view !== 'project' && dialog.current && !dialog.current.open) dialog.current.showModal(); }, [view]);
   useEffect(() => { setSelected(initial); }, [initial]);
   useEffect(() => {
@@ -273,6 +276,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
         {activeTitle && <p data-testid="study-active-node">Nodo attivo: {activeTitle}</p>}
         {nextStatus.message && <p role="status">{nextStatus.message}</p>}
         <div className="roadmap-study"><section>
+          {!away && <ReturnPlanPrompt client={client} gate={returnPlan} />}
           {nextStep && <section aria-label="Passo proposto">
             <p role="status">{nextStep.kind === 'review' ? 'Hai review in scadenza nel budget di oggi.'
               : nextStep.kind === 'optional_recap' ? 'Se vuoi, puoi chiedere al Tutor un breve ripasso prima di proseguire.'
@@ -280,7 +284,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
             {nextStep.kind === 'review' && <button type="button" disabled={nextStatus.busy} onClick={() => void showReview()}>Vedi le review di oggi</button>}
             {(nextStep.kind === 'recommended_nodes' || nextStep.kind === 'choose_node') && <button type="button" disabled={nextStatus.busy} onClick={() => void requestNext()}>Scegli un nodo</button>}
           </section>}
-          <TutorConversation key={away?.sessionId ?? snapshot.focus.activeSessionId ?? ''} snapshot={snapshot} provisionals={provisionals} away={away} onFollow={onFollow} />
+          <TutorConversation key={away?.sessionId ?? snapshot.focus.activeSessionId ?? ''} snapshot={snapshot} provisionals={provisionals} away={away} onFollow={onFollow} holdStart={returnPlan.holdTutor} />
           {proposal.targets.filter((target) => target.conceptId === active).map((target) => <div key={target.id}>{([1, 2, 3] as const).map((level) => <ExercisePreparationStatus key={level} snapshot={snapshot} targetId={target.id} level={level} client={client} onReload={onReload} />)}</div>)}
           <RoadmapPatchCard snapshot={snapshot} client={client} onReload={onReload} />
           <button type="button" onClick={() => openMap('study')}>Percorso</button>

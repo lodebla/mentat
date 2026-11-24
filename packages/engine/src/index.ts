@@ -263,7 +263,7 @@ export type {
   TutorTurnState,
 } from './tutor-turn';
 export { isExplicitNextNodeRequest, isExplicitSessionChangeRequest, recommendedNextNodes } from './tutor-next';
-export { decideReminder, DEFAULT_REMINDER_LIMITS, reminderMessage } from './reminders';
+export { decideReminder, DEFAULT_REMINDER_LIMITS, reminderMessage, returnPlanSentence } from './reminders';
 export type { ReminderChannel, ReminderDecision, ReminderInput, ReminderLimits, ReminderMessageInput } from './reminders';
 export { aggregateCosts, costOfInvocation } from './invocation-cost';
 export type { CatalogPrice, CostAggregate, CostProvenance, InvocationCost, InvocationCostInput, TokenUsage } from './invocation-cost';
@@ -292,3 +292,5 @@ export { isMinorBirthYear, telemetryConsent } from './telemetry-consent';
 export type { TelemetryConsent, TelemetryConsentInput, TelemetryDecisionState } from './telemetry-consent';
 export { minimizePersonalData, minimizePersonalDataIn } from './personal-data';
 export type { PersonalDataOptions } from './personal-data';
+export { QUALITY_RECORD_KINDS, integerRevision, qualityReport } from './quality-telemetry';
+export type { QualityFact, QualityItem, QualityRecord, QualityRecordKind, QualityReport, QualityReportInput, QualityTarget } from './quality-telemetry';

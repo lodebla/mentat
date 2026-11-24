@@ -13,14 +13,14 @@ interface PreparationRow {
 
 const keyOf = (row: { target_id: string; target_revision: string; level: number; band: unknown }) => JSON.stringify([row.target_id, row.target_revision, row.level, row.band]);
 
-interface ErrorEvidence { readonly itemId: string; readonly targetId: string; readonly targetRevision: string; readonly answeredAt: number }
+export interface ErrorEvidence { readonly itemId: string; readonly targetId: string; readonly targetRevision: string; readonly answeredAt: number }
 
 /**
  * The openings on the learner's request that followed an error on each item. A grant records the prerequisite targets (and revisions) it was asked on and when it was
  * granted; what it follows are the valid, non-pass evidences of those targets answered by then, on whichever item. The evidences it cites as support are not the measure: the
  * producer cites the first valid attempt of each target, which can be a pass at a lower level followed by the errors that made the learner ask. One grant counts once for an item.
  */
-async function requestedOpeningsAfterErrors(client: PoolClient, projectId: string, errors: readonly ErrorEvidence[]): Promise<Map<string, number>> {
+export async function requestedOpeningsAfterErrors(client: PoolClient, projectId: string, errors: readonly ErrorEvidence[]): Promise<Map<string, number>> {
   const grants = await client.query<{ fact: { grantedAt?: string; scope?: { prerequisiteTargetRevisions?: { targetId: string; revision: string }[] } } }>(
     `SELECT fact FROM learning_concessions WHERE project_id = $1 AND fact_type = 'RelaxedUnlock' AND fact->>'reason' = 'learner_request'`, [projectId]);
   const counts = new Map<string, number>();
