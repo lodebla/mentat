@@ -405,7 +405,7 @@ export async function eraseQualityAggregates(client: PoolClient, input: { readon
      WHERE id IN (SELECT report_id FROM quality_telemetry_sources WHERE project_id = ANY($1::uuid[]) AND report_id IS NOT NULL)`,
     [input.projectIds, input.now]);
   await client.query(
-    `DELETE FROM quality_telemetry_sources s WHERE s.project_id = ANY($1::uuid[]) AND s.state <> 'reserved' AND ($2::boolean OR NOT ${SOURCE_EXISTS})`,
+    `DELETE FROM quality_telemetry_sources s WHERE s.project_id = ANY($1::uuid[]) AND ($2::boolean OR NOT ${SOURCE_EXISTS})`,
     [input.projectIds, input.wholeProject]);
   if (input.wholeProject) {
     await client.query('DELETE FROM quality_sensitive_projects WHERE project_id = ANY($1::uuid[])', [input.projectIds]);
