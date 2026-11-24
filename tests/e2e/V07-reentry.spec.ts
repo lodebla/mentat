@@ -125,6 +125,7 @@ test('after a pause «Oggi» offers an ordinary review that starts from what Joi
     const group = today.getByRole('list', { name: 'Piano di oggi per progetto' }).getByRole('listitem');
     await expect(group).toHaveCount(1);
     await expect(group).toContainText('Review · SQL ripasso · 2 concetti · ~2 min');
+    await expect(group).toContainText('2 review');
     await expect(group.getByText('Partendo da ciò che serve per Join.', { exact: true })).toBeVisible();
     // An ordinary card: no label of its own, nothing about the absence, the missed reviews or the days gone.
     await expect(today).not.toContainText(/rientr|assenz|giorni|pers[ei]|arretrat|debito/i);

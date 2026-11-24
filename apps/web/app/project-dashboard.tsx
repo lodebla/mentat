@@ -885,8 +885,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       {account.isAdmin && <p><a href="/admin">Amministrazione</a></p>}
       <TodayPlan client={client} projects={projects} snapshots={projectSnapshots} onStarted={startedFromToday}
         notNow={notNow} onNotNow={(key) => setNotNow((current) => new Set(current).add(key))}
-        onResumeStudy={(projectId, nodeId, sessionId) => {
-          void changeFocus(projectId, nodeId, sessionId).then(() => { window.location.hash = `project-${projectId}`; });
+        onResumeStudy={(projectId, nodeId, sessionId, onResumed) => {
+          // The project is shown only once the change is confirmed (also after «Non lo so» in the window of an open exercise).
+          void changeFocus(projectId, nodeId, sessionId, undefined, undefined, undefined, () => { window.location.hash = `project-${projectId}`; onResumed(); });
         }} />
 
       {testerView && (

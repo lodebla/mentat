@@ -17,6 +17,19 @@ function remainingMinutes(review: ReviewSessionView): number {
   return Math.max(1, Math.ceil(seconds / 60));
 }
 
+const conceptList = (titles: readonly string[]): string => (titles.length === 1 ? titles[0]! : `${titles.slice(0, -1).join(', ')} e ${titles.at(-1)!}`);
+
+/**
+ * V11: what the learner is told of the other reviews of a return once its samples are graded (V09): those placed within the horizon
+ * come «nei prossimi giorni», those beyond it stay in the queue. Never a concept declared remembered on the strength of a sample.
+ */
+export function distributionSentences(comingTitles: readonly string[], deferredTitles: readonly string[]): string[] {
+  return [
+    ...(comingTitles.length > 0 ? [`Le altre review di ${conceptList(comingTitles)} arrivano nei prossimi giorni, nel tempo che hai scelto per le review.`] : []),
+    ...(deferredTitles.length > 0 ? [`Altre review di ${conceptList(deferredTitles)} restano in coda e tornano quando c’è posto nel tempo per le review.`] : []),
+  ];
+}
+
 function refusal(error: unknown): { readonly code: string; readonly conflictType: string | null; readonly factId: string | null } | null {
   if (!(error instanceof MentatApiError)) return null;
   const details = (error.details ?? {}) as { conflictType?: unknown; factId?: unknown };
@@ -217,14 +230,13 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
       </button>
       {openExerciseId && <button type="button" disabled={busy} onClick={() => start(openExerciseId)}>Rispondo «Non lo so» e inizio la review</button>}
     </> : null;
+    // V11: the other reviews of a return's concepts, spread by the graded samples (V09), said in words.
+    const distributed = plan?.distributedReviews.find((entry) => entry.projectId === projectId);
+    const distribution = distributed ? distributionSentences(distributed.conceptIds.map(title), distributed.deferredConceptIds.map(title)) : [];
     if (shown?.kind === 'summary') {
       const summary = shown.review;
       const group = (state: string) => summary.items.filter((item) => item.state === state);
       const groups = [['Verificati', group('verified')], ['Non misurati', group('not_measured')], ['Non fatti', group('not_done')]] as const;
-      // V11: after the samples of a return, the other reviews of their concepts come on the next days (V09): said in words, never as a
-      // concept remembered on the strength of a sample.
-      const distributed = summary.mode === 'ordinary' ? plan?.distributedReviews.find((entry) => entry.projectId === projectId) : undefined;
-      const distributedTitles = distributed?.conceptIds.map(title) ?? [];
       body = <>
         <section aria-label="Review di oggi fatte">
           <h3>Review di oggi fatte</h3>
@@ -233,9 +245,7 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
             <ul aria-label={label}>{items.map((item) => <li key={item.targetId}>{statement(item.targetId)}</li>)}</ul>
           </div>)}
           {group('verified').length === 0 && <p>Nessun obiettivo verificato in questa review.</p>}
-          {distributedTitles.length > 0 && (
-            <p>{`Le altre review di ${distributedTitles.length === 1 ? distributedTitles[0] : `${distributedTitles.slice(0, -1).join(', ')} e ${distributedTitles.at(-1)}`} arrivano nei prossimi giorni, nel tempo che hai scelto per le review.`}</p>
-          )}
+          {summary.mode === 'ordinary' && distribution.map((sentence) => <p key={sentence}>{sentence}</p>)}
           <p id={`review-more-note-${projectId}`}>Ripassare ancora supera il tempo di review di oggi: lo scegli tu, nulla parte da solo.</p>
           <button type="button" disabled={busy} aria-describedby={`review-more-note-${projectId}`} onClick={() => reviewMore(summary)}>Ripassa ancora</button>
           {activeReview?.resumeSession && (
@@ -248,6 +258,10 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
       body = planStart;
     } else if (proposal?.status === 'completed') {
       body = <p>Review di oggi fatte.</p>;
+    }
+    // A sample graded late, on a day after the return's (after a Reviewer failure): the words come on the day of the distribution.
+    if (shown?.kind !== 'summary' && !plan?.reentry && distribution.length > 0) {
+      body = <>{body}{distribution.map((sentence) => <p key={sentence}>{sentence}</p>)}</>;
     }
   }
   if (!body && !message) return null;

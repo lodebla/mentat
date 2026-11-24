@@ -160,11 +160,16 @@ export const ReviewPlanViewSchema = Type.Object({
   /** V10: the learner's saved «se… allora» plan, shown in one line with «Modifica»; null when there is none (also after «Non ora»). */
   returnPlan: Type.Union([Type.Object({ text: Type.String({ minLength: 1, maxLength: 200 }), updatedAt: IsoDateTime }, { additionalProperties: false }), Type.Null()]),
   /**
-   * V11: on the day of a return, the projects whose other reviews the graded samples spread over the next days (V09, the last
-   * distribution), with the concepts they belong to: what the closing card of the review says in words. Empty on every other day and
-   * before any sample is graded. Nothing here counts days, missed reviews or a backlog.
+   * V11: the projects whose other reviews the last distribution of the learner's latest return (V09) spreads, with the concepts placed
+   * within the horizon («nei prossimi giorni») apart from those left in the queue beyond it: what the review says in words. Present on
+   * the day of the return and on the day a late grade distributes them; empty otherwise. Nothing here counts days, missed reviews or a
+   * backlog.
    */
-  distributedReviews: Type.Array(Type.Object({ projectId: Uuid, conceptIds: Type.Array(Type.String({ minLength: 1 })) }, { additionalProperties: false })),
+  distributedReviews: Type.Array(Type.Object({
+    projectId: Uuid,
+    conceptIds: Type.Array(Type.String({ minLength: 1 })),
+    deferredConceptIds: Type.Array(Type.String({ minLength: 1 })),
+  }, { additionalProperties: false })),
 }, { additionalProperties: false });
 
 export const SetReviewDurationRequestSchema = Type.Object({
