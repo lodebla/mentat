@@ -1,8 +1,8 @@
 import { Value } from '@sinclair/typebox/value';
 import { GitCredentialRequestSchema } from '@mentat/contract';
-import { appendProjectEvent } from '@mentat/db';
+import { appendProjectEvent, isProjectArchived } from '@mentat/db';
 import { credentialErrorResponse, credentialRouteContext } from '../../../../src/lib/credentials';
-import { jsonResponse, readJson } from '../../../../src/lib/http';
+import { jsonResponse, projectArchivedResponse, readJson } from '../../../../src/lib/http';
 import { readProjectSnapshot } from '../../../../src/lib/projects';
 
 export const runtime = 'nodejs';
@@ -50,6 +50,10 @@ export async function PUT(request: Request): Promise<Response> {
     if (!project.rowCount) {
       await client.query('ROLLBACK');
       return jsonResponse({ error: 'not_found', message: 'Git source not found.' }, 404);
+    }
+    if (await isProjectArchived(client, source.project_id)) {
+      await client.query('ROLLBACK');
+      return projectArchivedResponse(source.project_id);
     }
     const credential = await context.runtime.vault.store({
       ownerKind: 'account', kind: 'git_token', accountId: context.session.accountId,

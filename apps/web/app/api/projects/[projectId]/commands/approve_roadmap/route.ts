@@ -1,9 +1,9 @@
 import { Value } from '@sinclair/typebox/value';
 import { ApproveRoadmapRequestSchema, type CompletedReceipt } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, createRepositoryReader, offerPretestInTransaction } from '@mentat/db';
+import { appendProjectEvent, canonicalJson, createRepositoryReader, isProjectArchived, offerPretestInTransaction } from '@mentat/db';
 import { validateRoadmap } from '@mentat/engine';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
-import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
+import { errorResponse, jsonResponse, projectArchivedResponse, readJson } from '../../../../../../src/lib/http';
 import { getRuntime } from '../../../../../../src/lib/runtime';
 import { readProjectSnapshot } from '../../../../../../src/lib/projects';
 
@@ -27,6 +27,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify([session.accountId, input.commandId])]);
     const project = await client.query('SELECT id FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [projectId, session.accountId]);
     if (!project.rowCount) { await client.query('ROLLBACK'); return errorResponse('not_found', 'Project not found.', 404); }
+    if (await isProjectArchived(client, projectId)) { await client.query('ROLLBACK'); return projectArchivedResponse(projectId); }
     const prior = await client.query<{ command_type: string; project_id: string; payload: unknown; receipt: unknown }>('SELECT command_type, project_id, payload, receipt FROM commands WHERE account_id = $1 AND command_id = $2', [session.accountId, input.commandId]);
     if (prior.rows[0]) {
       await client.query('ROLLBACK');

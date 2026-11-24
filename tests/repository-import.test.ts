@@ -491,7 +491,7 @@ describe('repository import public API', () => {
     await client.archiveProject(archivedEmpty.projectId, { commandId: newCommandId() });
     await expect(client.importRepository(archivedEmpty.projectId, {
       commandId: newCommandId(), url: repositoryUrl,
-    })).rejects.toMatchObject({ status: 404 });
+    })).rejects.toMatchObject({ status: 409, details: { conflictType: 'project_archived' } });
     const archivedHistory = await client.getProjectEventHistory(createReceipt.projectId, undefined, 50, { includeArchived: true });
     expect(archivedHistory.events.find((event) => event.type === 'project_archived')).toMatchObject({
       data: {

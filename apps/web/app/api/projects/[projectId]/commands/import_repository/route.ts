@@ -4,9 +4,9 @@ import {
   type AcceptedReceipt,
   type ProjectSnapshot,
 } from '@mentat/contract';
-import { canonicalJson, readObjectLifecycleEvent, repositoryImportWorkType } from '@mentat/db';
+import { canonicalJson, isProjectArchived, repositoryImportWorkType } from '@mentat/db';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
-import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
+import { errorResponse, jsonResponse, projectArchivedResponse, readJson } from '../../../../../../src/lib/http';
 import { enqueueWork, getRuntime } from '../../../../../../src/lib/runtime';
 import { normalizeRepositorySource, recordAcceptedRepositoryImport } from '../../../../../../src/lib/repository-import-command';
 
@@ -90,12 +90,9 @@ export async function POST(
       await poolClient.query('ROLLBACK');
       return errorResponse('not_found', 'Project not found.', 404);
     }
-    const lifecycle = await readObjectLifecycleEvent(poolClient, {
-      projectId, objectType: 'project', objectId: projectId,
-    });
-    if (lifecycle?.transition === 'archived') {
+    if (await isProjectArchived(poolClient, projectId)) {
       await poolClient.query('ROLLBACK');
-      return errorResponse('not_found', 'Project not found.', 404);
+      return projectArchivedResponse(projectId);
     }
     if (project.status !== 'ready') {
       await poolClient.query('ROLLBACK');
