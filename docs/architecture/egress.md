@@ -15,7 +15,8 @@ Unico modulo per ogni connessione verso indirizzi scelti da un modello o da un l
 - `classifyAddress(ip)`: ammette solo unicast globale. Blocca gli intervalli a uso speciale IANA (loopback, privati, link-local e `169.254.169.254`, CGNAT, documentazione, benchmark, multicast, riservati; in IPv6 tutto ciò che è fuori da `2000::/3` più i blocchi speciali interni) e controlla l'IPv4 contenuto in indirizzi mappati (`::ffff:0:0/96`), NAT64 (`64:ff9b::/96`) e 6to4 (`2002::/16`).
 - `approveUrl(url, options)`: solo `https`, niente credenziali, porta ammessa (default solo 443), policy di host del consumatore, IP letterali normalizzati (decimali, esadecimali, ottali, abbreviati) e **tutti** gli A/AAAA verificati: un solo indirizzo bloccato rifiuta l'host. Restituisce gli IP verificati.
 - `egressGet(url, request)`: GET all'IP verificato con TLS sul nome (nessuna seconda risoluzione, nessun agent o proxy), redirect seguiti a mano fino a 3, ciascuno con `approveUrl` da capo; `https → http` rifiutato. Rimuove `Cookie`/`Referer`, `User-Agent` fisso `Mentat`. Il corpo è lo stream grezzo.
-- Errori: `EgressError` con `code` stabile, `url` e, per i redirect, `location`.
+- Più indirizzi verificati per lo stesso host: `egressRequest` li prova in ordine. Con `addressFallback: 'any_error'` (default, richieste idempotenti come i dati dei grafici) passa al successivo dopo qualunque errore; con `'before_connection'` solo finché nessuna connessione TLS è stata stabilita, così una richiesta da non ripetere non parte mai due volte.
+- Errori: `EgressError` con `code` stabile, `url` e, per i redirect, `location`; un `connect_failed` porta la causa e `connected` (se una connessione è stata stabilita, la richiesta può essere arrivata).
 
 ## Cosa resta al consumatore
 
@@ -35,7 +36,7 @@ Unico modulo per ogni connessione verso indirizzi scelti da un modello o da un l
 ## Notifiche push (V08, FIXV08)
 
 - L'endpoint di una sottoscrizione push lo sceglie il browser del learner. `approvePushEndpoint` lo controlla alla registrazione (comando `set_push_subscription`, nel web) e il worker consegna solo con `egressRequest` POST (`apps/worker/src/web-push.ts`): `https`, porta 443, indirizzi pubblici, IP fissato. `pushEndpointPolicy` rifiuta ogni redirect (un servizio push non ne fa: l'autorizzazione VAPID non arriva mai a un altro host) e, se `MENTAT_PUSH_ENDPOINT_ORIGINS` è configurata, le origini non elencate.
-- Un `connect_failed` porta la causa (`cause.code`): connessione rifiutata o rete irraggiungibile vogliono dire che la richiesta non è partita.
+- Il worker push usa `addressFallback: 'before_connection'`: una notifica già partita su un indirizzo non si ripete su un altro dello stesso servizio. È un fallimento certo solo un `connect_failed` con `connected: false` e causa di connessione (rifiutata, rete o host irraggiungibili); ogni altro errore dopo una connessione resta incerto.
 
 ## Test
 
