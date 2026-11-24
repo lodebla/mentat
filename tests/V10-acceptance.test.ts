@@ -3,13 +3,23 @@
 //
 // API ipotizzate:
 // - GET /api/account/return-plan → { prompt: boolean, decision: 'saved' | 'declined' | null, returnPlan: { text, updatedAt } | null };
-//   `prompt` vale true dal primo activate_session di studio (in qualunque progetto) finché il learner non sceglie;
+//   `prompt` vale true dal primo activate_session di studio (in qualunque progetto) finché il riquadro non viene mostrato una volta
+//   o il learner sceglie;
+// - POST /api/commands/present_return_plan { commandId }: il riquadro è sullo schermo, la sua unica presentazione è registrata;
 // - POST /api/commands/save_return_plan { commandId, text, reminder? } (text = il completamento di «Quando ___, faccio le review»;
 //   reminder = { enabled, channel, localTime, timeZone? } passato al servizio di set_reminder_preferences, tutto o niente);
 //   lo stesso comando fa «Modifica» da «Oggi» e dalle impostazioni, anche dopo «Non ora»;
 // - POST /api/commands/decline_return_plan { commandId } («Non ora»);
 // - GET /api/review-plan espone la riga di «Oggi» come `returnPlan: { text } | null`.
-// Esempi cliccabili, tastiera e lettore di schermo restano al flusso Playwright.
+// Esempi cliccabili, tastiera, lettore di schermo e il Tutor che aspetta la scelta restano al flusso Playwright.
+//
+// Modifiche dell'implementer (V10, revisione):
+// - «una sola volta» (spec): il commento diceva «finché il learner non sceglie»; ora il riquadro mostrato una volta non torna, anche
+//   senza scelta. Il test 1 registra la presentazione dopo il primo «Parti da qui» e controlla che `prompt` torni false con
+//   `decision` null; il test 2 fa lo stesso prima dei due «Non ora», che restano accettati sul riquadro già mostrato.
+// - asserzioni rese discriminanti: codice d'errore `channel_unavailable` del salvataggio rifiutato, preferenze identiche a prima
+//   (non solo `enabled`), ricevute di «Non ora» e del salvataggio dalle impostazioni con `reminder: null`.
+// - i log non contengono il piano né la sua modifica.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
@@ -269,17 +279,25 @@ describe('V10 acceptance: il piano «se… allora» si chiede una sola volta e s
     // Al primo «Parti da qui» compare, prima del primo turno del Tutor.
     await startStudy(projectId);
     expect(await returnPlanView()).toEqual({ prompt: true, decision: null, returnPlan: null });
+    // Via API il Tutor non parte da solo: che il primo turno aspetti la scelta lo prova tests/e2e/V10-return-plan.spec.ts.
     expect(((await client.getProject(projectId)).conversation?.entries ?? []).filter((entry) => entry.author === 'tutor')).toEqual([]);
+    // Il riquadro compare e la presentazione è registrata: non sarà chiesto di nuovo, anche se il learner lascia senza scegliere.
+    const presented = await learnerCommand('present_return_plan', { commandId: newCommandId() });
+    expect(presented.status).toBe(200);
+    expect(await presented.json()).toMatchObject({ status: 'completed', presented: true });
+    expect(await returnPlanView()).toEqual({ prompt: false, decision: null, returnPlan: null });
 
     // Un canale che l'istanza non offre è rifiutato e non si salva nulla, nemmeno il piano.
-    expect((await getJson<ReminderPreferences>('/api/account/reminder-preferences')).availableChannels).toEqual(['email']);
+    const preferencesBefore = await getJson<ReminderPreferences>('/api/account/reminder-preferences');
+    expect(preferencesBefore.availableChannels).toEqual(['email']);
     const refused = await learnerCommand('save_return_plan', {
       commandId: newCommandId(), text: PLAN, reminder: { enabled: true, channel: 'push', localTime: '09:00', timeZone: 'Europe/Rome' },
     });
     expect(refused.status).toBeGreaterThanOrEqual(400);
     expect(refused.status).toBeLessThan(500);
-    expect(await returnPlanView()).toEqual({ prompt: true, decision: null, returnPlan: null });
-    expect((await getJson<ReminderPreferences>('/api/account/reminder-preferences')).enabled).toBe(false);
+    expect(await refused.json()).toMatchObject({ error: 'channel_unavailable' });
+    expect(await returnPlanView()).toEqual({ prompt: false, decision: null, returnPlan: null });
+    expect(await getJson<ReminderPreferences>('/api/account/reminder-preferences')).toEqual(preferencesBefore);
 
     // «Salva» con «Ricordamelo alle 09:00» via email: piano e promemoria insieme, idempotente.
     const save = { commandId: newCommandId(), text: PLAN, reminder: { enabled: true, channel: 'email', localTime: '09:00', timeZone: 'Europe/Rome' } };
@@ -310,6 +328,7 @@ describe('V10 acceptance: il piano «se… allora» si chiede una sola volta e s
     await expect.poll(() => smtp!.messages.length, { timeout: 30_000 }).toBe(2);
     expect(smtp.messages[1]).toContain(NEW_PLAN);
     expect(smtp.messages[1]).not.toContain(PLAN);
+    // Già consegnato: la modifica non lo tocca (documentale: la cattura SMTP non può cambiare).
     expect(smtp.messages[0]).toBe(firstReminder);
     // The plan is the learner's own text: it reaches the reminders, never a log.
     expect(environment!.logs).not.toContain(PLAN);
@@ -324,6 +343,10 @@ describe('V10 acceptance: il piano «se… allora» si chiede una sola volta e s
 
     await startStudy(first);
     expect((await returnPlanView()).prompt).toBe(true);
+    // Il riquadro è mostrato (una volta), poi due schede premono «Non ora».
+    expect((await learnerCommand('present_return_plan', { commandId: newCommandId() })).status).toBe(200);
+    expect(await returnPlanView()).toEqual({ prompt: false, decision: null, returnPlan: null });
+    const preferencesBefore = await getJson<ReminderPreferences>('/api/account/reminder-preferences');
 
     // Due schede premono «Non ora» insieme; il retry dello stesso comando ripete la ricevuta.
     const decline = { commandId: newCommandId() };
@@ -334,11 +357,12 @@ describe('V10 acceptance: il piano «se… allora» si chiede una sola volta e s
     expect(one.status).toBeLessThan(300);
     expect(other.status < 300 || other.status === 409).toBe(true);
     const declineReceipt = await one.json() as unknown;
+    expect(declineReceipt).toMatchObject({ status: 'completed', decision: 'declined', reminder: null });
     expect(await (await learnerCommand('decline_return_plan', decline)).json()).toEqual(declineReceipt);
     const declined = await returnPlanView();
     expect(declined).toEqual({ prompt: false, decision: 'declined', returnPlan: null });
     expect((await getJson<TodayPlan>('/api/review-plan')).returnPlan ?? null).toBeNull();
-    expect((await getJson<ReminderPreferences>('/api/account/reminder-preferences')).enabled).toBe(false);
+    expect(await getJson<ReminderPreferences>('/api/account/reminder-preferences')).toEqual(preferencesBefore);
 
     // Un messaggio in chat non crea il piano.
     const session = await client.getProject(first);
@@ -364,8 +388,9 @@ describe('V10 acceptance: il piano «se… allora» si chiede una sola volta e s
     // Dalle impostazioni il learner può comunque salvarlo più tardi; compare in «Oggi».
     const later = await learnerCommand('save_return_plan', { commandId: newCommandId(), text: PLAN }, otherJar);
     expect(later.status).toBeLessThan(300);
+    expect(await later.json()).toMatchObject({ status: 'completed', decision: 'saved', reminder: null });
     expect(await returnPlanView()).toMatchObject({ prompt: false, decision: 'saved', returnPlan: { text: PLAN } });
     expect((await getJson<TodayPlan>('/api/review-plan')).returnPlan).toMatchObject({ text: PLAN });
-    expect((await getJson<ReminderPreferences>('/api/account/reminder-preferences')).enabled).toBe(false);
+    expect(await getJson<ReminderPreferences>('/api/account/reminder-preferences')).toEqual(preferencesBefore);
   }, 900_000);
 });

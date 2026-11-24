@@ -29,8 +29,23 @@ function usePendingCommand() {
   }).current;
 }
 
+/** The refusal in the interface's language: the server's messages are for API clients. */
 function failure(error: unknown, fallback: string): string {
-  return error instanceof MentatApiError ? error.message : fallback;
+  if (!(error instanceof MentatApiError)) return fallback;
+  switch (error.code) {
+    case 'invalid_request':
+      return `Scrivi il piano in 1–${MAX_LENGTH} caratteri, senza caratteri di controllo.`;
+    case 'channel_unavailable':
+      return 'Il canale scelto per il promemoria non è più disponibile: niente è stato salvato.';
+    case 'command_id_reused':
+      return 'Questa richiesta era già stata usata per un piano diverso: niente è cambiato, premi di nuovo per inviarla.';
+    case 'account_deactivated':
+      return 'Questo account è disattivato.';
+    case 'password_change_required':
+      return 'Scegli una nuova password prima di continuare.';
+    default:
+      return fallback;
+  }
 }
 
 /** The sentence «Quando ___, faccio le review» with the learner's completion in place of the blank. */
@@ -55,16 +70,54 @@ function PlanField({ id, value, disabled, onChange, inputRef }: {
   );
 }
 
+type GateStatus = 'checking' | 'due' | 'answered' | 'clear';
+
+/** Whether the «se… allora» box belongs to the study session on screen, and whether the Tutor's first turn waits for it. */
+export interface ReturnPlanGate {
+  readonly status: GateStatus | null;
+  /** The Tutor starts only once the box is known not to be due, or the learner chose «Salva» or «Non ora». */
+  readonly holdTutor: boolean;
+  readonly answer: () => void;
+}
+
+/**
+ * The box's place at the start of a study session. When the session opens, the server says whether the question is due; if it is, the
+ * box is shown, its one presentation recorded, and the Tutor's first turn waits for «Salva» or «Non ora». A learner who leaves without
+ * choosing finds no box anywhere afterwards (another session, project, tab or a reload): the next session starts with the Tutor. When
+ * the server cannot be read, the Tutor starts: the plan is never imposed.
+ */
+export function useReturnPlanGate(client: MentatClient, sessionId: string | null): ReturnPlanGate {
+  const [state, setState] = useState<{ readonly sessionId: string; readonly status: GateStatus } | null>(null);
+  const stateSession = state?.sessionId ?? null;
+  const stateStatus = state?.status ?? null;
+  useEffect(() => {
+    // A session after the first one seen here: the box was shown or answered there, or was not due.
+    if (sessionId !== null && stateSession !== sessionId) setState({ sessionId, status: stateSession === null ? 'checking' : 'clear' });
+  }, [sessionId, stateSession]);
+  useEffect(() => {
+    if (stateStatus !== 'checking' || stateSession === null) return;
+    let live = true;
+    const settle = (status: GateStatus) => setState((previous) => (previous?.sessionId === stateSession && previous.status === 'checking' ? { sessionId: stateSession, status } : previous));
+    client.getReturnPlan().then((view) => {
+      if (!live) return;
+      settle(view.prompt ? 'due' : 'clear');
+      if (view.prompt) void client.presentReturnPlan({ commandId: newCommandId() }).catch(() => undefined);
+    }, () => { if (live) settle('clear'); });
+    return () => { live = false; };
+  }, [client, stateSession, stateStatus]);
+  const status = sessionId !== null && stateSession === sessionId ? stateStatus : null;
+  const answer = useCallback(() => setState((previous) => (previous ? { ...previous, status: 'answered' } : previous)), []);
+  return { status, holdTutor: sessionId !== null && status !== 'answered' && status !== 'clear', answer };
+}
+
 /**
  * V10, the «se… allora» box at the start of the learner's first study session: the field «Quando ___, faccio le review», two examples
- * that fill it, the optional «Ricordamelo alle [ora]» (off by default, one available channel), «Salva» and «Non ora». It is shown while
- * the server says the question is due (from the first study session, in any project, until a choice) and never again after one, in any
- * project or browser. It never blocks the Tutor, and nothing written in the chat becomes the plan.
+ * that fill it, the optional «Ricordamelo alle [ora]» (off by default, one available channel), «Salva» and «Non ora». It is shown once,
+ * when the gate finds the question due, and the Tutor's first turn waits for the choice. Nothing written in the chat becomes the plan.
  */
-export function ReturnPlanPrompt({ client }: { client: MentatClient }) {
+export function ReturnPlanPrompt({ client, gate }: { client: MentatClient; gate: ReturnPlanGate }) {
   const fieldId = useId();
   const field = useRef<HTMLInputElement>(null);
-  const [view, setView] = useState<ReturnPlanView | null>(null);
   const [preferences, setPreferences] = useState<ReminderPreferencesView | null>(null);
   const [text, setText] = useState('');
   const [remind, setRemind] = useState(false);
@@ -72,20 +125,24 @@ export function ReturnPlanPrompt({ client }: { client: MentatClient }) {
   const [channel, setChannel] = useState<ReminderChannel | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [done, setDone] = useState(false);
   const pending = usePendingCommand();
+  const prompt = gate.status === 'due';
+  const { answer } = gate;
 
-  const load = useCallback(() => {
-    void client.getReturnPlan().then(setView).catch(() => undefined);
-  }, [client]);
-  useEffect(load, [load]);
-  // Another tab or browser may answer meanwhile: the box follows the server when the page turns visible again.
+  // Another tab or browser may answer meanwhile: when the page turns visible again, its choice stands and the Tutor starts.
   useEffect(() => {
-    const visible = () => { if (document.visibilityState === 'visible') load(); };
+    if (!prompt) return;
+    const visible = () => {
+      if (document.visibilityState !== 'visible') return;
+      void client.getReturnPlan().then((view: ReturnPlanView) => {
+        if (view.decision === null) return;
+        answer();
+        setMessage('La scelta era già stata fatta in un’altra scheda: il piano si cambia da «Oggi» o da Account.');
+      }).catch(() => undefined);
+    };
     document.addEventListener('visibilitychange', visible);
     return () => document.removeEventListener('visibilitychange', visible);
-  }, [load]);
-  const prompt = view?.prompt === true;
+  }, [answer, client, prompt]);
   useEffect(() => {
     if (!prompt || preferences) return;
     let active = true;
@@ -100,7 +157,8 @@ export function ReturnPlanPrompt({ client }: { client: MentatClient }) {
     return () => { active = false; };
   }, [client, preferences, prompt]);
 
-  if (!prompt && !done) return null;
+  if (gate.status !== 'due' && gate.status !== 'answered') return null;
+  const done = gate.status === 'answered';
   const available = preferences?.availableChannels ?? [];
 
   function fillExample(example: string) {
@@ -129,9 +187,8 @@ export function ReturnPlanPrompt({ client }: { client: MentatClient }) {
     try {
       await client.saveReturnPlan({ commandId: pending.commandId(`save:${JSON.stringify(input)}`), ...input });
       pending.settle();
-      setDone(true);
+      answer();
       setMessage(`Piano salvato: «${returnPlanSentence(plan)}».${remind && channel ? ` Promemoria attivo alle ${localTime} via ${channelLabels[channel].toLowerCase()}.` : ''} Puoi cambiarlo da «Oggi» o da Account.`);
-      load();
     } catch (error) {
       pending.settle(error);
       setMessage(failure(error, 'Piano non salvato: controlla la connessione e premi di nuovo Salva.'));
@@ -146,16 +203,14 @@ export function ReturnPlanPrompt({ client }: { client: MentatClient }) {
     try {
       await client.declineReturnPlan({ commandId: pending.commandId('decline') });
       pending.settle();
-      setDone(true);
+      answer();
       setMessage('Va bene, non te lo chiederò più. Se cambi idea puoi impostare il piano da Account.');
-      load();
     } catch (error) {
       pending.settle(error);
       if (error instanceof MentatApiError && error.code === 'conflict') {
         // Another tab or browser chose first: its choice stands.
-        setDone(true);
+        answer();
         setMessage('La scelta era già stata fatta in un’altra scheda: il piano si cambia da «Oggi» o da Account.');
-        load();
       } else {
         setMessage(failure(error, 'Scelta non confermata: controlla la connessione e premi di nuovo Non ora.'));
       }

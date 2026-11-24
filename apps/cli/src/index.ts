@@ -364,7 +364,9 @@ async function eraseTarget(args: readonly string[]): Promise<void> {
     try {
       const result = await eraseReturnPlan(database.pool, { accountId: objectId, now: currentTime() });
       if (result === 'not_found') throw new Error('Account not found.');
-      console.log(result === 'erased' ? 'Return plan erased.' : 'Return plan already erased.');
+      // Nothing saved: the learner's state (question asked or not, «Non ora» or no choice) is left exactly as it is.
+      if (result === 'no_plan') throw new Error('Nessun piano «se… allora» salvato per questo account: non c’è nulla da cancellare e lo stato resta invariato.');
+      console.log('Return plan erased.');
     } finally {
       await database.pool.end();
     }

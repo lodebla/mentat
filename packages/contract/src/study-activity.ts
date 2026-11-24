@@ -126,7 +126,7 @@ export const ReturnPlanTextSchema = Type.String({ minLength: 1, maxLength: 200 }
 
 /** V10 `GET /api/account/return-plan`: whether the box is due, the learner's choice and the saved plan. */
 export const ReturnPlanViewSchema = Type.Object({
-  /** True from the first study session, in any project, until the learner chooses «Salva» or «Non ora». */
+  /** True from the first study session, in any project, until the box is shown once or the learner chooses «Salva» or «Non ora». */
   prompt: Type.Boolean(),
   decision: Type.Union([Type.Literal('saved'), Type.Literal('declined'), Type.Null()]),
   returnPlan: Type.Union([Type.Object({ text: ReturnPlanTextSchema, updatedAt: IsoDateTime }, { additionalProperties: false }), Type.Null()]),
@@ -159,6 +159,17 @@ export const ReturnPlanReceiptSchema = Type.Object({
   reminder: Type.Union([ReminderPreferencesReceiptSchema.properties.preferences, Type.Null()]),
 }, { additionalProperties: false });
 
+/** V10 `POST /api/commands/present_return_plan`: the box is on screen; its one presentation is recorded. */
+export const PresentReturnPlanRequestSchema = Type.Object({ commandId: UuidV7 }, { additionalProperties: false });
+
+export const ReturnPlanPresentationReceiptSchema = Type.Object({
+  status: Type.Literal('completed'),
+  commandId: UuidV7,
+  completedAt: IsoDateTime,
+  /** False when the box had been shown or answered already, or is not due. */
+  presented: Type.Boolean(),
+}, { additionalProperties: false });
+
 export type StudyActivityKind = Static<typeof StudyActivityKindSchema>;
 export type StudyActivityRecordedData = Static<typeof StudyActivityRecordedDataSchema>;
 export type StudyActivityView = Static<typeof StudyActivityViewSchema>;
@@ -168,6 +179,8 @@ export type ReturnPlanView = Static<typeof ReturnPlanViewSchema>;
 export type SaveReturnPlanRequest = Static<typeof SaveReturnPlanRequestSchema>;
 export type DeclineReturnPlanRequest = Static<typeof DeclineReturnPlanRequestSchema>;
 export type ReturnPlanReceipt = Static<typeof ReturnPlanReceiptSchema>;
+export type PresentReturnPlanRequest = Static<typeof PresentReturnPlanRequestSchema>;
+export type ReturnPlanPresentationReceipt = Static<typeof ReturnPlanPresentationReceiptSchema>;
 export type SetReminderPreferencesRequest = Static<typeof SetReminderPreferencesRequestSchema>;
 export type ReminderPreferencesReceipt = Static<typeof ReminderPreferencesReceiptSchema>;
 export type AdminDiagnostics = Static<typeof AdminDiagnosticsSchema>;

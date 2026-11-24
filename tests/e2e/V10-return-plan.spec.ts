@@ -2,9 +2,11 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { expect, test } from '@playwright/test';
 
-// V10: at the first study session the «se… allora» box asks once when the learner will review. An example fills the field without
-// saving it; «Salva» keeps the plan; «Oggi» shows it in one line with «Modifica». Keyboard only for the learner's choices; server state
-// first, then the page. The «Non ora» branch and its persistence are covered through the public API (tests/V10-acceptance.test.ts).
+// V10: at the first study session the «se… allora» box asks once when the learner will review, and the Tutor's first turn waits for the
+// choice. An example fills the field without saving it; «Salva» keeps the plan and lets the Tutor start; «Oggi» shows it in one line
+// with «Modifica». Keyboard only for the learner's choices; server state first, then the page. The «Non ora» branch, its persistence and
+// a box left unanswered are covered through the public API (tests/V10-acceptance.test.ts, tests/V10-return-plan.test.ts). This spec
+// is the one the e2e runner leaves without a prepared «Non ora» (packages/testing/src/run-playwright.ts).
 let performanceId = '';
 const provider = createServer((request, response) => {
   let body = '';
@@ -82,11 +84,13 @@ test('the «se… allora» box: an example fills the field, «Salva» keeps the 
   expect(await view()).toEqual({ prompt: false, decision: null, returnPlan: null });
   await expect(page.getByTestId('return-plan-prompt')).toHaveCount(0);
 
-  // «Studia questo nodo»: the first study session asks, at the top of the session.
+  // «Studia questo nodo»: the first study session asks, at the top of the session, and records that it asked.
+  const tutorStarts: string[] = [];
+  page.on('request', (request) => { if (request.url().endsWith('/commands/start_tutor')) tutorStarts.push(request.url()); });
   await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
   const dialog = page.getByRole('dialog', { name: 'Vista del percorso' });
   await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
-  await expect.poll(view).toEqual({ prompt: true, decision: null, returnPlan: null });
+  const conversation = page.getByRole('region', { name: 'Conversazione di studio' });
   const box = dialog.getByTestId('return-plan-prompt');
   await expect(box.getByRole('heading', { name: 'Il tuo piano per le review' })).toBeVisible();
   await expect(box).toContainText('Fra qualche giorno ti proporrò dei ripassi brevi su quello che impari. Quando li farai?');
@@ -100,6 +104,11 @@ test('the «se… allora» box: an example fills the field, «Salva» keeps the 
   await expect(box).toContainText('Il promemoria non è disponibile');
   await expect(box.getByRole('button', { name: 'Salva', exact: true })).toBeVisible();
   await expect(box.getByRole('button', { name: 'Non ora', exact: true })).toBeVisible();
+  // Shown once: the server no longer asks anywhere else, and the Tutor has not started while the box waits for a choice.
+  await expect.poll(view).toEqual({ prompt: false, decision: null, returnPlan: null });
+  await expect(conversation).toBeVisible();
+  await expect(conversation.getByText('Che cosa proveresti per primo?')).toHaveCount(0);
+  expect(tutorStarts).toEqual([]);
 
   // An example, chosen with the keyboard, fills the field and moves the focus there; nothing is saved.
   const example = box.getByRole('button', { name: 'Usa l’esempio «apro il computer al mattino»' });
@@ -109,15 +118,18 @@ test('the «se… allora» box: an example fills the field, «Salva» keeps the 
   await expect(field).toHaveValue('apro il computer al mattino');
   await expect(field).toBeFocused();
   await expect(box.getByTestId('return-plan-status')).toContainText('Esempio inserito nel campo');
-  expect(await view()).toEqual({ prompt: true, decision: null, returnPlan: null });
+  expect(await view()).toEqual({ prompt: false, decision: null, returnPlan: null });
+  expect(tutorStarts).toEqual([]);
+  await expect(conversation.getByText('Che cosa proveresti per primo?')).toHaveCount(0);
 
   // Enter in the field is «Salva»: the plan is confirmed on the server, then in words.
   await page.keyboard.press('Enter');
   await expect.poll(view).toMatchObject({ prompt: false, decision: 'saved', returnPlan: { text: 'apro il computer al mattino' } });
   await expect(box.getByTestId('return-plan-status')).toHaveText('Piano salvato: «Quando apro il computer al mattino, faccio le review». Puoi cambiarlo da «Oggi» o da Account.');
   await expect(box.getByRole('button', { name: 'Salva', exact: true })).toHaveCount(0);
-  // The Tutor's first turn is not held back by the box.
-  await expect(page.getByRole('region', { name: 'Conversazione di studio' }).getByText('Che cosa proveresti per primo?')).toBeVisible();
+  // The choice made, the Tutor's first turn starts, once.
+  await expect(conversation.getByText('Che cosa proveresti per primo?')).toBeVisible();
+  expect(tutorStarts).toHaveLength(1);
 
   // «Oggi» shows the plan in one line with «Modifica»; the change is read back from the profile.
   await page.goto('/');

@@ -19,6 +19,10 @@ import {
   type DeclineReturnPlanRequest,
   ReturnPlanReceiptSchema,
   type ReturnPlanReceipt,
+  PresentReturnPlanRequestSchema,
+  type PresentReturnPlanRequest,
+  ReturnPlanPresentationReceiptSchema,
+  type ReturnPlanPresentationReceipt,
   PushConfigurationSchema,
   type PushConfiguration,
   PushSubscriptionReceiptSchema,
@@ -899,6 +903,12 @@ export class MentatClient {
   async declineReturnPlan(input: DeclineReturnPlanRequest): Promise<ReturnPlanReceipt> {
     if (!Value.Check(DeclineReturnPlanRequestSchema, input)) throw new TypeError('Invalid decline-return-plan command.');
     return this.request('/api/commands/decline_return_plan', { method: 'POST', body: JSON.stringify(input) }, ReturnPlanReceiptSchema);
+  }
+
+  /** V10: the box is on screen; records its one presentation. */
+  async presentReturnPlan(input: PresentReturnPlanRequest): Promise<ReturnPlanPresentationReceipt> {
+    if (!Value.Check(PresentReturnPlanRequestSchema, input)) throw new TypeError('Invalid present-return-plan command.');
+    return this.request('/api/commands/present_return_plan', { method: 'POST', body: JSON.stringify(input) }, ReturnPlanPresentationReceiptSchema);
   }
 
   /** V08: whether this instance delivers push reminders, and the VAPID key a browser subscribes with. */

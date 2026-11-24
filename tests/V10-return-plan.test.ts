@@ -1,11 +1,13 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
-// V10 beyond the acceptance: a history from before V10 reads, the plan's text lives in one row only and goes with `mentat erase
-// --return-plan` or the account, and concurrent choices agree. Histories are written as earlier versions wrote them (no V10 row).
+// V10 beyond the acceptance: a history from before V10 reads, the box is shown once even when left unanswered, the plan's text lives in
+// one row only (the command log keeps a keyed fingerprint of the current plan only) and goes with `mentat erase --return-plan` or the
+// account, the text is refused with control characters, and concurrent choices agree. Histories are written as earlier versions wrote
+// them (no V10 row).
 
 const PASSWORD = 'a-long-v10-history-password';
 const FIRST_PLAN = 'bevo il primo caffe zx81';
@@ -92,6 +94,24 @@ describe('V10: the «se… allora» plan on earlier histories, under erasure and
     expect(await get<View>(fresh.cookie, '/api/account/return-plan')).toEqual({ prompt: false, decision: null, returnPlan: null });
     expect((await get<{ returnPlan: unknown }>(studied.cookie, '/api/review-plan')).returnPlan).toBeNull();
     expect((await get<{ enabled: boolean }>(studied.cookie, '/api/account/reminder-preferences')).enabled).toBe(false);
+
+    // Nothing to erase for a learner who never chose: the state stays as it was, the question still due.
+    await expect(environment.runCli(['erase', '--return-plan', studied.accountId])).rejects.toThrow(/Nessun piano «se… allora» salvato/);
+    expect(await get<View>(studied.cookie, '/api/account/return-plan')).toEqual({ prompt: true, decision: null, returnPlan: null });
+
+    // Shown once and left unanswered: not asked again, not in a later session of another project either; no choice is invented.
+    const shown = await command(studied.cookie, 'present_return_plan', { commandId: newCommandId() });
+    expect(await shown.json()).toMatchObject({ status: 'completed', presented: true });
+    expect(await (await command(studied.cookie, 'present_return_plan', { commandId: newCommandId() })).json()).toMatchObject({ presented: false });
+    await sessionBeforeV10(studied.accountId, 'study');
+    expect(await get<View>(studied.cookie, '/api/account/return-plan')).toEqual({ prompt: false, decision: null, returnPlan: null });
+    // A presentation without a study session is not one: the box was never due.
+    expect(await (await command(fresh.cookie, 'present_return_plan', { commandId: newCommandId() })).json()).toMatchObject({ presented: false });
+    await sessionBeforeV10(fresh.accountId, 'study');
+    expect(await get<View>(fresh.cookie, '/api/account/return-plan')).toEqual({ prompt: true, decision: null, returnPlan: null });
+    // The box already on screen still takes «Non ora».
+    expect((await command(studied.cookie, 'decline_return_plan', { commandId: newCommandId() })).status).toBe(200);
+    expect(await get<View>(studied.cookie, '/api/account/return-plan')).toEqual({ prompt: false, decision: 'declined', returnPlan: null });
   });
 
   it('keeps the text in the learner row only, and removes it with `mentat erase --return-plan` and with the account', async () => {
@@ -105,12 +125,25 @@ describe('V10: the «se… allora» plan on earlier histories, under erasure and
     // The edited plan replaced the first one; neither the command log nor anything else keeps a copy.
     expect(await storedCopies(FIRST_PLAN)).toEqual([]);
     expect(await storedCopies(EDITED_PLAN)).toEqual(['public.learner_return_plans.plan_text']);
+    // Only the current plan keeps a fingerprint in the command log, keyed by the instance: not a plain hash a dictionary reverses.
+    const fingerprints = (await database.pool.query<{ payload: { text?: string; replaced?: boolean } }>(
+      "SELECT payload FROM learner_commands WHERE account_id = $1 AND command_type = 'save_return_plan' ORDER BY command_id", [learner.accountId],
+    )).rows.map(({ payload }) => payload);
+    expect(fingerprints).toHaveLength(2);
+    expect(fingerprints[0]).toEqual({ replaced: true });
+    expect(fingerprints[1]!.text).toMatch(/^[0-9a-f]{64}$/);
+    for (const plain of [FIRST_PLAN, EDITED_PLAN, `  ${EDITED_PLAN} `]) expect(fingerprints[1]!.text).not.toBe(createHash('sha256').update(plain).digest('hex'));
+    // A late retry of the replaced command is refused: it would bring the first plan back.
+    expect((await command(learner.cookie, 'save_return_plan', first)).status).toBe(409);
 
     expect((await environment.runCli(['erase', '--return-plan', learner.accountId])).trim()).toBe('Return plan erased.');
-    expect((await environment.runCli(['erase', '--return-plan', learner.accountId])).trim()).toBe('Return plan already erased.');
+    await expect(environment.runCli(['erase', '--return-plan', learner.accountId])).rejects.toThrow(/Nessun piano «se… allora» salvato/);
     expect(await storedCopies(EDITED_PLAN)).toEqual([]);
-    // The question stays answered, «Oggi» loses its line, and a late retry of an erased command does not bring the text back.
-    expect(await get<View>(learner.cookie, '/api/account/return-plan')).toEqual({ prompt: false, decision: 'declined', returnPlan: null });
+    expect((await database.pool.query(
+      "SELECT 1 FROM learner_commands WHERE account_id = $1 AND command_type = 'save_return_plan' AND payload ? 'text'", [learner.accountId],
+    )).rowCount).toBe(0);
+    // No choice is invented and the question is not asked again; «Oggi» loses its line; a late retry does not bring the text back.
+    expect(await get<View>(learner.cookie, '/api/account/return-plan')).toEqual({ prompt: false, decision: null, returnPlan: null });
     expect((await get<{ returnPlan: unknown }>(learner.cookie, '/api/review-plan')).returnPlan).toBeNull();
     expect((await command(learner.cookie, 'save_return_plan', first)).status).toBe(409);
     expect(await storedCopies(FIRST_PLAN)).toEqual([]);
@@ -146,10 +179,14 @@ describe('V10: the «se… allora» plan on earlier histories, under erasure and
     expect(view).toMatchObject({ prompt: false, decision: 'saved', returnPlan: { text: EDITED_PLAN } });
     expect([200, 409]).toContain(declined.status);
 
-    // A plan that is too long or blank is refused and leaves nothing.
+    // A plan that is too long, blank, or holds a control character or a direction override is refused and leaves nothing.
     const blank = await account('v10-blank@example.test');
-    expect((await command(blank.cookie, 'save_return_plan', { commandId: newCommandId(), text: '   ' })).status).toBe(400);
-    expect((await command(blank.cookie, 'save_return_plan', { commandId: newCommandId(), text: 'x'.repeat(201) })).status).toBe(400);
+    for (const text of ['   ', 'x'.repeat(201), 'finisco\u0000di cenare', 'finisco \u202Eanerec id', 'finisco\u0007di cenare']) {
+      expect((await command(blank.cookie, 'save_return_plan', { commandId: newCommandId(), text })).status).toBe(400);
+    }
     expect(await get<View>(blank.cookie, '/api/account/return-plan')).toEqual({ prompt: false, decision: null, returnPlan: null });
+    // Line breaks and tabs become spaces.
+    expect((await command(blank.cookie, 'save_return_plan', { commandId: newCommandId(), text: 'finisco\r\ndi\tcenare\n' })).status).toBe(200);
+    expect(await get<View>(blank.cookie, '/api/account/return-plan')).toMatchObject({ decision: 'saved', returnPlan: { text: 'finisco di cenare' } });
   });
 });
