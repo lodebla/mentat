@@ -67,12 +67,16 @@ test('voluntary access explains the reservation in text and map views', async ({
     const detail = page.getByRole('dialog', { name: 'Vista del percorso' });
     await expect(detail.getByText(/3 target totali; 0 distinti affrontati; 0 appresi; soglia richiesta: 2/)).toBeVisible();
     await detail.getByRole('button', { name: 'Prosegui comunque' }).click();
+    // R13: the change opens the study view of the node at once.
+    await expect(detail.getByTestId('study-active-node')).toHaveText('Nodo attivo: Beta');
+    await detail.getByRole('button', { name: 'Indietro al progetto' }).click();
+    await expect(page.getByRole('button', { name: 'Beta: aperto con riserva' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Gamma: non ancora raccomandato' })).toBeVisible();
+    await page.getByRole('button', { name: 'Beta: aperto con riserva' }).click();
     await expect(detail.getByText(/Disponibilità: aperto con riserva/)).toBeVisible();
     await expect(detail.getByText(/Accesso con riserva: Alfa: scelta del learner/)).toBeVisible();
     await expect(detail.getByRole('button', { name: 'Studia questo nodo' })).toBeVisible();
     await detail.getByRole('button', { name: 'Indietro', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Beta: aperto con riserva' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Gamma: non ancora raccomandato' })).toBeVisible();
     await page.getByRole('button', { name: 'Apri mappa' }).click();
     const map = page.getByRole('region', { name: 'Mappa del percorso' });
     await expect(map.getByRole('button', { name: /Beta.*aperto con riserva/ })).toBeVisible();

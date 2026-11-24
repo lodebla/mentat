@@ -740,6 +740,8 @@ async function finishImportWork(
       'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
       [work.account_id],
     );
+    // The project first, then its work, as «Archivia», «Annulla» and the credential disconnection: never the opposite order.
+    const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [work.project_id, work.account_id]);
     const current = await client.query<ImportWorkRow & { lease_token: string | null }>(
       `SELECT id, account_id, project_id, command_id, status, lease_token FROM work_items WHERE id = $1 FOR UPDATE`,
       [work.id],
@@ -755,7 +757,6 @@ async function finishImportWork(
       await client.query('COMMIT');
       return;
     }
-    const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [work.project_id, work.account_id]);
     if (project.rowCount === 0) {
       await client.query(`UPDATE work_items SET status = 'failed', completed_at = $2, outcome = $3::jsonb WHERE id = $1`, [work.id, outcome.now, JSON.stringify({ status: 'failed', reason: 'project_missing' })]);
       await client.query('COMMIT');
@@ -819,6 +820,9 @@ async function finishImportWork(
         );
       }
       await client.query('UPDATE repository_sources SET current_snapshot_id = $2, ref = $3 WHERE id = $1', [sourceId, snapshotId, outcome.source.reference]);
+      // An unapproved proposal cites the previous copy. Do not let it be approved or link into the new one.
+      await client.query(`UPDATE project_roadmaps SET version=version+1, status='failed', proposal=NULL,
+        issues='[]'::jsonb, failure='repository_changed' WHERE project_id=$1 AND status='proposed'`, [work.project_id]);
       // G17: in the same transaction, under the project lock, the code-linked targets move to a new revision with the new copy.
       if (importing.purpose === 'update' && !importing.reapply_exclusions) {
         renewal = await renewCodeLinkedRevisions(client, { accountId: work.account_id, projectId: work.project_id, now: outcome.now, causedBy: work.command_id });

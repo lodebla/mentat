@@ -77,6 +77,9 @@ importers:
       '@mentat/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@mentat/egress':
+        specifier: workspace:*
+        version: link:../../packages/egress
       '@mentat/engine':
         specifier: workspace:*
         version: link:../../packages/engine
@@ -147,12 +150,19 @@ importers:
       '@sinclair/typebox':
         specifier: 0.34.52
         version: 0.34.52
+      nodemailer:
+        specifier: 10.5.0
+        version: 10.5.0
       pele:
         specifier: 1.13.0
         version: 1.13.0
       pg-boss:
         specifier: 12.38.2
         version: 12.38.2(@opentelemetry/api@1.10.0)
+    devDependencies:
+      '@types/nodemailer':
+        specifier: 8.0.2
+        version: 8.0.2
 
   packages/artifacts:
     dependencies:

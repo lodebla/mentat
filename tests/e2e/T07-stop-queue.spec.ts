@@ -74,8 +74,7 @@ test('stops from the keyboard, preserves read text and queues shortcuts even whi
     await page.getByRole('button', { name: 'Alfa: disponibile' }).click();
     const dialog = page.getByRole('dialog', { name: 'Vista del percorso' });
     await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
-    await dialog.getByRole('button', { name: 'Indietro', exact: true }).click();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
+    // R13: «Studia questo nodo» opens the study view at once.
     const chat = page.getByRole('region', { name: 'Conversazione di studio' });
     const composer = chat.getByLabel('Messaggio al Tutor');
     await expect(chat.getByText('Questo testo resta', { exact: false })).toBeVisible();

@@ -92,9 +92,9 @@ test('moves a slider and a menu with the keyboard, recomputes the chart in the b
     const activation = page.waitForResponse((response) => response.url().endsWith('/commands/activate_session'));
     await dialog.getByRole('button', { name: 'Studia questo nodo' }).click();
     expect((await activation).status()).toBe(200);
+    // R13: «Studia questo nodo» opens the study view at once.
+    await expect(dialog.getByTestId('study-active-node')).toHaveText('Nodo attivo: Alfa');
     await expect(dialog.getByText(/Sessione/)).toHaveCount(0);
-    await dialog.getByRole('button', { name: 'Indietro', exact: true }).click();
-    await page.getByRole('button', { name: 'Apri conversazione' }).click();
     const chat = page.getByRole('region', { name: 'Conversazione di studio' });
 
     await expect(chat.getByText('Muovi i controlli e guarda il ritardo.', { exact: true })).toBeVisible();

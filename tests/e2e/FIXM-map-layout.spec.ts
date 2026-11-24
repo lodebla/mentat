@@ -68,7 +68,8 @@ test('the study view splits chat and mini-map, centres the active node and opens
     const screen = page.getByRole('dialog', { name: 'Vista del percorso' });
     await screen.getByRole('button', { name: 'Prosegui comunque' }).click();
     await expect(page.getByTestId(/^active-session-/)).toContainText('Sessione attiva sul nodo b.');
-    await screen.getByRole('button', { name: 'Studia questo nodo' }).click();
+    // R13: «Prosegui comunque» opens the study view at once.
+    await expect(screen.getByTestId('study-active-node')).toHaveText('Nodo attivo: Beta');
     const mini = screen.getByRole('region', { name: 'Mappa ridotta' });
     await expect(mini).toBeVisible();
     const chat = await screen.locator('.roadmap-study > section').boundingBox();

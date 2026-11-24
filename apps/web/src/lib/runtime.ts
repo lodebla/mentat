@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { PgBoss } from 'pg-boss';
-import { fixedClock, systemClock, type Clock } from '@mentat/engine';
+import type { Clock } from '@mentat/engine';
+import { instanceClock } from '../../../../packages/instance/src/clock';
 import {
   claimWorkForQueue,
+  closeOpenWorkOfArchivedProjects,
   createDatabase,
   deliveryForClaimedWork,
   exerciseEvaluationQueue,
@@ -60,13 +62,6 @@ export function beginWebShutdown(): void {
       runtime.projectEventNotifications.emit('draining');
     }).catch(() => undefined);
   }
-}
-
-function configuredClock(): Clock {
-  if (process.env.MENTAT_TEST_MODE === '1' && process.env.MENTAT_TEST_NOW) {
-    return fixedClock(new Date(process.env.MENTAT_TEST_NOW));
-  }
-  return systemClock;
 }
 function configuredTelemetryDestination(): string | null {
   const destination = process.env.MENTAT_TELEMETRY_DESTINATION?.trim() ?? '';
@@ -151,7 +146,7 @@ async function startRuntime(): Promise<WebRuntime> {
     const runtime: WebRuntime = {
       database,
       boss,
-      clock: configuredClock(),
+      clock: instanceClock(),
       auth,
       build,
       telemetryDestination: configuredTelemetryDestination(),
@@ -162,6 +157,8 @@ async function startRuntime(): Promise<WebRuntime> {
       tutorOwners: createDatabase(connectionString).pool,
     };
     diagnostics.start();
+    // Nothing of an archived project is resumed: closed first, without facts (R14).
+    await closeOpenWorkOfArchivedProjects(database.pool, runtime.clock.now());
     await dispatchAcceptedWorks(runtime);
     const turns = await database.pool.query<{ id: string; status: string }>("SELECT id, status FROM tutor_turns WHERE status IN ('accepted', 'running') ORDER BY started_at");
     for (const turn of turns.rows) {
