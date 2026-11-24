@@ -49,8 +49,50 @@ function VelocitySection({ velocity, presentation }: { velocity: Velocity; prese
   );
 }
 
-type RetentionWindow = PersonalProgressReading['retention']['windows'][number];
 const phrase = (text: string) => text.replace(/\.$/, '').toLowerCase();
+type Reviews = PersonalProgressReading['reviews'];
+type ReviewMeasure = Reviews['adherence'];
+const reviewMeasureNames: Record<string, string> = { review_adherence: 'Adesione alle sessioni', review_coverage: 'Copertura del bisogno reale' };
+const counted = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+/** Adherence or coverage in words: what was done over its own denominator, or «non valutabile» without one, never zero. */
+function reviewMeasureWords(measure: ReviewMeasure): string {
+  const result = measure.value === null
+    ? `non valutabile: ${phrase(measure.denominator.description)} assenti nel periodo`
+    : `${Math.round(measure.value * measure.denominator.value)} su ${measure.denominator.value} (${phrase(measure.denominator.description)}), quota ${Math.round(measure.value * 100)}%`;
+  return `${reviewMeasureNames[measure.id] ?? measure.id}: ${result}. Casi non misurati: ${measure.unmeasured.count} (${phrase(measure.unmeasured.description)}).`
+    + ` Numerosità: ${measure.sampleSize}. Definizione ${measure.version}, introdotta il ${day(measure.introducedAt)}: ${measure.definition}`;
+}
+/** One day of the historical plan: what it proposed, what was done and what was not, never a judgement on memory. */
+function planDayWords(entry: Reviews['days'][number]): string {
+  const evaluating = entry.evaluatingTargetIds.length > 0 ? `, ${entry.evaluatingTargetIds.length} ancora in valutazione` : '';
+  return `Giorno ${day(`${entry.planDay}T00:00:00.000Z`)}, piano versione ${entry.planVersion}: ${counted(entry.proposedTargetIds.length, 'review proposta', 'review proposte')}, `
+    + `${counted(entry.completedTargetIds.length, 'completata', 'completate')}, ${counted(entry.notCompletedTargetIds.length, 'non completata', 'non completate')}${evaluating}.`
+    + ` Proposte: ${entry.proposedTargetIds.join(', ')}; completate: ${entry.completedTargetIds.join(', ') || 'nessuna'}; non completate: ${entry.notCompletedTargetIds.join(', ') || 'nessuna'}.`;
+}
+const returnAnswers = { yes: 'sì', no: 'no', not_yet_observable: 'non ancora osservabile, la prima settimana non è finita', no_sessions: 'nessuna sessione ancora' } as const;
+
+/** Return, historical daily plans: adherence and coverage are in the measures; here the days as they were planned, and the return. */
+function ReviewsSection({ reviews }: { reviews: Reviews }) {
+  const { return: comeback } = reviews;
+  return (
+    <>
+      <h4>Piano di review per giorno</h4>
+      <p>Ogni giorno resta com’era stato pianificato: una ripianificazione successiva non lo riscrive. Una review non completata non dice nulla sul ricordo, e la scadenza stimata da FSRS non è il piano.</p>
+      <ul aria-label="Piano di review per giorno">
+        {reviews.days.length === 0 && <li>Nessun piano di review nel periodo.</li>}
+        {reviews.days.map((entry) => <li key={entry.planDay} data-testid={`review-day-${entry.planDay}`}>{planDayWords(entry)}</li>)}
+      </ul>
+      <h4>Ritorno</h4>
+      <p data-testid="review-return">
+        {comeback.firstSessionAt ? `Prima sessione il ${day(comeback.firstSessionAt)}. ` : ''}Almeno una sessione fra il secondo e il settimo giorno: {returnAnswers[comeback.returnedInFirstWeek]}.
+        {comeback.sessionsPerWeek.length > 0 && ` Sessioni per settimana dalla prima: ${comeback.sessionsPerWeek.map((count, week) => `settimana ${week + 1}, ${count}`).join('; ')}.`}
+        {' '}Definizione {comeback.version}: {comeback.definition}
+      </p>
+    </>
+  );
+}
+
+type RetentionWindow = PersonalProgressReading['retention']['windows'][number];
 const DAY_MS = 86_400_000;
 const MINUTE_MS = 60_000;
 const unit = (count: number, one: string, many: string) => count === 0 ? [] : [`${count} ${count === 1 ? one : many}`];
@@ -124,6 +166,10 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
                   {measure.period.neverCollectedBefore && ` Prima del ${day(measure.period.measurableFrom)} questi dati non venivano raccolti.`}
                 </li>
               ))}
+              <li data-testid="measure-review_adherence">{reviewMeasureWords(reading.reviews.adherence)}</li>
+              <li data-testid="measure-review_coverage">
+                {reviewMeasureWords(reading.reviews.coverage)} Verificati: {reading.reviews.coverage.verifiedTargetIds.join(', ') || 'nessuno'}. Ancora scoperti: {reading.reviews.coverage.notVerifiedTargetIds.join(', ') || 'nessuno'}.
+              </li>
             </ul>
           ) : (
             <table aria-label="Misure">
@@ -134,6 +180,12 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
                     <th scope="row">{measureNames[measure.id] ?? measure.id}</th><td>{measure.value}</td><td>{measure.denominator.value}</td>
                     <td>{measure.unmeasured.count}</td><td>{measure.sampleSize}</td><td>{measure.version}</td>
                     <td>{measure.id === 'learned_targets' ? measure.breakdown?.path : '—'}</td><td>{measure.id === 'learned_targets' ? measure.breakdown?.demonstrated : '—'}</td>
+                  </tr>
+                ))}
+                {[reading.reviews.adherence, reading.reviews.coverage].map((measure) => (
+                  <tr key={measure.id}>
+                    <th scope="row">{reviewMeasureNames[measure.id]}</th><td>{measure.value === null ? 'non valutabile' : `${Math.round(measure.value * 100)}%`}</td><td>{measure.denominator.value}</td>
+                    <td>{measure.unmeasured.count}</td><td>{measure.sampleSize}</td><td>{measure.version}</td><td>—</td><td>—</td>
                   </tr>
                 ))}
               </tbody>
@@ -156,6 +208,7 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
             <p>Richiami su target non ancora appresi, fuori dal conteggio:{reading.observedRecall.notLearned.map((target) => ` ${target.targetId} ${target.success ? 'ricordato' : 'non ricordato'} il ${day(target.at)}.`).join('')}</p>
           )}
           <VelocitySection velocity={reading.velocity} presentation={presentation} />
+          <ReviewsSection reviews={reading.reviews} />
           <h4>Ritenzione</h4>
           {presentation === 'words' ? (
             <ul aria-label="Ritenzione">
