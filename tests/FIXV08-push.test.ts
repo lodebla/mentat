@@ -2,6 +2,7 @@
 // provider, the SMTP server and the push service are controlled local servers at the system boundary, the push service reached only
 // through the test-mode boundary of `@mentat/egress` (scripted DNS, a route from a public address to a local TLS origin).
 import { createECDH, randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { createServer as createTcpServer, type Server as TcpServer } from 'node:net';
@@ -304,6 +305,33 @@ describe('FIXV08: push through the egress checks, one channel among two, a refus
     expect(logged).not.toContain(browserKey.publicKey);
     expect(logged).not.toContain(browserAuth);
     expect(await getJson<Preferences>('/api/account/reminder-preferences')).toMatchObject({ availableChannels: ['email', 'push'], push: { subscribed: true } });
+  });
+
+  it('rewrites a command stored in clear before migration 0052, and its retry still replays', async () => {
+    // FIX2V08: a command as V08 stored it (here written over a new one), then the rewrite of migration 0052 as it runs on such rows.
+    const command = { commandId: newCommandId(), permission: 'granted', subscription: subscription(DEVICE) };
+    expect((await learnerCommand('set_push_subscription', command)).status).toBe(200);
+    const stored = async () => (await database!.pool.query<{ payload: string }>(
+      'SELECT payload::text AS payload FROM learner_commands WHERE account_id = $1 AND command_id = $2', [accountId, command.commandId],
+    )).rows[0]?.payload ?? '';
+    await database!.pool.query(
+      'UPDATE learner_commands SET payload = $3::jsonb WHERE account_id = $1 AND command_id = $2',
+      [accountId, command.commandId, JSON.stringify({ permission: command.permission, subscription: command.subscription })],
+    );
+    expect(await stored()).toContain('push.example.test');
+    // In clear, the retry no longer matches the fingerprint the web computes: this is what the rewrite has to repair.
+    expect((await learnerCommand('set_push_subscription', command)).status).toBe(409);
+    const migration = await readFile(new URL('../packages/db/migrations/0052_FIXV08_push_refusals_and_fingerprints.sql', import.meta.url), 'utf8');
+    const rewrite = migration.slice(migration.indexOf('UPDATE learner_commands'));
+    expect(rewrite).toMatch(/^UPDATE learner_commands[\s\S]*WHERE command_type = 'set_push_subscription';\s*$/);
+    await database!.pool.query(rewrite);
+    const rewritten = await stored();
+    expect(rewritten).not.toContain('push.example.test');
+    expect(rewritten).not.toContain(browserKey.publicKey);
+    expect(rewritten).not.toContain(browserAuth);
+    expect((await learnerCommand('set_push_subscription', command)).status).toBe(200);
+    expect((await learnerCommand('set_push_subscription', { ...command, subscription: subscription(`${DEVICE}-other`) })).status).toBe(409);
+    expect((await learnerCommand('set_push_subscription', { ...command, subscription: null, permission: 'default' })).status).toBe(409);
   });
 
   it('with email and push both available, delivers only on the chosen push channel, through the egress checks', async () => {

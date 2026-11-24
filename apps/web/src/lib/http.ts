@@ -1,3 +1,5 @@
+import { projectArchivedConflict } from '@mentat/db';
+
 export function jsonResponse(value: unknown, status = 200, headers?: HeadersInit): Response {
   const responseHeaders = new Headers(headers);
   responseHeaders.set('content-type', 'application/json; charset=utf-8');
@@ -15,4 +17,10 @@ export async function readJson(request: Request): Promise<unknown | null> {
   } catch {
     return null;
   }
+}
+
+/** 409 for a command on an archived project: the domain constraint of R14. */
+export function projectArchivedResponse(projectId: string): Response {
+  const { conflictType, factId, message } = projectArchivedConflict(projectId);
+  return jsonResponse({ error: 'conflict', message, conflictType, factId }, 409);
 }
