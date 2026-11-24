@@ -1,6 +1,7 @@
 node_modules/
 .pnpm-store/
 .next/
+apps/web/next-env.d.ts
 **/.next-test-*/
 dist/
 build/
