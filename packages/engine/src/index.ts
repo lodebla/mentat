@@ -294,3 +294,5 @@ export { isMinorBirthYear, telemetryConsent } from './telemetry-consent';
 export type { TelemetryConsent, TelemetryConsentInput, TelemetryDecisionState } from './telemetry-consent';
 export { minimizePersonalData, minimizePersonalDataIn } from './personal-data';
 export type { PersonalDataOptions } from './personal-data';
+export { QUALITY_RECORD_KINDS, integerRevision, qualityReport } from './quality-telemetry';
+export type { QualityFact, QualityItem, QualityRecord, QualityRecordKind, QualityReport, QualityReportInput, QualityTarget } from './quality-telemetry';

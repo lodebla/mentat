@@ -38,6 +38,8 @@ export interface TelemetryConsent {
    * them (before a new information text was accepted, before a revocation was withdrawn) is never copied. Null otherwise.
    */
   readonly contentSince: number | null;
+  /** The same position for Quality: a fact produced before the current decisions that authorize Quality is never aggregated. */
+  readonly qualitySince: number | null;
 }
 
 export function isMinorBirthYear(birthYear: number | null, now: Date): boolean {
@@ -69,6 +71,7 @@ export function telemetryConsent(input: TelemetryConsentInput): TelemetryConsent
     quality: !requiresChoice && destinationReady && !restricted && choice(deciding, 'quality') && choice('account', 'quality'),
     content: !requiresChoice && destinationReady && !restricted && choice(deciding, 'content') && choice('account', 'content'),
   };
+  const since = requiresChoice ? 0 : Math.max(...required.map(([scope, level]) => current(scope, level)!.order));
   return {
     isMinor,
     requiresChoice,
@@ -83,6 +86,7 @@ export function telemetryConsent(input: TelemetryConsentInput): TelemetryConsent
         : null,
     },
     authorized,
-    contentSince: authorized.content ? Math.max(...required.map(([scope, level]) => current(scope, level)!.order)) : null,
+    contentSince: authorized.content ? since : null,
+    qualitySince: authorized.quality ? since : null,
   };
 }
