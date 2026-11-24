@@ -16,14 +16,12 @@ import {
 } from '@mentat/db';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type ModelVerificationReceipt, type ProviderRole } from '@mentat/contract';
 import { configurationVerificationView, createImmutableModelConfiguration, declaredVerificationConsumption, modelVerificationSnapshot } from '@mentat/llm';
-import { fixedClock, systemClock } from '@mentat/engine';
+import { instanceClock } from '../../../packages/instance/src/clock';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { createDatabase } from '@mentat/db';
 
 function now(): Date {
-  return process.env.MENTAT_TEST_MODE === '1' && process.env.MENTAT_TEST_NOW
-    ? fixedClock(new Date(process.env.MENTAT_TEST_NOW)).now()
-    : systemClock.now();
+  return instanceClock().now();
 }
 
 function assertConfiguration(input: unknown): asserts input is ModelConfigurationRequest {

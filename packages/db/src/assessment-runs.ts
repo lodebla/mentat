@@ -306,14 +306,11 @@ export async function requestTestOut(pool: Pool, input: { accountId: string; pro
 }
 
 /**
- * After an evaluation commits or fails: conclude the run when no question is left (or the pretest limit is reached). When the run goes on
- * and its next trial deserves «Spiegami di nuovo questo», the offer is recorded as a fact before that trial is administered.
+ * Once the run's question is settled (evaluated, failed, or its preparation ended without a trial): conclude the run when no question is
+ * left (or the pretest limit is reached). When the run goes on and its next trial deserves «Spiegami di nuovo questo», the offer is
+ * recorded as a fact before that trial is administered.
  */
-export async function settleAssessmentRunAfterEvaluation(client: PoolClient, exerciseId: string, now: Date): Promise<void> {
-  const found = await client.query<RunRow>(
-    `SELECT r.* FROM assessment_runs r JOIN exercise_administrations a ON a.assessment_run_id = r.id WHERE a.id = $1 AND r.status = 'running' FOR UPDATE OF r`, [exerciseId],
-  );
-  const run = found.rows[0];
+async function settleAssessmentRun(client: PoolClient, run: RunRow | undefined, now: Date): Promise<void> {
   if (!run) return;
   const roadmap = await approvedRoadmap(client, run.project_id);
   const progress = await readRunProgress(client, run);
@@ -325,6 +322,20 @@ export async function settleAssessmentRunAfterEvaluation(client: PoolClient, exe
     await appendRunEvent(client, run.project_id, run.kind === 'pretest' ? 'pretest_explain_again_offered' : 'test_out_explain_again_offered', now, null,
       { projectId: run.project_id, runId: run.id });
   }
+}
+
+/** After an evaluation of a run's question commits or fails. */
+export async function settleAssessmentRunAfterEvaluation(client: PoolClient, exerciseId: string, now: Date): Promise<void> {
+  const found = await client.query<RunRow>(
+    `SELECT r.* FROM assessment_runs r JOIN exercise_administrations a ON a.assessment_run_id = r.id WHERE a.id = $1 AND r.status = 'running' FOR UPDATE OF r`, [exerciseId],
+  );
+  await settleAssessmentRun(client, found.rows[0], now);
+}
+
+/** After the preparation a run's question waited for ended without administering it (no item, or a refused selection). */
+export async function settleAssessmentRunAfterPreparation(client: PoolClient, runId: string, now: Date): Promise<void> {
+  const found = await client.query<RunRow>(`SELECT * FROM assessment_runs WHERE id = $1 AND status = 'running' FOR UPDATE`, [runId]);
+  await settleAssessmentRun(client, found.rows[0], now);
 }
 
 /** A preparation continuation administers only while its run is still running. */

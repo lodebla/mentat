@@ -427,10 +427,15 @@ describe('E20 acceptance: l’offerta di ripasso non altera le prove scelte dal 
     expect(await evaluationExerciseIds(projectId)).toEqual(evaluationsBeforeOffer);
     expect(afterIgnore.pretest?.classifications ?? {}).toEqual(classificationsBeforeOffer);
     // E20 change (decisions/E20.md): V03 keeps a target engaged in an open trial out of the plan (review-plan.ts, «a target engaged in an open administration ... stays out of the queue»),
-    // so the trial the learner asked for takes t1 out of today's queue; the offer did not (asserted above) and nothing else of the plan moves.
+    // so the trial the learner asked for takes t1 out of today's queue; the offer did not (asserted above) and nothing else of the plan moves:
+    // every other item of every project of the account stays as it was, in the same order (FIXE20).
     const planWhileOpen = await reviewPlan();
+    const itemsBesides = (plan: ReviewPlan, excluded: string | null) => plan.projects.flatMap((entry) => entry.items
+      .filter((item) => !(entry.projectId === projectId && item.targetId === excluded))
+      .map((item) => ({ projectId: entry.projectId, ...item })));
     expect({ budgetSeconds: planWhileOpen.budgetSeconds, timeZone: planWhileOpen.timeZone }).toEqual({ budgetSeconds: planBeforeOffer.budgetSeconds, timeZone: planBeforeOffer.timeZone });
-    expect(planWhileOpen.projects.flatMap((entry) => entry.items).map((item) => item.targetId)).not.toContain('t1');
+    expect(itemsBesides(planWhileOpen, null).filter((item) => item.projectId === projectId).map((item) => item.targetId)).not.toContain('t1');
+    expect(itemsBesides(planWhileOpen, 't1')).toEqual(itemsBesides(planBeforeOffer, 't1'));
     expect(await memoryOf(projectId)).toEqual(memoryBeforeOffer);
 
     // La terza risposta è valutata normalmente; il non-pass consecutivo ripropone l’offerta prima della prova successiva.
