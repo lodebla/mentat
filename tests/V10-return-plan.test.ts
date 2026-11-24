@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDatabase, type DatabaseConnection } from '../packages/db/src/index';
-import { newCommandId } from '../packages/sdk/src/index';
-import { createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 // V10 beyond the acceptance: a history from before V10 reads, the plan's text lives in one row only and goes with `mentat erase
 // --return-plan` or the account, and concurrent choices agree. Histories are written as earlier versions wrote them (no V10 row).
@@ -70,6 +70,9 @@ describe('V10: the «se… allora» plan on earlier histories, under erasure and
   beforeAll(async () => {
     environment = await createTestEnvironment({ startWeb: true, clock: { now: () => now } });
     database = createDatabase(environment.databaseUrl);
+    // Test accounts need the instance administrator first.
+    const admin = new MentatClient({ baseUrl: environment.baseUrl! });
+    await admin.bootstrap({ code: await createBootstrapCode(environment), email: 'v10-admin@example.test', password: PASSWORD, birthYear: 1990 });
   }, 120_000);
 
   afterAll(async () => {
