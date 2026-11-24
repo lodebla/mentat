@@ -82,8 +82,8 @@ test('after a pause «Oggi» offers an ordinary review that starts from what Joi
       return ['z1', 'j1'].every((targetId) => preparations.filter((entry) => entry.targetId === targetId && entry.level === 2 && entry.status === 'admitted').length >= 2);
     }, { timeout: 90_000 }).toBe(true);
 
-    // The last effective study is on Join: z1 first, then j1, in a study session on Join.
-    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' });
+    // The last effective study is on Join: z1 first, then j1, in a study session on the open node (Join waits for its prerequisite).
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'basics' });
     for (const targetId of ['z1', 'j1']) {
       const administered = await client.administerExercise(projectId, { commandId: newCommandId(), targetId, level: 2 });
       const exerciseId = administered.refs.exerciseId!;
