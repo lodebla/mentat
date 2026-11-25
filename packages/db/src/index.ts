@@ -55,6 +55,7 @@ export * from './return-plans';
 export * from './push-configuration';
 export { calculateProjectLearning, persistProjectLearning } from './learning-progress';
 export * from './progress-reading';
+export * from './personal-dashboard';
 export * from './session-costs';
 export { recordRevisionMemory } from './revision-memory';
 export { renewCodeLinkedRevisions } from './repository-update';
