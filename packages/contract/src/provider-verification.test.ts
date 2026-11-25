@@ -126,6 +126,8 @@ describe('provider verification contracts', () => {
       blockedReason: null,
       failedScenarios: [],
       scenarios: [{ scenarioId: 'correct', eliminatory: false, passedRuns: 1, failedRuns: 0, unevaluableRuns: 1 }],
+      referenceSet: null,
+      referenceResults: null,
       interruptedResponse: {
         workId: uuid,
         text: 'Persisted partial response',

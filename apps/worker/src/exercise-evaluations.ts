@@ -53,6 +53,7 @@ import {
   REVIEWER_SYSTEM_PROMPT,
   REVIEWER_VERDICT_TOOL,
   REVIEWER_VERDICT_TOOL_NAME,
+  reviewerExercisePrompt,
   reviewerUserMessage,
 } from '@mentat/llm';
 import {
@@ -217,7 +218,7 @@ async function runReviewerCycle(
 
   const userMessage = reviewerUserMessage({
     target: job.targetStatement,
-    prompt: [item.prompt, ...(item.codeExcerpts ?? []).map(({ path, startLine, endLine, content }) => `${path}:${startLine}-${endLine}\n${content}`), ...(item.artifacts ?? []).map(({ type, goal, source, semanticSummary }) => `${type}: ${goal}${semanticSummary ? `\nTextual representation: ${semanticSummary}` : ''}${source ? `\nSource:\n${source}` : ''}`)].join('\n\n'),
+    prompt: reviewerExercisePrompt(item),
     referenceAnswer: item.referenceAnswer,
     criteria: item.evaluation.criteria.map(({ id, text }) => ({ id, text })),
     learnerAnswer,
