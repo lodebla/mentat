@@ -79,9 +79,11 @@ describe('I19: tester view of memory, access and history before I19', () => {
       const runId = randomUUID();
       const pool = database.pool;
       await pool.query(
-        `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, shown_at, evaluation_status, answer, answered_at, difficulty_status, perceived_difficulty)
-         VALUES ($1, $2, $3, $4::jsonb, 't1', '1', $5, 'evaluated', '{"kind":"answer","response":{"s1":"x"}}'::jsonb, $6, $7, $8)`,
-        [exerciseId, accountId, projectId, JSON.stringify({ itemId: `item-${exerciseId}`, version: 1, level: 1 }), at(shown), at(answered), perceived ? 'recorded' : 'skipped', perceived],
+        `INSERT INTO exercise_administrations (id, account_id, project_id, item, target_id, target_revision, shown_at, evaluation_status, answer, answered_at, answer_event_id,
+           difficulty_status, perceived_difficulty, difficulty_skip_reason, difficulty_reported_at)
+         VALUES ($1, $2, $3, $4::jsonb, 't1', '1', $5, 'evaluated', '{"kind":"answer","response":{"s1":"x"}}'::jsonb, $6, gen_random_uuid(), $7, $8, $9, $6)`,
+        [exerciseId, accountId, projectId, JSON.stringify({ itemId: `item-${exerciseId}`, version: 1, level: 1 }), at(shown), at(answered),
+          perceived ? 'recorded' : 'skipped', perceived, perceived ? null : 'cannot_say'],
       );
       await pool.query(
         `INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at, exercise_id) VALUES ($1, $2, gen_random_uuid(), $3, 'evaluate_exercise', 'completed', 1, $4, $5)`,
