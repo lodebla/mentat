@@ -123,16 +123,17 @@ export interface TestEnvironment {
   readonly masterKeyFile: string;
   runCli(args: readonly string[], input?: string): Promise<string>;
   /**
-   * Restarts web and worker; `telemetryInformationVersion` stands in a new telemetry information text from then on;
-   * `learnRepositoryUrl` is the administrator's override of the build's repository URL (`MENTAT_LEARN_REPOSITORY_URL`) from then on,
-   * `null` removes it.
-   */
-  restart(options?: { readonly telemetryInformationVersion?: string; readonly learnRepositoryUrl?: string | null }): Promise<void>;
    * Restarts web and worker; `telemetryInformationVersion` stands in a new telemetry information text and `reviewerPromptVersion` a new
-   * Reviewer prompt version from then on (CLI included); `artifactChecker: 'unavailable'` starts them without the isolated check
-   * process of diagrams and charts.
+   * Reviewer prompt version from then on (CLI included); `learnRepositoryUrl` is the administrator's override of the build's
+   * repository URL (`MENTAT_LEARN_REPOSITORY_URL`) from then on, `null` removes it; `artifactChecker: 'unavailable'` starts them
+   * without the isolated check process of diagrams and charts.
    */
-  restart(options?: { readonly telemetryInformationVersion?: string; readonly reviewerPromptVersion?: string; readonly artifactChecker?: 'unavailable' }): Promise<void>;
+  restart(options?: {
+    readonly telemetryInformationVersion?: string;
+    readonly reviewerPromptVersion?: string;
+    readonly learnRepositoryUrl?: string | null;
+    readonly artifactChecker?: 'unavailable';
+  }): Promise<void>;
   /** Kills every worker process without a graceful stop (a crash). */
   killWorkers(): Promise<void>;
   /** Kills only the oldest worker process (a crash) and leaves the others running. */
