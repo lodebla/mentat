@@ -25,5 +25,6 @@
   "contentTelemetryIntervalSeconds": 300,
   "qualityTelemetryIntervalSeconds": 300,
   "qualityMinimumLearners": 5,
-  "qualityReadBatch": 1000
+  "qualityReadBatch": 1000,
+  "reviewerCalibrationMinimumCases": 30
 }

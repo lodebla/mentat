@@ -15,6 +15,7 @@ import { LearnMentat } from './learn-mentat';
 import { TesterElo, TesterEloCalibration } from './tester-elo';
 import { TesterSelections } from './tester-selections';
 import { TesterOperations } from './tester-operations';
+import { TesterReviewerCalibration } from './tester-reviewer-calibration';
 import { TesterMemory } from './tester-memory';
 import { nextEloRevisions, type EloReadingSignal } from './tester-elo-events';
 import { nextPoolRevisions } from './tester-pool-events';
@@ -948,6 +949,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
               })}
             </div>
           )}
+          {testerView.active && <TesterReviewerCalibration client={client} />}
         </section>
       )}
       <h2>Inizia un progetto</h2>
