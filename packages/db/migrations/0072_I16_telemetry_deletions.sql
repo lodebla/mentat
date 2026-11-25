@@ -41,9 +41,11 @@ INSERT INTO quality_report_accounts (report_id, account_id)
 UPDATE quality_reports r SET period_from = (SELECT min(s.first_seen_at) FROM quality_telemetry_sources s WHERE s.report_id = r.id);
 
 -- A deletion request of telemetry copies: by the learner from «Dati inviati» (`command_id`), by a targeted erasure or by the deletion of the
--- account. It names the copies and reports only by their pseudonymous identifiers and keeps the pseudonym of the account (`subject`), so it
--- outlives the account. `local`: the local copies are removed. `remote`: the request was handed to the collector (2xx, never a
--- confirmation), could not be delivered before the copies it names expired, or was not needed (nothing had left).
+-- account. It names the Content copies only by their pseudonymous identifiers and keeps the pseudonym of the account (`subject`), so it
+-- outlives the account; it never names a Quality report of the instance (an aggregate of at least k learners). `local`: the local copies
+-- are removed. `remote`: the request was handed to the collector (2xx, never a confirmation), could not be delivered before the copies it
+-- names expired, or was not needed (nothing had left). `attempts`/`next_attempt_at`: the delivery is retried with a growing wait, so that
+-- a collector that no longer answers does not hold back the other requests.
 CREATE TABLE telemetry_deletion_requests (
   id uuid PRIMARY KEY,
   account_id uuid REFERENCES accounts(id) ON DELETE SET NULL,
@@ -54,22 +56,26 @@ CREATE TABLE telemetry_deletion_requests (
   local text NOT NULL CHECK (local IN ('pending', 'removed')),
   remote text NOT NULL CHECK (remote IN ('pending', 'delivered_unconfirmed', 'undeliverable', 'not_needed')),
   receipt_cursor bigint,
+  attempts integer NOT NULL DEFAULT 0,
+  next_attempt_at timestamptz,
   UNIQUE (account_id, command_id),
   CHECK ((origin = 'learner') = (command_id IS NOT NULL)),
   CHECK (local = 'removed' OR remote = 'pending')
 );
 CREATE INDEX telemetry_deletion_requests_account_idx ON telemetry_deletion_requests (account_id, requested_at);
-CREATE INDEX telemetry_deletion_requests_open_idx ON telemetry_deletion_requests (requested_at) WHERE local = 'pending' OR remote = 'pending';
+CREATE INDEX telemetry_deletion_requests_local_idx ON telemetry_deletion_requests (requested_at) WHERE local = 'pending';
+CREATE INDEX telemetry_deletion_requests_remote_idx ON telemetry_deletion_requests (next_attempt_at NULLS FIRST, requested_at)
+  WHERE local = 'removed' AND remote = 'pending';
 
--- What a request names, with where it was sent and until when it is kept there; `delivered_at` once the collector accepted the request.
+-- The Content copies a request names, with where each was sent and until when it is kept there; `delivered_at` once the collector
+-- accepted the request.
 CREATE TABLE telemetry_deletion_items (
   request_id uuid NOT NULL REFERENCES telemetry_deletion_requests(id) ON DELETE CASCADE,
-  level text NOT NULL CHECK (level IN ('content', 'quality')),
   object_id uuid NOT NULL,
   destination text,
   expires_at timestamptz NOT NULL,
   delivered_at timestamptz,
-  PRIMARY KEY (request_id, level, object_id)
+  PRIMARY KEY (request_id, object_id)
 );
 CREATE INDEX telemetry_deletion_items_object_idx ON telemetry_deletion_items (object_id);
 

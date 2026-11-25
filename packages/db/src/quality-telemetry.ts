@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { qualityReport, TECHNICAL_RETENTION_MS, type QualityItem, type QualityRecord, type QualityReportInput, type QualityTarget } from '@mentat/engine';
-import { authorizedAccounts, lockContents, type AuthorizedAccount, type ContentTelemetryContext, type TelemetryHeldObject } from './content-telemetry';
+import { authorizedAccounts, lockContents, type AuthorizedAccount, type ContentTelemetryContext } from './content-telemetry';
 import { readCalibrationCases } from './tester-elo';
 import { requestedOpeningsAfterErrors } from './tester-pool';
 
@@ -463,10 +463,10 @@ export async function reserveQualityReport(pool: Pool, context: QualityTelemetry
 }
 
 /**
- * Confirms a reserved report once its request ended. Delivered: sent; if an erasure, a revocation or a deletion request reached one of its
- * facts meanwhile, only its reference remains, for a deletion request. Refused: the report goes and its facts wait again (a revoked account's
- * never leave, they are no longer covered). Uncertain (no answer): the facts wait again too, and the report stays without records as a
- * reference (I16), since the collector may hold it.
+ * Confirms a reserved report once its request ended. Delivered: sent; if an erasure or a revocation reached one of its facts meanwhile, only
+ * its reference remains. A report already kept as an uncertain reference (its run was taken for dead) stays one. Refused (4xx): the report
+ * goes and its facts wait again (a revoked account's never leave, they are no longer covered). Uncertain (no answer, 5xx): the facts wait
+ * again too, and the report stays without records as a reference (I16), since the collector may hold it.
  */
 export async function confirmQualityReport(pool: Pool, context: QualityTelemetryContext, reportId: string, outcome: 'delivered' | 'refused' | 'uncertain'): Promise<void> {
   await transaction(pool, async (client) => {
@@ -486,7 +486,7 @@ export async function confirmQualityReport(pool: Pool, context: QualityTelemetry
          AND NOT EXISTS (SELECT 1 FROM unnest($2::uuid[], $3::bigint[]) AS c(account_id, since) WHERE c.account_id = s.account_id AND s.seq > c.since)
        LIMIT 1`,
       [reportId, [...authorized.keys()], [...authorized.values()].map((account) => String(account.since))]);
-    await client.query(`UPDATE quality_reports SET sent_at = $2 WHERE id = $1`, [reportId, context.now]);
+    await client.query(`UPDATE quality_reports SET sent_at = $2 WHERE id = $1 AND uncertain_at IS NULL`, [reportId, context.now]);
     if (revoked.rowCount) await client.query('UPDATE quality_reports SET records = NULL, erased_at = COALESCE(erased_at, $2) WHERE id = $1', [reportId, context.now]);
     await client.query(`UPDATE quality_telemetry_sources SET state = 'reported' WHERE report_id = $1 AND state = 'reserved'`, [reportId]);
   });
@@ -505,17 +505,12 @@ const SOURCE_EXISTS = `CASE s.source_kind
 
 /**
  * Targeted erasure, under the account lock its caller holds (the Quality work takes it before touching these rows). Every report, reserved or
- * sent, that counted a fact of these projects keeps only its reference, for a deletion request: a reserved one is either sent as a reference
- * or withdrawn when its request fails. The identifiers of facts that no longer exist go (all, with the mark and the target pseudonyms, for an
- * erased project): what remains of the project was not erased and may still leave. Returns, per learner of these facts, the reports not yet
- * expired the collector may hold, for the deletion request of the erasure (I16).
+ * sent, that counted a fact of these projects keeps only its reference: a reserved one is either sent as a reference or withdrawn when its
+ * request fails. No deletion request names it at the collector: it is an aggregate of the instance (I16). The identifiers of facts that no
+ * longer exist go (all, with the mark and the target pseudonyms, for an erased project): what remains of the project was not erased and may
+ * still leave.
  */
-export async function eraseQualityAggregates(client: PoolClient, input: { readonly projectIds: readonly string[]; readonly wholeProject: boolean; readonly now: Date }): Promise<TelemetryHeldObject[]> {
-  const reached = await client.query<{ id: string; account_id: string; destination: string | null; expires_at: Date }>(
-    `SELECT DISTINCT r.id, s.account_id, r.destination, r.expires_at
-     FROM quality_telemetry_sources s JOIN quality_reports r ON r.id = s.report_id
-     WHERE s.project_id = ANY($1::uuid[]) AND r.expires_at > $2`,
-    [input.projectIds, input.now]);
+export async function eraseQualityAggregates(client: PoolClient, input: { readonly projectIds: readonly string[]; readonly wholeProject: boolean; readonly now: Date }): Promise<void> {
   await client.query(
     `UPDATE quality_reports SET records = NULL, erased_at = COALESCE(erased_at, $2)
      WHERE id IN (SELECT report_id FROM quality_telemetry_sources WHERE project_id = ANY($1::uuid[]) AND report_id IS NOT NULL)`,
@@ -527,5 +522,4 @@ export async function eraseQualityAggregates(client: PoolClient, input: { readon
     await client.query('DELETE FROM quality_sensitive_projects WHERE project_id = ANY($1::uuid[])', [input.projectIds]);
     await client.query('DELETE FROM quality_pseudonyms WHERE project_id = ANY($1::uuid[])', [input.projectIds]);
   }
-  return reached.rows.map((row) => ({ level: 'quality', id: row.id, accountId: row.account_id, destination: row.destination, expiresAt: row.expires_at }));
 }

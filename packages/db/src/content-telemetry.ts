@@ -451,7 +451,7 @@ export async function markContentCopiesUncertain(pool: Pool, ids: readonly strin
 }
 
 /**
- * After a refusal of the collector (an answer that is not 2xx), when no earlier attempt was uncertain: the collector does not hold these
+ * After an explicit refusal of the collector (a 4xx answer), when no earlier attempt was uncertain: the collector did not take these
  * copies. A copy still to send, or withdrawn by a revocation, is again one never handed over (prepared, or never sent); the reference of
  * a copy erased or withdrawn meanwhile goes, as no deletion request has anything to name.
  */
@@ -466,9 +466,8 @@ export async function closeContentCopiesOfArchivedProject(client: PoolClient, pr
   await withdrawCopies(client, 'k.project_id = $1', [projectId]);
 }
 
-/** A copy or a report the collector may hold, named by a deletion request (I16): where it was sent and until when it is kept there. */
+/** A Content copy the collector may hold, named by a deletion request (I16): where it was sent and until when it is kept there. */
 export interface TelemetryHeldObject {
-  readonly level: 'content' | 'quality';
   readonly id: string;
   readonly accountId: string;
   readonly destination: string | null;
@@ -491,5 +490,5 @@ export async function eraseContentCopies(client: PoolClient, input: { readonly p
     [input.projectIds, input.wholeProject, input.now],
   );
   return references.rows.filter((row) => !row.named && row.expires_at > input.now)
-    .map((row) => ({ level: 'content', id: row.id, accountId: row.account_id, destination: row.destination, expiresAt: row.expires_at }));
+    .map((row) => ({ id: row.id, accountId: row.account_id, destination: row.destination, expiresAt: row.expires_at }));
 }

@@ -31,6 +31,9 @@ type TelemetryDeletionRemote = TelemetryDeletionRequestView['remote'];
 const VIEW_LIMIT = 1_000;
 /** Requests handled per run of the worker, each in its own transaction. */
 const REQUESTS_PER_RUN = 16;
+/** The wait before the next delivery of a request not accepted: doubling from the first, up to the last (a dismissed collector). */
+const RETRY_FIRST_SECONDS = 5;
+const RETRY_LAST_SECONDS = 6 * 3_600;
 
 async function transaction<T>(pool: Pool, work: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
@@ -57,25 +60,25 @@ async function recordChange(client: PoolClient, requestId: string, now: Date): P
   return inserted.rows[0]?.event_order ?? null;
 }
 
-/** Names the objects in the request, except those a request of the same account already named. Returns how many it names. */
+/** Names the copies in the request, except those a request of the same account already named. Returns how many it names. */
 async function nameObjects(client: PoolClient, requestId: string, accountId: string, objects: readonly TelemetryHeldObject[]): Promise<number> {
   if (objects.length === 0) return 0;
   const named = await client.query(
-    `INSERT INTO telemetry_deletion_items (request_id, level, object_id, destination, expires_at)
-     SELECT $1, o.level, o.id, o.destination, o.expires_at
-     FROM unnest($2::text[], $3::uuid[], $4::text[], $5::timestamptz[]) AS o(level, id, destination, expires_at)
+    `INSERT INTO telemetry_deletion_items (request_id, object_id, destination, expires_at)
+     SELECT $1, o.id, o.destination, o.expires_at
+     FROM unnest($2::uuid[], $3::text[], $4::timestamptz[]) AS o(id, destination, expires_at)
      WHERE NOT EXISTS (SELECT 1 FROM telemetry_deletion_items i JOIN telemetry_deletion_requests q ON q.id = i.request_id
-                       WHERE i.object_id = o.id AND i.level = o.level AND q.account_id = $6 AND q.id <> $1)
+                       WHERE i.object_id = o.id AND q.account_id = $5 AND q.id <> $1)
      ON CONFLICT DO NOTHING`,
-    [requestId, objects.map((o) => o.level), objects.map((o) => o.id), objects.map((o) => o.destination), objects.map((o) => o.expiresAt), accountId]);
+    [requestId, objects.map((o) => o.id), objects.map((o) => o.destination), objects.map((o) => o.expiresAt), accountId]);
   return named.rowCount ?? 0;
 }
 
 /**
- * Removes the local telemetry copies of the account, under its account lock held by the caller, and returns what the collector may hold. A
- * Content copy keeps only a marker (identifier, expiry), so that its source, which stays, is never prepared again; a copy erased before was
- * already named by its erasure. A Quality report the account contributed to loses its records (it is of the instance: the other learners
- * still see it as sent); the facts of the account still waiting, or reserved by a report in flight, never leave.
+ * Removes the local telemetry copies of the account, under its account lock held by the caller, and returns the Content copies the collector
+ * may hold. A Content copy keeps only a marker (identifier, expiry), so that its source, which stays, is never prepared again; a copy erased
+ * before was already named by its erasure. Quality: the facts of the account still waiting, or reserved by a report in flight, never leave;
+ * the reports already sent are aggregates of the instance (at least k learners, no individual value) and stay, until they expire.
  */
 async function removeAccountCopies(client: PoolClient, accountId: string, now: Date): Promise<TelemetryHeldObject[]> {
   const copies = await client.query<{ id: string; handed: boolean; destination: string | null; expires_at: Date }>(
@@ -84,16 +87,8 @@ async function removeAccountCopies(client: PoolClient, accountId: string, now: D
        AND (record IS NOT NULL OR withdrawn_at IS NOT NULL OR attempted_at IS NOT NULL)
      RETURNING id, attempted_at IS NOT NULL AS handed, destination, expires_at`,
     [accountId, now]);
-  const reports = await client.query<{ id: string; destination: string | null; expires_at: Date }>(
-    `UPDATE quality_reports r SET records = NULL, erased_at = COALESCE(r.erased_at, $2)
-     FROM quality_report_accounts a WHERE a.report_id = r.id AND a.account_id = $1 AND r.expires_at > $2
-     RETURNING r.id, r.destination, r.expires_at`,
-    [accountId, now]);
   await client.query(`UPDATE quality_telemetry_sources SET state = 'expired' WHERE account_id = $1 AND state IN ('pending', 'reserved')`, [accountId]);
-  return [
-    ...copies.rows.filter((row) => row.handed).map((row) => ({ level: 'content' as const, id: row.id, accountId, destination: row.destination, expiresAt: row.expires_at })),
-    ...reports.rows.map((row) => ({ level: 'quality' as const, id: row.id, accountId, destination: row.destination, expiresAt: row.expires_at })),
-  ];
+  return copies.rows.filter((row) => row.handed).map((row) => ({ id: row.id, accountId, destination: row.destination, expiresAt: row.expires_at }));
 }
 
 /** A request whose local removal is done: it names the objects, written once in the deletion register. */
@@ -149,14 +144,14 @@ export async function requestTelemetryDeletion(pool: Pool, input: { readonly acc
 export async function requestAccountTelemetryDeletion(client: PoolClient, input: { readonly accountId: string; readonly now: Date }): Promise<string> {
   const objects = await removeAccountCopies(client, input.accountId, input.now);
   const requestId = await recordRemovedRequest(client, { accountId: input.accountId, origin: 'account_deletion', objects, now: input.now });
-  // Nothing of the account is left to be named later: the contributions to the reports go with it.
+  // The account's contributions to the instance reports go with it: they stay, without anyone to show them to.
   await client.query('DELETE FROM quality_report_accounts WHERE account_id = $1', [input.accountId]);
   return requestId;
 }
 
 /**
- * For a targeted erasure, in its transaction and under the account lock it holds: one request per account for the copies and reports of the
- * erased sources that the collector may hold (`eraseContentCopies`, `eraseQualityAggregates`). Nothing to name, no request.
+ * For a targeted erasure, in its transaction and under the account lock it holds: one request per account for the Content copies of the
+ * erased sources that the collector may hold (`eraseContentCopies`). Nothing to name, no request.
  */
 export async function requestErasureTelemetryDeletion(client: PoolClient, objects: readonly TelemetryHeldObject[], now: Date): Promise<string[]> {
   const requests: string[] = [];
@@ -175,16 +170,16 @@ export interface TelemetryDeletionBody {
   readonly requestId: string;
   readonly subject: string;
   readonly copyIds: readonly string[];
-  readonly reportIds: readonly string[];
 }
 
 /** Sends one deletion request to the collector of `destination`; `delivered` only for a 2xx answer. */
 export type TelemetryDeletionSender = (destination: string, body: TelemetryDeletionBody) => Promise<'delivered' | 'refused' | 'uncertain'>;
 
 /**
- * The periodic work of the worker: first the local removal of the learners' requests, under the account lock; then the delivery of every
- * request to the collectors that hold what it names (the destination each copy was sent to; the declared one for copies sent before I16),
- * outside any transaction. A request is retried at every run until it is delivered, or until everything it still names expired.
+ * The periodic work of the worker: first the local removal of the learners' requests, under the account lock; then the delivery of the
+ * requests due to the collectors that hold what they name (the destination each copy was sent to; the declared one for copies sent before
+ * I16), outside any transaction. A request not accepted waits longer and longer before its next delivery (so that a collector that no
+ * longer answers does not hold back the others), until it is delivered or everything it still names expired.
  */
 export async function processTelemetryDeletions(pool: Pool, input: { readonly now: () => Date; readonly destination: string | null; readonly send: TelemetryDeletionSender }): Promise<void> {
   const pending = await pool.query<{ id: string; account_id: string | null }>(
@@ -208,26 +203,23 @@ export async function processTelemetryDeletions(pool: Pool, input: { readonly no
   }
 
   const open = await pool.query<{ id: string; subject: string }>(
-    `SELECT id, subject FROM telemetry_deletion_requests WHERE local = 'removed' AND remote = 'pending' ORDER BY requested_at, id LIMIT $1`, [REQUESTS_PER_RUN]);
+    `SELECT id, subject FROM telemetry_deletion_requests
+     WHERE local = 'removed' AND remote = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= $1)
+     ORDER BY next_attempt_at NULLS FIRST, requested_at LIMIT $2`, [input.now(), REQUESTS_PER_RUN]);
   for (const request of open.rows) {
-    const items = await pool.query<{ level: 'content' | 'quality'; object_id: string; destination: string | null }>(
-      'SELECT level, object_id, destination FROM telemetry_deletion_items WHERE request_id = $1 AND delivered_at IS NULL ORDER BY level, object_id', [request.id]);
-    const byDestination = new Map<string, typeof items.rows>();
+    const items = await pool.query<{ object_id: string; destination: string | null }>(
+      'SELECT object_id, destination FROM telemetry_deletion_items WHERE request_id = $1 AND delivered_at IS NULL ORDER BY object_id', [request.id]);
+    const byDestination = new Map<string, string[]>();
     for (const item of items.rows) {
       const destination = item.destination ?? input.destination;
-      if (destination !== null) byDestination.set(destination, [...(byDestination.get(destination) ?? []), item]);
+      if (destination !== null) byDestination.set(destination, [...(byDestination.get(destination) ?? []), item.object_id]);
     }
-    for (const [destination, group] of byDestination) {
-      const outcome = await input.send(destination, {
-        requestId: request.id, subject: request.subject,
-        copyIds: group.filter((item) => item.level === 'content').map((item) => item.object_id),
-        reportIds: group.filter((item) => item.level === 'quality').map((item) => item.object_id),
-      }).catch(() => 'refused' as const);
+    for (const [destination, copyIds] of byDestination) {
+      const outcome = await input.send(destination, { requestId: request.id, subject: request.subject, copyIds }).catch(() => 'uncertain' as const);
       if (outcome !== 'delivered') continue;
       await pool.query(
-        `UPDATE telemetry_deletion_items i SET delivered_at = $2 FROM unnest($3::text[], $4::uuid[]) AS g(level, id)
-         WHERE i.request_id = $1 AND i.level = g.level AND i.object_id = g.id AND i.delivered_at IS NULL`,
-        [request.id, input.now(), group.map((item) => item.level), group.map((item) => item.object_id)]);
+        'UPDATE telemetry_deletion_items SET delivered_at = $2 WHERE request_id = $1 AND object_id = ANY($3::uuid[]) AND delivered_at IS NULL',
+        [request.id, input.now(), copyIds]);
     }
     await transaction(pool, async (client) => {
       const now = input.now();
@@ -238,76 +230,90 @@ export async function processTelemetryDeletions(pool: Pool, input: { readonly no
       const undelivered = Number(state.rows[0]?.undelivered ?? 0);
       const alive = Number(state.rows[0]?.alive ?? 0);
       const remote = undelivered === 0 ? 'delivered_unconfirmed' : alive === 0 ? 'undeliverable' : null;
-      if (remote === null) return;
+      if (remote === null) {
+        await client.query(
+          `UPDATE telemetry_deletion_requests SET attempts = attempts + 1,
+             next_attempt_at = $2::timestamptz + make_interval(secs => least($4::float8, $3::float8 * power(2, least(attempts, 20))))
+           WHERE id = $1`,
+          [request.id, now, RETRY_FIRST_SECONDS, RETRY_LAST_SECONDS]);
+        return;
+      }
       const changed = await client.query(`UPDATE telemetry_deletion_requests SET remote = $2 WHERE id = $1 AND remote = 'pending'`, [request.id, remote]);
       if (changed.rowCount) await recordChange(client, request.id, now);
     });
   }
 }
 
+/** A copy listed as not sent: prepared, withdrawn by a revocation, or handed without a telling answer; never one a request named. */
+const NOT_SENT = `sent_at IS NULL AND erased_at IS NULL AND withdrawn_reason IS DISTINCT FROM 'deletion_requested'
+  AND (record IS NOT NULL OR withdrawn_reason = 'revoked' OR uncertain_at IS NOT NULL)`;
+
 /**
  * «Dati inviati» of an account: what was actually sent and is not yet expired (Content copies, and the Quality reports of the instance it
- * contributed to: only that a report left, never its content), what was prepared and not sent or will never be sent, and its deletion
- * requests with their actual state. No text of a copy, no direct identity.
+ * contributed to: only that a report left, never its content), what was prepared and not sent, will never be sent or has an unknown
+ * outcome, and its deletion requests with their actual state. No text of a copy, no direct identity. Read in one snapshot, so that the
+ * cursor matches the lists.
  */
 export async function readTelemetrySent(pool: Pool, accountId: string, now: Date): Promise<TelemetrySentView> {
   const iso = (value: Date) => value.toISOString();
-  const [subject, sent, notSent, reports, totals, requests, cursor] = await Promise.all([
-    pool.query<{ pseudonym: string }>('SELECT pseudonym FROM content_telemetry_subjects WHERE account_id = $1', [accountId]),
-    pool.query<{ id: string; destination: string | null; collected_at: Date; sent_at: Date; expires_at: Date; requested: boolean }>(
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const subject = await client.query<{ pseudonym: string }>('SELECT pseudonym FROM content_telemetry_subjects WHERE account_id = $1', [accountId]);
+    const sent = await client.query<{ id: string; destination: string | null; collected_at: Date; sent_at: Date; expires_at: Date; requested: boolean }>(
       `SELECT id, destination, collected_at, sent_at, expires_at, (erased_at IS NOT NULL OR withdrawn_reason = 'deletion_requested') AS requested
        FROM content_telemetry_copies WHERE account_id = $1 AND expires_at > $2 AND sent_at IS NOT NULL
-       ORDER BY collected_at DESC, id LIMIT $3`, [accountId, now, VIEW_LIMIT]),
-    pool.query<{ id: string; collected_at: Date; expires_at: Date; prepared: boolean }>(
-      `SELECT id, collected_at, expires_at, record IS NOT NULL AS prepared
-       FROM content_telemetry_copies WHERE account_id = $1 AND expires_at > $2 AND sent_at IS NULL AND erased_at IS NULL
-         AND (record IS NOT NULL OR withdrawn_reason = 'revoked')
-       ORDER BY collected_at DESC, id LIMIT $3`, [accountId, now, VIEW_LIMIT]),
-    pool.query<{ id: string; destination: string | null; period_from: Date | null; collected_at: Date; sent_at: Date; expires_at: Date; requested: boolean }>(
-      `SELECT r.id, r.destination, r.period_from, r.collected_at, r.sent_at, r.expires_at,
-              EXISTS (SELECT 1 FROM telemetry_deletion_items i JOIN telemetry_deletion_requests q ON q.id = i.request_id
-                      WHERE i.level = 'quality' AND i.object_id = r.id AND q.account_id = $1) AS requested
+       ORDER BY collected_at DESC, id LIMIT $3`, [accountId, now, VIEW_LIMIT]);
+    const notSent = await client.query<{ id: string; collected_at: Date; expires_at: Date; status: 'prepared' | 'never_sent' | 'uncertain' }>(
+      `SELECT id, collected_at, expires_at,
+              CASE WHEN uncertain_at IS NOT NULL THEN 'uncertain' WHEN record IS NOT NULL THEN 'prepared' ELSE 'never_sent' END AS status
+       FROM content_telemetry_copies WHERE account_id = $1 AND expires_at > $2 AND ${NOT_SENT}
+       ORDER BY collected_at DESC, id LIMIT $3`, [accountId, now, VIEW_LIMIT]);
+    const reports = await client.query<{ id: string; destination: string | null; period_from: Date | null; collected_at: Date; sent_at: Date; expires_at: Date }>(
+      `SELECT r.id, r.destination, r.period_from, r.collected_at, r.sent_at, r.expires_at
        FROM quality_report_accounts a JOIN quality_reports r ON r.id = a.report_id
        WHERE a.account_id = $1 AND r.expires_at > $2 AND r.sent_at IS NOT NULL
-       ORDER BY r.collected_at DESC, r.id LIMIT $3`, [accountId, now, VIEW_LIMIT]),
-    pool.query<{ sent: string; not_sent: string; reports: string }>(
-      `SELECT count(*) FILTER (WHERE sent_at IS NOT NULL) AS sent,
-              count(*) FILTER (WHERE sent_at IS NULL AND erased_at IS NULL AND (record IS NOT NULL OR withdrawn_reason = 'revoked')) AS not_sent,
+       ORDER BY r.collected_at DESC, r.id LIMIT $3`, [accountId, now, VIEW_LIMIT]);
+    const totals = await client.query<{ sent: string; not_sent: string; reports: string }>(
+      `SELECT count(*) FILTER (WHERE sent_at IS NOT NULL) AS sent, count(*) FILTER (WHERE ${NOT_SENT}) AS not_sent,
               (SELECT count(*) FROM quality_report_accounts a JOIN quality_reports r ON r.id = a.report_id
                WHERE a.account_id = $1 AND r.expires_at > $2 AND r.sent_at IS NOT NULL) AS reports
-       FROM content_telemetry_copies WHERE account_id = $1 AND expires_at > $2`, [accountId, now]),
-    pool.query<{ id: string; command_id: string | null; origin: TelemetryDeletionOrigin; requested_at: Date; local: TelemetryDeletionLocal; remote: TelemetryDeletionRemote; copy_ids: string[]; report_ids: string[] }>(
+       FROM content_telemetry_copies WHERE account_id = $1 AND expires_at > $2`, [accountId, now]);
+    const requests = await client.query<{ id: string; command_id: string | null; origin: TelemetryDeletionOrigin; requested_at: Date; local: TelemetryDeletionLocal; remote: TelemetryDeletionRemote; copy_ids: string[] }>(
       `SELECT q.id, q.command_id, q.origin, q.requested_at, q.local, q.remote,
-              COALESCE(array_agg(i.object_id ORDER BY i.object_id) FILTER (WHERE i.level = 'content'), '{}') AS copy_ids,
-              COALESCE(array_agg(i.object_id ORDER BY i.object_id) FILTER (WHERE i.level = 'quality'), '{}') AS report_ids
+              COALESCE(array_agg(i.object_id ORDER BY i.object_id) FILTER (WHERE i.object_id IS NOT NULL), '{}') AS copy_ids
        FROM (SELECT * FROM telemetry_deletion_requests WHERE account_id = $1 ORDER BY requested_at DESC, id LIMIT 100) q
        LEFT JOIN telemetry_deletion_items i ON i.request_id = q.id
        GROUP BY q.id, q.command_id, q.origin, q.requested_at, q.local, q.remote
-       ORDER BY q.requested_at, q.id`, [accountId]),
-    pool.query<{ cursor: string | null }>('SELECT max(event_order)::text AS cursor FROM telemetry_deletion_events WHERE account_id = $1', [accountId]),
-  ]);
-  return {
-    subject: subject.rows[0]?.pseudonym ?? null,
-    sent: [
-      ...sent.rows.map((row) => ({
-        level: 'content' as const, copyId: row.id, destination: row.destination, period: { from: iso(row.collected_at), to: iso(row.collected_at) },
-        collectedAt: iso(row.collected_at), sentAt: iso(row.sent_at), expiresAt: iso(row.expires_at), status: row.requested ? 'deletion_requested' as const : 'sent' as const,
+       ORDER BY q.requested_at, q.id`, [accountId]);
+    const cursor = await client.query<{ cursor: string | null }>('SELECT max(event_order)::text AS cursor FROM telemetry_deletion_events WHERE account_id = $1', [accountId]);
+    await client.query('COMMIT');
+    return {
+      subject: subject.rows[0]?.pseudonym ?? null,
+      sent: [
+        ...sent.rows.map((row) => ({
+          level: 'content' as const, copyId: row.id, destination: row.destination, period: { from: iso(row.collected_at), to: iso(row.collected_at) },
+          collectedAt: iso(row.collected_at), sentAt: iso(row.sent_at), expiresAt: iso(row.expires_at), status: row.requested ? 'deletion_requested' as const : 'sent' as const,
+        })),
+        ...reports.rows.map((row) => ({
+          level: 'quality' as const, reportId: row.id, destination: row.destination, period: { from: iso(row.period_from ?? row.collected_at), to: iso(row.collected_at) },
+          collectedAt: iso(row.collected_at), sentAt: iso(row.sent_at), expiresAt: iso(row.expires_at), status: 'sent' as const,
+        })),
+      ],
+      notSent: notSent.rows.map((row) => ({ level: 'content' as const, copyId: row.id, collectedAt: iso(row.collected_at), expiresAt: iso(row.expires_at), status: row.status })),
+      totals: { sent: Number(totals.rows[0]?.sent ?? 0) + Number(totals.rows[0]?.reports ?? 0), notSent: Number(totals.rows[0]?.not_sent ?? 0) },
+      deletionRequests: requests.rows.map((row) => ({
+        requestId: row.id, commandId: row.command_id, origin: row.origin, requestedAt: iso(row.requested_at),
+        copyIds: row.copy_ids, local: row.local, remote: row.remote,
       })),
-      ...reports.rows.map((row) => ({
-        level: 'quality' as const, reportId: row.id, destination: row.destination, period: { from: iso(row.period_from ?? row.collected_at), to: iso(row.collected_at) },
-        collectedAt: iso(row.collected_at), sentAt: iso(row.sent_at), expiresAt: iso(row.expires_at), status: row.requested ? 'deletion_requested' as const : 'sent' as const,
-      })),
-    ],
-    notSent: notSent.rows.map((row) => ({
-      level: 'content' as const, copyId: row.id, collectedAt: iso(row.collected_at), expiresAt: iso(row.expires_at), status: row.prepared ? 'prepared' as const : 'never_sent' as const,
-    })),
-    totals: { sent: Number(totals.rows[0]?.sent ?? 0) + Number(totals.rows[0]?.reports ?? 0), notSent: Number(totals.rows[0]?.not_sent ?? 0) },
-    deletionRequests: requests.rows.map((row) => ({
-      requestId: row.id, commandId: row.command_id, origin: row.origin, requestedAt: iso(row.requested_at),
-      copyIds: row.copy_ids, reportIds: row.report_ids, local: row.local, remote: row.remote,
-    })),
-    cursor: cursor.rows[0]?.cursor ?? '0',
-  };
+      cursor: cursor.rows[0]?.cursor ?? '0',
+    };
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 /** The changes of the account's requests after `after`, in order, at most `limit`. */

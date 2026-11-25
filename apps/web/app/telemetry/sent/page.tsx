@@ -11,7 +11,12 @@ const REMOTE = {
   pending: 'richiesta al servizio di raccolta in attesa di consegna',
   delivered_unconfirmed: 'richiesta consegnata al servizio di raccolta, cancellazione non confermata',
   undeliverable: 'richiesta non consegnabile prima della scadenza delle copie',
-  not_needed: 'nessuna richiesta al servizio di raccolta: nulla era stato inviato',
+  not_needed: 'nessuna richiesta al servizio di raccolta: nessuna copia Contenuti era partita',
+} as const;
+const NOT_SENT = {
+  prepared: 'preparato, non ancora inviato',
+  never_sent: 'mai inviato, non partirà',
+  uncertain: 'esito dell’invio incerto: il servizio di raccolta potrebbe averlo ricevuto',
 } as const;
 
 /** An ISO instant as minutes in UTC, without parsing it. */
@@ -23,9 +28,7 @@ function DeletionRequest({ request }: { readonly request: TelemetryDeletionReque
   return (
     <li>
       Richiesta {request.requestId} del {instant(request.requestedAt)} ({ORIGIN[request.origin]}): {LOCAL[request.local]}; {REMOTE[request.remote]}.
-      {request.copyIds.length + request.reportIds.length > 0 && (
-        <> Identificativi: {[...request.copyIds, ...request.reportIds].join(', ')}.</>
-      )}
+      {request.copyIds.length > 0 && <> Identificativi: {request.copyIds.join(', ')}.</>}
     </li>
   );
 }
@@ -78,7 +81,9 @@ export default function TelemetrySentPage() {
       <h1>Dati inviati</h1>
       <p>
         Qui vedi le copie telemetriche del tuo account, distinte dagli originali, che restano con l’account. Ogni copia scade 90 giorni dopo la
-        raccolta. I report Qualità sono dell’istanza: vedi solo che un report è partito in un periodo a cui hai contribuito.
+        raccolta. I report Qualità sono aggregati dell’istanza, con i dati di più learner insieme e nessun valore tuo: vedi solo che un report è
+        partito in un periodo a cui hai contribuito. Una richiesta di cancellazione non li cancella: i report aggregati già partiti scadono 90
+        giorni dopo la raccolta, e i tuoi fatti Qualità non ancora inviati non partono più.
       </p>
       {view && (
         <>
@@ -102,7 +107,7 @@ export default function TelemetrySentPage() {
             <ul>
               {view.notSent.map((entry) => (
                 <li key={entry.copyId}>
-                  {LEVEL[entry.level]} {entry.copyId}: {entry.status === 'prepared' ? 'preparato, non ancora inviato' : 'mai inviato, non partirà'}; raccolto il {instant(entry.collectedAt)}, scade il {instant(entry.expiresAt)}.
+                  {LEVEL[entry.level]} {entry.copyId}: {NOT_SENT[entry.status]}; raccolto il {instant(entry.collectedAt)}, scade il {instant(entry.expiresAt)}.
                 </li>
               ))}
             </ul>
@@ -110,8 +115,8 @@ export default function TelemetrySentPage() {
           <section aria-labelledby="telemetry-deletions-heading">
             <h2 id="telemetry-deletions-heading">Richieste di cancellazione</h2>
             <p>
-              La richiesta rimuove le copie telemetriche locali e chiede al servizio di raccolta di cancellare quelle inviate, solo tramite
-              identificativi pseudonimi. Senza un servizio che la confermi, la cancellazione remota resta non confermata.
+              La richiesta rimuove le copie telemetriche Contenuti locali e chiede al servizio di raccolta di cancellare quelle inviate o con esito
+              incerto, solo tramite identificativi pseudonimi. Senza un servizio che la confermi, la cancellazione remota resta non confermata.
             </p>
             {view.deletionRequests.length === 0 ? <p>Nessuna richiesta.</p> : (
               <ul>{view.deletionRequests.map((request) => <DeletionRequest key={request.requestId} request={request} />)}</ul>

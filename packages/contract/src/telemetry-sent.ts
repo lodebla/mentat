@@ -7,8 +7,8 @@ const TelemetryCopyLevelSchema = Type.Union([Type.Literal('content'), Type.Liter
 
 /**
  * «Dati inviati» (I16): a Content copy or a Quality report actually sent (2xx of the collector) and not yet expired. A Quality report is of
- * the instance: the learner sees only that it left, in a period they contributed to, never its content. `destination` is null for what was
- * sent before the destination was recorded.
+ * the instance: the learner sees only that it left, in a period they contributed to, never its content; it is an aggregate, so no deletion
+ * request names it and it stays `sent` until it expires. `destination` is null for what was sent before the destination was recorded.
  */
 export const TelemetrySentEntrySchema = Type.Object({
   level: TelemetryCopyLevelSchema,
@@ -22,13 +22,16 @@ export const TelemetrySentEntrySchema = Type.Object({
   status: Type.Union([Type.Literal('sent'), Type.Literal('deletion_requested')]),
 }, { additionalProperties: false });
 
-/** A copy prepared and not sent yet, or withdrawn by a revocation and never sent. No text of the copy. */
+/**
+ * A copy prepared and not sent yet, withdrawn by a revocation and never sent, or handed to the collector without an answer that says
+ * whether it took it (`uncertain`: a deletion request names it). No text of the copy.
+ */
 export const TelemetryNotSentEntrySchema = Type.Object({
   level: Type.Literal('content'),
   copyId: Uuid,
   collectedAt: IsoDateTime,
   expiresAt: IsoDateTime,
-  status: Type.Union([Type.Literal('prepared'), Type.Literal('never_sent')]),
+  status: Type.Union([Type.Literal('prepared'), Type.Literal('never_sent'), Type.Literal('uncertain')]),
 }, { additionalProperties: false });
 
 /**
@@ -42,7 +45,6 @@ export const TelemetryDeletionRequestViewSchema = Type.Object({
   origin: Type.Union([Type.Literal('learner'), Type.Literal('targeted_erasure'), Type.Literal('account_deletion')]),
   requestedAt: IsoDateTime,
   copyIds: Type.Array(Uuid),
-  reportIds: Type.Array(Uuid),
   local: Type.Union([Type.Literal('pending'), Type.Literal('removed')]),
   remote: Type.Union([Type.Literal('pending'), Type.Literal('delivered_unconfirmed'), Type.Literal('undeliverable'), Type.Literal('not_needed')]),
 }, { additionalProperties: false });

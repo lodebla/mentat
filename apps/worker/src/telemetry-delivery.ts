@@ -1,4 +1,7 @@
-/** `refused`: the collector answered without a 2xx and holds nothing of it; `uncertain`: no answer (timeout, network), it may hold it. */
+/**
+ * `refused`: the collector answered 4xx, an explicit refusal (it did not take the request); `uncertain`: any other answer that is not 2xx
+ * (5xx, a gateway in front of it), or none (timeout, network): it may have taken it.
+ */
 export type DeliveryOutcome = 'delivered' | 'refused' | 'uncertain';
 
 /**
@@ -16,7 +19,8 @@ export async function postTelemetry(endpoint: string, body: unknown, timeoutMs: 
       body: JSON.stringify(body),
     });
     await response.body?.cancel();
-    return response.ok ? 'delivered' : 'refused';
+    if (response.ok) return 'delivered';
+    return response.status >= 400 && response.status < 500 ? 'refused' : 'uncertain';
   } catch {
     return 'uncertain';
   } finally {
