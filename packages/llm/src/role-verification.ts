@@ -321,17 +321,43 @@ export interface DeclaredConsumption {
   readonly scenarios: number;
   readonly runsPerScenario: number;
   readonly maxInvocations: number;
+  readonly referenceCases?: number;
 }
 
-/** Declared with the receipt of an approved verification. Rejected requests are not invocations and cost nothing. */
-export function declaredVerificationConsumption(role: ProviderRole): DeclaredConsumption {
+/**
+ * Declared with the receipt of an approved verification. Rejected requests are not invocations and cost nothing. A Reviewer verification
+ * with a reference set also grades each case once, repeating a run the provider could not complete (I15).
+ */
+export function declaredVerificationConsumption(role: ProviderRole, referenceCases: number | null = null): DeclaredConsumption {
   if (!hasScenarioSuite(role)) return { scenarios: 1, runsPerScenario: 1, maxInvocations: ROLE_INVOCATION_LIMITS[role as keyof typeof ROLE_INVOCATION_LIMITS] };
   const ids = scenarioIds(role);
+  const references = role === 'reviewer' && referenceCases !== null ? referenceCases : null;
   return {
     scenarios: ids.length,
     runsPerScenario: RUNS_PER_SCENARIO,
-    maxInvocations: ids.reduce((sum, id) => sum + (RUNS_PER_SCENARIO + UNEVALUABLE_RUNS_PER_SCENARIO) * invocationsPerRun(role, id), 0),
+    maxInvocations: ids.reduce((sum, id) => sum + (RUNS_PER_SCENARIO + UNEVALUABLE_RUNS_PER_SCENARIO) * invocationsPerRun(role, id), 0)
+      + (references ?? 0) * UNEVALUABLE_RUNS_PER_SCENARIO,
+    ...(references === null ? {} : { referenceCases: references }),
   };
+}
+
+/** The run of a reference case is recorded as a scenario run under this prefix: never one of the author's checks. */
+export const REFERENCE_RUN_PREFIX = 'reference:';
+
+export type NextReferenceRun =
+  | { readonly kind: 'run'; readonly caseId: string }
+  /** The provider kept failing on this case: it is recorded as unevaluable, never as a disagreement. */
+  | { readonly kind: 'exhausted'; readonly caseId: string }
+  | { readonly kind: 'complete' };
+
+/** The next reference case still without a result, in the order of the set. */
+export function nextReferenceRun(caseIds: readonly string[], completed: ReadonlySet<string>, runs: readonly ScenarioRunRecord[]): NextReferenceRun {
+  for (const caseId of caseIds) {
+    if (completed.has(caseId)) continue;
+    const unevaluable = runs.filter((run) => run.scenarioId === `${REFERENCE_RUN_PREFIX}${caseId}` && run.status === 'unevaluable').length;
+    return unevaluable >= UNEVALUABLE_RUNS_PER_SCENARIO ? { kind: 'exhausted', caseId } : { kind: 'run', caseId };
+  }
+  return { kind: 'complete' };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -379,8 +405,13 @@ export interface SuiteClassification {
 
 const REQUIREMENTS = new Set<string>(Object.keys(REQUIREMENT_REASONS));
 
-/** An eliminatory requirement holds only with every run passing it; any other failed run makes its scenario failed. */
-export function classifySuite(role: SuiteRole, runs: readonly ScenarioRunRecord[]): SuiteClassification {
+/**
+ * An eliminatory requirement holds only with every run passing it; any other failed run makes its scenario failed. Only the author's
+ * checks classify the role: the runs of reference cases are a separate calibration.
+ */
+export function classifySuite(role: SuiteRole, allRuns: readonly ScenarioRunRecord[]): SuiteClassification {
+  const ids = new Set(scenarioIds(role));
+  const runs = allRuns.filter((run) => ids.has(run.scenarioId));
   const failedScenarios = scenarioResults(role, runs).filter(({ failedRuns }) => failedRuns > 0).map(({ scenarioId }) => scenarioId);
   const eliminatory = runs.find((run) => run.status === 'failed' && run.eliminatoryFailure !== null && REQUIREMENTS.has(run.eliminatoryFailure));
   if (eliminatory) return { classification: 'unsuitable', failedScenarios, blockedReason: unsuitableReason(role, eliminatory.eliminatoryFailure as EliminatoryRequirement) };
