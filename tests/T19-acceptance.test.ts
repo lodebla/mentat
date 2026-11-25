@@ -117,9 +117,17 @@ server = createServer((request, response) => {
           args = call.args;
         } else if (input.model === GENERATOR_MODEL && name === 'submit_exercise_draft') {
           const preparation = lastUserPayload(input);
+          // The draft answers the preparation it was asked for: its level and difficulty band; a level-2 item measures recall.
+          const level = preparation.level ?? poolItem.level;
           args = {
             item: {
               ...poolItem,
+              ...(level === 2 ? {
+                memoryMeasurement: 'recall', type: 'completion', options: undefined, ordered: true,
+                spaces: [{ id: 's1', acceptedAnswers: ['uno stato precedente'], measurement: 'recall' }],
+              } : {}),
+              level,
+              difficultyBand: preparation.difficultyBand ?? poolItem.difficultyBand,
               itemId: preparation.itemId ?? poolItem.itemId,
               knowledgeTarget: preparation.targetId ?? poolItem.knowledgeTarget,
               targetRevision: preparation.targetRevision ?? poolItem.targetRevision,
