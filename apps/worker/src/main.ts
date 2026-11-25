@@ -4,6 +4,7 @@ import { readLimits } from '../../../packages/instance/src/limits';
 import { PgBoss } from 'pg-boss';
 import type { Clock } from '@mentat/engine';
 import {
+  adoptPromptRevisions,
   applyTechnicalRetention,
   closeOpenWorkOfArchivedProjects,
   eraseExpiredAttachments,
@@ -21,6 +22,8 @@ import {
   secretRotationQueue,
   type DatabaseConnection,
 } from '@mentat/db';
+import type { ModelConfigurationRequest, ProviderRole } from '@mentat/contract';
+import { identityPromptVersion, MODEL_VERIFICATION_PROMPT_VERSION, reviseModelConfiguration } from '@mentat/llm';
 import { CredentialVault, CredentialVaultError } from '@mentat/secrets/vault';
 import {
   dispatchPendingProviderVerifications,
@@ -336,6 +339,13 @@ async function main(): Promise<void> {
   const clock = instanceClock();
   // Nothing of an archived project is recovered or redelivered: closed first, without facts (R14).
   await closeOpenWorkOfArchivedProjects(database.pool, clock.now());
+  // A new revision of a role's prompts or rules: its configuration takes a new identity, to be verified again (T25), before any work.
+  await adoptPromptRevisions(database.pool, {
+    revisionOf: (role) => identityPromptVersion(role as ProviderRole),
+    derive: (configuration) => reviseModelConfiguration(configuration as unknown as ModelConfigurationRequest),
+    legacyPromptVersion: MODEL_VERIFICATION_PROMPT_VERSION,
+    now: clock.now(),
+  });
   const configuredSlots = Number(process.env.MENTAT_WORKER_SLOTS || readLimits().workerConcurrency);
   const slotsDatabase = createDatabase(connectionString, Number.isSafeInteger(configuredSlots) && configuredSlots > 0 ? Math.max(32, configuredSlots * 4 + 4) : 32);
   const slots = new WorkerSlots(slotsDatabase, () => clock.now());

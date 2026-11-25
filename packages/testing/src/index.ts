@@ -125,9 +125,16 @@ export interface TestEnvironment {
   /**
    * Restarts web and worker; `telemetryInformationVersion` stands in a new telemetry information text and `reviewerPromptVersion` a new
    * Reviewer prompt version from then on (CLI included); `artifactChecker: 'unavailable'` starts them without the isolated check
-   * process of diagrams and charts.
+   * process of diagrams and charts. `promptRevisions` (by role, the Reviewer's being its prompt version) and `ruleRevision` (the Tutor
+   * loop rules) stand in new revisions of prompts and rules, as a change to them would (T25); each replaces the previous one.
    */
-  restart(options?: { readonly telemetryInformationVersion?: string; readonly reviewerPromptVersion?: string; readonly artifactChecker?: 'unavailable' }): Promise<void>;
+  restart(options?: {
+    readonly telemetryInformationVersion?: string;
+    readonly reviewerPromptVersion?: string;
+    readonly artifactChecker?: 'unavailable';
+    readonly promptRevisions?: Readonly<Record<string, string>>;
+    readonly ruleRevision?: string;
+  }): Promise<void>;
   /** Kills every worker process without a graceful stop (a crash). */
   killWorkers(): Promise<void>;
   /** Kills only the oldest worker process (a crash) and leaves the others running. */
@@ -172,6 +179,8 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   childEnvironment.MENTAT_DEPLOYMENT_MODE = options.deploymentMode ?? 'self-hosted';
   delete childEnvironment.MENTAT_TEST_TELEMETRY_INFORMATION_VERSION;
   delete childEnvironment.MENTAT_TEST_ARTIFACT_CHECKER;
+  delete childEnvironment.MENTAT_TEST_PROMPT_REVISIONS;
+  delete childEnvironment.MENTAT_TEST_RULE_REVISION;
   const limitOverrides = {
     ...(options.compactionThresholdEntries === undefined ? {} : { compactionThresholdEntries: options.compactionThresholdEntries }),
     ...(options.rephraseWindowDays === undefined ? {} : { rephraseWindowDays: options.rephraseWindowDays }),
@@ -302,6 +311,11 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
         if (restartOptions.telemetryInformationVersion) childEnvironment.MENTAT_TEST_TELEMETRY_INFORMATION_VERSION = restartOptions.telemetryInformationVersion;
         if (restartOptions.artifactChecker === 'unavailable') childEnvironment.MENTAT_TEST_ARTIFACT_CHECKER = 'unavailable';
         if (restartOptions.reviewerPromptVersion) childEnvironment.MENTAT_TEST_REVIEWER_PROMPT_VERSION = restartOptions.reviewerPromptVersion;
+        if (restartOptions.promptRevisions) {
+          childEnvironment.MENTAT_TEST_PROMPT_REVISIONS = JSON.stringify(restartOptions.promptRevisions);
+          if (restartOptions.promptRevisions.reviewer) childEnvironment.MENTAT_TEST_REVIEWER_PROMPT_VERSION = restartOptions.promptRevisions.reviewer;
+        }
+        if (restartOptions.ruleRevision) childEnvironment.MENTAT_TEST_RULE_REVISION = restartOptions.ruleRevision;
         await startServices();
       },
       async killWeb() {

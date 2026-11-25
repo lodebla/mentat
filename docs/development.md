@@ -384,6 +384,12 @@ La verifica è esplicita: `mentat models verify [ruolo] [--model-config-id <id>]
 
 Il worker crea l’attempt persistito prima della richiesta pi-ai, disattiva i retry SDK e conserva risposta grezza e usage prima della validazione. Il testo parziale viene salvato nell’attempt circa ogni secondo e non ottiene una sequenza di progetto. Una disconnessione del client non passa un segnale di cancellazione al provider. Le risposte con rifiuto certo sono riprogrammate secondo `waitAfterRejection`; i contatori di ruolo derivano dagli attempt persistiti, così una ripartenza non ripete un esito `uncertain`.
 
+### Revisioni di prompt e regole e gate delle modifiche
+
+Ogni ruolo ha una revisione dei prompt e dei contratti degli strumenti (`ROLE_PROMPT_REVISIONS` in `packages/llm/src/prompt-revisions.ts`; per il Tutor anche `TUTOR_RULES_REVISION`, le regole del loop; per il Reviewer `REVIEWER_PROMPT_VERSION`). Chi cambia ciò che il modello di un ruolo legge o deve rispondere incrementa la revisione del ruolo; il file elenca i moduli coperti da ciascuna. La revisione entra nel `modelConfigId` (tranne quella del Reviewer, registrata su ogni sua verifica): all'avvio web e worker portano la configurazione attiva del ruolo sotto la revisione nuova, con un identificativo nuovo e lo stato sperimentale («da riverificare»); le informative provider già accettate restano valide. Le configurazioni salvate prima di T25 conservano il loro stato.
+
+`mentat models revisions` stampa le revisioni correnti (JSON per ruolo). `mentat models gate --base-revisions-json '<JSON di models revisions sul ramo base>'` confronta con la base: sono pertinenti i ruoli con revisione diversa, e per ciascuno serve un esito valido (`adatto` o `limitato`) dell'ultima verifica conclusa della configurazione attiva sotto la revisione proposta. Il rapporto JSON (`status: open | blocked`, `roles[].requirement: satisfied | missing | stale | failed`) va su stdout; con il gate bloccato l'uscita è 1. Il gate legge soltanto il database dell'istanza su cui si è verificato: non avvia verifiche, non legge credenziali, non chiama provider; senza ruoli pertinenti non apre nemmeno il database. La suite con modelli reali resta da lanciare con approvazione o `mentat models verify <ruolo>`; i test deterministici restano quelli della CI.
+
 ## Distribuzione e capacità
 
 L'immagine usa Node 24 e include Git; app e worker condividono la stessa immagine. Per una build rilasciabile passare il commit effettivo, e per un fork il proprio repository:

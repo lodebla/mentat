@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   createImmutableModelConfiguration,
   defaultModelForRole,
-  MODEL_VERIFICATION_PROMPT_VERSION,
   modelConfigurationId,
   roleRequiresToolVerification,
 } from './model-configurations';
+import { MODEL_VERIFICATION_PROMPT_VERSION, rolePromptRevisions } from './prompt-revisions';
 
 const base = {
   role: 'reviewer' as const,
@@ -44,7 +44,16 @@ describe('model configuration identity', () => {
     })).not.toBe(original);
     expect(modelConfigurationId({ ...base, parameters: { reasoningEffort: 'medium' } })).not.toBe(original);
     expect(modelConfigurationId(base, 'different-pi-ai-version')).not.toBe(original);
+  });
 
+  it('carries the revision of the role prompts, and of the loop rules for the Tutor, except for the Reviewer (I17)', () => {
+    const summary = { ...base, role: 'continuity_summary' as const, parameters: {} };
+    expect(createImmutableModelConfiguration(summary).promptVersion).toBe(rolePromptRevisions({}).continuity_summary);
+    expect(modelConfigurationId(summary, undefined, 'continuity-summary-prompt-v2')).not.toBe(modelConfigurationId(summary));
+    const test = { MENTAT_TEST_MODE: '1', MENTAT_TEST_PROMPT_REVISIONS: '{"solver":"solver-x"}', MENTAT_TEST_RULE_REVISION: 'rules-x' };
+    expect(rolePromptRevisions(test)).toMatchObject({ solver: 'solver-x', tutor: expect.stringMatching(/\+rules-x$/) });
+    expect(rolePromptRevisions({ ...test, MENTAT_TEST_MODE: undefined })).toEqual(rolePromptRevisions({}));
+    expect(rolePromptRevisions({ MENTAT_TEST_MODE: '1', MENTAT_TEST_REVIEWER_PROMPT_VERSION: 'reviewer-x' }).reviewer).toBe('reviewer-x');
   });
 
   it('uses the approved initial model and reasoning defaults by role', () => {

@@ -4,6 +4,7 @@ import { PgBoss } from 'pg-boss';
 import type { Clock } from '@mentat/engine';
 import { instanceClock } from '../../../../packages/instance/src/clock';
 import {
+  adoptPromptRevisions,
   claimWorkForQueue,
   closeOpenWorkOfArchivedProjects,
   createDatabase,
@@ -23,6 +24,8 @@ import {
   type DatabaseConnection,
   type DatabaseEventListener,
 } from '@mentat/db';
+import type { ModelConfigurationRequest, ProviderRole } from '@mentat/contract';
+import { identityPromptVersion, MODEL_VERIFICATION_PROMPT_VERSION, reviseModelConfiguration } from '@mentat/llm';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { authConfiguration, type AuthConfiguration } from './config';
 import { processTutorTurn } from './tutor-conversation';
@@ -152,6 +155,13 @@ async function startRuntime(): Promise<WebRuntime> {
     diagnostics.start();
     // Nothing of an archived project is resumed: closed first, without facts (R14).
     await closeOpenWorkOfArchivedProjects(database.pool, runtime.clock.now());
+    // A new revision of a role's prompts or rules: its configuration takes a new identity, to be verified again (T25), before any turn.
+    await adoptPromptRevisions(database.pool, {
+      revisionOf: (role) => identityPromptVersion(role as ProviderRole),
+      derive: (configuration) => reviseModelConfiguration(configuration as unknown as ModelConfigurationRequest),
+      legacyPromptVersion: MODEL_VERIFICATION_PROMPT_VERSION,
+      now: runtime.clock.now(),
+    });
     await dispatchAcceptedWorks(runtime);
     const turns = await database.pool.query<{ id: string; status: string }>("SELECT id, status FROM tutor_turns WHERE status IN ('accepted', 'running') ORDER BY started_at");
     for (const turn of turns.rows) {
