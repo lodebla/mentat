@@ -26,7 +26,7 @@ export function TutorBlockDisplay({ block, projectId }: { block: TutorBlock; pro
 function VisualWithCitations({ artifact, projectId }: { artifact: StaticArtifact; projectId: string }) {
   const content = <>
     <StaticArtifactDisplay artifact={artifact} projectId={projectId} />
-    {artifact.citations && <CodeCitations citations={artifact.citations} projectId={projectId} />}
+    {artifact.citations && <CodeCitations citations={artifact.citations} projectId={projectId} scope={artifact.artifactId} />}
   </>;
   return artifact.status === 'retired' ? <details><summary data-testid={`artifact-retired-${artifact.artifactId}`}>Artefatto ritirato · copia precedente</summary>{content}</details> : content;
 }
@@ -106,7 +106,7 @@ function StepsBlock({ block, projectId }: { block: Extract<TutorBlock, { type: '
   return <div role="group" data-testid={`tutor-steps-${block.artifactId}`} aria-roledescription="passi" aria-label={`Passo ${step} di ${total}`} tabIndex={0} onKeyDown={onKeyDown}>
     <p aria-live="polite"><strong>Passo {step} di {total}</strong></p>
     <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{current.text}</p>
-    {current.citations && <CodeCitations citations={current.citations} projectId={projectId} />}
+    {current.citations && <CodeCitations citations={current.citations} projectId={projectId} scope={`${block.artifactId}-${step}`} />}
     <ArtifactsReadOnly.Provider value={readOnly || step !== (block.step ?? 1)}>
       {current.artifacts?.map((artifact) => <VisualWithCitations key={artifact.artifactId} artifact={artifact} projectId={projectId} />)}
     </ArtifactsReadOnly.Provider>

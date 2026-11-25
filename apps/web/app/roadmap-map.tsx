@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ExerciseView, NextNodeRequest, ProjectSnapshot, ReviewPlanView } from '@mentat/contract';
 import { layoutRoadmapMap, recommendedNextNodes } from '@mentat/engine';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
@@ -92,7 +92,11 @@ export function resumableEvaluations(snapshot: ProjectSnapshot): readonly Exerci
 
 type NextChoice = Omit<NextNodeRequest, 'commandId'>;
 
-export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose, resume, study, onStudyHandled, open, onOpenHandled, away, onFollow, onReview }: { away: AwayView | null; onFollow: (stale: boolean) => void; snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request', next: NextChoice | undefined, onConfirmation: (message: string) => void) => Promise<string>; resume?: { readonly exerciseId: string; readonly nonce: number } | null; study?: { readonly nodeId: string; readonly atVersion: number } | null; onStudyHandled?: () => void; open?: { readonly nodeId: string } | null; onOpenHandled?: () => void; onReview: (destination: { projectId: string; plan: ReviewPlanView }) => void }) {
+/**
+ * `qa` is the tester view's QA surface (I20), shown inside the modal while it is open, since everything outside it is inert then;
+ * `onDialogChange` says when the modal opens and closes.
+ */
+export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose, resume, study, onStudyHandled, open, onOpenHandled, away, onFollow, onReview, qa, onDialogChange }: { away: AwayView | null; onFollow: (stale: boolean) => void; snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request', next: NextChoice | undefined, onConfirmation: (message: string) => void) => Promise<string>; resume?: { readonly exerciseId: string; readonly nonce: number } | null; study?: { readonly nodeId: string; readonly atVersion: number } | null; onStudyHandled?: () => void; open?: { readonly nodeId: string } | null; onOpenHandled?: () => void; onReview: (destination: { projectId: string; plan: ReviewPlanView }) => void; qa?: ReactNode; onDialogChange?: (open: boolean) => void }) {
   const proposal = snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal : undefined;
   const active = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId;
   const initial = proposal?.concepts.find((node) => node.id === active)?.id ?? proposal?.concepts.find((node) => node.prerequisiteIds.length === 0)?.id ?? proposal?.concepts[0]?.id ?? '';
@@ -113,6 +117,14 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
   // V10: the «se… allora» box of the study session on screen; the Tutor's first turn waits for it when it is due.
   const returnPlan = useReturnPlanGate(client, (view === 'study' || inNextChoice) && !away ? snapshot.focus.activeSessionId ?? null : null);
   useEffect(() => { if (view !== 'project' && dialog.current && !dialog.current.open) dialog.current.showModal(); }, [view]);
+  const dialogOpen = view !== 'project';
+  const dialogChange = useRef(onDialogChange);
+  dialogChange.current = onDialogChange;
+  useEffect(() => {
+    if (!dialogOpen) return;
+    dialogChange.current?.(true);
+    return () => dialogChange.current?.(false);
+  }, [dialogOpen]);
   useEffect(() => { setSelected(initial); }, [initial]);
   useEffect(() => {
     if (!resume) return;
@@ -332,6 +344,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
         if (node.id === active) { if (inNextChoice) leaveNextChoice(); else setView('study'); return; }
         pickNode(node.id, states[node.id]!.availability === 'non ancora raccomandato' ? 'learner_request' : 'recommendation');
       }}>{states[node.id]!.availability === 'non ancora raccomandato' ? 'Prosegui comunque' : 'Studia questo nodo'}</button><p role="status" aria-live="polite">{choice.busy ? 'Cambio del nodo in corso…' : choice.message}</p></>}</section>}</>}
+      {qa}
     </dialog>}
   </>;
 }

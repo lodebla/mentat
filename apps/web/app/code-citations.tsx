@@ -6,11 +6,12 @@ export function NumberedCode({ content, startLine = 1, lineAnchors = false }: { 
   </ol></div>;
 }
 
-export function CodeCitations({ citations, projectId }: { citations: readonly CodeCitation[]; projectId: string }) {
+/** `scope` names what cites (a message, an artifact, a step), so the same file cited twice on a page keeps distinct test ids. */
+export function CodeCitations({ citations, projectId, scope }: { citations: readonly CodeCitation[]; projectId: string; scope: string }) {
   if (!citations.length) return null;
   return <section aria-label="Citazioni dalla copia">
     {citations.map((citation, index) => <figure key={`${index}:${citation.path}`} style={{ marginInline: 0, minWidth: 0 }}>
-      <figcaption><a href={`/projects/${projectId}/repository?path=${encodeURIComponent(citation.path)}${citation.startLine ? `#L${citation.startLine}` : ''}`} data-testid={`code-citation-${index}-${citation.path}`} title={citation.source ? 'Apri l’allegato del progetto' : 'Apri nella copia corrente del progetto'}>{citation.path}{citation.startLine !== undefined ? `:${citation.startLine}–${citation.endLine}` : ''}</a>{citation.targetPath && <> → {citation.targetPath}</>}</figcaption>
+      <figcaption><a href={`/projects/${projectId}/repository?path=${encodeURIComponent(citation.path)}${citation.startLine ? `#L${citation.startLine}` : ''}`} data-testid={`code-citation-${scope}-${index}`} title={citation.source ? 'Apri l’allegato del progetto' : 'Apri nella copia corrente del progetto'}>{citation.path}{citation.startLine !== undefined ? `:${citation.startLine}–${citation.endLine}` : ''}</a>{citation.targetPath && <> → {citation.targetPath}</>}</figcaption>
       {citation.content !== undefined && <NumberedCode content={citation.content} startLine={citation.startLine} />}
     </figure>)}
   </section>;

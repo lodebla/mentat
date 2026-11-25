@@ -114,8 +114,13 @@ export function operationsEntries(projectId: string, view: TesterOperationsView,
 
 export type QaScreen = { readonly kind: 'today' } | { readonly kind: 'study' | 'repository'; readonly projectId: string };
 
-/** The screen the dashboard shows: «Oggi», the study of a project (`#project-<id>`) or its Repository section (`#repository-<id>`). */
-export function screenOf(hash: string, ownProjects: ReadonlySet<string>): QaScreen {
+/**
+ * The screen the dashboard shows, from its real state: the study of the project whose modal view is open (however it was opened: from
+ * «Oggi», a node link or the project), otherwise the project in view (`#project-<id>`) or its Repository section (`#repository-<id>`),
+ * otherwise «Oggi». Only the account's own projects count.
+ */
+export function screenOf(hash: string, ownProjects: ReadonlySet<string>, dialogProjectId: string | null = null): QaScreen {
+  if (dialogProjectId && ownProjects.has(dialogProjectId)) return { kind: 'study', projectId: dialogProjectId };
   const match = /^#(project|repository)-([0-9a-f-]{36})$/i.exec(hash);
   if (!match || !ownProjects.has(match[2]!)) return { kind: 'today' };
   return { kind: match[1] === 'project' ? 'study' : 'repository', projectId: match[2]! };
@@ -168,7 +173,8 @@ export function panelValues(screen: QaScreen, snapshot: ProjectSnapshot | undefi
     values.workId = repository ? present(job?.workId) : NOT_APPLICABLE;
     return values;
   }
-  values.sessionId = present(snapshot.focus.activeSessionId);
+  // A project with no session yet has nothing to show here; a session is expected only once one is active.
+  values.sessionId = present(snapshot.focus.activeSessionId, NOT_APPLICABLE);
   const exercise = currentExercise(snapshot);
   values.phase = present(exercise?.phase ?? snapshot.conversation?.status);
   if (!exercise) return values;
@@ -179,7 +185,8 @@ export function panelValues(screen: QaScreen, snapshot: ProjectSnapshot | undefi
   // The evidence exists once the evaluation closed: an evaluation closed without it (a technical error) leaves it missing.
   values.evidenceId = exercise.phase === 'evaluated' ? present(exercise.evidence.evidenceId) : exercise.phase === 'error' ? MISSING : NOT_APPLICABLE;
   const run = operations?.administrations.find((entry) => entry.exerciseId === exercise.exerciseId)?.cycles.find((cycle) => cycle.cycleId === exercise.evaluationRunId);
-  values.providerAttemptId = present(run?.invocations.at(-1)?.providerAttemptId);
+  // While the difficulty question is open the evaluation may not have called the provider yet: no invocation is expected then.
+  values.providerAttemptId = present(run?.invocations.at(-1)?.providerAttemptId, exercise.phase === 'difficulty_pending' ? NOT_APPLICABLE : MISSING);
   return values;
 }
 

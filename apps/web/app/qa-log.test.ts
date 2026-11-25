@@ -40,6 +40,23 @@ describe('I20 QA panel values', () => {
     expect(screenOf('', own)).toEqual({ kind: 'today' });
   });
 
+  it('takes the study from the open modal view, however it was opened, before the hash', () => {
+    const own = new Set([projectId]);
+    expect(screenOf('', own, projectId)).toEqual({ kind: 'study', projectId });
+    expect(screenOf(`#repository-${projectId}`, own, projectId)).toEqual({ kind: 'study', projectId });
+    expect(screenOf('#nodo/joins', own, projectId)).toEqual({ kind: 'study', projectId });
+    expect(screenOf('', own, sessionId)).toEqual({ kind: 'today' });
+  });
+
+  it('says «non applicabile» for a session not started yet and an invocation not expected yet', () => {
+    const correlation = { seq: 40, commandId };
+    const noSession = { ...snapshotWith({ phase: 'awaiting_answer' }), exercises: [] } as ProjectSnapshot;
+    const withoutSession = { ...noSession, focus: { ...noSession.focus, activeSessionId: null } } as ProjectSnapshot;
+    expect(texts(panelValues({ kind: 'study', projectId }, withoutSession, correlation, null))).toMatchObject({ sessionId: 'non applicabile' });
+    const pending = texts(panelValues({ kind: 'study', projectId }, snapshotWith({ ...submitted, evaluationRunId: secondRunId, phase: 'difficulty_pending' }), correlation, { ...operations, administrations: [] }));
+    expect(pending).toMatchObject({ providerAttemptId: 'non applicabile' });
+  });
+
   it('tells «non applicabile» from «mancante» along the exercise', () => {
     const correlation = { seq: 40, commandId };
     expect(texts(panelValues({ kind: 'today' }, undefined, correlation, null))).toMatchObject({ screen: 'Oggi', projectId: 'non applicabile', exerciseId: 'non applicabile', seq: 'non applicabile' });

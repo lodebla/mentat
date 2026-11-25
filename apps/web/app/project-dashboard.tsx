@@ -129,6 +129,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
   const [testerView, setTesterView] = useState<TesterViewState | null>(null);
   const qa = useQaLog(testerView?.active === true);
+  // I20: the project whose modal view (study, map, outcome) is open; the QA surface moves inside it, since the rest of the page is inert.
+  const [dialogProject, setDialogProject] = useState<string | null>(null);
   const { fact: qaFact, resync: qaResync } = qa;
   // Per project, how many events that can change the tester Elo panels arrived: the panels load again when it moves.
   const [eloRevisions, setEloRevisions] = useState<ReadonlyMap<string, number>>(new Map());
@@ -926,7 +928,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           >
             {testerView.active ? 'Spegni vista tester' : 'Accendi vista tester'}
           </button>
-          {testerView.active && <QaSurface log={qa} client={client} snapshots={projectSnapshots} />}
+          {testerView.active && dialogProject === null && <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={null} />}
           {testerView.panel && (
             <div>
               <h3>Diagnostica per la schermata</h3>
@@ -1023,8 +1025,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
             return (
               <li key={project.projectId} id={`project-${project.projectId}`}>
                 <strong>{project.topic}</strong> — {project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}
-                {snapshot?.status === 'ready' && <> — <a href={`#repository-${project.projectId}`} data-testid={`repository-link-${project.projectId}`}>Repository di {project.topic}</a></>}
                 {snapshot?.learnMentat?.follow === 'installed_version' && <> — Segue la versione installata</>}
+                {snapshot?.status === 'ready' && <> — <a href={`#repository-${project.projectId}`} data-testid={`repository-link-${project.projectId}`}>Repository di {project.topic}</a></>}
                 {project.status !== 'creating' && <ArchiveProjectControl client={client} projectId={project.projectId} topic={project.topic} onArchived={forgetArchivedProject} />}
                 {snapshot && (
                   <>
@@ -1053,7 +1055,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         // «Studia questo nodo» and «Prosegui comunque» open the study view once the change is confirmed; the «Prossimo nodo» chooser opens it itself.
                         if (!next) setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: snapshot.focus.activationVersion + 1 });
                         return chooseNode(snapshot, nodeId, access, next, onConfirmation);
-                      }} onReview={setReviewFocus} />
+                      }} onReview={setReviewFocus}
+                      qa={testerView?.active && dialogProject === snapshot.projectId ? <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={dialogProject} /> : null}
+                      onDialogChange={(open) => setDialogProject((current) => open ? snapshot.projectId : current === snapshot.projectId ? null : current)} />
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
                       <h3>Informazioni sul percorso</h3>
@@ -1266,7 +1270,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                                 <li key={`${reference.name}:${reference.commit}`}>
                                   <button
                                     type="button"
-                                    data-testid={`repository-reference-${project.projectId}-${reference.commit}`}
+                                    data-testid={`repository-reference-${project.projectId}-${reference.name}`}
                                     disabled={repositoryBusy !== null || providerDisclosures === null}
                                     onClick={() => void startRepositoryImport(project.projectId, repositoryImport.url, reference.name)}
                                   >

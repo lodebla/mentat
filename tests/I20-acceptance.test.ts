@@ -268,13 +268,28 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       expect(await unnamedOrUntagged(page)).toEqual([]);
 
       // Study screen: the Tutor proposes the exercise; phase, versions, sequence and asOfSeq match the facts.
-      await page.goto(`/#project-${projectId}`);
       // The notes message already started the conversation (a second `start_tutor` is refused): a message gets the exercise.
       tutorSteps.push({ kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
       await ada.client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Proponimi una prova' });
       await expect.poll(async () => (await ada.client.getProject(projectId)).exercises?.length ?? 0, { timeout: 60_000 }).toBeGreaterThan(0);
       const exerciseId = (await ada.client.getProject(projectId)).exercises![0]!.exerciseId;
+      // The study opens from «Oggi» itself (no hash: the screen comes from the open study, not from the address), with its «Apri
+      // conversazione», by keyboard. The proposed exercise awaits the answer, so the conversation shows its answer field, not «Messaggio al
+      // Tutor» (hidden while an exercise blocks). Ada's first study session asks the «se… allora» plan once (V10): «Non ora», by keyboard.
+      await tabTo(page, `roadmap-open-conversation-${projectId}`);
+      await page.keyboard.press('Enter');
+      await expect.poll(() => page.getByTestId('exercise-open-answer').isVisible(), { timeout: 30_000 }).toBe(true);
+      await expect.poll(() => page.getByTestId('return-plan-decline').isVisible(), { timeout: 30_000 }).toBe(true);
+      await tabTo(page, 'return-plan-decline');
+      await page.keyboard.press('Enter');
+      await expect.poll(() => page.getByTestId('return-plan-decline').count(), { timeout: 30_000 }).toBe(0);
+      // The study is a modal dialog: the panel and the log are inside it, visible, and only once on the page.
+      await expect.poll(() => panel.isVisible(), { timeout: 30_000 }).toBe(true);
+      expect(await page.locator('dialog[open] [data-testid="qa-panel"]').count()).toBe(1);
+      expect(await page.locator('dialog[open] [data-testid="qa-event-log"]').count()).toBe(1);
+      expect(await page.getByTestId('qa-panel').count()).toBe(1);
       await expect.poll(() => value(page, 'exerciseId').textContent(), { timeout: 30_000 }).toContain(exerciseId);
+      expect(await value(page, 'exerciseId').isVisible()).toBe(true);
       const snapshot = await ada.client.getProject(projectId);
       expect(await value(page, 'screen').textContent()).toMatch(/Studio/);
       expect(await value(page, 'projectId').textContent()).toContain(projectId);
@@ -285,22 +300,13 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       await expect.poll(() => value(page, 'asOfSeq').textContent(), { timeout: 30_000 }).toContain(String(snapshot.asOfSeq));
       expect(await value(page, 'seq').textContent()).toMatch(/\d+/);
       expect(await value(page, 'evidenceId').textContent()).toMatch(/non applicabile/);
-      // Copied with the keyboard.
+      // Copied with the keyboard while the study is open.
       await tabTo(page, 'qa-copy-exerciseId');
       await page.keyboard.press('Enter');
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(exerciseId);
+      await expect.poll(() => page.getByTestId('qa-copy-status').textContent()).toMatch(/exerciseId copiato/);
       expect(await panel.getByRole('button', { name: 'Copia exerciseId' }).count()).toBe(1);
-
-      // The project's study opens from its «Apri conversazione» (the hash only brings the project into view): by keyboard. The proposed
-      // exercise awaits the answer, so the conversation shows its answer field, not «Messaggio al Tutor» (hidden while an exercise blocks).
-      // Ada's first study session asks the «se… allora» plan once (V10): «Non ora», by keyboard too.
-      await tabTo(page, `roadmap-open-conversation-${projectId}`);
-      await page.keyboard.press('Enter');
-      await expect.poll(() => page.getByTestId('exercise-open-answer').isVisible(), { timeout: 30_000 }).toBe(true);
-      await expect.poll(() => page.getByTestId('return-plan-decline').isVisible(), { timeout: 30_000 }).toBe(true);
-      await tabTo(page, 'return-plan-decline');
-      await page.keyboard.press('Enter');
-      await expect.poll(() => page.getByTestId('return-plan-decline').count(), { timeout: 30_000 }).toBe(0);
+      expect(await unnamedOrUntagged(page)).toEqual([]);
 
       // Nothing of the solution or the criteria anywhere before the answer.
       const beforeAnswer = [await panel.textContent(), await page.getByTestId('qa-event-log').textContent(), consoleText.join('\n')].join('\n');
@@ -341,7 +347,8 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       expect(commands).toContain(commandId);
       expect(receipts).toMatch(new RegExp(`${commandId}[\\s\\S]*\\b202\\b|\\b202\\b[\\s\\S]*${commandId}`));
       expect(await logText(page, 'sse')).toContain(commandId);
-      await expect.poll(() => logText(page, 'job'), { timeout: 30_000 }).toMatch(/\bworkId\b|[0-9a-f-]{36}/);
+      // The evaluation's job (the exercise's `workId`) is in the log as a job execution, not just any identifier.
+      await expect.poll(() => logText(page, 'job'), { timeout: 30_000 }).toMatch(new RegExp(`Lavoro exercise_evaluation ${evaluated.workId}`));
       for (const runId of runIds) await expect.poll(async () => await logText(page, 'invocation') + await logText(page, 'job'), { timeout: 30_000 }).toContain(runId);
       for (const attemptId of attemptIds) await expect.poll(async () => await logText(page, 'invocation') + await logText(page, 'quota'), { timeout: 30_000 }).toContain(attemptId);
       expect(await logText(page, 'quota')).toMatch(/non eseguit/i);
