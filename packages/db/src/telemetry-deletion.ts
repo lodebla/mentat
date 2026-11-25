@@ -328,3 +328,13 @@ export async function readTelemetryDeletionEvents(pool: Pool, accountId: string,
     [accountId, after, limit]);
   return rows.rows.map((row) => ({ order: row.event_order, requestId: row.request_id, local: row.local, remote: row.remote }));
 }
+
+/**
+ * F23, for the administrator: the state of the latest removal requests of the instance (`limit` most recent), also of accounts deleted
+ * since. Identifier, origin, date and states only: no account, pseudonym or copy.
+ */
+export async function listTelemetryDeletionRequests(pool: Pool, limit = 200): Promise<{ readonly requestId: string; readonly origin: TelemetryDeletionOrigin; readonly requestedAt: string; readonly local: TelemetryDeletionLocal; readonly remote: TelemetryDeletionRemote }[]> {
+  const rows = await pool.query<{ id: string; origin: TelemetryDeletionOrigin; requested_at: Date; local: TelemetryDeletionLocal; remote: TelemetryDeletionRemote }>(
+    'SELECT id, origin, requested_at, local, remote FROM telemetry_deletion_requests ORDER BY requested_at DESC, id LIMIT $1', [limit]);
+  return rows.rows.map((row) => ({ requestId: row.id, origin: row.origin, requestedAt: row.requested_at.toISOString(), local: row.local, remote: row.remote }));
+}

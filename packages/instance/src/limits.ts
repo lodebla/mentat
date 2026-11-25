@@ -50,6 +50,8 @@ export interface InstanceLimits {
   dataExportLinkDays: number;
   /** I17: graded reference cases below which a Reviewer calibration is «not evaluable» (30 by default, initial and not calibrated). */
   reviewerCalibrationMinimumCases: number;
+  /** F23: days an account deletion can still be cancelled before the account is removed (7 initially, §16.10). */
+  accountDeletionGraceDays: number;
 }
 
 export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE || new URL('../../../config/limits.json', import.meta.url)): InstanceLimits {
@@ -95,7 +97,8 @@ export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE |
   limits.qualityReadBatch ??= 1000;
   limits.dataExportLinkDays ??= 7;
   limits.reviewerCalibrationMinimumCases ??= 30;
-  for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency', 'contentTelemetryIntervalSeconds', 'qualityTelemetryIntervalSeconds', 'qualityMinimumLearners', 'qualityReadBatch', 'dataExportLinkDays', 'reviewerCalibrationMinimumCases']) {
+  limits.accountDeletionGraceDays ??= 7;
+  for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency', 'contentTelemetryIntervalSeconds', 'qualityTelemetryIntervalSeconds', 'qualityMinimumLearners', 'qualityReadBatch', 'dataExportLinkDays', 'reviewerCalibrationMinimumCases', 'accountDeletionGraceDays']) {
     if (!Number.isSafeInteger(limits[key]) || (limits[key] as number) < 1) throw new Error(`Invalid resource limit: ${key}.`);
   }
   if (!Number.isSafeInteger(limits.roadmapRestarts) || (limits.roadmapRestarts as number) < 0 ||

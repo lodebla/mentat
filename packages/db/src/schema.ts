@@ -148,6 +148,24 @@ export const accountSecurityEvents = pgTable(
     index('account_security_events_account_occurred_idx').on(table.accountId, table.occurredAt),
   ],
 );
+
+export const accountDeletionRequests = pgTable(
+  'account_deletion_requests',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id').notNull().unique().references(() => accounts.id, { onDelete: 'cascade' }),
+    commandId: uuid('command_id').notNull(),
+    requestedBy: text('requested_by').notNull(),
+    requestedAt: timestamp('requested_at', { withTimezone: true, mode: 'date' }).notNull(),
+    deleteAfter: timestamp('delete_after', { withTimezone: true, mode: 'date' }).notNull(),
+    immediate: boolean('immediate').notNull(),
+    previousDeactivatedAt: timestamp('previous_deactivated_at', { withTimezone: true, mode: 'date' }),
+  },
+  (table) => [
+    check('account_deletion_requests_requested_by_check', sql`${table.requestedBy} in ('learner', 'administrator')`),
+    index('account_deletion_requests_due_idx').on(table.deleteAfter),
+  ],
+);
  
 export const accountEmailTokens = pgTable(
   'account_email_tokens',
@@ -182,7 +200,7 @@ export const telemetryDecisions = pgTable(
     decisionOrder: bigserial('decision_order', { mode: 'number' }).notNull().unique(),
     scope: text('scope').notNull(),
     accountId: uuid('account_id').references(() => accounts.id, { onDelete: 'cascade' }),
-    authorAccountId: uuid('author_account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    authorAccountId: uuid('author_account_id').references(() => accounts.id, { onDelete: 'set null' }),
     level: text('level').notNull(),
     enabled: boolean('enabled').notNull(),
     destination: text('destination'),
@@ -298,7 +316,7 @@ export const deletionEvents = pgTable(
     occurredAt: timestamp('occurred_at', { withTimezone: true, mode: 'date' }).notNull(),
   },
   (table) => [
-    check('deletion_events_type_check', sql`${table.objectType} in ('project', 'session', 'attachment', 'telemetry_request')`),
+    check('deletion_events_type_check', sql`${table.objectType} in ('project', 'session', 'attachment', 'telemetry_request', 'account_deletion_requested', 'account_deletion_cancelled', 'account_deletion_completed')`),
     uniqueIndex('deletion_events_object_unique').on(table.objectType, table.objectId),
   ],
 );

@@ -37,6 +37,7 @@ export function createDatabase(connectionString = process.env.DATABASE_URL, maxC
 export * from './provider-verifications';
 export * from './instance-identity';
 export * from './accounts';
+export * from './account-deletion';
 export * from './assessment';
 export * from './exercise-administration';
 export * from './exercise-clarifications';

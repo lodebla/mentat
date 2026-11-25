@@ -39,7 +39,8 @@ const TelemetryDecisionScopeSchema = Type.Union([Type.Literal('instance'), Type.
 const TelemetryDecisionSchema = Type.Object({
   scope: TelemetryDecisionScopeSchema,
   accountId: Type.Union([UuidSchema, Type.Null()]),
-  authorAccountId: UuidSchema,
+  /** Null once the author's account was deleted (F23). */
+  authorAccountId: Type.Union([UuidSchema, Type.Null()]),
   level: TelemetryLevelSchema,
   enabled: Type.Boolean(),
   destination: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
@@ -1847,6 +1848,7 @@ export * from './study-activity';
 export * from './provider-disclosure';
 export * from './data-export';
 export * from './telemetry-sent';
+export * from './account-deletion';
 
 
 export type BootstrapRequest = Static<typeof BootstrapRequestSchema>;

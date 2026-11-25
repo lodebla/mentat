@@ -1,0 +1,212 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { Pool, PoolClient } from 'pg';
+import type { DeletionLogEntry } from '@mentat/contract';
+import { withdrawAccountDataExports } from './data-exports';
+import { invalidateAccountRepositoryImports } from './repository-imports';
+import { lockAccountContents } from './targeted-erasure';
+import { requestAccountTelemetryDeletion } from './telemetry-deletion';
+
+/**
+ * F23: deletion of an account (§16.10).
+ *
+ * A request blocks the account at once and in the same transaction: `accounts.deactivated_at` is set, so every gate that already refuses a
+ * deactivated account (sessions, login, commands, dispatch and the commits of the works, review plans, reminders, telemetry, exports)
+ * refuses it too, and its sessions are revoked. The request row says why and who asked: only that requester may cancel, and only before
+ * `delete_after`. At `delete_after` (at once for «Cancella subito») the worker removes the account in ONE transaction, so a crash in the
+ * middle leaves everything as it was and the next run starts again.
+ *
+ * Locks of the completion, in this order: the request row (a cancellation takes it first too), the contents of the account
+ * (`mentat.contents.<id>`, first for every erasure of the account), its projects sorted by id, the account row, then the export lock
+ * (`mentat.data-export.<id>`). The account row comes after the projects because every commit holding a project takes the account after
+ * it (`FOR SHARE`, or the key share of a foreign key); the commands, which take the account before the project, are refused by the
+ * block long before the completion.
+ */
+
+export type AccountDeletionRequester = 'learner' | 'administrator';
+
+export interface AccountDeletionRequest {
+  readonly requestId: string;
+  readonly requestedBy: AccountDeletionRequester;
+  readonly requestedAt: Date;
+  readonly deleteAfter: Date;
+  readonly immediate: boolean;
+}
+
+export type RequestAccountDeletionOutcome =
+  | { readonly kind: 'accepted'; readonly requestId: string; readonly deleteAfter: Date | null }
+  | { readonly kind: 'not_found' }
+  | { readonly kind: 'already_requested' };
+
+export type CancelAccountDeletionOutcome =
+  | { readonly kind: 'cancelled'; readonly requestId: string }
+  | { readonly kind: 'not_found' }
+  | { readonly kind: 'forbidden' }
+  | { readonly kind: 'due' };
+
+type DeletionLogKind = DeletionLogEntry['kind'];
+
+/** The register keeps an entry for the horizon of the backups (90 days) plus the grace period of an account deletion (§16.10). */
+export const DELETION_LOG_BACKUP_HORIZON_DAYS = 90;
+const DAY_MS = 86_400_000;
+
+async function logDeletion(client: PoolClient, kind: DeletionLogKind, objectId: string, now: Date): Promise<void> {
+  await client.query(
+    `INSERT INTO deletion_events (id, object_type, object_id, occurred_at) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (object_type, object_id) DO NOTHING`,
+    [randomUUID(), kind, objectId, now],
+  );
+}
+
+async function inTransaction<T>(pool: Pool, work: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** The pending deletion of an account, if any. */
+export async function readAccountDeletion(pool: Pool | PoolClient, accountId: string): Promise<AccountDeletionRequest | null> {
+  const row = (await pool.query<{ id: string; requested_by: AccountDeletionRequester; requested_at: Date; delete_after: Date; immediate: boolean }>(
+    'SELECT id, requested_by, requested_at, delete_after, immediate FROM account_deletion_requests WHERE account_id = $1', [accountId],
+  )).rows[0];
+  return row ? { requestId: row.id, requestedBy: row.requested_by, requestedAt: row.requested_at, deleteAfter: row.delete_after, immediate: row.immediate } : null;
+}
+
+/**
+ * Records the request and blocks the account in one transaction. The account row is taken `FOR UPDATE`: a command already holding it
+ * (`FOR SHARE`) finishes first, every later one sees the block. The same `commandId` from the same requester returns the same receipt.
+ */
+export async function requestAccountDeletion(pool: Pool, input: {
+  readonly accountId: string; readonly requestedBy: AccountDeletionRequester; readonly commandId: string; readonly immediate: boolean;
+  readonly graceDays: number; readonly now: Date;
+}): Promise<RequestAccountDeletionOutcome> {
+  return inTransaction(pool, async (client) => {
+    const account = (await client.query<{ deactivated_at: Date | null }>('SELECT deactivated_at FROM accounts WHERE id = $1 FOR UPDATE', [input.accountId])).rows[0];
+    if (!account) return { kind: 'not_found' };
+    const existing = (await client.query<{ id: string; command_id: string; requested_by: AccountDeletionRequester; delete_after: Date; immediate: boolean }>(
+      'SELECT id, command_id, requested_by, delete_after, immediate FROM account_deletion_requests WHERE account_id = $1', [input.accountId],
+    )).rows[0];
+    if (existing) {
+      return existing.command_id === input.commandId && existing.requested_by === input.requestedBy && existing.immediate === input.immediate
+        ? { kind: 'accepted', requestId: existing.id, deleteAfter: existing.immediate ? null : existing.delete_after }
+        : { kind: 'already_requested' };
+    }
+    const requestId = randomUUID();
+    const deleteAfter = input.immediate ? input.now : new Date(input.now.getTime() + input.graceDays * DAY_MS);
+    await client.query(
+      `INSERT INTO account_deletion_requests (id, account_id, command_id, requested_by, requested_at, delete_after, immediate, previous_deactivated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [requestId, input.accountId, input.commandId, input.requestedBy, input.now, deleteAfter, input.immediate, account.deactivated_at],
+    );
+    await client.query('UPDATE accounts SET deactivated_at = COALESCE(deactivated_at, $2) WHERE id = $1', [input.accountId, input.now]);
+    await client.query('UPDATE sessions SET revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL', [input.accountId, input.now]);
+    await logDeletion(client, 'account_deletion_requested', requestId, input.now);
+    return { kind: 'accepted', requestId, deleteAfter: input.immediate ? null : deleteAfter };
+  });
+}
+
+/**
+ * Cancels a pending request: only its requester, and only before `delete_after` (afterwards the completion owns it, whether or not the
+ * worker has already run). The block is lifted as it was before the request (an account the administrator had deactivated stays so).
+ */
+export async function cancelAccountDeletion(pool: Pool, input: {
+  readonly accountId: string; readonly by: AccountDeletionRequester; readonly now: Date;
+}): Promise<CancelAccountDeletionOutcome> {
+  return inTransaction(pool, async (client) => {
+    const request = (await client.query<{ id: string; requested_by: AccountDeletionRequester; delete_after: Date; previous_deactivated_at: Date | null }>(
+      'SELECT id, requested_by, delete_after, previous_deactivated_at FROM account_deletion_requests WHERE account_id = $1 FOR UPDATE', [input.accountId],
+    )).rows[0];
+    if (!request) return { kind: 'not_found' };
+    if (request.requested_by !== input.by) return { kind: 'forbidden' };
+    if (request.delete_after.getTime() <= input.now.getTime()) return { kind: 'due' };
+    await client.query('SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE', [input.accountId]);
+    await client.query('DELETE FROM account_deletion_requests WHERE id = $1', [request.id]);
+    await client.query('UPDATE accounts SET deactivated_at = $2 WHERE id = $1', [input.accountId, request.previous_deactivated_at]);
+    await logDeletion(client, 'account_deletion_cancelled', request.id, input.now);
+    return { kind: 'cancelled', requestId: request.id };
+  });
+}
+
+/**
+ * Removes the account of a due request with everything it reaches, in one transaction (see the module comment for the locks). The foreign
+ * keys cascade from the account (projects and all they hold, sessions, credentials, telemetry copies, exports...); the tables that name the
+ * account or its projects without a foreign key are emptied here. Files: the export archives are erased by the export sweep once their rows
+ * are gone; the temporary directories of an import are removed by the import that is cancelled here, or by the recovery of the worker.
+ * Returns false when the request is no longer there or not yet due (cancelled, or completed by another worker).
+ */
+export async function completeAccountDeletion(pool: Pool, input: { readonly requestId: string; readonly now: Date }): Promise<boolean> {
+  return inTransaction(pool, async (client) => {
+    const request = (await client.query<{ account_id: string }>(
+      'SELECT account_id FROM account_deletion_requests WHERE id = $1 AND delete_after <= $2 FOR UPDATE', [input.requestId, input.now],
+    )).rows[0];
+    if (!request) return false;
+    const accountId = request.account_id;
+    await lockAccountContents(client, accountId);
+    const projectIds = (await client.query<{ id: string }>('SELECT id FROM projects WHERE account_id = $1 ORDER BY id FOR UPDATE', [accountId])).rows.map(({ id }) => id);
+    const account = (await client.query<{ email: string; username: string | null; is_admin: boolean }>(
+      'SELECT email, username, is_admin FROM accounts WHERE id = $1 FOR UPDATE', [accountId],
+    )).rows[0];
+    if (!account) return false;
+    await invalidateAccountRepositoryImports(client, accountId, input.now);
+    // I16: the local telemetry copies go and the collector is asked, by pseudonym, to delete what it may hold; the request outlives the account.
+    await requestAccountTelemetryDeletion(client, { accountId, now: input.now });
+    // F22: no archive survives the deletion (the export lock comes last).
+    await withdrawAccountDataExports(client, accountId, input.now);
+    // Rows naming the account or its projects without a foreign key.
+    await client.query('DELETE FROM object_lifecycle_events WHERE project_id = ANY($1::uuid[])', [projectIds]);
+    await client.query('DELETE FROM quality_pseudonyms WHERE project_id = ANY($1::uuid[])', [projectIds]);
+    await client.query('DELETE FROM quality_sensitive_projects WHERE project_id = ANY($1::uuid[])', [projectIds]);
+    await client.query('DELETE FROM quality_telemetry_sources WHERE account_id = $1 OR project_id = ANY($2::uuid[])', [accountId, projectIds]);
+    await client.query('DELETE FROM quality_report_accounts WHERE account_id = $1', [accountId]);
+    const identifiers = [account.email, account.username].flatMap((value) => value ? [createHash('sha256').update(value.trim().toLowerCase()).digest('hex')] : []);
+    await client.query('DELETE FROM auth_rate_limits WHERE key_hash = ANY($1::text[])', [identifiers]);
+    // The last administrator: the instance keeps its configuration and keys, and the bootstrap reopens only with a code issued from now on.
+    if (account.is_admin) await client.query('UPDATE bootstrap_codes SET consumed_at = $1 WHERE consumed_at IS NULL', [input.now]);
+    await client.query('DELETE FROM accounts WHERE id = $1', [accountId]);
+    await logDeletion(client, 'account_deletion_completed', input.requestId, input.now);
+    // Transient diagnostic copies in the API processes go with this commit, as for a targeted erasure.
+    await client.query("SELECT pg_notify('mentat_diagnostics_invalidated', '')");
+    return true;
+  });
+}
+
+/** The worker's sweep: completes every due request, each in its own transaction; a failure is retried on the next run. */
+export async function completeDueAccountDeletions(pool: Pool, now: Date): Promise<number> {
+  const due = (await pool.query<{ id: string }>(
+    'SELECT id FROM account_deletion_requests WHERE delete_after <= $1 ORDER BY delete_after, id LIMIT 20', [now],
+  )).rows;
+  let completed = 0;
+  for (const { id } of due) {
+    try {
+      if (await completeAccountDeletion(pool, { requestId: id, now })) completed += 1;
+    } catch (error) {
+      console.error('Account deletion failed; it is retried on the next run.', error instanceof Error ? error.message : 'unknown');
+    }
+  }
+  return completed;
+}
+
+/** The minimal deletion register: random identifiers, kind and date only, oldest first. */
+export async function readDeletionLog(pool: Pool): Promise<DeletionLogEntry[]> {
+  const rows = (await pool.query<{ id: string; object_type: DeletionLogKind; object_id: string; occurred_at: Date }>(
+    'SELECT id, object_type, object_id, occurred_at FROM deletion_events ORDER BY event_order',
+  )).rows;
+  return rows.map((row) => ({ entryId: row.id, kind: row.object_type, objectId: row.object_id, at: row.occurred_at.toISOString() }));
+}
+
+/** Removes the entries older than the horizon of the backups plus the grace period; the only way an entry leaves the register. */
+export async function expireDeletionLog(pool: Pool, input: { readonly now: Date; readonly graceDays: number }): Promise<number> {
+  return inTransaction(pool, async (client) => {
+    await client.query("SET LOCAL mentat.deletion_log_expiry = 'on'");
+    const cutoff = new Date(input.now.getTime() - (DELETION_LOG_BACKUP_HORIZON_DAYS + input.graceDays) * DAY_MS);
+    return (await client.query('DELETE FROM deletion_events WHERE occurred_at < $1', [cutoff])).rowCount ?? 0;
+  });
+}
