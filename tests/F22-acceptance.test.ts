@@ -472,13 +472,14 @@ describe('F22 acceptance: esportazione personale completa, solo del proprietario
     expect(confirmed.status).toBe(200);
     await expect.poll(async () => (await ada.client.getProject(projectId)).roadmap!.version, { timeout: 60_000 }).toBeGreaterThan(roadmapVersion);
 
-    // Her local repository and a personal Git credential (a secret).
-    await ada.client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
-    await expect.poll(async () => (await ada.client.getProject(projectId)).repositoryImport?.status ?? null, { timeout: 60_000 }).toBe('completed');
+    // A personal Git credential (a secret) and her local repository. The credential goes first: a project's id names its Git source only
+    // while the project has none, and the local source (`local:`) has no HTTPS origin to bind a token to.
     const git = await fetchWith(ada.jar)(`${environment!.baseUrl}/api/account/git-credentials`, {
       method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sourceId: projectId, origin: 'https://git.example.test', token: GIT_SECRET }),
     });
     expect(git.status).toBe(200);
+    await ada.client.importRepository(projectId, { commandId: newCommandId(), url: 'local:repo' });
+    await expect.poll(async () => (await ada.client.getProject(projectId)).repositoryImport?.status ?? null, { timeout: 60_000 }).toBe('completed');
 
     // Return plan with its reminder (V10), telemetry decisions changed twice (I13), the attachment archived but still present.
     expect((await command('save_return_plan', { commandId: newCommandId(), text: RETURN_PLAN_A, reminder: { enabled: true, channel: 'email', localTime: '09:00', timeZone: 'UTC' } }, ada.jar)).status).toBeLessThan(300);
