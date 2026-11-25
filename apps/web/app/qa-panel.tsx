@@ -131,7 +131,7 @@ export function QaSurface({ log, client, snapshots }: { log: QaLog; client: Ment
           </div>;
         })}
       </dl>
-      <p role="status" data-testid="qa-copy-status">{copied}</p>
+      <p aria-live="polite" data-testid="qa-copy-status">{copied}</p>
     </section>
     <section aria-label="Registro eventi" data-testid="qa-event-log">
       <h3>Registro eventi</h3>
