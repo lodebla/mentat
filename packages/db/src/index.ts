@@ -43,6 +43,7 @@ export * from './exercise-clarifications';
 export * from './exercise-preparations';
 export * from './exercise-retirement';
 export * from './evaluation-contestation';
+export * from './reference-cases';
 export * from './assessment-runs';
 export * from './learning-sessions';
 export * from './review-offers';
