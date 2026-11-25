@@ -79,6 +79,14 @@ const OPEN_QUESTION = `a.author = 'tutor' AND a.action = 'ask' AND NOT a.interru
     OR EXISTS (SELECT 1 FROM project_events e WHERE e.project_id=a.project_id AND e.session_id=a.session_id
       AND e.event_type IN ('next_node_requested', 'next_step_proposed') AND e.seq > a.seq))`;
 
+/** The open questions of one session, in the order they were asked: what the closure card lists as «le ritrovi la prossima volta». */
+export async function readOpenQuestions(client: Queryable, sessionId: string): Promise<{ entryId: string; text: string }[]> {
+  const open = await client.query<{ id: string; text: string }>(
+    `SELECT a.id, a.text FROM tutor_entries a JOIN learning_sessions s ON s.id = a.session_id
+     WHERE a.session_id = $1 AND ${OPEN_QUESTION} ORDER BY a.seq`, [sessionId]);
+  return open.rows.map((row) => ({ entryId: row.id, text: row.text }));
+}
+
 /** What of the log to read: all of it (the Tutor's own context), or one page of it, ending before the entry with sequence `before`. */
 export type ConversationWindow = 'all' | { readonly before?: number; readonly limit?: number };
 

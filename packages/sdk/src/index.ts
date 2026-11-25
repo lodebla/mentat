@@ -78,6 +78,7 @@ import {
   ProjectListSchema,
   ActivateSessionRequestSchema,
   NextNodeRequestSchema,
+  EndSessionRequestSchema,
   SendTutorMessageRequestSchema,
   RephraseTutorEntryRequestSchema,
   StartTutorRequestSchema,
@@ -158,6 +159,7 @@ import {
   type ApplyRepositoryExclusionsRequest,
   type ActivateSessionRequest,
   type NextNodeRequest,
+  type EndSessionRequest,
   type SendTutorMessageRequest,
   type StartTutorRequest,
   type RephraseTutorEntryRequest,
@@ -704,6 +706,15 @@ export class MentatClient {
     if (!Value.Check(NextNodeRequestSchema, input)) throw new TypeError('Invalid next-node command.');
     return this.request(
       `/api/projects/${encodeURIComponent(projectId)}/commands/next_node`,
+      { method: 'POST', body: JSON.stringify(input) },
+      CompletedReceiptSchema,
+    );
+  }
+  /** «Termina sessione» (T19): a 409 `exercise_answer_required` names the exercise to answer or to close with «Non lo so». */
+  async endSession(projectId: string, input: EndSessionRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(EndSessionRequestSchema, input)) throw new TypeError('Invalid end-session command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/end_session`,
       { method: 'POST', body: JSON.stringify(input) },
       CompletedReceiptSchema,
     );

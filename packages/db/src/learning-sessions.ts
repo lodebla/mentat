@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import type { NextNodeRequest } from '@mentat/contract';
+import type { EndSessionRequest, NextNodeRequest } from '@mentat/contract';
+import { reviewPlanDay } from '@mentat/engine';
 import {
   appendProjectEvent,
   buildExerciseView,
@@ -13,7 +14,7 @@ import {
 } from './assessment';
 import { calculateProjectLearning, isArchivedNode, persistProjectLearning, readPretestOrientations } from './learning-progress';
 import { recordAssessmentNodeChoice } from './assessment-runs';
-import { resumeTutorSession } from './tutor-conversation';
+import { readOpenQuestions, resumeTutorSession } from './tutor-conversation';
 
 type Queryable = Pool | PoolClient;
 type JsonObject = Record<string, unknown>;
@@ -37,6 +38,7 @@ export async function lockActiveSessionForSwitch(
   client: PoolClient,
   projectId: string,
   dontKnowExerciseId: string | undefined,
+  purpose: 'switch' | 'end' = 'switch',
 ): Promise<{ readonly conflict: CommandOutcome } | { readonly previous: { readonly id: string; readonly kind: 'study' | 'review' } | null; readonly openExerciseId: string | null }> {
   const active = await client.query<{ id: string; kind: 'study' | 'review' }>(
     `SELECT id, kind FROM learning_sessions WHERE project_id = $1 AND status = 'active' FOR UPDATE`,
@@ -57,7 +59,9 @@ export async function lockActiveSessionForSwitch(
         kind: 'conflict',
         conflictType: 'exercise_answer_required',
         factId: open.id,
-        message: 'Answer the open exercise or choose “Non lo so” before changing nodes.',
+        message: purpose === 'end'
+          ? 'Answer the open exercise or choose “Non lo so” before ending the session.'
+          : 'Answer the open exercise or choose “Non lo so” before changing nodes.',
       },
     };
   }
@@ -208,6 +212,105 @@ export function requestNextNode(
     await storeCommand(scope, receipt, event.seq, null);
     return { kind: 'completed', receipt, queueWorkId: null };
   });
+}
+
+/**
+ * «Termina sessione» (T19): the active study session is left on purpose, like a node change with no destination. It is suspended with
+ * everything it holds (activities, evaluations still running, queued messages, open questions) and stays resumable from its node with
+ * the same identities; the project has no active session afterwards. It records no evidence and no didactic completion: the only fact
+ * is `session_ended`, whose data is the closure card. An unanswered exercise holds it, unless the learner chose «Non lo so» on it.
+ */
+export function endLearningSession(
+  pool: Pool,
+  input: EndSessionRequest & { readonly accountId: string; readonly projectId: string; readonly now: Date },
+): Promise<CommandOutcome> {
+  const { accountId, projectId, commandId, now, ...payload } = input;
+  return runCommand(pool, { accountId, projectId, commandId, commandType: 'end_session', payload, now }, async (scope) => {
+    const project = await scope.client.query<{ activation_version: number }>('SELECT activation_version FROM projects WHERE id = $1', [projectId]);
+    const currentVersion = project.rows[0]!.activation_version;
+    if (currentVersion !== input.expectedActivationVersion) return { kind: 'stale', currentVersion };
+    const active = await scope.client.query<{ id: string; node_id: string; kind: 'study' | 'review' }>(
+      `SELECT id, node_id, kind FROM learning_sessions WHERE project_id = $1 AND status = 'active' FOR UPDATE`, [projectId]);
+    const session = active.rows[0];
+    if (!session || session.id !== input.sessionId) {
+      return { kind: 'conflict', conflictType: 'session_not_active', factId: input.sessionId, message: 'This session is no longer the active one: it was ended or left.' };
+    }
+    if (session.kind === 'review') {
+      return { kind: 'conflict', conflictType: 'session_not_endable', factId: session.id, message: 'A review session follows the plan of its reviews, not «Termina sessione».' };
+    }
+    const locked = await lockActiveSessionForSwitch(scope.client, projectId, input.dontKnowExerciseId, 'end');
+    if ('conflict' in locked) return locked.conflict;
+    let dontKnowWorkId: string | null = null;
+    if (locked.openExerciseId) {
+      const answered = await answerDontKnowForSwitch(scope.client, { openExerciseId: locked.openExerciseId, projectId, accountId, commandId, now });
+      if ('conflict' in answered) return answered.conflict;
+      dontKnowWorkId = answered.workId;
+    }
+    const nextVersion = currentVersion + 1;
+    await suspendLearningSession(scope.client, session.id, projectId, now);
+    await scope.client.query('UPDATE projects SET activation_version = $2 WHERE id = $1', [projectId, nextVersion]);
+    const closure = await readSessionClosure(scope.client, { accountId, projectId, sessionId: session.id, nodeId: session.node_id, activationVersion: nextVersion, now });
+    const refs = { projectId, sessionId: session.id };
+    const event = await appendProjectEvent(scope.client, {
+      projectId, sessionId: session.id, type: 'session_ended', now, causedBy: commandId, refs, data: closure,
+    });
+    const receipt = completedReceipt(input, refs, event.seq);
+    await storeCommand(scope, receipt, event.seq, null);
+    return { kind: 'completed', receipt, queueWorkId: dontKnowWorkId };
+  });
+}
+
+/**
+ * The closure card of a session just ended (read inside its transaction, after the suspension): the targets its activities addressed,
+ * with their statement, whether they are learned now and whether an evaluation is still running; the Tutor's questions now open; and the
+ * project's next planned review: one in today's plan, otherwise the earliest date the memory of a target of the roadmap schedules.
+ */
+async function readSessionClosure(
+  client: PoolClient,
+  input: { readonly accountId: string; readonly projectId: string; readonly sessionId: string; readonly nodeId: string; readonly activationVersion: number; readonly now: Date },
+): Promise<JsonObject> {
+  const addressed = await client.query<{ target_id: string; pending: boolean }>(
+    `SELECT target_id, bool_or(evaluation_status = 'pending') AS pending FROM exercise_administrations
+     WHERE session_id = $1 GROUP BY target_id ORDER BY min(shown_at), target_id`, [input.sessionId]);
+  const roadmap = await client.query<{ proposal: { targets: { id: string; revision: string; statement: string }[]; archivedTargets?: { target: { id: string; statement: string } }[] } }>(
+    "SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'", [input.projectId]);
+  const proposal = roadmap.rows[0]?.proposal;
+  const learning = addressed.rows.length > 0 ? await calculateProjectLearning(client, input.projectId, input.now) : null;
+  const targets = addressed.rows.map((row) => ({
+    targetId: row.target_id,
+    statement: proposal?.targets.find((target) => target.id === row.target_id)?.statement
+      ?? proposal?.archivedTargets?.find((archived) => archived.target.id === row.target_id)?.target.statement ?? row.target_id,
+    learned: learning?.projections.targets.find((target) => target.targetId === row.target_id)?.progress === 'learned',
+    evaluationPending: row.pending,
+  }));
+
+  const { planDay } = reviewPlanDay(input.now, null);
+  const today = await client.query(
+    `SELECT 1 FROM reviews r
+     WHERE r.account_id = $1 AND r.project_id = $2 AND r.plan_day = $3::date AND r.mode = 'ordinary'
+       AND (r.status = 'started' OR (r.status = 'proposed'
+         AND r.plan_id = (SELECT id FROM review_plans WHERE account_id = $1 ORDER BY version DESC LIMIT 1)))
+     LIMIT 1`, [input.accountId, input.projectId, planDay]);
+  let nextReview: JsonObject | null = today.rowCount ? { kind: 'today' } : null;
+  if (!nextReview) {
+    const scheduled = await client.query<{ target_id: string; target_revision: string; due_at: string }>(
+      `SELECT target_id, target_revision, memory->>'dueAt' AS due_at FROM target_memory_states
+       WHERE project_id = $1 AND memory->>'status' = 'scheduled'`, [input.projectId]);
+    const due = scheduled.rows
+      .filter((row) => proposal?.targets.some((target) => target.id === row.target_id && target.revision === row.target_revision))
+      .map((row) => row.due_at)
+      .sort((left, right) => Date.parse(left) - Date.parse(right))[0];
+    if (due) nextReview = { kind: 'scheduled', dueAt: due };
+  }
+  return {
+    sessionId: input.sessionId,
+    nodeId: input.nodeId,
+    activationVersion: input.activationVersion,
+    endedAt: input.now.toISOString(),
+    targets,
+    openQuestions: await readOpenQuestions(client, input.sessionId),
+    nextReview,
+  };
 }
 
 export async function activateLearningSession(
