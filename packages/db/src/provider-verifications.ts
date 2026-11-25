@@ -326,8 +326,11 @@ export async function listActiveModelConfigurations(pool: Pool): Promise<readonl
 /**
  * T25: a role whose active configuration was saved under another revision of its prompts or rules gets the same configuration under the
  * current revision, with a new `modelConfigId`, to be verified again (experimental). A configuration saved before T25 (`legacyPromptVersion`,
- * no revision in its identity) keeps its verification state: nothing says its prompts changed since. The acknowledged provider disclosures
- * follow the role: provider, model and conditions are the same. Run by web and worker at startup; one at a time.
+ * no revision in its identity) keeps its verification state only while its role is at `legacyRevisionOf` (the revisions of the first
+ * release with T25): its prompts did not change since; after a later revision it is to be verified again too. The Reviewer keeps its
+ * identity (I17): it is to be verified again when the latest concluded verification of its configuration ran another prompt version
+ * than `reviewerPromptVersion`. The acknowledged provider disclosures follow the role: provider, model and conditions are the same. Run
+ * by web and worker at startup; one at a time. Locks as the endpoint rotation of the vault does: the credentials, then the roles.
  */
 export async function adoptPromptRevisions(
   pool: Pool,
@@ -335,6 +338,8 @@ export async function adoptPromptRevisions(
     readonly revisionOf: (role: string) => string;
     readonly derive: (configuration: ModelConfigurationRecord) => ModelConfigurationRecord;
     readonly legacyPromptVersion: string;
+    readonly legacyRevisionOf: (role: string) => string | undefined;
+    readonly reviewerPromptVersion: string;
     readonly now: Date;
   },
 ): Promise<readonly string[]> {
@@ -343,12 +348,27 @@ export async function adoptPromptRevisions(
   try {
     await client.query('BEGIN');
     await client.query(`SELECT pg_advisory_xact_lock(hashtext('mentat.model-prompt-revisions'))`);
+    await client.query(
+      `SELECT s.id FROM secret_credentials s
+       WHERE s.id IN (SELECT c.endpoint_credential_id FROM model_role_configurations r
+                      JOIN model_configurations c ON c.model_config_id = r.model_config_id)
+       ORDER BY s.id FOR SHARE OF s`,
+    );
     const active = await client.query<ModelConfigurationRow>(
       `SELECT c.model_config_id, c.role, c.provider, c.api, c.access_mode, c.model, c.endpoint_credential_id,
               c.api_key_credential_id, c.parameters, c.prompt_version, c.pi_ai_version
        FROM model_role_configurations r JOIN model_configurations c ON c.model_config_id = r.model_config_id
        ORDER BY r.role FOR UPDATE OF r`,
     );
+    const reviewer = await client.query(
+      `UPDATE model_role_configurations r SET verification_status = 'experimental', verification_outcome = NULL, updated_at = $2
+       WHERE r.role = 'reviewer' AND r.verification_status <> 'experimental'
+         AND (SELECT v.reviewer_prompt_version FROM model_verifications v
+              WHERE v.role = r.role AND v.model_config_id = r.model_config_id AND v.completed_at IS NOT NULL
+              ORDER BY v.completion_seq DESC NULLS LAST, v.completed_at DESC LIMIT 1) <> $1`,
+      [input.reviewerPromptVersion, input.now],
+    );
+    if (reviewer.rowCount) adopted.push('reviewer');
     for (const row of active.rows) {
       const current = mapConfiguration(row);
       if (current.promptVersion === input.revisionOf(current.role)) continue;
@@ -363,7 +383,7 @@ export async function adoptPromptRevisions(
         [next.modelConfigId, next.role, next.provider, next.api, next.accessMode, next.model, next.endpointCredentialId, next.apiKeyCredentialId,
           next.parameters, next.promptVersion, next.piAiVersion, input.now],
       );
-      const keepState = current.promptVersion === input.legacyPromptVersion;
+      const keepState = current.promptVersion === input.legacyPromptVersion && input.legacyRevisionOf(current.role) === input.revisionOf(current.role);
       await client.query(
         `UPDATE model_role_configurations SET model_config_id = $2, updated_at = $3,
            verification_status = CASE WHEN $4::boolean THEN verification_status ELSE 'experimental' END,

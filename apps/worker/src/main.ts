@@ -23,7 +23,7 @@ import {
   type DatabaseConnection,
 } from '@mentat/db';
 import type { ModelConfigurationRequest, ProviderRole } from '@mentat/contract';
-import { identityPromptVersion, MODEL_VERIFICATION_PROMPT_VERSION, reviseModelConfiguration } from '@mentat/llm';
+import { identityPromptVersion, MODEL_VERIFICATION_PROMPT_VERSION, reviewerPromptVersion, reviseModelConfiguration, T25_BASE_REVISIONS } from '@mentat/llm';
 import { CredentialVault, CredentialVaultError } from '@mentat/secrets/vault';
 import {
   dispatchPendingProviderVerifications,
@@ -346,6 +346,8 @@ async function main(): Promise<void> {
     revisionOf: (role) => identityPromptVersion(role as ProviderRole),
     derive: (configuration) => reviseModelConfiguration(configuration as unknown as ModelConfigurationRequest),
     legacyPromptVersion: MODEL_VERIFICATION_PROMPT_VERSION,
+    legacyRevisionOf: (role) => T25_BASE_REVISIONS[role as keyof typeof T25_BASE_REVISIONS],
+    reviewerPromptVersion: reviewerPromptVersion(),
     now: clock.now(),
   });
   // «Impara Mentat» follows the installed build (G20): which projects to align is decided before any import is delivered, so a busy

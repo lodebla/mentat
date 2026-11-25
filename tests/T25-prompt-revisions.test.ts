@@ -1,80 +1,102 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ModelConfigurationRequest } from '../packages/contract/src/index';
-import {
-  acknowledgeProviderDisclosure,
-  adoptPromptRevisions,
-  createDatabase,
-  getCurrentProviderDisclosure,
-  isProviderDisclosureAcknowledged,
-  listActiveModelConfigurations,
-  startModelVerification,
-} from '../packages/db/src/index';
-import { createImmutableModelConfiguration, identityPromptVersion, MODEL_VERIFICATION_PROMPT_VERSION } from '../packages/llm/src/index';
+import { createDatabase, startModelVerification } from '../packages/db/src/index';
+import { createImmutableModelConfiguration, MODEL_VERIFICATION_PROMPT_VERSION, REVIEWER_PROMPT_VERSION } from '../packages/llm/src/index';
 import { MentatClient } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 // T25 at startup: a role whose configuration was saved under another revision of its prompts takes a new identity to verify again,
-// keeping the acknowledged provider disclosures; a configuration saved before T25 keeps its state. And the R2 residue of T24/I17.
+// keeping the acknowledged provider disclosures; a configuration saved before T25 keeps its state only while its role is at the first
+// revision; a Reviewer last verified with another prompt version is to be verified again. And the R2 residue of T24/I17.
+// Seams: API and CLI. Only what no seam can create is written in the tables: configurations saved before T25 (today's code gives every
+// configuration a revision), a concluded Reviewer verification with a given prompt version and one queued again by a graceful stop
+// (each a whole verification suite otherwise), as the persisted-configuration tests of T24 do.
 
 let environment: TestEnvironment;
+let client: MentatClient;
+let cookie = '';
+let endpointCredentialId = '';
 const outcome = { classification: 'suitable', failedScenarios: [], blockedReason: null };
 
-// The web process only creates the account whose acknowledgement is carried over; it starts before any configuration exists.
-beforeAll(async () => { environment = await createTestEnvironment({ startWeb: true, startWorker: false }); }, 180_000);
+const authenticatedFetch: typeof fetch = async (input, init = {}) => {
+  const headers = new Headers(init.headers);
+  if (cookie) headers.set('cookie', cookie);
+  const response = await fetch(input, { ...init, headers });
+  const setCookie = response.headers.get('set-cookie');
+  if (setCookie) cookie = setCookie.split(';', 1)[0] ?? '';
+  return response;
+};
+
+function request(role: ModelConfigurationRequest['role']): ModelConfigurationRequest {
+  return { role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'm', endpointCredentialId, apiKeyCredentialId: null, parameters: {} };
+}
+
+// No model is ever called: the endpoint only has to exist.
+beforeAll(async () => {
+  environment = await createTestEnvironment({ startWeb: true, startWorker: false });
+  client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
+  await client.bootstrap({ code: await createBootstrapCode(environment), email: 't25-rev@example.test', password: 'a-long-t25-password', birthYear: 1985 });
+  await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], 'http://127.0.0.1:9/v1\n');
+  const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
+  endpointCredentialId = credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId;
+}, 180_000);
 afterAll(async () => { await environment?.close(); });
 
 describe('T25 revisions of prompts and rules on stored configurations', () => {
-  it('gives a changed role a new configuration to verify, keeps the state of one saved before T25, and keeps acknowledgements', async () => {
-    const email = 't25-rev@example.test';
-    await new MentatClient({ baseUrl: environment.baseUrl! }).bootstrap({ code: await createBootstrapCode(environment), email, password: 'a-long-t25-password', birthYear: 1985 });
+  it('asks a new verification of a changed role, keeps a pre-T25 state only at the first revision, and keeps acknowledgements', async () => {
+    const solver = await client.configureModel(request('solver'));
+    const disclosure = (await client.getProviderDisclosures()).find(({ role }) => role === 'solver')!;
+    await client.acknowledgeProviderDisclosure({ role: 'solver', disclosureId: disclosure.disclosureId });
+
     const database = createDatabase(environment.databaseUrl);
     const at = environment.clock.now();
-    const accountId = (await database.pool.query<{ id: string }>('SELECT id FROM accounts WHERE email = $1', [email])).rows[0]!.id;
-    const request = (role: ModelConfigurationRequest['role']) => ({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'm',
-      endpointCredentialId: null, apiKeyCredentialId: null, parameters: {} }) as unknown as ModelConfigurationRequest;
-    const revisions: Record<string, string> = { continuity_summary: 'continuity-t25-next' };
-    const revisionOf = (role: string) => revisions[role] ?? identityPromptVersion(role as ModelConfigurationRequest['role']);
+    const legacy = Object.fromEntries((['roadmap_generator', 'continuity_summary', 'reviewer'] as const).map((role) =>
+      [role, createImmutableModelConfiguration(request(role), undefined, MODEL_VERIFICATION_PROMPT_VERSION).modelConfigId]));
     try {
-      const saved = [
-        createImmutableModelConfiguration(request('continuity_summary')),
-        createImmutableModelConfiguration(request('roadmap_generator'), undefined, MODEL_VERIFICATION_PROMPT_VERSION),
-        createImmutableModelConfiguration(request('reviewer')),
-      ];
-      for (const configuration of saved) {
+      for (const [role, modelConfigId] of Object.entries(legacy)) {
         await database.pool.query(
-          `INSERT INTO model_configurations (model_config_id, role, provider, api, access_mode, model, parameters, prompt_version, pi_ai_version, created_at)
-           VALUES ($1, $2, 'openai-compatible', 'openai-completions', 'local', 'm', '{}', $3, $4, $5)`,
-          [configuration.modelConfigId, configuration.role, configuration.promptVersion, configuration.piAiVersion, at],
+          `INSERT INTO model_configurations (model_config_id, role, provider, api, access_mode, model, endpoint_credential_id, parameters, prompt_version, pi_ai_version, created_at)
+           SELECT $1, $2, provider, api, access_mode, model, endpoint_credential_id, parameters, $3, pi_ai_version, $4 FROM model_configurations WHERE model_config_id = $5`,
+          [modelConfigId, role, MODEL_VERIFICATION_PROMPT_VERSION, at, solver.modelConfigId],
         );
         await database.pool.query(
           `INSERT INTO model_role_configurations (role, model_config_id, verification_status, verification_outcome, updated_at) VALUES ($1, $2, 'verified', $3, $4)`,
-          [configuration.role, configuration.modelConfigId, outcome, at],
+          [role, modelConfigId, outcome, at],
         );
       }
-      const before = (await getCurrentProviderDisclosure(database.pool, 'continuity_summary'))!;
-      expect(await acknowledgeProviderDisclosure(database.pool, accountId, 'continuity_summary', before.disclosureId, at)).toBe('accepted');
-
-      const derive = (configuration: { role: string }) => createImmutableModelConfiguration(request(configuration.role as ModelConfigurationRequest['role']), undefined, revisionOf(configuration.role));
-      const input = { revisionOf, derive, legacyPromptVersion: MODEL_VERIFICATION_PROMPT_VERSION, now: at };
-      expect([...await adoptPromptRevisions(database.pool, input)].sort()).toEqual(['continuity_summary', 'roadmap_generator']);
-      const active = Object.fromEntries((await listActiveModelConfigurations(database.pool)).map((entry) => [entry.role, entry]));
-      expect(active.continuity_summary).toMatchObject({ promptVersion: 'continuity-t25-next', verificationStatus: 'experimental', verificationOutcome: null });
-      expect(active.continuity_summary!.modelConfigId).not.toBe(saved[0]!.modelConfigId);
-      // Saved before T25: new identity under the current revision, same verification state.
-      expect(active.roadmap_generator).toMatchObject({ promptVersion: identityPromptVersion('roadmap_generator'), verificationStatus: 'verified', verificationOutcome: outcome });
-      // The Reviewer keeps its configuration: its prompt version lives on its verifications (I17).
-      expect(active.reviewer).toMatchObject({ modelConfigId: saved[2]!.modelConfigId, verificationStatus: 'verified' });
-      // Same provider, model and conditions: the acknowledgement follows the new configuration.
-      const after = (await getCurrentProviderDisclosure(database.pool, 'continuity_summary'))!;
-      expect(after.disclosureId).not.toBe(before.disclosureId);
-      expect(await isProviderDisclosureAcknowledged(database.pool, accountId, 'continuity_summary', after.disclosureId)).toBe(true);
-      // Web and worker both run it at startup: the second finds nothing to do.
-      expect(await adoptPromptRevisions(database.pool, input)).toEqual([]);
+      // The Reviewer passed its verification with today's prompt.
+      await database.pool.query(
+        `INSERT INTO model_verifications (id, work_id, cycle_id, role, model_config_id, status, approved_at, accepted_at, available_at, started_at, completed_at, updated_at, outcome, reviewer_prompt_version)
+         VALUES ($1, $2, $3, 'reviewer', $4, 'passed', $5, $5, $5, $5, $5, $5, $6, $7)`,
+        [randomUUID(), randomUUID(), randomUUID(), legacy.reviewer, at, outcome, REVIEWER_PROMPT_VERSION],
+      );
     } finally {
       await database.pool.end();
     }
-  });
+
+    // A release changes the prompts of the solver, of the summaries and of the Reviewer; the roadmap generator stays at its first revision.
+    await environment.restart({ promptRevisions: { solver: 'solver-t25-next', continuity_summary: 'continuity-t25-next', reviewer: 'reviewer-t25-next' } });
+    cookie = '';
+    await client.login({ identifier: 't25-rev@example.test', password: 'a-long-t25-password' });
+    const active = Object.fromEntries((await client.listModelConfigurations()).map((entry) => [entry.role, entry]));
+    // Changed: a new configuration, to verify again.
+    expect(active.solver).toMatchObject({ verificationStatus: 'experimental', reverificationRequired: true });
+    expect(active.solver!.modelConfigId).not.toBe(solver.modelConfigId);
+    // Saved before T25, its role still at the first revision: new identity, same verification state.
+    expect(active.roadmap_generator).toMatchObject({ verificationStatus: 'verified' });
+    expect(active.roadmap_generator!.modelConfigId).not.toBe(legacy.roadmap_generator);
+    // Saved before T25, its role at a later revision: its prompts changed since its verification.
+    expect(active.continuity_summary).toMatchObject({ verificationStatus: 'experimental' });
+    expect(active.continuity_summary!.modelConfigId).not.toBe(legacy.continuity_summary);
+    // The Reviewer keeps its configuration (I17) and is to be verified again: it was verified with another prompt.
+    expect(active.reviewer).toMatchObject({ modelConfigId: legacy.reviewer, verificationStatus: 'experimental' });
+    // Same provider, model and conditions: the acknowledgement follows the new configuration.
+    const after = (await client.getProviderDisclosures()).find(({ role }) => role === 'solver')!;
+    expect(after).toMatchObject({ modelConfigId: active.solver!.modelConfigId });
+    expect(after.disclosureId).not.toBe(disclosure.disclosureId);
+    expect(after.acknowledgedAt).not.toBeNull();
+  }, 180_000);
 
   it('keeps the first prompt version of a Reviewer verification resumed under another one', async () => {
     const database = createDatabase(environment.databaseUrl);

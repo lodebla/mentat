@@ -322,7 +322,10 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
         if (restartOptions.reviewerPromptVersion) childEnvironment.MENTAT_TEST_REVIEWER_PROMPT_VERSION = restartOptions.reviewerPromptVersion;
         if (restartOptions.promptRevisions) {
           childEnvironment.MENTAT_TEST_PROMPT_REVISIONS = JSON.stringify(restartOptions.promptRevisions);
-          if (restartOptions.promptRevisions.reviewer) childEnvironment.MENTAT_TEST_REVIEWER_PROMPT_VERSION = restartOptions.promptRevisions.reviewer;
+          // Each replaces the previous one, the Reviewer's included.
+          const reviewer = restartOptions.promptRevisions.reviewer ?? restartOptions.reviewerPromptVersion;
+          if (reviewer) childEnvironment.MENTAT_TEST_REVIEWER_PROMPT_VERSION = reviewer;
+          else delete childEnvironment.MENTAT_TEST_REVIEWER_PROMPT_VERSION;
         }
         if (restartOptions.ruleRevision) childEnvironment.MENTAT_TEST_RULE_REVISION = restartOptions.ruleRevision;
         await startServices();

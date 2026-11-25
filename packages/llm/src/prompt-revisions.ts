@@ -5,11 +5,12 @@ import { reviewerPromptVersion } from './reviewer-tool';
  * The revision of the prompts and tool contracts of each role (T25). Bump the role's value with every change to what its model reads or
  * must answer: system prompts, tool names, descriptions and schemas, correction messages. A new revision gives the role's configuration a
  * new `modelConfigId` (§12 «Verifica dei modelli per ruolo»), so the role is to be verified again, and `mentat models gate` asks a valid
- * verification of it before the change is merged.
+ * verification of it before the change is merged. `tests/T25-prompt-revision-hashes.test.ts` ties each revision to the hash of the texts
+ * and schemas of the role's files (`tests/fixtures/prompt-material.ts`): a change without a new revision fails it.
  *  - tutor: `packages/llm/src/tutor-agent.ts`, `tutor-tools.ts`, `clarification-agent.ts`, `apps/worker/src/performance-proposals.ts`;
  *  - solver: `packages/llm/src/solver-tool.ts` and its use in `apps/worker/src/exercise-preparation.ts`;
- *  - exercise_generator: `apps/worker/src/exercise-preparation.ts`;
- *  - roadmap_generator: `apps/worker/src/roadmap-generation.ts`, `repository-roadmap-refresh.ts`;
+ *  - exercise_generator: `apps/worker/src/exercise-preparation.ts`, the read tools of `tutor-tools.ts`;
+ *  - roadmap_generator: `apps/worker/src/roadmap-generation.ts`, `repository-roadmap-refresh.ts`, the read tools of `tutor-tools.ts`;
  *  - artifact_generator: `apps/worker/src/static-artifacts.ts`, `artifact-data-refresh.ts`;
  *  - continuity_summary: `apps/worker/src/context-summaries.ts`.
  * The Reviewer's revision is `REVIEWER_PROMPT_VERSION` (`reviewer-tool.ts`), recorded on each of its verifications (I17).
@@ -31,6 +32,19 @@ export const TUTOR_RULES_REVISION = 'tutor-rules-v1';
  * on each verification instead (I17), so a new Reviewer prompt asks the calibration again without changing the configuration.
  */
 export const MODEL_VERIFICATION_PROMPT_VERSION = 'provider-verification-v1';
+
+/**
+ * The revisions of the first release with T25, which match the prompts and rules of the configurations saved before it (no revision in
+ * their identity). Such a configuration keeps its verification state only while its role is still at this revision. Never change them.
+ */
+export const T25_BASE_REVISIONS: Readonly<Record<Exclude<ProviderRole, 'reviewer'>, string>> = {
+  tutor: 'tutor-prompt-v1+tutor-rules-v1',
+  solver: 'solver-prompt-v1',
+  exercise_generator: 'exercise-generator-prompt-v1',
+  roadmap_generator: 'roadmap-generator-prompt-v1',
+  artifact_generator: 'artifact-generator-prompt-v1',
+  continuity_summary: 'continuity-summary-prompt-v1',
+};
 
 const ROLES: readonly ProviderRole[] = ['tutor', 'reviewer', 'solver', 'exercise_generator', 'roadmap_generator', 'artifact_generator', 'continuity_summary'];
 

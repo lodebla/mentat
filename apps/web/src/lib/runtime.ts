@@ -25,7 +25,7 @@ import {
   type DatabaseEventListener,
 } from '@mentat/db';
 import type { ModelConfigurationRequest, ProviderRole } from '@mentat/contract';
-import { identityPromptVersion, MODEL_VERIFICATION_PROMPT_VERSION, reviseModelConfiguration } from '@mentat/llm';
+import { identityPromptVersion, MODEL_VERIFICATION_PROMPT_VERSION, reviewerPromptVersion, reviseModelConfiguration, T25_BASE_REVISIONS } from '@mentat/llm';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { authConfiguration, type AuthConfiguration } from './config';
 import { processTutorTurn } from './tutor-conversation';
@@ -165,6 +165,8 @@ async function startRuntime(): Promise<WebRuntime> {
       revisionOf: (role) => identityPromptVersion(role as ProviderRole),
       derive: (configuration) => reviseModelConfiguration(configuration as unknown as ModelConfigurationRequest),
       legacyPromptVersion: MODEL_VERIFICATION_PROMPT_VERSION,
+      legacyRevisionOf: (role) => T25_BASE_REVISIONS[role as keyof typeof T25_BASE_REVISIONS],
+      reviewerPromptVersion: reviewerPromptVersion(),
       now: runtime.clock.now(),
     });
     await dispatchAcceptedWorks(runtime);
