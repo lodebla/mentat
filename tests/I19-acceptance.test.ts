@@ -147,6 +147,8 @@ async function start(): Promise<void> {
   environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => new Date(nowMs) }, limits: { fastAnswerSeconds: 20 } });
   client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: authenticatedFetch });
   await client.bootstrap({ code: await createBootstrapCode(environment), email: EMAIL, password: PASSWORD, birthYear: 1990 });
+  // The home page asks the telemetry choice before anything else: made here, all off (as I18), so the page shows the tester view.
+  await client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: false, quality: false, content: false } });
   await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `${providerUrl}\n`);
   const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
   const endpointCredentialId = credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId;
