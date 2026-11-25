@@ -1,5 +1,8 @@
 import { Value } from '@sinclair/typebox/value';
-import { EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL, ProjectEventSchema, type ProjectEvent } from '@mentat/contract';
+import {
+  EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL, ExerciseViewSchema, NodeAvailabilitySchema, ProjectEventSchema, RoadmapPatchViewSchema,
+  type ProjectEvent,
+} from '@mentat/contract';
 
 export interface ProjectEventRow {
   seq: number;
@@ -66,10 +69,22 @@ type StoredObject = Record<string, unknown>;
 const isStoredObject = (value: unknown): value is StoredObject => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /**
+ * The fields a projection may hold: a stored object is one of these projections only if every field it holds is one of them (the
+ * three schemas admit no other field, and no field was ever removed from them). Free-form parts of a payload (`Type.Unknown`, as the
+ * engine's own availability decision inside an exercise view) also hold objects with `conceptId`, `isOpen` and `availability`: they
+ * carry other fields too and are left as stored.
+ */
+const NODE_AVAILABILITY_FIELDS = new Set(Object.keys(NodeAvailabilitySchema.properties));
+const ROADMAP_PATCH_FIELDS = new Set(Object.keys(RoadmapPatchViewSchema.properties));
+const EXERCISE_VIEW_FIELDS = new Set(ExerciseViewSchema.anyOf.flatMap((branch) => Object.keys(branch.properties)));
+const holdsOnly = (object: StoredObject, fields: ReadonlySet<string>) => Object.keys(object).every((field) => fields.has(field));
+
+/**
  * One object of a stored payload in the current contract, for the projections whose shape changed without a rewrite of the stored
- * facts (the history corpus checks them all, decisions/CORPUS.md):
- * - a selection record stored before the public record dropped the recall and the ceiling still carries them (the tester reads them
- *   from the stored decision now): they are read without;
+ * facts (the history corpus checks them all, decisions/CORPUS.md). Every value supplied is one a current projection never lacks, so a
+ * current fact reads exactly as stored:
+ * - the selection record of an exercise view stored before the public record dropped the recall and the ceiling still carries them
+ *   (the tester reads them from the stored decision now): they are read without;
  * - a node's availability before FIXR10 has no `reconfirmTargetIds`: it is read with none, which is what the interface showed then
  *   (revisions to reconfirm could already exist with R10, but the availability did not list them);
  * - a roadmap patch before R10 has no `appliedAt`/`appliedRoadmapVersion`: no patch could then be applied;
@@ -78,15 +93,18 @@ const isStoredObject = (value: unknown): value is StoredObject => value !== null
  */
 function inCurrentShape(object: StoredObject): StoredObject {
   let next = object;
-  const selection = next.selection;
-  if (isStoredObject(selection) && REMOVED_SELECTION_FIELDS.some((field) => field in selection)) {
-    next = { ...next, selection: Object.fromEntries(Object.entries(selection).filter(([field]) => !REMOVED_SELECTION_FIELDS.includes(field))) };
+  if ('conceptId' in next && 'isOpen' in next && 'availability' in next && !('reconfirmTargetIds' in next) && holdsOnly(next, NODE_AVAILABILITY_FIELDS)) {
+    next = { ...next, reconfirmTargetIds: [] };
   }
-  if ('conceptId' in next && 'isOpen' in next && 'availability' in next && !('reconfirmTargetIds' in next)) next = { ...next, reconfirmTargetIds: [] };
-  if ('workId' in next && 'baseVersion' in next && 'operations' in next && (!('appliedAt' in next) || !('appliedRoadmapVersion' in next))) {
+  if ('workId' in next && 'baseVersion' in next && 'operations' in next && (!('appliedAt' in next) || !('appliedRoadmapVersion' in next))
+    && holdsOnly(next, ROADMAP_PATCH_FIELDS)) {
     next = { ...next, appliedAt: next.appliedAt ?? null, appliedRoadmapVersion: next.appliedRoadmapVersion ?? null };
   }
-  if ('exerciseId' in next && 'phase' in next) {
+  if ('exerciseId' in next && 'phase' in next && holdsOnly(next, EXERCISE_VIEW_FIELDS)) {
+    const selection = next.selection;
+    if (isStoredObject(selection) && REMOVED_SELECTION_FIELDS.some((field) => field in selection)) {
+      next = { ...next, selection: Object.fromEntries(Object.entries(selection).filter(([field]) => !REMOVED_SELECTION_FIELDS.includes(field))) };
+    }
     if (typeof next.targetRevision === 'number') next = { ...next, targetRevision: String(next.targetRevision) };
     if (next.phase === 'error' && isStoredObject(next.failure) && !('message' in next.failure)) {
       next = { ...next, failure: { ...next.failure, message: EXERCISE_FAILURE_MESSAGE, retryLabel: EXERCISE_RETRY_LABEL } };
