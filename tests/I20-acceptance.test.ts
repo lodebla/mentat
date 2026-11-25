@@ -291,11 +291,12 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(exerciseId);
       expect(await panel.getByRole('button', { name: 'Copia exerciseId' }).count()).toBe(1);
 
-      // The project's study opens from its «Apri conversazione» (the hash only brings the project into view): by keyboard. Ada's first study
-      // session asks the «se… allora» plan once (V10): «Non ora», by keyboard too.
+      // The project's study opens from its «Apri conversazione» (the hash only brings the project into view): by keyboard. The proposed
+      // exercise awaits the answer, so the conversation shows its answer field, not «Messaggio al Tutor» (hidden while an exercise blocks).
+      // Ada's first study session asks the «se… allora» plan once (V10): «Non ora», by keyboard too.
       await tabTo(page, `roadmap-open-conversation-${projectId}`);
       await page.keyboard.press('Enter');
-      await expect.poll(() => page.getByLabel('Messaggio al Tutor').isVisible(), { timeout: 30_000 }).toBe(true);
+      await expect.poll(() => page.getByTestId('exercise-open-answer').isVisible(), { timeout: 30_000 }).toBe(true);
       await expect.poll(() => page.getByTestId('return-plan-decline').isVisible(), { timeout: 30_000 }).toBe(true);
       await tabTo(page, 'return-plan-decline');
       await page.keyboard.press('Enter');
