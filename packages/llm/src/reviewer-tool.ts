@@ -41,3 +41,18 @@ export function reviewerUserMessage(input: ReviewerPromptInput): string {
     learnerAnswer: input.learnerAnswer,
   });
 }
+
+export interface ReviewerExerciseText {
+  readonly prompt: string;
+  readonly codeExcerpts?: readonly { readonly path: string; readonly startLine: number; readonly endLine: number; readonly content: string }[];
+  readonly artifacts?: readonly { readonly type: string; readonly goal: string; readonly source?: string | null; readonly semanticSummary?: string | null }[];
+}
+
+/** The exercise as the Reviewer reads it: the question with its code excerpts and the textual form of its artifacts. */
+export function reviewerExercisePrompt(item: ReviewerExerciseText): string {
+  return [
+    item.prompt,
+    ...(item.codeExcerpts ?? []).map(({ path, startLine, endLine, content }) => `${path}:${startLine}-${endLine}\n${content}`),
+    ...(item.artifacts ?? []).map(({ type, goal, source, semanticSummary }) => `${type}: ${goal}${semanticSummary ? `\nTextual representation: ${semanticSummary}` : ''}${source ? `\nSource:\n${source}` : ''}`),
+  ].join('\n\n');
+}

@@ -5,6 +5,7 @@ import { instanceClock } from '../../../packages/instance/src/clock';
 import { applyTechnicalRetention, createDatabase, eraseReturnPlan, eraseTargetedObject, secretRotationQueue } from '@mentat/db';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { runModelsCommand } from './models';
+import { runReferenceCasesCommand } from './reference-cases';
 import { runVerifyReleaseCommand } from './release-verification';
 import { instanceCapabilities } from '../../../packages/instance/src/capabilities';
 import { readBuildInfo } from '../../../packages/instance/src/build-info';
@@ -504,6 +505,10 @@ async function main(): Promise<void> {
     await runModelsCommand(args);
     return;
   }
+  if (command === 'reference-cases') {
+    await runReferenceCasesCommand(args);
+    return;
+  }
   if (command === 'secrets') {
     await runSecretsCommand(args);
     return;
@@ -533,7 +538,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.error('Usage: mentat retention apply | mentat erase --project <id> | --session <id> | --return-plan <account-id> | mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance> | mentat models <list|configure|verify|status> | mentat measurements <costs|jobs> | mentat verify-release --commit <sha> --email <email> --password-stdin --model <real|controlled> [--base-url <url>] [--output <file>]');
+  console.error('Usage: mentat retention apply | mentat erase --project <id> | --session <id> | --return-plan <account-id> | mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance> | mentat models <list|configure|verify|status> | mentat reference-cases <candidates|sample|add-prepared|set-prompt-author|label|publish> | mentat measurements <costs|jobs> | mentat verify-release --commit <sha> --email <email> --password-stdin --model <real|controlled> [--base-url <url>] [--output <file>]');
   process.exitCode = 2;
 }
 
