@@ -1,0 +1,62 @@
+'use client';
+
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import type { SessionClosure } from '@mentat/contract';
+
+/**
+ * ⋯ in the header of the study session: the actions that leave it on purpose. Only «Termina sessione» lives here (T19); closing the tab
+ * or the app never ends a session.
+ */
+export function SessionMenu({ disabled, onEnd }: { disabled: boolean; onEnd: () => void }) {
+  const [open, setOpen] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  function keyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key !== 'Escape' || !open) return;
+    // The study screen is a modal dialog that closes on Escape: here Escape only closes the menu.
+    event.preventDefault();
+    event.stopPropagation();
+    setOpen(false);
+    toggle.current?.focus();
+  }
+  return <div className="session-menu" onKeyDown={keyDown}>
+    <button ref={toggle} type="button" aria-label="Altre azioni della sessione" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen((value) => !value)}><span aria-hidden="true">⋯</span></button>
+    {open && <div role="group" aria-label="Altre azioni della sessione">
+      <button type="button" disabled={disabled} onClick={() => { setOpen(false); toggle.current?.focus(); onEnd(); }}>Termina sessione</button>
+    </div>}
+  </div>;
+}
+
+function nextReviewWords(closure: SessionClosure): string {
+  const next = closure.nextReview;
+  if (!next) return 'Nessuna review pianificata per ora.';
+  if (next.kind === 'today') return 'C’è una review di questo progetto nel piano di oggi.';
+  if (Date.parse(next.dueAt) <= Date.parse(closure.endedAt)) return 'Una review è già da fare: la trovi in «Oggi» appena c’è posto nel piano.';
+  return `Prossima review pianificata per ${new Date(next.dueAt).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' })}.`;
+}
+
+/**
+ * The closure card of a session ended with «Termina sessione», in words and without scores: what it addressed and learned, the questions
+ * left open (found again next time) and the next planned review, with «Torna al progetto» and «Oggi». It takes the focus when shown.
+ */
+export function SessionClosureCard({ closure, nodeTitle, onProject, onToday }: { closure: SessionClosure; nodeTitle: string; onProject: () => void; onToday: () => void }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { heading.current?.focus(); }, []);
+  return <section aria-labelledby="session-closure-title" data-testid="session-closure">
+    <h2 id="session-closure-title" ref={heading} tabIndex={-1}>Sessione su {nodeTitle} terminata</h2>
+    <h3>Cosa hai affrontato</h3>
+    {closure.targets.length > 0 ? <ul>{closure.targets.map((target) => <li key={target.targetId}>
+      {target.statement}: {target.learned ? 'appreso.' : target.evaluationPending ? 'valutazione in corso, l’esito arriva anche a sessione chiusa.' : 'affrontato, ancora da consolidare.'}
+    </li>)}</ul> : <p>In questa sessione non hai ancora affrontato obiettivi con un esercizio.</p>}
+    <h3>Domande aperte</h3>
+    {closure.openQuestions.length > 0 ? <>
+      <p>Le ritrovi la prossima volta, nella conversazione di questo nodo.</p>
+      <ul>{closure.openQuestions.map((question) => <li key={question.entryId}>{question.text}</li>)}</ul>
+    </> : <p>Nessuna domanda è rimasta aperta.</p>}
+    <h3>Prossima review</h3>
+    <p>{nextReviewWords(closure)}</p>
+    <div className="actions">
+      <button type="button" onClick={onProject}>Torna al progetto</button>
+      <button type="button" onClick={onToday}>Oggi</button>
+    </div>
+  </section>;
+}

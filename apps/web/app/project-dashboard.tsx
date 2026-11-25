@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { NextNodeRequest, ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, ReviewPlanView, Session, TesterViewState } from '@mentat/contract';
+import type { NextNodeRequest, ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, ReviewPlanView, Session, SessionClosure, TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
@@ -134,6 +134,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   snapshotsRef.current = projectSnapshots;
   // The session this tab keeps showing, read-only, after another tab moved the project to a different node.
   const [away, setAway] = useState<ReadonlyMap<string, AwayView>>(() => new Map());
+  // T19: the closure cards of the sessions ended while this tab was open, by session; the study view showing that session turns into its card.
+  const [closures, setClosures] = useState<ReadonlyMap<string, SessionClosure>>(() => new Map());
   const ownFocusCommands = useRef(new Set<string>());
   const [provisionalTurns, setProvisionalTurns] = useState<ReadonlyMap<string, ProvisionalDisplay>>(() => new Map());
   const [resumeRequest, setResumeRequest] = useState<{ projectId: string; exerciseId: string; nonce: number } | null>(null);
@@ -439,6 +441,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         });
       }
       return;
+    }
+    if (event.type === 'session_ended') {
+      const closure = event.data;
+      setClosures((current) => new Map(current).set(closure.sessionId, closure));
+      // A Tutor turn of the ended session can no longer commit: its provisional text goes, and the snapshot is read again below.
+      setProvisionalTurns((current) => new Map([...current].filter(([key]) => !key.startsWith(`${event.projectId}:turn:`))));
     }
     if (event.type === 'session_switched') {
       const shown = snapshotsRef.current.get(event.projectId);
@@ -1042,7 +1050,11 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         // «Studia questo nodo» and «Prosegui comunque» open the study view once the change is confirmed; the «Prossimo nodo» chooser opens it itself.
                         if (!next) setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: snapshot.focus.activationVersion + 1 });
                         return chooseNode(snapshot, nodeId, access, next, onConfirmation);
-                      }} onReview={setReviewFocus} />
+                      }} onReview={setReviewFocus} closures={closures} onToday={() => {
+                        const heading = document.querySelector<HTMLElement>('[data-testid="today-plan"] h2');
+                        heading?.scrollIntoView({ block: 'start' });
+                        heading?.focus();
+                      }} />
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
                       <h3>Informazioni sul percorso</h3>
