@@ -48,7 +48,7 @@ export function TesterSelections({ snapshot, client }: { snapshot: ProjectSnapsh
   return <section aria-label={`Motivi delle scelte del progetto ${snapshot.topic}`} data-testid={`tester-selections-${snapshot.projectId}`}>
     <h4>Motivi delle scelte: {snapshot.topic}</h4>
     <details open>
-      <summary>Regole della policy, in parole</summary>
+      <summary data-testid={`tester-selection-rules-toggle-${snapshot.projectId}`}>Regole della policy, in parole</summary>
       <ul data-testid="tester-selection-rules">{RULES.map((rule) => <li key={rule.id}>{rule.text}</li>)}</ul>
     </details>
     <p>Ogni scelta è letta da ciò che il codice aveva davanti prima dell’esito: l’esito non la cambia.</p>

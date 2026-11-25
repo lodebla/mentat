@@ -40,11 +40,11 @@ export function ArchiveProjectControl({ client, projectId, topic, onArchived }: 
 
   return <section aria-label={`Archiviazione di ${topic}`}>
     {impact === null
-      ? <button type="button" disabled={busy} onClick={() => void ask()}>Archivia</button>
+      ? <button type="button" data-testid={`project-archive-${projectId}`} disabled={busy} onClick={() => void ask()}>Archivia</button>
       : <div role="dialog" aria-modal="false" aria-label={`Conferma l’archiviazione di ${topic}`}>
           <p>{impact.notice}</p>
-          <button type="button" disabled={busy} onClick={() => void confirm()}>Archivia</button>
-          {' '}<button type="button" disabled={busy} onClick={() => { setImpact(null); commandId.current = null; }}>Annulla</button>
+          <button type="button" data-testid={`project-archive-confirm-${projectId}`} disabled={busy} onClick={() => void confirm()}>Archivia</button>
+          {' '}<button type="button" data-testid={`project-archive-cancel-${projectId}`} disabled={busy} onClick={() => { setImpact(null); commandId.current = null; }}>Annulla</button>
         </div>}
     <p aria-live="polite">{message}</p>
   </section>;
@@ -80,14 +80,14 @@ export function ArchivedProjects({ client, revision }: { client: MentatClient; r
 
   return <section aria-label="Progetti in archivio">
     <h2>Progetti archiviati</h2>
-    <button type="button" aria-expanded={open} onClick={() => { setOpen(!open); setSelected(null); }}>
+    <button type="button" data-testid="archived-projects-toggle" aria-expanded={open} onClick={() => { setOpen(!open); setSelected(null); }}>
       {open ? 'Nascondi i progetti archiviati' : 'Mostra i progetti archiviati'}
     </button>
     <p aria-live="polite">{message}</p>
     {open && projects !== null && (projects.length === 0 ? <p>Nessun progetto archiviato.</p> : <ul>
       {projects.map((project) => <li key={project.projectId}>
         <strong>{project.topic}</strong> — archiviato il {dateFormat.format(new Date(project.archivedAt!))}
-        {' '}<button type="button" onClick={() => void consult(project.projectId)}>Consulta</button>
+        {' '}<button type="button" data-testid={`archived-project-consult-${project.projectId}`} onClick={() => void consult(project.projectId)}>Consulta</button>
       </li>)}
     </ul>)}
     {open && selected && <ArchivedProjectView snapshot={selected} />}

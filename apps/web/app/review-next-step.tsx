@@ -48,7 +48,7 @@ export function ReviewNextStep({ snapshot, review, client, title, onChoose }: {
     <section aria-label="Passo richiesto">
       <p>Le review rimaste restano da fare: le ritrovi con «Riprendi la review di oggi».</p>
       <ul>{nodes.map(({ conceptId, access }) => <li key={conceptId}>
-        <button type="button" disabled={busy} onClick={() => void choose(conceptId, access)}>
+        <button type="button" data-testid={`review-next-step-${snapshot.projectId}-${conceptId}`} disabled={busy} onClick={() => void choose(conceptId, access)}>
           {conceptId === reviewNode ? `Studia questo nodo: ${title(conceptId)}` : `Passa a ${title(conceptId)}`}
         </button>
       </li>)}</ul>

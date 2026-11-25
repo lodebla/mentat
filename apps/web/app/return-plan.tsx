@@ -64,7 +64,7 @@ function PlanField({ id, value, disabled, onChange, inputRef }: {
       <label htmlFor={id}>Quando ___, faccio le review</label>
       <br />
       <span aria-hidden="true">Quando </span>
-      <input id={id} ref={inputRef} type="text" value={value} maxLength={MAX_LENGTH} disabled={disabled} autoComplete="off"
+      <input id={id} data-testid="return-plan-field" ref={inputRef} type="text" value={value} maxLength={MAX_LENGTH} disabled={disabled} autoComplete="off"
         aria-describedby={`${id}-hint`} onChange={(event) => onChange(event.target.value)} />
       <span aria-hidden="true">, faccio le review</span>
       <br />
@@ -233,18 +233,18 @@ export function ReturnPlanPrompt({ client, gate }: { client: MentatClient; gate:
           <PlanField id={fieldId} value={text} disabled={busy} onChange={setText} inputRef={field} />
           <p role="group" aria-label="Esempi">
             Esempi:{' '}
-            {RETURN_PLAN_EXAMPLES.map((example) => (
-              <button key={example} type="button" disabled={busy} aria-label={`Usa l’esempio «${example}»`} onClick={() => fillExample(example)}>
+            {RETURN_PLAN_EXAMPLES.map((example, index) => (
+              <button key={example} type="button" data-testid={`return-plan-example-${index}`} disabled={busy} aria-label={`Usa l’esempio «${example}»`} onClick={() => fillExample(example)}>
                 {example}
               </button>
             ))}
           </p>
           <p>
             <label>
-              <input type="checkbox" checked={remind} disabled={busy || available.length === 0} onChange={(event) => setRemind(event.target.checked)} />
+              <input type="checkbox" data-testid="return-plan-remind" checked={remind} disabled={busy || available.length === 0} onChange={(event) => setRemind(event.target.checked)} />
               Ricordamelo alle
             </label>{' '}
-            <input id={`${fieldId}-time`} type="time" value={localTime} required disabled={busy || !remind} aria-label="Ora del promemoria"
+            <input id={`${fieldId}-time`} data-testid="return-plan-time" type="time" value={localTime} required disabled={busy || !remind} aria-label="Ora del promemoria"
               onChange={(event) => setLocalTime(event.target.value)} />
           </p>
           {preferences && available.length === 0 && (
@@ -255,7 +255,7 @@ export function ReturnPlanPrompt({ client, gate }: { client: MentatClient; gate:
               <legend>Canale del promemoria</legend>
               {(['email', 'push'] as const).map((option) => (
                 <label key={option}>
-                  <input type="radio" name={`${fieldId}-channel`} value={option} checked={channel === option} disabled={!available.includes(option)}
+                  <input type="radio" data-testid={`return-plan-channel-${option}`} name={`${fieldId}-channel`} value={option} checked={channel === option} disabled={!available.includes(option)}
                     onChange={() => setChannel(option)} />
                   {channelLabels[option]}{available.includes(option) ? '' : ' (non disponibile)'}
                 </label>
@@ -263,8 +263,8 @@ export function ReturnPlanPrompt({ client, gate }: { client: MentatClient; gate:
             </fieldset>
           )}
           <p>
-            <button type="submit" disabled={busy}>Salva</button>{' '}
-            <button type="button" disabled={busy} onClick={() => void decline()}>Non ora</button>
+            <button type="submit" data-testid="return-plan-save" disabled={busy}>Salva</button>{' '}
+            <button type="button" data-testid="return-plan-decline" disabled={busy} onClick={() => void decline()}>Non ora</button>
           </p>
         </form>
       )}
@@ -321,8 +321,8 @@ export function ReturnPlanEditor({ client, initial, submitLabel, onSaved, onCanc
     <form onSubmit={(event) => void save(event)}>
       <PlanField id={fieldId} value={text} disabled={busy} onChange={setText} inputRef={field} />
       <p>
-        <button type="submit" disabled={busy}>{submitLabel}</button>
-        {onCancel && <>{' '}<button type="button" disabled={busy} onClick={onCancel}>Annulla</button></>}
+        <button type="submit" data-testid="return-plan-editor-save" disabled={busy}>{submitLabel}</button>
+        {onCancel && <>{' '}<button type="button" data-testid="return-plan-editor-cancel" disabled={busy} onClick={onCancel}>Annulla</button></>}
       </p>
       {message && <p role="alert">{message}</p>}
     </form>

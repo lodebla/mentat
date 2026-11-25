@@ -56,10 +56,10 @@ function RoleLine({ scope, role }: { scope: string; role: RoleCost }) {
   );
 }
 
-function CallDetail({ session }: { session: SessionCost }) {
+function CallDetail({ scope, session }: { scope: string; session: SessionCost }) {
   return (
     <details>
-      <summary>Dettaglio per chiamata</summary>
+      <summary data-testid={`cost-call-detail-${scope}`}>Dettaglio per chiamata</summary>
       <table aria-label="Chiamate">
         <thead><tr><th scope="col">Ruolo</th><th scope="col">Modello</th><th scope="col">Esito</th><th scope="col">Provenienza</th><th scope="col">Costo</th></tr></thead>
         <tbody>
@@ -84,7 +84,7 @@ function Group({ title, scope, cost }: { title: string; scope: string; cost: Ses
       <h4>{title}</h4>
       <p data-testid={`cost-total-${scope}`}>{calls(cost.calls)} ({provenanceCounts(cost)}). {totalWords(cost)}{subscriptionWords(cost)}</p>
       <ul aria-label={`Ruoli: ${title}`}>{cost.roles.map((role) => <RoleLine key={role.role} scope={scope} role={role} />)}</ul>
-      <CallDetail session={cost} />
+      <CallDetail scope={scope} session={cost} />
     </section>
   );
 }

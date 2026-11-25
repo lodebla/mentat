@@ -95,11 +95,11 @@ export function RoadmapReview({ snapshot, client, onReload }: { snapshot: Projec
       {applied && <p>Copertura aggiornata dalla patch confermata (roadmap versione {applied.appliedRoadmapVersion}). Milestone e accessi già ottenuti restano invariati; i nuovi nodi partono senza evidenze ereditate.</p>}
     </>}
     {roadmap?.status !== 'approved' && <>
-      {roadmap?.status === 'proposed' && <><label htmlFor={`roadmap-modification-${snapshot.projectId}`}>Chiedi una modifica</label><textarea id={`roadmap-modification-${snapshot.projectId}`} maxLength={5000} value={modification} onChange={(event) => setModification(event.target.value)} /></>}
-      <button type="button" disabled={busy || !snapshot.performances?.confirmed.length || roadmap?.status === 'pending'} onClick={() => void issue('generate')}>{roadmap?.status === 'proposed' ? 'Richiedi modifica' : 'Genera roadmap'}</button>
-      {roadmap?.status === 'proposed' && <button type="button" disabled={busy || roadmap.issues.some((issue) => issue.severity === 'blocking')} onClick={() => void issue('approve')}>Approva roadmap</button>}
+      {roadmap?.status === 'proposed' && <><label htmlFor={`roadmap-modification-${snapshot.projectId}`}>Chiedi una modifica</label><textarea id={`roadmap-modification-${snapshot.projectId}`} data-testid={`roadmap-modification-${snapshot.projectId}`} maxLength={5000} value={modification} onChange={(event) => setModification(event.target.value)} /></>}
+      <button type="button" data-testid={`roadmap-generate-${snapshot.projectId}`} disabled={busy || !snapshot.performances?.confirmed.length || roadmap?.status === 'pending'} onClick={() => void issue('generate')}>{roadmap?.status === 'proposed' ? 'Richiedi modifica' : 'Genera roadmap'}</button>
+      {roadmap?.status === 'proposed' && <button type="button" data-testid={`roadmap-approve-${snapshot.projectId}`} disabled={busy || roadmap.issues.some((issue) => issue.severity === 'blocking')} onClick={() => void issue('approve')}>Approva roadmap</button>}
     </>}
-    {pending && <button type="button" disabled={busy} onClick={() => void send(pending)}>Ripeti {pending.kind === 'approve' ? 'approvazione' : 'richiesta di generazione'} non confermata</button>}
+    {pending && <button type="button" data-testid={`roadmap-retry-${snapshot.projectId}`} disabled={busy} onClick={() => void send(pending)}>Ripeti {pending.kind === 'approve' ? 'approvazione' : 'richiesta di generazione'} non confermata</button>}
     <p aria-live="polite">{message}</p>
   </section>;
 }

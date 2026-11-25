@@ -5,7 +5,8 @@
 // Reali (integration/mvp): vista tester abilitata dall'amministratore e accesa dal titolare (`tester-view-panel`, `tester-view-toggle`);
 // SSE del progetto con `resync` (`cursor_expired` quando l'indice di consegna non ha più il cursore); rifiuto di quota (429
 // `insufficient_quota`) e tetto di silenzio (`modelSilenceMs`) come in I12; esercizio aperto con «Riprova» (`exercise-retry`);
-// importazione `local:` (G05/G07) e allegati (G13/G16) nella schermata Repository `/projects/:id/repository`.
+// importazione `local:` (G05/G07) e allegati (G13/G16) nella sezione Repository della dashboard (`/#repository-<id>`, I20: la pagina
+// `/projects/:id/repository` è il visore dei file con `?path=`, non la schermata dell'importazione).
 // Interfaccia ipotizzata (adattare senza indebolire i comportamenti verificati; nessuna API nuova per agenti, tutto dalla pagina):
 // - in ogni schermata integrata («Oggi» `/`, studio `/#project-<id>`, Repository) con la vista accesa: region «Diagnostica della
 //   schermata» (`qa-panel`) con `qa-value-<campo>` per screen, phase, activationVersion, roadmapVersion, seq, asOfSeq e per gli ID
@@ -357,10 +358,10 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       expect(tree).toMatch(/Riallineamento/);
       expect(tree).toMatch(/\d+ voci/);
 
-      // Repository screen (G05 import, G16 attachments): reached with the keyboard, with its own panel.
+      // Repository section of the dashboard (G05 import, G16 attachments), `/#repository-<id>`: reached with the keyboard, with its own panel.
       await tabTo(page, `repository-link-${projectId}`);
       await page.keyboard.press('Enter');
-      await page.waitForURL(`**/projects/${projectId}/repository`);
+      await page.waitForURL((url) => url.hash === `#repository-${projectId}`);
       await expect.poll(() => value(page, 'screen').textContent(), { timeout: 30_000 }).toMatch(/Repository/);
       // The import's job, from its receipt: the panel of the Repository screen names it.
       expect(await value(page, 'workId').textContent()).toContain(importWorkId);

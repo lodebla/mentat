@@ -78,6 +78,7 @@ export function TelemetrySettings({ initial, required = false, onSaved }: Teleme
           <label htmlFor="telemetry-birth-year">Anno di nascita</label>
           <input
             id="telemetry-birth-year"
+            data-testid="telemetry-birth-year"
             name="birthYear"
             type="number"
             min={1900}
@@ -104,6 +105,7 @@ export function TelemetrySettings({ initial, required = false, onSaved }: Teleme
             <label htmlFor="account-diagnostics">
               <input
                 id="account-diagnostics"
+                data-testid="telemetry-account-diagnostics"
                 name="diagnostics"
                 type="checkbox"
                 checked={diagnostics}
@@ -115,6 +117,7 @@ export function TelemetrySettings({ initial, required = false, onSaved }: Teleme
             <label htmlFor="instance-diagnostics">
               <input
                 id="instance-diagnostics"
+                data-testid="telemetry-instance-diagnostics"
                 name="instanceDiagnostics"
                 type="checkbox"
                 checked={instanceDiagnostics}
@@ -133,6 +136,7 @@ export function TelemetrySettings({ initial, required = false, onSaved }: Teleme
             <label htmlFor="instance-quality">
               <input
                 id="instance-quality"
+                data-testid="telemetry-instance-quality"
                 name="instanceQuality"
                 type="checkbox"
                 checked={instanceQuality}
@@ -147,6 +151,7 @@ export function TelemetrySettings({ initial, required = false, onSaved }: Teleme
           <label htmlFor="account-quality">
             <input
               id="account-quality"
+              data-testid="telemetry-account-quality"
               name="quality"
               type="checkbox"
               checked={restricted ? false : quality}
@@ -163,6 +168,7 @@ export function TelemetrySettings({ initial, required = false, onSaved }: Teleme
             <label htmlFor="instance-content">
               <input
                 id="instance-content"
+                data-testid="telemetry-instance-content"
                 name="instanceContent"
                 type="checkbox"
                 checked={instanceContent}
@@ -177,6 +183,7 @@ export function TelemetrySettings({ initial, required = false, onSaved }: Teleme
           <label htmlFor="account-content">
             <input
               id="account-content"
+              data-testid="telemetry-account-content"
               name="content"
               type="checkbox"
               checked={restricted ? false : content}
@@ -191,7 +198,7 @@ export function TelemetrySettings({ initial, required = false, onSaved }: Teleme
         </button>
       </form>
       <p role="status" aria-live="polite">{message}</p>
-      {!required && <a href="/">Torna a Mentat</a>}
+      {!required && <a href="/" data-testid="telemetry-back-home">Torna a Mentat</a>}
     </main>
   );
 }

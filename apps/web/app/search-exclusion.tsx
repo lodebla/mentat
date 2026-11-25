@@ -27,7 +27,7 @@ export function SearchExclusion({ snapshot, client, onReload }: { snapshot: Proj
 
   return <section aria-label={`Ricerca per ${snapshot.topic}`}>
     <label>
-      <input type="checkbox" checked={snapshot.excludeFromOtherProjectsSearch ?? false} disabled={busy} onChange={(event) => void save(event.currentTarget.checked)} />
+      <input type="checkbox" data-testid={`search-exclusion-${snapshot.projectId}`} checked={snapshot.excludeFromOtherProjectsSearch ?? false} disabled={busy} onChange={(event) => void save(event.currentTarget.checked)} />
       Escludi dalla ricerca dagli altri progetti
     </label>
     <p aria-live="polite">{message}</p>

@@ -80,16 +80,16 @@ export function RepositoryUpdate({ snapshot, client, onAccepted }: {
       {missing && <p>La copia corrente resta quella del commit <code>{update.previousCommit.slice(0, 7)}</code>.</p>}
       {fixed || missing
         ? !choosing && !missing && (
-          <button type="button" disabled={busy || updating} onClick={() => setChoosing(true)}>Scegli un altro riferimento</button>
+          <button type="button" data-testid={`repository-update-choose-${snapshot.projectId}`} disabled={busy || updating} onClick={() => setChoosing(true)}>Scegli un altro riferimento</button>
         )
-        : <button type="button" disabled={busy || updating} onClick={() => void run()}>Aggiorna</button>}
+        : <button type="button" data-testid={`repository-update-run-${snapshot.projectId}`} disabled={busy || updating} onClick={() => void run()}>Aggiorna</button>}
       {(choosing || missing) && (
         <form onSubmit={(event) => { event.preventDefault(); if (reference.trim()) void run({ reference: reference.trim() }); }}>
           {missing && update.availableReferences.length > 0 && (
             <ul aria-label="Riferimenti disponibili">
               {update.availableReferences.map((entry) => (
                 <li key={entry.name}>
-                  <button type="button" disabled={busy || updating} onClick={() => void run({ reference: entry.name })}>
+                  <button type="button" data-testid={`repository-update-reference-${snapshot.projectId}-${entry.name}`} disabled={busy || updating} onClick={() => void run({ reference: entry.name })}>
                     {shortReference(entry.name)} — {entry.commit.slice(0, 7)}
                   </button>
                 </li>
@@ -97,15 +97,15 @@ export function RepositoryUpdate({ snapshot, client, onAccepted }: {
             </ul>
           )}
           <label htmlFor={`update-reference-${snapshot.projectId}`}>Branch, tag o commit</label>
-          <input id={`update-reference-${snapshot.projectId}`} value={reference} onChange={(event) => setReference(event.currentTarget.value)} />
-          <button type="submit" disabled={busy || updating || !reference.trim()}>Aggiorna a questo riferimento</button>
+          <input id={`update-reference-${snapshot.projectId}`} data-testid={`repository-update-reference-input-${snapshot.projectId}`} value={reference} onChange={(event) => setReference(event.currentTarget.value)} />
+          <button type="submit" data-testid={`repository-update-reference-submit-${snapshot.projectId}`} disabled={busy || updating || !reference.trim()}>Aggiorna a questo riferimento</button>
         </form>
       )}
-      <RepositoryExclusionsEditor key={source.snapshot.snapshotId}
+      <RepositoryExclusionsEditor key={source.snapshot.snapshotId} projectId={snapshot.projectId}
         excludedPaths={source.excludedPaths ?? []} disabled={busy || updating}
         onApply={(excludedPaths) => void run({ excludedPaths })} />
       {updating &&
-        <button type="button" disabled={busy} onClick={() => void run({ cancel: true })}>Annulla</button>}
+        <button type="button" data-testid={`repository-update-cancel-${snapshot.projectId}`} disabled={busy} onClick={() => void run({ cancel: true })}>Annulla</button>}
       {source.snapshot.changeReport && <RepositoryReferenceReport key={source.snapshot.snapshotId}
         projectId={snapshot.projectId} client={client} current={source.snapshot.changeReport} />}
       {error && <p role="alert">{error}</p>}
@@ -113,8 +113,8 @@ export function RepositoryUpdate({ snapshot, client, onAccepted }: {
   );
 }
 
-function RepositoryExclusionsEditor({ excludedPaths, disabled, onApply }: {
-  excludedPaths: readonly string[]; disabled: boolean; onApply: (paths: string[]) => void;
+function RepositoryExclusionsEditor({ projectId, excludedPaths, disabled, onApply }: {
+  projectId: string; excludedPaths: readonly string[]; disabled: boolean; onApply: (paths: string[]) => void;
 }) {
   const [draft, setDraft] = useState(excludedPaths.join('\n'));
   const id = `repository-exclusions-${useId()}`;
@@ -123,7 +123,7 @@ function RepositoryExclusionsEditor({ excludedPaths, disabled, onApply }: {
   return <form onSubmit={(event) => { event.preventDefault(); if (!disabled && !unchanged) onApply(paths); }}>
     <label htmlFor={id}>Percorsi da escludere</label>
     <p id={`${id}-hint`}>Un percorso relativo per riga. Applica reimporta il commit corrente, senza chiederti di riconfermare il codice.</p>
-    <textarea id={id} aria-describedby={`${id}-hint`} rows={4} value={draft} disabled={disabled} onChange={(event) => setDraft(event.currentTarget.value)} />
-    <button type="submit" disabled={disabled || unchanged}>Applica</button>
+    <textarea id={id} data-testid={`repository-exclusions-${projectId}`} aria-describedby={`${id}-hint`} rows={4} value={draft} disabled={disabled} onChange={(event) => setDraft(event.currentTarget.value)} />
+    <button type="submit" data-testid={`repository-exclusions-apply-${projectId}`} disabled={disabled || unchanged}>Applica</button>
   </form>;
 }
