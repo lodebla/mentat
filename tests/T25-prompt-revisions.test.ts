@@ -11,7 +11,8 @@ import {
   startModelVerification,
 } from '../packages/db/src/index';
 import { createImmutableModelConfiguration, identityPromptVersion, MODEL_VERIFICATION_PROMPT_VERSION } from '../packages/llm/src/index';
-import { createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+import { MentatClient } from '../packages/sdk/src/index';
+import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 // T25 at startup: a role whose configuration was saved under another revision of its prompts takes a new identity to verify again,
 // keeping the acknowledged provider disclosures; a configuration saved before T25 keeps its state. And the R2 residue of T24/I17.
@@ -19,14 +20,17 @@ import { createTestEnvironment, type TestEnvironment } from '../packages/testing
 let environment: TestEnvironment;
 const outcome = { classification: 'suitable', failedScenarios: [], blockedReason: null };
 
-beforeAll(async () => { environment = await createTestEnvironment({ startWeb: false, startWorker: false }); });
+// The web process only creates the account whose acknowledgement is carried over; it starts before any configuration exists.
+beforeAll(async () => { environment = await createTestEnvironment({ startWeb: true, startWorker: false }); }, 180_000);
 afterAll(async () => { await environment?.close(); });
 
 describe('T25 revisions of prompts and rules on stored configurations', () => {
   it('gives a changed role a new configuration to verify, keeps the state of one saved before T25, and keeps acknowledgements', async () => {
-    const { accountId } = JSON.parse(await environment.runCli(['create-test-account', '--email', 't25-rev@example.test', '--password', 'a-long-t25-password', '--birth-year', '1985', '--json'])) as { accountId: string };
+    const email = 't25-rev@example.test';
+    await new MentatClient({ baseUrl: environment.baseUrl! }).bootstrap({ code: await createBootstrapCode(environment), email, password: 'a-long-t25-password', birthYear: 1985 });
     const database = createDatabase(environment.databaseUrl);
     const at = environment.clock.now();
+    const accountId = (await database.pool.query<{ id: string }>('SELECT id FROM accounts WHERE email = $1', [email])).rows[0]!.id;
     const request = (role: ModelConfigurationRequest['role']) => ({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: 'local', model: 'm',
       endpointCredentialId: null, apiKeyCredentialId: null, parameters: {} }) as unknown as ModelConfigurationRequest;
     const revisions: Record<string, string> = { continuity_summary: 'continuity-t25-next' };
@@ -77,12 +81,17 @@ describe('T25 revisions of prompts and rules on stored configurations', () => {
     const at = environment.clock.now();
     const verificationId = randomUUID();
     try {
-      const reviewer = (await listActiveModelConfigurations(database.pool)).find(({ role }) => role === 'reviewer')!;
+      const reviewer = 'e'.repeat(64);
+      await database.pool.query(
+        `INSERT INTO model_configurations (model_config_id, role, provider, api, access_mode, model, parameters, prompt_version, pi_ai_version, created_at)
+         VALUES ($1, 'reviewer', 'openai-compatible', 'openai-completions', 'local', 'r', '{}', $2, '1', $3)`,
+        [reviewer, MODEL_VERIFICATION_PROMPT_VERSION, at],
+      );
       // A verification started by a worker with the old prompt and queued again by a graceful stop (T24 F4).
       await database.pool.query(
         `INSERT INTO model_verifications (id, work_id, cycle_id, role, model_config_id, status, approved_at, accepted_at, available_at, started_at, updated_at, reviewer_prompt_version)
          VALUES ($1, $2, $3, 'reviewer', $4, 'queued', $5, $5, $5, $5, $5, 'reviewer-prompt-old')`,
-        [verificationId, randomUUID(), randomUUID(), reviewer.modelConfigId, at],
+        [verificationId, randomUUID(), randomUUID(), reviewer, at],
       );
       expect(await startModelVerification(database.pool, verificationId, at, 'reviewer-prompt-new')).toBe(true);
       const stored = await database.pool.query<{ reviewer_prompt_version: string }>('SELECT reviewer_prompt_version FROM model_verifications WHERE id = $1', [verificationId]);
