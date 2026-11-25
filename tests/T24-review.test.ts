@@ -57,9 +57,10 @@ const busy = () => new Response(JSON.stringify({ error: { message: 'Rate limit r
 /** The controlled provider: answers the tool it is offered; `calls` and `tools` record what was sent. */
 function provider(answer: (tool: string, body: string, call: number) => Answer | Response) {
   const sent = { calls: 0, tools: [] as string[] };
-  const fetchProvider: Fetch = async (_request, init) => {
-    const body = typeof init?.body === 'string' ? init.body : '';
-    const tool = (JSON.parse(body) as { tools?: { name?: string }[] }).tools?.[0]?.name ?? '';
+  const fetchProvider: Fetch = async (request, init) => {
+    const body = init?.body !== undefined && init.body !== null ? await new Response(init.body).text() : request instanceof Request ? await request.clone().text() : '';
+    // The offered tool, wherever the Responses request carries it (`tools` or an `additional_tools` input item).
+    const tool = /"name":"(propose_roadmap|submit_exercise_draft|submit_exercise_decision|mentat_model_verification)"/.exec(body)?.[1] ?? '';
     sent.calls += 1;
     sent.tools.push(tool);
     const answered = answer(tool, body, sent.calls);
