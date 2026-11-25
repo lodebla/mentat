@@ -206,8 +206,11 @@ export async function checkReminder(pool: Pool, input: ReminderEvaluationInput):
 /**
  * Evaluates one learner's reminder now, serialized per learner so concurrent jobs and redeliveries never exceed the daily limit: the
  * check is recorded, and a delivery is claimed only when the rule allows it. The worker calls it once it holds the slot the delivery
- * runs in, so the decision is the one of that moment. The caller hands the claimed reminder to its channel and records a known
- * outcome with `finishReminderDelivery`; a delivery of unknown outcome stays `sending`.
+ * runs in, right before handing the reminder to its channel, so the decision is the one of that moment. The caller hands the claimed
+ * reminder to its channel and records a known outcome with `finishReminderDelivery`; a delivery of unknown outcome stays `sending`.
+ *
+ * V12: the account row is read under a shared lock, so a job prepared before a deactivation (queued, waiting for a slot, or the retry of
+ * a failed delivery) claims nothing once the deactivation is committed, and a deactivation waits for a claim in progress.
  */
 export async function claimReminder(pool: Pool, input: ReminderEvaluationInput): Promise<ReminderEvaluation> {
   return evaluateReminder(pool, input, true);
@@ -219,7 +222,7 @@ async function evaluateReminder(pool: Pool, input: ReminderEvaluationInput, clai
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`review-reminder:${input.accountId}`]);
     const account = (await client.query<{ email: string; deactivated_at: Date | null }>(
-      'SELECT email, deactivated_at FROM accounts WHERE id = $1', [input.accountId],
+      'SELECT email, deactivated_at FROM accounts WHERE id = $1 FOR SHARE', [input.accountId],
     )).rows[0];
     const row = account ? await preferenceRow(client, input.accountId) : null;
     if (!account || !row) {

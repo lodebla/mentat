@@ -209,7 +209,12 @@ export async function readCurrentReviewPlan(client: Queryable, accountId: string
 
 /**
  * Brings the learner's plan up to date with the current facts, in the caller's transaction: a new version only when the day, the budget
- * or the proposals change. Lock order: the learner, then the day's proposals; never a project row. Returns the current version.
+ * or the proposals change. Lock order: the account row (shared, already held by a command), the learner, then the day's proposals; never
+ * a project row. Returns the current version.
+ *
+ * V12: a deactivated account is planned nothing, whoever asks (a Tutor turn or a job prepared before the deactivation): the shared lock
+ * on its row is the check right before the effect, so a deactivation waits for a plan being computed and no plan follows it. The plans
+ * already computed stay as they are; the first plan after the reactivation reads the time gone from the original due dates.
  *
  * V07: the first plan computed after a significant pause records the return (one per last effective study activity, so a refresh, a
  * retry, two tabs or a restart never record a second one) and always a version of its own, linked to it. The plans of that day are
@@ -219,6 +224,9 @@ export async function ensureReviewPlanInTransaction(
   client: PoolClient,
   input: { readonly accountId: string; readonly now: Date; readonly settings: ReviewPlanSettings; readonly durationChanged?: boolean },
 ): Promise<number> {
+  if (!(await client.query('SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE', [input.accountId])).rowCount) {
+    return Number((await currentPlanRow(client, input.accountId))?.version ?? 0);
+  }
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`review-plan:${input.accountId}`]);
   const { planDay, timeZone } = reviewPlanDay(input.now, null);
   // A request that read the clock before a later day was published (one held before this lock at midnight) changes nothing: the plan
@@ -563,6 +571,9 @@ export async function ensureReviewPlan(pool: Pool, input: { readonly accountId: 
 
 interface PlanToPublish { id: string; version: number; plan_day: string; calculated_at: Date; time_zone: string; budget_seconds: number; trigger: string; reentry_id: string | null }
 
+/** V12: the account of the project was deactivated before a fact or a request of its plan could follow. */
+class AccountSuspended extends Error {}
+
 /**
  * The persistent fact of every plan version, in the history of each project it concerns: the projects it proposes reviews for, with
  * their proposed targets and estimates, and the projects whose proposal of the day it removes, with an empty share. Each fact carries
@@ -573,6 +584,15 @@ interface PlanToPublish { id: string; version: number; plan_day: string; calcula
  * horizon name its return.
  */
 export async function publishReviewPlanFacts(pool: Pool, accountId: string, now: Date): Promise<void> {
+  try {
+    await publishPendingReviewPlanFacts(pool, accountId, now);
+  } catch (error) {
+    // V12: the account was deactivated; what is left unpublished waits, intact, for the first read after the reactivation.
+    if (!(error instanceof AccountSuspended)) throw error;
+  }
+}
+
+async function publishPendingReviewPlanFacts(pool: Pool, accountId: string, now: Date): Promise<void> {
   await publishReentries(pool, accountId, now);
   await publishReentryDistributions(pool, accountId, now);
   await requestReentryPreparations(pool, accountId, now);
@@ -611,14 +631,22 @@ async function publishPlanShare(pool: Pool, plan: PlanToPublish, projectId: stri
   });
 }
 
-/** Runs `body` under the project's row lock; an archived or erased project takes no fact (R14). Returns whether the body ran. */
+/**
+ * Runs `body` under the project's row lock; an archived or erased project takes no fact (R14). Returns whether the body ran. V12: the
+ * account's row, shared under the same lock, is checked right before the effect: a deactivated account takes no fact and no request
+ * (`AccountSuspended`), and a deactivation waits for a fact being written.
+ */
 async function underLiveProject(pool: Pool, projectId: string, body: (client: PoolClient) => Promise<void>): Promise<boolean> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    if (!(await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [projectId])).rowCount || await isProjectArchived(client, projectId)) {
+    const project = await client.query<{ account_id: string }>('SELECT account_id FROM projects WHERE id = $1 FOR UPDATE', [projectId]);
+    if (!project.rowCount || await isProjectArchived(client, projectId)) {
       await client.query('ROLLBACK');
       return false;
+    }
+    if (!(await client.query('SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE', [project.rows[0]!.account_id])).rowCount) {
+      throw new AccountSuspended('The account was deactivated.');
     }
     await body(client);
     await client.query('COMMIT');

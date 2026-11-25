@@ -458,22 +458,26 @@ describe('V12 acceptance: un account disattivato non riceve piani né promemoria
     await expect.poll(() => pushesTo(control).filter(({ status }) => status === 201).length, { timeout: 60_000 }).toBe(1);
     expect(pushesTo(suspended)).toEqual([]);
 
-    // Day 31: active again; the push service refuses the learner's delivery, so the reminder stays prepared and pending.
+    // Day 31: active again; the push service refuses both learners' deliveries, so each reminder stays prepared and pending.
     await travelTo(at(31, 7), [suspended]);
     await setActive(suspended, true);
     await signIn(suspended);
     pushCapture.refused.add(`/push/${suspended.identifier}`);
+    pushCapture.refused.add(`/push/${control.identifier}`);
     await travelTo(at(31, 9, 5));
     await expect.poll(() => pushesTo(suspended).length, { timeout: 60_000 }).toBeGreaterThan(0);
     expect(pushesTo(suspended).every(({ status }) => status === 503)).toBe(true);
+    await expect.poll(() => pushesTo(control).filter(({ status }) => status === 503).length, { timeout: 60_000 }).toBeGreaterThan(0);
 
     // The suspension lands while that delivery waits for its retry: from this moment nothing reaches the push service for the learner.
+    // The control's refused delivery is retried at 09:35 (after `retryAfterFailureMinutes`): the learner's would have been as well.
     await setActive(suspended, false);
     const blockedAt = performance.now();
     pushCapture.refused.clear();
-    for (const instant of [at(31, 9, 35), at(31, 12), at(32, 9, 5)]) {
+    for (const [instant, controlDelivered] of [[at(31, 9, 35), 2], [at(31, 12), 2], [at(32, 9, 5), 3]] as const) {
       await travelTo(instant, [suspended]);
       await checkedNow(control);
+      await expect.poll(() => pushesTo(control).filter(({ status }) => status === 201).length, { timeout: 60_000 }).toBe(controlDelivered);
     }
     expect(pushesTo(suspended).filter(({ arrivedAt }) => arrivedAt > blockedAt)).toEqual([]);
 
