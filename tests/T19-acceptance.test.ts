@@ -68,6 +68,24 @@ const poolItem = {
   status: 'draft',
 };
 
+// A level-2 trial is an open answer, the only kind the Reviewer evaluates (closed items are scored by the code): the evaluation the
+// first case interrupts the session during is the Reviewer's.
+const openItem = {
+  ...poolItem,
+  memoryMeasurement: 'recall',
+  level: 2,
+  type: 'open_short',
+  options: undefined,
+  prompt: 'Che cosa può restituire una lettura da una replica in ritardo, e perché?',
+  referenceAnswer: 'Uno stato precedente, perché la replica non ha ancora applicato le ultime scritture del primario.',
+  evaluation: { criteria: [
+    { id: 'c1', text: 'Dice che la lettura può restituire uno stato precedente', measurement: 'recall' },
+    { id: 'c2', text: 'Collega l’effetto al ritardo della replica', measurement: 'recall' },
+  ] },
+  estimatedDurationSeconds: 60,
+};
+const OPEN_ANSWER = 'Può restituire uno stato precedente, perché la replica è in ritardo sul primario.';
+
 let environment: TestEnvironment;
 let client: MentatClient;
 let cookie = '';
@@ -116,35 +134,30 @@ const server: Server = createServer((request, response) => {
           args = call.args;
         } else if (input.model === GENERATOR_MODEL && name === 'submit_exercise_draft') {
           const preparation = lastUserPayload(input);
-          // The draft answers the preparation it was asked for: its level and difficulty band; a level-2 item measures recall.
-          const level = preparation.level ?? poolItem.level;
+          // The draft answers the preparation it was asked for: its level and difficulty band.
           args = {
             item: {
-              ...poolItem,
-              ...(level === 2 ? {
-                memoryMeasurement: 'recall', type: 'completion', options: undefined, ordered: true,
-                spaces: [{ id: 's1', acceptedAnswers: ['uno stato precedente'], measurement: 'recall' }],
-              } : {}),
-              level,
+              ...(preparation.level === 2 ? openItem : poolItem),
               difficultyBand: preparation.difficultyBand ?? poolItem.difficultyBand,
               itemId: preparation.itemId ?? poolItem.itemId,
               knowledgeTarget: preparation.targetId ?? poolItem.knowledgeTarget,
               targetRevision: preparation.targetRevision ?? poolItem.targetRevision,
             },
           };
+        } else if (input.model === GENERATOR_MODEL && name === 'submit_exercise_decision') {
+          // The generator decides on its own draft after the solver's feedback.
+          args = { decision: 'keep', rationale: 'La risposta di riferimento è coerente.', unresolvedSubstantialIssue: false, item: lastUserPayload(input).draft };
         } else if (input.model === SOLVER_MODEL && name === 'submit_solver_feedback') {
           args = { answer: 'Una lettura può restituire uno stato precedente.', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
-        } else if (input.model === REVIEWER_MODEL && name === 'submit_exercise_decision') {
+        } else if (input.model === REVIEWER_MODEL && name === 'submit_verdict') {
           if (evaluationBarrier) {
             reviewerBlocked = true;
             await evaluationBarrier;
           }
-          const preparation = lastUserPayload(input);
           args = {
-            decision: 'keep',
-            rationale: 'La risposta di riferimento è coerente.',
-            unresolvedSubstantialIssue: false,
-            item: preparation.draft,
+            criteria: [{ id: 'c1', met: true, quote: 'stato precedente' }, { id: 'c2', met: true, quote: 'in ritardo' }],
+            misconceptions: [],
+            flags: [],
           };
         }
 
@@ -284,7 +297,7 @@ describe('T19 acceptance: explicit session closure preserves the learner’s cho
       args: {
         conceptId: 'replication',
         knowledgeTarget: 't19-target',
-        level: 1,
+        level: 2,
         intent: 'Verificare la comprensione',
         presentation: { message: 'Una prova sul ritardo della replica.' },
       },
@@ -319,17 +332,18 @@ describe('T19 acceptance: explicit session closure preserves the learner’s cho
     });
     if (!queuedEntry) throw new Error('The learner message was not retained in the exercise queue.');
 
-    await client.submitExerciseAnswer(projectId, {
-      commandId: newCommandId(),
-      exerciseId: exercise.exerciseId,
-      answer: { kind: 'answer', response: { type: 'multiple_choice', selectedOptionIds: ['o1'] } },
-    });
-    await expect.poll(async () => (await client.getExercise(projectId, exercise.exerciseId)).phase, { timeout: 30_000 }).toBe('difficulty_pending');
-
+    // The Reviewer may be called as soon as the answer is in: it is held from then on, so the evaluation is still running at the closure.
     const evaluation = Promise.withResolvers<void>();
     evaluationBarrier = evaluation.promise;
     releaseEvaluation = evaluation.resolve;
     reviewerBlocked = false;
+    await client.submitExerciseAnswer(projectId, {
+      commandId: newCommandId(),
+      exerciseId: exercise.exerciseId,
+      answer: { kind: 'answer', response: { type: 'open_short', text: OPEN_ANSWER } },
+    });
+    await expect.poll(async () => (await client.getExercise(projectId, exercise.exerciseId)).phase, { timeout: 30_000 }).toBe('difficulty_pending');
+
     try {
       await client.closeExerciseDifficulty(projectId, {
         commandId: newCommandId(),

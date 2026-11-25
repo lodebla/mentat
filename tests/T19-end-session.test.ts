@@ -73,7 +73,7 @@ const server: Server = createServer((request, response) => {
         args = { item: { ...poolItem, itemId: preparation.itemId ?? poolItem.itemId, knowledgeTarget: preparation.targetId ?? poolItem.knowledgeTarget, targetRevision: preparation.targetRevision ?? poolItem.targetRevision } };
       } else if (input.model === SOLVER_MODEL && name === 'submit_solver_feedback') {
         args = { answer: 'Una lettura può restituire uno stato precedente.', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false };
-      } else if (input.model === REVIEWER_MODEL && name === 'submit_exercise_decision') {
+      } else if (input.model === GENERATOR_MODEL && name === 'submit_exercise_decision') {
         args = { decision: 'keep', rationale: 'Coerente.', unresolvedSubstantialIssue: false, item: lastUserPayload(input).draft };
       }
       if (!name || !args) throw new Error(`Unexpected controlled-provider request for ${input.model}.`);
