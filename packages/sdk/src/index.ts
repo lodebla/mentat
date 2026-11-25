@@ -107,6 +107,12 @@ import {
   ModelVerificationReceiptSchema,
   ModelVerificationSnapshotSchema,
   TelemetryPreferencesSchema,
+  TelemetrySentViewSchema,
+  RequestTelemetryDeletionRequestSchema,
+  TelemetryDeletionReceiptSchema,
+  type TelemetrySentView,
+  type RequestTelemetryDeletionRequest,
+  type TelemetryDeletionReceipt,
   type ImportRepositoryRequest,
   type UpdateRepositoryRequest,
   type CreateLearnMentatProjectRequest,
@@ -497,6 +503,17 @@ export class MentatClient {
       { method: 'PUT', body: JSON.stringify(input) },
       TelemetryPreferencesSchema,
     );
+  }
+
+  /** I16 «Dati inviati»: what was sent, prepared or never sent, and the deletion requests with their actual state. */
+  async getTelemetrySent(): Promise<TelemetrySentView> {
+    return this.request('/api/telemetry/sent', { method: 'GET' }, TelemetrySentViewSchema);
+  }
+
+  /** I16: asks the removal of the telemetry copies of the account, once per commandId; the originals of the product stay. */
+  async requestTelemetryDeletion(input: RequestTelemetryDeletionRequest): Promise<TelemetryDeletionReceipt> {
+    if (!Value.Check(RequestTelemetryDeletionRequestSchema, input)) throw new TypeError('Invalid telemetry deletion command.');
+    return this.request('/api/commands/request_telemetry_deletion', { method: 'POST', body: JSON.stringify(input) }, TelemetryDeletionReceiptSchema);
   }
 
 
