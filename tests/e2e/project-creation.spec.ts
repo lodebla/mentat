@@ -1,6 +1,7 @@
 import { createServer, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test';
+import { busyAnswer, resumeAsStartedBeforeT24 } from './support/pre-t24-verification';
 
 interface ControlledProvider {
   readonly endpoint: string;
@@ -14,9 +15,16 @@ async function startInterruptedProvider(): Promise<ControlledProvider> {
   let release: () => void = () => undefined;
   const started = new Promise<void>((resolve) => { markStarted = resolve; });
   const gate = new Promise<void>((resolve) => { release = resolve; });
+  let requests = 0;
   const server = createServer((request, response: ServerResponse) => {
     void (async () => {
       for await (const chunk of request) void chunk;
+      requests += 1;
+      // T24: the first request is refused as busy, so the verification is requeued and can be put in its pre-T24 form.
+      if (requests === 1) {
+        busyAnswer(response);
+        return;
+      }
       response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
       response.write(`data: ${JSON.stringify({
         id: 'browser-controlled',
@@ -320,6 +328,7 @@ test('a self-hosted administrator manages an account and only an enabled owner s
       };
     }, { endpoint: controlledProvider.endpoint, projectId: receipt.projectId });
     expect(setup).toMatchObject({ credentialStatus: 200, configurationStatus: 201, verificationStatus: 202 });
+    await resumeAsStartedBeforeT24(setup.verificationId);
 
     await controlledProvider.started;
     await expect(mirrorPage.getByRole('status').filter({ hasText: /Lavoro in corso da/ })).toBeVisible();
