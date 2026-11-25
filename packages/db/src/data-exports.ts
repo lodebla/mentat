@@ -300,7 +300,7 @@ export async function recordDataExportEmailFailure(pool: Pool, exportId: string)
   await pool.query("UPDATE data_exports SET email_status = 'failed' WHERE id = $1", [exportId]);
 }
 
-/** Expires every export whose link has run out, in batches; returns how many. Their files are erased by `listLiveDataExportFiles`' sweep. */
+/** Expires every export whose link has run out, in batches; returns how many. The worker's sweep then erases their files. */
 export async function expireDataExports(pool: Pool, now: Date): Promise<number> {
   let total = 0;
   for (;;) {
@@ -325,14 +325,14 @@ export async function expireDataExports(pool: Pool, now: Date): Promise<number> 
   }
 }
 
-/** Of the given export ids, those whose file must stay: downloadable (completed, not lapsed) or still being built. */
-export async function liveDataExportIds(pool: Pool, exportIds: readonly string[], now: Date): Promise<Set<string>> {
-  if (exportIds.length === 0) return new Set();
-  const rows = (await pool.query<{ id: string }>(
-    `SELECT id::text FROM data_exports WHERE id = ANY($1::uuid[])
+/** Of the given export ids, those whose files must stay: 'downloadable' (completed, not lapsed) or 'building' (pending or running). */
+export async function liveDataExportFiles(pool: Pool, exportIds: readonly string[], now: Date): Promise<Map<string, 'building' | 'downloadable'>> {
+  if (exportIds.length === 0) return new Map();
+  const rows = (await pool.query<{ id: string; status: DataExportStatus }>(
+    `SELECT id::text, status FROM data_exports WHERE id = ANY($1::uuid[])
        AND (status IN ('pending', 'running') OR (status = 'completed' AND expires_at > $2))`, [exportIds, now],
   )).rows;
-  return new Set(rows.map(({ id }) => id));
+  return new Map(rows.map(({ id, status }) => [id, status === 'completed' ? 'downloadable' : 'building']));
 }
 
 /**
