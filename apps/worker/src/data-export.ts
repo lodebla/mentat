@@ -87,7 +87,7 @@ async function buildArchive(database: DatabaseConnection, input: { readonly expo
     if (!await reportDataExportProgress(database.pool, { exportId: input.exportId, attempt: input.attempt, done, total: steps, now: input.now() })) throw new ExportWithdrawnError();
   };
   if (!await reportDataExportProgress(database.pool, { exportId: input.exportId, attempt: input.attempt, done, total: steps, now: input.now() })) throw new ExportWithdrawnError();
-  const zip = new ZipWriter(input.path, new Date(exportedAt));
+  const zip = await ZipWriter.create(input.path, new Date(exportedAt));
   // Every category is read in one read-only snapshot: the archive is consistent even while the learner keeps studying.
   const client = await database.pool.connect();
   try {

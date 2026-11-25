@@ -43,11 +43,17 @@ export class ZipWriter {
   private readonly stamp: { time: number; date: number };
   private failure: Error | null = null;
 
-  constructor(path: string, modifiedAt: Date) {
-    // `wx`: an export never overwrites a file it did not create.
-    this.output = createWriteStream(path, { flags: 'wx', mode: 0o600 });
+  private constructor(output: WriteStream, modifiedAt: Date) {
+    this.output = output;
     this.output.on('error', (error) => { this.failure = error; });
     this.stamp = dosDateTime(modifiedAt);
+  }
+
+  /** Creates the archive file; `wx`: an export never overwrites a file it did not create. */
+  static async create(path: string, modifiedAt: Date): Promise<ZipWriter> {
+    const output = createWriteStream(path, { flags: 'wx', mode: 0o600 });
+    await once(output, 'open');
+    return new ZipWriter(output, modifiedAt);
   }
 
   private async write(buffer: Buffer): Promise<void> {

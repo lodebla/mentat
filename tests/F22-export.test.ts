@@ -1,0 +1,130 @@
+// F22 integration: the archive on the disk (written by the real worker, erased when the export is withdrawn), the telemetry copies and
+// their pseudonym left out (assertions moved from I16, with the copy recorded at the database boundary until I16's «Dati inviati» exists),
+// and only the owner's data even when another account's rows sit beside them.
+import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { inflateRawSync } from 'node:zlib';
+import { Pool } from 'pg';
+import { afterEach, describe, expect, it } from 'vitest';
+import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+
+type Jar = { cookie: string };
+type ExportView = { exportId: string; status: string; downloadUrl: string | null; expiresAt: string | null; completedAt: string | null };
+
+const PASSWORD = 'a-long-f22-password';
+const NOW = new Date('2026-03-02T10:00:00.000Z');
+const PLAN_A = 'apro gli appunti f22-int';
+const PLAN_B = 'spengo il telefono f22-int';
+const COPY_TEXT = 'copia telemetrica di Ada f22-int';
+
+let environment: TestEnvironment | undefined;
+let pool: Pool | undefined;
+
+afterEach(async () => {
+  await pool?.end();
+  pool = undefined;
+  await environment?.close();
+  environment = undefined;
+}, 60_000);
+
+function fetchWith(jar: Jar): typeof fetch {
+  return async (input, init = {}) => {
+    const headers = new Headers(init.headers);
+    if (jar.cookie) headers.set('cookie', jar.cookie);
+    const response = await fetch(input, { ...init, headers });
+    const setCookie = response.headers.get('set-cookie');
+    if (setCookie) jar.cookie = setCookie.split(';', 1)[0] ?? '';
+    return response;
+  };
+}
+
+function zipEntries(archive: Buffer): Map<string, string> {
+  let end = archive.length - 22;
+  while (end >= 0 && archive.readUInt32LE(end) !== 0x06054b50) end -= 1;
+  const entries = new Map<string, string>();
+  let offset = archive.readUInt32LE(end + 16);
+  for (let index = 0; index < archive.readUInt16LE(end + 10); index += 1) {
+    const method = archive.readUInt16LE(offset + 10);
+    const compressedSize = archive.readUInt32LE(offset + 20);
+    const nameLength = archive.readUInt16LE(offset + 28);
+    const local = archive.readUInt32LE(offset + 42);
+    const name = archive.subarray(offset + 46, offset + 46 + nameLength).toString('utf8');
+    const start = local + 30 + archive.readUInt16LE(local + 26) + archive.readUInt16LE(local + 28);
+    const data = archive.subarray(start, start + compressedSize);
+    entries.set(name, (method === 8 ? inflateRawSync(data) : data).toString('utf8'));
+    offset += 46 + nameLength + archive.readUInt16LE(offset + 30) + archive.readUInt16LE(offset + 32);
+  }
+  return entries;
+}
+
+async function learner(admin: MentatClient, username: string): Promise<{ jar: Jar; accountId: string }> {
+  const account = await admin.createAccount({ email: `${username}@example.test`, username, password: PASSWORD, birthYear: 1995 });
+  const jar: Jar = { cookie: '' };
+  await new MentatClient({ baseUrl: environment!.baseUrl!, fetch: fetchWith(jar) }).login({ identifier: username, password: PASSWORD });
+  return { jar, accountId: account.accountId };
+}
+
+async function post(jar: Jar, path: string, body: object): Promise<Response> {
+  return fetchWith(jar)(`${environment!.baseUrl}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+}
+
+async function view(jar: Jar): Promise<ExportView> {
+  return await (await fetchWith(jar)(`${environment!.baseUrl}/api/account/data-export`)).json() as ExportView;
+}
+
+describe('F22 export: the archive on the disk, telemetry copies left out, withdrawn by an erasure', () => {
+  it('writes the archive to the export directory without telemetry copies or pseudonyms, and erases the file when an erasure withdraws it', async () => {
+    environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true, clock: { now: () => NOW } });
+    pool = new Pool({ connectionString: environment.databaseUrl, max: 2 });
+    const adminJar: Jar = { cookie: '' };
+    const admin = new MentatClient({ baseUrl: environment.baseUrl!, fetch: fetchWith(adminJar) });
+    await admin.bootstrap({ code: await createBootstrapCode(environment), email: 'f22-int-admin@example.test', password: PASSWORD, birthYear: 1980 });
+    const ada = await learner(admin, 'f22intada');
+    const bruno = await learner(admin, 'f22intbruno');
+    expect((await post(ada.jar, '/api/commands/save_return_plan', { commandId: newCommandId(), text: PLAN_A })).status).toBe(200);
+    expect((await post(bruno.jar, '/api/commands/save_return_plan', { commandId: newCommandId(), text: PLAN_B })).status).toBe(200);
+
+    // A content telemetry copy of Ada's and her pseudonym, as I13 records them (I16 will show them in «Dati inviati»).
+    const copyId = randomUUID();
+    const pseudonym = randomUUID();
+    await pool.query('INSERT INTO content_telemetry_subjects (account_id, pseudonym, conversation_key) VALUES ($1, $2, $3)', [ada.accountId, pseudonym, Buffer.alloc(32, 7)]);
+    await pool.query(
+      `INSERT INTO content_telemetry_copies (id, account_id, project_id, source_kind, source_id, source_seq, category, record, collected_at, expires_at)
+       VALUES ($1, $2, $3, 'tutor_entry', $4, 1, 'transcript', $5::jsonb, $6, $7)`,
+      [copyId, ada.accountId, randomUUID(), randomUUID(), JSON.stringify({ subject: pseudonym, text: COPY_TEXT }), NOW, new Date(NOW.getTime() + 86_400_000)],
+    );
+
+    const requested = await post(ada.jar, '/api/commands/request_data_export', { commandId: newCommandId() });
+    expect(requested.status).toBe(202);
+    const { exportId } = await requested.json() as { exportId: string };
+    await expect.poll(async () => (await view(ada.jar)).status, { timeout: 120_000 }).toBe('completed');
+    const completed = await view(ada.jar);
+
+    // The file on the disk is the archive that is downloaded, named by the id only.
+    const file = join(environment.exportDirectory, `${exportId}.zip`);
+    expect(existsSync(file)).toBe(true);
+    const response = await fetchWith(ada.jar)(`${environment.baseUrl}${completed.downloadUrl}`);
+    expect(response.status).toBe(200);
+    const downloaded = Buffer.from(await response.arrayBuffer());
+    expect(downloaded.equals(readFileSync(file))).toBe(true);
+    const everything = [...zipEntries(downloaded).values()].join('\n');
+    expect(everything).toContain(PLAN_A);
+    for (const absent of [copyId, pseudonym, COPY_TEXT, PLAN_B, bruno.accountId, PASSWORD]) expect(everything).not.toContain(absent);
+
+    // Erasing the return plan withdraws the export that holds it: no longer downloadable, and its file is gone from the disk.
+    expect(await environment.runCli(['erase', '--return-plan', ada.accountId])).toBe('Return plan erased.');
+    expect(await view(ada.jar)).toMatchObject({ exportId, status: 'expired', downloadUrl: null });
+    expect((await fetchWith(ada.jar)(`${environment.baseUrl}${completed.downloadUrl}`)).status).toBe(410);
+    await expect.poll(() => existsSync(file), { timeout: 60_000 }).toBe(false);
+    // Bruno's export is untouched by Ada's erasure and contains none of hers.
+    const brunoRequest = await post(bruno.jar, '/api/commands/request_data_export', { commandId: newCommandId() });
+    expect(brunoRequest.status).toBe(202);
+    await expect.poll(async () => (await view(bruno.jar)).status, { timeout: 120_000 }).toBe('completed');
+    const brunoArchive = Buffer.from(await (await fetchWith(bruno.jar)(`${environment.baseUrl}${(await view(bruno.jar)).downloadUrl}`)).arrayBuffer());
+    const brunoText = [...zipEntries(brunoArchive).values()].join('\n');
+    expect(brunoText).toContain(PLAN_B);
+    for (const absent of [ada.accountId, copyId, pseudonym, COPY_TEXT]) expect(brunoText).not.toContain(absent);
+  }, 600_000);
+});

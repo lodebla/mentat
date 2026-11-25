@@ -18,15 +18,16 @@
 //   (amministratore compreso), 401 senza sessione, 410 dopo la scadenza;
 // - GET /api/account/notifications → [{ kind: 'data_export_ready', exportId, createdAt }] (notifica nell'app);
 // - ZIP (deflate o store, niente ZIP64): `README.md` (documentazione per categoria), `manifest.json` { formatVersion, exportedAt,
-//   accountId, categories: [{ id, producer, file, schemaVersion, description }] }, un file JSON per categoria con `schemaVersion`,
-//   `sessions/<projectId>/<sessionId>.md`, `attachments/<projectId>/<attachmentId>/<nome originale>`;
+//   accountId, categories: [{ id, producer, file, schemaVersion, description }] }, un file JSON per categoria (`data/<id>.json`) con
+//   `schemaVersion`, `category` e `records`, `sessions/<projectId>/<sessionId>.md`, `attachments/<projectId>/<attachmentId>/<nome originale>`;
+//   l'archivio sta in `<MENTAT_EXPORT_DIR>/<exportId>.zip` (`environment.exportDirectory` nei test) e alla scadenza il file è cancellato;
 //   categorie attese (id): account, projects, roadmap_revisions, sessions, evidences, contestations, concessions, annotations,
 //   review_plans, review_reentries, memory_snapshots, elo_history, preferences, reminders, return_plan, consents,
 //   telemetry_decisions, repositories, attachments;
 // - un promemoria inviato è un dato del learner (categoria `reminders`, con la data di invio), mai una copia del messaggio.
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { createServer as createTcpServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -563,7 +564,7 @@ describe('F22 acceptance: esportazione personale completa, solo del proprietario
     expect(fileOf('reminders')).toContain(new Date(nowMs).toISOString().slice(0, 10));
     expect(fileOf('return_plan')).toContain(RETURN_PLAN_A);
     for (const { disclosureId } of disclosures) expect(fileOf('consents')).toContain(disclosureId);
-    const decisions = json<{ decisions: { authorAccountId: string; level: string; enabled: boolean; decidedAt: string }[] }>(entries, manifest.categories.find(({ id }) => id === 'telemetry_decisions')!.file).decisions;
+    const decisions = json<{ records: { authorAccountId: string; level: string; enabled: boolean; decidedAt: string }[] }>(entries, manifest.categories.find(({ id }) => id === 'telemetry_decisions')!.file).records;
     expect(decisions.filter(({ authorAccountId, level }) => authorAccountId === ada.accountId && level === 'quality').map(({ enabled }) => enabled)).toEqual(expect.arrayContaining([true, false]));
     expect(fileOf('repositories')).toContain('local:repo');
     expect(fileOf('repositories')).toContain(repositoryCommit);
@@ -627,8 +628,12 @@ describe('F22 acceptance: esportazione personale completa, solo del proprietario
     const completedAt = Date.parse(view.completedAt!);
     await travelTo(completedAt + 7 * DAY - 60_000);
     expect((await download(view.downloadUrl!, ada.jar)).status).toBe(200);
+    const archiveFile = join(environment!.exportDirectory, `${view.exportId}.zip`);
+    expect(existsSync(archiveFile)).toBe(true);
     await travelTo(completedAt + 7 * DAY + 60_000);
     await expect.poll(async () => (await getJson<ExportView>('/api/account/data-export', ada.jar)).status, { timeout: 60_000 }).toBe('expired');
+    // The file itself is erased from the disk, not only refused.
+    await expect.poll(() => existsSync(archiveFile), { timeout: 60_000 }).toBe(false);
     expect(await getJson<ExportView>('/api/account/data-export', ada.jar)).toMatchObject({ exportId: view.exportId, downloadUrl: null });
     expect((await download(view.downloadUrl!, ada.jar)).status).toBe(410);
     const again = await requestExport(ada);
