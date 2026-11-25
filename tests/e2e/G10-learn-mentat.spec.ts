@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { MentatClient } from '../../packages/sdk/src/index';
+import { MentatClient, newCommandId } from '../../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../../packages/testing/src/index';
 
 let root = '';
@@ -104,5 +104,43 @@ test('a local repository is announced like a remote one: recipients shown before
     await expect(region.getByText(/Il contenuto verrà inviato a: nessun provider configurato/)).toBeVisible();
     await expect(region.getByText(/La cartella locale è privata/)).toBeVisible();
     await expect(page.getByTestId('learn-mentat-create')).toBeEnabled();
+  } finally { await session.environment.close(); }
+});
+
+test('G20: the notice is announced, leaving the installed version is said on the fields, and «Riprova» never shows while an update runs', async ({ page }) => {
+  test.setTimeout(150_000);
+  const source = join(root, 'learner', 'mentat');
+  writeFileSync(join(source, 'README.md'), 'Mentat next\n');
+  execFileSync('git', ['commit', '-qam', 'next'], { cwd: source });
+  const next = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: source }).toString().trim();
+  const session = await start('g20-browser-follow', next);
+  try {
+    const { projectId } = await session.client.createLearnMentatProject({ commandId: newCommandId() });
+    const project = () => session.client.getProject(projectId);
+    await expect.poll(async () => (await project()).repositoryImport?.status, { timeout: 60_000 }).toBe('completed');
+    await open(page, session);
+    const view = page.getByTestId(`repository-update-${projectId}`);
+
+    // A manual choice: the form says on its fields that it leaves the installed version, the notice is a status.
+    await view.getByRole('button', { name: 'Scegli un altro riferimento' }).click();
+    const leaves = 'Scegliendo un altro riferimento o repository il progetto smette di seguire la versione installata.';
+    await expect(view.getByLabel('Branch, tag o commit')).toHaveAccessibleDescription(leaves);
+    await expect(view.getByLabel('Repository (vuoto: lo stesso)')).toHaveAccessibleDescription(leaves);
+    await view.getByLabel('Branch, tag o commit').fill('v1.2.3');
+    await view.getByRole('button', { name: 'Aggiorna a questo riferimento' }).click();
+    await expect.poll(async () => (await project()).repositoryUpdate?.status, { timeout: 60_000 }).toBe('updated');
+    await expect(view.getByRole('status').filter({ hasText: 'Il progetto non segue più la versione installata' })).toBeVisible();
+
+    // «Segui la versione installata» while the worker is down: the update waits, and nothing offers «Riprova» as if it had failed.
+    await session.environment.stopWorkersGracefully();
+    await view.getByRole('button', { name: 'Segui la versione installata' }).click();
+    await expect.poll(async () => (await project()).repositoryUpdate?.status, { timeout: 30_000 }).toBe('updating');
+    await expect(view.getByText('Il progetto non segue più la versione installata')).toHaveCount(0);
+    await expect(view.getByRole('button', { name: 'Riprova' })).toHaveCount(0);
+    await expect(view.getByText(/Stai studiando/)).toHaveCount(0);
+
+    await session.environment.startWorker();
+    await expect.poll(async () => (await project()).repositoryUpdate?.status, { timeout: 60_000 }).toBe('updated');
+    await expect(view.getByRole('status').filter({ hasText: 'Impara Mentat è passato alla versione 1.2.3: 0 riferimenti cambiati' })).toBeVisible();
   } finally { await session.environment.close(); }
 });
