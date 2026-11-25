@@ -143,6 +143,8 @@ async function studyProject(account: Account, topic: string): Promise<{ projectI
   const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
   await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Ecco i miei appunti', attachments: [{ name: 'appunti.md', contentBase64: Buffer.from(NOTE).toString('base64') }] });
   await expect.poll(async () => (await client.getProject(projectId)).attachments?.length ?? 0, { timeout: 30_000 }).toBe(1);
+  // The notes message starts the Tutor's first turn: the project is handed over once it is over.
+  await expect.poll(async () => (await client.getProject(projectId)).conversation?.status, { timeout: 60_000 }).toBe('idle');
   return { projectId, sessionId, importWorkId };
 }
 
@@ -256,8 +258,9 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
 
       // Study screen: the Tutor proposes the exercise; phase, versions, sequence and asOfSeq match the facts.
       await page.goto(`/#project-${projectId}`);
+      // The notes message already started the conversation (a second `start_tutor` is refused): a message gets the exercise.
       tutorSteps.push({ kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
-      await ada.client.startTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
+      await ada.client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Proponimi una prova' });
       await expect.poll(async () => (await ada.client.getProject(projectId)).exercises?.length ?? 0, { timeout: 60_000 }).toBeGreaterThan(0);
       const exerciseId = (await ada.client.getProject(projectId)).exercises![0]!.exerciseId;
       await expect.poll(() => value(page, 'exerciseId').textContent(), { timeout: 30_000 }).toContain(exerciseId);
