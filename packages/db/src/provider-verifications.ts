@@ -39,6 +39,8 @@ export interface ModelVerificationRecord extends ModelConfigurationRecord {
   readonly consecutiveRejections: number;
   readonly waitedMs: number;
   readonly outcome: Record<string, unknown> | null;
+  /** Reviewer only: the reference set published when the verification was accepted, with its case count then (I15). */
+  readonly referenceSet: { readonly setId: string; readonly version: number; readonly caseCount: number } | null;
 }
 
 export interface ProviderAttemptRecord {
@@ -114,6 +116,9 @@ interface ModelVerificationRow extends ModelConfigurationRow {
   consecutive_rejections: number;
   waited_ms: number;
   outcome: Record<string, unknown> | null;
+  reference_set_id: string | null;
+  reference_set_version: number | null;
+  reference_case_count: number | null;
 }
 
 export interface ProviderAttemptRow {
@@ -180,6 +185,9 @@ function mapVerification(row: ModelVerificationRow): ModelVerificationRecord {
     consecutiveRejections: row.consecutive_rejections,
     waitedMs: row.waited_ms,
     outcome: row.outcome,
+    referenceSet: row.reference_set_id === null
+      ? null
+      : { setId: row.reference_set_id, version: row.reference_set_version!, caseCount: row.reference_case_count ?? 0 },
   };
 }
 
@@ -328,23 +336,33 @@ export async function createModelVerification(
     readonly approvedAt: Date;
     readonly acceptedAt: Date;
   },
-): Promise<void> {
-  await pool.query(
-    `INSERT INTO model_verifications
+): Promise<{ readonly referenceCases: number | null }> {
+  // An approved Reviewer verification uses the latest published reference set, pinned with its size at acceptance.
+  const result = await pool.query<{ reference_case_count: number | null }>(
+    `WITH latest AS (
+       SELECT s.id, (SELECT count(*)::int FROM reference_set_cases c WHERE c.set_id = s.id) AS cases
+       FROM reference_sets s WHERE $7::text = 'reviewer' ORDER BY s.version DESC LIMIT 1
+     )
+     INSERT INTO model_verifications
        (id, work_id, cycle_id, requested_by_account_id, project_id, project_after_seq,
-        role, model_config_id, status, approved_at, accepted_at, queued_at, available_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'queued', $9, $10, NULL, $10, $10)`,
+        role, model_config_id, status, approved_at, accepted_at, queued_at, available_at, updated_at, reference_set_id, reference_case_count)
+     SELECT $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::integer, $7::text, $8::text, 'queued', $9::timestamptz, $10::timestamptz, NULL::timestamptz,
+       $10::timestamptz, $10::timestamptz, latest.id, latest.cases
+     FROM (SELECT 1) AS one LEFT JOIN latest ON true
+     RETURNING reference_case_count`,
     [input.verificationId, input.workId, input.cycleId, input.requestedByAccountId, input.projectId,
       input.projectAfterSeq, input.configuration.role, input.configuration.modelConfigId, input.approvedAt, input.acceptedAt],
   );
+  return { referenceCases: result.rows[0]?.reference_case_count ?? null };
 }
 
 const verificationSelect = `SELECT v.id AS verification_id, v.work_id, v.cycle_id, v.requested_by_account_id,
   v.project_id, v.project_after_seq, v.status, v.approved_at, v.accepted_at, v.started_at, v.completed_at,
-  v.consecutive_rejections, v.waited_ms, v.outcome,
+  v.consecutive_rejections, v.waited_ms, v.outcome, v.reference_set_id, rs.version AS reference_set_version, v.reference_case_count,
   c.model_config_id, c.role, c.provider, c.api, c.access_mode, c.model, c.endpoint_credential_id,
   c.api_key_credential_id, c.parameters, c.prompt_version, c.pi_ai_version
-  FROM model_verifications v JOIN model_configurations c ON c.model_config_id = v.model_config_id`;
+  FROM model_verifications v JOIN model_configurations c ON c.model_config_id = v.model_config_id
+  LEFT JOIN reference_sets rs ON rs.id = v.reference_set_id`;
 
 export async function getModelVerification(pool: Pool, verificationId: string): Promise<ModelVerificationRecord | null> {
   const result = await pool.query<ModelVerificationRow>(`${verificationSelect} WHERE v.id = $1`, [verificationId]);
