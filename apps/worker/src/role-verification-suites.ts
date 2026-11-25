@@ -20,11 +20,12 @@ import {
   listProviderAttempts,
   listReferenceResults,
   listReferenceSetInputs,
-  recordModelConfigurationErrorAttempt,
+  finishModelVerificationWithConfigurationError,
   recordReferenceResult,
   recordProviderAttemptReceived,
   recordProviderAttemptRequestCapabilities,
   recordProviderRejectionAndRequeue,
+  requeueModelVerification,
   startModelVerificationRun,
   updateProviderAttempt,
   updateProviderAttemptValidation,
@@ -96,7 +97,9 @@ type RunResult =
   | { readonly kind: 'evaluated'; readonly passed: boolean; readonly eliminatory: EliminatoryRequirement | null; readonly failure: string | null }
   | { readonly kind: 'unevaluable'; readonly failure: string }
   | { readonly kind: 'stop'; readonly status: 'configuration_error' | 'quota_exhausted'; readonly failure: string; readonly blockedReason?: string }
-  | { readonly kind: 'requeued' };
+  | { readonly kind: 'requeued' }
+  /** The worker is shutting down: the run stopped before its next request and is repeated after the restart. */
+  | { readonly kind: 'drained' };
 
 interface PreparedSession {
   readonly configuration: ModelConfigurationRequest;
@@ -311,7 +314,8 @@ async function singleInvocationRun(context: RunContext, tool: Tool, systemPrompt
 
 /**
  * A generator or continuity run: each request in turn, its answer judged by the product's validators. An unavailable isolated
- * artifact check is no failure of the model: it stops the verification as a configuration error, with the reason.
+ * artifact check is no failure of the model: it stops the verification as a configuration error, with the reason. A worker shutting
+ * down sends no further request: a run of two requests stops after the first one.
  */
 async function generatorRun(context: RunContext, first: ScenarioStep): Promise<RunResult> {
   for (let step: ScenarioStep | null = first; step;) {
@@ -321,17 +325,20 @@ async function generatorRun(context: RunContext, first: ScenarioStep): Promise<R
     try {
       checked = await step.check(invocation.message);
     } catch (error) {
-      if (error instanceof ArtifactControlUnavailableError) return { kind: 'stop', status: 'configuration_error', failure: error.message, blockedReason: artifactControlReason(error.message) };
+      if (error instanceof ArtifactControlUnavailableError) return { kind: 'stop', status: 'configuration_error', failure: error.message, blockedReason: artifactControlReason(context.role, error.message) };
       throw error;
     }
     if ('failure' in checked) return { kind: 'evaluated', passed: false, eliminatory: null, failure: checked.failure };
     step = checked.next;
+    if (step && context.input.stopping?.()) return { kind: 'drained' };
   }
   return { kind: 'evaluated', passed: true, eliminatory: null, failure: null };
 }
 
-function artifactControlReason(detail: string): string {
-  return `Il generatore di artefatti non si può verificare: il controllo isolato degli artefatti non è disponibile (${detail}).`;
+function artifactControlReason(role: SuiteRole, detail: string): string {
+  return role === 'exercise_generator'
+    ? `Il generatore di esercizi non si può verificare: il controllo isolato dei diagrammi e dei grafici dei suoi esercizi non è disponibile (${detail}).`
+    : `Il generatore di artefatti non si può verificare: il controllo isolato degli artefatti non è disponibile (${detail}).`;
 }
 
 const QUOTA_MESSAGE = /insufficient[_ -]quota|quota[_ -]exhausted|billing[_ -](?:hard[_ -])?limit|out of credits|usage[_ -]limit[_ -]exceeded/i;
@@ -526,7 +533,7 @@ export async function runRoleVerificationSuite(input: ProviderVerificationWorkIn
   if (role === 'artifact_generator') {
     const capability = artifactControlCapability();
     if (!capability.available) {
-      await finish('configuration_error', { blockedReason: artifactControlReason(capability.reason ?? 'processo non avviato') });
+      await finish('configuration_error', { blockedReason: artifactControlReason(role, capability.reason ?? 'processo non avviato') });
       return;
     }
   }
@@ -566,6 +573,11 @@ export async function runRoleVerificationSuite(input: ProviderVerificationWorkIn
         continue;
       }
     }
+    // A worker shutting down sends no new request: the suite goes back to the queue and goes on after the restart.
+    if (input.stopping?.()) {
+      await requeueModelVerification(pool, verificationId, input.now());
+      return;
+    }
     if (!prepared) {
       try {
         const configuration = asConfiguration(verification);
@@ -577,7 +589,7 @@ export async function runRoleVerificationSuite(input: ProviderVerificationWorkIn
           await conclude();
           return;
         }
-        await recordModelConfigurationErrorAttempt(pool, {
+        await finishModelVerificationWithConfigurationError(pool, {
           providerAttemptId: randomUUID(),
           verification,
           attemptNumber,
@@ -585,7 +597,6 @@ export async function runRoleVerificationSuite(input: ProviderVerificationWorkIn
           unavailability: configurationUnavailability(error),
           message: failureMessage(error),
         });
-        await finish('configuration_error', null);
         return;
       }
     }
@@ -597,6 +608,11 @@ export async function runRoleVerificationSuite(input: ProviderVerificationWorkIn
     const { result } = graded;
     attemptNumber = context.attemptNumber;
     if (result.kind === 'requeued') return;
+    if (result.kind === 'drained') {
+      await finishModelVerificationRun(pool, { runId, status: 'unevaluable', eliminatoryFailure: null, failure: 'Il worker si è fermato prima della fine dell’esecuzione.', now: input.now() });
+      await requeueModelVerification(pool, verificationId, input.now());
+      return;
+    }
     const now = input.now();
     if (result.kind === 'stop') {
       await finishModelVerificationRun(pool, { runId, status: 'unevaluable', eliminatoryFailure: null, failure: result.failure, now });

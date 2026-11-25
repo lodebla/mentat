@@ -10,7 +10,7 @@ import { readLimits } from '../../../packages/instance/src/limits';
 import { readProjectSnapshot } from '../../web/src/lib/projects';
 import { chatSummaryForGenerators } from './context-summaries';
 import { acceptRepositoryRead, generationProvenance, KEPT_READS, registerGenerationContext, relevantTargets } from './generation-context';
-import { validateStaticArtifactInChild } from './artifact-process';
+import { ArtifactControlUnavailableError, validateStaticArtifactInChild } from './artifact-process';
 import { failureMessage, observationForError, readProviderSecrets, storedUsage, usageForCost, type WorkerCredentialVault } from './provider-verifications';
 
 export const decisionSchema = Type.Object({ decision: Type.Union([Type.Literal('keep'), Type.Literal('revise'), Type.Literal('hold')]), rationale: Type.String({ minLength: 1, pattern: '\\S' }), unresolvedSubstantialIssue: Type.Boolean(), item: ExerciseItemSchema }, { additionalProperties: false });
@@ -78,22 +78,25 @@ async function locateInCopy(item: ExerciseItem, repository: RepositoryReader): P
 
 /**
  * Diagrams and charts of an exercise are fixed: the generator supplies the source and the textual representation, the code checks and
- * renders them here, with the item, and keeps the drawing. A drawing supplied by the model is always discarded.
+ * renders them here, with the item, and keeps the drawing. A drawing supplied by the model is always discarded. `controlUnavailable`
+ * tells a check process that never started (an infrastructure fault) from a drawing the check refuses.
  */
-export async function renderFixedArtifacts(item: ExerciseItem): Promise<{ item: ExerciseItem; failures: string[] }> {
-  if (!item.artifacts) return { item, failures: [] };
+export async function renderFixedArtifacts(item: ExerciseItem): Promise<{ item: ExerciseItem; failures: string[]; controlUnavailable: string | null }> {
+  if (!item.artifacts) return { item, failures: [], controlUnavailable: null };
   const failures: string[] = [];
+  let controlUnavailable: string | null = null;
   const artifacts: NonNullable<ExerciseItem['artifacts']> = [];
   for (const original of item.artifacts) {
     const artifact = { ...original };
     delete artifact.svg;
     if ((artifact.type !== 'diagram' && artifact.type !== 'chart') || !artifact.source) { artifacts.push(artifact); continue; }
     try { artifacts.push({ ...artifact, svg: (await validateStaticArtifactInChild(artifact.source, artifact.type)).svg }); } catch (error) {
+      if (error instanceof ArtifactControlUnavailableError) controlUnavailable ??= error.message;
       failures.push(`${artifact.type}: ${error instanceof Error ? error.message : 'invalid'}`);
       artifacts.push(artifact);
     }
   }
-  return { item: { ...item, artifacts }, failures };
+  return { item: { ...item, artifacts }, failures, controlUnavailable };
 }
 
 async function locateAndRender(item: ExerciseItem, repository: RepositoryReader): Promise<{ item: ExerciseItem; references: CodeRefValidation[]; artifactFailures: string[] }> {

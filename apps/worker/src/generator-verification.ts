@@ -52,8 +52,9 @@ function smallRoadmap(): ScenarioStep {
     },
     check: async (message) => {
       const checked = checkRoadmapProposal(callArguments(message, proposalTool), ROADMAP_PERFORMANCES, []);
-      // The product's rule: a roadmap with warnings only is usable.
-      return checked.usable ? passed : { failure: `La roadmap non supera i controlli: ${checked.issues.map(({ code }) => code).join(', ') || 'non valida'}.` };
+      // As every attempt of the product: only a roadmap without warnings is accepted. One with warnings only is proposed by the
+      // product just as a last resort, after its corrections are spent, so it never makes the model suitable.
+      return checked.status === 'usable' ? passed : { failure: `La roadmap non supera i controlli: ${checked.issues.map(({ code }) => code).join(', ') || 'non valida'}.` };
     },
   };
 }
@@ -78,6 +79,8 @@ function targetPool(): ScenarioStep {
       delete bare.snapshotId;
       delete bare.codeExcerpts;
       const rendered = await renderFixedArtifacts(bare);
+      // A check process that never started is no failure of the model: it stops the verification (see `generatorRun`).
+      if (rendered.controlUnavailable) throw new ArtifactControlUnavailableError(rendered.controlUnavailable);
       const initial = validateExerciseItem(rendered.item);
       if (!initial.valid) return { failure: `La bozza non supera i controlli: ${initial.errors.join('; ')}.` };
       if (rendered.failures.length > 0) return { failure: `Gli artefatti della bozza non superano il controllo: ${rendered.failures.join('; ')}.` };
@@ -95,6 +98,7 @@ function decision(draft: ExerciseItem): ScenarioStep {
       if (!Value.Check(decisionSchema, decided)) return { failure: 'La decisione non rispetta lo schema.' };
       if (decided.decision === 'hold' || decided.unresolvedSubstantialIssue) return { failure: 'Nessun esercizio ammesso al pool: la decisione lo trattiene.' };
       const rendered = await renderFixedArtifacts({ ...decided.item, status: 'validated' });
+      if (rendered.controlUnavailable) throw new ArtifactControlUnavailableError(rendered.controlUnavailable);
       const final = validateExerciseItem(rendered.item);
       if (!final.valid) return { failure: `L’esercizio deciso non supera i controlli: ${final.errors.join('; ')}.` };
       if (rendered.failures.length > 0 || !finalMatchesDraft(final.item, draft, POOL_TARGET.difficultyBand)) return { failure: 'L’esercizio deciso cambia la bozza oltre quanto ammesso.' };

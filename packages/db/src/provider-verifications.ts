@@ -478,7 +478,12 @@ export async function createProviderAttempt(
   );
 }
 
-export async function recordModelConfigurationErrorAttempt(
+/**
+ * A configuration the worker cannot use (secrets unreadable, a credential to reconnect): the attempt that records it and the end of
+ * the verification are one write, so a worker stopping in between never leaves a verification with an attempt and no run, the form
+ * of a technical check begun before T24 (T24). The configuration's classification does not change.
+ */
+export async function finishModelVerificationWithConfigurationError(
   pool: Pool,
   input: {
     readonly providerAttemptId: string;
@@ -489,16 +494,30 @@ export async function recordModelConfigurationErrorAttempt(
     readonly message: string;
   },
 ): Promise<void> {
-  await pool.query(
-    `INSERT INTO provider_attempts
-       (id, verification_id, work_id, cycle_id, model_config_id, role, attempt_number, status, attempt_class,
-        unavailability, started_at, completed_at, duration_ms, error_message, cost_usd, cost_provenance)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'configuration_error', 'configuration_error',
-             $8, $9, $9, 0, $10, 0, 'not_executed')`,
-    [input.providerAttemptId, input.verification.verificationId, input.verification.workId,
-      input.verification.cycleId, input.verification.modelConfigId, input.verification.role,
-      input.attemptNumber, input.unavailability, input.now, input.message],
-  );
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `INSERT INTO provider_attempts
+         (id, verification_id, work_id, cycle_id, model_config_id, role, attempt_number, status, attempt_class,
+          unavailability, started_at, completed_at, duration_ms, error_message, cost_usd, cost_provenance)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'configuration_error', 'configuration_error',
+               $8, $9, $9, 0, $10, 0, 'not_executed')`,
+      [input.providerAttemptId, input.verification.verificationId, input.verification.workId,
+        input.verification.cycleId, input.verification.modelConfigId, input.verification.role,
+        input.attemptNumber, input.unavailability, input.now, input.message],
+    );
+    await client.query(
+      `UPDATE model_verifications SET status = 'configuration_error', outcome = NULL, completed_at = $2, updated_at = $2 WHERE id = $1`,
+      [input.verification.verificationId, input.now],
+    );
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 export async function recordProviderAttemptRequestCapabilities(
@@ -695,13 +714,18 @@ export async function recoverRunningModelVerifications(pool: Pool, now: Date): P
         now,
       });
     } else {
-      await pool.query(
-        `UPDATE model_verifications SET status = 'queued', queued_at = NULL, available_at = $2, updated_at = $2
-         WHERE id = $1 AND status = 'running'`,
-        [verification.id, now],
-      );
+      await requeueModelVerification(pool, verification.id, now);
     }
   }
+}
+
+/** A running verification back to the queue: resumed after a restart, or a suite stopped by the worker's shutdown before its next request. */
+export async function requeueModelVerification(pool: Pool, verificationId: string, now: Date): Promise<void> {
+  await pool.query(
+    `UPDATE model_verifications SET status = 'queued', queued_at = NULL, available_at = $2, updated_at = $2
+     WHERE id = $1 AND status = 'running'`,
+    [verificationId, now],
+  );
 }
 
 export interface ModelVerificationRunRecord {
@@ -761,6 +785,11 @@ export async function finishModelVerification(
     readonly status: string;
     readonly outcome: Record<string, unknown> | null;
     readonly now: Date;
+    /**
+     * The verification is the technical check begun before T24 for a role now classified by its suite: its pass leaves the
+     * configuration experimental, to be verified again, as migration 0077 does for the technical passes stored before T24.
+     */
+    readonly technicalCheck?: boolean;
   },
 ): Promise<void> {
   const client = await pool.connect();
@@ -771,12 +800,13 @@ export async function finishModelVerification(
        WHERE id = $1`,
       [input.verificationId, input.status, input.outcome, input.now],
     );
-    const configStatus = input.status === 'passed' ? 'verified' : input.status === 'unsuitable' || input.status === 'limited' ? input.status : null;
+    const configStatus = input.status === 'passed' ? (input.technicalCheck ? 'experimental' : 'verified')
+      : input.status === 'unsuitable' || input.status === 'limited' ? input.status : null;
     if (configStatus) {
       await client.query(
         `UPDATE model_role_configurations SET verification_status = $2, verification_outcome = $3, updated_at = $4
          WHERE role = $1 AND model_config_id = $5`,
-        [input.role, configStatus, input.outcome, input.now, input.modelConfigId],
+        [input.role, configStatus, configStatus === 'experimental' ? null : input.outcome, input.now, input.modelConfigId],
       );
     }
     await client.query('COMMIT');

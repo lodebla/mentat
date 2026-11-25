@@ -47,7 +47,8 @@ function toolArguments(request: Record<string, unknown>, unapproved: boolean): {
     return { name, args: {
       version: '1',
       concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }],
-      targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }],
+      // Three targets for the concept: a roadmap without warnings, the only one the product and the scenario accept (T24).
+      targets: ['t1', 't2', 't3'].map((id) => ({ id, conceptId: 'joins', revision: '1', statement: `Spiegare una join (${id})`, requiredLevel: 2 })),
       performances: data.context.performances.map(({ id, statement }) => ({ id, description: statement, conceptIds: ['joins'] })),
       ...extra,
     } };
@@ -745,11 +746,13 @@ describe('tracked provider model verification', () => {
 
       releaseControlledResponse();
       await stopping;
-      const completed = await getSnapshot(receipt.verificationId);
-      expect(completed).toMatchObject({ status: 'passed' });
+      // T24: the suite stops at the boundary of the request in flight: its first run is stored, no further request is sent, and the
+      // suite goes back to the queue to go on after the restart.
+      const drained = await getSnapshot(receipt.verificationId);
+      expect(drained).toMatchObject({ status: 'queued' });
+      expect((drained.scenarios as Array<Record<string, unknown>>)[0]).toMatchObject({ passedRuns: 1, failedRuns: 0, unevaluableRuns: 0 });
       await expect(getSnapshot(queuedReceipt.verificationId)).resolves.toMatchObject({ status: 'queued' });
-      // T24: the in-flight job is the whole suite: its last two runs follow the held one before the worker stops.
-      expect(providerRequests).toHaveLength(3);
+      expect(providerRequests).toHaveLength(1);
 
       await environment.startWorker();
       workerRestarted = true;
@@ -759,8 +762,13 @@ describe('tracked provider model verification', () => {
         'The queued verification was not acquired after worker restart.',
       );
       expect(resumed).toMatchObject({ status: 'passed' });
+      const completed = await eventually(
+        () => getSnapshot(receipt.verificationId),
+        (value) => value.status === 'passed',
+        'The drained suite did not go on after worker restart.',
+      );
+      expect((completed.attempts as unknown[])).toHaveLength(3);
       expect(providerRequests).toHaveLength(6);
-      expect(await getSnapshot(receipt.verificationId)).toMatchObject({ status: 'passed' });
       const cliSnapshot = JSON.parse(await environment.runCli(['models', 'status', '--id', receipt.verificationId])) as Record<string, unknown>;
       expect(cliSnapshot).toMatchObject({ status: 'passed' });
     } finally {

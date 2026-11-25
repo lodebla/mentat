@@ -21,7 +21,7 @@ import {
   listModelVerificationRuns,
   pendingModelVerifications,
   recoverRunningModelVerifications,
-  recordModelConfigurationErrorAttempt,
+  finishModelVerificationWithConfigurationError,
   recordProviderAttemptReceived,
   recordProviderAttemptPartialText,
   recordProviderAttemptRequestCapabilities,
@@ -68,9 +68,11 @@ export interface ProviderVerificationWorkerInput {
   readonly now: () => Date;
   readonly oauth?: OAuthAuth;
   readonly fetch?: FetchFunction;
+  /** True once the worker is shutting down: a verification suite stops before its next provider request and is requeued. */
+  readonly stopping?: () => boolean;
 }
 
-export type ProviderVerificationWorkInput = Pick<ProviderVerificationWorkerInput, 'database' | 'vault' | 'now' | 'oauth' | 'fetch'>;
+export type ProviderVerificationWorkInput = Pick<ProviderVerificationWorkerInput, 'database' | 'vault' | 'now' | 'oauth' | 'fetch' | 'stopping'>;
 
 export function cycleAttempts(attempts: readonly ProviderAttemptRecord[]): CycleAttempt[] {
   return attempts.flatMap((attempt): CycleAttempt[] => attempt.attemptClass ? [{
@@ -311,6 +313,10 @@ function capabilitiesFor(attempt: ProviderAttemptRecord): ProviderRequestCapabil
   return attempt.requestCapabilities ?? { strictTools: false, parallelToolCallsDisabled: false };
 }
 
+/**
+ * The end of a technical check. Only a generator or continuity verification begun before T24 still runs it, for a role now
+ * classified by its suite: its pass never verifies the configuration, which stays to be verified again (see 0077).
+ */
 async function finish(
   database: DatabaseConnection,
   verification: ModelVerificationRecord,
@@ -325,6 +331,7 @@ async function finish(
     status,
     outcome,
     now,
+    technicalCheck: true,
   });
 }
 
@@ -371,7 +378,8 @@ export async function processProviderVerification(input: ProviderVerificationWor
   const verification = await getModelVerification(database.pool, verificationId);
   if (!verification) return;
   // Every role is verified by its scenario suite. A generator or continuity verification that started as the single technical check
-  // before T24 (provider attempts, no scenario run) and is resumed after the update finishes as the technical check it began.
+  // before T24 (provider attempts, no scenario run) and is resumed after the update finishes as the technical check it began; its
+  // pass leaves the configuration experimental, to be verified by the suite.
   if (hasScenarioSuite(verification.role) && !await startedAsTechnicalCheck(database, verification)) {
     return runRoleVerificationSuite(input, verification, verification.role);
   }
@@ -412,7 +420,7 @@ export async function processProviderVerification(input: ProviderVerificationWor
     } catch (error) {
       const message = failureMessage(error);
       const unavailability = configurationUnavailability(error);
-      await recordModelConfigurationErrorAttempt(database.pool, {
+      await finishModelVerificationWithConfigurationError(database.pool, {
         providerAttemptId: randomUUID(),
         verification,
         attemptNumber: attempts.length + 1,
@@ -420,7 +428,6 @@ export async function processProviderVerification(input: ProviderVerificationWor
         unavailability,
         message,
       });
-      await finish(database, verification, 'configuration_error', null, input.now());
       return;
     }
 
