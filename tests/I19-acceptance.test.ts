@@ -366,6 +366,9 @@ describe('I19 acceptance: memoria e piano distinti nella vista tester, tre diffi
     expect(containing(comparison.intervals, observation('s1')!.intervalDays)).toBe(tenDays);
     expect(tenDays).toMatchObject({ fastEasy: { n: 1, recalled: 1 }, others: { n: 2, recalled: 1 }, comparable: true });
     expect(tenDays.difference).toBeCloseTo(0.5, 6);
+    // Review I19: the interval is of one level and policy, says its sample is small, and «fast» is measured against the item's estimated duration.
+    expect(tenDays).toMatchObject({ level: 2, policyVersion: 'fsrs-v1', smallSample: true });
+    expect(observation('f1')).toMatchObject({ level: 2, exerciseType: 'completion', fastBasis: 'estimated_duration', fastLimitSeconds: 22.5 });
 
     // The revision change is excluded, never a failed recall of the fast and easy group.
     expect(comparison.observations.filter(({ targetId }) => targetId === 'x1')).toEqual([]);
@@ -409,6 +412,7 @@ describe('I19 acceptance: memoria e piano distinti nella vista tester, tre diffi
       const text = await panel.innerText();
       for (const label of Object.values(view.labels)) expect(text).toContain(label);
       expect(text).toContain(comparison.definition.fastEasy);
+      expect(text).toMatch(/campione piccolo/i);
       expect(text).not.toMatch(/scadenza (della memoria )?pianificat/i);
     } finally {
       await browser.close();

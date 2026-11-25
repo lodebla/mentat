@@ -53,8 +53,8 @@ describe('I19: tester view of memory, access and history before I19', () => {
     await client.setTesterView({ active: true });
     const empty = await client.getTesterMemory(projectId);
     expect(empty).toMatchObject({ targets: [], administrations: [], administrationsTruncated: false, listLimit: 100 });
-    expect(empty.easyComparison).toMatchObject({ fastAnswerSeconds: 20, intervals: [], observations: [], excluded: [],
-      excludedCounts: { not_memory_observation: 0, no_next_recall: 0, revision_changed: 0, no_comparable_interval: 0 } });
+    expect(empty.easyComparison).toMatchObject({ fastAnswerSeconds: 20, fastDurationFactor: 0.5, intervals: [], observations: [], excluded: [],
+      excludedCounts: { invalid_evidence: 0, after_clarification: 0, not_measured: 0, uncounted_answer_between: 0, no_next_recall: 0, revision_changed: 0, no_comparable_interval: 0 } });
 
     await client.createAccount({ email: 'i19-memory-other@example.test', password: 'a-long-i19-memory-other-password', birthYear: 1991 });
     const otherCookie = await login('i19-memory-other@example.test', 'a-long-i19-memory-other-password');
@@ -108,15 +108,17 @@ describe('I19: tester view of memory, access and history before I19', () => {
     const comparison = view.easyComparison;
     expect(comparison.observations).toEqual([{
       exerciseId: fastEasy, targetId: 't1', targetRevision: '1', group: 'fast_easy', intervalDays: (3 * DAY + 600 - 15) / DAY, recalled: false, recallExerciseId: recall,
+      // An item without an estimated duration: «fast» falls back to the declared seconds, and says so. No policy recorded on this old evidence.
+      level: 1, exerciseType: null, policyVersion: null, fastBasis: 'fallback_seconds', fastLimitSeconds: 20,
       // No snapshot in this history: no memory is reconstructed for it.
       basedOn: null,
     }]);
-    expect(comparison.intervals).toEqual([{ days: [2, 4], fastEasy: { n: 1, recalled: 0 }, others: { n: 0, recalled: 0 }, comparable: false, difference: null }]);
+    expect(comparison.intervals).toEqual([{ level: 1, policyVersion: null, days: [2, 4], fastEasy: { n: 1, recalled: 0 }, others: { n: 0, recalled: 0 }, comparable: false, difference: null, smallSample: true }]);
     expect(comparison.excluded).toEqual([
       { exerciseId: recall, targetId: 't1', reason: 'no_next_recall' },
-      { exerciseId: unmeasured, targetId: 't1', reason: 'not_memory_observation' },
+      { exerciseId: unmeasured, targetId: 't1', reason: 'not_measured' },
     ]);
-    expect(comparison.excludedCounts).toEqual({ not_memory_observation: 1, no_next_recall: 1, revision_changed: 0, no_comparable_interval: 0 });
+    expect(comparison.excludedCounts).toEqual({ invalid_evidence: 0, after_clarification: 0, not_measured: 1, uncounted_answer_between: 0, no_next_recall: 1, revision_changed: 0, no_comparable_interval: 0 });
     // A read writes nothing.
     expect((await database.pool.query('SELECT count(*)::int AS count FROM memory_snapshots WHERE project_id = $1', [projectId])).rows[0].count).toBe(0);
     expect((await database.pool.query('SELECT count(*)::int AS count FROM target_memory_states WHERE project_id = $1', [projectId])).rows[0].count).toBe(0);
