@@ -176,12 +176,14 @@ async function tabTo(page: Page, testId: string): Promise<void> {
     const focused = document.activeElement;
     return target && focused && focused !== document.body && focused.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_PRECEDING ? 'Shift+Tab' : 'Tab';
   }, testId);
+  const trail: string[] = [];
   for (let presses = 0; presses < 400; presses += 1) {
     await page.keyboard.press(key);
-    if (await page.evaluate((id) => document.activeElement?.getAttribute('data-testid') === id, testId)) return;
+    const focused = await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.tagName ?? 'nessuno');
+    if (focused === testId) return;
+    if (trail.at(-1) !== focused) trail.push(focused);
   }
-  const last = await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.tagName ?? 'nessuno');
-  throw new Error(`«${testId}» is not reachable with ${key} (focus on «${last}»).`);
+  throw new Error(`«${testId}» is not reachable with ${key}: ${trail.slice(-8).join(' → ')}.`);
 }
 
 /** Every interactive node of the accessibility tree has a name, and its DOM element a `data-testid`. */
@@ -267,10 +269,6 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
 
       // Study screen: the Tutor proposes the exercise; phase, versions, sequence and asOfSeq match the facts.
       await page.goto(`/#project-${projectId}`);
-      // The project's study opens from its «Apri conversazione» (the hash only brings the project into view): by keyboard.
-      await tabTo(page, `roadmap-open-conversation-${projectId}`);
-      await page.keyboard.press('Enter');
-      await expect.poll(() => page.getByLabel('Messaggio al Tutor').isVisible(), { timeout: 30_000 }).toBe(true);
       // The notes message already started the conversation (a second `start_tutor` is refused): a message gets the exercise.
       tutorSteps.push({ kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
       await ada.client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Proponimi una prova' });
@@ -292,6 +290,16 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       await page.keyboard.press('Enter');
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(exerciseId);
       expect(await panel.getByRole('button', { name: 'Copia exerciseId' }).count()).toBe(1);
+
+      // The project's study opens from its «Apri conversazione» (the hash only brings the project into view): by keyboard. Ada's first study
+      // session asks the «se… allora» plan once (V10): «Non ora», by keyboard too.
+      await tabTo(page, `roadmap-open-conversation-${projectId}`);
+      await page.keyboard.press('Enter');
+      await expect.poll(() => page.getByLabel('Messaggio al Tutor').isVisible(), { timeout: 30_000 }).toBe(true);
+      await expect.poll(() => page.getByTestId('return-plan-decline').isVisible(), { timeout: 30_000 }).toBe(true);
+      await tabTo(page, 'return-plan-decline');
+      await page.keyboard.press('Enter');
+      await expect.poll(() => page.getByTestId('return-plan-decline').count(), { timeout: 30_000 }).toBe(0);
 
       // Nothing of the solution or the criteria anywhere before the answer.
       const beforeAnswer = [await panel.textContent(), await page.getByTestId('qa-event-log').textContent(), consoleText.join('\n')].join('\n');
