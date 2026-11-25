@@ -50,10 +50,10 @@ async function poolSlot(client: PoolClient, projectId: string, item: PoolRow): P
 }
 
 /**
- * A replacement has no public command of its own: its work is identified by a fresh UUID in the version 7 shape the event envelope requires
- * for `causedBy`, because the events of its preparation name that identity as their cause.
+ * Work that no public command asked for (a replacement item, the automatic update of «Impara Mentat» at startup) is identified by a fresh
+ * UUID in the version 7 shape the event envelope requires for `causedBy`, because the events of that work name the identity as their cause.
  */
-function replacementCommandId(now: Date): string {
+export function systemCommandId(now: Date): string {
   const bytes = randomBytes(16);
   bytes.writeUIntBE(now.getTime(), 0, 6);
   bytes[6] = (bytes[6]! & 0x0f) | 0x70;
@@ -228,7 +228,7 @@ export async function retireItemsForRevisionChange(client: PoolClient, input: { 
   const queued: string[] = [];
   for (const { itemId, currentRevision } of retirements) {
     const item = pool.rows.find((row) => row.item_id === itemId)!;
-    const retired = await retireItem(client, { accountId: input.accountId, projectId: input.projectId, now: input.now, causedBy: input.causedBy, replacementCommandId: replacementCommandId(input.now), reason: 'revision_changed', note: null, newRevision: currentRevision, item });
+    const retired = await retireItem(client, { accountId: input.accountId, projectId: input.projectId, now: input.now, causedBy: input.causedBy, replacementCommandId: systemCommandId(input.now), reason: 'revision_changed', note: null, newRevision: currentRevision, item });
     if (retired?.replacementWorkId) queued.push(retired.replacementWorkId);
   }
   return queued;
@@ -252,7 +252,7 @@ export async function retireItemsForArchivedSource(client: PoolClient, input: { 
   const queued: string[] = [];
   let retiredItems = 0;
   for (const item of (await citingRows(client, input.projectId, input.attachmentId)).rows) {
-    const retired = await retireItem(client, { accountId: input.accountId, projectId: input.projectId, now: input.now, causedBy: input.causedBy, replacementCommandId: replacementCommandId(input.now), reason: 'source_archived', note: null, newRevision: null, item });
+    const retired = await retireItem(client, { accountId: input.accountId, projectId: input.projectId, now: input.now, causedBy: input.causedBy, replacementCommandId: systemCommandId(input.now), reason: 'source_archived', note: null, newRevision: null, item });
     if (retired) retiredItems += 1;
     if (retired?.replacementWorkId) queued.push(retired.replacementWorkId);
   }

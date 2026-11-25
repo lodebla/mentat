@@ -17,7 +17,7 @@ export async function POST(request: Request, context: { params: Promise<{ projec
   const { projectId } = await context.params;
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(projectId)) return errorResponse('not_found', 'Project not found.', 404);
   const input: unknown = await readJson(request);
-  if (Value.Check(ApplyRepositoryExclusionsRequestSchema, input)) return acceptRepositoryUpdate(state, session.accountId, projectId, input);
+  if (Value.Check(ApplyRepositoryExclusionsRequestSchema, input)) return acceptRepositoryUpdate(state, session, projectId, { type: 'set_search_exclusion', input });
   if (!Value.Check(SetSearchExclusionRequestSchema, input)) return errorResponse('invalid_request', 'Provide a valid preference.', 400);
   const payload = { excludeFromOtherProjectsSearch: input.excludeFromOtherProjectsSearch };
   const client = await state.database.pool.connect();

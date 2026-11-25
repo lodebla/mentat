@@ -10,7 +10,8 @@ export const refreshRepositoryReferencesTool = {
   description: 'Supply verified replacement references for exactly the affected concepts. If removal makes objectives obsolete, include explicit roadmap patch operations for learner approval.',
   parameters: Type.Object({
     references: Type.Array(Type.Object({ conceptId: Type.String({ minLength: 1 }), codeRefs: Type.Array(CodeRefSchema) }, { additionalProperties: false })),
-    operations: Type.Optional(RoadmapPatchOutputSchema.properties.operations),
+    // An empty list is «no patch», like an absent one: the patch tool's `minItems: 1` would refuse the whole refresh (G20).
+    operations: Type.Optional(Type.Array(RoadmapPatchOutputSchema.properties.operations.items)),
   }, { additionalProperties: false }),
 };
 export interface RepositoryRefreshContext {
@@ -63,7 +64,8 @@ export async function checkRepositoryReferenceRefresh(input: unknown, options: {
   const facts = await options.repository.referenceFacts(concepts);
   const checked = validateRoadmap(refreshed, { codeRefFacts: facts });
   if (!checked.usable) return checked;
-  if (!input.operations) return { ...checked, referenceRefresh: { refreshed } };
+  // No operations (absent or an empty list) is no patch: the verified references are the whole refresh.
+  if (!input.operations?.length) return { ...checked, referenceRefresh: { refreshed } };
   const newConcepts = input.operations.flatMap((operation) => operation.type === 'split_concept' ? operation.concepts
     : operation.type === 'add_concept' || operation.type === 'merge_concepts' ? [operation.concept] : []);
   const patch = calculateRoadmapPatch({

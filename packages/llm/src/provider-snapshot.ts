@@ -131,9 +131,14 @@ export function modelVerificationSnapshot(
   references: readonly ReferenceResult[] = [],
 ): ModelVerificationSnapshot {
   const role = verification.role as ModelVerificationSnapshot['role'];
-  const technicalOutcome = verification.outcome && 'result' in verification.outcome ? verification.outcome as ModelVerificationSnapshot['outcome'] : null;
+  const stored = verification.outcome;
+  // The technical check keeps its outcome at the top; the continuity suite (T24) keeps the same checks under `checks`.
+  const checks = stored && 'checks' in stored && stored.checks && typeof stored.checks === 'object' ? stored.checks : null;
+  const technicalOutcome = (stored && 'result' in stored ? stored : checks) as ModelVerificationSnapshot['outcome'];
   const concluded = CONFIGURATION_STATUS[verification.status];
   const view = concluded ? configurationVerificationView(role, concluded, verification.outcome) : null;
+  // A suite that could not run (the isolated artifact check unavailable) says why, without classifying the role.
+  const unconcludedReason = !concluded && stored && typeof stored.blockedReason === 'string' && stored.blockedReason ? stored.blockedReason : null;
   const latestAttempt = attempts.at(-1);
   const interruptedResponse =
     (verification.status === 'failed' || verification.status === 'uncertain') &&
@@ -162,7 +167,7 @@ export function modelVerificationSnapshot(
     attempts: attempts.map(providerAttemptSnapshot),
     outcome: technicalOutcome,
     classification: CLASSIFICATIONS[verification.status] ?? null,
-    blockedReason: view?.blockedReason ?? null,
+    blockedReason: view?.blockedReason ?? unconcludedReason,
     failedScenarios: view?.failedScenarios ?? [],
     scenarios: hasScenarioSuite(role) && runs.length > 0 ? scenarioResults(role, runs) : [],
     referenceSet: verification.referenceSet ? { setId: verification.referenceSet.setId, version: verification.referenceSet.version } : null,

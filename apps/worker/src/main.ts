@@ -35,6 +35,7 @@ import {
   type ExerciseEvaluationWorkerInput,
 } from './exercise-evaluations';
 import { processRepositoryImport } from './repository-import';
+import { alignFollowingProjects, recordInstalledBuild } from './follow-installed-version';
 import { processLocalRepositoryListings } from './local-repository-listings';
 import { processPerformanceProposal } from './performance-proposals';
 import { processRoadmapGeneration } from './roadmap-generation';
@@ -326,7 +327,7 @@ async function runCredentialRotation(vault: CredentialVault): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  readBuildInfo(); // Fatal configuration error when the build metadata is missing.
+  const build = readBuildInfo(); // Fatal configuration error when the build metadata is missing.
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
     throw new Error('DATABASE_URL is required.');
@@ -336,6 +337,9 @@ async function main(): Promise<void> {
   const clock = instanceClock();
   // Nothing of an archived project is recovered or redelivered: closed first, without facts (R14).
   await closeOpenWorkOfArchivedProjects(database.pool, clock.now());
+  // «Impara Mentat» follows the installed build (G20): which projects to align is decided before any import is delivered, so a busy
+  // source gets nothing more; the updates themselves are accepted in the background once the worker serves its queues.
+  const installedVersionFollow = await recordInstalledBuild(database, build, clock.now());
   const configuredSlots = Number(process.env.MENTAT_WORKER_SLOTS || readLimits().workerConcurrency);
   const slotsDatabase = createDatabase(connectionString, Number.isSafeInteger(configuredSlots) && configuredSlots > 0 ? Math.max(32, configuredSlots * 4 + 4) : 32);
   const slots = new WorkerSlots(slotsDatabase, () => clock.now());
@@ -367,11 +371,14 @@ async function main(): Promise<void> {
     WHERE w.work_type IN ('propose_performances', 'generate_roadmap') AND w.status = 'accepted' AND w.queued_at IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM pgboss.job j WHERE j.data->>'workId' = w.id::text AND j.state IN ('created', 'retry', 'active'))`);
   await database.pool.query(`UPDATE work_items w SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE w.work_type = 'prepare_exercise' AND w.status = 'running' AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id = w.id AND e.completed_at IS NULL)`);
+  // Set on SIGTERM/SIGINT: no new work is acquired, and a running verification suite stops before its next provider request.
+  let stopping = false;
   const providerVerifications: ProviderVerificationWorkerInput = {
     database,
     boss,
     vault,
     now: () => clock.now(),
+    stopping: () => stopping,
   };
   await startProviderVerificationDispatch(providerVerifications);
   const exerciseEvaluations: ExerciseEvaluationWorkerInput = {
@@ -390,9 +397,9 @@ async function main(): Promise<void> {
     await boss.work<CreateProjectJob>(queue, { localConcurrency: slots.capacity }, async ([job]) => {
       if (job?.data && typeof job.data.workId === 'string') {
         const { workId } = job.data;
-        // Updates already delivered before the queue split still need interactive slots.
+        // Updates already delivered before the queue split still need interactive slots; the automatic one of «Impara Mentat» never does.
         const interactive = queue === repositoryInteractiveImportQueue || (await database.pool.query(
-          "SELECT 1 FROM repository_imports WHERE work_id=$1 AND purpose='update'", [workId],
+          "SELECT 1 FROM repository_imports WHERE work_id=$1 AND purpose='update' AND NOT automatic", [workId],
         )).rows.length !== 0;
         await slots.run({ jobId: job.id, type: 'import_repository', interactive, workId }, () => processRepositoryImport(database, vault, () => clock.now(), workId));
       }
@@ -453,7 +460,6 @@ async function main(): Promise<void> {
   await eraseExpiredAttachments(database.pool, { now: clock.now(), restoreWindowDays: readLimits().attachments.restoreWindowDays });
   await dispatchPending(database, boss, clock);
   await scheduleReviewReminders(database, boss, clock.now());
-  let stopping = false;
   let dispatchRunning = false;
   let dispatchInProgress: Promise<void> = Promise.resolve();
   let retentionInProgress: Promise<void> = Promise.resolve();
@@ -484,6 +490,10 @@ async function main(): Promise<void> {
   };
   const dispatchTimer = setInterval(dispatch, 5_000);
   dispatchTimer.unref();
+  // G20: the updates of «Impara Mentat» are accepted while the worker already serves its queues, then delivered as background work.
+  const followInProgress = alignFollowingProjects(database, installedVersionFollow, () => clock.now(), () => stopping)
+    .catch((error: unknown) => { console.error('«Impara Mentat» could not follow the installed build:', error instanceof Error ? error.message : 'unknown'); })
+    .finally(dispatch);
   const reminderTimer = setInterval(() => {
     if (!stopping) scheduleReviewReminders(database, boss, clock.now()).catch((error: unknown) => { console.error('Review reminder scheduling failed:', error instanceof Error ? error.message : 'unknown'); });
   }, 60_000);
@@ -530,6 +540,7 @@ async function main(): Promise<void> {
         await Promise.all([
           boss.stop({ graceful: true, timeout: 60_000 }),
           dispatchInProgress,
+          followInProgress,
           retentionInProgress,
           contentInProgress,
           qualityInProgress,

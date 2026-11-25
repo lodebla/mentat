@@ -32,7 +32,7 @@ interface ExistingCommand {
  * The repository and reference the installed build (or, for a build without commit, the request) designates, or the
  * response that refuses them.
  */
-function resolveSource(runtimeState: WebRuntime, session: Session, input: CreateLearnMentatProjectRequest): { href: string; reference: string } | Response {
+function resolveSource(runtimeState: WebRuntime, session: Session, input: CreateLearnMentatProjectRequest): { href: string; reference: string; buildVersion?: string } | Response {
   let build;
   try {
     build = learnMentatBuild(runtimeState.build);
@@ -61,7 +61,8 @@ function resolveSource(runtimeState: WebRuntime, session: Session, input: Create
       ? errorResponse('configuration_error', `The repository URL of the build cannot be imported: ${normalized.error}`, 503)
       : errorResponse('invalid_request', normalized.error, 400);
   }
-  return { href: normalized.href, reference };
+  // The copy of the build commit is the installed version (G20); a reference the learner chose is not.
+  return { href: normalized.href, reference, ...(build.commit !== null ? { buildVersion: build.version } : {}) };
 }
 
 /**
@@ -125,7 +126,7 @@ export async function POST(request: Request): Promise<Response> {
         await client.query('ROLLBACK');
         return source;
       }
-      const { href, reference } = source;
+      const { href, reference, buildVersion } = source;
       await client.query(
         `INSERT INTO projects (id, account_id, topic, goal, status, created_at, updated_at) VALUES ($1, $2, $3, $4::jsonb, 'ready', $5, $5)`,
         [projectId, session.accountId, topic, JSON.stringify(goal), now],
@@ -141,7 +142,7 @@ export async function POST(request: Request): Promise<Response> {
       });
       ({ receipt, workId } = await recordAcceptedRepositoryImport(client, {
         accountId: session.accountId, projectId, commandId: input.commandId, payload,
-        url: href, reference, private: false, now,
+        url: href, reference, private: false, now, ...(buildVersion === undefined ? {} : { buildVersion }),
       }));
       await client.query('COMMIT');
       shouldQueue = true;
