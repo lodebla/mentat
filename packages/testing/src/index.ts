@@ -126,21 +126,19 @@ export interface TestEnvironment {
   runCli(args: readonly string[], input?: string): Promise<string>;
   /**
    * Restarts web and worker; `telemetryInformationVersion` stands in a new telemetry information text and `reviewerPromptVersion` a new
-   * Reviewer prompt version from then on (CLI included); `artifactChecker: 'unavailable'` starts them without the isolated check
-   * process of diagrams and charts. `promptRevisions` (by role, the Reviewer's being its prompt version) and `ruleRevision` (the Tutor
-   * loop rules) stand in new revisions of prompts and rules, as a change to them would (T25); each replaces the previous one.
    * Reviewer prompt version from then on (CLI included); `learnRepositoryUrl` is the administrator's override of the build's
    * repository URL (`MENTAT_LEARN_REPOSITORY_URL`) from then on, `null` removes it; `artifactChecker: 'unavailable'` starts them
-   * without the isolated check process of diagrams and charts.
+   * without the isolated check process of diagrams and charts. `promptRevisions` (by role, the Reviewer's being its prompt version)
+   * and `ruleRevision` (the Tutor loop rules) stand in new revisions of prompts and rules, as a change to them would (T25); each
+   * replaces the previous one.
    */
   restart(options?: {
     readonly telemetryInformationVersion?: string;
     readonly reviewerPromptVersion?: string;
+    readonly learnRepositoryUrl?: string | null;
     readonly artifactChecker?: 'unavailable';
     readonly promptRevisions?: Readonly<Record<string, string>>;
     readonly ruleRevision?: string;
-    readonly learnRepositoryUrl?: string | null;
-    readonly artifactChecker?: 'unavailable';
   }): Promise<void>;
   /** Kills every worker process without a graceful stop (a crash). */
   killWorkers(): Promise<void>;
