@@ -242,10 +242,16 @@ describe('G20 acceptance: «Impara Mentat» segue la versione installata a ogni 
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, JOB_WAIT).toBe('proposed');
     await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version! });
     await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, JOB_WAIT).toBe('approved');
-    const receipts = [];
-    for (let index = 0; index < 2; index += 1) receipts.push(await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 'replica-1', level: 2 }));
-    await expect.poll(async () => receipts.map(({ workId }) => (await client.getProject(projectId)).exercisePreparations?.find((entry) => entry.workId === workId)?.status), PREPARATION_WAIT)
-      .toEqual(['admitted', 'admitted']);
+    const workIds: string[] = [];
+    for (let index = 0; index < 2; index += 1) {
+      const receipt = await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 'replica-1', level: 2 });
+      if (!receipt.workId) throw new Error('The preparation receipt has no work.');
+      workIds.push(receipt.workId);
+    }
+    await expect.poll(async () => {
+      const preparations = (await client.getProject(projectId)).exercisePreparations ?? [];
+      return workIds.map((workId) => preparations.find((entry) => entry.workId === workId)?.status);
+    }, PREPARATION_WAIT).toEqual(['admitted', 'admitted']);
     const before = await client.getProject(projectId);
     const firstSnapshotId = before.repositorySource!.snapshot.snapshotId;
     const firstRevision = targetRevision(before)!;
