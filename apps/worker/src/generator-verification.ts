@@ -52,7 +52,8 @@ function smallRoadmap(): ScenarioStep {
     },
     check: async (message) => {
       const checked = checkRoadmapProposal(callArguments(message, proposalTool), ROADMAP_PERFORMANCES, []);
-      return checked.status === 'usable' ? passed : { failure: `La roadmap non supera i controlli: ${checked.issues.map(({ code }) => code).join(', ') || 'non valida'}.` };
+      // The product's rule: a roadmap with warnings only is usable.
+      return checked.usable ? passed : { failure: `La roadmap non supera i controlli: ${checked.issues.map(({ code }) => code).join(', ') || 'non valida'}.` };
     },
   };
 }

@@ -488,7 +488,7 @@ describe('tracked provider model verification', () => {
     expect(providerRequests).toHaveLength(10);
     expect(providerAuthorizations.at(-1)).toBe('Bearer test-provider-api-key');
     expect((snapshot.attempts as Array<Record<string, unknown>>).map((attempt) => [attempt.class, attempt.validation])).toEqual([
-      ['received', 'refused'],
+      ['failed', 'refused'],
       ['received', 'accepted'],
       ['received', 'accepted'],
     ]);
