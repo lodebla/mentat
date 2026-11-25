@@ -101,8 +101,8 @@ describe('F23 account deletion (database)', () => {
     const ada = await account();
     const projectId = await project(ada.id);
     await database.pool.query(
-      "INSERT INTO object_lifecycle_events (project_id, object_type, object_id, transition, command_id, occurred_at) VALUES ($1, 'project', $1::text, 'archived', $2, $3)",
-      [projectId, randomUUID(), NOW]);
+      "INSERT INTO object_lifecycle_events (project_id, object_type, object_id, transition, command_id, occurred_at) VALUES ($1, 'project', $4, 'archived', $2, $3)",
+      [projectId, randomUUID(), NOW, projectId]);
     await database.pool.query('INSERT INTO auth_rate_limits (key_hash, window_started_at, attempts) VALUES ($1, $2, 1)',
       [createHash('sha256').update(ada.email).digest('hex'), NOW]);
     // An instance decision the administrator authored outlives them, without the author.
