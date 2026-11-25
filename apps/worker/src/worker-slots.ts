@@ -87,7 +87,7 @@ export class WorkerSlots {
              WHERE w.status = 'accepted' AND a.deactivated_at IS NULL
                AND (w.work_type IN ('create_project', 'evaluate_exercise', 'propose_performances', 'generate_roadmap')
                  OR (w.work_type='prepare_exercise' AND EXISTS (SELECT 1 FROM exercise_preparations p WHERE p.work_id=w.id AND p.priority='interactive'))
-                 OR (w.work_type='import_repository' AND EXISTS (SELECT 1 FROM repository_imports r WHERE r.work_id=w.id AND r.purpose='update')))) AS waiting`,
+                 OR (w.work_type='import_repository' AND EXISTS (SELECT 1 FROM repository_imports r WHERE r.work_id=w.id AND r.purpose='update' AND NOT r.automatic)))) AS waiting`,
           );
           if (waiting.rows[0]?.waiting) {
             await client.query('SELECT pg_advisory_unlock($1, $2)', [1296389185, selected]);
