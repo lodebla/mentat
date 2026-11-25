@@ -258,6 +258,10 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
 
       // Study screen: the Tutor proposes the exercise; phase, versions, sequence and asOfSeq match the facts.
       await page.goto(`/#project-${projectId}`);
+      // The project's study opens from its «Apri conversazione» (the hash only brings the project into view): by keyboard.
+      await tabTo(page, `roadmap-open-conversation-${projectId}`);
+      await page.keyboard.press('Enter');
+      await expect.poll(() => page.getByLabel('Messaggio al Tutor').isVisible(), { timeout: 30_000 }).toBe(true);
       // The notes message already started the conversation (a second `start_tutor` is refused): a message gets the exercise.
       tutorSteps.push({ kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Una prova.' } } });
       await ada.client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text: 'Proponimi una prova' });
@@ -410,6 +414,7 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       // Ada's own page with the view off: nothing of the QA surface, also after actions.
       await ada.client.setTesterView({ active: false });
       await adaPage.page.goto(`/#project-${adaProject.projectId}`);
+      await adaPage.page.getByTestId(`roadmap-open-conversation-${adaProject.projectId}`).click();
       await ada.client.sendTutorMessage(adaProject.projectId, { commandId: newCommandId(), sessionId: adaProject.sessionId, expectedActivationVersion: 1, text: 'Messaggio a vista spenta' });
       await expect.poll(async () => (await adaPage.page.content()).includes('Messaggio a vista spenta'), { timeout: 30_000 }).toBe(true);
       expect(await adaPage.page.getByTestId('qa-panel').count()).toBe(0);
