@@ -57,9 +57,9 @@ export function resyncEntry(projectId: string, reason: string): QaEntry {
 }
 
 /**
- * The entries a new reading of the operations adds: jobs, invocations of the evaluation cycles, quota refusals and silence ceilings not seen
- * yet. `seen` holds the keys already logged and is updated; with `seed` the current state is only remembered, so the log starts from the
- * page's arrival.
+ * The entries a new reading of the operations adds: jobs, evaluation cycles (the runs of an evaluation job, one per state), invocations
+ * of the cycles, quota refusals and silence ceilings not seen yet. `seen` holds the keys already logged and is updated; with `seed` the
+ * current state is only remembered, so the log starts from the page's arrival.
  */
 export function operationsEntries(projectId: string, view: TesterOperationsView, seen: Set<string>, seed: boolean): QaEntry[] {
   const entries: QaEntry[] = [];
@@ -77,6 +77,11 @@ export function operationsEntries(projectId: string, view: TesterOperationsView,
   }
   for (const administration of view.administrations) {
     for (const cycle of administration.cycles) {
+      add(`cycle:${cycle.cycleId}:${cycle.status}`, () => ({
+        kind: 'job',
+        text: `Ciclo di valutazione ${cycle.cycleId}, esercizio ${administration.exerciseId}: stato ${cycle.status}${cycle.failureReason ? `, motivo ${cycle.failureReason}` : ''}.`,
+        record: { mentat: 'qa', kind: 'job', projectId, exerciseId: administration.exerciseId, evaluationRunId: cycle.cycleId, status: cycle.status, reason: cycle.failureReason },
+      }));
       for (const invocation of cycle.invocations) {
         const correlation = { projectId, exerciseId: administration.exerciseId, evaluationRunId: cycle.cycleId, providerAttemptId: invocation.providerAttemptId, role: invocation.role };
         const where = `ciclo di valutazione ${cycle.cycleId}, esercizio ${administration.exerciseId}`;

@@ -73,14 +73,20 @@ describe('I20 event log entries', () => {
     expect(JSON.stringify(entry)).not.toContain('riservata');
   });
 
-  it('starts from the state found, then adds each job, invocation, quota refusal and silence ceiling once', () => {
+  it('starts from the state found, then adds each job, evaluation cycle state, invocation, quota refusal and silence ceiling once', () => {
     const seen = new Set<string>();
     expect(operationsEntries(projectId, { ...operations, administrations: [], jobs: [], technicalProblems: [] }, seen, true)).toEqual([]);
     const entries = operationsEntries(projectId, operations, seen, false);
-    expect(entries.map((entry) => entry.kind)).toEqual(['job', 'quota', 'invocation', 'silence_cap']);
-    expect(entries[1]!.text).toMatch(/non eseguita/);
-    expect(entries[1]!.record).toMatchObject({ evaluationRunId: runId, exerciseId });
-    expect(entries[3]!.text).toMatch(/^Tetto di silenzio/);
+    expect(entries.map((entry) => entry.kind)).toEqual(['job', 'job', 'quota', 'job', 'invocation', 'silence_cap']);
+    // The quota cycle has no invocation that ran: its run is named by its own job entry.
+    expect(entries[1]!.text).toMatch(new RegExp(`${runId}.*stato error, motivo quota_exhausted`));
+    expect(entries[1]!.record).toMatchObject({ kind: 'job', evaluationRunId: runId, exerciseId, status: 'error' });
+    expect(entries[2]!.text).toMatch(/non eseguita/);
+    expect(entries[2]!.record).toMatchObject({ evaluationRunId: runId, exerciseId });
+    expect(entries[3]!.text).toContain(secondRunId);
+    expect(entries[5]!.text).toMatch(/^Tetto di silenzio/);
     expect(operationsEntries(projectId, operations, seen, false)).toEqual([]);
+    const closed = { ...operations, administrations: [{ exerciseId, cycles: [{ ...operations.administrations[0]!.cycles[1]!, status: 'error' as const, failureReason: 'invalid_output' }] }] };
+    expect(operationsEntries(projectId, closed, seen, false).map((entry) => entry.text)).toEqual([`Ciclo di valutazione ${secondRunId}, esercizio ${exerciseId}: stato error, motivo invalid_output.`]);
   });
 });
