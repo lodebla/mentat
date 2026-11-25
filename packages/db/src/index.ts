@@ -113,3 +113,4 @@ export * from './attachment-archive';
 export * from './attachment-erasure';
 export * from './content-telemetry';
 export * from './quality-telemetry';
+export * from './telemetry-deletion';
