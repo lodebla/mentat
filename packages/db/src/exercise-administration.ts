@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { calculateEloPrediction, recordSelection, recordSelectionBlock, selectProductiveExercise, type Evidence, type ExerciseItem, type SelectionHelp } from '@mentat/engine';
 import { appendProjectEvent, buildExerciseView, completedReceipt, runCommand, storeCommand, type CommandOutcome, type CommandScope } from './assessment';
 import { readCurrentEloState } from './elo-state';
@@ -28,8 +28,17 @@ interface AdministrationInput {
   assessmentRunId?: string;
   /** What the Tutor's `exercise` action quoted from the learner; the code checks the quote, the Tutor's word is not a signal. */
   learnerRequest?: { kind: 'more_challenge' | 'consolidate' | 'less_load'; quote: string };
-  /** The next planned item of a review session (V03): a ready item that fits the time left, never a preparation to wait for. */
-  review?: { maxDurationSeconds: number };
+  /** The next planned item of a review session (V03): a ready item of the planned revision that fits the time left, never a preparation to wait for. */
+  review?: { maxDurationSeconds: number; targetRevision: string };
+}
+
+/** The project's last exercise, as the selection reads it: Exercises never administers its item twice in a row. */
+export async function readLastExercise(client: CommandScope['client'] | Pool, projectId: string): Promise<{ itemId: string; sequence: number } | null> {
+  const previous = await client.query<{ item: ExerciseItem; seq: number | null }>(
+    `SELECT a.item, (SELECT e.seq FROM project_events e WHERE e.project_id = a.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = a.id::text ORDER BY e.seq LIMIT 1) AS seq
+     FROM exercise_administrations a WHERE a.project_id = $1 ORDER BY 2 DESC NULLS LAST, a.shown_at DESC LIMIT 1`, [projectId],
+  );
+  return previous.rows[0] ? { itemId: previous.rows[0].item.itemId, sequence: Number(previous.rows[0].seq ?? 0) } : null;
 }
 
 type ContinuationIntent = Pick<AdministrationInput, 'assessmentRunId' | 'testOut' | 'learnerRequest'>;
@@ -59,7 +68,7 @@ interface DecisionInput extends AdministrationInput { conceptId?: string; sessio
  * The explanations and artifacts the Tutor gave on the node of the target after each of its evidence, in any session. Only these count as help:
  * leaving, suspending or resuming a session says nothing about the learner's need.
  */
-async function readHelpSinceEvidence(client: CommandScope['client'], projectId: string, target: { id: string; revision: string; conceptId: string }, evidence: readonly Evidence[]): Promise<SelectionHelp[]> {
+async function readHelpSinceEvidence(client: Pool | PoolClient, projectId: string, target: { id: string; revision: string; conceptId: string }, evidence: readonly Evidence[]): Promise<SelectionHelp[]> {
   const given = await client.query<{ seq: number; action: 'explain' | 'artifact'; at: Date | null }>(
     `SELECT e.seq, e.action, ev.occurred_at AS at FROM tutor_entries e
      JOIN learning_sessions s ON s.id = e.session_id
@@ -77,12 +86,16 @@ async function readHelpSinceEvidence(client: CommandScope['client'], projectId: 
 }
 
 /** Reads only: target, session, level and the engine's selection for this request. */
-async function decideAdministration(client: CommandScope['client'], input: DecisionInput) {
+async function decideAdministration(client: Pool | PoolClient, input: Omit<DecisionInput, 'accountId' | 'commandId'>) {
     const roadmap = await client.query<{ version: number; proposal: { targets: { id: string; revision: string; conceptId: string; statement: string; requiredLevel: 1 | 2 | 3 }[] } }>(
       `SELECT version, proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [input.projectId],
     );
     const target = roadmap.rows[0]?.proposal.targets.find((entry) => entry.id === input.targetId && (!input.conceptId || entry.conceptId === input.conceptId));
     if (!target) return { conflict: { kind: 'conflict', conflictType: 'target_unavailable', factId: input.projectId, message: 'An approved target is required.' } satisfies CommandOutcome };
+    // A review administers the revision its plan named: a target revised since the start leaves the item undone.
+    if (input.review && target.revision !== input.review.targetRevision) {
+      return { conflict: { kind: 'conflict', conflictType: 'target_revision_changed', factId: input.projectId, message: 'The planned revision of this target is no longer current.' } satisfies CommandOutcome };
+    }
     const session = await client.query<{ id: string; kind: 'study' | 'review' }>("SELECT id, kind FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [input.projectId]);
     const sessionId = input.testOut ? null : input.sessionId === undefined ? session.rows[0]?.id ?? null : input.sessionId;
     // A review session serves only its plan: any other administration waits for a study session.
@@ -99,11 +112,7 @@ async function decideAdministration(client: CommandScope['client'], input: Decis
        FROM exercise_preparations p WHERE p.project_id = $1 AND p.status = 'admitted' AND p.final_item IS NOT NULL`, [input.projectId],
     );
     const evidence = await readProjectEvidence(client, input.projectId);
-    const previous = await client.query<{ item: ExerciseItem; seq: number | null }>(
-      `SELECT a.item, (SELECT e.seq FROM project_events e WHERE e.project_id = a.project_id AND e.event_type = 'exercise_administered' AND e.refs->>'exerciseId' = a.id::text ORDER BY e.seq LIMIT 1) AS seq
-       FROM exercise_administrations a WHERE a.project_id = $1 ORDER BY 2 DESC NULLS LAST, a.shown_at DESC LIMIT 1`, [input.projectId],
-    );
-    const lastExercise = previous.rows[0] ? { itemId: previous.rows[0].item.itemId, sequence: Number(previous.rows[0].seq ?? 0) } : null;
+    const lastExercise = await readLastExercise(client, input.projectId);
     const seen = await client.query<{ item_id: string }>('SELECT DISTINCT item->>\'itemId\' AS item_id FROM exercise_administrations WHERE project_id = $1', [input.projectId]);
     // Only what the learner wrote after the last exercise can carry a request; the engine checks the quote against these.
     const learnerMessages = input.learnerRequest
@@ -122,6 +131,16 @@ async function decideAdministration(client: CommandScope['client'], input: Decis
       targetNeedsEvidence: !progress || progress.progress !== 'learned' || progress.needsVerification || reviewDue,
       blockedPreparations: await blockedPreparations(client, { projectId: input.projectId, targetId: target.id, targetRevision: target.revision, level }) });
     return { roadmapVersion: roadmap.rows[0]!.version, target, sessionId, level, ratingState, decision };
+}
+
+/**
+ * Reads only: whether a review would serve this planned item now, within `maxDurationSeconds`, as `administerExerciseInTransaction` decides
+ * it (a review never waits for a preparation). What «Prossimo ripasso» will present is read with it (FIXV05).
+ */
+export async function reviewItemServable(client: Pool | PoolClient, input: Omit<AdministrationInput, 'accountId' | 'commandId' | 'review'> & { sessionId: string; maxDurationSeconds: number; targetRevision: string }): Promise<boolean> {
+  const { maxDurationSeconds, targetRevision, ...request } = input;
+  const decided = await decideAdministration(client, { ...request, review: { maxDurationSeconds, targetRevision } });
+  return !decided.conflict && decided.decision.status === 'selected';
 }
 
 /**
@@ -254,7 +273,7 @@ export async function probeExerciseAdministration(pool: Pool, input: Omit<Admini
 
 async function probeDecision(client: CommandScope['client'], input: Omit<AdministrationInput, 'commandId'> & { conceptId: string; sessionId: string }): Promise<{ outcome: { available: true } | { available: false; reason: string }; blocked?: { decision: BlockedDecision; target: { id: string; revision: string }; level: 1 | 2 | 3 } }> {
   const commandId = randomUUID();
-  const decided = await decideAdministration(client, { ...input, commandId });
+  const decided = await decideAdministration(client, input);
   if (decided.conflict) return { outcome: { available: false, reason: decided.conflict.conflictType } };
   const { decision, target, level, roadmapVersion } = decided;
   if (decision.status === 'selected') return { outcome: { available: true } };

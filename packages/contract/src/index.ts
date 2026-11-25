@@ -1,7 +1,7 @@
 import './formats';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
-import { ReviewPlanVersionedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
+import { ExplainAgainOfferSchema, ReviewPlanVersionedDataSchema, ReviewReentryDistributedDataSchema, ReviewReentryRecordedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
 import { NextStepSchema, ProjectSessionFocusSchema } from './session-focus';
 import { StudyActivityRecordedDataSchema } from './study-activity';
 
@@ -423,6 +423,24 @@ export const ProjectArchiveResponseSchema = Type.Object(
   { additionalProperties: false },
 );
 
+/** What the single archive confirmation tells before archiving: kept, excluded, distinct from erasure. */
+export const ProjectArchiveImpactSchema = Type.Object(
+  {
+    projectId: UuidSchema,
+    topic: Type.String(),
+    action: Type.Literal('Archivia'),
+    retained: Type.Array(Type.Union([
+      Type.Literal('roadmap'), Type.Literal('patches'), Type.Literal('archived_nodes'), Type.Literal('history'),
+      Type.Literal('repository_copy'), Type.Literal('answers'),
+    ])),
+    excludedFromOrdinaryUse: Type.Literal(true),
+    hasRepositoryCopy: Type.Boolean(),
+    pendingWork: Type.Integer({ minimum: 0 }),
+    notice: Type.String({ minLength: 1 }),
+  },
+  { additionalProperties: false },
+);
+
 
 export const CommandReceiptSchema = Type.Union([AcceptedReceiptSchema, CompletedReceiptSchema]);
 
@@ -560,6 +578,8 @@ export const RepositorySourceSchema = Type.Object(
     private: Type.Optional(Type.Boolean()),
     credential: Type.Optional(Type.Union([RepositoryCredentialSchema, Type.Null()])),
     isPrivate: Type.Optional(Type.Boolean()),
+    /** The notice of a private source (I13); absent from the facts recorded before it. */
+    contentNotice: Type.Optional(Type.String({ minLength: 1 })),
     ref: Type.String({ minLength: 1, maxLength: 1024 }),
     excludedPaths: Type.Optional(RepositoryExcludedPathsSchema),
     snapshot: RepositorySnapshotSchema,
@@ -581,6 +601,9 @@ export const RepositoryImportStateSchema = Type.Object(
     reference: Type.Union([Type.String({ minLength: 1, maxLength: 1024 }), Type.Null()]),
     private: Type.Optional(Type.Boolean()),
     credential: Type.Optional(Type.Union([RepositoryCredentialSchema, Type.Null()])),
+    /** Fixed by the producer when the import is accepted (I13); absent from the facts recorded before it. */
+    isPrivate: Type.Optional(Type.Boolean()),
+    contentNotice: Type.Optional(Type.String({ minLength: 1 })),
     availableReferences: Type.Array(RepositoryReferenceSchema),
     redirectUrl: Type.Optional(Type.String({ minLength: 9, maxLength: 2048 })),
     errorCode: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
@@ -989,6 +1012,127 @@ export type PoolItemDiagnostic = Static<typeof PoolItemDiagnosticSchema>;
 export type PoolSignalView = Static<typeof PoolSignalViewSchema>;
 export type FailedReplacementView = Static<typeof FailedReplacementViewSchema>;
 
+const NullableIsoSchema = Type.Union([IsoDateTimeSchema, Type.Null()]);
+const OperationalCodeSchema = Type.String({ pattern: '^[a-z][a-z0-9_]*$' });
+const NullableCodeSchema = Type.Union([OperationalCodeSchema, Type.Null()]);
+
+export const OperationsLatencyPhaseSchema = Type.Union([
+  Type.Literal('tutor_first_token'), Type.Literal('tutor_turn_end'), Type.Literal('evaluation_wait'),
+  Type.Literal('roadmap_generation'), Type.Literal('pool_generation'), Type.Literal('queue_wait'),
+]);
+
+/** Median and p95 of one wait, in milliseconds, with the size of the sample: observations, never compared with a limit. */
+export const OperationsLatencySchema = Type.Object({
+  phase: OperationsLatencyPhaseSchema,
+  median: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]),
+  p95: Type.Union([Type.Number({ minimum: 0 }), Type.Null()]),
+  sampleSize: Type.Integer({ minimum: 0 }),
+}, { additionalProperties: false });
+
+/** One job: a worker execution of a work item, or a Tutor turn (run by the web process, with no worker slot number). */
+export const OperationsJobSchema = Type.Object({
+  workId: UuidSchema,
+  type: OperationalCodeSchema,
+  /** 1 for interactive work, -1 for background work. */
+  priority: Type.Integer(),
+  /** The lane the job held its place in. */
+  slot: Type.Union([Type.Literal('interactive'), Type.Literal('background')]),
+  /** The worker slot it occupied; null before it got one, and for a Tutor turn. */
+  slotNumber: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
+  /** Provider invocations the job sent, at least 1: a correction, a repetition or a restart is another attempt of the same job. */
+  attempt: Type.Integer({ minimum: 1 }),
+  queuedAt: NullableIsoSchema,
+  startedAt: IsoDateTimeSchema,
+  finishedAt: NullableIsoSchema,
+  outcome: OperationalCodeSchema,
+  interruptionReason: NullableCodeSchema,
+}, { additionalProperties: false });
+
+export const OperationsInvocationSchema = Type.Object({
+  providerAttemptId: UuidSchema,
+  role: OperationalCodeSchema,
+  status: Type.Union([Type.Literal('sending'), Type.Literal('rejected'), Type.Literal('configuration_error'), Type.Literal('failed'), Type.Literal('uncertain'), Type.Literal('received')]),
+  unavailability: NullableCodeSchema,
+  cause: NullableCodeSchema,
+  startedAt: IsoDateTimeSchema,
+  durationMs: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
+}, { additionalProperties: false });
+
+/** The evaluation cycles of one administration («Riprova valutazione» opens a new one), each with its invocations. */
+export const OperationsAdministrationSchema = Type.Object({
+  exerciseId: UuidSchema,
+  cycles: Type.Array(Type.Object({
+    cycleId: UuidSchema,
+    status: Type.Union([Type.Literal('active'), Type.Literal('evaluated'), Type.Literal('error')]),
+    failureReason: NullableCodeSchema,
+    startedAt: IsoDateTimeSchema,
+    closedAt: NullableIsoSchema,
+    invocations: Type.Array(OperationsInvocationSchema),
+  }, { additionalProperties: false })),
+}, { additionalProperties: false });
+
+/** A Tutor turn: its refused responses corrected in the loop, with reason and model, and whether the continuity summary of its session is missing. */
+export const OperationsTurnSchema = Type.Object({
+  turnId: UuidSchema,
+  sessionId: UuidSchema,
+  status: OperationalCodeSchema,
+  startedAt: IsoDateTimeSchema,
+  completedAt: NullableIsoSchema,
+  corrections: Type.Array(Type.Object({ providerAttemptId: UuidSchema, reason: OperationalCodeSchema, modelConfigId: Type.String({ minLength: 1 }) }, { additionalProperties: false })),
+  /** On the last turn of a session left for another node when its continuity summary could not be written. */
+  continuitySummaryMissing: Type.Boolean(),
+}, { additionalProperties: false });
+
+export const OperationsArtifactCheckSchema = Type.Object({
+  artifactId: UuidSchema,
+  attempt: Type.Integer({ minimum: 1 }),
+  type: OperationalCodeSchema,
+  dataBytes: Type.Integer({ minimum: 0 }),
+  stateCount: Type.Integer({ minimum: 0 }),
+  phaseMs: Type.Record(Type.String(), Type.Number({ minimum: 0 })),
+  totalMs: Type.Number({ minimum: 0 }),
+  outcome: Type.Union([Type.Literal('accepted'), Type.Literal('discarded')]),
+  discardRule: NullableCodeSchema,
+}, { additionalProperties: false });
+
+export const OperationsArtifactGenerationSchema = Type.Object({
+  artifactId: UuidSchema,
+  type: OperationalCodeSchema,
+  attempts: Type.Integer({ minimum: 0 }),
+  tokens: Type.Integer({ minimum: 0 }),
+  generatorMs: Type.Integer({ minimum: 0 }),
+  /** The generation ended on its final fallback (a textual description) instead of an artifact. */
+  fallback: Type.Boolean(),
+}, { additionalProperties: false });
+
+/** An interruption of the system: a technical problem, never a grade. */
+export const OperationsTechnicalProblemSchema = Type.Object({
+  kind: Type.Union([Type.Literal('silence_cap'), Type.Literal('roadmap_restart'), Type.Literal('roadmap_error'), Type.Literal('import_over_limit')]),
+  occurredAt: IsoDateTimeSchema,
+  /** The work item, or the Tutor turn, it interrupted. */
+  workId: UuidSchema,
+  reason: NullableCodeSchema,
+}, { additionalProperties: false });
+
+/** I12: the operations of one project as its owner reads them in the tester view (enabled and on). Metadata only: no answer, message or code. */
+export const TesterOperationsViewSchema = Type.Object({
+  latencies: Type.Array(OperationsLatencySchema),
+  providerRejections: Type.Object({ rateLimited: Type.Integer({ minimum: 0 }), quota: Type.Integer({ minimum: 0 }) }, { additionalProperties: false }),
+  jobs: Type.Array(OperationsJobSchema),
+  administrations: Type.Array(OperationsAdministrationSchema),
+  turns: Type.Array(OperationsTurnSchema),
+  artifactChecks: Type.Array(OperationsArtifactCheckSchema),
+  artifactGenerations: Type.Array(OperationsArtifactGenerationSchema),
+  technicalProblems: Type.Array(OperationsTechnicalProblemSchema),
+}, { additionalProperties: false });
+export type TesterOperationsView = Static<typeof TesterOperationsViewSchema>;
+export type OperationsJob = Static<typeof OperationsJobSchema>;
+export type OperationsAdministration = Static<typeof OperationsAdministrationSchema>;
+export type OperationsTurn = Static<typeof OperationsTurnSchema>;
+export type OperationsTechnicalProblem = Static<typeof OperationsTechnicalProblemSchema>;
+export type OperationsInvocation = Static<typeof OperationsInvocationSchema>;
+export type OperationsLatency = Static<typeof OperationsLatencySchema>;
+
 export const ChoosePretestRequestSchema = Type.Object({
   commandId: UuidV7Schema,
   choice: Type.Union([Type.Literal('start'), Type.Literal('skip'), Type.Literal('next')]),
@@ -1004,12 +1148,6 @@ export const RequestTestOutRequestSchema = Type.Object({
 export type RequestTestOutRequest = Static<typeof RequestTestOutRequestSchema>;
 
 const PretestStatusSchema = Type.Union([Type.Literal('verified_l2'), Type.Literal('presumed_known'), Type.Literal('needs_check'), Type.Literal('unassessed')]);
-const ExplainAgainOfferSchema = Type.Object({
-  label: Type.Literal('Spiegami di nuovo questo'),
-  targetId: Type.String(),
-  targetRevision: Type.String(),
-  level: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(3)]),
-}, { additionalProperties: false });
 const PretestSupportResponseSchema = Type.Object({
   evidenceId: Type.String(), targetId: Type.String(), targetRevision: Type.String(), response: Type.String(),
   verdict: Type.String(), occurredAt: IsoDateTimeSchema,
@@ -1494,9 +1632,12 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('pretest_skipped', PretestViewSchema),
   confirmedProjectEventSchema('pretest_started', PretestViewSchema),
   confirmedProjectEventSchema('pretest_question_requested', PretestViewSchema),
+  /** E20: the run goes on after an evaluation and its next trial comes after two non-pass outcomes; the view carries `explainAgain`. */
+  confirmedProjectEventSchema('pretest_explain_again_offered', PretestViewSchema),
   confirmedProjectEventSchema('pretest_concluded', PretestViewSchema),
   confirmedProjectEventSchema('test_out_started', TestOutViewSchema),
   confirmedProjectEventSchema('test_out_question_requested', TestOutViewSchema),
+  confirmedProjectEventSchema('test_out_explain_again_offered', TestOutViewSchema),
   confirmedProjectEventSchema('test_out_concluded', TestOutViewSchema),
   confirmedProjectEventSchema('exercise_clarification_requested', ExerciseViewSchema),
   confirmedProjectEventSchema('exercise_clarification_answered', ExerciseViewSchema),
@@ -1506,6 +1647,8 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('review_advanced', ReviewSessionViewSchema),
   confirmedProjectEventSchema('review_completed', ReviewSessionViewSchema),
   confirmedProjectEventSchema('review_plan_versioned', ReviewPlanVersionedDataSchema),
+  confirmedProjectEventSchema('review_reentry_recorded', ReviewReentryRecordedDataSchema),
+  confirmedProjectEventSchema('review_reentry_distributed', ReviewReentryDistributedDataSchema),
   confirmedProjectEventSchema('review_session_started', ReviewSessionSummarySchema),
   confirmedProjectEventSchema('review_continuation_started', ReviewSessionSummarySchema),
   confirmedProjectEventSchema('study_activity_recorded', StudyActivityRecordedDataSchema),
@@ -1733,6 +1876,7 @@ export type ObjectLifecycleTransition = Static<typeof ObjectLifecycleTransitionS
 export type ObjectLifecycleEvent = Static<typeof ObjectLifecycleEventSchema>;
 export type ArchiveProjectRequest = Static<typeof ArchiveProjectRequestSchema>;
 export type ProjectArchiveResponse = Static<typeof ProjectArchiveResponseSchema>;
+export type ProjectArchiveImpact = Static<typeof ProjectArchiveImpactSchema>;
 
 export type CommandReceipt = Static<typeof CommandReceiptSchema>;
 export type ProjectEventRefs = Static<typeof ProjectEventRefsSchema>;

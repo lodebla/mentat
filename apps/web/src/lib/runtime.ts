@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { PgBoss } from 'pg-boss';
-import { fixedClock, systemClock, type Clock } from '@mentat/engine';
+import type { Clock } from '@mentat/engine';
+import { instanceClock } from '../../../../packages/instance/src/clock';
 import {
   claimWorkForQueue,
+  closeOpenWorkOfArchivedProjects,
   createDatabase,
   deliveryForClaimedWork,
   exerciseEvaluationQueue,
@@ -27,6 +29,7 @@ import { processTutorTurn } from './tutor-conversation';
 import { processExerciseClarification } from './exercise-clarification';
 import { DiagnosticsExporter } from '../../../../packages/instance/src/diagnostics';
 import { readBuildInfo, type BuildInfo } from '../../../../packages/instance/src/build-info';
+import { telemetryDestination } from '../../../../packages/instance/src/telemetry';
 import { authorizeTelemetry } from './telemetry';
 
 export interface WebRuntime {
@@ -60,21 +63,6 @@ export function beginWebShutdown(): void {
       runtime.projectEventNotifications.emit('draining');
     }).catch(() => undefined);
   }
-}
-
-function configuredClock(): Clock {
-  if (process.env.MENTAT_TEST_MODE === '1' && process.env.MENTAT_TEST_NOW) {
-    return fixedClock(new Date(process.env.MENTAT_TEST_NOW));
-  }
-  return systemClock;
-}
-function configuredTelemetryDestination(): string | null {
-  const destination = process.env.MENTAT_TELEMETRY_DESTINATION?.trim() ?? '';
-  if (!destination) return null;
-  if (destination.length > 200 || /[\r\n]/.test(destination)) {
-    throw new Error('MENTAT_TELEMETRY_DESTINATION must be a short, single-line public destination label.');
-  }
-  return destination;
 }
 
 export function getRuntime(): Promise<WebRuntime> {
@@ -133,7 +121,7 @@ async function startRuntime(): Promise<WebRuntime> {
       console.error('Project event notification connection failed:', error);
     });
     const diagnostics = new DiagnosticsExporter({
-      destination: configuredTelemetryDestination(),
+      destination: telemetryDestination(),
       now: () => runtime.clock.now(),
       authorize: async (sourceId) => {
         const source = await database.pool.query<{ account_id: string }>(
@@ -151,10 +139,10 @@ async function startRuntime(): Promise<WebRuntime> {
     const runtime: WebRuntime = {
       database,
       boss,
-      clock: configuredClock(),
+      clock: instanceClock(),
       auth,
       build,
-      telemetryDestination: configuredTelemetryDestination(),
+      telemetryDestination: telemetryDestination(),
       diagnostics,
       projectEventNotifications,
       eventListener,
@@ -162,6 +150,8 @@ async function startRuntime(): Promise<WebRuntime> {
       tutorOwners: createDatabase(connectionString).pool,
     };
     diagnostics.start();
+    // Nothing of an archived project is resumed: closed first, without facts (R14).
+    await closeOpenWorkOfArchivedProjects(database.pool, runtime.clock.now());
     await dispatchAcceptedWorks(runtime);
     const turns = await database.pool.query<{ id: string; status: string }>("SELECT id, status FROM tutor_turns WHERE status IN ('accepted', 'running') ORDER BY started_at");
     for (const turn of turns.rows) {

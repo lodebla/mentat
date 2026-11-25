@@ -39,6 +39,8 @@ export const StudyActivityViewSchema = Type.Object({
 
 export const ReminderChannelSchema = Type.Union([Type.Literal('email'), Type.Literal('push')]);
 
+export const PushPermissionSchema = Type.Union([Type.Literal('default'), Type.Literal('granted'), Type.Literal('denied')]);
+
 /** `GET /api/account/reminder-preferences`: the optional review reminder, off until the learner opts in. */
 export const ReminderPreferencesViewSchema = Type.Object({
   enabled: Type.Boolean(),
@@ -48,6 +50,8 @@ export const ReminderPreferencesViewSchema = Type.Object({
   timeZone: Type.String({ minLength: 1 }),
   /** The channels this instance and account can deliver now; the learner chooses exactly one of them. */
   availableChannels: Type.Array(ReminderChannelSchema),
+  /** V08: the browser permission the learner reported and whether their own push subscription is stored. */
+  push: Type.Object({ permission: PushPermissionSchema, subscribed: Type.Boolean() }, { additionalProperties: false }),
   delivery: Type.Object({
     lastCheckedAt: Type.Union([IsoDateTime, Type.Null()]),
     state: Type.Union([Type.Literal('idle'), Type.Literal('stopped_until_study')]),
@@ -77,6 +81,35 @@ export const ReminderPreferencesReceiptSchema = Type.Object({
   }, { additionalProperties: false }),
 }, { additionalProperties: false });
 
+/** V08 `GET /api/push/configuration`: whether the instance delivers Web Push, and the VAPID key a browser subscribes with. */
+export const PushConfigurationSchema = Type.Object({
+  available: Type.Boolean(),
+  publicKey: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+}, { additionalProperties: false });
+
+/** A browser `PushSubscription` as JSON: the endpoint of its push service and the keys the payload is encrypted for. */
+export const PushSubscriptionSchema = Type.Object({
+  endpoint: Type.String({ minLength: 1, maxLength: 2048 }),
+  keys: Type.Object({
+    p256dh: Type.String({ minLength: 1, maxLength: 256, pattern: '^[A-Za-z0-9_-]+={0,2}$' }),
+    auth: Type.String({ minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_-]+={0,2}$' }),
+  }, { additionalProperties: true }),
+}, { additionalProperties: true });
+
+/** V08 `POST /api/commands/set_push_subscription`: the permission the browser reported and its subscription, or null to remove it. */
+export const SetPushSubscriptionRequestSchema = Type.Object({
+  commandId: UuidV7,
+  permission: PushPermissionSchema,
+  subscription: Type.Union([PushSubscriptionSchema, Type.Null()]),
+}, { additionalProperties: false });
+
+export const PushSubscriptionReceiptSchema = Type.Object({
+  status: Type.Literal('completed'),
+  commandId: UuidV7,
+  completedAt: IsoDateTime,
+  push: Type.Object({ permission: PushPermissionSchema, subscribed: Type.Boolean() }, { additionalProperties: false }),
+}, { additionalProperties: false });
+
 const ServiceAvailabilitySchema = Type.Object({
   available: Type.Boolean(),
   /** Why the service is off, in words for the administrator; null when it is available. */
@@ -88,11 +121,70 @@ export const AdminDiagnosticsSchema = Type.Object({
   reminders: Type.Object({ email: ServiceAvailabilitySchema, push: ServiceAvailabilitySchema }, { additionalProperties: false }),
 }, { additionalProperties: false });
 
+/** V10: the learner's «se… allora» plan, the completion of «Quando ___, faccio le review». */
+export const ReturnPlanTextSchema = Type.String({ minLength: 1, maxLength: 200 });
+
+/** V10 `GET /api/account/return-plan`: whether the box is due, the learner's choice and the saved plan. */
+export const ReturnPlanViewSchema = Type.Object({
+  /** True from the first study session, in any project, until the box is shown once or the learner chooses «Salva» or «Non ora». */
+  prompt: Type.Boolean(),
+  decision: Type.Union([Type.Literal('saved'), Type.Literal('declined'), Type.Null()]),
+  returnPlan: Type.Union([Type.Object({ text: ReturnPlanTextSchema, updatedAt: IsoDateTime }, { additionalProperties: false }), Type.Null()]),
+}, { additionalProperties: false });
+
+/** The reminder «Ricordamelo alle» sets with the plan: the same choice as `set_reminder_preferences`, applied all or nothing with it. */
+const ReminderChoiceSchema = Type.Object({
+  enabled: Type.Boolean(),
+  channel: Type.Union([ReminderChannelSchema, Type.Null()]),
+  localTime: Type.Union([LocalTime, Type.Null()]),
+  timeZone: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+}, { additionalProperties: false });
+
+/** V10 `POST /api/commands/save_return_plan`: «Salva» from the box, «Oggi» («Modifica») or the settings. */
+export const SaveReturnPlanRequestSchema = Type.Object({
+  commandId: UuidV7,
+  text: ReturnPlanTextSchema,
+  reminder: Type.Optional(ReminderChoiceSchema),
+}, { additionalProperties: false });
+
+/** V10 `POST /api/commands/decline_return_plan`: «Non ora». */
+export const DeclineReturnPlanRequestSchema = Type.Object({ commandId: UuidV7 }, { additionalProperties: false });
+
+export const ReturnPlanReceiptSchema = Type.Object({
+  status: Type.Literal('completed'),
+  commandId: UuidV7,
+  completedAt: IsoDateTime,
+  decision: Type.Union([Type.Literal('saved'), Type.Literal('declined')]),
+  /** The reminder as the command set it; null when it left the reminder alone. */
+  reminder: Type.Union([ReminderPreferencesReceiptSchema.properties.preferences, Type.Null()]),
+}, { additionalProperties: false });
+
+/** V10 `POST /api/commands/present_return_plan`: the box is on screen; its one presentation is recorded. */
+export const PresentReturnPlanRequestSchema = Type.Object({ commandId: UuidV7 }, { additionalProperties: false });
+
+export const ReturnPlanPresentationReceiptSchema = Type.Object({
+  status: Type.Literal('completed'),
+  commandId: UuidV7,
+  completedAt: IsoDateTime,
+  /** False when the box had been shown or answered already, or is not due. */
+  presented: Type.Boolean(),
+}, { additionalProperties: false });
+
 export type StudyActivityKind = Static<typeof StudyActivityKindSchema>;
 export type StudyActivityRecordedData = Static<typeof StudyActivityRecordedDataSchema>;
 export type StudyActivityView = Static<typeof StudyActivityViewSchema>;
 export type ReminderChannel = Static<typeof ReminderChannelSchema>;
 export type ReminderPreferencesView = Static<typeof ReminderPreferencesViewSchema>;
+export type ReturnPlanView = Static<typeof ReturnPlanViewSchema>;
+export type SaveReturnPlanRequest = Static<typeof SaveReturnPlanRequestSchema>;
+export type DeclineReturnPlanRequest = Static<typeof DeclineReturnPlanRequestSchema>;
+export type ReturnPlanReceipt = Static<typeof ReturnPlanReceiptSchema>;
+export type PresentReturnPlanRequest = Static<typeof PresentReturnPlanRequestSchema>;
+export type ReturnPlanPresentationReceipt = Static<typeof ReturnPlanPresentationReceiptSchema>;
 export type SetReminderPreferencesRequest = Static<typeof SetReminderPreferencesRequestSchema>;
 export type ReminderPreferencesReceipt = Static<typeof ReminderPreferencesReceiptSchema>;
 export type AdminDiagnostics = Static<typeof AdminDiagnosticsSchema>;
+export type PushPermission = Static<typeof PushPermissionSchema>;
+export type PushConfiguration = Static<typeof PushConfigurationSchema>;
+export type SetPushSubscriptionRequest = Static<typeof SetPushSubscriptionRequestSchema>;
+export type PushSubscriptionReceipt = Static<typeof PushSubscriptionReceiptSchema>;

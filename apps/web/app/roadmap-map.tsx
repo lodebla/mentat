@@ -10,6 +10,7 @@ import { ExercisePanel } from './exercise-panel';
 import { providerBusyNotice, type ProvisionalDisplay } from './provisional-state';
 import { ExercisePreparationStatus } from './exercise-preparation-status';
 import { TestOutPanel } from './assessment-panels';
+import { ReturnPlanPrompt, useReturnPlanGate } from './return-plan';
 import { ConceptCodeRefs } from './concept-code-refs';
 import { LeaveExerciseDialog } from './leave-exercise-dialog';
 
@@ -91,7 +92,7 @@ export function resumableEvaluations(snapshot: ProjectSnapshot): readonly Exerci
 
 type NextChoice = Omit<NextNodeRequest, 'commandId'>;
 
-export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose, resume, study, onStudyHandled, away, onFollow, onReview }: { away: AwayView | null; onFollow: (stale: boolean) => void; snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request', next: NextChoice | undefined, onConfirmation: (message: string) => void) => Promise<string>; resume?: { readonly exerciseId: string; readonly nonce: number } | null; study?: { readonly nodeId: string; readonly atVersion: number } | null; onStudyHandled?: () => void; onReview: (destination: { projectId: string; plan: ReviewPlanView }) => void }) {
+export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose, resume, study, onStudyHandled, open, onOpenHandled, away, onFollow, onReview }: { away: AwayView | null; onFollow: (stale: boolean) => void; snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request', next: NextChoice | undefined, onConfirmation: (message: string) => void) => Promise<string>; resume?: { readonly exerciseId: string; readonly nonce: number } | null; study?: { readonly nodeId: string; readonly atVersion: number } | null; onStudyHandled?: () => void; open?: { readonly nodeId: string } | null; onOpenHandled?: () => void; onReview: (destination: { projectId: string; plan: ReviewPlanView }) => void }) {
   const proposal = snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal : undefined;
   const active = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId;
   const initial = proposal?.concepts.find((node) => node.id === active)?.id ?? proposal?.concepts.find((node) => node.prerequisiteIds.length === 0)?.id ?? proposal?.concepts[0]?.id ?? '';
@@ -109,6 +110,8 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
   const [nextStatus, setNextStatus] = useState({ busy: false, message: '' });
   const nextCommand = useRef<NextNodeRequest>(undefined);
   const inNextChoice = view === 'next' || (origin === 'next' && (view === 'map' || (view === 'detail' && detailBack === 'map')));
+  // V10: the «se… allora» box of the study session on screen; the Tutor's first turn waits for it when it is due.
+  const returnPlan = useReturnPlanGate(client, (view === 'study' || inNextChoice) && !away ? snapshot.focus.activeSessionId ?? null : null);
   useEffect(() => { if (view !== 'project' && dialog.current && !dialog.current.open) dialog.current.showModal(); }, [view]);
   useEffect(() => { setSelected(initial); }, [initial]);
   useEffect(() => {
@@ -116,6 +119,15 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
     setResuming({ exerciseId: resume.exerciseId, back: 'project' });
     setView('resume');
   }, [resume]);
+  // I11: a node asked by its id (the «vai al nodo» of the personal dashboard) opens in its detail; an id the roadmap in force does not have opens nothing.
+  useEffect(() => {
+    if (!open || !proposal) return;
+    onOpenHandled?.();
+    if (!proposal.concepts.some((concept) => concept.id === open.nodeId)) return;
+    setSelected(open.nodeId);
+    setDetailBack('project');
+    setView('detail');
+  }, [open, onOpenHandled, proposal]);
   // The study view opens on the node the confirmed focus shows at the requested version; a different confirmed outcome drops the request.
   // A change asked from the detail keeps its outcome readable there: the study view shows it, and any later outcome of the same attempt.
   const studyOutcome = useRef<symbol | undefined>(undefined);
@@ -273,6 +285,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
         {activeTitle && <p data-testid="study-active-node">Nodo attivo: {activeTitle}</p>}
         {nextStatus.message && <p role="status">{nextStatus.message}</p>}
         <div className="roadmap-study"><section>
+          {!away && <ReturnPlanPrompt client={client} gate={returnPlan} />}
           {nextStep && <section aria-label="Passo proposto">
             <p role="status">{nextStep.kind === 'review' ? 'Hai review in scadenza nel budget di oggi.'
               : nextStep.kind === 'optional_recap' ? 'Se vuoi, puoi chiedere al Tutor un breve ripasso prima di proseguire.'
@@ -280,7 +293,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
             {nextStep.kind === 'review' && <button type="button" disabled={nextStatus.busy} onClick={() => void showReview()}>Vedi le review di oggi</button>}
             {(nextStep.kind === 'recommended_nodes' || nextStep.kind === 'choose_node') && <button type="button" disabled={nextStatus.busy} onClick={() => void requestNext()}>Scegli un nodo</button>}
           </section>}
-          <TutorConversation key={away?.sessionId ?? snapshot.focus.activeSessionId ?? ''} snapshot={snapshot} provisionals={provisionals} away={away} onFollow={onFollow} />
+          <TutorConversation key={away?.sessionId ?? snapshot.focus.activeSessionId ?? ''} snapshot={snapshot} provisionals={provisionals} away={away} onFollow={onFollow} holdStart={returnPlan.holdTutor} />
           {proposal.targets.filter((target) => target.conceptId === active).map((target) => <div key={target.id}>{([1, 2, 3] as const).map((level) => <ExercisePreparationStatus key={level} snapshot={snapshot} targetId={target.id} level={level} client={client} onReload={onReload} />)}</div>)}
           <RoadmapPatchCard snapshot={snapshot} client={client} onReload={onReload} />
           <button type="button" onClick={() => openMap('study')}>Percorso</button>

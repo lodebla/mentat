@@ -48,6 +48,7 @@ const originHosts: string[] = [];
 const dnsNames: string[] = [];
 let seriesCsv = FIRST_CSV;
 let redirectToOtherSite = false;
+let holdSeries: Promise<void> | undefined;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -126,11 +127,12 @@ dns.on('message', (query, remote) => {
   dns.send(Buffer.concat([header, query.subarray(12, offset + 5), ...answers]), remote.port, remote.address);
 });
 
-function serveOrigin(request: IncomingMessage, response: ServerResponse): void {
+async function serveOrigin(request: IncomingMessage, response: ServerResponse): Promise<void> {
   const host = (request.headers.host ?? '').toLowerCase();
   originHosts.push(host);
   request.resume();
   if (host === 'data.example.test' && request.url === '/serie.csv') {
+    await holdSeries;
     if (redirectToOtherSite) response.writeHead(302, { location: 'https://other.example.test/serie.csv' }).end();
     else response.writeHead(200, { 'content-type': 'text/csv' }).end(seriesCsv);
   } else {
@@ -249,7 +251,8 @@ describe('T22: policy of the instance, persisted data and erasure', () => {
     expect(after).toEqual(before);
     expect(after).not.toHaveProperty('dataSource');
     expect(after).not.toHaveProperty('refresh');
-    expect((await client.getProjectEventHistory(projectId)).events.map((event) => event.eventId)).toEqual(history.events.map((event) => event.eventId));
+    // Events written before the upgrade are all still there, in order (asynchronous work may append more meanwhile).
+    expect((await client.getProjectEventHistory(projectId)).events.map((event) => event.eventId).slice(0, history.events.length)).toEqual(history.events.map((event) => event.eventId));
     expect(await client.getArtifactVersion(projectId, after!.artifactId, 1)).toMatchObject({ artifactVersion: 1, type: 'diagram', source: DIAGRAM.source, semanticSummary: DIAGRAM.semanticSummary });
     await expect(client.getArtifactVersion(projectId, after!.artifactId, 2)).rejects.toMatchObject({ status: 404 });
     await expect(client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: after!.artifactId, version: 1, kind: 'displayed' }))
@@ -280,6 +283,79 @@ describe('T22: policy of the instance, persisted data and erasure', () => {
     expect(staticArtifacts(await client.getProject(projectId)).find(({ artifactId }) => artifactId === allowed!.artifactId)).toMatchObject({ artifactVersion: 1, semanticSummary: 'Una barra a 7171.' });
     expect(originHosts).not.toContain('other.example.test');
   }, 180_000);
+
+  // FIXT22 F1: a chart born in session A, reused and refreshed from session B. The refresh events carry the conversation they
+  // were read from under that session, so erasing B leaves nothing of B's messages anywhere in the project.
+  it('keeps the conversation of the session that refreshes a reused chart under that session, and erases it with it', async () => {
+    const { projectId, sessionId: first } = await startStudy('Riuso e aggiornamento');
+    seriesCsv = FIRST_CSV;
+    artifactOutputs.set('Serie da riusare', [chartOutput('https://data.example.test/serie.csv', 'Barra riusata, prima versione.')]);
+    const [chart] = await showArtifacts(projectId, first, 'Ecco la serie da riusare.', [{ type: 'chart', goal: 'Serie da riusare' }]);
+    expect(chart).toMatchObject({ status: 'ready', artifactVersion: 1 });
+
+    const second = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 1, nodeId: 'node-a' })).refs.sessionId!;
+    expect(second).not.toBe(first);
+    const privateText = 'Testo riservato della seconda sessione 5150';
+    const start = tutorRequests;
+    tutorScripts.push({ name: 'list_artifacts', args: { conceptId: 'node-a' } }, { name: 'artifact', args: {
+      conceptId: 'node-a', intent: 'Riusare la serie', presentation: { message: 'Ecco di nuovo la serie.' }, artifact: { artifactId: chart!.artifactId, version: 1 } } });
+    await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId: second, expectedActivationVersion: 2, text: privateText });
+    await expect.poll(() => tutorRequests - start, { timeout: 30_000 }).toBe(2);
+    await expect.poll(async () => byMessage(await client.getProject(projectId), 'Ecco di nuovo la serie.').map(({ artifactId }) => artifactId), { timeout: 30_000 })
+      .toEqual([chart!.artifactId]);
+
+    seriesCsv = SECOND_CSV;
+    summaries.push('Barra riusata, seconda versione.');
+    expect(await refreshAndWait(projectId, chart!.artifactId)).toMatchObject({ status: 'updated' });
+    // No event filed under session A, where the chart was born, carries what was written in session B.
+    const before = createDatabase(environment.databaseUrl);
+    try {
+      expect((await before.pool.query<{ session_id: string | null; event_type: string }>(
+        'SELECT session_id, event_type FROM project_events WHERE project_id=$1 AND session_id=$2 AND data::text LIKE $3',
+        [projectId, first, `%${privateText}%`])).rows).toEqual([]);
+    } finally { await before.pool.end(); }
+    expect(await environment.runCli(['erase', '--session', second])).toBe('Session erased.');
+
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      const tables = (await database.pool.query<{ table_name: string }>(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'")).rows.map(({ table_name }) => table_name);
+      const holding: string[] = [];
+      for (const table of tables) {
+        const found = await database.pool.query(`SELECT 1 FROM "${table}" t WHERE t::text LIKE $1 LIMIT 1`, [`%${privateText}%`]);
+        if (found.rowCount) holding.push(table);
+      }
+      expect(holding).toEqual([]);
+    } finally { await database.pool.end(); }
+    // The chart stays in its own session, at the version the refresh published.
+    expect((await client.getArtifactVersion(projectId, chart!.artifactId, 2)).semanticSummary).toBe('Barra riusata, seconda versione.');
+  }, 240_000);
+
+  // FIXT22 F3: a chart reported while its data is being refreshed is not shown or reused any more: no new version is published.
+  it('does not publish a refresh on a chart reported while the refresh was running', async () => {
+    const { projectId, sessionId } = await startStudy('Segnalato durante l’aggiornamento');
+    seriesCsv = FIRST_CSV;
+    artifactOutputs.set('Serie da segnalare', [chartOutput('https://data.example.test/serie.csv', 'Barra segnalata, prima versione.')]);
+    const [chart] = await showArtifacts(projectId, sessionId, 'Ecco la serie da segnalare.', [{ type: 'chart', goal: 'Serie da segnalare' }]);
+    let release!: () => void;
+    holdSeries = new Promise((resolve) => { release = resolve; });
+    seriesCsv = SECOND_CSV;
+    summaries.push('Barra segnalata, seconda versione.');
+    try {
+      const receipt = await client.refreshArtifactData(projectId, { commandId: newCommandId(), artifactId: chart!.artifactId });
+      await expect.poll(async () => staticArtifacts(await client.getProject(projectId)).find(({ artifactId }) => artifactId === chart!.artifactId)?.refresh,
+        { timeout: 30_000 }).toMatchObject({ workId: receipt.workId, status: 'running' });
+      await client.recordArtifactInteraction(projectId, { commandId: newCommandId(), artifactId: chart!.artifactId, version: 1, kind: 'report', value: { reason: 'wrong' } });
+    } finally { release(); holdSeries = undefined; }
+    const database = createDatabase(environment.databaseUrl);
+    try {
+      await expect.poll(async () => (await database.pool.query<{ status: string }>(
+        "SELECT status FROM artifact_data_refreshes WHERE artifact_id=$1 AND status NOT IN ('accepted','running')", [chart!.artifactId])).rows[0]?.status, { timeout: 30_000 }).toBe('failed');
+      expect((await database.pool.query('SELECT content_version, semantic_summary FROM static_artifacts WHERE id=$1', [chart!.artifactId])).rows[0])
+        .toEqual({ content_version: 1, semantic_summary: 'Barra segnalata, prima versione.' });
+      expect((await database.pool.query('SELECT count(*)::int AS n FROM static_artifact_versions WHERE artifact_id=$1', [chart!.artifactId])).rows[0]).toEqual({ n: 0 });
+    } finally { await database.pool.end(); }
+  }, 240_000);
 
   it('erases versions and downloaded copies with their session, and with the account', async () => {
     const database = createDatabase(environment.databaseUrl);

@@ -34,6 +34,7 @@ describe('classifyProviderAttempt', () => {
     [{ kind: 'stopped_by_mentat', reason: 'cancelled' }, 'failed', true, undefined],
     [{ kind: 'interrupted_after_send' }, 'failed', true, undefined],
     [{ kind: 'sending_without_response' }, 'uncertain', true, undefined],
+    [{ kind: 'connection_lost_before_response' }, 'uncertain', true, undefined],
     [{ kind: 'output_received' }, 'received', true, undefined],
   ])('classifies %j as %s', (observation, expectedClass, consumes, unavailability) => {
     const result = classifyProviderAttempt(observation);
@@ -130,6 +131,15 @@ describe('decideNextInvocation', () => {
   it('never repeats a Tutor turn automatically after an uncertain invocation', () => {
     expect(decideNextInvocation('tutor', [uncertain])).toEqual({ action: 'stop', reason: 'interrupted' });
     expect(decideNextInvocation('tutor', [refused, uncertain])).toEqual({ action: 'stop', reason: 'interrupted' });
+  });
+
+  it('repeats once a Tutor turn whose connection fell before any response, observed as uncertain (I12), as it did before', () => {
+    const lost: CycleAttempt = { class: 'uncertain', cause: 'provider_fault' };
+    expect(classifyProviderAttempt({ kind: 'connection_lost_before_response' })).toMatchObject({ class: 'uncertain', cause: 'provider_fault' });
+    expect(decideNextInvocation('tutor', [lost])).toEqual({ action: 'send', reason: 'repetition' });
+    expect(decideNextInvocation('tutor', [lost, lost])).toEqual({ action: 'stop', reason: 'limit_reached' });
+    expect(decideNextInvocation('tutor', [fault, lost])).toEqual({ action: 'stop', reason: 'limit_reached' });
+    expect(decideNextInvocation('continuity_summary', [lost])).toEqual({ action: 'send', reason: 'repetition' });
   });
 });
 

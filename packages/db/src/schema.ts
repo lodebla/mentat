@@ -188,6 +188,7 @@ export const telemetryDecisions = pgTable(
     destination: text('destination'),
     informationVersion: text('information_version').notNull(),
     decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'date' }).notNull(),
+    contentSeq: bigint('content_seq', { mode: 'number' }).notNull(),
   },
   (table) => [
     check('telemetry_decisions_scope_check', sql`${table.scope} in ('instance', 'account')`),
@@ -526,6 +527,7 @@ export const repositoryImports = pgTable(
     workId: uuid('work_id').notNull().unique().references(() => workItems.id, { onDelete: 'cascade' }),
     url: text('url').notNull(),
     private: boolean('private').notNull().default(false),
+    isPrivate: boolean('is_private').notNull().default(false),
     reference: text('reference'),
     status: text('status').notNull(),
     redirectUrl: text('redirect_url'),
@@ -686,6 +688,7 @@ export const providerAttempts = pgTable(
     retryAfterMs: integer('retry_after_ms'),
     requestCapabilities: jsonb('request_capabilities').$type<{ strictTools: boolean; parallelToolCallsDisabled: boolean }>(),
     errorMessage: text('error_message'),
+    stopReason: text('stop_reason'),
     rawOutput: jsonb('raw_output').$type<Record<string, unknown>>(),
     tokenUsage: jsonb('token_usage').$type<Record<string, number>>(),
     costUsd: numeric('cost_usd'),
@@ -943,6 +946,7 @@ export const reviews = pgTable('reviews', {
   uniqueIndex('reviews_one_continuation_per_parent').on(table.parentReviewId).where(sql`${table.mode} = 'voluntary'`),
   index('reviews_account_day_idx').on(table.accountId, table.planDay),
   index('reviews_session_idx').on(table.sessionId),
+  index('reviews_project_day_live').on(table.projectId, table.planDay).where(sql`${table.mode} = 'ordinary' and ${table.status} <> 'superseded'`),
 ]);
 
 export const targetMemoryStates = pgTable('target_memory_states', {

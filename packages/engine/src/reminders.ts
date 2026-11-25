@@ -31,7 +31,10 @@ export interface ReminderInput {
   readonly dueReviewCount: number;
   /** Instants of the reminders the channel confirmed, any order. */
   readonly sentAt: readonly Date[];
-  /** Instants of the reminders handed to the channel whose outcome is unknown: they spend the day's slot, never count as unanswered. */
+  /**
+   * Instants of the reminders handed to the channel whose outcome is unknown, or that the channel refused for a reason a retry the same
+   * day cannot fix: they spend the day's slot, never count as unanswered.
+   */
   readonly inFlightAt: readonly Date[];
   /** The latest handover that certainly failed, if any. */
   readonly lastFailedAt: Date | undefined;
@@ -90,8 +93,13 @@ export function decideReminder(input: ReminderInput, now: Date, limits: Reminder
   return { send: true, channel: input.channel, localDate: local.date };
 }
 
+/** V10: the learner's plan is the completion of «Quando ___, faccio le review»; this is the whole sentence, as reminders and «Oggi» show it. */
+export function returnPlanSentence(text: string): string {
+  return `Quando ${text}, faccio le review`;
+}
+
 export interface ReminderMessageInput {
-  /** The learner's «se… allora» plan, repeated verbatim when saved; null otherwise. */
+  /** The learner's «se… allora» plan as a whole sentence (`returnPlanSentence`), repeated verbatim when saved; null otherwise. */
   readonly returnPlan: string | null;
   /** Where the instance is reachable, when configured. */
   readonly appUrl: string | null;

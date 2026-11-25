@@ -5,7 +5,9 @@ import {
   configurationVerificationView,
   declaredVerificationConsumption,
   invocationEliminatoryFailure,
+  nextReferenceRun,
   nextScenarioRun,
+  REFERENCE_RUN_PREFIX,
   REVIEWER_SCENARIOS,
   evaluateReviewerScenario,
   roleBlockedReason,
@@ -14,6 +16,7 @@ import {
   type ScenarioRunRecord,
 } from './role-verification';
 import { SOLVER_FEEDBACK_TOOL } from './solver-tool';
+import { applyModelVerificationPayloadPolicy } from './provider-policy';
 
 function runs(role: 'tutor' | 'reviewer' | 'solver', status: (scenarioId: string, run: number) => ScenarioRunRecord['status'], eliminatory: string | null = null): ScenarioRunRecord[] {
   return scenarioIds(role).flatMap((scenarioId) => [1, 2, 3].map((run) => {
@@ -57,7 +60,7 @@ describe('role verification suites', () => {
   });
 
   it('judges the eliminatory requirements of each received response', () => {
-    const base = { capabilities: allowed, firstTokenMs: 10, message: solverMessage(feedback), tools: [SOLVER_FEEDBACK_TOOL], reasoningSummaryExpected: false, reasoningSummaryObserved: false };
+    const base = { role: 'tutor' as const, capabilities: allowed, firstTokenMs: 10, message: solverMessage(feedback), tools: [SOLVER_FEEDBACK_TOOL], reasoningSummaryExpected: false, reasoningSummaryObserved: false };
     expect(invocationEliminatoryFailure(base)).toBeNull();
     expect(invocationEliminatoryFailure({ ...base, capabilities: { ...allowed, strictTools: false } })).toBe('strict_tools');
     expect(invocationEliminatoryFailure({ ...base, capabilities: { ...allowed, parallelToolCallsDisabled: false } })).toBe('parallel_tool_calls');
@@ -109,5 +112,32 @@ describe('role verification suites', () => {
     expect(configurationVerificationView('solver', 'experimental', null)).toMatchObject({ reverificationRequired: true, warning: expect.any(String), blockedReason: null });
     expect(configurationVerificationView('tutor', 'limited', { classification: 'limited', failedScenarios: ['file_read'], blockedReason: null }))
       .toMatchObject({ warning: expect.stringContaining('file_read'), failedScenarios: ['file_read'] });
+  });
+
+  it('does not make strict tools eliminatory for the solver, which the spec leaves out (Anthropic has no strict mode)', () => {
+    const { capabilities } = applyModelVerificationPayloadPolicy({ tools: [{ name: SOLVER_FEEDBACK_TOOL.name }] }, 'anthropic-messages', 'solver');
+    expect(capabilities).toEqual({ strictTools: false, parallelToolCallsDisabled: true });
+    const base = { capabilities, firstTokenMs: 10, message: solverMessage(feedback), tools: [SOLVER_FEEDBACK_TOOL], reasoningSummaryExpected: false, reasoningSummaryObserved: false };
+    expect(invocationEliminatoryFailure({ ...base, role: 'solver' })).toBeNull();
+    // Arguments outside the schema make the scenario fail, not the role unsuitable.
+    expect(invocationEliminatoryFailure({ ...base, role: 'solver', message: solverMessage({ answer: 'LEFT JOIN' }) })).toBeNull();
+    // The mandatory call stays eliminatory for the solver; strict stays eliminatory for Tutor and Reviewer.
+    expect(invocationEliminatoryFailure({ ...base, role: 'solver', message: { role: 'assistant', content: [{ type: 'text', text: 'LEFT JOIN' }] } })).toBe('mandatory_tool_call');
+    expect(invocationEliminatoryFailure({ ...base, role: 'reviewer' })).toBe('strict_tools');
+  });
+  it('keeps the reference cases apart from the author checks and grades each case once, repeating only unevaluable runs (I15)', () => {
+    const author = runs('reviewer', () => 'passed');
+    // An eliminatory failure on a reference case never classifies the role.
+    const reference = { scenarioId: `${REFERENCE_RUN_PREFIX}case-1`, status: 'failed' as const, eliminatoryFailure: 'strict_tools' };
+    expect(classifySuite('reviewer', [...author, reference])).toEqual({ classification: 'suitable', failedScenarios: [], blockedReason: null });
+    const unevaluable = { scenarioId: `${REFERENCE_RUN_PREFIX}case-2`, status: 'unevaluable' as const, eliminatoryFailure: null };
+    expect(nextReferenceRun(['case-1', 'case-2'], new Set(['case-1']), [unevaluable, unevaluable])).toEqual({ kind: 'run', caseId: 'case-2' });
+    expect(nextReferenceRun(['case-1', 'case-2'], new Set(['case-1']), [unevaluable, unevaluable, unevaluable])).toEqual({ kind: 'exhausted', caseId: 'case-2' });
+    expect(nextReferenceRun(['case-1', 'case-2'], new Set(['case-1', 'case-2']), [])).toEqual({ kind: 'complete' });
+    // The receipt declares the cases and their ceiling of invocations; other roles never have one.
+    const without = declaredVerificationConsumption('reviewer');
+    expect(without).not.toHaveProperty('referenceCases');
+    expect(declaredVerificationConsumption('reviewer', 7)).toEqual({ ...without, maxInvocations: without.maxInvocations + 21, referenceCases: 7 });
+    expect(declaredVerificationConsumption('solver', 7)).toEqual(declaredVerificationConsumption('solver'));
   });
 });

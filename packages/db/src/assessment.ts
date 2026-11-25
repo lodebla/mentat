@@ -3,8 +3,9 @@ import type { Pool, PoolClient } from 'pg';
 import type { ExerciseItem } from '@mentat/engine';
 import { EXERCISE_CONTESTED_MESSAGE, EXERCISE_FAILURE_MESSAGE, EXERCISE_RETRY_LABEL, type ExerciseSelectionRecord } from '@mentat/contract';
 import { getCurrentProviderDisclosure, isProviderDisclosureAcknowledged } from './provider-disclosures';
-import { readObjectLifecycleEvent } from './object-lifecycle';
+import { isProjectArchived, projectArchivedConflict } from './object-lifecycle';
 import { recordStudyActivity } from './study-activity';
+import { readContestationReferenceStatus } from './reference-cases';
 
 /**
  * Transactional contracts for evaluative work.
@@ -96,14 +97,9 @@ export async function runCommand(
       await client.query('ROLLBACK');
       return { kind: 'not_found' };
     }
-    const lifecycle = await readObjectLifecycleEvent(client, {
-      projectId: input.projectId,
-      objectType: 'project',
-      objectId: input.projectId,
-    });
-    if (lifecycle?.transition === 'archived') {
+    if (await isProjectArchived(client, input.projectId)) {
       await client.query('ROLLBACK');
-      return { kind: 'not_found' };
+      return projectArchivedConflict(input.projectId);
     }
 
     const prior = await client.query<{
@@ -130,6 +126,12 @@ export async function runCommand(
       return previous.receipt.status === 'completed'
         ? { kind: 'completed', receipt: previous.receipt, queueWorkId }
         : { kind: 'accepted', receipt: previous.receipt, queueWorkId };
+    }
+    // One commandId is one command of the learner: a command of no project (V03, set_review_duration) may hold it already.
+    const learnerCommand = await client.query('SELECT 1 FROM learner_commands WHERE account_id = $1 AND command_id = $2', [input.accountId, input.commandId]);
+    if (learnerCommand.rowCount) {
+      await client.query('ROLLBACK');
+      return { kind: 'command_id_reused' };
     }
 
     const outcome = await body(scope);
@@ -331,7 +333,7 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
   const evidence = await client.query<{
     id: string; outcome: string; criteria: unknown; detail: unknown; recall_outcome: string | null; fsrs_rating: number | null;
     recall_rule_version: string | null; scheduler_policy_version: string | null; engine_version: string;
-    closed_scorer_version: string | null; reviewer_version: string | null; after_clarification: boolean; created_at: Date;
+    closed_scorer_version: string | null; reviewer_version: string | null; after_clarification: boolean; created_at: Date; snapshot_id: string | null;
   }>('SELECT * FROM exercise_evidences WHERE exercise_id = $1', [row.id]);
   const stored = evidence.rows[0];
   if (!stored) throw new Error('An evaluated exercise has no evidence.');
@@ -343,14 +345,15 @@ export async function buildExerciseView(client: Queryable, exerciseId: string): 
   const away = row.session_id ? await client.query(
     'SELECT 1 FROM tutor_resumptions WHERE session_id = $1 AND suspended_at <= $2 AND $2 <= resumed_at', [row.session_id, stored.created_at]) : { rowCount: 0 };
   return { ...submitted, phase: 'evaluated', solution: row.item, ...(away.rowCount ? { arrivedWhileAway: true } : {}),
-    ...(contested ? { contestation: { eventId: contested.event_id, contestedAt: contested.contested_at.toISOString(), reason: contested.reason, message: EXERCISE_CONTESTED_MESSAGE } } : {}),
+    ...(contested ? { contestation: { eventId: contested.event_id, contestedAt: contested.contested_at.toISOString(), reason: contested.reason, message: EXERCISE_CONTESTED_MESSAGE,
+      referenceStatus: await readContestationReferenceStatus(client, stored.id) } } : {}),
     ...(memory?.learning ? { learning: memory.learning } : {}),
     ...(memory ? { memory: memory.memory, memorySnapshot: { eventId: memory.event_id, seq: memory.event_seq, memory: memory.memory, policy: memory.policy } } : {}),
     evidence: { evidenceId: stored.id, outcome: stored.outcome, criteria: stored.criteria, detail: stored.detail,
       recallOutcome: stored.recall_outcome, fsrsRating: stored.fsrs_rating, recallRuleVersion: stored.recall_rule_version,
       schedulerPolicyVersion: stored.scheduler_policy_version, engineVersion: stored.engine_version,
       closedScorerVersion: stored.closed_scorer_version, reviewerVersion: stored.reviewer_version,
-      afterClarification: stored.after_clarification,
+      afterClarification: stored.after_clarification, ...(stored.snapshot_id ? { snapshotId: stored.snapshot_id } : {}),
       label: row.answer.kind === 'dont_know' ? dontKnowLabel : ({ pass: 'Corretta', partial: 'In parte', fail: 'Errata' } as Record<string, string>)[stored.outcome],
       ...(stored.after_clarification ? { note: afterClarificationNote } : {}) } };
 }

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AcceptedReceipt, RefreshArtifactDataRequest } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, readConversation, readObjectLifecycleEvent } from '@mentat/db';
-import { errorResponse, jsonResponse } from './http';
+import { appendProjectEvent, canonicalJson, isProjectArchived, readConversation } from '@mentat/db';
+import { errorResponse, jsonResponse, projectArchivedResponse } from './http';
 import { enqueueWork, type WebRuntime } from './runtime';
 
 export const artifactDataRefreshWorkType = 'refresh_artifact_data';
@@ -35,10 +35,13 @@ export async function acceptArtifactDataRefresh(runtime: WebRuntime, accountId: 
     }
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [JSON.stringify([accountId, input.commandId])]);
     const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [projectId, accountId]);
-    const lifecycle = project.rowCount ? await readObjectLifecycleEvent(client, { projectId, objectType: 'project', objectId: projectId }) : null;
-    if (!project.rowCount || lifecycle?.transition === 'archived') {
+    if (!project.rowCount) {
       await client.query('ROLLBACK');
       return errorResponse('not_found', 'Project not found.', 404);
+    }
+    if (await isProjectArchived(client, projectId)) {
+      await client.query('ROLLBACK');
+      return projectArchivedResponse(projectId);
     }
     const previous = (await client.query<{ command_type: string; payload: Record<string, unknown>; project_id: string; receipt: AcceptedReceipt; work_id: string; work_status: string | null; queued_at: Date | null }>(
       `SELECT c.command_type, c.payload, c.project_id, c.receipt, c.work_id, w.status AS work_status, w.queued_at
@@ -71,7 +74,10 @@ export async function acceptArtifactDataRefresh(runtime: WebRuntime, accountId: 
         return conflict('The data of this chart is already being refreshed.', 'artifact_refresh_in_progress', active.work_id);
       }
       workId = randomUUID();
-      const refs = { projectId, sessionId: artifact.session_id, artifactId: input.artifactId, workId };
+      // The event carries the conversation the learner is looking at, so it is filed under that session, not under the session the
+      // chart was born in: a reused chart refreshed from another session must not copy that session's messages into the chart's own.
+      const sessionId = (await client.query<{ id: string }>("SELECT id FROM learning_sessions WHERE project_id = $1 AND status = 'active'", [projectId])).rows[0]?.id ?? null;
+      const refs = { projectId, ...(sessionId ? { sessionId } : {}), artifactId: input.artifactId, workId };
       await client.query(
         `INSERT INTO work_items (id, account_id, command_id, project_id, work_type, status, accepted_seq, accepted_at)
          VALUES ($1, $2, $3, $4, $5, 'accepted', (SELECT COALESCE(max(seq), 0) + 1 FROM project_events WHERE project_id = $4), $6)`,
@@ -79,8 +85,8 @@ export async function acceptArtifactDataRefresh(runtime: WebRuntime, accountId: 
       await client.query(
         `INSERT INTO artifact_data_refreshes (work_id, artifact_id, project_id, status, from_version, accepted_at) VALUES ($1, $2, $3, 'accepted', $4, $5)`,
         [workId, input.artifactId, projectId, artifact.content_version, now]);
-      const event = await appendProjectEvent(client, { projectId, sessionId: artifact.session_id, type: 'conversation_updated', now, causedBy: input.commandId,
-        refs, data: await readConversation(client, projectId) });
+      const event = await appendProjectEvent(client, { projectId, sessionId, type: 'conversation_updated', now, causedBy: input.commandId,
+        refs, data: await readConversation(client, projectId, sessionId ?? undefined) });
       receipt = { status: 'accepted', commandId: input.commandId, workId, projectId, refs, seq: event.seq, acceptedAt: now.toISOString() };
       await client.query(
         `INSERT INTO commands (account_id, command_id, command_type, payload, project_id, work_id, seq, receipt, accepted_at)

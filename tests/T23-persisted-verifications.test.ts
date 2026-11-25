@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ModelConfigurationList } from '../packages/contract/src/index';
 import { createDatabase } from '../packages/db/src/index';
@@ -27,8 +28,8 @@ describe('T23 role verification on data stored before it', () => {
     const at = environment.clock.now();
     const verifications: Record<string, string> = {};
     try {
-      for (const [role, status, roleStatus] of [['tutor', 'passed', 'verified'], ['reviewer', 'unsuitable', 'unsuitable'], ['solver', null, 'experimental']] as const) {
-        const config = { tutor: 'a', reviewer: 'b', solver: 'c' }[role].repeat(64);
+      for (const [role, status, roleStatus] of [['tutor', 'passed', 'verified'], ['reviewer', 'unsuitable', 'unsuitable'], ['solver', null, 'experimental'], ['artifact_generator', 'passed', 'verified']] as const) {
+        const config = { tutor: 'a', reviewer: 'b', solver: 'c', artifact_generator: 'd' }[role].repeat(64);
         await database.pool.query(
           `INSERT INTO model_configurations (model_config_id, role, provider, api, access_mode, model, parameters, prompt_version, pi_ai_version, created_at)
            VALUES ($1, $2, 'openai-compatible', 'openai-completions', 'local', 'old-model', '{}', 'provider-verification-v1', '1', $3)`,
@@ -54,13 +55,17 @@ describe('T23 role verification on data stored before it', () => {
           [randomUUID(), id, work, cycle, config, role, at],
         );
       }
+      // FIXT23: what migration 0050 does to the rows an instance had before T23 (here inserted after the migrations ran).
+      await database.pool.query(await readFile(new URL('../packages/db/migrations/0050_FIXT23_reverify_suite_roles.sql', import.meta.url), 'utf8'));
     } finally {
       await database.pool.end();
     }
 
     const list = JSON.parse(await environment.runCli(['models', 'list'])) as ModelConfigurationList;
     const byRole = Object.fromEntries(list.map((entry) => [entry.role, entry]));
-    expect(byRole.tutor).toMatchObject({ verificationStatus: 'verified', reverificationRequired: false, warning: null, blockedReason: null, failedScenarios: [] });
+    // A Tutor verified by the single technical check never ran its suite: experimental again, same configuration, usable.
+    expect(byRole.tutor).toMatchObject({ modelConfigId: 'a'.repeat(64), verificationStatus: 'experimental', reverificationRequired: true, warning: expect.any(String), blockedReason: null, failedScenarios: [] });
+    expect(byRole.artifact_generator).toMatchObject({ verificationStatus: 'verified', reverificationRequired: false, warning: null });
     expect(byRole.reviewer).toMatchObject({ verificationStatus: 'unsuitable', blockedReason: expect.stringMatching(/Reviewer non è adatto/) });
     expect(byRole.solver).toMatchObject({ verificationStatus: 'experimental', reverificationRequired: true, warning: expect.any(String) });
 

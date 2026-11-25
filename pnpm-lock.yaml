@@ -77,6 +77,9 @@ importers:
       '@mentat/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@mentat/egress':
+        specifier: workspace:*
+        version: link:../../packages/egress
       '@mentat/engine':
         specifier: workspace:*
         version: link:../../packages/engine

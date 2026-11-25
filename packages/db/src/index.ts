@@ -43,6 +43,7 @@ export * from './exercise-clarifications';
 export * from './exercise-preparations';
 export * from './exercise-retirement';
 export * from './evaluation-contestation';
+export * from './reference-cases';
 export * from './assessment-runs';
 export * from './learning-sessions';
 export * from './review-offers';
@@ -50,8 +51,11 @@ export * from './review-plan';
 export * from './review-sessions';
 export * from './study-activity';
 export * from './reminders';
+export * from './return-plans';
+export * from './push-configuration';
 export { calculateProjectLearning, persistProjectLearning } from './learning-progress';
 export * from './progress-reading';
+export * from './personal-dashboard';
 export * from './session-costs';
 export { recordRevisionMemory } from './revision-memory';
 export { renewCodeLinkedRevisions } from './repository-update';
@@ -74,6 +78,7 @@ export * from './history-tools';
 export * from './tester-elo';
 export * from './tester-selection';
 export * from './tester-pool';
+export * from './tester-operations';
 
 /** Queue that delivers a work item of this type; one place decides it for the web and the worker. */
 export function queueForWorkType(workType: string): string {
@@ -106,3 +111,5 @@ export async function deliveryForClaimedWork(client: Pick<PoolClient, 'query'>, 
 }
 export * from './attachment-archive';
 export * from './attachment-erasure';
+export * from './content-telemetry';
+export * from './quality-telemetry';
