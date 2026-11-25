@@ -2,6 +2,14 @@ import { Value } from '@sinclair/typebox/value';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import {
   InstanceCapabilitiesSchema,
+  DataExportReceiptSchema,
+  type DataExportReceipt,
+  DataExportViewSchema,
+  type DataExportView,
+  AccountNotificationSchema,
+  type AccountNotification,
+  RequestDataExportSchema,
+  type RequestDataExport,
   type InstanceCapabilities,
   AdminDiagnosticsSchema,
   type AdminDiagnostics,
@@ -969,6 +977,22 @@ export class MentatClient {
   async setPushSubscription(input: SetPushSubscriptionRequest): Promise<PushSubscriptionReceipt> {
     if (!Value.Check(SetPushSubscriptionRequestSchema, input)) throw new TypeError('Invalid set-push-subscription command.');
     return this.request('/api/commands/set_push_subscription', { method: 'POST', body: JSON.stringify(input) }, PushSubscriptionReceiptSchema);
+  }
+
+  /** F22 «Esporta i miei dati»: a background export of the account; 409 `export_already_active` while another one is at work. */
+  async requestDataExport(input: RequestDataExport): Promise<DataExportReceipt> {
+    if (!Value.Check(RequestDataExportSchema, input)) throw new TypeError('Invalid request-data-export command.');
+    return this.request('/api/commands/request_data_export', { method: 'POST', body: JSON.stringify(input) }, DataExportReceiptSchema);
+  }
+
+  /** F22: the account's latest export, or null. */
+  async getDataExport(): Promise<DataExportView | null> {
+    return this.request('/api/account/data-export', { method: 'GET' }, Type.Union([DataExportViewSchema, Type.Null()]));
+  }
+
+  /** F22: the account's in-app notifications. */
+  async getAccountNotifications(): Promise<readonly AccountNotification[]> {
+    return this.request('/api/account/notifications', { method: 'GET' }, Type.Array(AccountNotificationSchema));
   }
 
   /** V06 Diagnostica: the optional services of the instance (administrator only). */
