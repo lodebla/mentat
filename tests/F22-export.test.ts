@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
-import { Pool } from 'pg';
+import { createDatabase } from '../packages/db/src/index';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -20,7 +20,7 @@ const PLAN_B = 'spengo il telefono f22-int';
 const COPY_TEXT = 'copia telemetrica di Ada f22-int';
 
 let environment: TestEnvironment | undefined;
-let pool: Pool | undefined;
+let pool: ReturnType<typeof createDatabase>['pool'] | undefined;
 
 afterEach(async () => {
   await pool?.end();
@@ -77,7 +77,7 @@ async function view(jar: Jar): Promise<ExportView> {
 describe('F22 export: the archive on the disk, telemetry copies left out, withdrawn by an erasure', () => {
   it('writes the archive to the export directory without telemetry copies or pseudonyms, and erases the file when an erasure withdraws it', async () => {
     environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true, clock: { now: () => NOW } });
-    pool = new Pool({ connectionString: environment.databaseUrl, max: 2 });
+    pool = createDatabase(environment.databaseUrl).pool;
     const adminJar: Jar = { cookie: '' };
     const admin = new MentatClient({ baseUrl: environment.baseUrl!, fetch: fetchWith(adminJar) });
     await admin.bootstrap({ code: await createBootstrapCode(environment), email: 'f22-int-admin@example.test', password: PASSWORD, birthYear: 1980 });
