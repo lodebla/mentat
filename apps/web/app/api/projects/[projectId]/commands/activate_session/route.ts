@@ -27,8 +27,9 @@ export async function POST(
     const refs = outcome.kind === 'completed' ? outcome.receipt.refs : null;
     const suspendedSessionId = typeof refs === 'object' && refs !== null && 'previousSessionId' in refs && typeof refs.previousSessionId === 'string' ? refs.previousSessionId : undefined;
     if (suspendedSessionId) {
-      settleContinuity({ pool: state.database.pool, vault: state.vault, now: () => state.clock.now(), accountId, projectId, sessionId: suspendedSessionId })
-        .catch((error: unknown) => console.error('Could not write the continuity summary:', error));
+      const { signal } = state.backgroundWork;
+      settleContinuity({ pool: state.database.pool, vault: state.vault, now: () => state.clock.now(), signal, accountId, projectId, sessionId: suspendedSessionId })
+        .catch((error: unknown) => { if (!signal.aborted) console.error('Could not write the continuity summary:', error); });
     }
     return outcome;
   });

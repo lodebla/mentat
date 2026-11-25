@@ -45,6 +45,8 @@ export interface WebRuntime {
   readonly eventListener: DatabaseEventListener;
   readonly vault: CredentialVault;
   readonly tutorOwners: DatabaseConnection['pool'];
+  /** Aborted when the runtime closes: work a request started after its commit and does not await (continuity summaries) stops with it. */
+  readonly backgroundWork: AbortController;
 }
 
 type RuntimeGlobal = typeof globalThis & { mentatWebRuntime?: Promise<WebRuntime>; mentatWebDraining?: boolean };
@@ -153,6 +155,7 @@ async function startRuntime(): Promise<WebRuntime> {
       eventListener,
       vault,
       tutorOwners: createDatabase(connectionString).pool,
+      backgroundWork: new AbortController(),
     };
     diagnostics.start();
     // Nothing of an archived project is resumed: closed first, without facts (R14).
@@ -220,6 +223,7 @@ export async function closeRuntime(): Promise<void> {
   }
   const runtime = await runtimePromise.catch(() => undefined);
   if (runtime) {
+    runtime.backgroundWork.abort();
     runtime.diagnostics.close();
     await runtime.boss.stop({ graceful: true, timeout: 10_000 });
     await runtime.tutorOwners.end();
