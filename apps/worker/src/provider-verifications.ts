@@ -18,9 +18,10 @@ import {
   getModelVerification,
   listProviderAttempts,
   modelVerificationQueue,
+  listModelVerificationRuns,
   pendingModelVerifications,
   recoverRunningModelVerifications,
-  recordModelConfigurationErrorAttempt,
+  finishModelVerificationWithConfigurationError,
   recordProviderAttemptReceived,
   recordProviderAttemptPartialText,
   recordProviderAttemptRequestCapabilities,
@@ -38,7 +39,7 @@ import { Value } from '@sinclair/typebox/value';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import type { FetchFunction, OAuthAuth, OAuthCredential } from '@earendil-works/pi-ai';
 import { CredentialVaultError, type CredentialWrite } from '@mentat/secrets/vault';
-import { createPiModelSession, hasScenarioSuite, invokePiAi, ModelVerificationToolArgumentsSchema, PiAiInvocationError, roleRequiresToolVerification, type PiModelSession, type ProviderRequestCapabilities } from '@mentat/llm';
+import { createPiModelSession, GENERATOR_SCENARIO_IDS, hasScenarioSuite, invokePiAi, ModelVerificationToolArgumentsSchema, PiAiInvocationError, reviewerPromptVersion, roleRequiresToolVerification, type PiModelSession, type ProviderRequestCapabilities } from '@mentat/llm';
 import { runRoleVerificationSuite } from './role-verification-suites';
 
 interface InstanceCredential {
@@ -67,9 +68,11 @@ export interface ProviderVerificationWorkerInput {
   readonly now: () => Date;
   readonly oauth?: OAuthAuth;
   readonly fetch?: FetchFunction;
+  /** True once the worker is shutting down: a verification suite stops before its next provider request and is requeued. */
+  readonly stopping?: () => boolean;
 }
 
-export type ProviderVerificationWorkInput = Pick<ProviderVerificationWorkerInput, 'database' | 'vault' | 'now' | 'oauth' | 'fetch'>;
+export type ProviderVerificationWorkInput = Pick<ProviderVerificationWorkerInput, 'database' | 'vault' | 'now' | 'oauth' | 'fetch' | 'stopping'>;
 
 export function cycleAttempts(attempts: readonly ProviderAttemptRecord[]): CycleAttempt[] {
   return attempts.flatMap((attempt): CycleAttempt[] => attempt.attemptClass ? [{
@@ -310,6 +313,10 @@ function capabilitiesFor(attempt: ProviderAttemptRecord): ProviderRequestCapabil
   return attempt.requestCapabilities ?? { strictTools: false, parallelToolCallsDisabled: false };
 }
 
+/**
+ * The end of a technical check. Only a generator or continuity verification begun before T24 still runs it, for a role now
+ * classified by its suite: its pass never verifies the configuration, which stays to be verified again (see 0077).
+ */
 async function finish(
   database: DatabaseConnection,
   verification: ModelVerificationRecord,
@@ -324,6 +331,7 @@ async function finish(
     status,
     outcome,
     now,
+    technicalCheck: true,
   });
 }
 
@@ -348,6 +356,12 @@ async function validateReceived(
   return true;
 }
 
+async function startedAsTechnicalCheck(database: DatabaseConnection, verification: ModelVerificationRecord): Promise<boolean> {
+  if (!Object.hasOwn(GENERATOR_SCENARIO_IDS, verification.role)) return false;
+  const attempts = await listProviderAttempts(database.pool, verification.verificationId);
+  return attempts.length > 0 && (await listModelVerificationRuns(database.pool, verification.verificationId)).length === 0;
+}
+
 export async function dispatchPendingProviderVerifications(input: ProviderVerificationWorkerInput): Promise<void> {
   for (const verificationId of await pendingModelVerifications(input.database.pool, input.now())) {
     await enqueueModelVerification(input.database.pool, verificationId, input.now(), (client) =>
@@ -360,11 +374,15 @@ export async function dispatchPendingProviderVerifications(input: ProviderVerifi
 
 export async function processProviderVerification(input: ProviderVerificationWorkInput, verificationId: string): Promise<void> {
   const { database } = input;
-  if (!await startModelVerification(database.pool, verificationId, input.now())) return;
+  if (!await startModelVerification(database.pool, verificationId, input.now(), reviewerPromptVersion())) return;
   const verification = await getModelVerification(database.pool, verificationId);
   if (!verification) return;
-  // The Tutor, the Reviewer and the solver are verified by their scenario suites; the other roles by the technical check.
-  if (hasScenarioSuite(verification.role)) return runRoleVerificationSuite(input, verification, verification.role);
+  // Every role is verified by its scenario suite. A generator or continuity verification that started as the single technical check
+  // before T24 (provider attempts, no scenario run) and is resumed after the update finishes as the technical check it began; its
+  // pass leaves the configuration experimental, to be verified by the suite.
+  if (hasScenarioSuite(verification.role) && !await startedAsTechnicalCheck(database, verification)) {
+    return runRoleVerificationSuite(input, verification, verification.role);
+  }
 
   while (true) {
     const attempts = await listProviderAttempts(database.pool, verificationId);
@@ -402,7 +420,7 @@ export async function processProviderVerification(input: ProviderVerificationWor
     } catch (error) {
       const message = failureMessage(error);
       const unavailability = configurationUnavailability(error);
-      await recordModelConfigurationErrorAttempt(database.pool, {
+      await finishModelVerificationWithConfigurationError(database.pool, {
         providerAttemptId: randomUUID(),
         verification,
         attemptNumber: attempts.length + 1,
@@ -410,7 +428,6 @@ export async function processProviderVerification(input: ProviderVerificationWor
         unavailability,
         message,
       });
-      await finish(database, verification, 'configuration_error', null, input.now());
       return;
     }
 
