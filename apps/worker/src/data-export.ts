@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir, readdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createTransport, type Transporter } from 'nodemailer';
@@ -8,7 +9,6 @@ import {
 import { exportDirectory } from '../../../packages/instance/src/export-directory';
 import { ZipWriter, ZipTooLargeError } from './zip-writer';
 import type { WorkerSlots } from './worker-slots';
-import { randomUUID } from 'node:crypto';
 
 /**
  * F22: the worker side of the personal export. Builds the archive of one account at a time in a background slot, streaming every
@@ -37,7 +37,7 @@ async function* jsonDocument(category: DataExportCategory, records: AsyncIterabl
 }
 
 /** The README: what each file is, in words; readable without Mentat, and never presented as something to import elsewhere. */
-function readme(input: { readonly accountId: string; readonly exportedAt: string; readonly categories: readonly DataExportCategory[] }): string {
+function readme(input: { readonly accountId: string; readonly exportedAt: string; readonly linkDays: number; readonly categories: readonly DataExportCategory[] }): string {
   const lines = [
     '# Esportazione personale di Mentat',
     '',
@@ -50,11 +50,11 @@ function readme(input: { readonly accountId: string; readonly exportedAt: string
     '- `sessions/<projectId>/<sessionId>.md`: ogni sessione di studio come conversazione in Markdown, nell\'ordine in cui è avvenuta.',
     '- `attachments/<projectId>/<attachmentId>/<nome originale>`: gli allegati originali ancora presenti, compresi quelli archiviati e non ancora cancellati. Gli allegati cancellati compaiono solo come voce in `data/attachments.json`.',
     '',
-    'Non sono inclusi: segreti e credenziali (password, token Git, chiavi dei provider, accessi), esercizi preparati e mai somministrati, copie inviate alla telemetria (le leggi in «Dati inviati»), il codice dei repository importati (restano URL e commit) e i dati di altri account.',
+    'Non sono inclusi: segreti e credenziali (password, token Git, chiavi dei provider, accessi), esercizi preparati e mai somministrati, copie inviate alla telemetria e i loro pseudonimi, il codice dei repository importati (restano URL e commit) e i dati di altri account.',
     '',
     'L\'archivio è una copia per la consultazione e la conservazione personale: Mentat non lo usa come formato di ripristino o di trasferimento tra istanze.',
     '',
-    `Il link per scaricarlo vale 7 giorni dalla preparazione; poi il file viene cancellato dal server.`,
+    `Il link per scaricarlo vale ${input.linkDays} giorni dalla preparazione; poi il file viene cancellato dal server.`,
     '',
     '## Categorie',
     '',
@@ -72,12 +72,13 @@ function readme(input: { readonly accountId: string; readonly exportedAt: string
 
 /** A name that stays one path segment inside the archive, whatever the original name was. */
 function safeSegment(name: string): string {
-  const cleaned = name.replace(/[\\/\u0000-\u001f]/g, '_').replace(/^\.+$/, '_').slice(0, 200);
+  const cleaned = [...name].map((character) => (character === '/' || character === '\\' || character.charCodeAt(0) < 0x20 ? '_' : character)).join('')
+    .replace(/^\.+$/, '_').slice(0, 200);
   return cleaned || '_';
 }
 
 /** Builds one export; throws ExportWithdrawnError when it stopped being this worker's to build. */
-async function buildArchive(database: DatabaseConnection, input: { readonly exportId: string; readonly accountId: string; readonly attempt: number; readonly path: string; readonly now: () => Date }): Promise<number> {
+async function buildArchive(database: DatabaseConnection, input: { readonly exportId: string; readonly accountId: string; readonly attempt: number; readonly path: string; readonly linkDays: number; readonly now: () => Date }): Promise<number> {
   const exportedAt = input.now().toISOString();
   const categories = dataExportCategories();
   const steps = categories.length + 2;
@@ -100,7 +101,7 @@ async function buildArchive(database: DatabaseConnection, input: { readonly expo
       sessions: 'sessions/<projectId>/<sessionId>.md',
       attachments: 'attachments/<projectId>/<attachmentId>/<nome originale>',
     };
-    await zip.add('README.md', [readme({ accountId: input.accountId, exportedAt, categories })]);
+    await zip.add('README.md', [readme({ accountId: input.accountId, exportedAt, linkDays: input.linkDays, categories })]);
     await zip.add('manifest.json', [`${JSON.stringify(manifest, null, 2)}\n`]);
     await advance();
     const context = { client, accountId: input.accountId };
@@ -136,7 +137,7 @@ export async function runDataExports(database: DatabaseConnection, slots: Worker
       const final = join(directory, dataExportFileName(claimed.exportId));
       try {
         await rm(partial, { force: true });
-        const size = await buildArchive(database, { ...claimed, path: partial, now });
+        const size = await buildArchive(database, { ...claimed, path: partial, linkDays, now });
         await rename(partial, final);
         if (!await completeDataExport(database.pool, { exportId: claimed.exportId, attempt: claimed.attempt, byteSize: size, linkDays, now: now() })) {
           await rm(final, { force: true });
