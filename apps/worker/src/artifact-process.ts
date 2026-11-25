@@ -2,6 +2,7 @@ import { fork } from 'node:child_process';
 import { checkDiagramSource } from '../../../packages/artifacts/src/diagram-source';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { checkChartRules } from '../../../packages/artifacts/src/chart-rules';
+import { artifactChildPath } from '../../../packages/instance/src/capabilities';
 
 export interface ArtifactValidation {
   svg: string;
@@ -36,7 +37,7 @@ export function validateStaticArtifactInChild(source: string, type: 'diagram' | 
     if (!checked.ok) return Promise.reject(new Error(checked.issues.map((issue) => issue.code).join(', ')));
   }
   const { promise, resolve, reject } = Promise.withResolvers<ArtifactValidation>();
-  const child = fork(new URL('./artifact-child.mjs', import.meta.url), [], {
+  const child = fork(artifactChildPath(), [], {
     execArgv: ['--max-old-space-size=256', '--disallow-code-generation-from-strings', '--import', 'tsx'],
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   });

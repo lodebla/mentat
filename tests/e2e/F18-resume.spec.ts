@@ -1,6 +1,7 @@
 import { createServer, type ServerResponse } from 'node:http';
 import { once } from 'node:events';
 import { expect, test, type Page } from '@playwright/test';
+import { busyAnswer, resumeAsStartedBeforeT24 } from './support/pre-t24-verification';
 
 interface ControlledProvider {
   readonly endpoint: string;
@@ -12,9 +13,16 @@ interface ControlledProvider {
 async function startInterruptedProvider(): Promise<ControlledProvider> {
   const startedState = Promise.withResolvers<void>();
   const gate = Promise.withResolvers<void>();
+  let requests = 0;
   const server = createServer((request, response: ServerResponse) => {
     void (async () => {
       for await (const chunk of request) void chunk;
+      requests += 1;
+      // T24: the first request is refused as busy, so the verification is requeued and can be put in its pre-T24 form.
+      if (requests === 1) {
+        busyAnswer(response);
+        return;
+      }
       response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
       response.write(`data: ${JSON.stringify({
         id: 'browser-controlled',
@@ -213,6 +221,7 @@ test('an owner resumes an uncertain project command and persisted provider text'
       };
     }, { endpoint: controlledProvider.endpoint, projectId: resumedReceipt.projectId });
     expect(setup).toMatchObject({ credentialStatus: 200, configurationStatus: 201, verificationStatus: 202 });
+    await resumeAsStartedBeforeT24(setup.verificationId);
 
     await controlledProvider.started;
     await expect(page.getByText('Browser partial response survives reconnect.')).toBeVisible();

@@ -13,8 +13,17 @@ export function gitCapability(): Capability {
   return gitSupported ? { available: true, reason: null } : { available: false, reason: 'Git 2.19 o successivo è necessario per download superficiali con filtro.' };
 }
 
+/**
+ * The entry point of the isolated artifact check. In test mode `MENTAT_TEST_ARTIFACT_CHECKER=unavailable` points it at a file that
+ * does not exist, as a broken installation would: the check process then never starts (T24).
+ */
+export function artifactChildPath(environment: NodeJS.ProcessEnv = process.env): string {
+  const unavailable = environment.MENTAT_TEST_MODE === '1' && environment.MENTAT_TEST_ARTIFACT_CHECKER === 'unavailable';
+  return fileURLToPath(new URL(unavailable ? '../../../apps/worker/src/artifact-child-unavailable.mjs' : '../../../apps/worker/src/artifact-child.mjs', import.meta.url));
+}
+
 export function artifactControlCapability(): Capability {
-  const child = spawnSync(process.execPath, ['--max-old-space-size=256', '--disallow-code-generation-from-strings', '--import', 'tsx', fileURLToPath(new URL('../../../apps/worker/src/artifact-child.mjs', import.meta.url))], { encoding: 'utf8', timeout: 3000, killSignal: 'SIGKILL' });
+  const child = spawnSync(process.execPath, ['--max-old-space-size=256', '--disallow-code-generation-from-strings', '--import', 'tsx', artifactChildPath()], { encoding: 'utf8', timeout: 3000, killSignal: 'SIGKILL' });
   return child.status === 0 ? { available: true, reason: null } : { available: false, reason: `Controllo isolato degli artefatti non disponibile: ${child.error?.message ?? `uscita ${child.status ?? child.signal}`}.` };
 }
 
