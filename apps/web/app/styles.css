@@ -31,6 +31,8 @@ button:disabled { opacity: 0.65; cursor: wait; }
 a { color: #064b83; }
 [role="status"] { min-height: 1.5em; font-weight: 600; }
 li { margin-block: 0.5rem; }
+.today-card-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.today-card-actions button { min-height: 44px; }
 .tutor-reads summary { cursor: pointer; color: #4a5560; list-style: none; }
 .tutor-reads summary::-webkit-details-marker { display: none; }
 .tutor-reads summary span { display: inline-block; transition: transform 0.15s; }

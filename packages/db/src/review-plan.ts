@@ -824,8 +824,54 @@ async function planView(client: PoolClient, accountId: string, now: Date): Promi
     quickReviewProjectId,
     sessions,
     returnPlan: returnPlan ? { text: returnPlan.plan_text, updatedAt: returnPlan.updated_at.toISOString() } : null,
-    reentry: await planReentry(client, accountId, current.plan_day, projects),
+    ...await planReentryViews(client, accountId, current.plan_day, current.time_zone, projects),
   };
+}
+
+interface ReentryRow { id: string; plan_day: string; occurred_at: Date; reference_project_id: string; reference_node_id: string | null }
+
+/**
+ * The learner's latest return up to the plan day, read once: the reason of the day's order (V07, only on the return's day) and the
+ * reviews its graded samples spread (V11).
+ */
+async function planReentryViews(
+  client: PoolClient, accountId: string, planDay: string, timeZone: string, projects: readonly { projectId: string; items: readonly { conceptId: string }[] }[],
+): Promise<{ reentry: Record<string, unknown> | null; distributedReviews: { projectId: string; conceptIds: string[]; deferredConceptIds: string[] }[] }> {
+  const latest = (await client.query<ReentryRow>(
+    `SELECT id, plan_day::text AS plan_day, occurred_at, reference_project_id, reference_node_id FROM review_reentries
+     WHERE account_id = $1 AND plan_day <= $2::date ORDER BY plan_day DESC, occurred_at DESC LIMIT 1`, [accountId, planDay],
+  )).rows[0];
+  if (!latest) return { reentry: null, distributedReviews: [] };
+  return {
+    reentry: latest.plan_day === planDay ? await planReentry(client, latest, projects) : null,
+    distributedReviews: await distributedReviews(client, latest, planDay, timeZone),
+  };
+}
+
+/**
+ * V11: the projects whose other reviews the last distribution of a return places within the horizon or leaves in the queue beyond it,
+ * with their concepts in the distribution's order: the review says it in words. On the return's day, and on the day a late grade made
+ * that distribution; nothing on the other days. Archived projects say nothing (R14).
+ */
+async function distributedReviews(client: PoolClient, reentry: ReentryRow, planDay: string, timeZone: string): Promise<{ projectId: string; conceptIds: string[]; deferredConceptIds: string[] }[]> {
+  const items = await client.query<{ project_id: string; concept_id: string; placed: boolean }>(
+    `SELECT i.project_id, i.concept_id, i.plan_day IS NOT NULL AS placed FROM review_reentry_distribution_items i
+     WHERE i.distribution_id = (
+       SELECT d.id FROM review_reentry_distributions d WHERE d.reentry_id = $1
+         AND ($2::date = $3::date OR (d.recorded_at AT TIME ZONE $4)::date = $3::date)
+       ORDER BY d.version DESC LIMIT 1)
+     ORDER BY i.rank`, [reentry.id, reentry.plan_day, planDay, timeZone],
+  );
+  const byProject = new Map<string, { projectId: string; conceptIds: string[]; deferredConceptIds: string[] }>();
+  for (const item of items.rows) {
+    const entry = byProject.get(item.project_id) ?? { projectId: item.project_id, conceptIds: [], deferredConceptIds: [] };
+    const concepts = item.placed ? entry.conceptIds : entry.deferredConceptIds;
+    if (!concepts.includes(item.concept_id)) concepts.push(item.concept_id);
+    byProject.set(item.project_id, entry);
+  }
+  const result = [];
+  for (const entry of byProject.values()) if (!await isProjectArchived(client, entry.projectId)) result.push(entry);
+  return result;
 }
 
 /**
@@ -833,13 +879,8 @@ async function planView(client: PoolClient, accountId: string, now: Date): Promi
  * «Partendo da ciò che serve per Join.», when the plan does start from the prerequisites of the reference node. A return whose project
  * is archived no longer explains anything (R14).
  */
-async function planReentry(client: PoolClient, accountId: string, planDay: string, projects: readonly { projectId: string; items: readonly { conceptId: string }[] }[]): Promise<Record<string, unknown> | null> {
-  const recorded = await client.query<{ id: string; occurred_at: Date; reference_project_id: string; reference_node_id: string | null }>(
-    `SELECT id, occurred_at, reference_project_id, reference_node_id FROM review_reentries
-     WHERE account_id = $1 AND plan_day = $2::date ORDER BY occurred_at DESC LIMIT 1`, [accountId, planDay],
-  );
-  const reentry = recorded.rows[0];
-  if (!reentry || await isProjectArchived(client, reentry.reference_project_id)) return null;
+async function planReentry(client: PoolClient, reentry: ReentryRow, projects: readonly { projectId: string; items: readonly { conceptId: string }[] }[]): Promise<Record<string, unknown> | null> {
+  if (await isProjectArchived(client, reentry.reference_project_id)) return null;
   const roadmap = await approvedRoadmap(client, reentry.reference_project_id);
   const node = roadmap?.concepts.find((concept) => concept.id === reentry.reference_node_id);
   const prerequisites = node ? new Set(conceptPrerequisites(roadmap!.concepts, node.id)) : new Set<string>();
