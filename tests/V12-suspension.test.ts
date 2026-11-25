@@ -3,7 +3,7 @@
 // and what was left unpublished is published intact after the reactivation.
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import {
   checkReminder, claimReminder, createDatabase, ensureReviewPlan, ensureReviewPlanInTransaction, publishReviewPlanFacts, setReminderPreferences, type DatabaseConnection,
@@ -134,7 +134,9 @@ async function againstPendingDeactivation<T>(body: () => Promise<T>): Promise<T>
 }
 
 describe('V12: a check right before the effect stops the work prepared before a deactivation', () => {
-  beforeAll(async () => {
+  // The learner is prepared by the first test that runs (polling is not allowed in hooks), once for both.
+  let enrolled: Promise<void> | undefined;
+  const enrol = async (): Promise<void> => {
     provider = providerServer;
     provider.listen(0, '127.0.0.1');
     await once(provider, 'listening');
@@ -181,7 +183,7 @@ describe('V12: a check right before the effect stops the work prepared before a 
     await database.pool.query('UPDATE accounts SET email_verified_at = $2 WHERE id = $1', [accountId, now]);
     expect((await setReminderPreferences(database.pool, { accountId, commandId: newCommandId(), enabled: true, channel: 'email', localTime: '09:00', timeZone: 'UTC', services, now })).kind)
       .toBe('completed');
-  }, 600_000);
+  };
 
   afterAll(async () => {
     await database?.pool.end();
@@ -194,6 +196,7 @@ describe('V12: a check right before the effect stops the work prepared before a 
   }, 60_000);
 
   it('a plan computed before the deactivation is published only after the reactivation; none is computed while suspended', async () => {
+    await (enrolled ??= enrol());
     expect(await planRows()).toEqual([]);
     // Day 30: a plan (a return, after 30 days without study) is computed and committed; its facts are not yet published.
     const pool = database!.pool;
@@ -234,9 +237,10 @@ describe('V12: a check right before the effect stops the work prepared before a 
       "SELECT data FROM project_events WHERE project_id = $1 AND event_type = 'review_plan_versioned'", [projectId],
     )).rows[0]!.data;
     expect(published).toMatchObject({ planDay: '2026-02-04', calculatedAt: at(30, 8).toISOString() });
-  }, 120_000);
+  }, 720_000);
 
   it('a reminder job that reaches its claim after the deactivation claims and sends nothing', async () => {
+    await (enrolled ??= enrol());
     const pool = database!.pool;
     await setActive(true);
     // Due at 09:05 and checked by a job before the deactivation, which then waits for a slot to claim it.
@@ -258,5 +262,5 @@ describe('V12: a check right before the effect stops the work prepared before a 
     await setActive(true);
     expect((await claimReminder(pool, { accountId, now: at(37, 9, 5), services, limits })).claimed).not.toBeNull();
     expect(await deliveries()).toBe(1);
-  }, 120_000);
+  }, 720_000);
 });
