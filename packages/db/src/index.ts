@@ -79,6 +79,7 @@ export * from './tester-elo';
 export * from './tester-selection';
 export * from './tester-pool';
 export * from './tester-operations';
+export * from './tester-memory';
 
 /** Queue that delivers a work item of this type; one place decides it for the web and the worker. */
 export function queueForWorkType(workType: string): string {
@@ -113,3 +114,4 @@ export * from './attachment-archive';
 export * from './attachment-erasure';
 export * from './content-telemetry';
 export * from './quality-telemetry';
+export * from './telemetry-deletion';
