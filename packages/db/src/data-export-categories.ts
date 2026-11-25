@@ -113,10 +113,10 @@ const CATEGORIES: readonly DataExportCategory[] = [
   }),
   category({
     id: 'projects', producer: 'roadmap (R01, R14)',
-    description: 'I tuoi progetti, anche archiviati: nome, obiettivo, prestazioni confermate, stato (`active` o `archived`) e lo storico di archiviazioni e ripristini di progetto, nodi, fonti e allegati.',
-    fields: [['projectId', 'identificativo'], ['name', 'argomento'], ['goal', 'obiettivo dichiarato'], ['status', '`active` o `archived`'], ['performances', 'prestazioni confermate'], ['excludeFromOtherProjectsSearch', 'preferenza di ricerca'], ['lifecycle', 'archiviazioni e ripristini con data'], ['createdAt', 'creazione']],
+    description: 'I tuoi progetti, anche archiviati: argomento, obiettivo, prestazioni confermate, stato (`active` o `archived`) e lo storico di archiviazioni e ripristini di progetto, nodi, fonti e allegati.',
+    fields: [['projectId', 'identificativo'], ['topic', 'argomento'], ['goal', 'obiettivo dichiarato'], ['status', '`active` o `archived`'], ['performances', 'prestazioni confermate'], ['excludeFromOtherProjectsSearch', 'preferenza di ricerca'], ['lifecycle', 'archiviazioni e ripristini con data'], ['createdAt', 'creazione']],
     records: jsonRecords(`SELECT jsonb_build_object(
-        'projectId', p.id, 'name', p.name, 'goal', p.goal, 'createdAt', ${iso('p.created_at')}, 'updatedAt', ${iso('p.updated_at')},
+        'projectId', p.id, 'topic', p.topic, 'goal', p.goal, 'createdAt', ${iso('p.created_at')}, 'updatedAt', ${iso('p.updated_at')},
         'status', CASE WHEN (SELECT l.transition FROM object_lifecycle_events l WHERE l.project_id = p.id AND l.object_type = 'project' AND l.object_id = p.id::text
                              ORDER BY l.transition_order DESC LIMIT 1) = 'archived' THEN 'archived' ELSE 'active' END,
         'performances', (SELECT s.confirmed FROM project_performance_selections s WHERE s.project_id = p.id),
@@ -149,7 +149,7 @@ const CATEGORIES: readonly DataExportCategory[] = [
       FROM learning_sessions s JOIN projects p ON p.id = s.project_id WHERE p.account_id = $1 ORDER BY s.started_at, s.id`),
     async *files(context) {
       for await (const session of rows<{ id: string; project_id: string; project_name: string; node_id: string; kind: string; started_at: string }>(context.client,
-        `SELECT s.id, s.project_id, p.name AS project_name, s.node_id, s.kind, ${iso('s.started_at')} AS started_at
+        `SELECT s.id, s.project_id, p.topic AS project_name, s.node_id, s.kind, ${iso('s.started_at')} AS started_at
          FROM learning_sessions s JOIN projects p ON p.id = s.project_id WHERE p.account_id = $1 ORDER BY s.started_at, s.id`, [context.accountId])) {
         yield { path: ['sessions', session.project_id, `${session.id}.md`], chunks: sessionMarkdown(context.client, session) };
       }

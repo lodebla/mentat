@@ -154,7 +154,10 @@ const providerServer = createServer((request, response) => {
     } else if (input.model === 'solver') {
       stream(response, input.model, 'submit_solver_feedback', { answer: 'La chiave del cliente.', assumptions: [], missingInformation: [], alternatives: [], cannotDetermine: false });
     } else if (input.model === 'reviewer') {
-      stream(response, input.model, name, { criteria: [{ id: 'c1', met: true, quote: 'chiave del cliente' }, { id: 'c2', met: true, quote: 'una sola' }], misconceptions: [], flags: [] });
+      // A met criterion quotes the answer verbatim: an answer without the words leaves it unmet (null quote).
+      const answer = (JSON.parse(userText(input)) as { learnerAnswer: string }).learnerAnswer;
+      const verdict = (id: string, quote: string) => (answer.includes(quote) ? { id, met: true, quote } : { id, met: false, quote: null });
+      stream(response, input.model, name, { criteria: [verdict('c1', 'chiave del cliente'), verdict('c2', 'una sola')], misconceptions: [], flags: [] });
     } else if (input.model === 'tutor') {
       stream(response, input.model, 'explain', { conceptId: 'joins', intent: 'Rispondere', presentation: { message: 'Va bene, ripassiamo le join.' } });
     } else {

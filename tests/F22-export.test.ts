@@ -1,11 +1,11 @@
 // F22 integration: the archive on the disk (written by the real worker, erased when the export is withdrawn), the telemetry copies and
 // their pseudonym left out (assertions moved from I16, with the copy recorded at the database boundary until I16's «Dati inviati» exists),
-// and only the owner's data even when another account's rows sit beside them.
-import { randomUUID } from 'node:crypto';
+// only the owner's data even when another account's rows sit beside them, and the withdrawal by the automatic erasure of an attachment (G16).
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
-import { createDatabase } from '../packages/db/src/index';
+import { createDatabase, eraseExpiredAttachments } from '../packages/db/src/index';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -18,6 +18,8 @@ const NOW = new Date('2026-03-02T10:00:00.000Z');
 const PLAN_A = 'apro gli appunti f22-int';
 const PLAN_B = 'spengo il telefono f22-int';
 const COPY_TEXT = 'copia telemetrica di Ada f22-int';
+const ATTACHMENT_TEXT = '# Appunti di Ada f22-int\nIl ritardo di replica cresce col carico.\n';
+const DAY = 86_400_000;
 
 let environment: TestEnvironment | undefined;
 let pool: ReturnType<typeof createDatabase>['pool'] | undefined;
@@ -74,13 +76,18 @@ async function view(jar: Jar): Promise<ExportView> {
   return await (await fetchWith(jar)(`${environment!.baseUrl}/api/account/data-export`)).json() as ExportView;
 }
 
+/** Web and worker on a fixed clock, a database connection for the boundary rows, and the bootstrapped administrator. */
+async function start(): Promise<MentatClient> {
+  environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true, clock: { now: () => NOW } });
+  pool = createDatabase(environment.databaseUrl).pool;
+  const admin = new MentatClient({ baseUrl: environment.baseUrl!, fetch: fetchWith({ cookie: '' }) });
+  await admin.bootstrap({ code: await createBootstrapCode(environment), email: 'f22-int-admin@example.test', password: PASSWORD, birthYear: 1980 });
+  return admin;
+}
+
 describe('F22 export: the archive on the disk, telemetry copies left out, withdrawn by an erasure', () => {
   it('writes the archive to the export directory without telemetry copies or pseudonyms, and erases the file when an erasure withdraws it', async () => {
-    environment = await createTestEnvironment({ startWeb: true, startWorker: true, allowUsernames: true, clock: { now: () => NOW } });
-    pool = createDatabase(environment.databaseUrl).pool;
-    const adminJar: Jar = { cookie: '' };
-    const admin = new MentatClient({ baseUrl: environment.baseUrl!, fetch: fetchWith(adminJar) });
-    await admin.bootstrap({ code: await createBootstrapCode(environment), email: 'f22-int-admin@example.test', password: PASSWORD, birthYear: 1980 });
+    const admin = await start();
     const ada = await learner(admin, 'f22intada');
     const bruno = await learner(admin, 'f22intbruno');
     expect((await post(ada.jar, '/api/commands/save_return_plan', { commandId: newCommandId(), text: PLAN_A })).status).toBe(200);
@@ -126,5 +133,37 @@ describe('F22 export: the archive on the disk, telemetry copies left out, withdr
     const brunoText = [...zipEntries(brunoArchive).values()].join('\n');
     expect(brunoText).toContain(PLAN_B);
     for (const absent of [ada.accountId, copyId, pseudonym, COPY_TEXT]) expect(brunoText).not.toContain(absent);
+  }, 600_000);
+
+  it('withdraws a ready export when the archived attachment it holds is erased at the end of its restore window, and erases the file', async () => {
+    const admin = await start();
+    const ada = await learner(admin, 'f22intada');
+    // An attachment archived 29 days ago, at the database boundary as G13/G16 store it: still restorable, so still in the export.
+    const projectId = randomUUID();
+    const attachmentId = randomUUID();
+    const bytes = Buffer.from(ATTACHMENT_TEXT);
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    await pool!.query("INSERT INTO projects (id, account_id, topic, status, created_at, updated_at) VALUES ($1, $2, 'Join f22-int', 'ready', $3, $3)", [projectId, ada.accountId, NOW]);
+    await pool!.query('INSERT INTO repository_contents (account_id, digest, byte_size, content, created_at) VALUES ($1, $2, $3, $4, $5)', [ada.accountId, digest, bytes.length, bytes, NOW]);
+    await pool!.query(
+      `INSERT INTO project_attachments (id, account_id, project_id, message_entry_id, command_id, position, name, logical_path, digest, byte_size, status, sent_at, archived_at)
+       VALUES ($1, $2, $3, $4, $5, 0, 'appunti.md', $6, $7, $8, 'archived', $9, $9)`,
+      [attachmentId, ada.accountId, projectId, randomUUID(), randomUUID(), `attachments/${attachmentId}/appunti.md`, digest, bytes.length, new Date(NOW.getTime() - 29 * DAY)],
+    );
+
+    const requested = await post(ada.jar, '/api/commands/request_data_export', { commandId: newCommandId() });
+    expect(requested.status).toBe(202);
+    const { exportId } = await requested.json() as { exportId: string };
+    await expect.poll(async () => (await view(ada.jar)).status, { timeout: 120_000 }).toBe('completed');
+    const completed = await view(ada.jar);
+    const file = join(environment!.exportDirectory, `${exportId}.zip`);
+    const archive = zipEntries(Buffer.from(await (await fetchWith(ada.jar)(`${environment!.baseUrl}${completed.downloadUrl}`)).arrayBuffer()));
+    expect(archive.get(`attachments/${projectId}/${attachmentId}/appunti.md`)).toBe(ATTACHMENT_TEXT);
+
+    // Two days later the restore window has run out: the sweep erases the attachment, and with it the export that holds its bytes.
+    expect((await eraseExpiredAttachments(pool!, { now: new Date(NOW.getTime() + 2 * DAY), restoreWindowDays: 30 })).erased).toEqual([attachmentId]);
+    expect(await view(ada.jar)).toMatchObject({ exportId, status: 'expired', downloadUrl: null });
+    expect((await fetchWith(ada.jar)(`${environment!.baseUrl}${completed.downloadUrl}`)).status).toBe(410);
+    await expect.poll(() => existsSync(file), { timeout: 60_000 }).toBe(false);
   }, 600_000);
 });

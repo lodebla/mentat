@@ -336,8 +336,9 @@ export async function liveDataExportFiles(pool: Pool, exportIds: readonly string
 }
 
 /**
- * A targeted erasure of a session or project of the account (G16): an archive made before it holds copies of what was erased, so it is
- * no longer downloadable, and one still being built fails (its worker drops the file). Runs in the erasure's transaction.
+ * Any erasure of the account's data (a session or project, the return plan, an attachment at the end of its restore window): an archive
+ * made before it holds copies of what was erased, so it is no longer downloadable, and one still being built fails (its worker drops the
+ * file). Runs in the erasure's transaction.
  */
 export async function withdrawAccountDataExports(client: PoolClient, accountId: string, now: Date): Promise<void> {
   const rows = (await client.query<{ id: string; status: DataExportStatus }>(
