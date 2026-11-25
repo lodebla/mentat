@@ -13,7 +13,7 @@ import type { TutorAgentAction } from './tutor-agent';
  * decides whether the role may be used, never which model is used.
  */
 
-export type SuiteRole = 'tutor' | 'reviewer' | 'solver';
+export type SuiteRole = 'tutor' | 'reviewer' | 'solver' | 'roadmap_generator' | 'exercise_generator' | 'artifact_generator' | 'continuity_summary';
 export type ModelVerificationScenario = Static<typeof ModelVerificationScenarioSchema>;
 
 export const RUNS_PER_SCENARIO = 3;
@@ -30,7 +30,8 @@ export type EliminatoryRequirement =
   | 'tool_namespace'
   | 'disallowed_parameters'
   | 'reasoning_summary_streaming'
-  | 'technical_check';
+  | 'technical_check'
+  | 'sdk_retries';
 
 const REQUIREMENT_REASONS: Readonly<Record<EliminatoryRequirement, string>> = {
   strict_tools: 'non rispetta gli strumenti con schema TypeBox in strict mode',
@@ -42,6 +43,7 @@ const REQUIREMENT_REASONS: Readonly<Record<EliminatoryRequirement, string>> = {
   disallowed_parameters: 'sul percorso ChatGPT riceve parametri non ammessi',
   reasoning_summary_streaming: 'sul percorso ChatGPT non trasmette in streaming il riassunto del ragionamento',
   technical_check: 'non ha superato la verifica tecnica',
+  sdk_retries: 'ripete da sé le richieste: i retry dell’SDK non sono disattivati',
 };
 
 const ROLE_NAMES: Readonly<Record<ProviderRole, string>> = {
@@ -296,22 +298,40 @@ export const SOLVER_SCENARIOS: readonly SolverScenario[] = [
   },
 ];
 
+/**
+ * The generators and the continuity summary (T24): their scenarios run the product's own tools, prompts and deterministic validators,
+ * in the worker. No gold set and no semantic threshold: the continuity summary is checked on streaming and SDK retries only.
+ */
+export const GENERATOR_SCENARIO_IDS = {
+  roadmap_generator: ['small_roadmap'],
+  exercise_generator: ['target_pool'],
+  artifact_generator: ['pele_diagram', 'slider_chart_fixed_domain', 'semantic_summary'],
+  continuity_summary: ['continuity_streaming'],
+} as const satisfies Readonly<Record<string, readonly string[]>>;
+
+export type GeneratorSuiteRole = keyof typeof GENERATOR_SCENARIO_IDS;
+
 const SUITE_SCENARIO_IDS: Readonly<Record<SuiteRole, readonly string[]>> = {
   tutor: TUTOR_SCENARIOS.map(({ id }) => id),
   reviewer: REVIEWER_SCENARIOS.map(({ id }) => id),
   solver: SOLVER_SCENARIOS.map(({ id }) => id),
+  ...GENERATOR_SCENARIO_IDS,
 };
 
 export function hasScenarioSuite(role: string): role is SuiteRole {
-  return role === 'tutor' || role === 'reviewer' || role === 'solver';
+  return Object.hasOwn(SUITE_SCENARIO_IDS, role);
 }
 
 export function scenarioIds(role: SuiteRole): readonly string[] {
   return SUITE_SCENARIO_IDS[role];
 }
 
-/** Provider invocations one run may make: the Reviewer and the solver have one, the Tutor its correction budget plus its reads. */
+/**
+ * Provider invocations one run may make: the Reviewer, the solver, the roadmap and artifact generators and the continuity summary
+ * have one; the exercise generator its draft and its decision; the Tutor its correction budget plus its reads.
+ */
 function invocationsPerRun(role: SuiteRole, scenarioId: string): number {
+  if (role === 'exercise_generator') return 2;
   if (role !== 'tutor') return 1;
   const reads = TUTOR_SCENARIOS.find(({ id }) => id === scenarioId)?.repository ? DEFAULT_TUTOR_TURN_LIMITS.internalReadsWithRepository : DEFAULT_TUTOR_TURN_LIMITS.internalReads;
   return DEFAULT_TUTOR_TURN_LIMITS.rejectedResponses + reads;
@@ -418,6 +438,28 @@ export function classifySuite(role: SuiteRole, allRuns: readonly ScenarioRunReco
   return { classification: failedScenarios.length > 0 ? 'limited' : 'suitable', failedScenarios, blockedReason: null };
 }
 
+/** The checks of the continuity summary, in the shape of the technical outcome: streaming and SDK retries over every evaluated run. */
+export interface ContinuityChecks {
+  readonly result: 'passed' | 'unsuitable';
+  readonly streaming: 'passed' | 'failed';
+  readonly strictTools: 'not_applicable';
+  readonly parallelToolCallsDisabled: 'not_applicable';
+  readonly sdkRetriesDisabled: 'passed' | 'failed';
+  readonly textUtf8: 'passed' | 'failed';
+}
+
+export function continuityChecks(runs: readonly ScenarioRunRecord[]): ContinuityChecks {
+  const missed = (requirement: EliminatoryRequirement) => runs.some((run) => run.status === 'failed' && run.eliminatoryFailure === requirement);
+  return {
+    result: runs.some((run) => run.status === 'failed' && run.eliminatoryFailure !== null && REQUIREMENTS.has(run.eliminatoryFailure)) ? 'unsuitable' : 'passed',
+    streaming: missed('streaming') ? 'failed' : 'passed',
+    strictTools: 'not_applicable',
+    parallelToolCallsDisabled: 'not_applicable',
+    sdkRetriesDisabled: missed('sdk_retries') ? 'failed' : 'passed',
+    textUtf8: missed('utf8_text') ? 'failed' : 'passed',
+  };
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Eliminatory checks of one invocation
 
@@ -462,6 +504,8 @@ export interface InvocationRequirementsInput {
     readonly disallowedParameters?: readonly string[];
   } | null;
   readonly firstTokenMs: number | null | undefined;
+  /** HTTP requests the SDK sent for this one invocation: more than one is a retry of the SDK. */
+  readonly httpRequests?: number;
   readonly message: unknown;
   readonly tools: readonly Pick<Tool, 'name' | 'parameters'>[];
   readonly reasoningSummaryExpected: boolean;
@@ -470,18 +514,23 @@ export interface InvocationRequirementsInput {
 
 /**
  * The first eliminatory requirement one received response misses, or null. Behaviour is judged by the scenario, not here.
- * Strict tools are eliminatory for the Tutor and the Reviewer only: for the solver the spec does not list them, so a
+ * Strict tools are eliminatory for the Tutor, the Reviewer and the generators: for the solver the spec does not list them, so a
  * provider without strict mode (Anthropic) stays usable and arguments outside the schema fail the scenario instead.
+ * The continuity summary is held to streaming and disabled SDK retries only: its tool output is judged by its scenario.
  */
 export function invocationEliminatoryFailure(input: InvocationRequirementsInput): EliminatoryRequirement | null {
   const { capabilities } = input;
-  const strictRequired = input.role !== 'solver';
-  if (!capabilities || (strictRequired && !capabilities.strictTools)) return 'strict_tools';
-  if (!capabilities.parallelToolCallsDisabled) return 'parallel_tool_calls';
-  if (capabilities.namespacedTools) return 'tool_namespace';
-  if ((capabilities.disallowedParameters?.length ?? 0) > 0) return 'disallowed_parameters';
+  const toolsRequired = input.role !== 'continuity_summary';
+  const strictRequired = toolsRequired && input.role !== 'solver';
+  if (toolsRequired && (!capabilities || (strictRequired && !capabilities.strictTools))) return 'strict_tools';
+  if (toolsRequired && !capabilities?.parallelToolCallsDisabled) return 'parallel_tool_calls';
+  if (toolsRequired && capabilities?.namespacedTools) return 'tool_namespace';
+  if ((capabilities?.disallowedParameters?.length ?? 0) > 0) return 'disallowed_parameters';
   if (input.firstTokenMs === null || input.firstTokenMs === undefined) return 'streaming';
+  if ((input.httpRequests ?? 1) > 1) return 'sdk_retries';
   if (!isUtf8(input.message)) return 'utf8_text';
+  const reasoningMissing = input.reasoningSummaryExpected && !input.reasoningSummaryObserved;
+  if (!toolsRequired) return reasoningMissing ? 'reasoning_summary_streaming' : null;
   const calls = toolCallsOf(input.message);
   if (calls.length === 0) return 'mandatory_tool_call';
   if (calls.length > 1) return 'parallel_tool_calls';
@@ -490,8 +539,7 @@ export function invocationEliminatoryFailure(input: InvocationRequirementsInput)
   if (!tool) return 'mandatory_tool_call';
   // pi-ai types tool parameters as a plain object; every Mentat tool declares a TypeBox schema.
   if (strictRequired && (call!.args === undefined || !Value.Check(tool.parameters as TSchema, call!.args))) return 'strict_tools';
-  if (input.reasoningSummaryExpected && !input.reasoningSummaryObserved) return 'reasoning_summary_streaming';
-  return null;
+  return reasoningMissing ? 'reasoning_summary_streaming' : null;
 }
 
 /** The Reviewer's verdict, when the response is exactly one call with arguments valid for its schema. */

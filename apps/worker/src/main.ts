@@ -368,11 +368,14 @@ async function main(): Promise<void> {
     WHERE w.work_type IN ('propose_performances', 'generate_roadmap') AND w.status = 'accepted' AND w.queued_at IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM pgboss.job j WHERE j.data->>'workId' = w.id::text AND j.state IN ('created', 'retry', 'active'))`);
   await database.pool.query(`UPDATE work_items w SET status = 'accepted', queued_at = NULL, lease_token = NULL WHERE w.work_type = 'prepare_exercise' AND w.status = 'running' AND NOT EXISTS (SELECT 1 FROM worker_executions e WHERE e.work_id = w.id AND e.completed_at IS NULL)`);
+  // Set on SIGTERM/SIGINT: no new work is acquired, and a running verification suite stops before its next provider request.
+  let stopping = false;
   const providerVerifications: ProviderVerificationWorkerInput = {
     database,
     boss,
     vault,
     now: () => clock.now(),
+    stopping: () => stopping,
   };
   await startProviderVerificationDispatch(providerVerifications);
   const exerciseEvaluations: ExerciseEvaluationWorkerInput = {
@@ -454,7 +457,6 @@ async function main(): Promise<void> {
   await eraseExpiredAttachments(database.pool, { now: clock.now(), restoreWindowDays: readLimits().attachments.restoreWindowDays });
   await dispatchPending(database, boss, clock);
   await scheduleReviewReminders(database, boss, clock.now());
-  let stopping = false;
   let dispatchRunning = false;
   let dispatchInProgress: Promise<void> = Promise.resolve();
   let retentionInProgress: Promise<void> = Promise.resolve();
