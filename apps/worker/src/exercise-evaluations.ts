@@ -11,6 +11,7 @@ import {
   decideNextInvocation,
   evaluateReviewerVerdict,
   scoreClosedAnswer,
+  reviewerVersionOf,
   waitAfterRejection,
   type CatalogPrice,
   type ProviderObservation,
@@ -49,11 +50,11 @@ import {
   createPiModelSession,
   invokePiAi,
   PiAiInvocationError,
-  REVIEWER_PROMPT_VERSION,
   REVIEWER_SYSTEM_PROMPT,
   REVIEWER_VERDICT_TOOL,
   REVIEWER_VERDICT_TOOL_NAME,
   reviewerExercisePrompt,
+  reviewerPromptVersion,
   reviewerUserMessage,
 } from '@mentat/llm';
 import {
@@ -197,7 +198,7 @@ async function runReviewerCycle(
   );
   const active = pinnedId ? await getModelConfiguration(database.pool, 'reviewer', pinnedId) : null;
   if (!active) return 'misconfigured';
-  const reviewerVersion = `${REVIEWER_PROMPT_VERSION}/${active.modelConfigId.slice(0, 12)}`;
+  const reviewerVersion = reviewerVersionOf(reviewerPromptVersion(), active.modelConfigId);
 
   const configurationFailure = async (error: unknown): Promise<EvaluationFailureReason> => {
     const message = failureMessage(error);

@@ -1799,10 +1799,13 @@ export * from './session-focus';
 export * from './review';
 export * from './exercise-assessment';
 export * from './tester-elo';
+export * from './tester-memory';
 export * from './tester-selection';
+export * from './tester-reviewer-calibration';
 export * from './provider-status';
 export * from './study-activity';
 export * from './provider-disclosure';
+export * from './telemetry-sent';
 
 
 export type BootstrapRequest = Static<typeof BootstrapRequestSchema>;

@@ -348,7 +348,8 @@ export async function prepareContentCopies(pool: Pool, context: ContentTelemetry
   }
 }
 
-async function contentSubjects(client: PoolClient, accountIds: readonly string[]): Promise<Map<string, { pseudonym: string; key: Buffer }>> {
+/** The pseudonym of each account (drawn once, at its first copy or deletion request) and the key of the pseudonyms of its conversations. */
+export async function contentSubjects(client: PoolClient, accountIds: readonly string[]): Promise<Map<string, { pseudonym: string; key: Buffer }>> {
   for (const accountId of accountIds) {
     await client.query(
       'INSERT INTO content_telemetry_subjects (account_id, pseudonym, conversation_key) VALUES ($1, $2, $3) ON CONFLICT (account_id) DO NOTHING',
@@ -382,9 +383,16 @@ const SOURCE_EXISTS = `CASE k.source_kind
 
 /**
  * Withdraws the unsent copies matching `condition` (on alias `k`): one never handed to the collector is deleted; one already handed
- * to it keeps its row without content, so that its identifier remains for a deletion request.
+ * to it keeps its row without content, so that its identifier remains for a deletion request. A copy withdrawn by a revocation (I16)
+ * stays as a marker instead, «mai inviato» in «Dati inviati»: its source is not prepared again.
  */
-async function withdrawCopies(client: PoolClient, condition: string, parameters: unknown[]): Promise<void> {
+async function withdrawCopies(client: PoolClient, condition: string, parameters: unknown[], revokedAt: Date | null = null): Promise<void> {
+  if (revokedAt) {
+    await client.query(
+      `UPDATE content_telemetry_copies k SET record = NULL, category = NULL, withdrawn_at = $${parameters.length + 1}, withdrawn_reason = 'revoked'
+       WHERE k.sent_at IS NULL AND k.record IS NOT NULL AND (${condition})`, [...parameters, revokedAt]);
+    return;
+  }
   await client.query(`DELETE FROM content_telemetry_copies k WHERE k.sent_at IS NULL AND k.record IS NOT NULL AND k.attempted_at IS NULL AND (${condition})`, parameters);
   await client.query(
     `UPDATE content_telemetry_copies k SET record = NULL, category = NULL
@@ -393,10 +401,10 @@ async function withdrawCopies(client: PoolClient, condition: string, parameters:
 
 /**
  * The copies that may be sent now, after the consent, the revocation and the sources are checked again under the account locks: a
- * copy whose account is no longer authorized, whose source the current decisions do not cover or no longer exists, or whose project
- * was archived or became private meanwhile is withdrawn without being sent. The copies returned are marked as handed to the
- * collector before the request starts. An expired copy is never sent: only the fact that its source was considered remains, and
- * an erased copy's reference goes at its expiry.
+ * copy whose account is no longer authorized or whose source the current decisions do not cover stays as a marker that never leaves
+ * (I16); one whose source no longer exists, or whose project was archived or became private meanwhile, is withdrawn without being
+ * sent. The copies returned are marked as handed to the collector, with the declared destination, before the request starts. An
+ * expired copy is never sent: only the fact that its source was considered remains, and an erased copy's reference goes at its expiry.
  */
 export async function takeContentCopies(pool: Pool, context: ContentTelemetryContext, limit: number): Promise<{ id: string; record: Record<string, unknown> }[]> {
   await pool.query('DELETE FROM content_telemetry_copies WHERE erased_at IS NOT NULL AND expires_at <= $1', [context.now]);
@@ -409,15 +417,15 @@ export async function takeContentCopies(pool: Pool, context: ContentTelemetryCon
   try {
     await client.query('BEGIN');
     await lockContents(client, ids);
-    await withdrawCopies(client, `NOT EXISTS (SELECT 1 FROM unnest($1::uuid[], $2::bigint[]) AS c(account_id, since) WHERE c.account_id = k.account_id AND k.source_seq > c.since)
-       OR NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = k.project_id AND ${ADMISSIBLE_PROJECT})
-       OR NOT ${SOURCE_EXISTS}`, [ids, ids.map((id) => String(accounts.get(id)!.since))]);
+    await withdrawCopies(client, `NOT EXISTS (SELECT 1 FROM unnest($1::uuid[], $2::bigint[]) AS c(account_id, since) WHERE c.account_id = k.account_id AND k.source_seq > c.since)`,
+      [ids, ids.map((id) => String(accounts.get(id)!.since))], context.now);
+    await withdrawCopies(client, `NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = k.project_id AND ${ADMISSIBLE_PROJECT}) OR NOT ${SOURCE_EXISTS}`, []);
     const rows = await client.query<{ id: string; record: Record<string, unknown> }>(
-      `UPDATE content_telemetry_copies SET attempted_at = $3
+      `UPDATE content_telemetry_copies SET attempted_at = $3, destination = $4
        WHERE id IN (SELECT id FROM content_telemetry_copies WHERE sent_at IS NULL AND record IS NOT NULL AND account_id = ANY($1::uuid[])
                     ORDER BY source_seq LIMIT $2)
        RETURNING id, record`,
-      [ids, limit, context.now],
+      [ids, limit, context.now, context.destination],
     );
     await client.query('COMMIT');
     return rows.rows;
@@ -434,22 +442,53 @@ export async function markContentCopiesSent(pool: Pool, ids: readonly string[], 
   await pool.query('UPDATE content_telemetry_copies SET sent_at = $2 WHERE id = ANY($1::uuid[]) AND sent_at IS NULL AND attempted_at IS NOT NULL', [ids, now]);
 }
 
+/**
+ * After a request that ended with no answer (timeout, network error): the collector may hold these copies, so they stay handed over for
+ * good, also if a later attempt is refused. They are retried with the same identifier and expiry.
+ */
+export async function markContentCopiesUncertain(pool: Pool, ids: readonly string[], now: Date): Promise<void> {
+  await pool.query('UPDATE content_telemetry_copies SET uncertain_at = COALESCE(uncertain_at, $2) WHERE id = ANY($1::uuid[]) AND sent_at IS NULL', [ids, now]);
+}
+
+/**
+ * After an explicit refusal of the collector (a 4xx answer), when no earlier attempt was uncertain: the collector did not take these
+ * copies. A copy still to send, or withdrawn by a revocation, is again one never handed over (prepared, or never sent); the reference of
+ * a copy erased or withdrawn meanwhile goes, as no deletion request has anything to name.
+ */
+export async function markContentCopiesRefused(pool: Pool, ids: readonly string[]): Promise<void> {
+  const handed = 'id = ANY($1::uuid[]) AND sent_at IS NULL AND attempted_at IS NOT NULL AND uncertain_at IS NULL';
+  await pool.query(`DELETE FROM content_telemetry_copies WHERE ${handed} AND (erased_at IS NOT NULL OR (record IS NULL AND withdrawn_at IS NULL))`, [ids]);
+  await pool.query(`UPDATE content_telemetry_copies SET attempted_at = NULL WHERE ${handed} AND erased_at IS NULL AND (record IS NOT NULL OR withdrawn_at IS NOT NULL)`, [ids]);
+}
+
 /** In the archive transaction: the copies of the project not yet sent are open work, closed with it (R14). */
 export async function closeContentCopiesOfArchivedProject(client: PoolClient, projectId: string): Promise<void> {
   await withdrawCopies(client, 'k.project_id = $1', [projectId]);
+}
+
+/** A Content copy the collector may hold, named by a deletion request (I16): where it was sent and until when it is kept there. */
+export interface TelemetryHeldObject {
+  readonly id: string;
+  readonly accountId: string;
+  readonly destination: string | null;
+  readonly expiresAt: Date;
 }
 
 /**
  * Targeted erasure, under the account lock its caller holds: the copies of erased sources (all those of an erased project) go. A
  * copy never handed to the collector is deleted; of one handed to it (sent, or in flight) only its identifier, account and expiry
  * remain, so that a deletion request can name it to the collection service; nothing leads back to the source, project or session.
+ * Returns the copies handed over that no deletion request named yet, for the request of the erasure (I16).
  */
-export async function eraseContentCopies(client: PoolClient, input: { readonly projectIds: readonly string[]; readonly wholeProject: boolean; readonly now: Date }): Promise<void> {
+export async function eraseContentCopies(client: PoolClient, input: { readonly projectIds: readonly string[]; readonly wholeProject: boolean; readonly now: Date }): Promise<TelemetryHeldObject[]> {
   const erased = `k.project_id = ANY($1::uuid[]) AND ($2::boolean OR NOT ${SOURCE_EXISTS})`;
   await client.query(`DELETE FROM content_telemetry_copies k WHERE ${erased} AND k.attempted_at IS NULL`, [input.projectIds, input.wholeProject]);
-  await client.query(
+  const references = await client.query<{ id: string; account_id: string; destination: string | null; expires_at: Date; named: boolean }>(
     `UPDATE content_telemetry_copies k SET record = NULL, category = NULL, source_id = NULL, project_id = NULL, session_id = NULL, erased_at = $3
-     WHERE ${erased} AND k.attempted_at IS NOT NULL AND k.erased_at IS NULL`,
+     WHERE ${erased} AND k.attempted_at IS NOT NULL AND k.erased_at IS NULL
+     RETURNING k.id, k.account_id, k.destination, k.expires_at, k.withdrawn_reason IS NOT DISTINCT FROM 'deletion_requested' AS named`,
     [input.projectIds, input.wholeProject, input.now],
   );
+  return references.rows.filter((row) => !row.named && row.expires_at > input.now)
+    .map((row) => ({ id: row.id, accountId: row.account_id, destination: row.destination, expiresAt: row.expires_at }));
 }

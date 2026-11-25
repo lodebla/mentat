@@ -148,6 +148,13 @@ function isUsableObservation(
     && !observation.afterClarification;
 }
 
+/** Why the reconstruction does not count an observation of its own target and revision, or null when it does: its rule in words, for the tester comparison (I19). */
+export function uncountedMemoryObservation(observation: MemoryObservation): 'invalid_evidence' | 'after_clarification' | 'not_measured' | null {
+  if (isUsableObservation(observation, observation.targetId, observation.targetRevision)) return null;
+  if (observation.validity !== 'active') return 'invalid_evidence';
+  return observation.afterClarification ? 'after_clarification' : 'not_measured';
+}
+
 export async function reconstructMemory(
   input: MemoryReconstructionInput,
 ): Promise<MemoryReconstructionResult> {

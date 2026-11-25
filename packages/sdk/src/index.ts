@@ -107,6 +107,12 @@ import {
   ModelVerificationReceiptSchema,
   ModelVerificationSnapshotSchema,
   TelemetryPreferencesSchema,
+  TelemetrySentViewSchema,
+  RequestTelemetryDeletionRequestSchema,
+  TelemetryDeletionReceiptSchema,
+  type TelemetrySentView,
+  type RequestTelemetryDeletionRequest,
+  type TelemetryDeletionReceipt,
   type ImportRepositoryRequest,
   type UpdateRepositoryRequest,
   type CreateLearnMentatProjectRequest,
@@ -165,6 +171,8 @@ import {
   type TesterEloCalibrationView,
   type TesterPoolDiagnosticsView,
   type TesterOperationsView,
+  type TesterReviewerCalibrationView,
+  type TesterMemoryView,
   type TesterEloView,
   type TesterSelection,
   type TesterSelectionsView,
@@ -204,6 +212,8 @@ import {
   TesterEloCalibrationViewSchema,
   TesterPoolDiagnosticsViewSchema,
   TesterOperationsViewSchema,
+  TesterReviewerCalibrationViewSchema,
+  TesterMemoryViewSchema,
   TesterEloViewSchema,
   TesterSelectionSchema,
   TesterSelectionsViewSchema,
@@ -540,6 +550,17 @@ export class MentatClient {
     );
   }
 
+  /** I16 «Dati inviati»: what was sent, prepared or never sent, and the deletion requests with their actual state. */
+  async getTelemetrySent(): Promise<TelemetrySentView> {
+    return this.request('/api/telemetry/sent', { method: 'GET' }, TelemetrySentViewSchema);
+  }
+
+  /** I16: asks the removal of the telemetry copies of the account, once per commandId; the originals of the product stay. */
+  async requestTelemetryDeletion(input: RequestTelemetryDeletionRequest): Promise<TelemetryDeletionReceipt> {
+    if (!Value.Check(RequestTelemetryDeletionRequestSchema, input)) throw new TypeError('Invalid telemetry deletion command.');
+    return this.request('/api/commands/request_telemetry_deletion', { method: 'POST', body: JSON.stringify(input) }, TelemetryDeletionReceiptSchema);
+  }
+
 
   async createProject(input: CreateProjectRequest): Promise<AcceptedReceipt> {
     if (!Value.Check(CreateProjectRequestSchema, input)) {
@@ -813,6 +834,11 @@ export class MentatClient {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/elo-calibration`, { method: 'GET' }, TesterEloCalibrationViewSchema);
   }
 
+  /** Tester view (enabled and on): agreement, leniency and technical failures of the Reviewer on the reference set. A reading, never a launch. */
+  async getTesterReviewerCalibration(): Promise<TesterReviewerCalibrationView> {
+    return this.request('/api/tester/reviewer-calibration', { method: 'GET' }, TesterReviewerCalibrationViewSchema);
+  }
+
   /** Tester view of the owner (enabled and on): why each challenge was chosen or refused, as stored before its outcome. Refused otherwise. */
   async getTesterSelections(projectId: string): Promise<TesterSelectionsView> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/selections`, { method: 'GET' }, TesterSelectionsViewSchema);
@@ -830,6 +856,11 @@ export class MentatClient {
   /** Tester view of the owner (enabled and on): waits, jobs, evaluation cycles and invocations, Tutor corrections, artifact checks and technical problems. Metadata only; refused otherwise. */
   async getTesterOperations(projectId: string): Promise<TesterOperationsView> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/operations`, { method: 'GET' }, TesterOperationsViewSchema);
+  }
+
+  /** Tester view of the owner (enabled and on): FSRS memory, snapshots and review plan per target, three difficulties per answer, recall of fast and easy answers. Refused otherwise. */
+  async getTesterMemory(projectId: string): Promise<TesterMemoryView> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/memory`, { method: 'GET' }, TesterMemoryViewSchema);
   }
 
   /** Tester view of the owner (enabled and on): Elo per target and administration. Refused otherwise. */
