@@ -157,6 +157,10 @@ Qualità (I14) segue lo stesso schema: endpoint `/v1/quality`, ogni `qualityTele
 
 Il worker applica la scadenza all'avvio e poi ogni giorno. L'operatore può applicarla subito con `docker compose exec -T app pnpm mentat retention apply`: il risultato JSON riporta soltanto il numero aggregato `expiredAttempts`, senza identificativi o contenuti. I contenuti tecnici degli attempt conclusi scadono dopo 90 giorni; un output grezzo necessario a un lavoro ancora aperto rimane fino alla sua conclusione. Le misure di invocazione e i fatti, le risposte, le evidenze, le ricevute e i piani pedagogici restano dati del prodotto per la durata dell'account. La copia telemetrica Diagnostica è separata, dipende dalle preferenze e non è necessaria alla registrazione autoritativa: i tentativi successivi conservano la creazione e la scadenza originarie a 90 giorni. Il collettore esterno deve applicare la stessa scadenza.
 
+### Cancellazione dell'account
+
+Da «Account» il learner chiede la cancellazione con password e conferma (dopo la proposta di export): l'account è bloccato subito (sessioni, login, comandi, SSE con `closed`/`account_closing`, lavori e risultati tardivi del Tutor trattenuti) e cancellato dal worker dopo `accountDeletionGraceDays` (`config/limits.json`, 7), in una sola transazione; «Cancella subito» lo cancella ora. Fino alla scadenza il learner annulla dalla pagina di accesso; l'amministratore self-hosted chiede e annulla da `/api/admin/accounts/:id/deletion`. Il registro minimo si legge con `pnpm mentat deletion-log --json` (identificativi casuali, tipo e data) e scade dopo 90 giorni più il periodo di attesa con la retention. Cancellato l'ultimo amministratore, configurazione e chiavi restano e il bootstrap riapre con un nuovo codice.
+
 Per cambiare la porta host: `MENTAT_PORT=3417 docker compose up --build`; Compose conserva account, progetti e lavori nel volume Postgres. `docker compose down` conserva il volume; `docker compose down -v` lo elimina.
 
 ## Credenziali cifrate e backup
