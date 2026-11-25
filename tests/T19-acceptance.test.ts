@@ -69,7 +69,6 @@ const poolItem = {
 };
 
 let environment: TestEnvironment;
-let server: Server;
 let client: MentatClient;
 let cookie = '';
 const tutorScript: ScriptedCall[] = [];
@@ -96,7 +95,7 @@ function endedSessionEvents(events: readonly ProjectEvent[]): ProjectEvent[] {
   return events.filter((event) => String(event.type) === 'session_ended');
 }
 
-server = createServer((request, response) => {
+const server: Server = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
@@ -374,6 +373,8 @@ describe('T19 acceptance: explicit session closure preserves the learner’s cho
       await expect.poll(async () => (await client.getExercise(projectId, exercise.exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
       const evaluated = await client.getExercise(projectId, exercise.exerciseId);
       expect(evaluated).toMatchObject({ exerciseId: exercise.exerciseId, phase: 'evaluated', answer: { kind: 'answer' } });
+      if (evaluated.phase !== 'evaluated') throw new Error('The evaluation did not conclude.');
+      expect(evaluated.evaluationRunId).toEqual(expect.any(String));
 
       tutorScript.push({
         name: 'ask',

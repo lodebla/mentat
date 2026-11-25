@@ -33,7 +33,6 @@ const poolItem = {
 };
 
 let environment: TestEnvironment;
-let server: Server;
 let client: MentatClient;
 let cookie = '';
 const tutorScript: { name: string; args: object }[] = [];
@@ -52,7 +51,7 @@ function lastUserPayload(input: ProviderInput): Record<string, unknown> {
   return JSON.parse(typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('')) as Record<string, unknown>;
 }
 
-server = createServer((request, response) => {
+const server: Server = createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
