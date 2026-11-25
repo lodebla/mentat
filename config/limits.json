@@ -26,5 +26,6 @@
   "qualityTelemetryIntervalSeconds": 300,
   "qualityMinimumLearners": 5,
   "qualityReadBatch": 1000,
+  "dataExportLinkDays": 7,
   "reviewerCalibrationMinimumCases": 30
 }

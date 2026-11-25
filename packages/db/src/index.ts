@@ -52,6 +52,8 @@ export * from './review-sessions';
 export * from './study-activity';
 export * from './reminders';
 export * from './return-plans';
+export * from './data-exports';
+export * from './data-export-categories';
 export * from './push-configuration';
 export { calculateProjectLearning, persistProjectLearning } from './learning-progress';
 export * from './progress-reading';
@@ -105,8 +107,9 @@ export async function deliveryForClaimedWork(client: Pick<PoolClient, 'query'>, 
     return preparation.rows[0]?.priority === 'background' ? { queue: exerciseBackgroundPreparationQueue, priority: -1 } : { queue: exercisePreparationQueue, priority: 1 };
   }
   if (workType === repositoryImportWorkType) {
-    const importing = await client.query<{ purpose: string }>('SELECT purpose FROM repository_imports WHERE work_id=$1', [workId]);
-    return importing.rows[0]?.purpose === 'update'
+    // The learner's updates are interactive; the update of «Impara Mentat» the worker accepts at startup is background work (G20).
+    const importing = await client.query<{ purpose: string; automatic: boolean }>('SELECT purpose, automatic FROM repository_imports WHERE work_id=$1', [workId]);
+    return importing.rows[0]?.purpose === 'update' && !importing.rows[0].automatic
       ? { queue: repositoryInteractiveImportQueue, priority: 1 } : { queue: repositoryImportQueue, priority: -1 };
   }
   return { queue: queueForWorkType(workType), priority: 1 };

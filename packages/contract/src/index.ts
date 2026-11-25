@@ -454,12 +454,23 @@ export const ImportRepositoryRequestSchema = Type.Object(
   { additionalProperties: false },
 );
 
-/** G17 «Aggiorna»: the commit the source's reference points to now, or the one of the reference the learner chooses instead. */
+/**
+ * G17 «Aggiorna»: the commit the source's reference points to now, or the one of the reference the learner chooses instead. G20: on
+ * «Impara Mentat» the learner may also choose another repository (a fork); a chosen reference or repository stops following the
+ * installed version.
+ */
 export const UpdateRepositoryRequestSchema = Type.Object(
   {
     commandId: UuidV7Schema,
     reference: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
+    url: Type.Optional(Type.String({ minLength: 1, maxLength: 2048 })),
   },
+  { additionalProperties: false },
+);
+
+/** G20 «Segui la versione installata» and «Riprova»: aligns «Impara Mentat» to the installed build and follows it from then on. */
+export const FollowInstalledVersionRequestSchema = Type.Object(
+  { commandId: UuidV7Schema },
   { additionalProperties: false },
 );
 
@@ -486,8 +497,37 @@ export const CreateLearnMentatProjectRequestSchema = Type.Object(
   { additionalProperties: false },
 );
 
+const LearnMentatNoticeSchema = Type.Union([
+  Type.Object({
+    kind: Type.Literal('updated'),
+    text: Type.String({ minLength: 1, maxLength: 300 }),
+    /** The copy the update installed: its comparison report is `getRepositoryImportReport(projectId, undefined, reportSnapshotId)`. */
+    reportSnapshotId: UuidSchema,
+    changedReferences: Type.Integer({ minimum: 0 }),
+  }, { additionalProperties: false }),
+  Type.Object({ kind: Type.Literal('behind'), text: Type.String({ minLength: 1, maxLength: 300 }), action: Type.Literal('Riprova') }, { additionalProperties: false }),
+  Type.Object({
+    kind: Type.Literal('manual'), text: Type.String({ minLength: 1, maxLength: 300 }), action: Type.Literal('Segui la versione installata'),
+  }, { additionalProperties: false }),
+  /** A build with a commit that cannot be followed (its repository URL cannot be imported, its commit is not an id): no action. */
+  Type.Object({ kind: Type.Literal('unfollowable'), text: Type.String({ minLength: 1, maxLength: 300 }) }, { additionalProperties: false }),
+]);
+
+/**
+ * «Impara Mentat» (G10). G20 adds the installed build, the build of the copy being studied and the discreet notice; the facts recorded
+ * before G20 carry only `follow`.
+ */
 export const LearnMentatViewSchema = Type.Object(
-  { follow: Type.Union([Type.Literal('installed_version'), Type.Literal('manual')]) },
+  {
+    follow: Type.Union([Type.Literal('installed_version'), Type.Literal('manual')]),
+    /** The build the worker read at its last start; null before the first start that recorded it. */
+    installedVersion: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: 200 }), Type.Null()])),
+    installedCommit: Type.Optional(Type.Union([Type.String({ pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' }), Type.Null()])),
+    /** The version of the build that produced the current copy; null for a copy chosen by hand or imported before G20. */
+    studiedVersion: Type.Optional(Type.Union([Type.String({ minLength: 1, maxLength: 200 }), Type.Null()])),
+    studiedCommit: Type.Optional(Type.Union([Type.String({ pattern: '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' }), Type.Null()])),
+    notice: Type.Optional(Type.Union([LearnMentatNoticeSchema, Type.Null()])),
+  },
   { additionalProperties: false },
 );
 
@@ -1805,6 +1845,7 @@ export * from './tester-reviewer-calibration';
 export * from './provider-status';
 export * from './study-activity';
 export * from './provider-disclosure';
+export * from './data-export';
 export * from './telemetry-sent';
 
 
@@ -1838,6 +1879,8 @@ export type EmailTokenRequest = Static<typeof EmailTokenRequestSchema>;
 export type CreateProjectRequest = Static<typeof CreateProjectRequestSchema>;
 export type ImportRepositoryRequest = Static<typeof ImportRepositoryRequestSchema>;
 export type UpdateRepositoryRequest = Static<typeof UpdateRepositoryRequestSchema>;
+export type FollowInstalledVersionRequest = Static<typeof FollowInstalledVersionRequestSchema>;
+export type LearnMentatView = Static<typeof LearnMentatViewSchema>;
 export type RepositoryUpdateState = Static<typeof RepositoryUpdateStateSchema>;
 export type LearnMentatStatus = Static<typeof LearnMentatStatusSchema>;
 export type CreateLearnMentatProjectRequest = Static<typeof CreateLearnMentatProjectRequestSchema>;

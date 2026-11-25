@@ -5,6 +5,7 @@ import { normalizeCitation, reconstructMemory, type RoadmapStructure } from '@me
 import { calculateProjectLearning, persistProjectLearning, readMemoryObservations } from './learning-progress';
 import { eraseContentCopies } from './content-telemetry';
 import { eraseQualityAggregates } from './quality-telemetry';
+import { withdrawAccountDataExports } from './data-exports';
 import { requestErasureTelemetryDeletion } from './telemetry-deletion';
 
 export type ErasureObjectType = 'project' | 'session';
@@ -1153,6 +1154,8 @@ export async function eraseTargetedObject(
     const outcome = input.objectType === 'project'
       ? await eraseProject(client, input.objectId, input.now)
       : await eraseSession(client, input.objectId, input.now);
+    // A personal export made or being made before this erasure holds copies of what it erased: no longer downloadable (F22).
+    if (account) await withdrawAccountDataExports(client, account, input.now);
     // Invalidate transient diagnostic copies in every API process, in this deletion's commit.
     await client.query("SELECT pg_notify('mentat_diagnostics_invalidated', '')");
     await client.query('COMMIT');

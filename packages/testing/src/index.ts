@@ -121,12 +121,17 @@ export interface TestEnvironment {
   readonly baseUrl: string | null;
   readonly logs: string;
   readonly masterKeyFile: string;
+  /** F22: the directory web and worker share for the personal export archives (inside the environment's temporary directory). */
+  readonly exportDirectory: string;
   runCli(args: readonly string[], input?: string): Promise<string>;
   /**
    * Restarts web and worker; `telemetryInformationVersion` stands in a new telemetry information text and `reviewerPromptVersion` a new
    * Reviewer prompt version from then on (CLI included); `artifactChecker: 'unavailable'` starts them without the isolated check
    * process of diagrams and charts. `promptRevisions` (by role, the Reviewer's being its prompt version) and `ruleRevision` (the Tutor
    * loop rules) stand in new revisions of prompts and rules, as a change to them would (T25); each replaces the previous one.
+   * Reviewer prompt version from then on (CLI included); `learnRepositoryUrl` is the administrator's override of the build's
+   * repository URL (`MENTAT_LEARN_REPOSITORY_URL`) from then on, `null` removes it; `artifactChecker: 'unavailable'` starts them
+   * without the isolated check process of diagrams and charts.
    */
   restart(options?: {
     readonly telemetryInformationVersion?: string;
@@ -134,6 +139,8 @@ export interface TestEnvironment {
     readonly artifactChecker?: 'unavailable';
     readonly promptRevisions?: Readonly<Record<string, string>>;
     readonly ruleRevision?: string;
+    readonly learnRepositoryUrl?: string | null;
+    readonly artifactChecker?: 'unavailable';
   }): Promise<void>;
   /** Kills every worker process without a graceful stop (a crash). */
   killWorkers(): Promise<void>;
@@ -168,6 +175,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   delete childEnvironment.MENTAT_TEST_DATABASE_URL;
   childEnvironment.DATABASE_URL = databaseUrl;
   childEnvironment.MENTAT_MASTER_KEY_FILE = masterKeyFile;
+  childEnvironment.MENTAT_EXPORT_DIR = join(keyringDirectory, 'exports');
   if (!childEnvironment.MENTAT_BUILD_INFO_FILE) {
     // The processes refuse to start without build metadata: a test build without commit stands in for local development.
     childEnvironment.MENTAT_BUILD_INFO_FILE = join(keyringDirectory, 'build-info.json');
@@ -293,6 +301,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
       databaseName,
       databaseUrl,
       masterKeyFile,
+      exportDirectory: childEnvironment.MENTAT_EXPORT_DIR,
       clock,
       get baseUrl() { return currentBaseUrl; },
       get logs() { return children.map((managed) => `[${managed.name}]\n${managed.output}`).join('\n'); },
@@ -309,6 +318,8 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
         children.length = 0;
         currentBaseUrl = null;
         if (restartOptions.telemetryInformationVersion) childEnvironment.MENTAT_TEST_TELEMETRY_INFORMATION_VERSION = restartOptions.telemetryInformationVersion;
+        if (restartOptions.learnRepositoryUrl === null) delete childEnvironment.MENTAT_LEARN_REPOSITORY_URL;
+        else if (restartOptions.learnRepositoryUrl !== undefined) childEnvironment.MENTAT_LEARN_REPOSITORY_URL = restartOptions.learnRepositoryUrl;
         if (restartOptions.artifactChecker === 'unavailable') childEnvironment.MENTAT_TEST_ARTIFACT_CHECKER = 'unavailable';
         if (restartOptions.reviewerPromptVersion) childEnvironment.MENTAT_TEST_REVIEWER_PROMPT_VERSION = restartOptions.reviewerPromptVersion;
         if (restartOptions.promptRevisions) {

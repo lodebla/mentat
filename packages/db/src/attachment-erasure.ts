@@ -1,5 +1,6 @@
 import type { Pool } from 'pg';
 import { appendProjectEvent } from './assessment';
+import { withdrawAccountDataExports } from './data-exports';
 import { deleteUnreferencedContents, lockAccountContents, recordDeletion } from './targeted-erasure';
 
 /**
@@ -68,6 +69,8 @@ async function eraseAttachment(pool: Pool, input: { projectId: string; attachmen
       data: { attachmentId: input.attachmentId, name: row.name, deletedAt: input.now.toISOString() },
     });
     await recordDeletion(client, 'attachment', input.attachmentId, input.now, null);
+    // A personal export made or being made before this erasure holds the file's bytes: no longer downloadable (F22).
+    await withdrawAccountDataExports(client, row.account_id, input.now);
     await client.query('COMMIT');
     return true;
   } catch (error) {

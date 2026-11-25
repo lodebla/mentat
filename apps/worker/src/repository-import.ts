@@ -62,6 +62,8 @@ interface ImportRow {
   readonly previous_commit: string | null;
   readonly excluded_paths: string[] | null;
   readonly reapply_exclusions: boolean;
+  /** G20: the installed build version this import aligns «Impara Mentat» to; null for every choice of the learner. */
+  readonly build_version: string | null;
 }
 
 
@@ -665,7 +667,7 @@ async function startImportWork(
     }
     const importResult = await client.query<ImportRow>(
       `SELECT i.id, i.account_id, i.project_id, i.command_id, i.work_id, i.url, i.reference, i.available_references, i.status, i.private, i.is_private,
-              i.purpose, i.previous_commit, i.excluded_paths, i.reapply_exclusions,
+              i.purpose, i.previous_commit, i.excluded_paths, i.reapply_exclusions, i.build_version,
               (SELECT username FROM accounts WHERE id = i.account_id) AS username
        FROM repository_imports i WHERE i.work_id = $1 FOR UPDATE`,
       [workId],
@@ -754,6 +756,7 @@ async function finishImportWork(
     let snapshotId: string | undefined;
     let renewal: Awaited<ReturnType<typeof renewCodeLinkedRevisions>> = { effects: [], queued: [] };
     let changes: RepositoryReferenceUpdate | undefined;
+    let previousSnapshotId: string | null = null;
     if (outcome.source && outcome.report && outcome.entries) {
       snapshotId = outcome.source.snapshotId;
       if (importing.purpose === 'update') {
@@ -765,6 +768,7 @@ async function finishImportWork(
         sourceId = existing.rows[0]?.id;
         if (!sourceId) throw new RepositoryImportFailure('project_missing', 'La fonte del progetto non è più disponibile.');
         const prior = existing.rows[0]!;
+        previousSnapshotId = prior.current_snapshot_id;
         const roadmap = await client.query<{ proposal: NonNullable<ProjectSnapshot['roadmap']>['proposal'] }>(
           `SELECT proposal FROM project_roadmaps WHERE project_id=$1 AND status='approved'`, [work.project_id]);
         changes = await compareRepositoryReferences(client, {
@@ -780,13 +784,15 @@ async function finishImportWork(
             importing.is_private || importing.private || outcome.source.isPrivate],
         );
       }
+      // G20: the copy of an import that aligns to a build carries its version; «Applica» on the same commit keeps the version of the copy.
       await client.query(
         `INSERT INTO repository_snapshots
-           (id, source_id, account_id, project_id, commit_id, ref, counts, import_report, excluded_paths, created_at, change_report)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, $11::jsonb)`,
+           (id, source_id, account_id, project_id, commit_id, ref, counts, import_report, excluded_paths, created_at, change_report, build_version)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, $11::jsonb,
+                 COALESCE($12, CASE WHEN $13 THEN (SELECT build_version FROM repository_snapshots WHERE id = $14) END))`,
         [snapshotId, sourceId, work.account_id, work.project_id, outcome.source.commit, outcome.source.reference,
           JSON.stringify(outcome.report.counts), JSON.stringify(outcome.report), JSON.stringify(importing.excluded_paths ?? DEFAULT_REPOSITORY_EXCLUSIONS),
-          outcome.now, changes ? JSON.stringify(changes.report) : null],
+          outcome.now, changes ? JSON.stringify(changes.report) : null, importing.build_version, importing.reapply_exclusions, previousSnapshotId],
       );
       const savedContents = new Set<string>();
       for (const entry of outcome.entries) {
@@ -806,7 +812,9 @@ async function finishImportWork(
           [snapshotId, work.account_id, entry.path, entry.kind, digest, entry.kind === 'alias' ? entry.targetPath : null],
         );
       }
-      await client.query('UPDATE repository_sources SET current_snapshot_id = $2, ref = $3 WHERE id = $1', [sourceId, snapshotId, outcome.source.reference]);
+      // G20: «Impara Mentat» may move to another repository (a fork, or the administrator's URL): the source follows the import.
+      await client.query('UPDATE repository_sources SET current_snapshot_id = $2, ref = $3, url = $4, is_private = is_private OR $5 WHERE id = $1',
+        [sourceId, snapshotId, outcome.source.reference, importing.url, importing.is_private || outcome.source.isPrivate]);
       // An unapproved proposal cites the previous copy. Do not let it be approved or link into the new one.
       await client.query(`UPDATE project_roadmaps SET version=version+1, status='failed', proposal=NULL,
         issues='[]'::jsonb, failure='repository_changed' WHERE project_id=$1 AND status='proposed'`, [work.project_id]);
@@ -819,8 +827,15 @@ async function finishImportWork(
           version=version+$3 WHERE project_id=$1`, [work.project_id, JSON.stringify(changes.concepts), renewal.effects.length ? 0 : 1]);
       }
     } else if (outcome.status === 'up_to_date' && outcome.reference) {
-      await client.query('UPDATE repository_sources SET ref=$3 WHERE project_id=$1 AND account_id=$2 AND ref<>$3',
-        [work.project_id, work.account_id, outcome.reference]);
+      await client.query(`UPDATE repository_sources SET ref = $3, url = $4, is_private = is_private OR $5
+        WHERE project_id = $1 AND account_id = $2 AND (ref <> $3 OR url <> $4)`,
+        [work.project_id, work.account_id, outcome.reference, importing.url, importing.is_private]);
+      // Already on the commit of the build: the current copy is that version (G20).
+      if (importing.build_version !== null) {
+        await client.query(`UPDATE repository_snapshots s SET build_version = $3 FROM repository_sources source
+          WHERE source.project_id = $1 AND source.account_id = $2 AND s.id = source.current_snapshot_id AND s.build_version IS DISTINCT FROM $3`,
+          [work.project_id, work.account_id, importing.build_version]);
+      }
     }
 
     await client.query(

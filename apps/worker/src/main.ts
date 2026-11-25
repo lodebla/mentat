@@ -38,6 +38,7 @@ import {
   type ExerciseEvaluationWorkerInput,
 } from './exercise-evaluations';
 import { processRepositoryImport } from './repository-import';
+import { alignFollowingProjects, recordInstalledBuild } from './follow-installed-version';
 import { processLocalRepositoryListings } from './local-repository-listings';
 import { processPerformanceProposal } from './performance-proposals';
 import { processRoadmapGeneration } from './roadmap-generation';
@@ -51,6 +52,7 @@ import { readBuildInfo } from '../../../packages/instance/src/build-info';
 import { processReviewReminder, scheduleReviewReminders, type ReviewReminderJob } from './review-reminders';
 import { runContentTelemetry } from './content-telemetry';
 import { runQualityTelemetry } from './quality-telemetry';
+import { runDataExports, sendDataExportEmails, sweepDataExports } from './data-export';
 import { runTelemetryDeletions } from './telemetry-deletions';
 
 interface CreateProjectJob {
@@ -329,7 +331,7 @@ async function runCredentialRotation(vault: CredentialVault): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  readBuildInfo(); // Fatal configuration error when the build metadata is missing.
+  const build = readBuildInfo(); // Fatal configuration error when the build metadata is missing.
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
     throw new Error('DATABASE_URL is required.');
@@ -346,6 +348,9 @@ async function main(): Promise<void> {
     legacyPromptVersion: MODEL_VERIFICATION_PROMPT_VERSION,
     now: clock.now(),
   });
+  // «Impara Mentat» follows the installed build (G20): which projects to align is decided before any import is delivered, so a busy
+  // source gets nothing more; the updates themselves are accepted in the background once the worker serves its queues.
+  const installedVersionFollow = await recordInstalledBuild(database, build, clock.now());
   const configuredSlots = Number(process.env.MENTAT_WORKER_SLOTS || readLimits().workerConcurrency);
   const slotsDatabase = createDatabase(connectionString, Number.isSafeInteger(configuredSlots) && configuredSlots > 0 ? Math.max(32, configuredSlots * 4 + 4) : 32);
   const slots = new WorkerSlots(slotsDatabase, () => clock.now());
@@ -403,9 +408,9 @@ async function main(): Promise<void> {
     await boss.work<CreateProjectJob>(queue, { localConcurrency: slots.capacity }, async ([job]) => {
       if (job?.data && typeof job.data.workId === 'string') {
         const { workId } = job.data;
-        // Updates already delivered before the queue split still need interactive slots.
+        // Updates already delivered before the queue split still need interactive slots; the automatic one of «Impara Mentat» never does.
         const interactive = queue === repositoryInteractiveImportQueue || (await database.pool.query(
-          "SELECT 1 FROM repository_imports WHERE work_id=$1 AND purpose='update'", [workId],
+          "SELECT 1 FROM repository_imports WHERE work_id=$1 AND purpose='update' AND NOT automatic", [workId],
         )).rows.length !== 0;
         await slots.run({ jobId: job.id, type: 'import_repository', interactive, workId }, () => processRepositoryImport(database, vault, () => clock.now(), workId));
       }
@@ -496,6 +501,10 @@ async function main(): Promise<void> {
   };
   const dispatchTimer = setInterval(dispatch, 5_000);
   dispatchTimer.unref();
+  // G20: the updates of «Impara Mentat» are accepted while the worker already serves its queues, then delivered as background work.
+  const followInProgress = alignFollowingProjects(database, installedVersionFollow, () => clock.now(), () => stopping)
+    .catch((error: unknown) => { console.error('«Impara Mentat» could not follow the installed build:', error instanceof Error ? error.message : 'unknown'); })
+    .finally(dispatch);
   const reminderTimer = setInterval(() => {
     if (!stopping) scheduleReviewReminders(database, boss, clock.now()).catch((error: unknown) => { console.error('Review reminder scheduling failed:', error instanceof Error ? error.message : 'unknown'); });
   }, 60_000);
@@ -525,6 +534,22 @@ async function main(): Promise<void> {
       .finally(() => { qualityRunning = false; });
   }, readLimits().qualityTelemetryIntervalSeconds * 1000);
   qualityTimer.unref();
+  // F22: personal exports (background slot), their completion emails, and the expiry of links with the erasure of their files.
+  let exportRunning = false;
+  let exportInProgress: Promise<void> = Promise.resolve();
+  const exportWork = () => {
+    if (stopping || exportRunning) return;
+    exportRunning = true;
+    const linkDays = readLimits().dataExportLinkDays;
+    exportInProgress = sweepDataExports(database, clock.now())
+      .then(() => runDataExports(database, slots, () => clock.now(), linkDays))
+      .then(() => sendDataExportEmails(database, linkDays))
+      .catch((error: unknown) => { console.error('Data export work failed:', error instanceof Error ? error.message : 'unknown'); })
+      .finally(() => { exportRunning = false; });
+  };
+  const exportTimer = setInterval(exportWork, 3_000);
+  exportTimer.unref();
+  exportWork();
   console.log('WORKER_READY');
 
   let shutdownPromise: Promise<void> | undefined;
@@ -536,15 +561,18 @@ async function main(): Promise<void> {
     clearInterval(retentionTimer);
     clearInterval(contentTimer);
     clearInterval(qualityTimer);
+    clearInterval(exportTimer);
     console.log('WORKER_DRAINING');
     shutdownPromise = (async () => {
       try {
         await Promise.all([
           boss.stop({ graceful: true, timeout: 60_000 }),
           dispatchInProgress,
+          followInProgress,
           retentionInProgress,
           contentInProgress,
           qualityInProgress,
+          exportInProgress,
         ]);
       } finally {
         await Promise.all([database.pool.end(), slotsDatabase.pool.end()]);

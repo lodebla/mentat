@@ -2,6 +2,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { applyReminderPreferences, type ReminderChoice, type ReminderPreferences, type ReminderServices } from './reminders';
 import { runLearnerCommand, type LearnerCommandResult } from './review-plan';
+import { withdrawAccountDataExports } from './data-exports';
 
 type Queryable = Pool | PoolClient;
 
@@ -208,6 +209,8 @@ export async function eraseReturnPlan(pool: Pool, input: { readonly accountId: s
       `UPDATE learner_commands SET payload = '{"erased": true}'::jsonb WHERE account_id = $1 AND command_type = 'save_return_plan'`,
       [input.accountId],
     );
+    // A personal export holding the erased plan is no longer downloadable (F22).
+    await withdrawAccountDataExports(client, input.accountId, input.now);
     await client.query('COMMIT');
     return 'erased';
   } catch (error) {
