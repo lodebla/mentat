@@ -93,15 +93,19 @@ describe('F22 export: the archive on the disk, telemetry copies left out, withdr
     expect((await post(ada.jar, '/api/commands/save_return_plan', { commandId: newCommandId(), text: PLAN_A })).status).toBe(200);
     expect((await post(bruno.jar, '/api/commands/save_return_plan', { commandId: newCommandId(), text: PLAN_B })).status).toBe(200);
 
-    // A content telemetry copy of Ada's and her pseudonym, as I13 records them (I16 will show them in «Dati inviati»).
-    const copyId = randomUUID();
-    const pseudonym = randomUUID();
-    await pool!.query('INSERT INTO content_telemetry_subjects (account_id, pseudonym, conversation_key) VALUES ($1, $2, $3)', [ada.accountId, pseudonym, Buffer.alloc(32, 7)]);
+    // A content telemetry copy of Ada's, sent, and her pseudonym: written at the database boundary as I13/I16 record them (producing a real
+    // copy needs a collector and a Content opt-in); what the export must leave out is then read where the learner reads it, «Dati inviati».
+    await pool!.query('INSERT INTO content_telemetry_subjects (account_id, pseudonym, conversation_key) VALUES ($1, $2, $3)', [ada.accountId, randomUUID(), Buffer.alloc(32, 7)]);
     await pool!.query(
-      `INSERT INTO content_telemetry_copies (id, account_id, project_id, source_kind, source_id, source_seq, category, record, collected_at, expires_at)
-       VALUES ($1, $2, $3, 'tutor_entry', $4, 1, 'transcript', $5::jsonb, $6, $7)`,
-      [copyId, ada.accountId, randomUUID(), randomUUID(), JSON.stringify({ subject: pseudonym, text: COPY_TEXT }), NOW, new Date(NOW.getTime() + 86_400_000)],
+      `INSERT INTO content_telemetry_copies (id, account_id, project_id, source_kind, source_id, source_seq, category, record, collected_at, expires_at, attempted_at, sent_at, destination)
+       VALUES ($1, $2, $3, 'tutor_entry', $4, 1, 'transcript', $5::jsonb, $6, $7, $6, $6, 'https://collector.example.test')`,
+      [randomUUID(), ada.accountId, randomUUID(), randomUUID(), JSON.stringify({ text: COPY_TEXT }), NOW, new Date(NOW.getTime() + 86_400_000)],
     );
+    const sent = await (await fetchWith(ada.jar)(`${environment!.baseUrl}/api/telemetry/sent`)).json() as { subject: string | null; sent: { copyId?: string }[] };
+    const pseudonym = sent.subject!;
+    const copyId = sent.sent.find((entry) => entry.copyId)!.copyId!;
+    expect(pseudonym).toMatch(/^[0-9a-f-]{36}$/);
+    expect(copyId).toMatch(/^[0-9a-f-]{36}$/);
 
     const requested = await post(ada.jar, '/api/commands/request_data_export', { commandId: newCommandId() });
     expect(requested.status).toBe(202);
