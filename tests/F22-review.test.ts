@@ -3,6 +3,7 @@
 // inside a long category (M1), nothing built or emailed for a deactivated account (L4), and the Tutor's contents, pretests and test-outs
 // in the archive as the learner saw them, without what the app withholds (M4).
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,10 +25,13 @@ let environment: TestEnvironment | undefined;
 let database: DatabaseConnection;
 let directory = '';
 const previousExportDirectory = process.env.MENTAT_EXPORT_DIR;
+// Every connection of the test's pool, until its socket is closed (`pool.end()` resolves before that).
+const connectionsClosed: Promise<unknown>[] = [];
 
 beforeAll(async () => {
   environment = await createTestEnvironment({ startWeb: false, startWorker: false });
   database = createDatabase(environment.databaseUrl);
+  database.pool.on('connect', (client) => { connectionsClosed.push(once(client, 'end')); });
   directory = mkdtempSync(join(tmpdir(), 'mentat-f22-review-'));
   process.env.MENTAT_EXPORT_DIR = directory;
 }, 120_000);
@@ -38,7 +42,10 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
+  // Without web and worker the test database is dropped right away: a connection still saying goodbye would get the server's
+  // termination (57P01) with nobody listening. Wait until every socket is closed.
   await database?.pool.end();
+  await Promise.allSettled(connectionsClosed);
   await environment?.close();
   if (directory) rmSync(directory, { recursive: true, force: true });
   if (previousExportDirectory === undefined) delete process.env.MENTAT_EXPORT_DIR;
