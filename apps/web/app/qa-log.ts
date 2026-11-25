@@ -173,8 +173,7 @@ export function panelValues(screen: QaScreen, snapshot: ProjectSnapshot | undefi
   values.evaluationRunId = present(exercise.evaluationRunId);
   // The evidence exists once the evaluation closed: an evaluation closed without it (a technical error) leaves it missing.
   values.evidenceId = exercise.phase === 'evaluated' ? present(exercise.evidence.evidenceId) : exercise.phase === 'error' ? MISSING : NOT_APPLICABLE;
-  const cycles = operations?.administrations.find((entry) => entry.exerciseId === exercise.exerciseId)?.cycles ?? [];
-  const run = cycles.find((cycle) => cycle.cycleId === exercise.evaluationRunId) ?? cycles.at(-1);
+  const run = operations?.administrations.find((entry) => entry.exerciseId === exercise.exerciseId)?.cycles.find((cycle) => cycle.cycleId === exercise.evaluationRunId);
   values.providerAttemptId = present(run?.invocations.at(-1)?.providerAttemptId);
   return values;
 }

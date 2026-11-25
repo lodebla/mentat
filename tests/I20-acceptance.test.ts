@@ -304,7 +304,8 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       const runIds = administration.cycles.map(({ cycleId }) => cycleId);
       const attemptIds = administration.cycles.flatMap(({ invocations }) => invocations.map(({ providerAttemptId }) => providerAttemptId));
       expect(runIds.length).toBe(2);
-      for (const field of ['evaluationRunId', 'providerAttemptId', 'workId', 'commandId']) expect(await value(page, field).textContent()).not.toMatch(/non applicabile|mancante/);
+      // The page reads the operations again shortly after the facts: the values and entries that come from them are awaited.
+      for (const field of ['evaluationRunId', 'providerAttemptId', 'workId', 'commandId']) await expect.poll(() => value(page, field).textContent(), { timeout: 30_000 }).not.toMatch(/non applicabile|mancante/);
 
       // The log correlates the command, its receipt, the facts it caused, the jobs and the invocations.
       const commands = await logText(page, 'command');
@@ -315,9 +316,9 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       expect(commands).toContain(commandId);
       expect(receipts).toMatch(new RegExp(`${commandId}[\\s\\S]*\\b202\\b|\\b202\\b[\\s\\S]*${commandId}`));
       expect(await logText(page, 'sse')).toContain(commandId);
-      expect(await logText(page, 'job')).toMatch(/\bworkId\b|[0-9a-f-]{36}/);
-      for (const runId of runIds) expect(await logText(page, 'invocation') + await logText(page, 'job')).toContain(runId);
-      for (const attemptId of attemptIds) expect(await logText(page, 'invocation') + await logText(page, 'quota')).toContain(attemptId);
+      await expect.poll(() => logText(page, 'job'), { timeout: 30_000 }).toMatch(/\bworkId\b|[0-9a-f-]{36}/);
+      for (const runId of runIds) await expect.poll(async () => await logText(page, 'invocation') + await logText(page, 'job'), { timeout: 30_000 }).toContain(runId);
+      for (const attemptId of attemptIds) await expect.poll(async () => await logText(page, 'invocation') + await logText(page, 'quota'), { timeout: 30_000 }).toContain(attemptId);
       expect(await logText(page, 'quota')).toMatch(/non eseguit/i);
 
       // A stale command (409), then a reconnection that the server can no longer resume: `resync`.
