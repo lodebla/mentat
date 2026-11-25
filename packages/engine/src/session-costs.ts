@@ -157,21 +157,30 @@ function costOfGroup(calls: readonly CallCostView[]): SessionCost {
   return { ...breakdownOf(calls), roles, callList: calls };
 }
 
+function viewOf(call: RecordedCall): CallCostView {
+  const cost = costOfRecordedCall(call);
+  return { callId: call.callId, role: call.role, model: call.model, piAiVersion: call.piAiVersion, accessMode: call.accessMode, status: call.status, provenance: cost.provenance, usd: cost.usd, tokens: call.tokens, startedAt: call.startedAt };
+}
+
 /**
  * Groups the recorded calls of a project by session (in order of first call) and, inside each, by role. A call is read once: its session is the one that owns it,
  * and a call of no session is not spread over the sessions.
  */
 export function summariseProjectCosts(calls: readonly RecordedCall[]): ProjectCosts {
-  const views = calls.map((call): { sessionId: string | null; view: CallCostView } => {
-    const cost = costOfRecordedCall(call);
-    return {
-      sessionId: call.sessionId,
-      view: { callId: call.callId, role: call.role, model: call.model, piAiVersion: call.piAiVersion, accessMode: call.accessMode, status: call.status, provenance: cost.provenance, usd: cost.usd, tokens: call.tokens, startedAt: call.startedAt },
-    };
-  });
+  const views = calls.map((call) => ({ sessionId: call.sessionId, view: viewOf(call) }));
   const sessionIds = [...new Set(views.flatMap(({ sessionId }) => sessionId === null ? [] : [sessionId]))];
   return {
     sessions: sessionIds.map((sessionId) => ({ sessionId, ...costOfGroup(views.filter((entry) => entry.sessionId === sessionId).map((entry) => entry.view)) })),
     outsideSessions: costOfGroup(views.filter((entry) => entry.sessionId === null).map((entry) => entry.view)),
   };
+}
+
+export interface CostTotals extends CostBreakdown {
+  readonly roles: readonly RoleCost[];
+}
+
+/** Every call given, read once, by role (I11: all of the owner's projects together): the breakdown of a session, without the list of calls. */
+export function summariseCalls(calls: readonly RecordedCall[]): CostTotals {
+  const views = calls.map(viewOf);
+  return { ...breakdownOf(views), roles: costOfGroup(views).roles };
 }
