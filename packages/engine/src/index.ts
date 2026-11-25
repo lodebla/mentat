@@ -212,6 +212,7 @@ export type {
 export {
   deriveRecallRating,
   getInitialMemorySchedulerPolicy,
+  isUsableMemoryObservation,
   reconstructMemory,
   FSRS_ALGORITHM_VERSION,
   FSRS_LIBRARY_VERSION,
@@ -293,6 +294,8 @@ export type { DiagnosticMeasurement } from './diagnostics';
 export { TECHNICAL_RETENTION_MS } from './technical-retention';
 export { artifactCheckOf, operationalCode, summariseLatency } from './operations';
 export type { ArtifactCheckReading, LatencySummary } from './operations';
+export { compareEasyRecall, EASY_RECALL_COMPARISON_VERSION, TESTER_MEMORY_LABELS } from './easy-recall';
+export type { EasyRecallAnswer, EasyRecallComparison, EasyRecallExclusion, EasyRecallGroup, EasyRecallInterval, EasyRecallObservation } from './easy-recall';
 export { isMinorBirthYear, telemetryConsent } from './telemetry-consent';
 export type { TelemetryConsent, TelemetryConsentInput, TelemetryDecisionState } from './telemetry-consent';
 export { minimizePersonalData, minimizePersonalDataIn } from './personal-data';

@@ -148,6 +148,11 @@ function isUsableObservation(
     && !observation.afterClarification;
 }
 
+/** An observation FSRS counts for its own target and revision: the rule of the reconstruction, read by the tester comparison (I19). */
+export function isUsableMemoryObservation(observation: MemoryObservation): boolean {
+  return isUsableObservation(observation, observation.targetId, observation.targetRevision);
+}
+
 export async function reconstructMemory(
   input: MemoryReconstructionInput,
 ): Promise<MemoryReconstructionResult> {

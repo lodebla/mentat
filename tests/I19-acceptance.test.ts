@@ -31,6 +31,7 @@ import { chromium } from '@playwright/test';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { createDatabase } from '../packages/db/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
@@ -398,6 +399,9 @@ describe('I19 acceptance: memoria e piano distinti nella vista tester, tre diffi
       await page.goto('/');
       const panel = page.getByTestId(`tester-memory-${projectId}`);
       await panel.waitFor({ timeout: 60_000 });
+      // As the operations panel (I12, F3): the view reads the whole history only when the tester asks for it.
+      await page.getByTestId(`tester-memory-open-${projectId}`).click();
+      await page.getByTestId(`tester-memory-fast-easy-${projectId}`).waitFor({ timeout: 60_000 });
       const text = await panel.innerText();
       for (const label of Object.values(view.labels)) expect(text).toContain(label);
       expect(text).toContain(comparison.definition.fastEasy);
@@ -406,8 +410,42 @@ describe('I19 acceptance: memoria e piano distinti nella vista tester, tre diffi
       await browser.close();
     }
 
+    // Calibration and recall stay apart, by behaviour (strengthened, decisions/I19.md): another saved Elo prediction changes the Reviewer's
+    // calibration and leaves the memory view as it was; another declared difficulty changes the comparison and leaves the calibration as it was.
+    const database = createDatabase(environment!.databaseUrl);
+    const rewrite = async (statement: string, values: unknown[]) => {
+      const connection = await database.pool.connect();
+      try {
+        await connection.query('BEGIN');
+        // Past the immutability triggers of the administration: a fact the product never rewrites, changed here only to vary one input.
+        await connection.query('SET LOCAL session_replication_role = replica');
+        await connection.query(statement, values);
+        await connection.query('COMMIT');
+      } finally {
+        connection.release();
+      }
+    };
+    try {
+      const calibrationBefore = await client.getTesterEloCalibration(projectId);
+      const memoryBefore = await testerMemory(projectId);
+      await rewrite(`UPDATE exercise_administrations SET elo_prediction = jsonb_set(elo_prediction, '{predictedValue}', to_jsonb($2::float8)) WHERE id = $1`, [first.f1, 0.97]);
+      const calibrationAfter = await client.getTesterEloCalibration(projectId);
+      expect(calibrationAfter).not.toEqual(calibrationBefore);
+      expect(await testerMemory(projectId)).toEqual(memoryBefore);
+      await rewrite(`UPDATE exercise_administrations SET perceived_difficulty = 'easy' WHERE id = $1`, [first.o1]);
+      const memoryAfter = await testerMemory(projectId);
+      expect(memoryAfter.easyComparison.observations.find(({ exerciseId }) => exerciseId === first.o1)!.group).toBe('fast_easy');
+      expect(containing(memoryAfter.easyComparison.intervals, observation('o1')!.intervalDays)).toMatchObject({ fastEasy: { n: 2, recalled: 1 }, others: { n: 1, recalled: 1 } });
+      expect(memoryAfter.targets).toEqual(memoryBefore.targets);
+      expect(await client.getTesterEloCalibration(projectId)).toEqual(calibrationAfter);
+    } finally {
+      await database.pool.end();
+    }
+
     // Owner only, with the view on; ordinary answers do not carry it.
     expect(JSON.stringify(await client.getProject(projectId))).not.toMatch(/easyComparison|fastAnswerSeconds/);
+    expect((await fetch(testerMemoryUrl(projectId))).status).toBe(401);
+    expect((await authenticatedFetch(testerMemoryUrl(crypto.randomUUID()))).status).toBe(404);
     await client.setTesterView({ active: false });
     expect([403, 404]).toContain((await authenticatedFetch(testerMemoryUrl(projectId))).status);
   }, 1_200_000);

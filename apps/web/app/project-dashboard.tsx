@@ -15,6 +15,7 @@ import { LearnMentat } from './learn-mentat';
 import { TesterElo, TesterEloCalibration } from './tester-elo';
 import { TesterSelections } from './tester-selections';
 import { TesterOperations } from './tester-operations';
+import { TesterMemory } from './tester-memory';
 import { nextEloRevisions, type EloReadingSignal } from './tester-elo-events';
 import { nextPoolRevisions } from './tester-pool-events';
 import { TesterPoolDiagnostics } from './tester-pool-diagnostics';
@@ -927,7 +928,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
               )}
               {testerView.panel.projects.map((project) => {
                 const loaded = projectSnapshots.get(project.projectId);
-                return loaded ? <div key={project.projectId}><TesterPool snapshot={loaded} client={client} onReload={applySnapshot} /><TesterPoolDiagnostics snapshot={loaded} client={client} revision={poolRevisions.get(project.projectId) ?? 0} /><TesterElo snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /><TesterEloCalibration snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /><TesterSelections snapshot={loaded} client={client} /><TesterOperations snapshot={loaded} client={client} /></div> : null;
+                return loaded ? <div key={project.projectId}><TesterPool snapshot={loaded} client={client} onReload={applySnapshot} /><TesterPoolDiagnostics snapshot={loaded} client={client} revision={poolRevisions.get(project.projectId) ?? 0} /><TesterElo snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /><TesterEloCalibration snapshot={loaded} client={client} revision={eloRevisions.get(project.projectId) ?? 0} /><TesterSelections snapshot={loaded} client={client} /><TesterOperations snapshot={loaded} client={client} /><TesterMemory snapshot={loaded} client={client} /></div> : null;
               })}
             </div>
           )}
