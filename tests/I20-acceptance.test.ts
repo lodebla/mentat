@@ -350,6 +350,13 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       await context.setOffline(true);
       await page.route('**/api/projects/*/events**', (route) => route.abort());
       await context.setOffline(false);
+      // Neither offline emulation nor a route closes the stream already open (I20 run 7: `session_switched` still arrived and the composer
+      // turned read-only): the page is loaded again behind the route, so its stream never connects; the study reopens by keyboard.
+      await page.reload();
+      await expect.poll(() => page.getByTestId(`roadmap-open-conversation-${projectId}`).isVisible(), { timeout: 30_000 }).toBe(true);
+      await tabTo(page, `roadmap-open-conversation-${projectId}`);
+      await page.keyboard.press('Enter');
+      await expect.poll(() => page.getByLabel('Messaggio al Tutor').isEnabled(), { timeout: 30_000 }).toBe(true);
       const version = (await ada.client.getProject(projectId)).focus.activationVersion;
       await ada.client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: version, nodeId: 'subquery' });
       const database = createDatabase(environment.databaseUrl, 1);
