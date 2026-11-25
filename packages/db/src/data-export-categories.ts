@@ -74,7 +74,7 @@ async function* sessionMarkdown(client: PoolClient, session: { id: string; proje
   for await (const entry of rows<{ author: string; text: string; at: string | null; interrupted: boolean }>(client,
     `SELECT e.author, e.text, to_char(t.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS at, e.interrupted
      FROM tutor_entries e JOIN tutor_turns t ON t.id = e.turn_id
-     WHERE e.session_id = $1 AND e.project_id = $2 AND e.delivery_status = 'delivered' ORDER BY e.seq`, [session.id, session.project_id])) {
+     WHERE e.session_id = $1 AND e.project_id = $2 ORDER BY e.seq`, [session.id, session.project_id])) {
     page += `## ${entry.author === 'learner' ? 'Tu' : 'Tutor'}${entry.at ? ` — ${entry.at}` : ''}\n\n${entry.text}${entry.interrupted ? '\n\n_(risposta interrotta)_' : ''}\n\n`;
     if (page.length >= 64 * 1024) {
       yield page;
