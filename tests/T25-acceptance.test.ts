@@ -285,6 +285,17 @@ async function study(topic: string, nodeId: string, roadmap: boolean): Promise<{
   return { projectId, sessionId };
 }
 
+/** The whole event history of a project, page by page (T25: the API serves at most 100 events a page). */
+async function history(projectId: string): Promise<string> {
+  const pages: unknown[] = [];
+  let before: number | undefined;
+  do {
+    const page = await client.getProjectEventHistory(projectId, before, 100);
+    pages.push(page.events);
+    before = page.nextBefore ?? undefined;
+  } while (before !== undefined);
+  return JSON.stringify(pages);
+}
 const entries = async (projectId: string) => ((await client.getProject(projectId)).conversation?.entries ?? []) as unknown as Entry[];
 const tutorEntry = async (projectId: string, text: string) => (await entries(projectId)).find((entry) => entry.author === 'tutor' && entry.text === text);
 
@@ -376,8 +387,8 @@ describe('T25 acceptance: gate delle modifiche a prompt e regole, JSON di esempi
     const administered = ((await client.getProject(replication.projectId)).exercises ?? []).find(({ exerciseId }) => !known.includes(exerciseId));
     expect(administered).toBeDefined();
     const exerciseView = await client.getExercise(replication.projectId, administered!.exerciseId);
-    // IPOTESI: la vista dell'esercizio espone `item.knowledgeTarget` e `item.level` (forma dell'item del pool).
-    expect(exerciseView.item).toMatchObject({ knowledgeTarget: 'replication-lag', level: 2 });
+    // T25: la vista dell'esercizio porta il target in `targetId` (contratto esistente) e il livello in `item.level`.
+    expect(exerciseView).toMatchObject({ targetId: 'replication-lag', item: { level: 2 } });
     expect(JSON.stringify(exerciseView)).not.toMatch(/RIFERIMENTO-T25|CRITERIO-T25/);
 
     // Invalid arguments: a correction, then the corrected action; the invalid version never becomes a fact.
@@ -401,7 +412,7 @@ describe('T25 acceptance: gate delle modifiche a prompt e regole, JSON di esempi
     // IPOTESI: il guasto del turno (spec: «terza correzione respinta → guasto senza azione inventata») si legge `conversation.status: 'failed'`.
     expect((await client.getProject(sandbox.projectId)).conversation?.status).toBe('failed');
     expect((await entries(sandbox.projectId)).filter((entry) => entry.author === 'tutor').length).toBe(beforeFailure);
-    const sandboxFacts = JSON.stringify(await client.getProject(sandbox.projectId)) + JSON.stringify(await client.getProjectEventHistory(sandbox.projectId, undefined, 200));
+    const sandboxFacts = JSON.stringify(await client.getProject(sandbox.projectId)) + await history(sandbox.projectId);
     expect(sandboxFacts).not.toContain(invalidMessage);
     expect(sandboxFacts).not.toContain('Una foto');
     expect((await client.getProject(sandbox.projectId)).conversation?.nextStep).toBeUndefined();
@@ -439,7 +450,7 @@ describe('T25 acceptance: gate delle modifiche a prompt e regole, JSON di esempi
       expect.soft(artifact!.source ?? '', key).not.toBe((allGeneratorOutputs[key] as { source: string }).source);
     }
     // The refused sources never reach snapshot or event history.
-    const facts = JSON.stringify(await client.getProject(projectId)) + JSON.stringify(await client.getProjectEventHistory(projectId, undefined, 500));
+    const facts = JSON.stringify(await client.getProject(projectId)) + await history(projectId);
     for (const needle of ['random()', 'test(/a/', 'pie title Traffico', 'root((Replica))', 'Compito :a1']) expect(facts).not.toContain(needle);
   }, 2_400_000);
 
