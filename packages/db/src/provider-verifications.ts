@@ -510,7 +510,9 @@ export async function finishModelVerificationWithConfigurationError(
         input.attemptNumber, input.unavailability, input.now, input.message],
     );
     await client.query(
-      `UPDATE model_verifications SET status = 'configuration_error', outcome = NULL, completed_at = $2, updated_at = $2 WHERE id = $1`,
+      `UPDATE model_verifications SET status = 'configuration_error', outcome = NULL, completed_at = $2, updated_at = $2,
+         completion_seq = COALESCE(completion_seq, nextval('model_verifications_completion_seq'))
+       WHERE id = $1`,
       [input.verification.verificationId, input.now],
     );
     await client.query('COMMIT');
