@@ -19,6 +19,7 @@ import {
   listProviderAttempts,
   modelVerificationQueue,
   listModelVerificationRuns,
+  pendingModelVerifications,
   recoverRunningModelVerifications,
   recordModelConfigurationErrorAttempt,
   recordProviderAttemptReceived,
