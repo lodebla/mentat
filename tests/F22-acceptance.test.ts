@@ -446,6 +446,12 @@ describe('F22 acceptance: esportazione personale completa, solo del proprietario
     await answerOpen(bruno, brunoProject, ANSWER_B);
     expect((await command('save_return_plan', { commandId: newCommandId(), text: RETURN_PLAN_B }, bruno.jar)).status).toBeLessThan(300);
 
+    // An archived project of hers. First: her last study must be in a project still active, because the return of a learner whose
+    // last study is in an archived project explains nothing (R14) and the plan then shows no return.
+    const archivedProject = await approvedProject(ada, 'Join archiviate di Ada');
+    await talk(ada, archivedProject, ARCHIVED_MESSAGE_A);
+    await ada.client.archiveProject(archivedProject, { commandId: newCommandId() });
+
     // Ada's project: conversation with an attachment, an evaluated open answer, her tester annotation and her contestation.
     const projectId = await approvedProject(ada, 'Join di Ada');
     const sessionId = await talk(ada, projectId, MESSAGE_A, [{ name: 'appunti.md', contentBase64: Buffer.from(NOTE_TEXT).toString('base64') }]);
@@ -458,6 +464,9 @@ describe('F22 acceptance: esportazione personale completa, solo del proprietario
     await ada.client.setTesterView({ active: true });
     await ada.client.retireExerciseItem(projectId, { commandId: newCommandId(), itemId: answered.itemId, note: ANNOTATION_A });
     expect((await ada.client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId: answered.exerciseId, reason: CONTEST_A })).status).toBeDefined();
+    // A second answer on t1, not contested: the contested evidence no longer counts for memory (E16), this one keeps a review due on
+    // her return, ten days later, and is her last study, in a project still active.
+    await answerOpen(ada, projectId, ANSWER_A);
 
     // A revision of t1 (roadmap patch `same_objective`).
     nextPatch = { operations: [{ type: 'update_target', targetId: 't1', change: { kind: 'same_objective', statement: REVISED_STATEMENT, requiredLevel: 2 } }] };
@@ -486,11 +495,6 @@ describe('F22 acceptance: esportazione personale completa, solo del proprietario
     await ada.client.saveTelemetryPreferences({ account: { quality: true, content: false } });
     await ada.client.saveTelemetryPreferences({ account: { quality: false, content: false } });
     await ada.client.archiveAttachment(projectId, { commandId: newCommandId(), attachmentId: attachment.attachmentId });
-
-    // An archived project of hers.
-    const archivedProject = await approvedProject(ada, 'Join archiviate di Ada');
-    await talk(ada, archivedProject, ARCHIVED_MESSAGE_A);
-    await ada.client.archiveProject(archivedProject, { commandId: newCommandId() });
 
     // Ten days later at 09:05: a return with its plan, and a reminder sent.
     await travelTo(START + 10 * DAY + 2 * HOUR + 5 * 60_000);
