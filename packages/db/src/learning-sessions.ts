@@ -215,8 +215,8 @@ export function requestNextNode(
 }
 
 /**
- * «Termina sessione» (T19): the active study session is left on purpose, like a node change with no destination. It is suspended with
- * everything it holds (activities, evaluations still running, queued messages, open questions) and stays resumable from its node with
+ * «Termina sessione» (T19): the active session is left on purpose, like a node change with no destination. It is suspended with
+ * everything it holds (activities, evaluations still running, queued messages, open questions) and stays resumable with
  * the same identities; the project has no active session afterwards. It records no evidence and no didactic completion: the only fact
  * is `session_ended`, whose data is the closure card. An unanswered exercise holds it, unless the learner chose «Non lo so» on it.
  */
@@ -229,14 +229,11 @@ export function endLearningSession(
     const project = await scope.client.query<{ activation_version: number }>('SELECT activation_version FROM projects WHERE id = $1', [projectId]);
     const currentVersion = project.rows[0]!.activation_version;
     if (currentVersion !== input.expectedActivationVersion) return { kind: 'stale', currentVersion };
-    const active = await scope.client.query<{ id: string; node_id: string; kind: 'study' | 'review' }>(
-      `SELECT id, node_id, kind FROM learning_sessions WHERE project_id = $1 AND status = 'active' FOR UPDATE`, [projectId]);
+    const active = await scope.client.query<{ id: string; node_id: string }>(
+      `SELECT id, node_id FROM learning_sessions WHERE project_id = $1 AND status = 'active' FOR UPDATE`, [projectId]);
     const session = active.rows[0];
     if (!session || session.id !== input.sessionId) {
       return { kind: 'conflict', conflictType: 'session_not_active', factId: input.sessionId, message: 'This session is no longer the active one: it was ended or left.' };
-    }
-    if (session.kind === 'review') {
-      return { kind: 'conflict', conflictType: 'session_not_endable', factId: session.id, message: 'A review session follows the plan of its reviews, not «Termina sessione».' };
     }
     const locked = await lockActiveSessionForSwitch(scope.client, projectId, input.dontKnowExerciseId, 'end');
     if ('conflict' in locked) return locked.conflict;
