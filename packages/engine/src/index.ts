@@ -138,9 +138,13 @@ export {
   convertCriteriaToOutcome,
   evaluateReviewerVerdict,
   normalizeCitation,
+  outcomeOfCriteria,
   scoreClosedAnswer,
+  scoreReviewerVerdict,
   validateExerciseItem,
 } from './exercises';
+export { labelReferenceCase, missingReferenceCategories, REFERENCE_CATEGORIES } from './reference-cases';
+export type { ReferenceCategory, ReferenceLabelInput, ReferenceLabelResult } from './reference-cases';
 export type {
   ClosedAnswer,
   ClosedCorrectionDetail,
@@ -154,6 +158,7 @@ export type {
   ReviewerEvaluationResult,
   ReviewerFlag,
   ReviewerVerdict,
+  ReviewerVerdictScore,
 } from './exercises';
 export { retirementsForRoadmapEffects } from './item-retirement';
 export type { ItemRetirementReason, RetirablePoolItem, RevisionRetirement } from './item-retirement';
@@ -269,8 +274,8 @@ export { aggregateCosts, costOfInvocation } from './invocation-cost';
 export type { CatalogPrice, CostAggregate, CostProvenance, InvocationCost, InvocationCostInput, TokenUsage } from './invocation-cost';
 export { memoryChronology, RETENTION_WINDOWS } from './retention';
 export type { MemoryEvidence, MemoryStep, RetentionCounts, RetentionWindowBounds } from './retention';
-export { calculateProgressReading, MEASURE_DEFINITIONS, UnsupportedPeriodError } from './progress-reading';
-export type { Measure, MeasureContext, MeasureDeclaration, MeasureDefinition, ProgressReading, ProgressReadingInput, ReadingObservation, RecallObservation, RetentionWindowReading } from './progress-reading';
+export { calculateProgressReading, MEASURE_DEFINITIONS, roadmapHistory, UnsupportedPeriodError } from './progress-reading';
+export type { Measure, MeasureContext, MeasureDeclaration, MeasureDefinition, ProgressReading, ProgressReadingInput, ReadingObservation, RecallObservation, RetentionWindowReading, VersionInForce } from './progress-reading';
 export { eloRatingStatus, explainEloAdministration } from './elo-explanation';
 export { explainSelection, normalizeStoredSelection } from './selection-explanation';
 export type { SelectionExplainable, SelectionExplanation, SelectionStep, SelectionStepKind } from './selection-explanation';
@@ -281,8 +286,8 @@ export { poolSignal } from './pool-signals';
 export type { PoolItemObservation, PoolSignal, PoolSignalThresholds } from './pool-signals';
 export { calibrationCaseOf, compareEloPredictions, DEFAULT_MIN_CALIBRATION_SAMPLE, ELO_CALIBRATION_VERSION } from './elo-calibration';
 export type { CalibrationBand, CalibrationCase, CalibrationGroup, CalibrationReport } from './elo-calibration';
-export { measureNeedCoverage, measurePlanAdherence, measureReturn, REVIEW_ADHERENCE_VERSION } from './review-adherence';
-export type { AdherenceReading, CoverageReading, HistoricalPlanDay, Rate, ReturnReading, ReviewNeed } from './review-adherence';
+export { calculateReviewReading, measureNeedCoverage, measurePlanAdherence, measureReturn, memoryDueEpisodes, REVIEW_READING_DEFINITIONS, reviewNeeds } from './review-adherence';
+export type { CheckObservation, CoverageReading, DueEpisode, HistoricalPlanDay, ReturnReading, ReviewMeasure, ReviewNeed, ReviewPlanDayReading, ReviewReading } from './review-adherence';
 export { diagnosticMeasurement, DiagnosticMeasurementSchema } from './diagnostics';
 export type { DiagnosticMeasurement } from './diagnostics';
 export { TECHNICAL_RETENTION_MS } from './technical-retention';
@@ -292,3 +297,5 @@ export { isMinorBirthYear, telemetryConsent } from './telemetry-consent';
 export type { TelemetryConsent, TelemetryConsentInput, TelemetryDecisionState } from './telemetry-consent';
 export { minimizePersonalData, minimizePersonalDataIn } from './personal-data';
 export type { PersonalDataOptions } from './personal-data';
+export { QUALITY_RECORD_KINDS, integerRevision, qualityReport } from './quality-telemetry';
+export type { QualityFact, QualityItem, QualityRecord, QualityRecordKind, QualityReport, QualityReportInput, QualityTarget } from './quality-telemetry';

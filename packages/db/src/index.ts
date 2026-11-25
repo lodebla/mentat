@@ -43,6 +43,7 @@ export * from './exercise-clarifications';
 export * from './exercise-preparations';
 export * from './exercise-retirement';
 export * from './evaluation-contestation';
+export * from './reference-cases';
 export * from './assessment-runs';
 export * from './learning-sessions';
 export * from './review-offers';
@@ -110,3 +111,4 @@ export async function deliveryForClaimedWork(client: Pick<PoolClient, 'query'>, 
 export * from './attachment-archive';
 export * from './attachment-erasure';
 export * from './content-telemetry';
+export * from './quality-telemetry';

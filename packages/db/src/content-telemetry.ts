@@ -28,7 +28,7 @@ export interface ContentTelemetryContext {
   readonly deploymentMode: 'self-hosted' | 'managed';
 }
 
-interface AuthorizedAccount {
+export interface AuthorizedAccount {
   readonly since: number;
   readonly identifiers: readonly string[];
 }
@@ -44,8 +44,11 @@ const ADMISSIBLE_PROJECT = `
                 WHERE l.project_id = p.id AND l.object_type = 'project' AND l.object_id = p.id::text
                 ORDER BY l.transition_order DESC LIMIT 1), 'restored') <> 'archived'`;
 
-/** Accounts authorized now, each with the position after which its sources are covered by the current decisions. */
-async function authorizedAccounts(database: Pool | PoolClient, context: ContentTelemetryContext): Promise<Map<string, AuthorizedAccount>> {
+/**
+ * Accounts for which the level is authorized now, each with the position after which its sources are covered by the current decisions.
+ * Shared with Quality (I14): the same decisions, read the same way, by the same rule of the engine.
+ */
+export async function authorizedAccounts(database: Pool | PoolClient, context: ContentTelemetryContext, level: 'content' | 'quality' = 'content'): Promise<Map<string, AuthorizedAccount>> {
   const authorized = new Map<string, AuthorizedAccount>();
   if (context.destination === null) return authorized;
   const rows = await database.query<{
@@ -63,7 +66,8 @@ async function authorizedAccounts(database: Pool | PoolClient, context: ContentT
        ORDER BY scope, level, decided_at DESC, decision_order DESC
      ) d ON true
      WHERE a.deactivated_at IS NULL AND NOT a.is_test
-       AND EXISTS (SELECT 1 FROM telemetry_decisions c WHERE c.scope = 'account' AND c.account_id = a.id AND c.level = 'content' AND c.enabled)`,
+       AND ($1::text = 'quality' OR EXISTS (SELECT 1 FROM telemetry_decisions c WHERE c.scope = 'account' AND c.account_id = a.id AND c.level = 'content' AND c.enabled))`,
+    [level],
   );
   const accounts = new Map<string, { row: typeof rows.rows[number]; decisions: TelemetryDecisionState[] }>();
   for (const row of rows.rows) {
@@ -81,8 +85,9 @@ async function authorizedAccounts(database: Pool | PoolClient, context: ContentT
       deploymentMode: context.deploymentMode, birthYear: row.birth_year, isTest: row.is_test, now: context.now,
       destination: context.destination, informationVersion: context.informationVersion, decisions,
     });
-    if (consent.contentSince !== null) {
-      authorized.set(accountId, { since: consent.contentSince, identifiers: [row.email, row.email.split('@')[0]!, ...(row.username ? [row.username] : [])] });
+    const since = level === 'content' ? consent.contentSince : consent.qualitySince;
+    if (since !== null) {
+      authorized.set(accountId, { since, identifiers: [row.email, row.email.split('@')[0]!, ...(row.username ? [row.username] : [])] });
     }
   }
   return authorized;
@@ -361,7 +366,7 @@ async function contentSubjects(client: PoolClient, accountIds: readonly string[]
  * order before any read: an erasure either committed before (its sources are no longer seen) or waits for this transaction (and
  * then sees the copies it wrote).
  */
-async function lockContents(client: PoolClient, accountIds: Iterable<string>): Promise<void> {
+export async function lockContents(client: PoolClient, accountIds: Iterable<string>): Promise<void> {
   for (const accountId of [...accountIds].sort()) {
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`mentat.contents.${accountId}`]);
   }
