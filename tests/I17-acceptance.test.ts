@@ -32,7 +32,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from '@playwright/test';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { REVIEWER_SCENARIOS } from '../packages/llm/src/role-verification';
-import { MentatClient, newCommandId } from '../packages/sdk/src/index';
+import { MentatClient } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
 
 type Outcome = 'pass' | 'partial' | 'fail';
@@ -158,6 +158,18 @@ function expected(pairs: { human: Outcome; reviewer: Outcome }[]): { qwk: number
   return { qwk: 1 - weightedObserved / weightedExpected, meanLeniency: pairs.reduce((sum, { human, reviewer }) => sum + SCORE[reviewer] - SCORE[human], 0) / n };
 }
 
+/** A client on the current web process (a restart moves it to another port) that keeps the session cookie. */
+function connect(): MentatClient {
+  return new MentatClient({ baseUrl: environment.baseUrl!, fetch: async (input, init = {}) => {
+    const headers = new Headers(init.headers);
+    if (cookie) headers.set('cookie', cookie);
+    const response = await fetch(input, { ...init, headers });
+    const setCookie = response.headers.get('set-cookie');
+    if (setCookie) cookie = setCookie.split(';', 1)[0] ?? '';
+    return response;
+  } });
+}
+
 async function calibration(jar = cookie): Promise<Calibration> {
   const response = await fetch(`${environment.baseUrl}/api/tester/reviewer-calibration`, { headers: { cookie: jar } });
   expect(response.status).toBe(200);
@@ -184,14 +196,7 @@ describe('I17 acceptance: accordo e indulgenza del Reviewer sul set controllato,
     await once(provider, 'listening');
     const providerUrl = `http://127.0.0.1:${(provider.address() as AddressInfo).port}/v1`;
     environment = await createTestEnvironment({ startWeb: true, startWorker: true, limits: { reviewerCalibrationMinimumCases: MINIMUM_CASES } });
-    client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: async (input, init = {}) => {
-      const headers = new Headers(init.headers);
-      if (cookie) headers.set('cookie', cookie);
-      const response = await fetch(input, { ...init, headers });
-      const setCookie = response.headers.get('set-cookie');
-      if (setCookie) cookie = setCookie.split(';', 1)[0] ?? '';
-      return response;
-    } });
+    client = connect();
     await client.bootstrap({ code: await createBootstrapCode(environment), email: 'i17-admin@example.test', password: 'a-long-i17-admin-password', birthYear: 1985 });
     await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `${providerUrl}\n`);
     const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
@@ -307,6 +312,7 @@ describe('I17 acceptance: accordo e indulgenza del Reviewer sul set controllato,
     expect(afterModel.results[0]).toMatchObject({ verificationId: accurate.verificationId, stale: true, staleReasons: ['model'] });
     await environment.restart();
     cookie = '';
+    client = connect();
     await client.login({ identifier: 'i17-admin@example.test', password: 'a-long-i17-admin-password' });
     await delay(QUIET_MS);
     expect(reviewerModels.length).toBe(reviewerRequestsBefore);
@@ -345,6 +351,7 @@ describe('I17 acceptance: accordo e indulgenza del Reviewer sul set controllato,
     // A new prompt version: the latest result asks to be run again, with its versions still readable.
     await environment.restart({ reviewerPromptVersion: 'reviewer-prompt-i17-v2' });
     cookie = '';
+    client = connect();
     await client.login({ identifier: 'i17-admin@example.test', password: 'a-long-i17-admin-password' });
     const afterPrompt = await calibration();
     expect(afterPrompt).toMatchObject({ rerunRequired: true, rerunReasons: ['prompt'], current: { promptVersion: 'reviewer-prompt-i17-v2' } });
