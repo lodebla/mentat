@@ -39,7 +39,7 @@ import { Value } from '@sinclair/typebox/value';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import type { FetchFunction, OAuthAuth, OAuthCredential } from '@earendil-works/pi-ai';
 import { CredentialVaultError, type CredentialWrite } from '@mentat/secrets/vault';
-import { createPiModelSession, GENERATOR_SCENARIO_IDS, hasScenarioSuite, invokePiAi, ModelVerificationToolArgumentsSchema, PiAiInvocationError, roleRequiresToolVerification, type PiModelSession, type ProviderRequestCapabilities } from '@mentat/llm';
+import { createPiModelSession, GENERATOR_SCENARIO_IDS, hasScenarioSuite, invokePiAi, ModelVerificationToolArgumentsSchema, PiAiInvocationError, reviewerPromptVersion, roleRequiresToolVerification, type PiModelSession, type ProviderRequestCapabilities } from '@mentat/llm';
 import { runRoleVerificationSuite } from './role-verification-suites';
 
 interface InstanceCredential {
@@ -374,7 +374,7 @@ export async function dispatchPendingProviderVerifications(input: ProviderVerifi
 
 export async function processProviderVerification(input: ProviderVerificationWorkInput, verificationId: string): Promise<void> {
   const { database } = input;
-  if (!await startModelVerification(database.pool, verificationId, input.now())) return;
+  if (!await startModelVerification(database.pool, verificationId, input.now(), reviewerPromptVersion())) return;
   const verification = await getModelVerification(database.pool, verificationId);
   if (!verification) return;
   // Every role is verified by its scenario suite. A generator or continuity verification that started as the single technical check
