@@ -152,7 +152,9 @@ describe('T24 review: generator suites', () => {
     const technical = provider((tool) => ({ name: tool, args: { ready: true, summary: 'Verifica tecnica completata.' } }));
     await processProviderVerification(work(technical.fetchProvider), verificationId);
     expect(technical.sent.tools).toEqual(['mentat_model_verification']);
-    expect(await snapshot(verificationId)).toMatchObject({ status: 'passed', classification: null, scenarios: [] });
+    // The verification itself stays the technical fact it was, read as T23 reads a stored technical pass (no scenario run).
+    expect(await snapshot(verificationId)).toMatchObject({ status: 'passed', classification: 'suitable', scenarios: [] });
+    // The role is not verified by it: the configuration is to be verified by its suite.
     expect(await configurationOf('roadmap_generator')).toMatchObject({ verificationStatus: 'experimental', reverificationRequired: true, blockedReason: null });
   }, 60_000);
 
