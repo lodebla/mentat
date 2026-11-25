@@ -202,13 +202,18 @@ export async function processTelemetryDeletions(pool: Pool, input: { readonly no
     });
   }
 
+  // The wait between deliveries is technical pacing, measured on the database's own clock (`clock_timestamp()`); a request whose copies all
+  // expired (on the product clock) is settled at once, whatever its wait.
   const open = await pool.query<{ id: string; subject: string }>(
-    `SELECT id, subject FROM telemetry_deletion_requests
-     WHERE local = 'removed' AND remote = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= $1)
-     ORDER BY next_attempt_at NULLS FIRST, requested_at LIMIT $2`, [input.now(), REQUESTS_PER_RUN]);
+    `SELECT q.id, q.subject FROM telemetry_deletion_requests q
+     WHERE q.local = 'removed' AND q.remote = 'pending'
+       AND (q.next_attempt_at IS NULL OR q.next_attempt_at <= clock_timestamp()
+            OR NOT EXISTS (SELECT 1 FROM telemetry_deletion_items i WHERE i.request_id = q.id AND i.delivered_at IS NULL AND i.expires_at > $1))
+     ORDER BY q.next_attempt_at NULLS FIRST, q.requested_at LIMIT $2`, [input.now(), REQUESTS_PER_RUN]);
   for (const request of open.rows) {
     const items = await pool.query<{ object_id: string; destination: string | null }>(
-      'SELECT object_id, destination FROM telemetry_deletion_items WHERE request_id = $1 AND delivered_at IS NULL ORDER BY object_id', [request.id]);
+      'SELECT object_id, destination FROM telemetry_deletion_items WHERE request_id = $1 AND delivered_at IS NULL AND expires_at > $2 ORDER BY object_id',
+      [request.id, input.now()]);
     const byDestination = new Map<string, string[]>();
     for (const item of items.rows) {
       const destination = item.destination ?? input.destination;
@@ -233,9 +238,9 @@ export async function processTelemetryDeletions(pool: Pool, input: { readonly no
       if (remote === null) {
         await client.query(
           `UPDATE telemetry_deletion_requests SET attempts = attempts + 1,
-             next_attempt_at = $2::timestamptz + make_interval(secs => least($4::float8, $3::float8 * power(2, least(attempts, 20))))
+             next_attempt_at = clock_timestamp() + make_interval(secs => least($3::float8, $2::float8 * power(2, least(attempts, 20))))
            WHERE id = $1`,
-          [request.id, now, RETRY_FIRST_SECONDS, RETRY_LAST_SECONDS]);
+          [request.id, RETRY_FIRST_SECONDS, RETRY_LAST_SECONDS]);
         return;
       }
       const changed = await client.query(`UPDATE telemetry_deletion_requests SET remote = $2 WHERE id = $1 AND remote = 'pending'`, [request.id, remote]);

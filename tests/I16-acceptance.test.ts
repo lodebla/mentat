@@ -308,8 +308,8 @@ describe('I16 acceptance: «Dati inviati», revoca e cancellazione delle copie t
       await context.addCookies([{ name: ada.cookie.split('=')[0]!, value: ada.cookie.slice(ada.cookie.indexOf('=') + 1), url: environment!.baseUrl! }]);
       const page = await context.newPage();
       await page.goto('/telemetry/sent');
-      const sentSection = page.getByRole('region', { name: 'Inviati' });
-      const notSentSection = page.getByRole('region', { name: 'Preparati o mai inviati' });
+      const sentSection = page.getByRole('region', { name: 'Inviati', exact: true });
+      const notSentSection = page.getByRole('region', { name: 'Preparati o mai inviati', exact: true });
       await expect.poll(() => sentSection.textContent(), { timeout: 30_000 }).toContain(sentRecord.copyId);
       expect(await sentSection.textContent()).toMatch(/Contenuti[\s\S]*Qualità|Qualità[\s\S]*Contenuti/);
       expect(await sentSection.textContent()).toContain(collectorOrigin);
@@ -418,8 +418,9 @@ describe('I16 acceptance: «Dati inviati», revoca e cancellazione delle copie t
     await say(ada, kept, `Raccolto ora, inviato dopo ${LATE_MARKER}`);
     await expect.poll(() => deliveries.some(({ body, status }) => status === REFUSAL && body.includes(LATE_MARKER)), { timeout: 30_000 }).toBe(true);
     const collectedAt = new Date(nowMs).toISOString();
-    collectorMode = 'ok';
+    // The collector accepts again only once the clock moved: a periodic run before the move would send it at the old instant.
     await travelTo(START + 2 * DAY);
+    collectorMode = 'ok';
     await expect.poll(() => recordWith(LATE_MARKER)?.copyId ?? null, { timeout: 30_000 }).not.toBeNull();
     const late = recordWith(LATE_MARKER)!;
     expect(late).toMatchObject({ collectedAt, expiresAt: new Date(START + 90 * DAY).toISOString() });
