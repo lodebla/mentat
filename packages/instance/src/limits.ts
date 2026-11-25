@@ -29,6 +29,10 @@ export interface InstanceLimits {
   significantPauseHours: number;
   /** V09: days after a return's graded sample over which the other reviews of its concept are spread, within each day's budget. */
   reentryHorizonDays: number;
+  /** I19: an answer delivered within this share of the item's estimated duration is «fast» in the tester comparison of easy answers (a reading, never a rating). */
+  fastAnswerDurationFactor: number;
+  /** I19: the «fast» limit in seconds for an item without an estimated duration, declared as a fallback on each observation that uses it. */
+  fastAnswerSeconds: number;
   /**
    * Review reminders: at most `maxPerDay` per local day, stopped after `stopAfterUnanswered` sends without study in between, tried
    * again `retryAfterFailureMinutes` after a handover that certainly failed.
@@ -74,6 +78,11 @@ export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE |
   if (!Number.isFinite(limits.significantPauseHours) || (limits.significantPauseHours as number) <= 0) throw new Error('Invalid resource limit: significantPauseHours.');
   limits.reentryHorizonDays ??= 7;
   if (!Number.isSafeInteger(limits.reentryHorizonDays) || (limits.reentryHorizonDays as number) < 1) throw new Error('Invalid resource limit: reentryHorizonDays.');
+  limits.fastAnswerDurationFactor ??= 0.5;
+  limits.fastAnswerSeconds ??= 30;
+  for (const key of ['fastAnswerDurationFactor', 'fastAnswerSeconds']) {
+    if (!Number.isFinite(limits[key]) || (limits[key] as number) <= 0) throw new Error(`Invalid resource limit: ${key}.`);
+  }
   limits.reminders = { maxPerDay: 1, stopAfterUnanswered: 3, retryAfterFailureMinutes: 15, ...(limits.reminders && typeof limits.reminders === 'object' ? limits.reminders : {}) };
   if (Object.values(limits.reminders as object).some((value) => !Number.isSafeInteger(value) || value < 1)) throw new Error('Invalid reminder limits.');
   if (!Number.isSafeInteger(limits.compactionThresholdEntries) || (limits.compactionThresholdEntries as number) < 2) throw new Error('Invalid resource limit: compactionThresholdEntries.');
