@@ -41,7 +41,7 @@ function Result({ result }: { result: ReviewerCalibrationResult }) {
       {evaluation.status === 'evaluable'
         ? `Accordo (QWK): ${decimal(evaluation.qwk)}. Indulgenza media: ${evaluation.meanLeniency > 0 ? '+' : ''}${decimal(evaluation.meanLeniency)}.`
         : `Risultato non valutabile: ${notEvaluableText[evaluation.reason]}.`}
-      {' '}{result.stale ? `Da rieseguire: sono cambiati ${changed(result.staleReasons)}.` : 'Corrisponde a set, modello e prompt attuali.'}
+      {' '}{result.stale ? `Risultato da rieseguire: sono cambiati ${changed(result.staleReasons)}.` : 'Corrisponde a set, modello e prompt attuali.'}
     </p>
   </li>;
 }
