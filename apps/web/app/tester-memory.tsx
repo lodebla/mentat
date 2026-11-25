@@ -9,7 +9,10 @@ const reviewStatusText: Record<string, string> = { proposed: 'proposta', started
 const statusText: Record<string, string> = { scheduled: 'con una scheda FSRS', unknown: 'sconosciuta, nessuna osservazione' };
 const perceivedText: Record<string, string> = { easy: 'facile', effortful: 'impegnativo', very_hard: 'molto difficile', cannot_say: 'non so dire' };
 const exclusionText: Record<string, string> = {
-  not_memory_observation: 'risposte che FSRS non conta (non valide, non misurate o dopo un chiarimento)',
+  invalid_evidence: 'risposte con un’evidenza non più valida, che FSRS non conta',
+  after_clarification: 'risposte date dopo un chiarimento del Tutor, che FSRS non conta',
+  not_measured: 'risposte senza misura del ricordo, che FSRS non conta',
+  uncounted_answer_between: 'risposte il cui richiamo successivo viene dopo una risposta che FSRS non conta (per esempio dopo un chiarimento)',
   no_next_recall: 'risposte senza ancora un richiamo successivo',
   revision_changed: 'risposte il cui richiamo successivo è su un’altra revisione del target',
   no_comparable_interval: 'risposte con un intervallo oltre le fasce confrontate',
@@ -37,7 +40,12 @@ export function TesterMemory({ snapshot, client }: { snapshot: ProjectSnapshot; 
     client.getTesterMemory(snapshot.projectId).then((loaded) => { if (current) setView(loaded); }).catch(() => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [client, snapshot.projectId, revision]);
-  if (failed) return <p role="status">Memoria e piano di review non disponibili per {snapshot.topic}.</p>;
+  if (failed) {
+    return <section aria-label={`Memoria e piano di review del progetto ${snapshot.topic}`} data-testid={`tester-memory-${snapshot.projectId}`}>
+      <p role="status">Memoria e piano di review non disponibili per {snapshot.topic}.</p>
+      <button type="button" onClick={reload} data-testid={`tester-memory-reload-${snapshot.projectId}`}>Riprova a leggere memoria e piano di review</button>
+    </section>;
+  }
   const label = `Memoria e piano di review del progetto ${snapshot.topic}`;
   if (!view) {
     return <section aria-label={label} data-testid={`tester-memory-${snapshot.projectId}`}>
@@ -85,14 +93,17 @@ export function TesterMemory({ snapshot, client }: { snapshot: ProjectSnapshot; 
       <dt>Altre</dt><dd>{comparison.definition.others}</dd>
       <dt>Intervalli confrontabili</dt><dd>{comparison.definition.comparableInterval}</dd>
     </dl>
-    {comparison.intervals.length === 0 ? <p>Nessuna risposta con un richiamo successivo confrontabile.</p> : <table aria-label="Ricordo per intervallo">
-      <thead><tr><th>Intervallo (giorni)</th><th>Veloci e facili</th><th>Altre</th><th>Confrontabile</th><th>Differenza</th></tr></thead>
-      <tbody>{comparison.intervals.map((interval) => <tr key={interval.days.join('-')}>
+    {comparison.intervals.length === 0 ? <p>Nessuna risposta con un richiamo successivo confrontabile.</p> : <table aria-label="Ricordo per livello e intervallo">
+      <thead><tr><th>Livello</th><th>Policy FSRS</th><th>Intervallo (giorni)</th><th>Veloci e facili</th><th>Altre</th><th>Confrontabile</th><th>Differenza</th></tr></thead>
+      <tbody>{comparison.intervals.map((interval) => <tr key={`${interval.level}-${interval.policyVersion ?? ''}-${interval.days.join('-')}`}>
+        <td>{interval.level}</td>
+        <td>{interval.policyVersion ?? 'non registrata'}</td>
         <td>da {interval.days[0]} a meno di {interval.days[1]}</td>
         <td>{rate(interval.fastEasy)}</td>
         <td>{rate(interval.others)}</td>
         <td>{interval.comparable ? 'sì' : 'no, manca un gruppo'}</td>
-        <td>{interval.difference === null ? 'nessuna differenza calcolata' : `${number(interval.difference * 100)} punti percentuali`}</td>
+        <td>{interval.difference === null ? 'nessuna differenza calcolata' : `${number(interval.difference * 100)} punti percentuali`}
+          {interval.smallSample ? ` — campione piccolo (meno di ${comparison.minSample} risposte in un gruppo): differenza non affidabile, nessuna conclusione` : ''}</td>
       </tr>)}</tbody>
     </table>}
     <p>Esclusi, mai contati come ricordi o dimenticanze:</p>

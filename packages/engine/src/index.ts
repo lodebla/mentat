@@ -212,7 +212,7 @@ export type {
 export {
   deriveRecallRating,
   getInitialMemorySchedulerPolicy,
-  isUsableMemoryObservation,
+  uncountedMemoryObservation,
   reconstructMemory,
   FSRS_ALGORITHM_VERSION,
   FSRS_LIBRARY_VERSION,

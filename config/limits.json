@@ -19,6 +19,7 @@
   "poolSignals": { "minEvidence": 3, "minGapPoints": 50, "minRequestedOpenings": 2 },
   "significantPauseHours": 48,
   "reentryHorizonDays": 7,
+  "fastAnswerDurationFactor": 0.5,
   "fastAnswerSeconds": 30,
   "reminders": { "maxPerDay": 1, "stopAfterUnanswered": 3, "retryAfterFailureMinutes": 15 },
   "contentTelemetryIntervalSeconds": 300,

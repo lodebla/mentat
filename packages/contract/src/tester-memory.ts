@@ -44,11 +44,24 @@ export const TesterMemoryAdministrationSchema = Type.Object({
   }, { additionalProperties: false }),
 }, { additionalProperties: false });
 
+const Count = Type.Integer({ minimum: 0 });
+const ExclusionReason = Type.Union([
+  Type.Literal('invalid_evidence'), Type.Literal('after_clarification'), Type.Literal('not_measured'), Type.Literal('uncounted_answer_between'),
+  Type.Literal('no_next_recall'), Type.Literal('revision_changed'), Type.Literal('no_comparable_interval'),
+]);
+
 export const TesterEasyRecallObservationSchema = Type.Object({
   exerciseId: Type.String({ format: 'uuid' }),
   targetId: Type.String(),
   targetRevision: Type.String(),
+  /** Context kept on every observation (storia 74): level and type of the item, FSRS policy of the answer's rating. */
+  level: Type.Integer({ minimum: 1 }),
+  exerciseType: NullableString,
+  policyVersion: NullableString,
   group: Type.Union([Type.Literal('fast_easy'), Type.Literal('others')]),
+  /** «Fast» against the item's estimated duration, or against the declared seconds when the item has no estimate. */
+  fastBasis: Type.Union([Type.Literal('estimated_duration'), Type.Literal('fallback_seconds')]),
+  fastLimitSeconds: Type.Number({ exclusiveMinimum: 0 }),
   intervalDays: Type.Number({ minimum: 0 }),
   recalled: Type.Boolean(),
   recallExerciseId: Type.String({ format: 'uuid' }),
@@ -73,22 +86,29 @@ export const TesterMemoryViewSchema = Type.Object({
   administrationsTruncated: Truncated,
   easyComparison: Type.Object({
     version: Type.String(),
+    /** «Fast» = delivered within this share of the item's estimated duration. */
+    fastDurationFactor: Type.Number({ exclusiveMinimum: 0 }),
+    /** Fallback limit for items without an estimated duration. */
     fastAnswerSeconds: Type.Number({ exclusiveMinimum: 0 }),
+    /** Below this many answers in a group an interval is a small sample. */
+    minSample: Type.Integer({ minimum: 1 }),
     definition: Type.Object({ fastEasy: Type.String(), others: Type.String(), comparableInterval: Type.String() }, { additionalProperties: false }),
+    /** One interval per level, policy and days: never mixed in a difference. */
     intervals: Type.Array(Type.Object({
-      days: Type.Tuple([Type.Number(), Type.Number()]), fastEasy: Group, others: Group, comparable: Type.Boolean(), difference: NullableNumber,
+      level: Type.Integer({ minimum: 1 }), policyVersion: NullableString,
+      days: Type.Tuple([Type.Number(), Type.Number()]), fastEasy: Group, others: Group, comparable: Type.Boolean(), difference: NullableNumber, smallSample: Type.Boolean(),
     }, { additionalProperties: false })),
     observations: Type.Array(TesterEasyRecallObservationSchema),
     observationsTruncated: Truncated,
     excluded: Type.Array(Type.Object({
       exerciseId: Type.String({ format: 'uuid' }), targetId: Type.String(),
-      reason: Type.Union([Type.Literal('not_memory_observation'), Type.Literal('no_next_recall'), Type.Literal('revision_changed'), Type.Literal('no_comparable_interval')]),
+      reason: ExclusionReason,
     }, { additionalProperties: false })),
     excludedTruncated: Truncated,
     /** Exclusions by reason over the whole history, also beyond the list. */
     excludedCounts: Type.Object({
-      not_memory_observation: Type.Integer({ minimum: 0 }), no_next_recall: Type.Integer({ minimum: 0 }),
-      revision_changed: Type.Integer({ minimum: 0 }), no_comparable_interval: Type.Integer({ minimum: 0 }),
+      invalid_evidence: Count, after_clarification: Count, not_measured: Count, uncounted_answer_between: Count,
+      no_next_recall: Count, revision_changed: Count, no_comparable_interval: Count,
     }, { additionalProperties: false }),
   }, { additionalProperties: false }),
 }, { additionalProperties: false });

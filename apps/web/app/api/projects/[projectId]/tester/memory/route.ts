@@ -16,7 +16,8 @@ export async function GET(request: Request, context: { params: Promise<{ project
   if (!session) return errorResponse('unauthorized', 'Sign in to continue.', 401);
   const { projectId } = await context.params;
   if (!uuidPattern.test(projectId)) return errorResponse('not_found', 'Project not found.', 404);
-  const outcome = await readTesterMemory(runtimeState.database.pool, session.accountId, projectId, { fastAnswerSeconds: readLimits().fastAnswerSeconds });
+  const { fastAnswerDurationFactor, fastAnswerSeconds } = readLimits();
+  const outcome = await readTesterMemory(runtimeState.database.pool, session.accountId, projectId, { fastAnswerDurationFactor, fastAnswerSeconds });
   if (outcome.kind === 'forbidden') return errorResponse('forbidden', 'Turn the tester view on to read memory and review plan.', 403);
   if (outcome.kind === 'not_found') return errorResponse('not_found', 'Project not found.', 404);
   return jsonResponse(outcome.view);

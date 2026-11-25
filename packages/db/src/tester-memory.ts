@@ -1,5 +1,5 @@
 import type { Pool } from 'pg';
-import { compareEasyRecall, isUsableMemoryObservation, TESTER_MEMORY_LABELS, type EasyRecallAnswer, type EasyRecallExclusion } from '@mentat/engine';
+import { compareEasyRecall, TESTER_MEMORY_LABELS, uncountedMemoryObservation, type EasyRecallAnswer, type EasyRecallExclusion } from '@mentat/engine';
 import type { TesterMemoryView } from '@mentat/contract';
 import { readMemoryObservations } from './learning-progress';
 import type { StoredReviewItem } from './review-plan';
@@ -21,7 +21,9 @@ const numberOrNull = (value: unknown) => typeof value === 'number' ? value : nul
  * and the perceived one; the next recall of the fast and easy answers against the others. Reads persisted facts only, in one snapshot: the snapshots
  * are the base of every historical value, never the current state. Writes nothing and holds no lock.
  */
-export async function readTesterMemory(pool: Pool, accountId: string, projectId: string, options: { readonly fastAnswerSeconds: number }): Promise<TesterMemoryOutcome> {
+export async function readTesterMemory(
+  pool: Pool, accountId: string, projectId: string, options: { readonly fastAnswerDurationFactor: number; readonly fastAnswerSeconds: number },
+): Promise<TesterMemoryOutcome> {
   const outcome = await inTesterSnapshot(pool, accountId, projectId, async (client): Promise<TesterMemoryView> => {
     const roadmap = await client.query<{ proposal: { targets: { id: string; revision: string | number }[] } }>(`SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'`, [projectId]);
     const states = await client.query<{ target_id: string; target_revision: string; memory: Memory }>('SELECT target_id, target_revision, memory FROM target_memory_states WHERE project_id = $1', [projectId]);
@@ -35,9 +37,15 @@ export async function readTesterMemory(pool: Pool, accountId: string, projectId:
        WHERE r.project_id = $1 AND r.plan_day = $2::date AND r.mode = 'ordinary' AND (r.status IN ('started', 'completed') OR (r.plan_id = $3 AND r.status = 'proposed'))`,
       [projectId, plan.plan_day, plan.id],
     )).rows : [];
-    const administrations = await client.query<{ id: string; target_id: string; target_revision: string; shown_at: Date; answered_at: Date; perceived_difficulty: string | null; item_elo: unknown }>(
-      `SELECT id, target_id, target_revision, shown_at, answered_at, perceived_difficulty, elo_prediction->'itemDifficultyAtPrediction' AS item_elo
-       FROM exercise_administrations WHERE project_id = $1 AND answered_at IS NOT NULL ORDER BY answered_at DESC, id DESC`, [projectId],
+    const administrations = await client.query<{
+      id: string; target_id: string; target_revision: string; shown_at: Date; answered_at: Date; perceived_difficulty: string | null; item_elo: unknown;
+      level: number; exercise_type: string | null; estimated_seconds: unknown; policy_version: string | null;
+    }>(
+      `SELECT a.id, a.target_id, a.target_revision, a.shown_at, a.answered_at, a.perceived_difficulty, a.elo_prediction->'itemDifficultyAtPrediction' AS item_elo,
+              (a.item->>'level')::int AS level, a.item->>'type' AS exercise_type, a.item->'estimatedDurationSeconds' AS estimated_seconds,
+              e.scheduler_policy_version AS policy_version
+       FROM exercise_administrations a LEFT JOIN exercise_evidences e ON e.exercise_id = a.id
+       WHERE a.project_id = $1 AND a.answered_at IS NOT NULL ORDER BY a.answered_at DESC, a.id DESC`, [projectId],
     );
     const observations = await readMemoryObservations(client, projectId);
 
@@ -80,13 +88,17 @@ export async function readTesterMemory(pool: Pool, accountId: string, projectId:
       const row = administration.get(observation.administrationId);
       return row ? [{
         exerciseId: row.id, targetId: observation.targetId, targetRevision: observation.targetRevision, answeredAt: observation.answeredAt, sequence: observation.sequence,
-        responseSeconds: responseSeconds(row), perceivedDifficulty: row.perceived_difficulty, memoryObservation: isUsableMemoryObservation(observation), recalled: observation.recallOutcome === 'success',
+        responseSeconds: responseSeconds(row), perceivedDifficulty: row.perceived_difficulty, level: Number(row.level), exerciseType: row.exercise_type,
+        estimatedDurationSeconds: numberOrNull(row.estimated_seconds), policyVersion: row.policy_version,
+        uncounted: uncountedMemoryObservation(observation), recalled: observation.recallOutcome === 'success',
       }] : [];
     });
-    const comparison = compareEasyRecall({ fastAnswerSeconds: options.fastAnswerSeconds, answers });
+    const comparison = compareEasyRecall({ fastDurationFactor: options.fastAnswerDurationFactor, fastAnswerSeconds: options.fastAnswerSeconds, answers });
     const recent = (left: { exerciseId: string }, right: { exerciseId: string }) =>
       administration.get(right.exerciseId)!.answered_at.getTime() - administration.get(left.exerciseId)!.answered_at.getTime() || right.exerciseId.localeCompare(left.exerciseId);
-    const excludedCounts: Record<EasyRecallExclusion, number> = { not_memory_observation: 0, no_next_recall: 0, revision_changed: 0, no_comparable_interval: 0 };
+    const excludedCounts: Record<EasyRecallExclusion, number> = {
+      invalid_evidence: 0, after_clarification: 0, not_measured: 0, uncounted_answer_between: 0, no_next_recall: 0, revision_changed: 0, no_comparable_interval: 0,
+    };
     for (const { reason } of comparison.excluded) excludedCounts[reason] += 1;
 
     return {
@@ -99,7 +111,8 @@ export async function readTesterMemory(pool: Pool, accountId: string, projectId:
       })),
       administrationsTruncated: administrations.rows.length > TESTER_MEMORY_LIST_LIMIT,
       easyComparison: {
-        version: comparison.version, fastAnswerSeconds: comparison.fastAnswerSeconds, definition: comparison.definition,
+        version: comparison.version, fastDurationFactor: comparison.fastDurationFactor, fastAnswerSeconds: comparison.fastAnswerSeconds, minSample: comparison.minSample,
+        definition: comparison.definition,
         intervals: comparison.intervals.map((interval) => ({ ...interval, days: [interval.days[0], interval.days[1]] as [number, number] })),
         observations: [...comparison.observations].sort(recent).slice(0, TESTER_MEMORY_LIST_LIMIT).map((observation) => {
           // The memory in force before the recall: the latest snapshot of the revision before the one the recall's evaluation wrote.
