@@ -397,17 +397,20 @@ describe('V12 acceptance: un account disattivato non riceve piani né promemoria
     expect(await preferencesOf(suspended)).toEqual(preferencesBefore);
     expect(await getJson<unknown>('/api/account/return-plan', suspended.jar)).toEqual(returnPlanBefore);
 
-    // The next plan reads the real time gone from the original due dates: a return, both targets due, no memory moved.
+    // The next plan reads the real time gone from the original due dates: a return, both targets due, no memory moved. A return's plan
+    // proposes one recall per concept (V07): one of the two due targets of «joins», the other left to the distribution after the sample.
     const plan = await getJson<ReviewPlan>('/api/review-plan', suspended.jar);
     expect(plan.planDay).toBe(planDayOf(33));
     expect(plan.budgetSeconds).toBe(budgetBefore);
     expect(plan.reentry).not.toBeNull();
-    expect(plan.projects.find(({ projectId }) => projectId === suspended.projectId)?.items.map(({ targetId, reason }) => [targetId, reason]).sort())
-      .toEqual([['t1', 'due'], ['t2', 'due']]);
+    const proposed = plan.projects.find(({ projectId }) => projectId === suspended.projectId)?.items ?? [];
+    expect(proposed.map(({ reason }) => reason)).toEqual(['due']);
+    expect(TARGET_IDS).toContain(proposed[0]!.targetId);
     for (const entry of await memoryAt(suspended)) {
       const before = memoryBefore.find(({ targetId }) => targetId === entry.targetId)!;
       expect(entry.memory.dueAt).toBe(before.memory.dueAt);
       expect(entry.memory.lastMemoryReviewAt).toBe(before.memory.lastMemoryReviewAt);
+      expect(Date.parse(entry.memory.dueAt!)).toBeLessThanOrEqual(at(33, 7).getTime());
     }
 
     // Repeating the cycle the same day changes nothing: same plan version, one return, one plan per day, the same preferences.
