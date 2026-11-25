@@ -166,13 +166,22 @@ async function openPage(account: Account): Promise<{ context: BrowserContext; pa
   return { context, page, records, consoleText };
 }
 
-/** Tab only, as a keyboard user: focuses the element with this test id or fails after a full cycle. */
+/**
+ * Tab only, as a keyboard user: focuses the element with this test id or fails after 400 presses. A target before the focused element is
+ * reached with Shift+Tab: in headless Chromium 400 Tab presses from the study view never came back to the panel above it (I20 run 3).
+ */
 async function tabTo(page: Page, testId: string): Promise<void> {
+  const key = await page.evaluate((id) => {
+    const target = document.querySelector(`[data-testid="${id}"]`);
+    const focused = document.activeElement;
+    return target && focused && focused !== document.body && focused.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_PRECEDING ? 'Shift+Tab' : 'Tab';
+  }, testId);
   for (let presses = 0; presses < 400; presses += 1) {
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(key);
     if (await page.evaluate((id) => document.activeElement?.getAttribute('data-testid') === id, testId)) return;
   }
-  throw new Error(`«${testId}» is not reachable with Tab.`);
+  const last = await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.tagName ?? 'nessuno');
+  throw new Error(`«${testId}» is not reachable with ${key} (focus on «${last}»).`);
 }
 
 /** Every interactive node of the accessibility tree has a name, and its DOM element a `data-testid`. */
