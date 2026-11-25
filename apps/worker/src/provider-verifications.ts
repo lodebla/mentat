@@ -18,7 +18,7 @@ import {
   getModelVerification,
   listProviderAttempts,
   modelVerificationQueue,
-  pendingModelVerifications,
+  listModelVerificationRuns,
   recoverRunningModelVerifications,
   recordModelConfigurationErrorAttempt,
   recordProviderAttemptReceived,
@@ -38,7 +38,7 @@ import { Value } from '@sinclair/typebox/value';
 import { openaiProvider } from '@earendil-works/pi-ai/providers/openai';
 import type { FetchFunction, OAuthAuth, OAuthCredential } from '@earendil-works/pi-ai';
 import { CredentialVaultError, type CredentialWrite } from '@mentat/secrets/vault';
-import { createPiModelSession, hasScenarioSuite, invokePiAi, ModelVerificationToolArgumentsSchema, PiAiInvocationError, roleRequiresToolVerification, type PiModelSession, type ProviderRequestCapabilities } from '@mentat/llm';
+import { createPiModelSession, GENERATOR_SCENARIO_IDS, hasScenarioSuite, invokePiAi, ModelVerificationToolArgumentsSchema, PiAiInvocationError, roleRequiresToolVerification, type PiModelSession, type ProviderRequestCapabilities } from '@mentat/llm';
 import { runRoleVerificationSuite } from './role-verification-suites';
 
 interface InstanceCredential {
@@ -348,6 +348,12 @@ async function validateReceived(
   return true;
 }
 
+async function startedAsTechnicalCheck(database: DatabaseConnection, verification: ModelVerificationRecord): Promise<boolean> {
+  if (!Object.hasOwn(GENERATOR_SCENARIO_IDS, verification.role)) return false;
+  const attempts = await listProviderAttempts(database.pool, verification.verificationId);
+  return attempts.length > 0 && (await listModelVerificationRuns(database.pool, verification.verificationId)).length === 0;
+}
+
 export async function dispatchPendingProviderVerifications(input: ProviderVerificationWorkerInput): Promise<void> {
   for (const verificationId of await pendingModelVerifications(input.database.pool, input.now())) {
     await enqueueModelVerification(input.database.pool, verificationId, input.now(), (client) =>
@@ -363,8 +369,11 @@ export async function processProviderVerification(input: ProviderVerificationWor
   if (!await startModelVerification(database.pool, verificationId, input.now())) return;
   const verification = await getModelVerification(database.pool, verificationId);
   if (!verification) return;
-  // The Tutor, the Reviewer and the solver are verified by their scenario suites; the other roles by the technical check.
-  if (hasScenarioSuite(verification.role)) return runRoleVerificationSuite(input, verification, verification.role);
+  // Every role is verified by its scenario suite. A generator or continuity verification that started as the single technical check
+  // before T24 (provider attempts, no scenario run) and is resumed after the update finishes as the technical check it began.
+  if (hasScenarioSuite(verification.role) && !await startedAsTechnicalCheck(database, verification)) {
+    return runRoleVerificationSuite(input, verification, verification.role);
+  }
 
   while (true) {
     const attempts = await listProviderAttempts(database.pool, verificationId);

@@ -35,6 +35,7 @@ import {
 import type { ModelConfigurationRequest } from '@mentat/contract';
 import {
   classifySuite,
+  continuityChecks,
   createPiModelSession,
   createTutorToolRegistry,
   evaluateReviewerScenario,
@@ -69,7 +70,10 @@ import {
   type TutorScenario,
 } from '@mentat/llm';
 import { readLimits } from '../../../packages/instance/src/limits';
+import { artifactControlCapability } from '../../../packages/instance/src/capabilities';
 import { deploymentMode, telemetryDestination, telemetryInformationVersion } from '../../../packages/instance/src/telemetry';
+import { ArtifactControlUnavailableError } from './artifact-process';
+import { generatorScenario, type ScenarioStep, type StepCheck } from './generator-verification';
 import {
   asConfiguration,
   configurationUnavailability,
@@ -91,7 +95,7 @@ import {
 type RunResult =
   | { readonly kind: 'evaluated'; readonly passed: boolean; readonly eliminatory: EliminatoryRequirement | null; readonly failure: string | null }
   | { readonly kind: 'unevaluable'; readonly failure: string }
-  | { readonly kind: 'stop'; readonly status: 'configuration_error' | 'quota_exhausted'; readonly failure: string }
+  | { readonly kind: 'stop'; readonly status: 'configuration_error' | 'quota_exhausted'; readonly failure: string; readonly blockedReason?: string }
   | { readonly kind: 'requeued' };
 
 interface PreparedSession {
@@ -237,11 +241,17 @@ function reasoningSummaryExpected(configuration: ModelConfigurationRequest): boo
   return configuration.accessMode === 'subscription' && configuration.parameters.reasoningEffort !== undefined;
 }
 
-/** The single request of a Reviewer or solver run, never repeated within the run. */
-async function singleInvocationRun(context: RunContext, tool: Tool, systemPrompt: string, userMessage: string, evaluate: (message: unknown) => string | null): Promise<RunResult> {
+type Invocation = { readonly kind: 'received'; readonly message: unknown } | { readonly kind: 'ended'; readonly result: RunResult };
+
+/**
+ * One request of a run, never repeated within the run: the response is checked against the eliminatory requirements, a provider
+ * failure ends the run. Every HTTP request the SDK sends is counted: more than one for one invocation is an SDK retry.
+ */
+async function invokeOnce(context: RunContext, tool: Tool, systemPrompt: string, userMessage: string): Promise<Invocation> {
   const attemptId = await startAttempt(context);
   let capabilities: ProviderRequestCapabilities | null = null;
   let reasoningObserved = false;
+  let httpRequests = 0;
   try {
     const result = await invokePiAi({
       ...context.session,
@@ -249,7 +259,10 @@ async function singleInvocationRun(context: RunContext, tool: Tool, systemPrompt
       tools: [tool],
       input: userMessage,
       silenceTimeoutMs: readLimits().modelSilenceMs,
-      ...(context.input.fetch ? { fetch: context.input.fetch } : {}),
+      fetch: (...args) => {
+        httpRequests += 1;
+        return (context.input.fetch ?? globalThis.fetch)(...args);
+      },
       now: context.input.now,
       onPayload: async (payload, model) => {
         const requestPayload = context.session.onPayload(payload, model);
@@ -262,19 +275,18 @@ async function singleInvocationRun(context: RunContext, tool: Tool, systemPrompt
       },
     });
     const eliminatory = invocationEliminatoryFailure({
-      role: context.role, capabilities, firstTokenMs: result.firstTokenMs, message: result.message, tools: [tool],
+      role: context.role, capabilities, firstTokenMs: result.firstTokenMs, httpRequests, message: result.message, tools: [tool],
       reasoningSummaryExpected: reasoningSummaryExpected(context.configuration), reasoningSummaryObserved: reasoningObserved,
     });
     await recordReceived(context, attemptId, {
       message: result.message, usage: result.observedUsage, reportedUsd: result.providerReportedUsd,
       durationMs: result.durationMs, firstTokenMs: result.firstTokenMs, status: result.response?.status ?? null,
     }, eliminatory);
-    if (eliminatory) return { kind: 'evaluated', passed: false, eliminatory, failure: null };
-    const failure = evaluate(result.message);
-    return { kind: 'evaluated', passed: failure === null, eliminatory: null, failure };
+    if (eliminatory) return { kind: 'ended', result: { kind: 'evaluated', passed: false, eliminatory, failure: null } };
+    return { kind: 'received', message: result.message };
   } catch (error) {
     const invocationError = error instanceof PiAiInvocationError ? error : undefined;
-    return failedRequest(context, {
+    return { kind: 'ended', result: await failedRequest(context, {
       attemptId,
       classification: classifyProviderAttempt(observationForError(error)),
       status: invocationError?.status ?? null,
@@ -285,8 +297,41 @@ async function singleInvocationRun(context: RunContext, tool: Tool, systemPrompt
       usage: invocationError?.observedUsage,
       reportedUsd: invocationError?.providerReportedUsd,
       firstTokenMs: invocationError?.firstTokenMs,
-    });
+    }) };
   }
+}
+
+/** The single request of a Reviewer or solver run. */
+async function singleInvocationRun(context: RunContext, tool: Tool, systemPrompt: string, userMessage: string, evaluate: (message: unknown) => string | null): Promise<RunResult> {
+  const invocation = await invokeOnce(context, tool, systemPrompt, userMessage);
+  if (invocation.kind === 'ended') return invocation.result;
+  const failure = evaluate(invocation.message);
+  return { kind: 'evaluated', passed: failure === null, eliminatory: null, failure };
+}
+
+/**
+ * A generator or continuity run: each request in turn, its answer judged by the product's validators. An unavailable isolated
+ * artifact check is no failure of the model: it stops the verification as a configuration error, with the reason.
+ */
+async function generatorRun(context: RunContext, first: ScenarioStep): Promise<RunResult> {
+  for (let step: ScenarioStep | null = first; step;) {
+    const invocation = await invokeOnce(context, step.request.tool, step.request.systemPrompt, step.request.input);
+    if (invocation.kind === 'ended') return invocation.result;
+    let checked: StepCheck;
+    try {
+      checked = await step.check(invocation.message);
+    } catch (error) {
+      if (error instanceof ArtifactControlUnavailableError) return { kind: 'stop', status: 'configuration_error', failure: error.message, blockedReason: artifactControlReason(error.message) };
+      throw error;
+    }
+    if ('failure' in checked) return { kind: 'evaluated', passed: false, eliminatory: null, failure: checked.failure };
+    step = checked.next;
+  }
+  return { kind: 'evaluated', passed: true, eliminatory: null, failure: null };
+}
+
+function artifactControlReason(detail: string): string {
+  return `Il generatore di artefatti non si può verificare: il controllo isolato degli artefatti non è disponibile (${detail}).`;
 }
 
 const QUOTA_MESSAGE = /insufficient[_ -]quota|quota[_ -]exhausted|billing[_ -](?:hard[_ -])?limit|out of credits|usage[_ -]limit[_ -]exceeded/i;
@@ -416,12 +461,15 @@ function scenarioRun(context: RunContext, role: SuiteRole, scenarioId: string): 
     return singleInvocationRun(context, REVIEWER_VERDICT_TOOL, REVIEWER_SYSTEM_PROMPT, reviewerUserMessage(scenario.input),
       (message) => evaluateReviewerScenario(scenario, validReviewerVerdict(message)!));
   }
-  const scenario = SOLVER_SCENARIOS.find(({ id }) => id === scenarioId)!;
-  return singleInvocationRun(context, SOLVER_FEEDBACK_TOOL, SOLVER_SYSTEM_PROMPT, JSON.stringify(solverInput(scenario.item)), (message) => {
-    // Without strict mode (Anthropic) the arguments may miss the schema: the scenario fails, the role is not unsuitable.
-    const feedback = validSolverFeedback(message);
-    return feedback ? scenario.evaluate(feedback) : 'La risposta non rispetta lo schema del feedback del risolutore.';
-  });
+  if (role === 'solver') {
+    const scenario = SOLVER_SCENARIOS.find(({ id }) => id === scenarioId)!;
+    return singleInvocationRun(context, SOLVER_FEEDBACK_TOOL, SOLVER_SYSTEM_PROMPT, JSON.stringify(solverInput(scenario.item)), (message) => {
+      // Without strict mode (Anthropic) the arguments may miss the schema: the scenario fails, the role is not unsuitable.
+      const feedback = validSolverFeedback(message);
+      return feedback ? scenario.evaluate(feedback) : 'La risposta non rispetta lo schema del feedback del risolutore.';
+    });
+  }
+  return generatorRun(context, generatorScenario(role, scenarioId));
 }
 
 /**
@@ -468,9 +516,20 @@ export async function runRoleVerificationSuite(input: ProviderVerificationWorkIn
   });
   // The author's checks alone classify the role; the reference cases are a separate measure that never changes it.
   const conclude = async () => {
-    const classification = classifySuite(role, await listModelVerificationRuns(pool, verificationId));
-    await finish(classification.classification === 'suitable' ? 'passed' : classification.classification, { ...classification });
+    const runs = await listModelVerificationRuns(pool, verificationId);
+    const classification = classifySuite(role, runs);
+    // The continuity summary reports its two applicable checks like the technical outcome (T24).
+    await finish(classification.classification === 'suitable' ? 'passed' : classification.classification,
+      { ...classification, ...(role === 'continuity_summary' ? { checks: continuityChecks(runs) } : {}) });
   };
+  // The artifacts are judged by the isolated check: without its process the suite cannot judge them and the role is not classified.
+  if (role === 'artifact_generator') {
+    const capability = artifactControlCapability();
+    if (!capability.available) {
+      await finish('configuration_error', { blockedReason: artifactControlReason(capability.reason ?? 'processo non avviato') });
+      return;
+    }
+  }
   let attemptNumber = (await listProviderAttempts(pool, verificationId)).length + 1;
   let prepared: PreparedSession | undefined;
   for (;;) {
@@ -542,7 +601,7 @@ export async function runRoleVerificationSuite(input: ProviderVerificationWorkIn
     if (result.kind === 'stop') {
       await finishModelVerificationRun(pool, { runId, status: 'unevaluable', eliminatoryFailure: null, failure: result.failure, now });
       if (!reference) {
-        await finish(result.status, null);
+        await finish(result.status, result.blockedReason ? { blockedReason: result.blockedReason } : null);
         return;
       }
       // A case the provider refuses (a content filter, a request too long) is unevaluable and never fails the verification; with the

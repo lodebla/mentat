@@ -122,8 +122,11 @@ export interface TestEnvironment {
   readonly logs: string;
   readonly masterKeyFile: string;
   runCli(args: readonly string[], input?: string): Promise<string>;
-  /** Restarts web and worker; `telemetryInformationVersion` stands in a new telemetry information text from then on. */
-  restart(options?: { readonly telemetryInformationVersion?: string }): Promise<void>;
+  /**
+   * Restarts web and worker; `telemetryInformationVersion` stands in a new telemetry information text from then on;
+   * `artifactChecker: 'unavailable'` starts them without the isolated check process of diagrams and charts.
+   */
+  restart(options?: { readonly telemetryInformationVersion?: string; readonly artifactChecker?: 'unavailable' }): Promise<void>;
   /** Kills every worker process without a graceful stop (a crash). */
   killWorkers(): Promise<void>;
   /** Kills only the oldest worker process (a crash) and leaves the others running. */
@@ -167,6 +170,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   childEnvironment.MENTAT_ALLOW_INSECURE_COOKIES = options.allowInsecureCookies === false ? '0' : '1';
   childEnvironment.MENTAT_DEPLOYMENT_MODE = options.deploymentMode ?? 'self-hosted';
   delete childEnvironment.MENTAT_TEST_TELEMETRY_INFORMATION_VERSION;
+  delete childEnvironment.MENTAT_TEST_ARTIFACT_CHECKER;
   const limitOverrides = {
     ...(options.compactionThresholdEntries === undefined ? {} : { compactionThresholdEntries: options.compactionThresholdEntries }),
     ...(options.rephraseWindowDays === undefined ? {} : { rephraseWindowDays: options.rephraseWindowDays }),
@@ -295,6 +299,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
         children.length = 0;
         currentBaseUrl = null;
         if (restartOptions.telemetryInformationVersion) childEnvironment.MENTAT_TEST_TELEMETRY_INFORMATION_VERSION = restartOptions.telemetryInformationVersion;
+        if (restartOptions.artifactChecker === 'unavailable') childEnvironment.MENTAT_TEST_ARTIFACT_CHECKER = 'unavailable';
         await startServices();
       },
       async killWeb() {

@@ -94,11 +94,14 @@ function handle(request: IncomingMessage, response: ServerResponse, body: string
     response.write('data: {"id":"t24","object":"chat.completion.chunk","created":1,"model":"t24","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n');
     response.end('data: [DONE]\n\n');
   } else if (input.model === 'roadmap-ok') {
+    // The confirmed performances are echoed from the request, as the product's check requires (the project's or the scenario's).
+    const data = (() => { try { return JSON.parse(text.replace(/^<dati_non_attendibili>|<\/dati_non_attendibili>$/g, '')) as { context?: { performances?: { id: string; statement: string }[] } }; } catch { return {}; } })();
+    const confirmed = data.context?.performances ?? [{ id: performanceId, statement: 'Scrivere query' }];
     streamCall(response, input.model, tool, {
       version: '1',
       concepts: [{ id: 'joins', title: 'Join', estimatedMinutes: 30, prerequisiteIds: [] }],
       targets: [{ id: 't1', conceptId: 'joins', revision: '1', statement: 'Spiegare una join', requiredLevel: 2 }],
-      performances: [{ id: performanceId, description: 'Scrivere query', conceptIds: ['joins'] }],
+      performances: confirmed.map(({ id, statement }) => ({ id, description: statement, conceptIds: ['joins'] })),
     });
   } else if (input.model === 'generator-ok' && tool === 'submit_exercise_draft') {
     streamCall(response, input.model, tool, { item: {
