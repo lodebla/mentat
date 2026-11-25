@@ -159,7 +159,8 @@ const userText = (input: ProviderInput) => {
   const content = input.messages.findLast((entry) => entry.role === 'user')?.content ?? '';
   return typeof content === 'string' ? content : content.map((part) => part.text ?? '').join('');
 };
-const parsed = (text: string) => { try { return JSON.parse(text.replace(/^<dati_non_attendibili>|<\/dati_non_attendibili>$/g, '')) as Record<string, any>; } catch { return {}; } };
+type RequestData = { context?: { performances?: { id: string; statement: string }[] }; itemId?: string; targetId?: string; type?: string; draft?: unknown };
+const parsed = (text: string): RequestData => { try { return JSON.parse(text.replace(/^<dati_non_attendibili>|<\/dati_non_attendibili>$/g, '')) as RequestData; } catch { return {}; } };
 
 const openItem = (itemId: string, target: string) => ({
   itemId, knowledgeTarget: target, targetRevision: '1', memoryMeasurement: 'recall', difficultyBand: 'intermediate', level: 2, type: 'open_short',

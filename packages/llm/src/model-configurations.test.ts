@@ -48,12 +48,13 @@ describe('model configuration identity', () => {
 
   it('carries the revision of the role prompts, and of the loop rules for the Tutor, except for the Reviewer (I17)', () => {
     const summary = { ...base, role: 'continuity_summary' as const, parameters: {} };
-    expect(createImmutableModelConfiguration(summary).promptVersion).toBe(rolePromptRevisions({}).continuity_summary);
+    const env = (values: Record<string, string | undefined>): NodeJS.ProcessEnv => ({ ...values, NODE_ENV: 'test' });
+    expect(createImmutableModelConfiguration(summary).promptVersion).toBe(rolePromptRevisions(env({})).continuity_summary);
     expect(modelConfigurationId(summary, undefined, 'continuity-summary-prompt-v2')).not.toBe(modelConfigurationId(summary));
     const test = { MENTAT_TEST_MODE: '1', MENTAT_TEST_PROMPT_REVISIONS: '{"solver":"solver-x"}', MENTAT_TEST_RULE_REVISION: 'rules-x' };
-    expect(rolePromptRevisions(test)).toMatchObject({ solver: 'solver-x', tutor: expect.stringMatching(/\+rules-x$/) });
-    expect(rolePromptRevisions({ ...test, MENTAT_TEST_MODE: undefined })).toEqual(rolePromptRevisions({}));
-    expect(rolePromptRevisions({ MENTAT_TEST_MODE: '1', MENTAT_TEST_REVIEWER_PROMPT_VERSION: 'reviewer-x' }).reviewer).toBe('reviewer-x');
+    expect(rolePromptRevisions(env(test))).toMatchObject({ solver: 'solver-x', tutor: expect.stringMatching(/\+rules-x$/) });
+    expect(rolePromptRevisions(env({ ...test, MENTAT_TEST_MODE: undefined }))).toEqual(rolePromptRevisions(env({})));
+    expect(rolePromptRevisions(env({ MENTAT_TEST_MODE: '1', MENTAT_TEST_REVIEWER_PROMPT_VERSION: 'reviewer-x' })).reviewer).toBe('reviewer-x');
   });
 
   it('uses the approved initial model and reasoning defaults by role', () => {
