@@ -1,6 +1,10 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { isProjectArchived, systemCommandId, type DatabaseConnection } from '@mentat/db';
 import { BuildInfoError, learnMentatBuild, type BuildInfo } from '../../../packages/instance/src/build-info';
 import { normalizedRepositoryUrl, recordAcceptedRepositoryImport } from '../../web/src/lib/repository-import-command';
+
+/** How long a project locked by a learner's command waits before the startup alignment tries it again. */
+const lockedRetryMs = 500;
 
 interface InstalledBuild {
   readonly url: string;
@@ -71,18 +75,23 @@ export async function recordInstalledBuild(database: DatabaseConnection, build: 
 
 /**
  * Accepts one background update per listed project, while the worker already serves its queues. Each project is checked again under
- * its locks (idempotent: a second worker that started with the same build finds the update accepted and leaves it). A failed update
- * is not retried until the next start. Stops between projects when the worker stops.
+ * its locks (idempotent: a second worker that started with the same build finds the update accepted and leaves it). A project locked by
+ * a learner's command is not waited for, holding its account: it goes back to the end of the list and is tried again shortly. A failed
+ * update is not retried until the next start. Stops between projects when the worker stops.
  */
 export async function alignFollowingProjects(
   database: DatabaseConnection, follow: InstalledVersionFollow, now: () => Date, stopping: () => boolean,
 ): Promise<void> {
   const { installed } = follow;
   if (!installed) return;
-  for (const projectId of follow.projectIds) {
+  const pending = [...follow.projectIds];
+  for (let projectId = pending.shift(); projectId !== undefined; projectId = pending.shift()) {
     if (stopping()) return;
     try {
-      await alignProject(database, projectId, installed, now());
+      if (await alignProject(database, projectId, installed, now()) === 'locked') {
+        pending.push(projectId);
+        await delay(lockedRetryMs);
+      }
     } catch (error) {
       // One project that cannot be aligned does not keep the others from being aligned.
       console.error('«Impara Mentat» update could not be accepted:', error instanceof Error ? error.message : 'unknown error');
@@ -90,7 +99,7 @@ export async function alignFollowingProjects(
   }
 }
 
-async function alignProject(database: DatabaseConnection, projectId: string, installed: InstalledBuild, now: Date): Promise<void> {
+async function alignProject(database: DatabaseConnection, projectId: string, installed: InstalledBuild, now: Date): Promise<'locked' | 'done'> {
   const client = await database.pool.connect();
   try {
     await client.query('BEGIN');
@@ -100,12 +109,18 @@ async function alignProject(database: DatabaseConnection, projectId: string, ins
       [projectId],
     );
     const accountId = owner.rows[0]?.id;
-    const project = accountId
-      ? await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [projectId, accountId])
-      : null;
-    if (!accountId || !project?.rowCount || await isProjectArchived(client, projectId)) {
+    if (!accountId) {
       await client.query('COMMIT');
-      return;
+      return 'done';
+    }
+    const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE SKIP LOCKED', [projectId, accountId]);
+    if (!project.rowCount) {
+      await client.query('ROLLBACK');
+      return 'locked';
+    }
+    if (await isProjectArchived(client, projectId)) {
+      await client.query('COMMIT');
+      return 'done';
     }
     const source = await client.query<{ url: string; commit_id: string; excluded_paths: string[] }>(
       `SELECT source.url, snapshot.commit_id, snapshot.excluded_paths
@@ -125,7 +140,7 @@ async function alignProject(database: DatabaseConnection, projectId: string, ins
     if (!current || active.rowCount || !learn.rows[0]?.follows_installed_version
       || (current.commit_id === installed.commit && current.url === installed.url)) {
       await client.query('COMMIT');
-      return;
+      return 'done';
     }
     await recordAcceptedRepositoryImport(client, {
       accountId,
@@ -142,6 +157,7 @@ async function alignProject(database: DatabaseConnection, projectId: string, ins
       automatic: true,
     });
     await client.query('COMMIT');
+    return 'done';
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
     throw error;
