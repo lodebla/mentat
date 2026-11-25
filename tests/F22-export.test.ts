@@ -96,8 +96,8 @@ describe('F22 export: the archive on the disk, telemetry copies left out, withdr
     // A content telemetry copy of Ada's and her pseudonym, as I13 records them (I16 will show them in «Dati inviati»).
     const copyId = randomUUID();
     const pseudonym = randomUUID();
-    await pool.query('INSERT INTO content_telemetry_subjects (account_id, pseudonym, conversation_key) VALUES ($1, $2, $3)', [ada.accountId, pseudonym, Buffer.alloc(32, 7)]);
-    await pool.query(
+    await pool!.query('INSERT INTO content_telemetry_subjects (account_id, pseudonym, conversation_key) VALUES ($1, $2, $3)', [ada.accountId, pseudonym, Buffer.alloc(32, 7)]);
+    await pool!.query(
       `INSERT INTO content_telemetry_copies (id, account_id, project_id, source_kind, source_id, source_seq, category, record, collected_at, expires_at)
        VALUES ($1, $2, $3, 'tutor_entry', $4, 1, 'transcript', $5::jsonb, $6, $7)`,
       [copyId, ada.accountId, randomUUID(), randomUUID(), JSON.stringify({ subject: pseudonym, text: COPY_TEXT }), NOW, new Date(NOW.getTime() + 86_400_000)],
@@ -110,9 +110,9 @@ describe('F22 export: the archive on the disk, telemetry copies left out, withdr
     const completed = await view(ada.jar);
 
     // The file on the disk is the archive that is downloaded, named by the id only.
-    const file = join(environment.exportDirectory, `${exportId}.zip`);
+    const file = join(environment!.exportDirectory, `${exportId}.zip`);
     expect(existsSync(file)).toBe(true);
-    const response = await fetchWith(ada.jar)(`${environment.baseUrl}${completed.downloadUrl}`);
+    const response = await fetchWith(ada.jar)(`${environment!.baseUrl}${completed.downloadUrl}`);
     expect(response.status).toBe(200);
     const downloaded = Buffer.from(await response.arrayBuffer());
     expect(downloaded.equals(readFileSync(file))).toBe(true);
@@ -121,15 +121,15 @@ describe('F22 export: the archive on the disk, telemetry copies left out, withdr
     for (const absent of [copyId, pseudonym, COPY_TEXT, PLAN_B, bruno.accountId, PASSWORD]) expect(everything).not.toContain(absent);
 
     // Erasing the return plan withdraws the export that holds it: no longer downloadable, and its file is gone from the disk.
-    expect(await environment.runCli(['erase', '--return-plan', ada.accountId])).toBe('Return plan erased.');
+    expect(await environment!.runCli(['erase', '--return-plan', ada.accountId])).toBe('Return plan erased.');
     expect(await view(ada.jar)).toMatchObject({ exportId, status: 'expired', downloadUrl: null });
-    expect((await fetchWith(ada.jar)(`${environment.baseUrl}${completed.downloadUrl}`)).status).toBe(410);
+    expect((await fetchWith(ada.jar)(`${environment!.baseUrl}${completed.downloadUrl}`)).status).toBe(410);
     await expect.poll(() => existsSync(file), { timeout: 60_000 }).toBe(false);
     // Bruno's export is untouched by Ada's erasure and contains none of hers.
     const brunoRequest = await post(bruno.jar, '/api/commands/request_data_export', { commandId: newCommandId() });
     expect(brunoRequest.status).toBe(202);
     await expect.poll(async () => (await view(bruno.jar)).status, { timeout: 120_000 }).toBe('completed');
-    const brunoArchive = Buffer.from(await (await fetchWith(bruno.jar)(`${environment.baseUrl}${(await view(bruno.jar)).downloadUrl}`)).arrayBuffer());
+    const brunoArchive = Buffer.from(await (await fetchWith(bruno.jar)(`${environment!.baseUrl}${(await view(bruno.jar)).downloadUrl}`)).arrayBuffer());
     const brunoText = [...zipEntries(brunoArchive).values()].join('\n');
     expect(brunoText).toContain(PLAN_B);
     for (const absent of [ada.accountId, copyId, pseudonym, COPY_TEXT]) expect(brunoText).not.toContain(absent);

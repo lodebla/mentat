@@ -446,17 +446,18 @@ describe('F22 acceptance: esportazione personale completa, solo del proprietario
     await answerOpen(bruno, brunoProject, ANSWER_B);
     expect((await command('save_return_plan', { commandId: newCommandId(), text: RETURN_PLAN_B }, bruno.jar)).status).toBeLessThan(300);
 
-    // Ada's project: conversation with an attachment, an evaluated open answer and its contestation.
+    // Ada's project: conversation with an attachment, an evaluated open answer, her tester annotation and her contestation.
     const projectId = await approvedProject(ada, 'Join di Ada');
     const sessionId = await talk(ada, projectId, MESSAGE_A, [{ name: 'appunti.md', contentBase64: Buffer.from(NOTE_TEXT).toString('base64') }]);
     const attachment = (await ada.client.getProject(projectId)).attachments![0]!;
     const answered = await answerOpen(ada, projectId, ANSWER_A);
-    expect((await ada.client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId: answered.exerciseId, reason: CONTEST_A })).status).toBeDefined();
 
-    // Her tester annotation: a manual retirement with its note.
+    // Her tester annotation: a manual retirement with its note. Before the contestation, which retires the item itself (E16) and
+    // would make a later manual retirement a conflict; a contestation of an item already retired by hand is still recorded.
     await admin.updateAccount(ada.accountId, { testerViewEnabled: true });
     await ada.client.setTesterView({ active: true });
     await ada.client.retireExerciseItem(projectId, { commandId: newCommandId(), itemId: answered.itemId, note: ANNOTATION_A });
+    expect((await ada.client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId: answered.exerciseId, reason: CONTEST_A })).status).toBeDefined();
 
     // A revision of t1 (roadmap patch `same_objective`).
     nextPatch = { operations: [{ type: 'update_target', targetId: 't1', change: { kind: 'same_objective', statement: REVISED_STATEMENT, requiredLevel: 2 } }] };
