@@ -1,8 +1,8 @@
-import type { AcceptedReceipt, ApplyRepositoryExclusionsRequest, UpdateRepositoryRequest } from '@mentat/contract';
+import type { AcceptedReceipt, ApplyRepositoryExclusionsRequest, FollowInstalledVersionRequest, Session, UpdateRepositoryRequest } from '@mentat/contract';
 import { canonicalJson, isProjectArchived } from '@mentat/db';
 import { errorResponse, jsonResponse, projectArchivedResponse } from './http';
 import { enqueueWork, type WebRuntime } from './runtime';
-import { recordAcceptedRepositoryImport } from './repository-import-command';
+import { normalizeRepositorySource, recordAcceptedRepositoryImport } from './repository-import-command';
 
 interface ExistingCommand {
   readonly command_type: string;
@@ -18,22 +18,34 @@ function conflict(message: string, conflictType: string, factId: string): Respon
   return jsonResponse({ error: 'conflict', message, conflictType, factId }, 409);
 }
 
+type RepositoryUpdateCommand =
+  | { readonly type: 'update_repository'; readonly input: UpdateRepositoryRequest }
+  | { readonly type: 'set_search_exclusion'; readonly input: ApplyRepositoryExclusionsRequest }
+  | { readonly type: 'follow_installed_version'; readonly input: FollowInstalledVersionRequest };
+
 /**
  * G17 «Aggiorna»: the project stays on its commit until the learner asks. The worker reads the commit the source's reference (or the
  * reference the learner chooses instead) points to now; one import or update at a time per source.
+ *
+ * G20, «Impara Mentat»: a reference or a repository the learner chooses stops following the installed version, in the same transaction;
+ * «Segui la versione installata» (and «Riprova») follows it again and updates to the build the worker recorded at its last start. A busy
+ * source refuses the command: nothing is queued behind the active import.
  */
 export async function acceptRepositoryUpdate(
   runtime: WebRuntime,
-  accountId: string,
+  session: Session,
   projectId: string,
-  input: UpdateRepositoryRequest | ApplyRepositoryExclusionsRequest,
+  command: RepositoryUpdateCommand,
 ): Promise<Response> {
-  const excludedPaths = 'excludedPaths' in input ? input.excludedPaths : undefined;
-  const reference = 'reference' in input ? input.reference : undefined;
-  const commandType = excludedPaths ? 'set_search_exclusion' : 'update_repository';
+  const { accountId } = session;
+  const { input } = command;
+  const commandType = command.type;
+  const excludedPaths = command.type === 'set_search_exclusion' ? command.input.excludedPaths : undefined;
+  const reference = command.type === 'update_repository' ? command.input.reference : undefined;
+  const url = command.type === 'update_repository' ? command.input.url : undefined;
 
   const now = runtime.clock.now();
-  const payload = excludedPaths ? { excludedPaths } : reference === undefined ? {} : { reference };
+  const payload = excludedPaths ? { excludedPaths } : { ...(reference === undefined ? {} : { reference }), ...(url === undefined ? {} : { url }) };
   const client = await runtime.database.pool.connect();
   let receipt: AcceptedReceipt;
   let workId: string;
@@ -100,17 +112,62 @@ export async function acceptRepositoryUpdate(
         await client.query('ROLLBACK');
         return conflict('A repository import or update is already in progress.', 'repository_import_in_progress', active.rows[0].id);
       }
+      const learn = await client.query<{ follows_installed_version: boolean }>(
+        'SELECT follows_installed_version FROM learn_mentat_projects WHERE project_id = $1 AND account_id = $2 FOR UPDATE',
+        [projectId, accountId],
+      );
+      const learnMentat = learn.rows[0];
+      let target = { url: current.url, reference: reference ?? current.ref, private: current.private, buildVersion: undefined as string | undefined };
+      if (command.type === 'follow_installed_version') {
+        if (!learnMentat) {
+          await client.query('ROLLBACK');
+          return conflict('Only «Impara Mentat» follows the installed version.', 'learn_mentat_project_required', projectId);
+        }
+        const build = await client.query<{ repository_url: string; commit_id: string | null; version: string; problem: string | null }>(
+          'SELECT repository_url, commit_id, version, problem FROM installed_mentat_build WHERE singleton',
+        );
+        const installed = build.rows[0];
+        if (installed?.problem) {
+          // The build has a commit, but its configuration cannot be followed: said for what it is, not as a build without commit.
+          await client.query('ROLLBACK');
+          return errorResponse('configuration_error', installed.problem === 'invalid_repository_url'
+            ? 'The repository URL of the installed build cannot be imported.' : 'The commit of the installed build is not a commit id.', 503);
+        }
+        if (!installed?.commit_id) {
+          await client.query('ROLLBACK');
+          return conflict('The installed build has no commit to follow.', 'installed_build_without_commit', projectId);
+        }
+        target = { url: installed.repository_url, reference: installed.commit_id, private: false, buildVersion: installed.version };
+      } else if (url !== undefined) {
+        // Another repository is a choice only «Impara Mentat» offers (a fork); it is public, under the rules of every first import.
+        if (!learnMentat) {
+          await client.query('ROLLBACK');
+          return errorResponse('invalid_request', 'Only «Impara Mentat» can study another repository.', 400);
+        }
+        const normalized = normalizeRepositorySource(runtime, session, { url });
+        if (normalized.error) {
+          await client.query('ROLLBACK');
+          return errorResponse('invalid_request', normalized.error, 400);
+        }
+        target = { ...target, url: normalized.href, private: false };
+      }
+      if (learnMentat && command.type === 'follow_installed_version') {
+        await client.query('UPDATE learn_mentat_projects SET follows_installed_version = true WHERE project_id = $1', [projectId]);
+      } else if (learnMentat && (reference !== undefined || url !== undefined)) {
+        await client.query('UPDATE learn_mentat_projects SET follows_installed_version = false WHERE project_id = $1', [projectId]);
+      }
       ({ receipt, workId } = await recordAcceptedRepositoryImport(client, {
         accountId,
         projectId,
         commandId: input.commandId,
         payload,
-        url: current.url,
-        reference: reference ?? current.ref,
-        private: current.private,
+        url: target.url,
+        reference: target.reference,
+        private: target.private,
         now,
         update: { previousCommit: current.commit_id, excludedPaths: excludedPaths ?? current.excluded_paths, reapplyExclusions: excludedPaths !== undefined },
         commandType,
+        ...(target.buildVersion === undefined ? {} : { buildVersion: target.buildVersion }),
       }));
       await client.query('COMMIT');
       shouldQueue = true;
