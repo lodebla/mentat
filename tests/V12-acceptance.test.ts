@@ -296,8 +296,10 @@ async function memoryAt(learner: Learner, atSeq?: number): Promise<MemoryEntry[]
   return (await getJson<{ memory: MemoryEntry[] }>(`/api/projects/${learner.projectId}/memory?atSeq=${seq}`, learner.jar)).memory;
 }
 
+/** The learner's reminder preferences without the delivery state, which the worker's checks move on their own. */
 const preferencesOf = async (learner: Learner) => {
-  const { delivery: _delivery, ...preferences } = await getJson<ReminderPreferences>('/api/account/reminder-preferences', learner.jar);
+  const preferences: Partial<ReminderPreferences> = await getJson<ReminderPreferences>('/api/account/reminder-preferences', learner.jar);
+  delete preferences.delivery;
   return preferences;
 };
 const mailsTo = (email: string) => smtp!.messages.filter((message) => message.includes(email));
