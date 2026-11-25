@@ -48,6 +48,8 @@ export interface InstanceLimits {
   qualityReadBatch: number;
   /** F22: days the personal export stays downloadable after completion (7 initially); its file is then erased. */
   dataExportLinkDays: number;
+  /** I17: graded reference cases below which a Reviewer calibration is «not evaluable» (30 by default, initial and not calibrated). */
+  reviewerCalibrationMinimumCases: number;
 }
 
 export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE || new URL('../../../config/limits.json', import.meta.url)): InstanceLimits {
@@ -92,7 +94,8 @@ export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE |
   limits.qualityMinimumLearners ??= 5;
   limits.qualityReadBatch ??= 1000;
   limits.dataExportLinkDays ??= 7;
-  for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency', 'contentTelemetryIntervalSeconds', 'qualityTelemetryIntervalSeconds', 'qualityMinimumLearners', 'qualityReadBatch', 'dataExportLinkDays']) {
+  limits.reviewerCalibrationMinimumCases ??= 30;
+  for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency', 'contentTelemetryIntervalSeconds', 'qualityTelemetryIntervalSeconds', 'qualityMinimumLearners', 'qualityReadBatch', 'dataExportLinkDays', 'reviewerCalibrationMinimumCases']) {
     if (!Number.isSafeInteger(limits[key]) || (limits[key] as number) < 1) throw new Error(`Invalid resource limit: ${key}.`);
   }
   if (!Number.isSafeInteger(limits.roadmapRestarts) || (limits.roadmapRestarts as number) < 0 ||
