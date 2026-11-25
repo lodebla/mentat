@@ -128,6 +128,10 @@ export interface TestEnvironment {
    * `null` removes it.
    */
   restart(options?: { readonly telemetryInformationVersion?: string; readonly learnRepositoryUrl?: string | null }): Promise<void>;
+   * Restarts web and worker; `telemetryInformationVersion` stands in a new telemetry information text and `reviewerPromptVersion` a new
+   * Reviewer prompt version from then on (CLI included).
+   */
+  restart(options?: { readonly telemetryInformationVersion?: string; readonly reviewerPromptVersion?: string }): Promise<void>;
   /** Kills every worker process without a graceful stop (a crash). */
   killWorkers(): Promise<void>;
   /** Kills only the oldest worker process (a crash) and leaves the others running. */
@@ -301,6 +305,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
         if (restartOptions.telemetryInformationVersion) childEnvironment.MENTAT_TEST_TELEMETRY_INFORMATION_VERSION = restartOptions.telemetryInformationVersion;
         if (restartOptions.learnRepositoryUrl === null) delete childEnvironment.MENTAT_LEARN_REPOSITORY_URL;
         else if (restartOptions.learnRepositoryUrl !== undefined) childEnvironment.MENTAT_LEARN_REPOSITORY_URL = restartOptions.learnRepositoryUrl;
+        if (restartOptions.reviewerPromptVersion) childEnvironment.MENTAT_TEST_REVIEWER_PROMPT_VERSION = restartOptions.reviewerPromptVersion;
         await startServices();
       },
       async killWeb() {

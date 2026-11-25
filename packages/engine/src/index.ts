@@ -145,6 +145,8 @@ export {
 } from './exercises';
 export { labelReferenceCase, missingReferenceCategories, REFERENCE_CATEGORIES } from './reference-cases';
 export type { ReferenceCategory, ReferenceLabelInput, ReferenceLabelResult } from './reference-cases';
+export { REVIEWER_OPENING_REFERENCE, REVIEWER_OUTCOME_SCORE, reviewerCalibration, reviewerVersionOf } from './reviewer-calibration';
+export type { ReviewerCalibrationEvaluation, ReviewerCalibrationPair, ReviewerCalibrationRequirements } from './reviewer-calibration';
 export type {
   ClosedAnswer,
   ClosedCorrectionDetail,
@@ -212,6 +214,7 @@ export type {
 export {
   deriveRecallRating,
   getInitialMemorySchedulerPolicy,
+  uncountedMemoryObservation,
   reconstructMemory,
   FSRS_ALGORITHM_VERSION,
   FSRS_LIBRARY_VERSION,
@@ -293,6 +296,8 @@ export type { DiagnosticMeasurement } from './diagnostics';
 export { TECHNICAL_RETENTION_MS } from './technical-retention';
 export { artifactCheckOf, operationalCode, summariseLatency } from './operations';
 export type { ArtifactCheckReading, LatencySummary } from './operations';
+export { compareEasyRecall, EASY_RECALL_COMPARISON_VERSION, TESTER_MEMORY_LABELS } from './easy-recall';
+export type { EasyRecallAnswer, EasyRecallComparison, EasyRecallExclusion, EasyRecallGroup, EasyRecallInterval, EasyRecallObservation } from './easy-recall';
 export { artifactValidity, codeReferenceText, codeReferenceValidities, evaluationFailureKind } from './personal-dashboard';
 export type { ArtifactValidity, CodeReference, CodeReferenceValidity, EndingInvocation, EvaluationFailureKind, ReferenceChange } from './personal-dashboard';
 export { isMinorBirthYear, telemetryConsent } from './telemetry-consent';

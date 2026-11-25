@@ -844,6 +844,7 @@ export const exerciseEvidences = pgTable(
   },
   (table) => [
     check('exercise_evidences_outcome_check', sql`${table.outcome} in ('pass', 'partial', 'fail')`),
+    index('exercise_evidences_project_idx').on(table.projectId),
   ],
 );
 
@@ -981,7 +982,10 @@ export const memorySnapshots = pgTable('memory_snapshots', {
   memory: jsonb('memory').notNull(),
   policy: jsonb('policy').notNull(),
   learning: jsonb('learning'),
-}, (table) => [uniqueIndex('memory_snapshots_event_identity').on(table.eventId, table.targetId, table.targetRevision)]);
+}, (table) => [
+  uniqueIndex('memory_snapshots_event_identity').on(table.eventId, table.targetId, table.targetRevision),
+  index('memory_snapshots_project_seq_idx').on(table.projectId, table.eventSeq),
+]);
 
 export const projectLearningCache = pgTable('project_learning_cache', {
   projectId: uuid('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),

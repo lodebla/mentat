@@ -545,14 +545,14 @@ export async function runRoleVerificationSuite(input: ProviderVerificationWorkIn
         await finish(result.status, null);
         return;
       }
-      // A case the provider refuses (a content filter, a request too long) is unevaluable and never fails the verification; with the
-      // quota exhausted no further case can be graded.
-      await recordReferenceResult(pool, { verificationId, caseId: reference.caseId, category: reference.category,
-        humanOutcome: reference.humanOutcome, reviewerOutcome: null, status: 'unevaluable', now });
+      // With the quota exhausted the provider graded nothing: this case and the ones left stay not run (I17), never a refusal of the case.
       if (result.status === 'quota_exhausted') {
         await conclude();
         return;
       }
+      // A case the provider refuses (a content filter, a request too long) is unevaluable and never fails the verification.
+      await recordReferenceResult(pool, { verificationId, caseId: reference.caseId, category: reference.category,
+        humanOutcome: reference.humanOutcome, reviewerOutcome: null, status: 'unevaluable', now });
       continue;
     }
     await finishModelVerificationRun(pool, result.kind === 'unevaluable'
