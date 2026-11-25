@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { buildExerciseView } from './assessment';
+import { readConversation } from './tutor-conversation';
 
 /**
  * F22: the categories of the personal export, each declared by the area that produces its data (`producer`). A category reads only the
@@ -8,7 +9,10 @@ import { buildExerciseView } from './assessment';
  * at a time. What is excluded stays out by construction, because no category selects it: secrets and credentials (password hash, login
  * tokens, provider and Git credentials, push subscription keys), the exercise pool never administered (`exercise_preparations`), the
  * telemetry copies and their pseudonyms (`content_telemetry_*`, `quality_*`), the repository copies (`repository_contents` of
- * snapshots, `repository_snapshot_files`), technical logs (`provider_attempts`, `worker_executions`) and every other account.
+ * snapshots, `repository_snapshot_files`), technical logs and model traces (`provider_attempts`, `worker_executions`), the Tutor's own
+ * context summaries (`context_summaries`) and every other account. What the learner saw is exported as the app shows it (the exercise
+ * view, the conversation view), so what the app withholds (a solution before the evaluation, a prediction's result before the choice) is
+ * withheld here too.
  */
 
 export interface DataExportContext {
@@ -20,7 +24,7 @@ export interface DataExportContext {
 export interface DataExportFile {
   /** Path segments inside the archive (each one is made safe by the writer). */
   readonly path: readonly string[];
-  readonly chunks: AsyncIterable<Buffer | string>;
+  readonly chunks: AsyncIterable<Buffer | string> | Iterable<Buffer | string>;
 }
 
 export interface DataExportCategory {
@@ -67,15 +71,75 @@ const category = (input: Omit<DataExportCategory, 'file' | 'schemaVersion'> & { 
   ...input, file: `data/${input.id}.json`, schemaVersion: input.schemaVersion ?? '1',
 });
 
-/** A session as a Markdown conversation: messages in their order, the Tutor and the learner named, with the time of each turn. */
-async function* sessionMarkdown(client: PoolClient, session: { id: string; project_id: string; project_name: string; node_id: string; kind: string; started_at: string }): AsyncIterable<string> {
+/** Every entry of a session, as the app shows it to the learner (the conversation view, one page holding all of it). */
+const WHOLE_SESSION = { limit: 2_147_483_646 } as const;
+
+type ShownEntry = { entryId: string; author: string; text: string; interrupted?: boolean; artifacts?: ShownArtifact[] } & Record<string, unknown>;
+type ShownArtifact = {
+  artifactId: string; type: string; status: string; semanticSummary?: string; svg?: string; note?: string;
+  steps?: { text: string; artifacts?: ShownArtifact[] }[];
+  alternatives?: string[]; criteria?: string[]; cells?: string[][];
+  question?: string; options?: string[]; choice?: number; reveal?: { text: string; artifacts?: ShownArtifact[] };
+} & Record<string, unknown>;
+
+/**
+ * A session's conversation as the learner sees it in the app: the Tutor's visual contents come with it (steps, comparisons, predictions,
+ * diagrams and charts). What the app keeps from the learner stays out the same way: the result of a prediction not yet answered and its
+ * visuals, the drawing of a reported or broken artifact.
+ */
+async function conversationEntries(client: PoolClient, projectId: string, sessionId: string): Promise<ShownEntry[]> {
+  return (await readConversation(client, projectId, sessionId, WHOLE_SESSION)).entries as ShownEntry[];
+}
+
+/** Every artifact shown in the entries, nested ones (in a step, in a revealed result) included. */
+function shownArtifacts(artifacts: readonly ShownArtifact[] | undefined): ShownArtifact[] {
+  return (artifacts ?? []).flatMap((artifact) => [
+    artifact, ...shownArtifacts(artifact.steps?.flatMap((step) => step.artifacts ?? [])), ...shownArtifacts(artifact.reveal?.artifacts),
+  ]);
+}
+
+const ARTIFACT_LABELS: Record<string, string> = {
+  steps: 'Spiegazione a passi', compare: 'Confronto', predict: 'Previsione', diagram: 'Diagramma', chart: 'Grafico', interactive_chart: 'Grafico interattivo',
+};
+
+/** An artifact in Markdown: its description, its content in words, and a link to its drawing beside the session file. */
+function artifactMarkdown(artifact: ShownArtifact, sessionId: string): string {
+  const label = ARTIFACT_LABELS[artifact.type] ?? artifact.type;
+  const lines = [`**${label}** (\`${artifact.artifactId}\`)${artifact.status === 'ready' ? '' : ` — stato: ${artifact.status}`}`, ''];
+  if (artifact.semanticSummary) lines.push(artifact.semanticSummary, '');
+  if (artifact.svg) lines.push(`![${label}](${sessionId}/${artifact.artifactId}.svg)`, '');
+  artifact.steps?.forEach((step, index) => {
+    lines.push(`${index + 1}. ${step.text}`);
+    for (const inner of step.artifacts ?? []) lines.push('', artifactMarkdown(inner, sessionId));
+  });
+  if (artifact.steps) lines.push('');
+  if (artifact.alternatives && artifact.criteria && artifact.cells) {
+    lines.push(`| | ${artifact.alternatives.join(' | ')} |`, `|---|${artifact.alternatives.map(() => '---|').join('')}`);
+    artifact.criteria.forEach((criterion, index) => lines.push(`| ${criterion} | ${(artifact.cells![index] ?? []).join(' | ')} |`));
+    lines.push('');
+  }
+  if (artifact.question) {
+    lines.push(artifact.question, '', ...(artifact.options ?? []).map((option, index) => `${index + 1}. ${option}${artifact.choice === index + 1 ? ' — la tua scelta' : ''}`), '');
+    if (artifact.reveal) {
+      lines.push(`Risultato: ${artifact.reveal.text}`, '');
+      for (const inner of artifact.reveal.artifacts ?? []) lines.push(artifactMarkdown(inner, sessionId));
+    }
+  }
+  if (artifact.note) lines.push(`_${artifact.note}_`, '');
+  return lines.join('\n');
+}
+
+/** A session as a Markdown conversation: messages and the Tutor's contents in their order, the Tutor and the learner named, with the time of each turn. */
+async function* sessionMarkdown(client: PoolClient, session: { id: string; project_id: string; project_name: string; node_id: string; kind: string; started_at: string }, entries: readonly ShownEntry[]): AsyncIterable<string> {
   yield `# Sessione ${session.id}\n\n- Progetto: ${session.project_name} (\`${session.project_id}\`)\n- Nodo: \`${session.node_id}\`\n- Tipo: ${session.kind === 'review' ? 'review' : 'studio'}\n- Iniziata: ${session.started_at}\n\n`;
+  const times = new Map((await client.query<{ id: string; at: string | null }>(
+    `SELECT e.id, to_char(t.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS at
+     FROM tutor_entries e LEFT JOIN tutor_turns t ON t.id = e.turn_id WHERE e.session_id = $1 AND e.project_id = $2`, [session.id, session.project_id])).rows.map((row) => [row.id, row.at]));
   let page = '';
-  for await (const entry of rows<{ author: string; text: string; at: string | null; interrupted: boolean }>(client,
-    `SELECT e.author, e.text, to_char(t.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS at, e.interrupted
-     FROM tutor_entries e JOIN tutor_turns t ON t.id = e.turn_id
-     WHERE e.session_id = $1 AND e.project_id = $2 ORDER BY e.seq`, [session.id, session.project_id])) {
-    page += `## ${entry.author === 'learner' ? 'Tu' : 'Tutor'}${entry.at ? ` — ${entry.at}` : ''}\n\n${entry.text}${entry.interrupted ? '\n\n_(risposta interrotta)_' : ''}\n\n`;
+  for (const entry of entries) {
+    const at = times.get(entry.entryId);
+    page += `## ${entry.author === 'learner' ? 'Tu' : 'Tutor'}${at ? ` — ${at}` : ''}\n\n${entry.text}${entry.interrupted ? '\n\n_(risposta interrotta)_' : ''}\n\n`;
+    for (const artifact of entry.artifacts ?? []) page += `${artifactMarkdown(artifact, session.id)}\n`;
     if (page.length >= 64 * 1024) {
       yield page;
       page = '';
@@ -114,9 +178,10 @@ const CATEGORIES: readonly DataExportCategory[] = [
   category({
     id: 'projects', producer: 'roadmap (R01, R14)',
     description: 'I tuoi progetti, anche archiviati: argomento, obiettivo, prestazioni confermate, stato (`active` o `archived`) e lo storico di archiviazioni e ripristini di progetto, nodi, fonti e allegati.',
-    fields: [['projectId', 'identificativo'], ['topic', 'argomento'], ['goal', 'obiettivo dichiarato'], ['status', '`active` o `archived`'], ['performances', 'prestazioni confermate'], ['excludeFromOtherProjectsSearch', 'preferenza di ricerca'], ['lifecycle', 'archiviazioni e ripristini con data'], ['createdAt', 'creazione']],
+    fields: [['projectId', 'identificativo'], ['topic', 'argomento'], ['goal', 'obiettivo dichiarato'], ['status', '`active` o `archived`'], ['performances', 'prestazioni confermate'], ['excludeFromOtherProjectsSearch', 'preferenza di ricerca'], ['learnMentat', 'per il progetto «Impara Mentat»: se segue la versione installata; altrimenti null'], ['lifecycle', 'archiviazioni e ripristini con data'], ['createdAt', 'creazione']],
     records: jsonRecords(`SELECT jsonb_build_object(
         'projectId', p.id, 'topic', p.topic, 'goal', p.goal, 'createdAt', ${iso('p.created_at')}, 'updatedAt', ${iso('p.updated_at')},
+        'learnMentat', (SELECT jsonb_build_object('followsInstalledVersion', m.follows_installed_version) FROM learn_mentat_projects m WHERE m.project_id = p.id),
         'status', CASE WHEN (SELECT l.transition FROM object_lifecycle_events l WHERE l.project_id = p.id AND l.object_type = 'project' AND l.object_id = p.id::text
                              ORDER BY l.transition_order DESC LIMIT 1) = 'archived' THEN 'archived' ELSE 'active' END,
         'performances', (SELECT s.confirmed FROM project_performance_selections s WHERE s.project_id = p.id),
@@ -141,8 +206,8 @@ const CATEGORIES: readonly DataExportCategory[] = [
       ) revisions ORDER BY project_id, position, at`),
   }),
   category({
-    id: 'sessions', producer: 'tutor (T01, T05)',
-    description: 'Le tue sessioni di studio e di review. Il testo delle conversazioni è in `sessions/<projectId>/<sessionId>.md`; qui ci sono i dati di ogni sessione.',
+    id: 'sessions', producer: 'tutor (T01, T05, T06, T08, T10, T13)',
+    description: 'Le tue sessioni di studio e di review. La conversazione è in `sessions/<projectId>/<sessionId>.md`, con i contenuti che il Tutor ti ha mostrato; i diagrammi e i grafici sono in `sessions/<projectId>/<sessionId>/<artifactId>.svg`; qui ci sono i dati di ogni sessione.',
     fields: [['sessionId', 'identificativo'], ['projectId', 'progetto'], ['nodeId', 'nodo della roadmap'], ['kind', '`study` o `review`'], ['status', 'stato'], ['startedAt', 'inizio'], ['transcript', 'file Markdown della conversazione']],
     records: jsonRecords(`SELECT jsonb_build_object('sessionId', s.id, 'projectId', s.project_id, 'nodeId', s.node_id, 'kind', s.kind, 'status', s.status,
         'startedAt', ${iso('s.started_at')}, 'suspendedAt', ${iso('s.suspended_at')}, 'transcript', 'sessions/' || s.project_id || '/' || s.id || '.md') AS record
@@ -151,7 +216,22 @@ const CATEGORIES: readonly DataExportCategory[] = [
       for await (const session of rows<{ id: string; project_id: string; project_name: string; node_id: string; kind: string; started_at: string }>(context.client,
         `SELECT s.id, s.project_id, p.topic AS project_name, s.node_id, s.kind, ${iso('s.started_at')} AS started_at
          FROM learning_sessions s JOIN projects p ON p.id = s.project_id WHERE p.account_id = $1 ORDER BY s.started_at, s.id`, [context.accountId])) {
-        yield { path: ['sessions', session.project_id, `${session.id}.md`], chunks: sessionMarkdown(context.client, session) };
+        const entries = await conversationEntries(context.client, session.project_id, session.id);
+        yield { path: ['sessions', session.project_id, `${session.id}.md`], chunks: sessionMarkdown(context.client, session, entries) };
+        for (const artifact of shownArtifacts(entries.flatMap((entry) => entry.artifacts ?? []))) {
+          if (artifact.svg) yield { path: ['sessions', session.project_id, session.id, `${artifact.artifactId}.svg`], chunks: [artifact.svg] };
+        }
+      }
+    },
+  }),
+  category({
+    id: 'conversations', producer: 'tutor (T01, T06, T08, T10, T13, T22)',
+    description: 'Le conversazioni delle sessioni come le vedi nell\'app, in forma strutturata: ogni messaggio con autore e testo, e i contenuti del Tutor che vi sono mostrati (spiegazioni a passi, confronti, previsioni con la tua scelta e il risultato, diagrammi e grafici con descrizione e disegno SVG). Il risultato di una previsione a cui non hai ancora risposto non c\'è, come nell\'app; di un diagramma segnalato o non mostrato restano stato e descrizione.',
+    fields: [['projectId', 'progetto'], ['sessionId', 'sessione'], ['entries', 'messaggi in ordine: `entryId`, `author`, `text`, e in `artifacts` i contenuti mostrati con `artifactId` (lo stesso di `artifact_interactions`)']],
+    async *records(context) {
+      for await (const session of rows<{ id: string; project_id: string }>(context.client,
+        'SELECT s.id, s.project_id FROM learning_sessions s JOIN projects p ON p.id = s.project_id WHERE p.account_id = $1 ORDER BY s.started_at, s.id', [context.accountId])) {
+        yield { projectId: session.project_id, sessionId: session.id, entries: await conversationEntries(context.client, session.project_id, session.id) };
       }
     },
   }),
@@ -291,11 +371,40 @@ const CATEGORIES: readonly DataExportCategory[] = [
   }),
   category({
     id: 'artifact_interactions', producer: 'tutor/artefatti (T06, T20)',
-    description: 'Le tue interazioni con gli artefatti del Tutor (passi raggiunti, previsioni scelte, controlli impostati, visualizzazioni).',
-    fields: [['projectId', 'progetto'], ['artifactId', 'artefatto o grafico'], ['kind', 'tipo di interazione'], ['value', 'la scelta'], ['createdAt', 'data']],
+    description: 'Le tue interazioni con gli artefatti del Tutor (passi raggiunti, previsioni scelte, controlli impostati, visualizzazioni). L\'artefatto di ogni interazione è nella conversazione in cui ti è stato mostrato (`data/conversations.json`, stesso `artifactId`); le versioni precedenti di un grafico aggiornato sono in `data/artifact_versions.json`.',
+    fields: [['projectId', 'progetto'], ['artifactId', 'artefatto o grafico'], ['kind', 'tipo di interazione'], ['value', 'la scelta'], ['contentVersion', 'versione del contenuto del grafico'], ['createdAt', 'data']],
     records: jsonRecords(`SELECT jsonb_build_object('projectId', a.project_id, 'artifactId', COALESCE(a.artifact_id, a.chart_id), 'version', a.version, 'kind', a.kind, 'value', a.value,
         'contentVersion', a.content_version, 'sessionId', a.presentation_session_id, 'displayState', a.display_state, 'createdAt', ${iso('a.created_at')}) AS record
       FROM artifact_events a WHERE a.project_id IN (${ACCOUNT_PROJECTS}) ORDER BY a.created_at, a.id`),
+  }),
+  category({
+    id: 'artifact_versions', producer: 'tutor/grafici con dati (T22)',
+    description: 'Le versioni precedenti dei grafici che hai aggiornato con «Aggiorna dati», come ti sono state mostrate: descrizione, disegno SVG, controlli e fonte dei dati. La versione attuale è nella conversazione (`data/conversations.json`).',
+    fields: [['artifactId', 'grafico'], ['projectId', 'progetto'], ['sessionId', 'sessione'], ['version', 'versione del contenuto'], ['semanticSummary', 'descrizione'], ['svg', 'disegno'], ['controls', 'controlli'], ['dataSource', 'fonte dei dati'], ['dataRetrievedAt', 'scaricati il'], ['replacedAt', 'sostituita il']],
+    // A version of a visual in a prediction's result not yet revealed stays out, like the result itself.
+    records: jsonRecords(`SELECT jsonb_build_object('artifactId', v.artifact_id, 'projectId', s.project_id, 'sessionId', s.session_id, 'version', v.version,
+        'semanticSummary', v.semantic_summary, 'svg', v.svg, 'source', v.source, 'controls', v.controls, 'sampledStates', v.sampled_states,
+        'dataSource', v.data_source, 'dataRetrievedAt', ${iso('v.data_retrieved_at')}, 'replacedAt', ${iso('v.replaced_at')}) AS record
+      FROM static_artifact_versions v JOIN static_artifacts s ON s.id = v.artifact_id
+      WHERE s.project_id IN (${ACCOUNT_PROJECTS})
+        AND NOT EXISTS (SELECT 1 FROM tutor_blocks b WHERE b.id = s.block_id AND b.type = 'predict'
+          AND NOT EXISTS (SELECT 1 FROM artifact_events x WHERE x.artifact_id = b.id AND x.kind = 'prediction_chosen'))
+      ORDER BY s.project_id, v.artifact_id, v.version`),
+  }),
+  category({
+    id: 'assessments', producer: 'roadmap/pretest e test-out (R09)',
+    description: 'Il pretest proposto per ogni progetto (con la tua scelta) e i pretest e test-out svolti: tipo, concetto, stato, motivo della conclusione, punto di partenza proposto e scelto. Gli esercizi somministrati in ciascuno sono in `data/evidences.json` (`exerciseIds`).',
+    fields: [['projectId', 'progetto'], ['pretestOffer', 'proposta del pretest: data, scelta (`start` o `skip`) e data della scelta, o null'], ['runs', 'pretest e test-out: `runId`, `kind` (`pretest` o `test_out`), `conceptId`, `status`, `startedAt`, `concludedAt`, `conclusionReason`, `proposal`, `selectedConceptId`, `selectedAt`, `exerciseIds`']],
+    records: jsonRecords(`SELECT jsonb_build_object('projectId', p.id,
+        'pretestOffer', (SELECT jsonb_build_object('offeredAt', ${iso('o.offered_at')}, 'choice', o.choice, 'chosenAt', ${iso('o.chosen_at')}) FROM project_pretest_offers o WHERE o.project_id = p.id),
+        'runs', COALESCE((SELECT jsonb_agg(jsonb_build_object('runId', r.id, 'kind', r.kind, 'conceptId', r.concept_id, 'status', r.status,
+            'startedAt', ${iso('r.started_at')}, 'concludedAt', ${iso('r.concluded_at')}, 'conclusionReason', r.conclusion_reason, 'proposal', r.proposal,
+            'selectedConceptId', r.selected_concept_id, 'selectedAt', ${iso('r.selected_at')},
+            'exerciseIds', COALESCE((SELECT jsonb_agg(x.id ORDER BY x.shown_at, x.id) FROM exercise_administrations x WHERE x.assessment_run_id = r.id AND x.account_id = $1), '[]'::jsonb))
+          ORDER BY r.ordinal) FROM assessment_runs r WHERE r.project_id = p.id), '[]'::jsonb)) AS record
+      FROM projects p WHERE p.account_id = $1
+        AND (EXISTS (SELECT 1 FROM project_pretest_offers o WHERE o.project_id = p.id) OR EXISTS (SELECT 1 FROM assessment_runs r WHERE r.project_id = p.id))
+      ORDER BY p.created_at, p.id`),
   }),
   category({
     id: 'target_reviews', producer: 'esercizi (E18)',

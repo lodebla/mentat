@@ -1,4 +1,6 @@
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { setImmediate } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
@@ -59,6 +61,26 @@ describe('ZipWriter', () => {
     expect(entries.get('README.md')!.toString('utf8')).toBe('# Esportazione\nàèìòù\n');
     expect(entries.get('data/empty.json')!.length).toBe(0);
     expect(entries.get('attachments/p/a/appunti grandi.md')!.equals(Buffer.concat(Array.from({ length: 12 }, () => chunk)))).toBe(true);
+  });
+
+  it('waits for the file to drain on every write without piling up listeners on the stream', async () => {
+    directory = mkdtempSync(join(tmpdir(), 'mentat-zip-'));
+    const path = join(directory, 'archive.zip');
+    // Random bytes do not compress: every deflated chunk reaches the file and the stream pushes back hundreds of times.
+    const chunks = Array.from({ length: 16 }, () => randomBytes(1024 * 1024));
+    const warnings: string[] = [];
+    const onWarning = (warning: Error) => { warnings.push(warning.name); };
+    process.on('warning', onWarning);
+    try {
+      const writer = await ZipWriter.create(path, new Date(Date.UTC(2026, 0, 15)));
+      await writer.add('random.bin', chunks);
+      await writer.finish();
+      await setImmediate();
+    } finally {
+      process.off('warning', onWarning);
+    }
+    expect(warnings).not.toContain('MaxListenersExceededWarning');
+    expect(readZip(readFileSync(path)).get('random.bin')!.equals(Buffer.concat(chunks))).toBe(true);
   });
 
   it('never overwrites an existing file', async () => {

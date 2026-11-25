@@ -60,7 +60,8 @@ export class ZipWriter {
     if (this.failure) throw this.failure;
     if (this.offset + buffer.length > LIMIT) throw new ZipTooLargeError();
     this.offset += buffer.length;
-    if (!this.output.write(buffer)) await Promise.race([once(this.output, 'drain'), once(this.output, 'error').then(([error]) => { throw error as Error; })]);
+    // `once` rejects on 'error' while it waits and removes both of its listeners when either arrives: nothing piles up across writes.
+    if (!this.output.write(buffer)) await once(this.output, 'drain');
   }
 
   /** Adds one entry whose content arrives as chunks; only the current chunk and its deflated output are in memory. */

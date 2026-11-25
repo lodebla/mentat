@@ -3,8 +3,9 @@ import { mkdir, readdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createTransport, type Transporter } from 'nodemailer';
 import {
-  claimDataExport, claimDataExportEmail, completeDataExport, dataExportCategories, dataExportDownloadPath, dataExportFileName, expireDataExports,
-  failDataExport, liveDataExportFiles, recordDataExportEmailFailure, reportDataExportProgress, type DataExportCategory, type DatabaseConnection,
+  claimDataExport, claimDataExportEmail, completeDataExport, dataExportCategories, dataExportDownloadPath, dataExportFileName, DATA_EXPORT_LEASE_SECONDS,
+  expireDataExports, failDataExport, liveDataExportFiles, recordDataExportEmailFailure, renewDataExportLease, reportDataExportProgress,
+  type DataExportCategory, type DatabaseConnection,
 } from '@mentat/db';
 import { exportDirectory } from '../../../packages/instance/src/export-directory';
 import { ZipWriter, ZipTooLargeError } from './zip-writer';
@@ -47,10 +48,14 @@ function readme(input: { readonly accountId: string; readonly exportedAt: string
     '',
     '- `manifest.json`: versione del formato, data, account e l\'elenco delle categorie (id, produttore, file, versione dello schema, descrizione).',
     '- `data/<categoria>.json`: un file JSON per categoria, con `schemaVersion`, `category` e `records` (un oggetto per dato). Le date sono ISO 8601 in UTC; gli identificativi sono quelli stabili di Mentat, così i file si collegano tra loro (per esempio `projectId`, `sessionId`, `exerciseId`).',
-    '- `sessions/<projectId>/<sessionId>.md`: ogni sessione di studio come conversazione in Markdown, nell\'ordine in cui è avvenuta.',
+    '- `sessions/<projectId>/<sessionId>.md`: ogni sessione di studio come conversazione in Markdown, nell\'ordine in cui è avvenuta, con i contenuti che il Tutor ti ha mostrato (spiegazioni a passi, confronti, previsioni, diagrammi e grafici); i diagrammi e i grafici sono in `sessions/<projectId>/<sessionId>/<artifactId>.svg`.',
     '- `attachments/<projectId>/<attachmentId>/<nome originale>`: gli allegati originali ancora presenti, compresi quelli archiviati e non ancora cancellati. Gli allegati cancellati compaiono solo come voce in `data/attachments.json`.',
     '',
     'Non sono inclusi: segreti e credenziali (password, token Git, chiavi dei provider, accessi), esercizi preparati e mai somministrati, copie inviate alla telemetria e i loro pseudonimi, il codice dei repository importati (restano URL e commit) e i dati di altri account.',
+    '',
+    'Esclusi per scelta, perché non sono dati che hai visto o prodotto ma materiale di lavoro di Mentat: le richieste inviate ai modelli e le loro risposte grezze (tracce dei provider), i riassunti di contesto che il Tutor usa per sé, le misure e i motivi tecnici della preparazione dei diagrammi, la sorgente e il disegno di un diagramma che hai segnalato o che non si è potuto mostrare (ne restano lo stato e la descrizione), il risultato di una previsione a cui non hai ancora risposto con i suoi diagrammi, i criteri e la soluzione di un esercizio prima della sua valutazione.',
+    '',
+    'Ogni nuova esportazione sostituisce la precedente: quando ne richiedi una, il file di quella pronta viene cancellato dal server.',
     '',
     'L\'archivio è una copia per la consultazione e la conservazione personale: Mentat non lo usa come formato di ripristino o di trasferimento tra istanze.',
     '',
@@ -77,17 +82,46 @@ function safeSegment(name: string): string {
   return cleaned || '_';
 }
 
+/** Records, files and slices of a file written between two renewals of the lease inside a category. */
+const RENEW_EVERY = 100;
+
+interface BuildInput {
+  readonly exportId: string;
+  readonly accountId: string;
+  readonly attempt: number;
+  readonly path: string;
+  readonly linkDays: number;
+  readonly now: () => Date;
+  readonly leaseSeconds: number;
+  readonly categories: readonly DataExportCategory[];
+}
+
 /** Builds one export; throws ExportWithdrawnError when it stopped being this worker's to build. */
-async function buildArchive(database: DatabaseConnection, input: { readonly exportId: string; readonly accountId: string; readonly attempt: number; readonly path: string; readonly linkDays: number; readonly now: () => Date }): Promise<number> {
+async function buildArchive(database: DatabaseConnection, input: BuildInput): Promise<number> {
   const exportedAt = input.now().toISOString();
-  const categories = dataExportCategories();
+  const { categories } = input;
   const steps = categories.length + 2;
   let done = 0;
+  const report = async () => {
+    if (!await reportDataExportProgress(database.pool, { exportId: input.exportId, attempt: input.attempt, done, total: steps, now: input.now(), leaseSeconds: input.leaseSeconds })) throw new ExportWithdrawnError();
+  };
   const advance = async () => {
     done += 1;
-    if (!await reportDataExportProgress(database.pool, { exportId: input.exportId, attempt: input.attempt, done, total: steps, now: input.now() })) throw new ExportWithdrawnError();
+    await report();
   };
-  if (!await reportDataExportProgress(database.pool, { exportId: input.exportId, attempt: input.attempt, done, total: steps, now: input.now() })) throw new ExportWithdrawnError();
+  // A long category (many attachments, exercises or sessions) renews the lease as it goes, so no other worker takes the export meanwhile.
+  let sinceRenewal = 0;
+  async function* renewing<T>(items: AsyncIterable<T> | Iterable<T>): AsyncIterable<T> {
+    for await (const item of items) {
+      sinceRenewal += 1;
+      if (sinceRenewal >= RENEW_EVERY) {
+        sinceRenewal = 0;
+        if (!await renewDataExportLease(database.pool, { exportId: input.exportId, attempt: input.attempt, leaseSeconds: input.leaseSeconds })) throw new ExportWithdrawnError();
+      }
+      yield item;
+    }
+  }
+  await report();
   const zip = await ZipWriter.create(input.path, new Date(exportedAt));
   // Every category is read in one read-only snapshot: the archive is consistent even while the learner keeps studying.
   const client = await database.pool.connect();
@@ -99,6 +133,7 @@ async function buildArchive(database: DatabaseConnection, input: { readonly expo
       accountId: input.accountId,
       categories: categories.map(({ id, producer, file, schemaVersion, description }) => ({ id, producer, file, schemaVersion, description })),
       sessions: 'sessions/<projectId>/<sessionId>.md',
+      artifacts: 'sessions/<projectId>/<sessionId>/<artifactId>.svg',
       attachments: 'attachments/<projectId>/<attachmentId>/<nome originale>',
     };
     await zip.add('README.md', [readme({ accountId: input.accountId, exportedAt, linkDays: input.linkDays, categories })]);
@@ -106,9 +141,9 @@ async function buildArchive(database: DatabaseConnection, input: { readonly expo
     await advance();
     const context = { client, accountId: input.accountId };
     for (const category of categories) {
-      await zip.add(category.file, jsonDocument(category, category.records(context)));
-      for await (const file of category.files?.(context) ?? []) {
-        await zip.add(file.path.map(safeSegment).join('/'), file.chunks);
+      await zip.add(category.file, jsonDocument(category, renewing(category.records(context))));
+      for await (const file of renewing(category.files?.(context) ?? [])) {
+        await zip.add(file.path.map(safeSegment).join('/'), renewing(file.chunks));
       }
       await advance();
     }
@@ -125,31 +160,52 @@ async function buildArchive(database: DatabaseConnection, input: { readonly expo
   }
 }
 
-/** Builds every export waiting for a worker, one after the other, each in a background slot. */
-export async function runDataExports(database: DatabaseConnection, slots: WorkerSlots, now: () => Date, linkDays: number): Promise<void> {
+/**
+ * Builds every export waiting for a worker, one after the other, each in a background slot. The lease is renewed while the export waits
+ * for its slot (the slots may be busy with preparations and imports for longer than the lease) and while it is written. `categories`
+ * defaults to every category of the producers.
+ */
+export async function runDataExports(
+  database: DatabaseConnection,
+  slots: Pick<WorkerSlots, 'run'>,
+  now: () => Date,
+  linkDays: number,
+  options: { readonly leaseSeconds?: number; readonly categories?: readonly DataExportCategory[] } = {},
+): Promise<void> {
   const directory = exportDirectory();
+  const leaseSeconds = options.leaseSeconds ?? DATA_EXPORT_LEASE_SECONDS;
+  const categories = options.categories ?? dataExportCategories();
   for (;;) {
-    const claimed = await claimDataExport(database.pool, now());
+    const claimed = await claimDataExport(database.pool, now(), leaseSeconds);
     if (!claimed) return;
-    await slots.run({ jobId: randomUUID(), type: 'data_export', interactive: false }, async () => {
-      await mkdir(directory, { recursive: true, mode: 0o700 });
-      const partial = join(directory, `${dataExportFileName(claimed.exportId, true)}.${claimed.attempt}`);
-      const final = join(directory, dataExportFileName(claimed.exportId));
-      try {
-        await rm(partial, { force: true });
-        const size = await buildArchive(database, { ...claimed, path: partial, linkDays, now });
-        await rename(partial, final);
-        if (!await completeDataExport(database.pool, { exportId: claimed.exportId, attempt: claimed.attempt, byteSize: size, linkDays, now: now() })) {
-          await rm(final, { force: true });
+    const lease = { exportId: claimed.exportId, attempt: claimed.attempt, leaseSeconds };
+    const waiting = setInterval(() => {
+      renewDataExportLease(database.pool, lease).catch((error: unknown) => { console.error('Data export lease renewal failed:', error instanceof Error ? error.name : 'unknown'); });
+    }, leaseSeconds * 1000 / 3);
+    try {
+      await slots.run({ jobId: randomUUID(), type: 'data_export', interactive: false }, async () => {
+        clearInterval(waiting);
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        const partial = join(directory, `${dataExportFileName(claimed.exportId, true)}.${claimed.attempt}`);
+        const final = join(directory, dataExportFileName(claimed.exportId));
+        try {
+          await rm(partial, { force: true });
+          const size = await buildArchive(database, { ...claimed, path: partial, linkDays, now, leaseSeconds, categories });
+          await rename(partial, final);
+          if (!await completeDataExport(database.pool, { exportId: claimed.exportId, attempt: claimed.attempt, byteSize: size, linkDays, now: now() })) {
+            await rm(final, { force: true });
+          }
+        } catch (error) {
+          await rm(partial, { force: true });
+          if (error instanceof ExportWithdrawnError) return;
+          const code = error instanceof ZipTooLargeError ? 'archive_too_large' : 'build_failed';
+          console.error(`Data export failed with code: ${code}`, error instanceof Error ? error.name : 'unknown');
+          await failDataExport(database.pool, { exportId: claimed.exportId, attempt: claimed.attempt, code, now: now() });
         }
-      } catch (error) {
-        await rm(partial, { force: true });
-        if (error instanceof ExportWithdrawnError) return;
-        const code = error instanceof ZipTooLargeError ? 'archive_too_large' : 'build_failed';
-        console.error(`Data export failed with code: ${code}`, error instanceof Error ? error.name : 'unknown');
-        await failDataExport(database.pool, { exportId: claimed.exportId, attempt: claimed.attempt, code, now: now() });
-      }
-    });
+      });
+    } finally {
+      clearInterval(waiting);
+    }
   }
 }
 

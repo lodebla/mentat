@@ -45,7 +45,13 @@ export interface AccountEvent {
 
 /** Attempts of a worker on one export before it fails for good (a crash in the middle leaves it to the next one). */
 const MAX_ATTEMPTS = 3;
-const LEASE_SECONDS = 120;
+/** The worker's lease on an export it builds (database time); it renews it while it waits for a slot and while it writes. */
+export const DATA_EXPORT_LEASE_SECONDS = 120;
+
+/** The lock that serialises, per account, a request, the replacement of the previous archive and the withdrawal by an erasure. */
+async function lockAccountExports(client: PoolClient, accountId: string): Promise<void> {
+  await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`mentat.data-export.${accountId}`]);
+}
 
 export function dataExportDownloadPath(exportId: string): string {
   return `/api/account/data-export/${exportId}/download`;
@@ -58,7 +64,8 @@ export function dataExportFileName(exportId: string, partial = false): string {
 
 /**
  * «Esporta i miei dati»: once per commandId (a retry replays the receipt); refused while another export of the account is pending or
- * running. Serialised per account, so two concurrent requests end in one export and one refusal that names it.
+ * running. Serialised per account, so two concurrent requests end in one export and one refusal that names it. A new export replaces the
+ * previous archive: the ready one is expired here and the worker's sweep erases its file, so an account holds at most one archive.
  */
 export async function requestDataExport(
   pool: Pool,
@@ -66,7 +73,7 @@ export async function requestDataExport(
 ): Promise<LearnerCommandResult<DataExportReceipt, { readonly kind: 'export_already_active'; readonly exportId: string }>> {
   return runLearnerCommand<DataExportReceipt, { readonly kind: 'export_already_active'; readonly exportId: string }>(
     pool, { accountId: input.accountId, commandId: input.commandId, commandType: 'request_data_export', payload: {}, now: input.now }, async (client) => {
-      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`mentat.data-export.${input.accountId}`]);
+      await lockAccountExports(client, input.accountId);
       const active = (await client.query<{ id: string }>(
         "SELECT id FROM data_exports WHERE account_id = $1 AND status IN ('pending', 'running')", [input.accountId],
       )).rows[0];
@@ -74,6 +81,13 @@ export async function requestDataExport(
       const cursor = (await client.query<{ seq: string }>(
         'SELECT COALESCE(max(seq), 0)::text AS seq FROM account_events WHERE account_id = $1', [input.accountId],
       )).rows[0]!.seq;
+      const replaced = (await client.query<{ id: string }>(
+        `UPDATE data_exports SET status = 'expired', expired_at = $2, email_status = CASE WHEN email_status = 'pending' THEN 'none' ELSE email_status END
+         WHERE account_id = $1 AND status = 'completed' RETURNING id`, [input.accountId, input.now],
+      )).rows;
+      for (const { id } of replaced) {
+        await appendAccountEvent(client, { accountId: input.accountId, exportId: id, type: 'data_export_expired', data: { exportId: id }, now: input.now });
+      }
       const exportId = randomUUID();
       const workId = randomUUID();
       await client.query(
@@ -171,16 +185,17 @@ export interface ClaimedDataExport {
 
 /**
  * Takes the oldest export waiting for a worker, or one whose worker stopped renewing its lease (a crash). An export that already used
- * its attempts fails instead of being taken again, so a file that always crashes the worker never holds the queue behind it.
+ * its attempts fails instead of being taken again, so a file that always crashes the worker never holds the queue behind it. The exports
+ * of a deactivated account wait (V12): nothing is built or sent for it until it is reactivated.
  */
-export async function claimDataExport(pool: Pool, now: Date): Promise<ClaimedDataExport | null> {
+export async function claimDataExport(pool: Pool, now: Date, leaseSeconds = DATA_EXPORT_LEASE_SECONDS): Promise<ClaimedDataExport | null> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const row = (await client.query<{ id: string; account_id: string; attempt_count: number }>(
-      `SELECT id, account_id, attempt_count FROM data_exports
-       WHERE status = 'pending' OR (status = 'running' AND lease_until < clock_timestamp())
-       ORDER BY requested_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`,
+      `SELECT e.id, e.account_id, e.attempt_count FROM data_exports e JOIN accounts a ON a.id = e.account_id
+       WHERE (e.status = 'pending' OR (e.status = 'running' AND e.lease_until < clock_timestamp())) AND a.deactivated_at IS NULL
+       ORDER BY e.requested_at, e.id LIMIT 1 FOR UPDATE OF e SKIP LOCKED`,
     )).rows[0];
     if (!row) {
       await client.query('COMMIT');
@@ -193,12 +208,12 @@ export async function claimDataExport(pool: Pool, now: Date): Promise<ClaimedDat
       );
       await appendAccountEvent(client, { accountId: row.account_id, exportId: row.id, type: 'data_export_failed', data: { exportId: row.id }, now });
       await client.query('COMMIT');
-      return claimDataExport(pool, now);
+      return claimDataExport(pool, now, leaseSeconds);
     }
     await client.query(
       `UPDATE data_exports SET status = 'running', started_at = COALESCE(started_at, $2), attempt_count = attempt_count + 1,
          progress_done = 0, lease_until = clock_timestamp() + make_interval(secs => $3) WHERE id = $1`,
-      [row.id, now, LEASE_SECONDS],
+      [row.id, now, leaseSeconds],
     );
     await client.query('COMMIT');
     return { exportId: row.id, accountId: row.account_id, attempt: row.attempt_count + 1 };
@@ -214,14 +229,14 @@ export async function claimDataExport(pool: Pool, now: Date): Promise<ClaimedDat
  * One more step of the archive: renews the lease and reports it on the account's stream. False when the export is no longer this
  * worker's to build (an erasure withdrew it, or the lease lapsed and another worker took it): the caller stops and drops its file.
  */
-export async function reportDataExportProgress(pool: Pool, input: { readonly exportId: string; readonly attempt: number; readonly done: number; readonly total: number; readonly now: Date }): Promise<boolean> {
+export async function reportDataExportProgress(pool: Pool, input: { readonly exportId: string; readonly attempt: number; readonly done: number; readonly total: number; readonly now: Date; readonly leaseSeconds?: number }): Promise<boolean> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const row = (await client.query<{ account_id: string }>(
       `UPDATE data_exports SET progress_done = $3, progress_total = $4, lease_until = clock_timestamp() + make_interval(secs => $5)
        WHERE id = $1 AND status = 'running' AND attempt_count = $2 RETURNING account_id`,
-      [input.exportId, input.attempt, input.done, input.total, LEASE_SECONDS],
+      [input.exportId, input.attempt, input.done, input.total, input.leaseSeconds ?? DATA_EXPORT_LEASE_SECONDS],
     )).rows[0];
     if (row) {
       await appendAccountEvent(client, { accountId: row.account_id, exportId: input.exportId, type: 'data_export_progress', data: { exportId: input.exportId, done: input.done, total: input.total }, now: input.now });
@@ -234,6 +249,19 @@ export async function reportDataExportProgress(pool: Pool, input: { readonly exp
   } finally {
     client.release();
   }
+}
+
+/**
+ * The worker still builds this export (waiting for a slot, or inside a long category): the lease runs again from now, so no other worker
+ * takes it. False when it is no longer this worker's to build.
+ */
+export async function renewDataExportLease(pool: Pool, input: { readonly exportId: string; readonly attempt: number; readonly leaseSeconds?: number }): Promise<boolean> {
+  const renewed = await pool.query(
+    `UPDATE data_exports SET lease_until = clock_timestamp() + make_interval(secs => $3)
+     WHERE id = $1 AND status = 'running' AND attempt_count = $2`,
+    [input.exportId, input.attempt, input.leaseSeconds ?? DATA_EXPORT_LEASE_SECONDS],
+  );
+  return renewed.rowCount === 1;
 }
 
 /**
@@ -284,12 +312,17 @@ export async function failDataExport(pool: Pool, input: { readonly exportId: str
   }
 }
 
-/** Completed exports whose email is still to be sent: the address, the id and the deadline only. Taken one at a time, oldest first. */
+/**
+ * Completed exports whose email is still to be sent: the address, the id and the deadline only. Taken one at a time, oldest first. A
+ * deactivated account gets no email (V12); its email waits for the reactivation, while the link lasts.
+ */
 export async function claimDataExportEmail(pool: Pool): Promise<{ readonly exportId: string; readonly email: string; readonly expiresAt: Date } | null> {
   const row = (await pool.query<{ id: string; email: string; expires_at: Date }>(
     `UPDATE data_exports e SET email_status = 'sent'
      FROM accounts a
-     WHERE e.id = (SELECT id FROM data_exports WHERE email_status = 'pending' AND status = 'completed' ORDER BY completed_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+     WHERE e.id = (SELECT x.id FROM data_exports x JOIN accounts o ON o.id = x.account_id
+                   WHERE x.email_status = 'pending' AND x.status = 'completed' AND o.deactivated_at IS NULL
+                   ORDER BY x.completed_at LIMIT 1 FOR UPDATE OF x SKIP LOCKED)
        AND a.id = e.account_id
      RETURNING e.id, a.email, e.expires_at`,
   )).rows[0];
@@ -338,9 +371,12 @@ export async function liveDataExportFiles(pool: Pool, exportIds: readonly string
 /**
  * Any erasure of the account's data (a session or project, the return plan, an attachment at the end of its restore window): an archive
  * made before it holds copies of what was erased, so it is no longer downloadable, and one still being built fails (its worker drops the
- * file). Runs in the erasure's transaction.
+ * file: completing requires `running`). Runs in the erasure's transaction and holds the account's export lock until it commits: a request
+ * made meanwhile waits, so its export is either withdrawn here or created after the erasure, and never built from a snapshot that still
+ * holds the erased data.
  */
 export async function withdrawAccountDataExports(client: PoolClient, accountId: string, now: Date): Promise<void> {
+  await lockAccountExports(client, accountId);
   const rows = (await client.query<{ id: string; status: DataExportStatus }>(
     `UPDATE data_exports SET
        status = CASE WHEN status = 'completed' THEN 'expired' ELSE 'failed' END,
