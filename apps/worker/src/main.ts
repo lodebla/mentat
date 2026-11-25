@@ -49,6 +49,7 @@ import { readBuildInfo } from '../../../packages/instance/src/build-info';
 import { processReviewReminder, scheduleReviewReminders, type ReviewReminderJob } from './review-reminders';
 import { runContentTelemetry } from './content-telemetry';
 import { runQualityTelemetry } from './quality-telemetry';
+import { runTelemetryDeletions } from './telemetry-deletions';
 
 interface CreateProjectJob {
   readonly workId: string;
@@ -495,13 +496,16 @@ async function main(): Promise<void> {
     if (!stopping) scheduleReviewReminders(database, boss, clock.now()).catch((error: unknown) => { console.error('Review reminder scheduling failed:', error instanceof Error ? error.message : 'unknown'); });
   }, 60_000);
   reminderTimer.unref();
-  // Content telemetry (I13): a periodic background work, never during a turn and never in front of interactive work.
+  // Content telemetry (I13): a periodic background work, never during a turn and never in front of interactive work. The deletion
+  // requests of the telemetry copies (I16) run first, so that nothing a learner asked to remove is sent in the same run.
   let contentRunning = false;
   let contentInProgress: Promise<void> = Promise.resolve();
   const contentTimer = setInterval(() => {
     if (stopping || contentRunning) return;
     contentRunning = true;
-    contentInProgress = runContentTelemetry(database, slots, () => clock.now())
+    contentInProgress = runTelemetryDeletions(database, slots, () => clock.now())
+      .catch((error: unknown) => { console.error('Telemetry deletions failed:', error instanceof Error ? error.message : 'unknown'); })
+      .then(() => runContentTelemetry(database, slots, () => clock.now()))
       .catch((error: unknown) => { console.error('Content telemetry failed:', error instanceof Error ? error.message : 'unknown'); })
       .finally(() => { contentRunning = false; });
   }, readLimits().contentTelemetryIntervalSeconds * 1000);

@@ -191,6 +191,7 @@ export function TelemetrySettings({ initial, required = false, onSaved }: Teleme
         </button>
       </form>
       <p role="status" aria-live="polite">{message}</p>
+      {!required && <p><a href="/telemetry/sent">Dati inviati</a></p>}
       {!required && <a href="/">Torna a Mentat</a>}
     </main>
   );
