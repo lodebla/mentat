@@ -29,7 +29,7 @@ type GateRole = { role: string; revision: string; modelConfigId: string; require
 type GateReport = { status: 'open' | 'blocked'; checks: { kind: string; runsModels?: boolean; launch?: string; startedByGate?: boolean }[]; roles: GateRole[] };
 type ProviderInput = { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
 type Artifact = { type: string; status: string; svg?: string; source?: string; controls?: { kind: string }[]; artifactId: string };
-type Entry = { author: string; text: string; action?: string; artifacts?: (Artifact & { question?: string; options?: string[]; reveal?: { text: string; artifacts?: Artifact[] }; choice?: number })[] };
+type Entry = { seq: number; author: string; text: string; action?: string; artifacts?: (Artifact & { question?: string; options?: string[]; reveal?: { text: string; artifacts?: Artifact[] }; choice?: number })[] };
 
 const ADMIN = { email: 't25-admin@example.test', password: 'a-long-t25-admin-password' };
 const QUIET_MS = 8_000;
@@ -183,7 +183,8 @@ const provider = createServer((request, response) => {
       streamCall(response, input.model, script[0]!.name, script[0]!.args);
     } else if (input.model === 'artifact') {
       const marker = /CAP:([a-z]+:[A-Za-z-]+)/.exec(body)?.[1];
-      streamCall(response, input.model, tool, (marker && allGeneratorOutputs[marker]) ?? (body.includes('interactive_chart') ? DEFAULT_CHART : DEFAULT_DIAGRAM));
+      // T25: the requested type is the `type` of the request data; the tool schema in every body names `interactive_chart`.
+      streamCall(response, input.model, tool, (marker && allGeneratorOutputs[marker]) ?? (data.type === 'interactive_chart' ? DEFAULT_CHART : DEFAULT_DIAGRAM));
     } else if (input.model === 'roadmap-examples') {
       // The roadmap of the §12 examples: one concept per example, `replication-lag` at level 2 for the exercise.
       const confirmed = (data.context?.performances ?? []) as { id: string; statement: string }[];
@@ -289,11 +290,13 @@ const tutorEntry = async (projectId: string, text: string) => (await entries(pro
 /** The learner writes; the scripted provider answers with `script` (one call per invocation, corrections included). */
 async function turn(projectId: string, sessionId: string, text: string, ...script: ScriptedCall[]): Promise<void> {
   for (const scripted of script) tutorScripts.push([scripted]);
-  const before = (await entries(projectId)).length;
+  // T25: the snapshot carries the latest 50 entries only, so progress is counted by sequence, not by length.
+  const before = (await entries(projectId)).at(-1)?.seq ?? 0;
   await client.sendTutorMessage(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1, text });
   await expect.poll(async () => {
     const conversation = (await client.getProject(projectId)).conversation;
-    return (conversation?.entries.length ?? 0) > before + 1 || conversation?.status === 'failed' || conversation?.nextStep !== undefined
+    const fresh = ((conversation?.entries ?? []) as unknown as Entry[]).filter((entry) => entry.seq > before);
+    return fresh.length > 1 || conversation?.status === 'failed' || conversation?.nextStep !== undefined
       ? conversation?.status : 'waiting';
   }, { timeout: 120_000 }).toMatch(/^(idle|failed)$/);
   tutorScripts.length = 0;
