@@ -2,6 +2,7 @@ import type {
   ModelVerificationSnapshot,
   ProviderAttemptSnapshot,
 } from '@mentat/contract';
+import { configurationVerificationView, hasScenarioSuite, scenarioResults, type ScenarioRunRecord } from './role-verification';
 
 interface ProviderAttemptRecord {
   readonly providerAttemptId: string;
@@ -40,6 +41,43 @@ interface ModelVerificationRecord {
   readonly startedAt: Date | null;
   readonly completedAt: Date | null;
   readonly outcome: Record<string, unknown> | null;
+  readonly referenceSet: { readonly setId: string; readonly version: number; readonly caseCount: number } | null;
+}
+
+export interface ReferenceResult {
+  readonly caseId: string;
+  readonly category: string;
+  readonly humanOutcome: 'pass' | 'partial' | 'fail';
+  readonly reviewerOutcome: 'pass' | 'partial' | 'fail' | null;
+  /** `pending`: a case still in the set with no result yet. */
+  readonly status: 'evaluated' | 'invalid_verdict' | 'unevaluable' | 'unavailable' | 'pending';
+  readonly reason?: string | null;
+}
+
+/**
+ * The Reviewer against the human outcome on each reference case. Once the verification concluded, a case still in the set without a
+ * result was not run, and a case missing from both was erased with its material before its run.
+ */
+export function referenceResultsSnapshot(
+  set: { readonly caseCount: number; readonly concluded: boolean },
+  results: readonly ReferenceResult[],
+): NonNullable<ModelVerificationSnapshot['referenceResults']> {
+  const count = (status: ReferenceResult['status']) => results.filter((result) => result.status === status).length;
+  return {
+    caseCount: set.caseCount,
+    evaluatedCases: count('evaluated'),
+    matchingOutcomes: results.filter((result) => result.status === 'evaluated' && result.reviewerOutcome === result.humanOutcome).length,
+    invalidVerdicts: count('invalid_verdict'),
+    unevaluableCases: count('unevaluable'),
+    unavailableCases: count('unavailable'),
+    notRunCases: set.concluded ? count('pending') : 0,
+    erasedCases: set.concluded ? Math.max(0, set.caseCount - results.length) : 0,
+    cases: results.map(({ caseId, category, humanOutcome, reviewerOutcome, status, reason }) => ({
+      caseId, category, humanOutcome, reviewerOutcome,
+      status: status === 'pending' && set.concluded ? 'not_run' as const : status,
+      ...(reason ? { reason } : {}),
+    })),
+  };
 }
 
 function tokenUsageSnapshot(usage: Record<string, number> | null): ProviderAttemptSnapshot['usage'] {
@@ -75,10 +113,27 @@ export function providerAttemptSnapshot(attempt: ProviderAttemptRecord): Provide
   };
 }
 
+const CLASSIFICATIONS: Readonly<Record<string, ModelVerificationSnapshot['classification']>> = {
+  passed: 'suitable',
+  limited: 'limited',
+  unsuitable: 'unsuitable',
+};
+const CONFIGURATION_STATUS: Readonly<Record<string, string>> = { passed: 'verified', limited: 'limited', unsuitable: 'unsuitable' };
+
+/**
+ * The public view of a verification. A role suite stores its classification in `outcome` and its runs apart; a technical check (and
+ * every verification stored before T23) keeps the original outcome, and its classification is read from the status.
+ */
 export function modelVerificationSnapshot(
   verification: ModelVerificationRecord,
   attempts: readonly ProviderAttemptRecord[],
+  runs: readonly ScenarioRunRecord[] = [],
+  references: readonly ReferenceResult[] = [],
 ): ModelVerificationSnapshot {
+  const role = verification.role as ModelVerificationSnapshot['role'];
+  const technicalOutcome = verification.outcome && 'result' in verification.outcome ? verification.outcome as ModelVerificationSnapshot['outcome'] : null;
+  const concluded = CONFIGURATION_STATUS[verification.status];
+  const view = concluded ? configurationVerificationView(role, concluded, verification.outcome) : null;
   const latestAttempt = attempts.at(-1);
   const interruptedResponse =
     (verification.status === 'failed' || verification.status === 'uncertain') &&
@@ -105,7 +160,15 @@ export function modelVerificationSnapshot(
     startedAt: verification.startedAt?.toISOString() ?? null,
     completedAt: verification.completedAt?.toISOString() ?? null,
     attempts: attempts.map(providerAttemptSnapshot),
-    outcome: verification.outcome as ModelVerificationSnapshot['outcome'],
+    outcome: technicalOutcome,
+    classification: CLASSIFICATIONS[verification.status] ?? null,
+    blockedReason: view?.blockedReason ?? null,
+    failedScenarios: view?.failedScenarios ?? [],
+    scenarios: hasScenarioSuite(role) && runs.length > 0 ? scenarioResults(role, runs) : [],
+    referenceSet: verification.referenceSet ? { setId: verification.referenceSet.setId, version: verification.referenceSet.version } : null,
+    referenceResults: verification.referenceSet
+      ? referenceResultsSnapshot({ caseCount: verification.referenceSet.caseCount, concluded: verification.completedAt !== null }, references)
+      : null,
     interruptedResponse,
   };
 }

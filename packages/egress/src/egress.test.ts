@@ -24,7 +24,8 @@ let records: Record<string, readonly string[]>;
 let lookups: string[];
 let dials: Array<{ address: string; port: number; servername: string }>;
 let requests: Array<{ method: string | undefined; host: string | undefined; url: string | undefined; headers: Record<string, unknown>; body: Buffer }> = [];
-let routes: Record<string, { status: number; location?: string; body?: string }> = {};
+/** `drop`: how many requests to the route are read and then cut without an answer, before it answers. */
+let routes: Record<string, { status: number; location?: string; body?: string; drop?: number }> = {};
 
 const resolver: Resolver = async (hostname) => {
   lookups.push(hostname);
@@ -64,6 +65,11 @@ beforeAll(async () => {
         const route = routes[`${request.headers.host}${request.url}`];
         if (!route) {
           response.writeHead(404).end();
+          return;
+        }
+        if (route.drop) {
+          route.drop -= 1;
+          request.socket.destroy();
           return;
         }
         response.writeHead(route.status, route.location === undefined ? {} : { location: route.location }).end(route.body ?? '');
@@ -286,5 +292,58 @@ describe('egressGet', () => {
     routes['data.example.test/a'] = { status: 200, body: 'late' };
     const refused = await refusal(egressGet('https://data.example.test/a', { hostPolicy: allowAll, resolver, dialer, signal: controller.signal }));
     expect(refused.code).toBe('aborted');
+  });
+});
+
+// FIX2V08: a request that is not idempotent (a push notification) is never repeated on another address of the host once a connection
+// carried it; the next address is tried only when no connection was established. Idempotent GETs keep trying every address.
+describe('address fallback', () => {
+  const unreachable = () => connect({ host: '127.0.0.1', port: 1 });
+  const refusingFirst: Dialer = (target) => {
+    if (target.address !== PUBLIC_A) return dialer(target);
+    dials.push(target);
+    return unreachable();
+  };
+
+  it('never repeats a POST on another address once a connection carried it, and says the request may have been sent', async () => {
+    records['data.example.test'] = [PUBLIC_A, PUBLIC_B];
+    routes['data.example.test/push'] = { status: 201, drop: 1 };
+    const refused = await refusal(egressRequest('https://data.example.test/push', {
+      hostPolicy: allowAll, resolver, dialer, method: 'POST', body: Buffer.from('notification'), addressFallback: 'before_connection',
+    }));
+    expect(refused.code).toBe('connect_failed');
+    expect(refused.connected).toBe(true);
+    expect(requests.map(({ body }) => body.toString())).toEqual(['notification']);
+    expect(dials.map(({ address }) => address)).toEqual([PUBLIC_A]);
+  });
+
+  it('tries the next address of a POST when the connection could not be established', async () => {
+    records['data.example.test'] = [PUBLIC_A, PUBLIC_B];
+    routes['data.example.test/push'] = { status: 201 };
+    const response = await egressRequest('https://data.example.test/push', {
+      hostPolicy: allowAll, resolver, dialer: refusingFirst, method: 'POST', body: Buffer.from('notification'), addressFallback: 'before_connection',
+    });
+    expect(response.status).toBe(201);
+    expect(dials.map(({ address }) => address)).toEqual([PUBLIC_A, PUBLIC_B]);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('reports a request that reached no address as never connected', async () => {
+    records['data.example.test'] = [PUBLIC_A];
+    const refused = await refusal(egressRequest('https://data.example.test/push', {
+      hostPolicy: allowAll, resolver, dialer: refusingFirst, method: 'POST', body: Buffer.from('notification'), addressFallback: 'before_connection',
+    }));
+    expect(refused.code).toBe('connect_failed');
+    expect(refused.connected).toBe(false);
+    expect(requests).toEqual([]);
+  });
+
+  it('by default repeats an idempotent GET on the next address after any failure', async () => {
+    records['data.example.test'] = [PUBLIC_A, PUBLIC_B];
+    routes['data.example.test/series.csv'] = { status: 200, body: 'a\n1\n', drop: 1 };
+    const response = await egressGet('https://data.example.test/series.csv', { hostPolicy: allowAll, resolver, dialer });
+    expect(await text(response.body)).toBe('a\n1\n');
+    expect(dials.map(({ address }) => address)).toEqual([PUBLIC_A, PUBLIC_B]);
+    expect(requests).toHaveLength(2);
   });
 });

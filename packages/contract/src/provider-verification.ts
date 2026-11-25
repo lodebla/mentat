@@ -120,6 +120,13 @@ export const ModelConfigurationSnapshotSchema = Type.Object(
       Type.Literal('limited'),
       Type.Literal('unsuitable'),
     ]),
+    /** True while the active configuration has never been classified: a new model, prompt or endpoint flags only its own role. */
+    reverificationRequired: Type.Boolean(),
+    /** Shown with an experimental or limited role; null for a suitable one. */
+    warning: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+    /** Why an unsuitable role is blocked; null otherwise. */
+    blockedReason: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+    failedScenarios: Type.Array(Type.String({ minLength: 1 })),
     createdAt: IsoDateTime,
   },
   { additionalProperties: false },
@@ -146,6 +153,14 @@ export const ModelVerificationReceiptSchema = Type.Object(
     modelConfigId: ModelConfigId,
     projectId: Type.Optional(Uuid),
     acceptedAt: IsoDateTime,
+    /** What the approved work may consume: scenarios × runs, and the ceiling of provider invocations including repeated unevaluable runs. */
+    declaredConsumption: Type.Object({
+      scenarios: Type.Integer({ minimum: 1 }),
+      runsPerScenario: Type.Integer({ minimum: 1 }),
+      maxInvocations: Type.Integer({ minimum: 1 }),
+      /** Reviewer only: the cases of the reference set the verification uses, one graded answer each (I15). */
+      referenceCases: Type.Optional(Type.Integer({ minimum: 0 })),
+    }, { additionalProperties: false }),
   },
   { additionalProperties: false },
 );
@@ -227,6 +242,16 @@ const ModelVerificationOutcomeSchema = Type.Object({
   textUtf8: Type.Union([Type.Literal('passed'), Type.Literal('failed')]),
 }, { additionalProperties: false });
 
+/** Results of one scenario of a role suite: three evaluable runs, plus the refused or failed provider runs that were repeated. */
+export const ModelVerificationScenarioSchema = Type.Object({
+  scenarioId: Type.String({ minLength: 1 }),
+  /** At least one run missed an eliminatory requirement (strict tools, mandatory call, streaming, UTF-8, ChatGPT request checks). */
+  eliminatory: Type.Boolean(),
+  passedRuns: Type.Integer({ minimum: 0 }),
+  failedRuns: Type.Integer({ minimum: 0 }),
+  unevaluableRuns: Type.Integer({ minimum: 0 }),
+}, { additionalProperties: false });
+
 export const ModelVerificationSnapshotSchema = Type.Object({
   verificationId: Uuid,
   workId: Uuid,
@@ -239,6 +264,7 @@ export const ModelVerificationSnapshotSchema = Type.Object({
     Type.Literal('queued'),
     Type.Literal('running'),
     Type.Literal('passed'),
+    Type.Literal('limited'),
     Type.Literal('unsuitable'),
     Type.Literal('failed'),
     Type.Literal('rejected'),
@@ -252,6 +278,37 @@ export const ModelVerificationSnapshotSchema = Type.Object({
   completedAt: Type.Union([IsoDateTime, Type.Null()]),
   attempts: Type.Array(ProviderAttemptSnapshotSchema),
   outcome: Type.Union([ModelVerificationOutcomeSchema, Type.Null()]),
+  /** Role classification once the verification concluded; null while running or when it could not conclude. */
+  classification: Type.Union([Type.Literal('suitable'), Type.Literal('limited'), Type.Literal('unsuitable'), Type.Null()]),
+  blockedReason: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+  failedScenarios: Type.Array(Type.String({ minLength: 1 })),
+  /** The author's initial checks of the role; the reference set is a separate calibration (I15). */
+  scenarios: Type.Array(ModelVerificationScenarioSchema),
+  /** Reviewer only: the published reference set the verification used, by identity and version; null without one. */
+  referenceSet: Type.Union([Type.Object({ setId: Uuid, version: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }), Type.Null()]),
+  /** The Reviewer's grades of the reference cases against the human outcome; technical failures are counted apart from disagreements. */
+  referenceResults: Type.Union([Type.Object({
+    caseCount: Type.Integer({ minimum: 0 }),
+    evaluatedCases: Type.Integer({ minimum: 0 }),
+    matchingOutcomes: Type.Integer({ minimum: 0 }),
+    invalidVerdicts: Type.Integer({ minimum: 0 }),
+    unevaluableCases: Type.Integer({ minimum: 0 }),
+    /** Cases the set still held but that could no longer be sent: excluded or no longer authorized when the verification ran. */
+    unavailableCases: Type.Integer({ minimum: 0 }),
+    /** Cases the concluded verification never ran (it stopped before them, or the model was already unsuitable). */
+    notRunCases: Type.Integer({ minimum: 0 }),
+    /** Cases erased with their material after the verification was accepted and before their run. */
+    erasedCases: Type.Integer({ minimum: 0 }),
+    cases: Type.Array(Type.Object({
+      caseId: Uuid,
+      category: Type.String({ minLength: 1 }),
+      humanOutcome: Type.Union([Type.Literal('pass'), Type.Literal('partial'), Type.Literal('fail')]),
+      reviewerOutcome: Type.Union([Type.Literal('pass'), Type.Literal('partial'), Type.Literal('fail'), Type.Null()]),
+      status: Type.Union([Type.Literal('evaluated'), Type.Literal('invalid_verdict'), Type.Literal('unevaluable'), Type.Literal('unavailable'), Type.Literal('not_run'), Type.Literal('pending')]),
+      /** Why an unavailable case was not sent: an exclusion of §9 or `no_authorization`. */
+      reason: Type.Optional(Type.String({ minLength: 1 })),
+    }, { additionalProperties: false })),
+  }, { additionalProperties: false }), Type.Null()]),
   interruptedResponse: Type.Union([
     Type.Object({
       workId: Uuid,

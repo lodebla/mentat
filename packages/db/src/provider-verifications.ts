@@ -2,6 +2,14 @@ import type { Pool, PoolClient } from 'pg';
 
 export const modelVerificationQueue = 'models.verify';
 
+/** The request policy observed as sent; the ChatGPT checks are present only on that path (T23). */
+export interface RequestCapabilities {
+  readonly strictTools: boolean;
+  readonly parallelToolCallsDisabled: boolean;
+  readonly namespacedTools?: boolean;
+  readonly disallowedParameters?: readonly string[];
+}
+
 export interface ModelConfigurationRecord {
   readonly modelConfigId: string;
   readonly role: string;
@@ -31,6 +39,8 @@ export interface ModelVerificationRecord extends ModelConfigurationRecord {
   readonly consecutiveRejections: number;
   readonly waitedMs: number;
   readonly outcome: Record<string, unknown> | null;
+  /** Reviewer only: the reference set published when the verification was accepted, with its case count then (I15). */
+  readonly referenceSet: { readonly setId: string; readonly version: number; readonly caseCount: number } | null;
 }
 
 export interface ProviderAttemptRecord {
@@ -50,7 +60,7 @@ export interface ProviderAttemptRecord {
   readonly firstTokenMs: number | null;
   readonly providerStatus: number | null;
   readonly retryAfterMs: number | null;
-  readonly requestCapabilities: { readonly strictTools: boolean; readonly parallelToolCallsDisabled: boolean } | null;
+  readonly requestCapabilities: RequestCapabilities | null;
   readonly errorMessage: string | null;
   readonly rawOutput: unknown;
   readonly tokenUsage: Record<string, number> | null;
@@ -106,6 +116,9 @@ interface ModelVerificationRow extends ModelConfigurationRow {
   consecutive_rejections: number;
   waited_ms: number;
   outcome: Record<string, unknown> | null;
+  reference_set_id: string | null;
+  reference_set_version: number | null;
+  reference_case_count: number | null;
 }
 
 export interface ProviderAttemptRow {
@@ -126,7 +139,7 @@ export interface ProviderAttemptRow {
   first_token_ms: number | null;
   provider_status: number | null;
   retry_after_ms: number | null;
-  request_capabilities: { strictTools: boolean; parallelToolCallsDisabled: boolean } | null;
+  request_capabilities: RequestCapabilities | null;
   error_message: string | null;
   raw_output: unknown;
   token_usage: Record<string, number> | null;
@@ -172,6 +185,9 @@ function mapVerification(row: ModelVerificationRow): ModelVerificationRecord {
     consecutiveRejections: row.consecutive_rejections,
     waitedMs: row.waited_ms,
     outcome: row.outcome,
+    referenceSet: row.reference_set_id === null
+      ? null
+      : { setId: row.reference_set_id, version: row.reference_set_version!, caseCount: row.reference_case_count ?? 0 },
   };
 }
 
@@ -284,11 +300,14 @@ export async function getModelConfiguration(
 }
 export interface ActiveModelConfigurationRecord extends ModelConfigurationRecord {
   readonly verificationStatus: string;
+  /** What the last classification stored for this configuration; null when experimental. Shape varies with its age (see `configurationVerificationView`). */
+  readonly verificationOutcome: Record<string, unknown> | null;
   readonly createdAt: Date;
 }
 
 interface ActiveModelConfigurationRow extends ModelConfigurationRow {
   verification_status: string;
+  verification_outcome: Record<string, unknown> | null;
   created_at: Date;
 }
 
@@ -296,11 +315,11 @@ export async function listActiveModelConfigurations(pool: Pool): Promise<readonl
   const result = await pool.query<ActiveModelConfigurationRow>(
     `SELECT c.model_config_id, c.role, c.provider, c.api, c.access_mode, c.model, c.endpoint_credential_id,
             c.api_key_credential_id, c.parameters, c.prompt_version, c.pi_ai_version, c.created_at,
-            r.verification_status
+            r.verification_status, r.verification_outcome
      FROM model_role_configurations r JOIN model_configurations c ON c.model_config_id = r.model_config_id
      ORDER BY r.role`,
   );
-  return result.rows.map((row) => ({ ...mapConfiguration(row), verificationStatus: row.verification_status, createdAt: row.created_at }));
+  return result.rows.map((row) => ({ ...mapConfiguration(row), verificationStatus: row.verification_status, verificationOutcome: row.verification_outcome, createdAt: row.created_at }));
 }
 
 
@@ -317,23 +336,33 @@ export async function createModelVerification(
     readonly approvedAt: Date;
     readonly acceptedAt: Date;
   },
-): Promise<void> {
-  await pool.query(
-    `INSERT INTO model_verifications
+): Promise<{ readonly referenceCases: number | null }> {
+  // An approved Reviewer verification uses the latest published reference set, pinned with its size at acceptance.
+  const result = await pool.query<{ reference_case_count: number | null }>(
+    `WITH latest AS (
+       SELECT s.id, (SELECT count(*)::int FROM reference_set_cases c WHERE c.set_id = s.id) AS cases
+       FROM reference_sets s WHERE $7::text = 'reviewer' ORDER BY s.version DESC LIMIT 1
+     )
+     INSERT INTO model_verifications
        (id, work_id, cycle_id, requested_by_account_id, project_id, project_after_seq,
-        role, model_config_id, status, approved_at, accepted_at, queued_at, available_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'queued', $9, $10, NULL, $10, $10)`,
+        role, model_config_id, status, approved_at, accepted_at, queued_at, available_at, updated_at, reference_set_id, reference_case_count)
+     SELECT $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::integer, $7::text, $8::text, 'queued', $9::timestamptz, $10::timestamptz, NULL::timestamptz,
+       $10::timestamptz, $10::timestamptz, latest.id, latest.cases
+     FROM (SELECT 1) AS one LEFT JOIN latest ON true
+     RETURNING reference_case_count`,
     [input.verificationId, input.workId, input.cycleId, input.requestedByAccountId, input.projectId,
       input.projectAfterSeq, input.configuration.role, input.configuration.modelConfigId, input.approvedAt, input.acceptedAt],
   );
+  return { referenceCases: result.rows[0]?.reference_case_count ?? null };
 }
 
 const verificationSelect = `SELECT v.id AS verification_id, v.work_id, v.cycle_id, v.requested_by_account_id,
   v.project_id, v.project_after_seq, v.status, v.approved_at, v.accepted_at, v.started_at, v.completed_at,
-  v.consecutive_rejections, v.waited_ms, v.outcome,
+  v.consecutive_rejections, v.waited_ms, v.outcome, v.reference_set_id, rs.version AS reference_set_version, v.reference_case_count,
   c.model_config_id, c.role, c.provider, c.api, c.access_mode, c.model, c.endpoint_credential_id,
   c.api_key_credential_id, c.parameters, c.prompt_version, c.pi_ai_version
-  FROM model_verifications v JOIN model_configurations c ON c.model_config_id = v.model_config_id`;
+  FROM model_verifications v JOIN model_configurations c ON c.model_config_id = v.model_config_id
+  LEFT JOIN reference_sets rs ON rs.id = v.reference_set_id`;
 
 export async function getModelVerification(pool: Pool, verificationId: string): Promise<ModelVerificationRecord | null> {
   const result = await pool.query<ModelVerificationRow>(`${verificationSelect} WHERE v.id = $1`, [verificationId]);
@@ -436,15 +465,16 @@ export async function createProviderAttempt(
     readonly verification: ModelVerificationRecord;
     readonly attemptNumber: number;
     readonly startedAt: Date;
+    readonly verificationRunId?: string;
   },
 ): Promise<void> {
   await pool.query(
     `INSERT INTO provider_attempts
-       (id, verification_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, cost_provenance)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'sending', $8, 'unknown')`,
+       (id, verification_id, work_id, cycle_id, model_config_id, role, attempt_number, status, started_at, cost_provenance, verification_run_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'sending', $8, 'unknown', $9)`,
     [input.providerAttemptId, input.verification.verificationId, input.verification.workId,
       input.verification.cycleId, input.verification.modelConfigId, input.verification.role,
-      input.attemptNumber, input.startedAt],
+      input.attemptNumber, input.startedAt, input.verificationRunId ?? null],
   );
 }
 
@@ -474,7 +504,7 @@ export async function recordModelConfigurationErrorAttempt(
 export async function recordProviderAttemptRequestCapabilities(
   pool: Pool,
   providerAttemptId: string,
-  capabilities: { readonly strictTools: boolean; readonly parallelToolCallsDisabled: boolean },
+  capabilities: RequestCapabilities,
 ): Promise<void> {
   const result = await pool.query(
     `UPDATE provider_attempts SET request_capabilities = $2 WHERE id = $1 AND status = 'sending'`,
@@ -543,16 +573,21 @@ export async function updateProviderAttempt(
     readonly providerReportedUsd?: number | null;
   },
 ): Promise<void> {
+  // A stop by Mentat keeps why as a code the retention never clears (I12): the silence ceiling of `PiAiInvocationError`, or a cancellation.
+  const stopReason = input.cause !== 'stopped' ? null : input.errorMessage !== null && SILENCE_STOP_MESSAGE.test(input.errorMessage) ? 'silence' : 'cancelled';
   await pool.query(
     `UPDATE provider_attempts SET status = $2, attempt_class = $2, cause = $3, unavailability = $4,
        provider_status = $5, retry_after_ms = $6, error_message = $7, cost_usd = $8, cost_provenance = $9,
-       completed_at = $10, duration_ms = $11, first_token_ms = $12, token_usage = $13, catalog_estimate_usd = $14, provider_reported_usd = $15
+       completed_at = $10, duration_ms = $11, first_token_ms = $12, token_usage = $13, catalog_estimate_usd = $14, provider_reported_usd = $15, stop_reason = $16
      WHERE id = $1 AND status = 'sending'`,
     [input.providerAttemptId, input.attemptClass, input.cause, input.unavailability, input.providerStatus,
       input.retryAfterMs, input.errorMessage, input.costUsd, input.costProvenance, input.completedAt,
-      input.durationMs, input.firstTokenMs ?? null, input.tokenUsage ?? null, input.catalogEstimateUsd ?? null, input.providerReportedUsd ?? null],
+      input.durationMs, input.firstTokenMs ?? null, input.tokenUsage ?? null, input.catalogEstimateUsd ?? null, input.providerReportedUsd ?? null, stopReason],
   );
 }
+
+/** The text of the silence ceiling of `PiAiInvocationError` (packages/llm `provider-runtime.ts`). */
+const SILENCE_STOP_MESSAGE = /silence limit/i;
 
 export async function recordProviderRejectionAndRequeue(
   pool: Pool,
@@ -632,13 +667,24 @@ export async function recoverRunningModelVerifications(pool: Pool, now: Date): P
     role: string;
     model_config_id: string;
     has_sending_attempt: boolean;
+    has_runs: boolean;
   }>(
     `SELECT v.id, v.role, v.model_config_id,
-       EXISTS (SELECT 1 FROM provider_attempts a WHERE a.verification_id = v.id AND a.status = 'sending') AS has_sending_attempt
+       EXISTS (SELECT 1 FROM provider_attempts a WHERE a.verification_id = v.id AND a.status = 'sending') AS has_sending_attempt,
+       EXISTS (SELECT 1 FROM model_verification_runs r WHERE r.verification_id = v.id) AS has_runs
      FROM model_verifications v WHERE v.status = 'running'`,
   );
   for (const verification of running.rows) {
-    if (verification.has_sending_attempt) {
+    if (verification.has_runs) {
+      // A role suite: the interrupted run is a provider failure, unevaluable, and the suite goes on with a new run.
+      await markSendingAttemptsUncertain(pool, verification.id, now);
+      await pool.query(
+        `UPDATE model_verification_runs SET status = 'unevaluable', failure = 'Il worker si è fermato prima della risposta completa.', completed_at = $2
+         WHERE verification_id = $1 AND status = 'running'`,
+        [verification.id, now],
+      );
+    }
+    if (verification.has_sending_attempt && !verification.has_runs) {
       await markSendingAttemptsUncertain(pool, verification.id, now);
       await finishModelVerification(pool, {
         verificationId: verification.id,
@@ -656,6 +702,54 @@ export async function recoverRunningModelVerifications(pool: Pool, now: Date): P
       );
     }
   }
+}
+
+export interface ModelVerificationRunRecord {
+  readonly runId: string;
+  readonly scenarioId: string;
+  readonly runNumber: number;
+  readonly status: 'running' | 'passed' | 'failed' | 'unevaluable';
+  readonly eliminatoryFailure: string | null;
+  readonly failure: string | null;
+}
+
+export async function listModelVerificationRuns(pool: Pool, verificationId: string): Promise<readonly ModelVerificationRunRecord[]> {
+  const result = await pool.query<ModelVerificationRunRecord>(
+    `SELECT id AS "runId", scenario_id AS "scenarioId", run_number AS "runNumber", status,
+            eliminatory_failure AS "eliminatoryFailure", failure
+     FROM model_verification_runs WHERE verification_id = $1 ORDER BY run_number`,
+    [verificationId],
+  );
+  return result.rows;
+}
+
+export async function startModelVerificationRun(
+  pool: Pool,
+  input: { readonly runId: string; readonly verificationId: string; readonly scenarioId: string; readonly now: Date },
+): Promise<void> {
+  await pool.query(
+    `INSERT INTO model_verification_runs (id, verification_id, scenario_id, run_number, status, started_at)
+     SELECT $1, $2, $3, COALESCE(max(run_number), 0) + 1, 'running', $4 FROM model_verification_runs WHERE verification_id = $2`,
+    [input.runId, input.verificationId, input.scenarioId, input.now],
+  );
+}
+
+export async function finishModelVerificationRun(
+  pool: Pool,
+  input: {
+    readonly runId: string;
+    readonly status: 'passed' | 'failed' | 'unevaluable';
+    readonly eliminatoryFailure: string | null;
+    readonly failure: string | null;
+    readonly now: Date;
+  },
+): Promise<void> {
+  const result = await pool.query(
+    `UPDATE model_verification_runs SET status = $2, eliminatory_failure = $3, failure = $4, completed_at = $5
+     WHERE id = $1 AND status = 'running'`,
+    [input.runId, input.status, input.eliminatoryFailure, input.failure, input.now],
+  );
+  if (result.rowCount !== 1) throw new Error('The verification run could not be concluded.');
 }
 
 export async function finishModelVerification(
@@ -677,7 +771,7 @@ export async function finishModelVerification(
        WHERE id = $1`,
       [input.verificationId, input.status, input.outcome, input.now],
     );
-    const configStatus = input.status === 'passed' ? 'verified' : input.status === 'unsuitable' ? 'unsuitable' : null;
+    const configStatus = input.status === 'passed' ? 'verified' : input.status === 'unsuitable' || input.status === 'limited' ? input.status : null;
     if (configStatus) {
       await client.query(
         `UPDATE model_role_configurations SET verification_status = $2, verification_outcome = $3, updated_at = $4

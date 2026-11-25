@@ -65,6 +65,7 @@ export interface ReadingObservation extends MemoryEvidence {
   /** Answered in a pretest or a test-out: in an assessment run or in a direct `testOut` administration. */
   readonly assessment: boolean;
   readonly exerciseType: string | null;
+  readonly repositorySnapshotId?: string | null;
   readonly reviewerVersion: string | null;
   /** Model configuration of the reviewer run that produced this evidence, if a model reviewed it. */
   readonly modelConfigId: string | null;
@@ -124,6 +125,8 @@ export interface MeasureContext {
   readonly domain: string;
   readonly roadmapVersions: readonly string[];
   readonly targetRevisions: readonly { readonly targetId: string; readonly revision: string; readonly requiredLevel: number }[];
+  /** Copies cited by the measured exercises, not whatever copy is current when the reading is requested. */
+  readonly repositorySnapshotIds?: readonly string[];
   readonly exerciseTypes: readonly string[];
   readonly reviewerVersions: readonly string[];
   readonly policyVersions: readonly string[];
@@ -236,18 +239,24 @@ const distinct = (values: readonly (string | null)[]) => [...new Set(values.filt
 const NO_ROADMAP: RoadmapStructure = Object.freeze({ version: '0', concepts: [], targets: [] });
 
 /** A roadmap version and the half-open interval `[since, until)` it was in force for. */
-interface VersionInForce { readonly roadmap: RoadmapStructure; readonly since: string; readonly until: string | null }
+export interface VersionInForce { readonly roadmap: RoadmapStructure; readonly since: string; readonly until: string | null }
 
-/** The roadmap versions in force at some moment of the period, oldest first, and the one in force at its end (none before the approval). */
-function periodRoadmaps(input: ProgressReadingInput): { inForce: VersionInForce[]; atEnd: RoadmapStructure } {
-  const { approvedAt, period: { from, to } } = input;
-  if (approvedAt === null) return { inForce: [], atEnd: NO_ROADMAP };
+/** Every roadmap version the project had in force, oldest first (none before the approval). */
+export function roadmapHistory(input: Pick<ProgressReadingInput, 'approvedAt' | 'replacedRoadmaps' | 'roadmap'>): VersionInForce[] {
+  const { approvedAt } = input;
+  if (approvedAt === null) return [];
   const replaced = [...input.replacedRoadmaps].sort((left, right) => left.replacedAt.localeCompare(right.replacedAt) || left.appliedVersion - right.appliedVersion);
   // A version replaced at the instant it was applied was never in force: its interval is empty.
-  const versions: VersionInForce[] = [
+  return [
     ...replaced.map(({ roadmap, replacedAt }, index) => ({ roadmap, since: replaced[index - 1]?.replacedAt ?? approvedAt, until: replacedAt })),
     { roadmap: input.roadmap, since: replaced.at(-1)?.replacedAt ?? approvedAt, until: null },
   ].filter(({ since, until }) => until === null || since < until);
+}
+
+/** The roadmap versions in force at some moment of the period, oldest first, and the one in force at its end (none before the approval). */
+function periodRoadmaps(input: ProgressReadingInput): { inForce: VersionInForce[]; atEnd: RoadmapStructure } {
+  const { period: { from, to } } = input;
+  const versions = roadmapHistory(input);
   return {
     inForce: versions.filter(({ since, until }) => since <= to && (until === null || until > from)),
     atEnd: versions.find(({ since, until }) => since <= to && (until === null || until > to))?.roadmap ?? NO_ROADMAP,
@@ -349,10 +358,12 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
   const observed = input.observations.filter(({ answeredAt }) => inPeriod(answeredAt, period));
   const targetRevisions = new Map(inForce.flatMap(({ roadmap: version }) => version.targets)
     .map((target) => [`${target.id}\u0000${target.revision}\u0000${target.requiredLevel}`, { targetId: target.id, revision: target.revision, requiredLevel: target.requiredLevel }] as const));
+  const repositorySnapshotIds = distinct(observed.map(({ repositorySnapshotId }) => repositorySnapshotId ?? null));
   const context: MeasureContext = {
     domain: input.domain,
     roadmapVersions: [...new Set(inForce.map(({ roadmap: version }) => version.version))],
     targetRevisions: [...targetRevisions.values()],
+    ...(repositorySnapshotIds.length ? { repositorySnapshotIds } : {}),
     exerciseTypes: distinct(observed.map(({ exerciseType }) => exerciseType)),
     reviewerVersions: distinct(observed.map(({ reviewerVersion }) => reviewerVersion)),
     policyVersions: distinct(observed.map(({ policyVersion }) => policyVersion)),
@@ -454,11 +465,13 @@ export function calculateProgressReading(input: ProgressReadingInput): ProgressR
     return requiredLevel === undefined ? [] : [{ targetId, revision, requiredLevel }];
   });
   const speedRevisions = new Map([...context.targetRevisions, ...countedRevisions].map((entry) => [`${revisionKey(entry.targetId, entry.revision)}\u0000${entry.requiredLevel}`, entry] as const));
+  const speedSnapshots = distinct([...repositorySnapshotIds, ...counted.map(({ repositorySnapshotId }) => repositorySnapshotId ?? null)]);
   const velocity: VelocityReading = {
     ...declaration(speedDefinition),
     context: {
       ...context,
       targetRevisions: [...speedRevisions.values()],
+      ...(speedSnapshots.length ? { repositorySnapshotIds: speedSnapshots } : {}),
       exerciseTypes: distinct([...context.exerciseTypes, ...counted.map(({ exerciseType }) => exerciseType)]),
       reviewerVersions: distinct([...context.reviewerVersions, ...counted.map(({ reviewerVersion }) => reviewerVersion)]),
       policyVersions: distinct([...context.policyVersions, ...counted.map(({ policyVersion }) => policyVersion)]),

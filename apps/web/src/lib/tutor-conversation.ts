@@ -3,20 +3,20 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { PoolClient } from 'pg';
 import { Value } from '@sinclair/typebox/value';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type NextStep } from '@mentat/contract';
-import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReviewInTransaction, isProviderDisclosureAcknowledged, listSessions, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, readHistory, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
-import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitNextNodeRequest, recommendedNextNodes, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
+import { administerExerciseInTransaction, appendProjectEvent, calculateProjectLearning, createRepositoryReader, deliverQueuedTutorMessages, describeHistoryRead, ensureReviewPlan, exerciseReturnKind, getCurrentProviderDisclosure, getModelConfiguration, hasPlannedReview, isProviderDisclosureAcknowledged, listSessions, probeExerciseAdministration, readConversation, readExerciseReturnFact, readExplainAgainIntent, readHistory, searchHistory, recordTutorInterruption, startDeferredExerciseReturn } from '@mentat/db';
+import { classifyProviderAttempt, costOfInvocation, decideNextInvocation, isExplicitSessionChangeRequest, recommendedNextNodes, waitAfterRejection, type CycleAttempt } from '@mentat/engine';
 import type { DiagnosticMeasurement, RoadmapProposal } from '@mentat/engine';
 import { createPiModelSession, createTutorToolRegistry, HISTORY_TUTOR_TOOLS, PiAiInvocationError, REPOSITORY_TUTOR_TOOLS, runTutorAgent, TutorProviderError, type ListFilesArgs, type ListSessionsArgs, type ReadFileArgs, type ReadHistoryArgs, type SearchCodeArgs, type SearchHistoryArgs, type TutorAgentAction } from '@mentat/llm';
 import { configurationUnavailability, observationForError, readProviderSecrets } from '../../../worker/src/provider-verifications';
 import { readLimits } from '../../../../packages/instance/src/limits';
 import { enqueueWork, type WebRuntime } from './runtime';
-import { inactiveSourcePlaceholders, publishTutorBlock, requestStaticArtifacts, withoutInactiveSourceContent } from '@mentat/db';
-import { readRephraseCounts, readRephraseIntent, storableTutorOutput } from '@mentat/db';
-import { REPHRASE_LABELS, type RephraseChoice } from '@mentat/engine';
+import { canReuseTutorArtifact, inactiveSourcePlaceholders, listReusableTutorArtifacts, publishTutorBlock, readTutorArtifactOutcomes, requestStaticArtifacts, reuseTutorArtifact, withoutInactiveSourceContent } from '@mentat/db';
+import { readRephraseCounts, readRephraseIntent, readSessionReviewView, storableTutorOutput } from '@mentat/db';
+import { REPHRASE_LABELS, reviewConversationScope, type RephraseChoice } from '@mentat/engine';
 import { ensureSummary, settleContinuity } from '../../../worker/src/context-summaries';
 import { tutorConversationContext, withoutInactiveSources } from './tutor-context';
 import { summarizeArtifactSpec } from '@mentat/llm';
-import { reviewPlanSettings } from './review';
+import { reviewPlanSettings } from '../../../../packages/instance/src/review-settings';
 
 /** What the Tutor is told when the code refuses an `exercise` action: the reason, and what it may do instead. */
 const EXERCISE_REFUSALS: Record<string, string> = {
@@ -27,7 +27,7 @@ const EXERCISE_REFUSALS: Record<string, string> = {
   verification_unavailable: 'Verifica non disponibile per questo target e livello. Scegli ask o explain; solo il learner può richiedere esplicitamente un nuovo esercizio.',
 };
 
-type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; exercise_id: string | null; trigger_key: string | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
+type TutorTurn = { project_id: string; session_id: string; account_id: string; activation_version: number; node_id: string; kind: 'study' | 'review'; exercise_id: string | null; trigger_key: string | null; confirmed_reads: { conceptId: string; result: unknown; history?: true }[] };
 
 export async function processTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> {
   runtime.diagnostics.enterTurn();
@@ -50,7 +50,7 @@ async function ownTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> 
     locked = claim.rows[0]?.locked === true;
     if (!locked) return;
     const interrupted = await owner.query<TutorTurn>(
-      `SELECT t.*, s.node_id FROM tutor_turns t JOIN learning_sessions s ON s.id=t.session_id WHERE t.id=$1 AND t.status='running'`, [turnId],
+      `SELECT t.*, s.node_id, s.kind FROM tutor_turns t JOIN learning_sessions s ON s.id=t.session_id WHERE t.id=$1 AND t.status='running'`, [turnId],
     );
     const turn = interrupted.rows[0];
     if (!turn) { await executeTutorTurn(runtime, turnId); return; }
@@ -84,7 +84,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
   const claim = await pool.query<TutorTurn>(
     `UPDATE tutor_turns t SET status = 'running' FROM learning_sessions s
      WHERE t.id = $1 AND t.status = 'accepted' AND s.id = t.session_id
-     RETURNING t.project_id, t.session_id, t.account_id, t.activation_version, s.node_id, t.exercise_id, t.trigger_key, t.confirmed_reads`, [turnId],
+     RETURNING t.project_id, t.session_id, t.account_id, t.activation_version, s.node_id, s.kind, t.exercise_id, t.trigger_key, t.confirmed_reads`, [turnId],
   );
   const turn = claim.rows[0];
   if (!turn) return;
@@ -117,10 +117,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     held.release();
   };
   try {
-    const messages = await pool.query<{ text: string }>(
-      `SELECT text FROM tutor_entries WHERE turn_id=$1 AND author='learner' AND delivery_status='delivered'
-        AND reply_to_entry_id IS NULL AND explain_again IS NULL ORDER BY seq DESC LIMIT 1`, [turnId]);
-    if (messages.rows[0] && isExplicitNextNodeRequest(messages.rows[0].text)) {
+    const messages = await pool.query<{ text: string; reply_to_entry_id: string | null; explain_again: unknown }>(
+      `SELECT text, reply_to_entry_id, explain_again FROM tutor_entries
+       WHERE turn_id=$1 AND author='learner' AND delivery_status='delivered' ORDER BY seq DESC LIMIT 1`, [turnId]);
+    const latestMessage = messages.rows[0];
+    if (latestMessage && latestMessage.reply_to_entry_id === null && latestMessage.explain_again === null && isExplicitSessionChangeRequest(latestMessage.text, turn.kind)) {
       outcome = await completeTutorTurn(runtime, turnId, turn, { action: 'next', args: { reason: 'learner_request' } });
       return;
     }
@@ -193,9 +194,22 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     const rephrase = await readRephraseIntent(pool, turn.session_id);
     const rephraseDays = readLimits().rephraseWindowDays;
     const rephraseCounts = Object.entries(await readRephraseCounts(pool, turn.account_id, runtime.clock.now(), rephraseDays)).map(([choice, count]) => [REPHRASE_LABELS[choice as RephraseChoice], count]);
+    const artifactOutcomes = await readTutorArtifactOutcomes(pool, turn.project_id, turn.session_id);
+    const explainAgain = await readExplainAgainIntent(pool, turn.session_id);
+    // V05: between the trials of a review the Tutor knows the review and the learned prerequisites to revisit, and may address them; the
+    // trials stay the plan's. In a review the concept of a «Spiegami di nuovo questo» target is in scope too: the offer stands before a
+    // planned item. A study turn keeps its node only, whatever intent the message names (FIXV05).
+    const review = turn.kind === 'review' ? await readSessionReviewView(pool, turn.session_id, runtime.clock.now()) as { items: { conceptId: string }[] } | null : null;
+    const reviewScope = review && roadmap && learning ? reviewConversationScope({
+      roadmap, reviewConceptIds: review.items.map((item) => item.conceptId), concepts: learning.projections.concepts,
+      targets: learning.projections.targets, memory: learning.projections.memory, now: runtime.clock.now(),
+    }) : null;
+    const otherConceptIds = review ? [...reviewScope?.conceptIds ?? [], ...roadmap?.targets.filter((target) => target.id === explainAgain?.targetId).map((target) => target.conceptId) ?? []] : [];
     const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, ...(attachments.length > 0 ? { attachments } : {}), ...(returnFact ? { evento: returnFact } : {}), ...(resumed.rows[0] ? { ripresa: { sospesaIl: resumed.rows[0].suspended_at.toISOString() } } : {}),
       ...(rephrase ? { richiesta_riformulazione: { scelta: REPHRASE_LABELS[rephrase.choice], messaggioOriginale: rephrase.originalText } } : {}),
       ...(rephraseCounts.length ? { riformulazioni_recenti: { giorni: rephraseDays, scelte: Object.fromEntries(rephraseCounts) } } : {}),
+      ...(artifactOutcomes.length ? { esiti_artefatti: artifactOutcomes } : {}),
+      ...(review ? { review, prerequisiti_da_ripassare: reviewScope?.prerequisites ?? [] } : {}),
       ...await tutorConversationContext(pool, { conversation, compaction: compaction.summary, continuity, projectId: turn.project_id, now: runtime.clock.now() }) };
     // Reads kept by an earlier attempt are made again against the current rules: an archiving in between takes the text out of them.
     const confirmedReads = await withoutInactiveSources(pool, turn.project_id, turn.confirmed_reads);
@@ -225,7 +239,13 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     // The history tools are the Tutor's alone: no generator registry carries them.
     const registry = createTutorToolRegistry().with(hasSources ? [...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS] : HISTORY_TUTOR_TOOLS);
     const historyCaller = { accountId: turn.account_id, projectId: turn.project_id, limits: readLimits().history };
+    const artifactScope = { accountId: turn.account_id, projectId: turn.project_id, conceptId: turn.node_id };
     const historyTools = {
+      list_artifacts: (args: unknown) => {
+        const { conceptId } = args as { conceptId: string };
+        return recordRead(`artefatti:${conceptId}`, () => roadmap?.concepts.some(({ id }) => id === conceptId)
+          ? listReusableTutorArtifacts(pool, { ...artifactScope, conceptId }) : Promise.resolve([]), false);
+      },
       list_sessions: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'list_sessions', args as ListSessionsArgs), () => listSessions(pool, historyCaller, args as ListSessionsArgs), false),
       search_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'search_history', args as SearchHistoryArgs), () => searchHistory(pool, historyCaller, args as SearchHistoryArgs), false),
       read_history: async (args: unknown) => recordRead(await describeHistoryRead(pool, historyCaller, 'read_history', args as ReadHistoryArgs), () => readHistory(pool, historyCaller, args as ReadHistoryArgs), false),
@@ -237,6 +257,9 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       search_code: (args: unknown) => recordRead(`repository:Ricerca ${(args as SearchCodeArgs).query}`, () => repository.searchCode(args as SearchCodeArgs)),
     } : historyTools;
     const validateAction = async (args: Exclude<TutorAgentAction, { action: 'next' }>['args']) => {
+      if ('artifact' in args && 'artifactId' in args.artifact && !await canReuseTutorArtifact(pool, { ...artifactScope, conceptId: args.conceptId }, args.artifact)) {
+        return 'L’artefatto o la versione non sono riutilizzabili in questo nodo. Usa list_artifacts oppure richiedi un nuovo artefatto.';
+      }
       const referenceError = (await repository.resolveReferences(args)).error;
       if (referenceError) return referenceError;
       if ('knowledgeTarget' in args && 'level' in args) {
@@ -255,7 +278,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       if (entry.action !== 'explain') break;
       consecutiveExplains++;
     }
-    const explainAgain = await readExplainAgainIntent(pool, turn.session_id);
+    // An answer to «Spiegami di nuovo questo» only explains; a review turn neither administers nor closes the review.
+    const mode = explainAgain ? 'explain_again' : turn.kind === 'review' ? 'review' : 'study';
     let attemptNumber = 0;
     let start = 0;
     let firstTokenMs: number | null = null;
@@ -283,7 +307,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       }).catch((error: unknown) => { partialSaveError = error; });
       return partialSave;
     };
-    const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, mode: explainAgain ? 'explain_again' : 'study', rephrase: rephrase !== null, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(), onInvocationStart: async () => {
+    const invoke = () => runTutorAgent({ signal: cancellation.signal, session, registry, internalTools, validateAction, context: confirmedReads.length ? { ...context, confirmedReads } : context, conceptId: turn.node_id, otherConceptIds, mode, rephrase: rephrase !== null, consecutiveExplains, readNode: readNodeForTurn, previousInternalReads: internalReads, hasRepository, rejectedResponses: history.filter((item) => item.class === 'received' && item.validation === 'refused').length, correctionLimit: limits.tutorCorrections, silenceTimeoutMs: limits.modelSilenceMs, now: () => runtime.clock.now(), onInvocationStart: async () => {
       const valid = await pool.query(`SELECT 1 FROM tutor_turns t JOIN projects p ON p.id=t.project_id
         JOIN learning_sessions s ON s.id=t.session_id JOIN accounts a ON a.id=t.account_id
         WHERE t.id=$1 AND t.status='running' AND p.activation_version=t.activation_version AND s.status='active' AND a.deactivated_at IS NULL AND NOT a.password_change_required`, [turnId]);
@@ -314,8 +338,11 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
       const cost = costOfInvocation({ attemptClass: classification.class, accessMode: modelConfiguration.accessMode, ...(tokenUsage ? { usage: tokenUsage } : {}), ...(session.catalogPrice ? { catalogPrice: session.catalogPrice } : {}), ...(reportedUsd === undefined ? {} : { providerReportedUsd: reportedUsd }) });
       const call = accepted && !failed ? message.content.find((part) => part.type === 'toolCall' && (part.name === 'ask' || part.name === 'explain' || part.name === 'artifact' || part.name === 'exercise' || part.name === 'next')) : undefined;
       const output = call?.type === 'toolCall' ? { action: call.name, args: call.arguments } : null;
-      const attemptUpdate = "UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15, rejection_reason=$16, first_token_ms=$17, raw_output=$18::jsonb WHERE id=$1 AND status='sending'";
-      const attemptValues = [attemptId, classification.class, classification.cause ?? null, validation ?? null, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities), !accepted && !failed, classification.unavailability ?? null, status ?? null, retryAfterMs ?? null, rejectionReason ?? null, firstTokenMs, output === null ? null : JSON.stringify(output)];
+      // A stop by Mentat keeps why as a code the technical retention never clears (I12): the silence ceiling or a cancellation.
+      const stopReason = message.stopReason !== 'aborted' ? null : cancellation.signal.aborted ? 'cancelled' : 'silence';
+      const attemptUpdate = "UPDATE provider_attempts SET status=$2, attempt_class=$2, cause=$3, validation=$4, completed_at=$5, duration_ms=$6, token_usage=$7::jsonb, cost_usd=$8, cost_provenance=$9, provider_reported_usd=$10, request_capabilities=$11::jsonb, partial_text_retracted=$12, unavailability=$13, provider_status=$14, retry_after_ms=$15, rejection_reason=$16, first_token_ms=$17, stop_reason=$18, raw_output=$19::jsonb WHERE id=$1 AND status='sending'";
+      // raw_output stays the last value: a reply quoting a learner request replaces it below.
+      const attemptValues = [attemptId, classification.class, classification.cause ?? null, validation ?? null, runtime.clock.now(), Math.round(performance.now() - start), JSON.stringify(observed ?? null), cost.usd, cost.provenance, reportedUsd ?? null, JSON.stringify(session.capabilities), !accepted && !failed, classification.unavailability ?? null, status ?? null, retryAfterMs ?? null, rejectionReason ?? null, firstTokenMs, stopReason, output === null ? null : JSON.stringify(output)];
       if (output && 'learnerRequest' in output.args) {
         // The reply keeps the quote of the request only if it is still written: checked and saved under the lock of erase and of the turn's validity.
         const saving = await pool.connect();
@@ -391,10 +418,8 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
   }
 }
 
-async function nextStep(client: PoolClient, turn: TutorTurn, reason: NextStep['reason'], now: Date): Promise<NextStep> {
-  if (reason !== 'learner_request' && await hasPlannedReviewInTransaction(client, { accountId: turn.account_id, now, settings: reviewPlanSettings() })) {
-    return { reason, proposal: { kind: 'review' } };
-  }
+async function nextStep(client: PoolClient, turn: TutorTurn, reason: NextStep['reason'], now: Date, reviewAvailable: boolean): Promise<NextStep> {
+  if (reviewAvailable) return { reason, proposal: { kind: 'review' } };
   const learning = await calculateProjectLearning(client, turn.project_id, now);
   const progress = new Map(learning?.projections.concepts.map((concept) => [concept.conceptId, concept.progress]));
   const nodes = recommendedNextNodes(turn.node_id, learning?.projections.availability.map((node) => ({ ...node, progress: progress.get(node.conceptId) })) ?? []);
@@ -404,6 +429,9 @@ async function nextStep(client: PoolClient, turn: TutorTurn, reason: NextStep['r
 
 async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: TutorTurn, action: TutorAgentAction): Promise<'completed' | 'superseded'> {
   const pool = runtime.database.pool;
+  // The learner plan can insert proposals referencing this project. Refresh it before holding any project lock.
+  const maySuggestReview = action.action === 'next' && action.args.reason !== 'learner_request';
+  if (maySuggestReview) await ensureReviewPlan(pool, { accountId: turn.account_id, now: runtime.clock.now(), settings: reviewPlanSettings() });
     const client = await pool.connect();
     let preparationWorkId: string | null = null;
     try {
@@ -421,7 +449,8 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       const now = runtime.clock.now();
       let entryId: string | undefined;
       if (action.action === 'next') {
-        const step = await nextStep(client, turn, action.args.reason, now);
+        const reviewAvailable = maySuggestReview && await hasPlannedReview(client, turn.account_id, now);
+        const step = await nextStep(client, turn, action.args.reason, now, reviewAvailable);
         await appendProjectEvent(client, { projectId: turn.project_id, sessionId: turn.session_id, type: 'next_step_proposed', now,
           refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId }, data: step });
       } else {
@@ -439,7 +468,9 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
         await requestStaticArtifacts(client, { ...artifactEntry, requests: action.args.presentation.artifacts ?? [] });
         if (action.action === 'artifact') {
           const { artifact } = action.args;
-          if (artifact.type === 'interactive_chart') {
+          if ('artifactId' in artifact) {
+            await reuseTutorArtifact(client, { ...artifactEntry, conceptId: action.args.conceptId }, entryId, artifact);
+          } else if (artifact.type === 'interactive_chart') {
             await requestStaticArtifacts(client, { ...artifactEntry, requests: [{ type: 'interactive_chart', goal: artifact.goal }] });
           } else {
             await publishTutorBlock(client, { ...artifactEntry, block: artifact, semanticSummary: summarizeArtifactSpec(artifact) });

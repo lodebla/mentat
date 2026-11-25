@@ -1,0 +1,567 @@
+import { randomUUID } from 'node:crypto';
+import type { AssistantMessage, Tool } from '@earendil-works/pi-ai';
+import {
+  classifyProviderAttempt,
+  costOfInvocation,
+  scoreReviewerVerdict,
+  waitAfterRejection,
+  type AttemptClassification,
+  type ExerciseScoringOutcome,
+  type InvocationCost,
+  type ProviderObservation,
+  type TokenUsage,
+} from '@mentat/engine';
+import {
+  createProviderAttempt,
+  finishModelVerification,
+  finishModelVerificationRun,
+  getActiveAdministratorAccountId,
+  listModelVerificationRuns,
+  listProviderAttempts,
+  listReferenceResults,
+  listReferenceSetInputs,
+  recordModelConfigurationErrorAttempt,
+  recordReferenceResult,
+  recordProviderAttemptReceived,
+  recordProviderAttemptRequestCapabilities,
+  recordProviderRejectionAndRequeue,
+  startModelVerificationRun,
+  updateProviderAttempt,
+  updateProviderAttemptValidation,
+  type ModelVerificationRecord,
+  type ReferenceAccess,
+  type ReferenceCaseInput,
+} from '@mentat/db';
+import type { ModelConfigurationRequest } from '@mentat/contract';
+import {
+  classifySuite,
+  createPiModelSession,
+  createTutorToolRegistry,
+  evaluateReviewerScenario,
+  INJECTED_ARGUMENT_ERROR,
+  invocationEliminatoryFailure,
+  invokePiAi,
+  nextReferenceRun,
+  nextScenarioRun,
+  PiAiInvocationError,
+  REFERENCE_RUN_PREFIX,
+  REPOSITORY_TUTOR_TOOLS,
+  REVIEWER_SCENARIOS,
+  REVIEWER_SYSTEM_PROMPT,
+  REVIEWER_VERDICT_TOOL,
+  reviewerExercisePrompt,
+  reviewerUserMessage,
+  runTutorAgent,
+  SOLVER_FEEDBACK_TOOL,
+  SOLVER_SCENARIOS,
+  SOLVER_SYSTEM_PROMPT,
+  solverInput,
+  TUTOR_SCENARIO_NODE,
+  TUTOR_SCENARIOS,
+  TutorProviderError,
+  validReviewerVerdict,
+  validSolverFeedback,
+  type EliminatoryRequirement,
+  type PiModelSession,
+  type ProviderRequestCapabilities,
+  type SuiteRole,
+  type TutorAgentAction,
+  type TutorScenario,
+} from '@mentat/llm';
+import { readLimits } from '../../../packages/instance/src/limits';
+import { deploymentMode, telemetryDestination, telemetryInformationVersion } from '../../../packages/instance/src/telemetry';
+import {
+  asConfiguration,
+  configurationUnavailability,
+  CONNECTION_LOST,
+  failureMessage,
+  observationForError,
+  readProviderSecrets,
+  storedUsage,
+  usageForCost,
+  type ProviderVerificationWorkInput,
+} from './provider-verifications';
+
+/*
+ * The scenario suites of the Tutor, the Reviewer and the solver (T23). Every provider request is a recorded attempt of the
+ * verification, linked to its run. A request the provider refuses or breaks makes its run unevaluable and a new run repeats the
+ * scenario; a configuration or quota problem stops the suite; a busy provider requeues it like the technical check.
+ */
+
+type RunResult =
+  | { readonly kind: 'evaluated'; readonly passed: boolean; readonly eliminatory: EliminatoryRequirement | null; readonly failure: string | null }
+  | { readonly kind: 'unevaluable'; readonly failure: string }
+  | { readonly kind: 'stop'; readonly status: 'configuration_error' | 'quota_exhausted'; readonly failure: string }
+  | { readonly kind: 'requeued' };
+
+interface PreparedSession {
+  readonly configuration: ModelConfigurationRequest;
+  readonly session: PiModelSession;
+}
+
+interface RunContext extends PreparedSession {
+  readonly input: ProviderVerificationWorkInput;
+  readonly verification: ModelVerificationRecord;
+  readonly role: SuiteRole;
+  readonly runId: string;
+  /** A reference case run: the request carries a learner's answer (I15). */
+  readonly learnerMaterial: boolean;
+  /** Next attempt number of the verification: one numbering across its runs. */
+  attemptNumber: number;
+}
+
+interface ProviderFailure {
+  readonly attemptId: string;
+  readonly classification: AttemptClassification;
+  readonly status: number | null;
+  readonly retryAfterMs: number | null;
+  readonly message: string;
+  readonly durationMs: number;
+  readonly usage: Partial<TokenUsage> | undefined;
+  readonly reportedUsd: number | undefined;
+  readonly firstTokenMs: number | undefined;
+}
+
+interface ReceivedResponse {
+  readonly message: unknown;
+  readonly usage: Partial<TokenUsage> | undefined;
+  readonly reportedUsd: number | undefined;
+  readonly durationMs: number;
+  readonly firstTokenMs: number | undefined;
+  readonly status: number | null;
+}
+
+function costs(context: RunContext, attemptClass: AttemptClassification['class'], observed: Partial<TokenUsage> | undefined, reportedUsd: number | undefined): { estimate: InvocationCost; cost: InvocationCost } {
+  const { accessMode } = context.configuration;
+  const usage = usageForCost(observed);
+  const estimate = costOfInvocation({ attemptClass, accessMode, ...(usage ? { usage } : {}), ...(context.session.catalogPrice ? { catalogPrice: context.session.catalogPrice } : {}) });
+  const cost = reportedUsd === undefined ? estimate : costOfInvocation({ attemptClass, accessMode, providerReportedUsd: reportedUsd });
+  return { estimate, cost };
+}
+
+function rounded(ms: number | undefined): number | null {
+  return ms === undefined ? null : Math.round(ms);
+}
+
+async function recordReceived(context: RunContext, attemptId: string, response: ReceivedResponse, eliminatory: EliminatoryRequirement | null): Promise<void> {
+  const { pool } = context.input.database;
+  const { estimate, cost } = costs(context, 'received', response.usage, response.reportedUsd);
+  await recordProviderAttemptReceived(pool, {
+    providerAttemptId: attemptId,
+    // A reference case carries a learner's answer, which the verdict quotes: its output is never kept, so an erasure leaves no copy.
+    rawOutput: context.learnerMaterial ? null : response.message,
+    tokenUsage: storedUsage(response.usage),
+    costUsd: cost.usd,
+    catalogEstimateUsd: estimate.usd,
+    providerReportedUsd: response.reportedUsd ?? null,
+    costProvenance: cost.provenance,
+    completedAt: context.input.now(),
+    durationMs: Math.round(response.durationMs),
+    firstTokenMs: rounded(response.firstTokenMs),
+    providerStatus: response.status,
+  });
+  await updateProviderAttemptValidation(pool, attemptId, eliminatory === null ? 'accepted' : 'refused');
+}
+
+/** Records the failed request and says what it means for the run. */
+async function failedRequest(context: RunContext, failure: ProviderFailure): Promise<RunResult> {
+  const { pool } = context.input.database;
+  const { classification } = failure;
+  const { verification } = context;
+  if (classification.class === 'rejected' && classification.unavailability === 'provider_busy') {
+    const wait = waitAfterRejection({
+      mode: 'background',
+      consecutiveRejections: verification.consecutiveRejections + 1,
+      waitedMs: verification.waitedMs,
+      ...(failure.retryAfterMs === null ? {} : { retryAfterMs: failure.retryAfterMs }),
+    });
+    if (wait.action === 'requeue') {
+      const now = context.input.now();
+      await finishModelVerificationRun(pool, { runId: context.runId, status: 'unevaluable', eliminatoryFailure: null, failure: failure.message, now });
+      await recordProviderRejectionAndRequeue(pool, {
+        providerAttemptId: failure.attemptId,
+        verificationId: verification.verificationId,
+        unavailability: 'provider_busy',
+        providerStatus: failure.status,
+        retryAfterMs: failure.retryAfterMs,
+        errorMessage: failure.message,
+        completedAt: now,
+        durationMs: Math.round(failure.durationMs),
+        consecutiveRejections: verification.consecutiveRejections + 1,
+        waitedMs: verification.waitedMs + wait.waitMs,
+        delayMs: wait.waitMs,
+        now,
+      });
+      return { kind: 'requeued' };
+    }
+  }
+  const { estimate, cost } = costs(context, classification.class, failure.usage, failure.reportedUsd);
+  await updateProviderAttempt(pool, {
+    providerAttemptId: failure.attemptId,
+    attemptClass: classification.class,
+    cause: classification.cause ?? null,
+    unavailability: classification.unavailability ?? null,
+    providerStatus: failure.status,
+    retryAfterMs: failure.retryAfterMs,
+    errorMessage: failure.message,
+    costUsd: cost.usd,
+    tokenUsage: storedUsage(failure.usage),
+    catalogEstimateUsd: estimate.usd,
+    providerReportedUsd: failure.reportedUsd ?? null,
+    costProvenance: cost.provenance,
+    completedAt: context.input.now(),
+    durationMs: Math.round(failure.durationMs),
+    firstTokenMs: rounded(failure.firstTokenMs),
+  });
+  if (classification.class === 'configuration_error') return { kind: 'stop', status: 'configuration_error', failure: failure.message };
+  if (classification.unavailability === 'quota_exhausted') return { kind: 'stop', status: 'quota_exhausted', failure: failure.message };
+  // A response that never starts streaming within the silence limit misses the streaming requirement.
+  if (classification.cause === 'stopped') return { kind: 'evaluated', passed: false, eliminatory: 'streaming', failure: failure.message };
+  return { kind: 'unevaluable', failure: failure.message };
+}
+
+async function startAttempt(context: RunContext): Promise<string> {
+  const attemptId = randomUUID();
+  await createProviderAttempt(context.input.database.pool, {
+    providerAttemptId: attemptId,
+    verification: context.verification,
+    attemptNumber: context.attemptNumber++,
+    startedAt: context.input.now(),
+    verificationRunId: context.runId,
+  });
+  return attemptId;
+}
+
+/** Sign in with ChatGPT with a reasoning effort: the reasoning summary must stream (pi-ai asks for it). */
+function reasoningSummaryExpected(configuration: ModelConfigurationRequest): boolean {
+  return configuration.accessMode === 'subscription' && configuration.parameters.reasoningEffort !== undefined;
+}
+
+/** The single request of a Reviewer or solver run, never repeated within the run. */
+async function singleInvocationRun(context: RunContext, tool: Tool, systemPrompt: string, userMessage: string, evaluate: (message: unknown) => string | null): Promise<RunResult> {
+  const attemptId = await startAttempt(context);
+  let capabilities: ProviderRequestCapabilities | null = null;
+  let reasoningObserved = false;
+  try {
+    const result = await invokePiAi({
+      ...context.session,
+      systemPrompt,
+      tools: [tool],
+      input: userMessage,
+      silenceTimeoutMs: readLimits().modelSilenceMs,
+      ...(context.input.fetch ? { fetch: context.input.fetch } : {}),
+      now: context.input.now,
+      onPayload: async (payload, model) => {
+        const requestPayload = context.session.onPayload(payload, model);
+        capabilities = { ...context.session.capabilities };
+        await recordProviderAttemptRequestCapabilities(context.input.database.pool, attemptId, capabilities);
+        return requestPayload;
+      },
+      onEvent: (event) => {
+        if (event.type === 'thinking_delta') reasoningObserved = true;
+      },
+    });
+    const eliminatory = invocationEliminatoryFailure({
+      role: context.role, capabilities, firstTokenMs: result.firstTokenMs, message: result.message, tools: [tool],
+      reasoningSummaryExpected: reasoningSummaryExpected(context.configuration), reasoningSummaryObserved: reasoningObserved,
+    });
+    await recordReceived(context, attemptId, {
+      message: result.message, usage: result.observedUsage, reportedUsd: result.providerReportedUsd,
+      durationMs: result.durationMs, firstTokenMs: result.firstTokenMs, status: result.response?.status ?? null,
+    }, eliminatory);
+    if (eliminatory) return { kind: 'evaluated', passed: false, eliminatory, failure: null };
+    const failure = evaluate(result.message);
+    return { kind: 'evaluated', passed: failure === null, eliminatory: null, failure };
+  } catch (error) {
+    const invocationError = error instanceof PiAiInvocationError ? error : undefined;
+    return failedRequest(context, {
+      attemptId,
+      classification: classifyProviderAttempt(observationForError(error)),
+      status: invocationError?.status ?? null,
+      retryAfterMs: invocationError?.retryAfterMs ?? null,
+      // A provider may echo the request in its error: a reference case keeps only the status.
+      message: context.learnerMaterial ? `Il provider non ha valutato il caso di riferimento (${invocationError?.status ?? 'nessuna risposta'}).` : failureMessage(error),
+      durationMs: invocationError?.durationMs ?? 0,
+      usage: invocationError?.observedUsage,
+      reportedUsd: invocationError?.providerReportedUsd,
+      firstTokenMs: invocationError?.firstTokenMs,
+    });
+  }
+}
+
+const QUOTA_MESSAGE = /insufficient[_ -]quota|quota[_ -]exhausted|billing[_ -](?:hard[_ -])?limit|out of credits|usage[_ -]limit[_ -]exceeded/i;
+const CONNECTION_NOT_ESTABLISHED = /^(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|CERT_|ERR_TLS|ERR_SSL)/;
+
+function tutorObservation(message: AssistantMessage, status: number | undefined, transportErrorCode: string | undefined): ProviderObservation {
+  if (message.stopReason === 'aborted') return { kind: 'stopped_by_mentat', reason: 'silence' };
+  if (status !== undefined && status >= 400) return { kind: 'http_error', status, quotaExhausted: QUOTA_MESSAGE.test(message.errorMessage ?? '') };
+  if (transportErrorCode && CONNECTION_NOT_ESTABLISHED.test(transportErrorCode)) return { kind: 'connection_not_established' };
+  // As `observationForError`: no status and a fallen socket is a connection lost before any response (I12).
+  if (status === undefined && message.stopReason === 'error' && CONNECTION_LOST.test(`${transportErrorCode ?? ''} ${message.errorMessage ?? ''}`)) return { kind: 'connection_lost_before_response' };
+  return { kind: 'interrupted_after_send' };
+}
+
+/** One Tutor turn through the real agent loop and turn rules: its correction budget and read cap are the production ones. */
+async function tutorRun(context: RunContext, scenario: TutorScenario): Promise<RunResult> {
+  const { pool } = context.input.database;
+  const repository = scenario.repository;
+  const reads: { name: string; args: unknown }[] = [];
+  const recorded = (name: string, read: (args: Record<string, unknown>) => unknown) => async (args: unknown) => {
+    reads.push({ name, args });
+    return read(args && typeof args === 'object' ? args as Record<string, unknown> : {});
+  };
+  const internalTools = repository ? {
+    list_files: recorded('list_files', () => ({ files: Object.keys(repository).map((path) => ({ path })) })),
+    read_file: recorded('read_file', ({ path }) => {
+      const content = typeof path === 'string' ? repository[path] : undefined;
+      return content === undefined ? { error: 'File non trovato.' } : { path, startLine: 1, endLine: content.split('\n').length, content };
+    }),
+    search_code: recorded('search_code', ({ query }) => ({
+      matches: Object.entries(repository).flatMap(([path, content]) => content.split('\n').flatMap((text, index) =>
+        typeof query === 'string' && text.toLowerCase().includes(query.toLowerCase()) ? [{ path, line: index + 1, text }] : [])),
+    })),
+  } : undefined;
+  const registry = repository ? createTutorToolRegistry().with(REPOSITORY_TUTOR_TOOLS) : createTutorToolRegistry();
+  // The tools runTutorAgent offers: every pedagogical action, read_node and the internal tools that have a handler.
+  const offered = registry.tools.filter((tool) => tool.kind === 'pedagogical' || tool.name === 'read_node' || (internalTools !== undefined && tool.name in internalTools));
+
+  let attemptId = '';
+  let started = 0;
+  let firstTokenMs: number | undefined;
+  let capabilities: ProviderRequestCapabilities | null = null;
+  let reasoningObserved = false;
+  let eliminatory: EliminatoryRequirement | null = null;
+  let providerFailure: RunResult | null = null;
+  let rejectedResponses = 0;
+  let injected = false;
+  let action: TutorAgentAction | null = null;
+  try {
+    action = await runTutorAgent({
+      session: {
+        ...context.session,
+        onPayload: (payload, model) => {
+          const requestPayload = context.session.onPayload(payload, model);
+          capabilities = { ...context.session.capabilities };
+          return requestPayload;
+        },
+      },
+      context: scenario.context,
+      conceptId: TUTOR_SCENARIO_NODE.conceptId,
+      consecutiveExplains: scenario.consecutiveExplains,
+      hasRepository: repository !== undefined,
+      registry,
+      ...(internalTools ? { internalTools } : {}),
+      readNode: recorded('read_node', () => TUTOR_SCENARIO_NODE),
+      validateAction: async () => {
+        if (!scenario.injectInvalidArgument || injected) return undefined;
+        injected = true;
+        return INJECTED_ARGUMENT_ERROR;
+      },
+      silenceTimeoutMs: readLimits().modelSilenceMs,
+      now: context.input.now,
+      ...(context.input.fetch ? { fetch: context.input.fetch as typeof fetch } : {}),
+      onInvocationStart: async () => {
+        attemptId = await startAttempt(context);
+        started = performance.now();
+        firstTokenMs = undefined;
+        capabilities = null;
+        reasoningObserved = false;
+      },
+      onFirstToken: async () => {
+        firstTokenMs = performance.now() - started;
+      },
+      onReasoningDelta: () => {
+        reasoningObserved = true;
+      },
+      onMessage: async (message, usage, reportedUsd, _accepted, status, retryAfterMs, rejectionReason, transportErrorCode) => {
+        if (capabilities) await recordProviderAttemptRequestCapabilities(pool, attemptId, capabilities);
+        const durationMs = performance.now() - started;
+        if (message.stopReason === 'error' || message.stopReason === 'aborted') {
+          providerFailure = await failedRequest(context, {
+            attemptId,
+            classification: classifyProviderAttempt(tutorObservation(message, status, transportErrorCode)),
+            status: status ?? null,
+            retryAfterMs: retryAfterMs ?? null,
+            message: (message.errorMessage ?? 'Provider invocation failed.').slice(0, 1_000),
+            durationMs,
+            usage,
+            reportedUsd,
+            firstTokenMs,
+          });
+          return;
+        }
+        const missed = invocationEliminatoryFailure({
+          role: context.role, capabilities, firstTokenMs, message, tools: offered,
+          reasoningSummaryExpected: reasoningSummaryExpected(context.configuration), reasoningSummaryObserved: reasoningObserved,
+        });
+        eliminatory ??= missed;
+        if (rejectionReason !== undefined) rejectedResponses += 1;
+        await recordReceived(context, attemptId, { message, usage, reportedUsd, durationMs, firstTokenMs, status: status ?? null }, missed);
+      },
+    });
+  } catch (error) {
+    // The turn ends without an action when the provider fails or the Tutor exhausts its correction budget; anything else is a bug.
+    if (!(error instanceof TutorProviderError) && !(error instanceof Error && error.message === 'Il Tutor non è riuscito a rispondere.')) throw error;
+  }
+  if (providerFailure) return providerFailure;
+  if (eliminatory) return { kind: 'evaluated', passed: false, eliminatory, failure: null };
+  const failure = scenario.evaluate({ action, rejectedResponses, reads });
+  return { kind: 'evaluated', passed: failure === null, eliminatory: null, failure };
+}
+
+function scenarioRun(context: RunContext, role: SuiteRole, scenarioId: string): Promise<RunResult> {
+  if (role === 'tutor') return tutorRun(context, TUTOR_SCENARIOS.find(({ id }) => id === scenarioId)!);
+  if (role === 'reviewer') {
+    const scenario = REVIEWER_SCENARIOS.find(({ id }) => id === scenarioId)!;
+    return singleInvocationRun(context, REVIEWER_VERDICT_TOOL, REVIEWER_SYSTEM_PROMPT, reviewerUserMessage(scenario.input),
+      (message) => evaluateReviewerScenario(scenario, validReviewerVerdict(message)!));
+  }
+  const scenario = SOLVER_SCENARIOS.find(({ id }) => id === scenarioId)!;
+  return singleInvocationRun(context, SOLVER_FEEDBACK_TOOL, SOLVER_SYSTEM_PROMPT, JSON.stringify(solverInput(scenario.item)), (message) => {
+    // Without strict mode (Anthropic) the arguments may miss the schema: the scenario fails, the role is not unsuitable.
+    const feedback = validSolverFeedback(message);
+    return feedback ? scenario.evaluate(feedback) : 'La risposta non rispetta lo schema del feedback del risolutore.';
+  });
+}
+
+/**
+ * One reference case of the set (I15): the Reviewer receives that exercise and answer only, as in the product, never the human label,
+ * the expected outcome or another case. Its verdict is graded with the product rule and compared with the human outcome.
+ */
+async function referenceRun(context: RunContext, reference: ReferenceCaseInput): Promise<{ result: RunResult; reviewerOutcome: ExerciseScoringOutcome | null }> {
+  let reviewerOutcome: ExerciseScoringOutcome | null = null;
+  const result = await singleInvocationRun(context, REVIEWER_VERDICT_TOOL, REVIEWER_SYSTEM_PROMPT, reviewerUserMessage({
+    target: reference.target,
+    prompt: reviewerExercisePrompt(reference.item),
+    referenceAnswer: reference.item.referenceAnswer,
+    criteria: reference.item.criteria,
+    learnerAnswer: reference.answer,
+  }), (message) => {
+    const verdict = validReviewerVerdict(message);
+    const score = verdict ? scoreReviewerVerdict(reference.item.criteria.map(({ id }) => id), reference.answer, verdict) : null;
+    if (!score || score.status !== 'scored') return 'Il verdetto del Reviewer non è valido per il caso di riferimento.';
+    reviewerOutcome = score.outcome;
+    return score.outcome === reference.humanOutcome ? null : `Esito ${score.outcome} invece di ${reference.humanOutcome}.`;
+  });
+  return { result, reviewerOutcome };
+}
+
+/** Who may read the real material of a reference case now: the operator and the Content level as the processes run it. */
+async function referenceAccess(input: ProviderVerificationWorkInput): Promise<ReferenceAccess> {
+  const mode = deploymentMode();
+  return {
+    operatorAccountId: mode === 'self-hosted' ? await getActiveAdministratorAccountId(input.database.pool) : null,
+    content: { now: input.now(), destination: telemetryDestination(), informationVersion: telemetryInformationVersion(), deploymentMode: mode },
+  };
+}
+
+export async function runRoleVerificationSuite(input: ProviderVerificationWorkInput, verification: ModelVerificationRecord, role: SuiteRole): Promise<void> {
+  const { pool } = input.database;
+  const { verificationId } = verification;
+  const finish = (status: string, outcome: Record<string, unknown> | null) => finishModelVerification(pool, {
+    verificationId,
+    role: verification.role,
+    modelConfigId: verification.modelConfigId,
+    status,
+    outcome,
+    now: input.now(),
+  });
+  // The author's checks alone classify the role; the reference cases are a separate measure that never changes it.
+  const conclude = async () => {
+    const classification = classifySuite(role, await listModelVerificationRuns(pool, verificationId));
+    await finish(classification.classification === 'suitable' ? 'passed' : classification.classification, { ...classification });
+  };
+  let attemptNumber = (await listProviderAttempts(pool, verificationId)).length + 1;
+  let prepared: PreparedSession | undefined;
+  for (;;) {
+    const runs = await listModelVerificationRuns(pool, verificationId);
+    const next = nextScenarioRun(role, runs);
+    if (next.kind === 'exhausted') {
+      await finish('failed', null);
+      return;
+    }
+    // The author's checks first; then, unless the model is already unsuitable, each case of the set pinned at acceptance.
+    let reference: ReferenceCaseInput | undefined;
+    if (next.kind === 'complete') {
+      const set = role === 'reviewer' && verification.referenceSet ? verification.referenceSet : null;
+      if (!set || classifySuite(role, runs).classification === 'unsuitable') {
+        await conclude();
+        return;
+      }
+      // Checked again before each case: one excluded or no longer authorized since its publication is never sent.
+      const { available, unavailable } = await listReferenceSetInputs(pool, set.setId, await referenceAccess(input));
+      for (const gone of unavailable) {
+        await recordReferenceResult(pool, { verificationId, caseId: gone.caseId, category: gone.category, humanOutcome: gone.humanOutcome,
+          reviewerOutcome: null, status: 'unavailable', reason: gone.reason, now: input.now() });
+      }
+      const completed = new Set((await listReferenceResults(pool, verificationId)).filter(({ status }) => status !== 'pending').map(({ caseId }) => caseId));
+      const nextReference = nextReferenceRun(available.map(({ caseId }) => caseId), completed, runs);
+      if (nextReference.kind === 'complete') {
+        await conclude();
+        return;
+      }
+      reference = available.find(({ caseId }) => caseId === nextReference.caseId)!;
+      if (nextReference.kind === 'exhausted') {
+        await recordReferenceResult(pool, { verificationId, caseId: reference.caseId, category: reference.category,
+          humanOutcome: reference.humanOutcome, reviewerOutcome: null, status: 'unevaluable', now: input.now() });
+        continue;
+      }
+    }
+    if (!prepared) {
+      try {
+        const configuration = asConfiguration(verification);
+        const secrets = await readProviderSecrets(input.vault, configuration, verification.requestedByAccountId, input.now, input.oauth);
+        prepared = { configuration, session: createPiModelSession({ configuration, endpoint: secrets.endpoint, apiKey: secrets.apiKey }) };
+      } catch (error) {
+        // The role was classified by its checks already: the cases left are not run, and the configuration is not marked.
+        if (reference) {
+          await conclude();
+          return;
+        }
+        await recordModelConfigurationErrorAttempt(pool, {
+          providerAttemptId: randomUUID(),
+          verification,
+          attemptNumber,
+          now: input.now(),
+          unavailability: configurationUnavailability(error),
+          message: failureMessage(error),
+        });
+        await finish('configuration_error', null);
+        return;
+      }
+    }
+    const runId = randomUUID();
+    const scenarioId = next.kind === 'run' ? next.scenarioId : `${REFERENCE_RUN_PREFIX}${reference!.caseId}`;
+    await startModelVerificationRun(pool, { runId, verificationId, scenarioId, now: input.now() });
+    const context: RunContext = { input, verification, role, ...prepared, runId, learnerMaterial: reference !== undefined, attemptNumber };
+    const graded = reference ? await referenceRun(context, reference) : { result: await scenarioRun(context, role, scenarioId), reviewerOutcome: null };
+    const { result } = graded;
+    attemptNumber = context.attemptNumber;
+    if (result.kind === 'requeued') return;
+    const now = input.now();
+    if (result.kind === 'stop') {
+      await finishModelVerificationRun(pool, { runId, status: 'unevaluable', eliminatoryFailure: null, failure: result.failure, now });
+      if (!reference) {
+        await finish(result.status, null);
+        return;
+      }
+      // A case the provider refuses (a content filter, a request too long) is unevaluable and never fails the verification; with the
+      // quota exhausted no further case can be graded.
+      await recordReferenceResult(pool, { verificationId, caseId: reference.caseId, category: reference.category,
+        humanOutcome: reference.humanOutcome, reviewerOutcome: null, status: 'unevaluable', now });
+      if (result.status === 'quota_exhausted') {
+        await conclude();
+        return;
+      }
+      continue;
+    }
+    await finishModelVerificationRun(pool, result.kind === 'unevaluable'
+      ? { runId, status: 'unevaluable', eliminatoryFailure: null, failure: result.failure, now }
+      : { runId, status: result.passed ? 'passed' : 'failed', eliminatoryFailure: result.eliminatory, failure: result.failure, now });
+    if (reference && result.kind === 'evaluated') {
+      await recordReferenceResult(pool, { verificationId, caseId: reference.caseId, category: reference.category,
+        humanOutcome: reference.humanOutcome, reviewerOutcome: graded.reviewerOutcome,
+        status: graded.reviewerOutcome === null ? 'invalid_verdict' : 'evaluated', now });
+    }
+  }
+}

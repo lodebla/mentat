@@ -23,6 +23,8 @@ export const LearningSessionSchema = Type.Object(
     startedAt: IsoDateTime,
     activatedAt: IsoDateTime,
     suspendedAt: Type.Optional(IsoDateTime),
+    /** A suspended session's administrations whose outcome concluded after it was suspended: «N esiti da vedere» on its node, until it is resumed. */
+    outcomesToSee: Type.Optional(Type.Array(Uuid, { minItems: 1 })),
     activities: Type.Array(ExerciseViewSchema),
   },
   { additionalProperties: false },
@@ -39,7 +41,7 @@ const PrerequisiteReadinessSchema = Type.Object({
     Type.Literal('needs_check'), Type.Literal('unassessed'), Type.Null(),
   ]),
 }, { additionalProperties: false });
-const NodeAvailabilitySchema = Type.Object({
+export const NodeAvailabilitySchema = Type.Object({
   conceptId: Type.String(),
   availability: Type.Union([Type.Literal('available'), Type.Literal('available_relaxed'), Type.Literal('locked')]),
   /** The engine's recommendation, distinct from access already granted by the learner's choice. */

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { gitCapability } from '../../../packages/instance/src/capabilities';
+import { internalGitHosts, type InternalGitHost } from '../../../packages/instance/src/telemetry';
 import { EgressError, egressRequest, type Dialer, type HostPolicy, type Resolver } from '@mentat/egress';
 import {
   DEFAULT_REPOSITORY_EXCLUSIONS,
@@ -52,6 +53,8 @@ interface ImportRow {
   readonly reference: string | null;
   readonly available_references: RepositoryReference[];
   readonly private: boolean;
+  /** The privacy its producer fixed when the import was accepted (I13). */
+  readonly is_private: boolean;
   readonly status: string;
   readonly username: string | null;
   /** `update` is the learner's «Aggiorna» of the existing source (G17), on the commit it was on when accepted. */
@@ -68,12 +71,6 @@ interface GitTreeRecord {
   readonly type: string;
   readonly objectId: string;
   readonly path: Buffer;
-}
-
-
-interface InternalGitHost {
-  readonly host: string;
-  readonly port: number;
 }
 
 interface BridgeFailure {
@@ -166,21 +163,11 @@ async function runGit(
 }
 
 function parseInternalGitHosts(): InternalGitHost[] {
-  const configured = process.env.MENTAT_GIT_INTERNAL_HOSTS?.split(',').map((value) => value.trim()).filter(Boolean) ?? [];
-  const hosts: InternalGitHost[] = [];
-  for (const value of configured) {
-    let url: URL;
-    try {
-      url = new URL(`https://${value}`);
-    } catch {
-      throw new RepositoryImportFailure('configuration_error', 'La configurazione degli host Git interni non è valida.');
-    }
-    if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
-      throw new RepositoryImportFailure('configuration_error', 'La configurazione degli host Git interni non è valida.');
-    }
-    hosts.push({ host: url.host.toLowerCase(), port: Number(url.port || 443) });
+  try {
+    return internalGitHosts();
+  } catch {
+    throw new RepositoryImportFailure('configuration_error', 'La configurazione degli host Git interni non è valida.');
   }
-  return hosts;
 }
 
 function egressPolicyFor(repositoryUrl: string, allowedInternalHosts: readonly InternalGitHost[]): {
@@ -513,13 +500,17 @@ function shortReference(reference: string): string {
   return reference;
 }
 
+function briefGitLabel(label: string): string {
+  return label.length <= 200 ? label : `${label.slice(0, 199)}…`;
+}
+
 /** G17: why an update cannot follow its reference, in the learner's words; the origin is the host, or the local folder. */
 function missingReferenceMessage(reference: string, url: string, ambiguous: boolean): string {
-  const origin = url.startsWith('local:') ? url : new URL(url).host;
-  if (ambiguous) return `Il riferimento \`${reference}\` indica più branch o tag su \`${origin}\`: scegline uno.`;
-  if (reference.startsWith('refs/heads/')) return `Il branch \`${shortReference(reference)}\` non esiste più su \`${origin}\`.`;
-  if (reference.startsWith('refs/tags/')) return `Il tag \`${shortReference(reference)}\` non esiste più su \`${origin}\`.`;
-  return `Il riferimento \`${reference}\` non esiste su \`${origin}\`.`;
+  const origin = briefGitLabel(url.startsWith('local:') ? url : new URL(url).host);
+  if (ambiguous) return `Il riferimento \`${briefGitLabel(reference)}\` indica più branch o tag su \`${origin}\`: scegline uno.`;
+  if (reference.startsWith('refs/heads/')) return `Il branch \`${briefGitLabel(shortReference(reference))}\` non esiste più su \`${origin}\`.`;
+  if (reference.startsWith('refs/tags/')) return `Il tag \`${briefGitLabel(shortReference(reference))}\` non esiste più su \`${origin}\`.`;
+  return `Il riferimento \`${briefGitLabel(reference)}\` non esiste su \`${origin}\`.`;
 }
 
 function parseTree(output: Buffer): GitTreeRecord[] {
@@ -673,7 +664,7 @@ async function startImportWork(
       return null;
     }
     const importResult = await client.query<ImportRow>(
-      `SELECT i.id, i.account_id, i.project_id, i.command_id, i.work_id, i.url, i.reference, i.available_references, i.status, i.private,
+      `SELECT i.id, i.account_id, i.project_id, i.command_id, i.work_id, i.url, i.reference, i.available_references, i.status, i.private, i.is_private,
               i.purpose, i.previous_commit, i.excluded_paths, i.reapply_exclusions,
               (SELECT username FROM accounts WHERE id = i.account_id) AS username
        FROM repository_imports i WHERE i.work_id = $1 FOR UPDATE`,
@@ -736,6 +727,8 @@ async function finishImportWork(
       'SELECT 1 FROM accounts WHERE id = $1 AND deactivated_at IS NULL FOR SHARE',
       [work.account_id],
     );
+    // The project first, then its work, as «Archivia», «Annulla» and the credential disconnection: never the opposite order.
+    const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [work.project_id, work.account_id]);
     const current = await client.query<ImportWorkRow & { lease_token: string | null }>(
       `SELECT id, account_id, project_id, command_id, status, lease_token FROM work_items WHERE id = $1 FOR UPDATE`,
       [work.id],
@@ -751,7 +744,6 @@ async function finishImportWork(
       await client.query('COMMIT');
       return;
     }
-    const project = await client.query('SELECT 1 FROM projects WHERE id = $1 AND account_id = $2 FOR UPDATE', [work.project_id, work.account_id]);
     if (project.rowCount === 0) {
       await client.query(`UPDATE work_items SET status = 'failed', completed_at = $2, outcome = $3::jsonb WHERE id = $1`, [work.id, outcome.now, JSON.stringify({ status: 'failed', reason: 'project_missing' })]);
       await client.query('COMMIT');
@@ -785,7 +777,7 @@ async function finishImportWork(
           `INSERT INTO repository_sources (id, account_id, project_id, url, ref, current_snapshot_id, created_at, private, is_private)
            VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8)`,
           [sourceId, work.account_id, work.project_id, outcome.source.url, outcome.source.reference, outcome.now, importing.private,
-            importing.private || outcome.source.isPrivate],
+            importing.is_private || importing.private || outcome.source.isPrivate],
         );
       }
       await client.query(
@@ -815,6 +807,9 @@ async function finishImportWork(
         );
       }
       await client.query('UPDATE repository_sources SET current_snapshot_id = $2, ref = $3 WHERE id = $1', [sourceId, snapshotId, outcome.source.reference]);
+      // An unapproved proposal cites the previous copy. Do not let it be approved or link into the new one.
+      await client.query(`UPDATE project_roadmaps SET version=version+1, status='failed', proposal=NULL,
+        issues='[]'::jsonb, failure='repository_changed' WHERE project_id=$1 AND status='proposed'`, [work.project_id]);
       // G17: in the same transaction, under the project lock, the code-linked targets move to a new revision with the new copy.
       if (importing.purpose === 'update' && !importing.reapply_exclusions) {
         renewal = await renewCodeLinkedRevisions(client, { accountId: work.account_id, projectId: work.project_id, now: outcome.now, causedBy: work.command_id });
@@ -823,6 +818,9 @@ async function finishImportWork(
         await client.query(`UPDATE project_roadmaps SET proposal=jsonb_set(proposal, '{concepts}', $2::jsonb),
           version=version+$3 WHERE project_id=$1`, [work.project_id, JSON.stringify(changes.concepts), renewal.effects.length ? 0 : 1]);
       }
+    } else if (outcome.status === 'up_to_date' && outcome.reference) {
+      await client.query('UPDATE repository_sources SET ref=$3 WHERE project_id=$1 AND account_id=$2 AND ref<>$3',
+        [work.project_id, work.account_id, outcome.reference]);
     }
 
     await client.query(
@@ -947,12 +945,12 @@ async function performImport(
     const bridgeFailure = bridge?.failure();
     if (bridgeFailure) throw new RepositoryImportFailure(bridgeFailure.code, bridgeFailure.message, bridgeFailure.redirectUrl);
     const references = parseReferences(remoteRefsOutput);
-    if (references.length === 0 && !requested?.match(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)) {
-      throw new RepositoryImportFailure('no_references', 'Il repository non pubblica branch o tag importabili.');
-    }
     const selected = resolveRequestedReference(requested, references);
     if (importing.purpose === 'update' && requested !== null && (selected.choices || !selected.selected)) {
       return { status: 'reference_missing', references: selected.choices ?? references, message: missingReferenceMessage(requested, importing.url, selected.choices !== undefined) };
+    }
+    if (references.length === 0 && !requested?.match(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/)) {
+      throw new RepositoryImportFailure('no_references', 'Il repository non pubblica branch o tag importabili.');
     }
     if (selected.choices) return { status: 'awaiting_reference', references: selected.choices };
     if (!selected.selected) {
@@ -985,6 +983,9 @@ async function performImport(
       throw new RepositoryImportFailure('repository_unavailable', 'Il commit richiesto non è disponibile.');
     }
     if (importing.reapply_exclusions && commit !== importing.previous_commit) throw missingExclusionsCommit(importing);
+    if (importing.purpose === 'update' && !importing.reapply_exclusions && commit === importing.previous_commit) {
+      return { status: 'up_to_date', reference: fullReference, commit };
+    }
     const tree = await loadRepositoryTree(repositoryDirectory, commit, environment);
     const content = importRepositoryContent(tree, { excludedPaths: importing.excluded_paths ?? DEFAULT_REPOSITORY_EXCLUSIONS });
     if (content.counts.files > maximumRepositoryFiles || content.counts.bytes > maximumRepositoryTextBytes) {
@@ -1096,7 +1097,7 @@ async function processLockedRepositoryImport(
         newCommit: result.commit,
         message: importing.reapply_exclusions
           ? `Esclusioni applicate al commit \`${result.commit.slice(0, 7)}\`.`
-          : `\`${shortReference(result.reference)}\`: da \`${(importing.previous_commit ?? '').slice(0, 7)}\` a \`${result.commit.slice(0, 7)}\``,
+          : `\`${briefGitLabel(shortReference(result.reference))}\`: da \`${(importing.previous_commit ?? '').slice(0, 7)}\` a \`${result.commit.slice(0, 7)}\``,
       } : {}),
       source: {
         // A first import creates the source (a private one is keyed by the project, like its credential); an update reuses it.

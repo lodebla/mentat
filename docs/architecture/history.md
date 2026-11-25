@@ -1,6 +1,6 @@
 ---
 title: Storico ricercabile e domande aperte (T17)
-lastUpdated: 2026-11-22
+lastUpdated: 2026-11-23
 knowledge:
   - observed
 ---
@@ -25,10 +25,26 @@ Le letture non toccano evidenze, progresso, padronanza, memoria o disponibilità
 
 `readConversation` restituisce le ultime 50 voci (`CONVERSATION_PAGE_ENTRIES`) con `olderCursor` (il `seq` della più vecchia) quando ce ne sono di precedenti; lo stesso vale per gli eventi `conversation_updated`. `GET /api/projects/:id/conversation?sessionId&before[&limit]` (SDK `getConversationPage`) legge la pagina precedente. Il contesto del Tutor legge sempre tutto il log (`'all'`).
 
-Una domanda del Tutor (`ask`) è aperta (`open: true` sulla voce) se nessuna voce le risponde e la conversazione è andata oltre: una voce successiva del Tutor la supera, il learner ha scelto «Prossimo nodo», il Tutor ha concluso l’attività, oppure la sessione è stata ripresa dopo di lei o non è più attiva. Il messaggio del learner si collega da solo all'ultima domanda senza risposta; «Rispondi» sceglie esplicitamente una domanda aperta più vecchia. «Rispondi» invia `replyToEntryId`: il server lo accetta solo per una domanda ancora aperta della sessione attiva e lo salva come `reply_to_entry_id`. Nessun promemoria né contatore.
+Una domanda del Tutor (`ask`) è aperta (`open: true` sulla voce) se nessuna voce le risponde e la conversazione è andata oltre: una voce successiva del Tutor la supera, il learner ha scelto «Prossimo nodo», il Tutor ha concluso l’attività, oppure la sessione è stata ripresa dopo di lei o non è più attiva. Un messaggio ordinario si collega da solo all’ultima domanda senza risposta. «Rispondi» e i pulsanti delle opzioni inviano `replyToEntryId`; il server accetta una domanda aperta della sessione attiva o un’opzione valida della domanda corrente. Una scelta non è un comando di cambio nodo, anche se il testo coincide. Nessun promemoria né contatore.
 
 ## Fine attività e scelta del nodo
 
-Il Tutor invia `next` solo con `reason` (`objective_met`, `stuck`, `learner_request`). Il commit del turno pubblica `next_step_proposed` e lo snapshot della conversazione mostra la proposta del turno concluso senza un messaggio fittizio del Tutor. Il codice offre prima la scelta del nodo quando il learner l’ha chiesta direttamente; altrimenti consulta il piano Review globale di oggi, poi offre i nodi raccomandati oppure un breve ripasso facoltativo. Nessuna di queste proposte cambia l’attivazione, le evidenze o le scadenze FSRS.
+Il Tutor invia `next` solo con `reason` (`objective_met`, `stuck`, `learner_request`). Il commit del turno pubblica `next_step_proposed`: la proposta resta nello snapshot e nello stream mentre un turno in coda prepara la risposta, finché non la sostituisce una nuova azione confermata o si riprende la sessione. Il codice offre la scelta del nodo se il learner la chiede direttamente; altrimenti aggiorna il piano Review globale prima di prendere il lock del progetto, poi offre review, nodi raccomandati o un breve ripasso facoltativo. Nessuna proposta cambia l’attivazione, le evidenze o le scadenze FSRS.
 
-«Prossimo nodo» è il comando `next_node` con `expectedActivationVersion` (SDK `nextNode`), registrato una volta come `next_node_requested` e distinto dall’azione del Tutor. Se c’è una prova senza risposta, si mostra la finestra di cambio; «Non lo so» viene registrato soltanto al cambio effettivo di nodo, attraverso `activate_session`. L’apertura di un nodo non raccomandato conserva le concessioni con riserva senza attribuire padronanza.
+«Prossimo nodo» è il comando `next_node` con `expectedActivationVersion` (SDK `nextNode`), registrato una volta come `next_node_requested` e distinto dall’azione del Tutor. Se c’è una prova senza risposta, «Non lo so» viene registrato soltanto al cambio effettivo tramite `activate_session`. Il consenso vale solo nel selettore: annullandolo si conserva la bozza. Se la conferma non riceve risposta, la riprova riusa lo stesso comando. L’apertura di un nodo non raccomandato conserva le concessioni con riserva senza attribuire padronanza.
+
+## I quattro ingressi Roadmap
+
+«Parti da qui» (proposta del pretest), «Studia questo nodo», «Prosegui comunque» (nodo `locked`, `access: 'learner_request'`) e la destinazione scelta dopo «Prossimo nodo» passano tutti da `chooseNode` della dashboard e quindi da un solo `activate_session`: la sessione di studio sospesa del nodo viene ripresa, mai duplicata, e finestra «Non lo so», retry e annunci restano quelli del cambio nodo. Tutti e quattro aprono la vista di studio quando il focus confermato (snapshot o `session_switched`) raggiunge la versione attesa su quel nodo, non alla risposta HTTP; l'esito del cambio resta leggibile nella vista di studio. «Torna all’esercizio» o un rifiuto definitivo del comando (stale, conflitto, altro 4xx) cancellano la richiesta di aprire lo studio; un esito sconosciuto (rete, 5xx) la conserva per il retry con la stessa identità. La vista di studio mostra «Nodo attivo» dallo snapshot.
+
+Una sessione sospesa espone `outcomesToSee`: le somministrazioni la cui prova è registrata dopo la sospensione. Il nodo mostra «● N esiti da vedere» (mappe, lista dei nodi, dettaglio, nome accessibile), senza annunci; alla ripresa il campo sparisce e l’esito resta `arrivedWhileAway`.
+
+## Presentazioni ed esiti degli artefatti
+
+`list_artifacts` offre al Tutor gli artefatti riutilizzabili del nodo nel progetto corrente. Un'azione `artifact` può presentare la coppia `artifactId`/`version` senza nuovo lavoro di generazione. Il server la ricontrolla al commit del turno e collega la voce all'artefatto originale; la versione del contenuto (`artifactVersion` nella vista) è distinta dal cursore delle interazioni.
+
+`record_artifact_interaction` registra la visualizzazione confermata, l'impossibilità di disegnare e la segnalazione. Un artefatto `broken` o `reported` non viene più offerto; il Tutor riceve gli esiti della sessione, mai come evidenza: segnalazioni e mancate visualizzazioni sempre, le altre interazioni (passi, controlli, scelte) solo le ultime 30. La nota della segnalazione è dato pedagogico; il contratto Qualità contiene soltanto conteggi. L'eliminazione mirata toglie anche le copie dell'artefatto nel log di un'altra sessione.
+
+Lo stato di un blocco (passo raggiunto, previsione scelta) appartiene alla sessione in cui è mostrato (`presentation_session_id`, obbligatorio; la migrazione `0045` assegna agli eventi precedenti a T20 la sessione del loro blocco o artefatto, e l'unicità della scelta vale per blocco e sessione): un blocco riusato in un'altra sessione riparte senza scelta e senza passi, la sua previsione si può fare di nuovo, e la scelta fatta altrove non compare né nella vista né nei riepiloghi della sessione originale.
+
+Segnalazioni e guasti seguono la sessione di presentazione: eliminare quella sessione elimina anche la segnalazione e il suo testo, e l'artefatto sorgente torna riutilizzabile. È voluto: dopo l'eliminazione mirata nessun fatto derivato da quella sessione resta, nemmeno come esclusione anonima.

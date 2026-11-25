@@ -1,12 +1,17 @@
 export { fixedClock, systemClock } from './clock';
 export type { Clock } from './clock';
+export { decideExplainAgain } from './explain-again';
+export type { ExplainAgainDecision, ExplainAgainInput, TrialSource } from './explain-again';
 export { orderReviewQueue, planReviewQueue, planWithinBudget } from './budget';
 export type { BudgetCandidate, BudgetPlan, OrderedReviewCandidate, ReviewQueueCandidate } from './budget';
-export { composeReviewPlan, DEFAULT_REVIEW_DURATION_MINUTES, QUICK_REVIEW_SECONDS, REVIEW_PLAN_RULES_VERSION, reviewPlanDay, selectContinuationReview, selectQuickReview } from './review-plan';
-export type { ComposedReviewPlan, ComposeReviewPlanInput, ReviewNeedFact, ReviewPlanCandidate, ReviewPlanItem, ReviewReason, ReviewSelection } from './review-plan';
-export { calculateReturnPlan, RETURN_PLAN_VERSION } from './pause';
+export { composeReviewPlan, conceptPrerequisites, DEFAULT_REVIEW_DURATION_MINUTES, distributeReentryReviews, planDayAfter, QUICK_REVIEW_SECONDS, REENTRY_SAMPLE_SECONDS, reentryDistributionOnDay, REVIEW_PLAN_RULES_VERSION, reviewPlanDay, selectContinuationReview, selectQuickReview } from './review-plan';
+export type { ComposedReviewPlan, ComposeReviewPlanInput, DistributedReview, DistributeReentryReviewsInput, ReentryDistribution, ReentryDistributionDay, ReentryDistributionOnDay, ReentrySampleOutcome, ReviewNeedFact, ReviewPlanCandidate, ReviewPlanItem, ReviewReason, ReviewReentryOrder, ReviewSampleWithoutItem, ReviewSelection } from './review-plan';
+export { reviewConversationScope } from './review-conversation';
+export type { PrerequisiteToRevisit, ReviewConversationInput, ReviewConversationScope } from './review-conversation';
+export { calculateReturnPlan, classifyPause, RETURN_PLAN_VERSION } from './pause';
 export type {
   CalculateReturnPlanInput,
+  PauseState,
   ReturnPlanDecision,
   ReturnPlanTargetReason,
 } from './pause';
@@ -95,7 +100,7 @@ export { attachmentPlaceholder, planCompaction, renderSummaryText, summaryProse 
 export type { CompactionEntry, RelevanceNote, SummaryAttachment, SummaryAttachmentStatus, SummaryKind } from './context-summary';
 export { historyExcerpt, searchTerms } from './history-search';
 export { compareRepositoryCodeRef, validateRepositoryCodeRef } from './repository-references';
-export type { CodeRef, CodeRefComparison, CodeRefValidation } from './repository-references';
+export type { CodeRef, CodeRefComparison, CodeRefValidation, RepositoryReferenceSnapshot } from './repository-references';
 export { calculateRoadmapPatch, performanceConcepts, renewCodeLinkedTargets, validateRoadmap } from './roadmap';
 export { layoutRoadmapMap } from './roadmap-map';
 export type { MapConcept } from './roadmap-map';
@@ -133,9 +138,13 @@ export {
   convertCriteriaToOutcome,
   evaluateReviewerVerdict,
   normalizeCitation,
+  outcomeOfCriteria,
   scoreClosedAnswer,
+  scoreReviewerVerdict,
   validateExerciseItem,
 } from './exercises';
+export { labelReferenceCase, missingReferenceCategories, REFERENCE_CATEGORIES } from './reference-cases';
+export type { ReferenceCategory, ReferenceLabelInput, ReferenceLabelResult } from './reference-cases';
 export type {
   ClosedAnswer,
   ClosedCorrectionDetail,
@@ -149,6 +158,7 @@ export type {
   ReviewerEvaluationResult,
   ReviewerFlag,
   ReviewerVerdict,
+  ReviewerVerdictScore,
 } from './exercises';
 export { retirementsForRoadmapEffects } from './item-retirement';
 export type { ItemRetirementReason, RetirablePoolItem, RevisionRetirement } from './item-retirement';
@@ -202,6 +212,7 @@ export type {
 export {
   deriveRecallRating,
   getInitialMemorySchedulerPolicy,
+  uncountedMemoryObservation,
   reconstructMemory,
   FSRS_ALGORITHM_VERSION,
   FSRS_LIBRARY_VERSION,
@@ -257,27 +268,39 @@ export type {
   TutorTurnMode,
   TutorTurnState,
 } from './tutor-turn';
-export { isExplicitNextNodeRequest, recommendedNextNodes } from './tutor-next';
-export { decideReminder, DEFAULT_REMINDER_LIMITS } from './reminders';
-export type { ReminderChannel, ReminderDecision, ReminderInput, ReminderLimits } from './reminders';
+export { isExplicitNextNodeRequest, isExplicitSessionChangeRequest, recommendedNextNodes } from './tutor-next';
+export { decideReminder, DEFAULT_REMINDER_LIMITS, reminderMessage, returnPlanSentence } from './reminders';
+export type { ReminderChannel, ReminderDecision, ReminderInput, ReminderLimits, ReminderMessageInput } from './reminders';
 export { aggregateCosts, costOfInvocation } from './invocation-cost';
 export type { CatalogPrice, CostAggregate, CostProvenance, InvocationCost, InvocationCostInput, TokenUsage } from './invocation-cost';
 export { memoryChronology, RETENTION_WINDOWS } from './retention';
 export type { MemoryEvidence, MemoryStep, RetentionCounts, RetentionWindowBounds } from './retention';
-export { calculateProgressReading, MEASURE_DEFINITIONS, UnsupportedPeriodError } from './progress-reading';
-export type { Measure, MeasureContext, MeasureDeclaration, MeasureDefinition, ProgressReading, ProgressReadingInput, ReadingObservation, RecallObservation, RetentionWindowReading } from './progress-reading';
+export { calculateProgressReading, MEASURE_DEFINITIONS, roadmapHistory, UnsupportedPeriodError } from './progress-reading';
+export type { Measure, MeasureContext, MeasureDeclaration, MeasureDefinition, ProgressReading, ProgressReadingInput, ReadingObservation, RecallObservation, RetentionWindowReading, VersionInForce } from './progress-reading';
 export { eloRatingStatus, explainEloAdministration } from './elo-explanation';
 export { explainSelection, normalizeStoredSelection } from './selection-explanation';
 export type { SelectionExplainable, SelectionExplanation, SelectionStep, SelectionStepKind } from './selection-explanation';
 export type { EloAdministrationFact, EloAdministrationRow, EloAdministrationState, EloRatingStatus, EloUpdateView } from './elo-explanation';
-export { costOfRecordedCall, summariseProjectCosts } from './session-costs';
-export type { CallCostView, CallTokens, CostAccessMode, CostBreakdown, ModelUse, ProjectCosts, RecordedCall, RoleCost, SessionCost, TokenTotals } from './session-costs';
+export { costOfRecordedCall, summariseCalls, summariseProjectCosts } from './session-costs';
+export type { CallCostView, CallTokens, CostAccessMode, CostBreakdown, CostTotals, ModelUse, ProjectCosts, RecordedCall, RoleCost, SessionCost, TokenTotals } from './session-costs';
 export { poolSignal } from './pool-signals';
 export type { PoolItemObservation, PoolSignal, PoolSignalThresholds } from './pool-signals';
 export { calibrationCaseOf, compareEloPredictions, DEFAULT_MIN_CALIBRATION_SAMPLE, ELO_CALIBRATION_VERSION } from './elo-calibration';
 export type { CalibrationBand, CalibrationCase, CalibrationGroup, CalibrationReport } from './elo-calibration';
-export { measureNeedCoverage, measurePlanAdherence, measureReturn, REVIEW_ADHERENCE_VERSION } from './review-adherence';
-export type { AdherenceReading, CoverageReading, HistoricalPlanDay, Rate, ReturnReading, ReviewNeed } from './review-adherence';
+export { calculateReviewReading, measureNeedCoverage, measurePlanAdherence, measureReturn, memoryDueEpisodes, REVIEW_READING_DEFINITIONS, reviewNeeds } from './review-adherence';
+export type { CheckObservation, CoverageReading, DueEpisode, HistoricalPlanDay, ReturnReading, ReviewMeasure, ReviewNeed, ReviewPlanDayReading, ReviewReading } from './review-adherence';
 export { diagnosticMeasurement, DiagnosticMeasurementSchema } from './diagnostics';
 export type { DiagnosticMeasurement } from './diagnostics';
 export { TECHNICAL_RETENTION_MS } from './technical-retention';
+export { artifactCheckOf, operationalCode, summariseLatency } from './operations';
+export type { ArtifactCheckReading, LatencySummary } from './operations';
+export { compareEasyRecall, EASY_RECALL_COMPARISON_VERSION, TESTER_MEMORY_LABELS } from './easy-recall';
+export type { EasyRecallAnswer, EasyRecallComparison, EasyRecallExclusion, EasyRecallGroup, EasyRecallInterval, EasyRecallObservation } from './easy-recall';
+export { artifactValidity, codeReferenceText, codeReferenceValidities, evaluationFailureKind } from './personal-dashboard';
+export type { ArtifactValidity, CodeReference, CodeReferenceValidity, EndingInvocation, EvaluationFailureKind, ReferenceChange } from './personal-dashboard';
+export { isMinorBirthYear, telemetryConsent } from './telemetry-consent';
+export type { TelemetryConsent, TelemetryConsentInput, TelemetryDecisionState } from './telemetry-consent';
+export { minimizePersonalData, minimizePersonalDataIn } from './personal-data';
+export type { PersonalDataOptions } from './personal-data';
+export { QUALITY_RECORD_KINDS, integerRevision, qualityReport } from './quality-telemetry';
+export type { QualityFact, QualityItem, QualityRecord, QualityRecordKind, QualityReport, QualityReportInput, QualityTarget } from './quality-telemetry';

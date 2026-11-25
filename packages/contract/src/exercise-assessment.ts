@@ -235,6 +235,16 @@ export const ExerciseViewSchema = Type.Union([
         contestedAt: IsoDateTime,
         reason: Type.Union([Type.String(), Type.Null()]),
         message: Type.Literal(EXERCISE_CONTESTED_MESSAGE),
+        /**
+         * Where the case stands in the Reviewer's reference queue (I15): it waits for an independent human evaluation and is never an
+         * expected verdict by itself. Absent from facts saved before I15.
+         */
+        referenceStatus: Type.Optional(Type.Union([
+          Type.Literal('awaiting_human_review'),
+          Type.Literal('labeled'),
+          Type.Literal('validated'),
+          Type.Literal('excluded'),
+        ])),
       }, { additionalProperties: false })),
       solution: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
       memory: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
@@ -254,6 +264,8 @@ export const ExerciseViewSchema = Type.Union([
           closedScorerVersion: Type.Optional(Type.Union([Type.String(), Type.Null()])),
           reviewerVersion: Type.Optional(Type.Union([Type.String(), Type.Null()])),
           afterClarification: Type.Optional(Type.Boolean()),
+          /** The repository copy shown with the administration: the evidence stays bound to it after an update (absent without a copy). */
+          snapshotId: Type.Optional(Type.String({ minLength: 1 })),
           /** The outcome in words, never colour alone; «Non lo so» is never called «Errata». */
           label: Type.Optional(Type.String()),
           note: Type.Optional(Type.String()),

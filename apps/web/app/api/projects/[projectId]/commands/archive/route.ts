@@ -6,7 +6,7 @@ import {
   type ProjectArchiveResponse,
   type ProjectSnapshot,
 } from '@mentat/contract';
-import { appendProjectEvent, canonicalJson, recordObjectLifecycleTransition } from '@mentat/db';
+import { appendProjectEvent, canonicalJson, invalidateWorkOfArchivedProject, recordObjectLifecycleTransition } from '@mentat/db';
 import { authenticatedSession } from '../../../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../../../src/lib/http';
 import { getRuntime } from '../../../../../../src/lib/runtime';
@@ -103,6 +103,8 @@ export async function POST(
 
     let sequence: number;
     if (transition.changed) {
+      // R14: the work still in progress is closed with the archive; its late results are discarded wherever they arrive.
+      await invalidateWorkOfArchivedProject(client, projectId, now);
       const nextSequence = await client.query<{ seq: number }>(
         'SELECT COALESCE(max(seq), 0)::int + 1 AS seq FROM project_events WHERE project_id = $1',
         [projectId],

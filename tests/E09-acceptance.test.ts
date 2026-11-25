@@ -292,6 +292,8 @@ describe('E09 acceptance: an open answer is judged by an independent reviewer an
 
   it('refuses an unsuitable reviewer without sending a learner invocation or selecting another judge', async () => {
     const configuration = (await client.listModelConfigurations()).find(({ role }) => role === 'reviewer')!;
+    // T23: the Reviewer is verified by its scenario suite; a call to a tool it was not offered is an eliminatory miss.
+    reviewerSteps = ['wrong_tool'];
     const verification = await client.verifyModel({ role: 'reviewer', modelConfigId: configuration.modelConfigId, approved: true });
     await eventually(() => client.getModelVerification(verification.verificationId), (view) => view.status === 'unsuitable', 'Reviewer was not marked unsuitable.');
     const start = reviewerInputs.length;

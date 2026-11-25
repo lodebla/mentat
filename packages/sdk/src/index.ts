@@ -3,6 +3,34 @@ import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import {
   InstanceCapabilitiesSchema,
   type InstanceCapabilities,
+  AdminDiagnosticsSchema,
+  type AdminDiagnostics,
+  ReminderPreferencesReceiptSchema,
+  type ReminderPreferencesReceipt,
+  ReminderPreferencesViewSchema,
+  type ReminderPreferencesView,
+  SetReminderPreferencesRequestSchema,
+  type SetReminderPreferencesRequest,
+  ReturnPlanViewSchema,
+  type ReturnPlanView,
+  SaveReturnPlanRequestSchema,
+  type SaveReturnPlanRequest,
+  DeclineReturnPlanRequestSchema,
+  type DeclineReturnPlanRequest,
+  ReturnPlanReceiptSchema,
+  type ReturnPlanReceipt,
+  PresentReturnPlanRequestSchema,
+  type PresentReturnPlanRequest,
+  ReturnPlanPresentationReceiptSchema,
+  type ReturnPlanPresentationReceipt,
+  PushConfigurationSchema,
+  type PushConfiguration,
+  PushSubscriptionReceiptSchema,
+  type PushSubscriptionReceipt,
+  SetPushSubscriptionRequestSchema,
+  type SetPushSubscriptionRequest,
+  StudyActivityViewSchema,
+  type StudyActivityView,
   AcceptedReceiptSchema,
   ArchiveProjectRequestSchema,
   ClientOutdatedEventSchema,
@@ -35,6 +63,8 @@ import {
   ApplyRepositoryExclusionsRequestSchema,
   ImportRepositoryRequestSchema,
   UpdateRepositoryRequestSchema,
+  RefreshArtifactDataRequestSchema,
+  ArtifactVersionSchema,
   CreateLearnMentatProjectRequestSchema,
   LearnMentatStatusSchema,
   LocalRepositoryListSchema,
@@ -56,6 +86,8 @@ import {
   RecordArtifactInteractionRequestSchema,
   RecordArtifactInteractionReceiptSchema,
   type RecordArtifactInteractionRequest,
+  type RefreshArtifactDataRequest,
+  type ArtifactVersion,
   type RecordArtifactInteractionReceipt,
   type StopTutorRequest,
   type StopTutorReceipt,
@@ -75,6 +107,12 @@ import {
   ModelVerificationReceiptSchema,
   ModelVerificationSnapshotSchema,
   TelemetryPreferencesSchema,
+  TelemetrySentViewSchema,
+  RequestTelemetryDeletionRequestSchema,
+  TelemetryDeletionReceiptSchema,
+  type TelemetrySentView,
+  type RequestTelemetryDeletionRequest,
+  type TelemetryDeletionReceipt,
   type ImportRepositoryRequest,
   type UpdateRepositoryRequest,
   type CreateLearnMentatProjectRequest,
@@ -85,6 +123,7 @@ import {
   ProviderDisclosureListSchema,
   AcknowledgeProviderDisclosureRequestSchema,
   ProjectArchiveResponseSchema,
+  ProjectArchiveImpactSchema,
   type CommandError,
   type ArchiveProjectRequest,
   type AdminAccountUpdateRequest,
@@ -131,6 +170,8 @@ import {
   type SetTesterViewStateRequest,
   type TesterEloCalibrationView,
   type TesterPoolDiagnosticsView,
+  type TesterOperationsView,
+  type TesterMemoryView,
   type TesterEloView,
   type TesterSelection,
   type TesterSelectionsView,
@@ -144,6 +185,7 @@ import {
   type ClosedEvent,
   type ClientOutdatedEvent,
   type ProjectArchiveResponse,
+  type ProjectArchiveImpact,
   type ManagedRegistrationRequest,
   type ModelConfigurationList,
   type ModelConfigurationReceipt,
@@ -168,6 +210,8 @@ import {
   ExerciseViewSchema,
   TesterEloCalibrationViewSchema,
   TesterPoolDiagnosticsViewSchema,
+  TesterOperationsViewSchema,
+  TesterMemoryViewSchema,
   TesterEloViewSchema,
   TesterSelectionSchema,
   TesterSelectionsViewSchema,
@@ -461,6 +505,17 @@ export class MentatClient {
     );
   }
 
+  /** I16 «Dati inviati»: what was sent, prepared or never sent, and the deletion requests with their actual state. */
+  async getTelemetrySent(): Promise<TelemetrySentView> {
+    return this.request('/api/telemetry/sent', { method: 'GET' }, TelemetrySentViewSchema);
+  }
+
+  /** I16: asks the removal of the telemetry copies of the account, once per commandId; the originals of the product stay. */
+  async requestTelemetryDeletion(input: RequestTelemetryDeletionRequest): Promise<TelemetryDeletionReceipt> {
+    if (!Value.Check(RequestTelemetryDeletionRequestSchema, input)) throw new TypeError('Invalid telemetry deletion command.');
+    return this.request('/api/commands/request_telemetry_deletion', { method: 'POST', body: JSON.stringify(input) }, TelemetryDeletionReceiptSchema);
+  }
+
 
   async createProject(input: CreateProjectRequest): Promise<AcceptedReceipt> {
     if (!Value.Check(CreateProjectRequestSchema, input)) {
@@ -568,6 +623,10 @@ export class MentatClient {
       { method: 'POST', body: JSON.stringify(input) },
       ProjectArchiveResponseSchema,
     );
+  }
+  /** The single informed confirmation shown before «Archivia». */
+  async getProjectArchiveImpact(projectId: string): Promise<ProjectArchiveImpact> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/archive-impact`, { method: 'GET' }, ProjectArchiveImpactSchema);
   }
   async listLocalRepositories(): Promise<{ repositories: string[] }> {
     return this.request('/api/repositories/local', { method: 'GET' }, LocalRepositoryListSchema);
@@ -693,6 +752,22 @@ export class MentatClient {
       RecordArtifactInteractionReceiptSchema,
     );
   }
+  /** «Aggiorna dati»: `accepted`; the outcome arrives in the chart's `refresh` through the project stream. */
+  async refreshArtifactData(projectId: string, input: RefreshArtifactDataRequest): Promise<AcceptedReceipt> {
+    if (!Value.Check(RefreshArtifactDataRequestSchema, input)) throw new TypeError('Invalid chart data refresh command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/refresh_artifact_data`,
+      { method: 'POST', body: JSON.stringify(input) },
+      AcceptedReceiptSchema,
+    );
+  }
+  async getArtifactVersion(projectId: string, artifactId: string, version: number): Promise<ArtifactVersion> {
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(artifactId)}/versions/${version}`,
+      { method: 'GET' },
+      ArtifactVersionSchema,
+    );
+  }
   async startTutor(projectId: string, input: StartTutorRequest): Promise<AcceptedReceipt> {
     if (!Value.Check(StartTutorRequestSchema, input)) throw new TypeError('Invalid tutor start command.');
     return this.request(
@@ -726,6 +801,16 @@ export class MentatClient {
   /** Tester view of the owner (enabled and on): the pool's items with signals and sizes, retirements and lineage, failed replacements, targets under review. Starts nothing. Refused otherwise. */
   async getTesterPoolDiagnostics(projectId: string): Promise<TesterPoolDiagnosticsView> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/pool-diagnostics`, { method: 'GET' }, TesterPoolDiagnosticsViewSchema);
+  }
+
+  /** Tester view of the owner (enabled and on): waits, jobs, evaluation cycles and invocations, Tutor corrections, artifact checks and technical problems. Metadata only; refused otherwise. */
+  async getTesterOperations(projectId: string): Promise<TesterOperationsView> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/operations`, { method: 'GET' }, TesterOperationsViewSchema);
+  }
+
+  /** Tester view of the owner (enabled and on): FSRS memory, snapshots and review plan per target, three difficulties per answer, recall of fast and easy answers. Refused otherwise. */
+  async getTesterMemory(projectId: string): Promise<TesterMemoryView> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/memory`, { method: 'GET' }, TesterMemoryViewSchema);
   }
 
   /** Tester view of the owner (enabled and on): Elo per target and administration. Refused otherwise. */
@@ -816,6 +901,61 @@ export class MentatClient {
   async setReviewDuration(input: SetReviewDurationRequest): Promise<LearnerCommandReceipt> {
     if (!Value.Check(SetReviewDurationRequestSchema, input)) throw new TypeError('Invalid set-review-duration command.');
     return this.request('/api/commands/set_review_duration', { method: 'POST', body: JSON.stringify(input) }, LearnerCommandReceiptSchema);
+  }
+
+  /** V06: the last effective study activity and the pause measured from it. */
+  async getStudyActivity(): Promise<StudyActivityView> {
+    return this.request('/api/account/study-activity', { method: 'GET' }, StudyActivityViewSchema);
+  }
+
+  /** V06: the optional review reminder, the channels offered and the state of the deliveries. */
+  async getReminderPreferences(): Promise<ReminderPreferencesView> {
+    return this.request('/api/account/reminder-preferences', { method: 'GET' }, ReminderPreferencesViewSchema);
+  }
+
+  /** V06: explicit opt-in, hour, single channel and time zone of the review reminder. */
+  async setReminderPreferences(input: SetReminderPreferencesRequest): Promise<ReminderPreferencesReceipt> {
+    if (!Value.Check(SetReminderPreferencesRequestSchema, input)) throw new TypeError('Invalid set-reminder-preferences command.');
+    return this.request('/api/commands/set_reminder_preferences', { method: 'POST', body: JSON.stringify(input) }, ReminderPreferencesReceiptSchema);
+  }
+
+  /** V10: whether the «se… allora» box is due, the learner's choice and the saved plan. */
+  async getReturnPlan(): Promise<ReturnPlanView> {
+    return this.request('/api/account/return-plan', { method: 'GET' }, ReturnPlanViewSchema);
+  }
+
+  /** V10 «Salva»: the plan and, with «Ricordamelo alle», the reminder, all or nothing; also «Modifica» from «Oggi» and the settings. */
+  async saveReturnPlan(input: SaveReturnPlanRequest): Promise<ReturnPlanReceipt> {
+    if (!Value.Check(SaveReturnPlanRequestSchema, input)) throw new TypeError('Invalid save-return-plan command.');
+    return this.request('/api/commands/save_return_plan', { method: 'POST', body: JSON.stringify(input) }, ReturnPlanReceiptSchema);
+  }
+
+  /** V10 «Non ora»: no plan, and the question does not come back. */
+  async declineReturnPlan(input: DeclineReturnPlanRequest): Promise<ReturnPlanReceipt> {
+    if (!Value.Check(DeclineReturnPlanRequestSchema, input)) throw new TypeError('Invalid decline-return-plan command.');
+    return this.request('/api/commands/decline_return_plan', { method: 'POST', body: JSON.stringify(input) }, ReturnPlanReceiptSchema);
+  }
+
+  /** V10: the box is on screen; records its one presentation. */
+  async presentReturnPlan(input: PresentReturnPlanRequest): Promise<ReturnPlanPresentationReceipt> {
+    if (!Value.Check(PresentReturnPlanRequestSchema, input)) throw new TypeError('Invalid present-return-plan command.');
+    return this.request('/api/commands/present_return_plan', { method: 'POST', body: JSON.stringify(input) }, ReturnPlanPresentationReceiptSchema);
+  }
+
+  /** V08: whether this instance delivers push reminders, and the VAPID key a browser subscribes with. */
+  async getPushConfiguration(): Promise<PushConfiguration> {
+    return this.request('/api/push/configuration', { method: 'GET' }, PushConfigurationSchema);
+  }
+
+  /** V08: the browser permission and the learner's own push subscription, or `subscription: null` to remove it. */
+  async setPushSubscription(input: SetPushSubscriptionRequest): Promise<PushSubscriptionReceipt> {
+    if (!Value.Check(SetPushSubscriptionRequestSchema, input)) throw new TypeError('Invalid set-push-subscription command.');
+    return this.request('/api/commands/set_push_subscription', { method: 'POST', body: JSON.stringify(input) }, PushSubscriptionReceiptSchema);
+  }
+
+  /** V06 Diagnostica: the optional services of the instance (administrator only). */
+  async getAdminDiagnostics(): Promise<AdminDiagnostics> {
+    return this.request('/api/admin/diagnostics', { method: 'GET' }, AdminDiagnosticsSchema);
   }
 
   /** V03: starts, or reopens, today's review of the project. */

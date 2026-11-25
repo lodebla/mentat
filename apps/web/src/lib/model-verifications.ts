@@ -14,12 +14,14 @@ import {
   getModelConfiguration,
   getModelVerification,
   listActiveModelConfigurations,
+  listModelVerificationRuns,
+  listReferenceResults,
   listProviderAttempts,
   modelVerificationQueue,
   saveModelConfiguration,
   enqueueModelVerification,
 } from '@mentat/db';
-import { createImmutableModelConfiguration, modelVerificationSnapshot } from '@mentat/llm';
+import { configurationVerificationView, createImmutableModelConfiguration, declaredVerificationConsumption, modelVerificationSnapshot } from '@mentat/llm';
 import type { WebRuntime } from './runtime';
 
 interface InstanceCredentialMetadata {
@@ -104,6 +106,7 @@ export async function listProviderModelConfigurations(runtime: WebRuntime): Prom
     model: configuration.model,
     parameters: configuration.parameters as ModelConfigurationList[number]['parameters'],
     verificationStatus: configuration.verificationStatus as ModelConfigurationList[number]['verificationStatus'],
+    ...configurationVerificationView(configuration.role as ModelConfigurationList[number]['role'], configuration.verificationStatus, configuration.verificationOutcome),
     createdAt: configuration.createdAt.toISOString(),
   }));
 }
@@ -140,8 +143,9 @@ export async function approveProviderModelVerification(
   const verificationId = randomUUID();
   const workId = randomUUID();
   const cycleId = randomUUID();
+  let referenceCases: number | null;
   try {
-    await createModelVerification(runtime.database.pool, {
+    ({ referenceCases } = await createModelVerification(runtime.database.pool, {
       verificationId,
       workId,
       cycleId,
@@ -151,7 +155,7 @@ export async function approveProviderModelVerification(
       configuration,
       approvedAt: now,
       acceptedAt: now,
-    });
+    }));
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code === '23505') {
       throw new ModelRequestError('verification_active', 'A verification for this role is already queued or running.', 409);
@@ -179,6 +183,7 @@ export async function approveProviderModelVerification(
     modelConfigId: configuration.modelConfigId,
     ...(request.projectId ? { projectId: request.projectId } : {}),
     acceptedAt: now.toISOString(),
+    declaredConsumption: declaredVerificationConsumption(request.role as ModelVerificationReceipt['role'], referenceCases),
   };
 }
 
@@ -186,5 +191,6 @@ export async function getProviderModelVerification(runtime: WebRuntime, verifica
   const verification = await getModelVerification(runtime.database.pool, verificationId);
   if (!verification) throw new ModelRequestError('verification_missing', 'Model verification was not found.', 404);
   const attempts = await listProviderAttempts(runtime.database.pool, verificationId);
-  return modelVerificationSnapshot(verification, attempts);
+  return modelVerificationSnapshot(verification, attempts, await listModelVerificationRuns(runtime.database.pool, verificationId),
+    await listReferenceResults(runtime.database.pool, verificationId));
 }

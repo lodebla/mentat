@@ -22,6 +22,10 @@ describe('provider verification contracts', () => {
       model: 'local-test-model',
       parameters: { reasoningEffort: 'high' },
       verificationStatus: 'experimental',
+      reverificationRequired: true,
+      warning: 'Configurazione mai verificata.',
+      blockedReason: null,
+      failedScenarios: [],
       createdAt: '2026-01-02T03:04:05.000Z',
     };
 
@@ -78,6 +82,7 @@ describe('provider verification contracts', () => {
       modelConfigId,
       projectId: uuid,
       acceptedAt: '2026-01-02T03:04:05.000Z',
+      declaredConsumption: { scenarios: 5, runsPerScenario: 3, maxInvocations: 30 },
     };
     expect(Value.Check(ModelVerificationReceiptSchema, receipt)).toBe(true);
     expect(Value.Check(ModelVerificationReceiptSchema, { ...receipt, result: 'passed' })).toBe(false);
@@ -117,6 +122,12 @@ describe('provider verification contracts', () => {
         cost: { usd: null, provenance: 'unknown' },
       }],
       outcome: null,
+      classification: null,
+      blockedReason: null,
+      failedScenarios: [],
+      scenarios: [{ scenarioId: 'correct', eliminatory: false, passedRuns: 1, failedRuns: 0, unevaluableRuns: 1 }],
+      referenceSet: null,
+      referenceResults: null,
       interruptedResponse: {
         workId: uuid,
         text: 'Persisted partial response',

@@ -8,21 +8,21 @@ import {
   getModelConfiguration,
   getModelVerification,
   listActiveModelConfigurations,
+  listModelVerificationRuns,
+  listReferenceResults,
   listProviderAttempts,
   modelVerificationQueue,
   saveModelConfiguration,
   enqueueModelVerification,
 } from '@mentat/db';
-import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type ModelVerificationReceipt } from '@mentat/contract';
-import { createImmutableModelConfiguration, modelVerificationSnapshot } from '@mentat/llm';
-import { fixedClock, systemClock } from '@mentat/engine';
+import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type ModelVerificationReceipt, type ProviderRole } from '@mentat/contract';
+import { configurationVerificationView, createImmutableModelConfiguration, declaredVerificationConsumption, modelVerificationSnapshot } from '@mentat/llm';
+import { instanceClock } from '../../../packages/instance/src/clock';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { createDatabase } from '@mentat/db';
 
 function now(): Date {
-  return process.env.MENTAT_TEST_MODE === '1' && process.env.MENTAT_TEST_NOW
-    ? fixedClock(new Date(process.env.MENTAT_TEST_NOW)).now()
-    : systemClock.now();
+  return instanceClock().now();
 }
 
 function assertConfiguration(input: unknown): asserts input is ModelConfigurationRequest {
@@ -71,6 +71,7 @@ async function listModels(): Promise<void> {
       model: configuration.model,
       parameters: configuration.parameters,
       verificationStatus: configuration.verificationStatus,
+      ...configurationVerificationView(configuration.role as ProviderRole, configuration.verificationStatus, configuration.verificationOutcome),
       createdAt: configuration.createdAt.toISOString(),
     }))));
   });
@@ -114,8 +115,9 @@ async function verifyModel(role?: string, modelConfigId?: string): Promise<void>
     for (const configuration of configurations) {
       const verificationId = randomUUID();
       const workId = randomUUID();
+      let referenceCases: number | null;
       try {
-        await createModelVerification(pool, {
+        ({ referenceCases } = await createModelVerification(pool, {
           verificationId,
           workId,
           cycleId: randomUUID(),
@@ -125,7 +127,7 @@ async function verifyModel(role?: string, modelConfigId?: string): Promise<void>
           configuration,
           approvedAt: acceptedAt,
           acceptedAt,
-        });
+        }));
       } catch (error) {
         if (error && typeof error === 'object' && 'code' in error && error.code === '23505') {
           throw new Error(`A verification for ${configuration.role} is already queued or running.`);
@@ -139,6 +141,7 @@ async function verifyModel(role?: string, modelConfigId?: string): Promise<void>
         role: configuration.role as ModelVerificationReceipt['role'],
         modelConfigId: configuration.modelConfigId,
         acceptedAt: acceptedAt.toISOString(),
+        declaredConsumption: declaredVerificationConsumption(configuration.role as ProviderRole, referenceCases),
       });
     }
 
@@ -166,7 +169,8 @@ async function showStatus(verificationId: string): Promise<void> {
   await withDatabase(async (pool) => {
     const verification = await getModelVerification(pool, verificationId);
     if (!verification) throw new Error('Model verification was not found.');
-    console.log(JSON.stringify(modelVerificationSnapshot(verification, await listProviderAttempts(pool, verificationId))));
+    console.log(JSON.stringify(modelVerificationSnapshot(verification, await listProviderAttempts(pool, verificationId), await listModelVerificationRuns(pool, verificationId),
+      await listReferenceResults(pool, verificationId))));
   });
 }
 
