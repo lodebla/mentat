@@ -268,8 +268,10 @@ describe('I19 acceptance: memoria e piano distinti nella vista tester, tre diffi
     await answer(projectId, first.s1!, true, 'easy');
     const memoryDay0 = await memoryOf(projectId);
 
-    // No `Easy`: a pass declared easy and one declared effortful at the same instant leave the same FSRS memory.
-    expect(entryOf(memoryDay0, 'f1').memory).toEqual(entryOf(memoryDay0, 'o1').memory);
+    // No `Easy`: a pass declared easy and one declared effortful at the same instant leave the same FSRS memory (all but the target's identity:
+    // its id, the card id FSRS takes from it, the evidences it rests on).
+    const fsrsOnly = (memory: Memory) => ({ ...memory, targetId: null, supportEvidenceIds: null, card: { ...(memory.card as Record<string, unknown>), cardId: null } });
+    expect(fsrsOnly(entryOf(memoryDay0, 'f1').memory)).toEqual(fsrsOnly(entryOf(memoryDay0, 'o1').memory));
     expect(JSON.stringify(await historyOf(projectId))).not.toMatch(/"rating":\s*("Easy"|4)\b/);
 
     // Three difficulties, three labels, three values from three sources.
