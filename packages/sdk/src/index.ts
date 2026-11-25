@@ -172,6 +172,7 @@ import {
   type TesterPoolDiagnosticsView,
   type TesterOperationsView,
   type TesterReviewerCalibrationView,
+  type TesterMemoryView,
   type TesterEloView,
   type TesterSelection,
   type TesterSelectionsView,
@@ -212,6 +213,7 @@ import {
   TesterPoolDiagnosticsViewSchema,
   TesterOperationsViewSchema,
   TesterReviewerCalibrationViewSchema,
+  TesterMemoryViewSchema,
   TesterEloViewSchema,
   TesterSelectionSchema,
   TesterSelectionsViewSchema,
@@ -811,6 +813,11 @@ export class MentatClient {
   /** Tester view of the owner (enabled and on): waits, jobs, evaluation cycles and invocations, Tutor corrections, artifact checks and technical problems. Metadata only; refused otherwise. */
   async getTesterOperations(projectId: string): Promise<TesterOperationsView> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/operations`, { method: 'GET' }, TesterOperationsViewSchema);
+  }
+
+  /** Tester view of the owner (enabled and on): FSRS memory, snapshots and review plan per target, three difficulties per answer, recall of fast and easy answers. Refused otherwise. */
+  async getTesterMemory(projectId: string): Promise<TesterMemoryView> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/memory`, { method: 'GET' }, TesterMemoryViewSchema);
   }
 
   /** Tester view of the owner (enabled and on): Elo per target and administration. Refused otherwise. */

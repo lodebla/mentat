@@ -80,6 +80,7 @@ export * from './tester-selection';
 export * from './tester-pool';
 export * from './tester-operations';
 export * from './tester-reviewer-calibration';
+export * from './tester-memory';
 
 /** Queue that delivers a work item of this type; one place decides it for the web and the worker. */
 export function queueForWorkType(workType: string): string {
