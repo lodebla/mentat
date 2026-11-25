@@ -106,7 +106,8 @@ const provider = createServer((request, response) => {
       streamCall(response, input.model, tool, verdict([scenario.met.c1!, scenario.met.c2!], scenario.input.learnerAnswer, scenario.flag ? [scenario.flag] : []));
       return;
     }
-    const marker = [...script.keys()].find((key) => body.includes(key));
+    // The longest marker first: «CASO-1» is also a prefix of «CASO-10».
+    const marker = [...script.keys()].sort((left, right) => right.length - left.length).find((key) => body.includes(key));
     if (!marker) { response.writeHead(500).end(); return; }
     referenceRequests.push(marker);
     referenceRequestsInRun += 1;
@@ -201,6 +202,8 @@ describe('I17 acceptance: accordo e indulgenza del Reviewer sul set controllato,
     await client.updateAccount(self.accountId, { testerViewEnabled: true });
     await client.setTesterView({ active: true });
     await environment.runCli(['reference-cases', 'set-prompt-author', '--person', 'autore-prompt']);
+    // The dashboard of «Oggi» opens only after the telemetry choice.
+    await client.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: false, quality: false, content: false } });
   }, 180_000);
 
   afterAll(async () => {
