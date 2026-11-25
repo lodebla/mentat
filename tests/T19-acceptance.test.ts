@@ -93,6 +93,9 @@ const tutorScript: ScriptedCall[] = [];
 let evaluationBarrier: Promise<void> | undefined;
 let releaseEvaluation: (() => void) | undefined;
 let reviewerBlocked = false;
+/** Holds a Tutor turn while it runs: a message the learner sends then is queued behind the exercise the turn administers. */
+let tutorGate: Promise<void> | undefined;
+let tutorInvocations = 0;
 
 const authenticatedFetch: typeof fetch = async (input, init = {}) => {
   const headers = new Headers(init.headers);
@@ -128,6 +131,8 @@ const server: Server = createServer((request, response) => {
           name = 'propose_roadmap';
           args = roadmap;
         } else if (input.model === TUTOR_MODEL) {
+          tutorInvocations += 1;
+          if (tutorGate) await tutorGate;
           const call = tutorScript.shift();
           if (!call) throw new Error('Unexpected Tutor invocation without a scripted tool call.');
           name = call.name;
@@ -302,11 +307,28 @@ describe('T19 acceptance: explicit session closure preserves the learner’s cho
         presentation: { message: 'Una prova sul ritardo della replica.' },
       },
     });
-    await client.startTutor(projectId, {
-      commandId: newCommandId(),
-      sessionId,
-      expectedActivationVersion: 1,
-    });
+    // The server refuses help while a trial is open (T09): the message is queued while the Tutor's turn is introducing the
+    // exercise, and then waits behind it.
+    const invocationsBefore = tutorInvocations;
+    const tutorTurn = Promise.withResolvers<void>();
+    tutorGate = tutorTurn.promise;
+    try {
+      await client.startTutor(projectId, {
+        commandId: newCommandId(),
+        sessionId,
+        expectedActivationVersion: 1,
+      });
+      await expect.poll(() => tutorInvocations - invocationsBefore, { timeout: 30_000 }).toBe(1);
+      await client.sendTutorMessage(projectId, {
+        commandId: newCommandId(),
+        sessionId,
+        expectedActivationVersion: 1,
+        text: QUEUED_MESSAGE,
+      });
+    } finally {
+      tutorGate = undefined;
+      tutorTurn.resolve();
+    }
     await expect.poll(async () =>
       (await client.getProject(projectId)).exercises?.some(({ phase }) => phase === 'awaiting_answer') ?? false,
     { timeout: 60_000 }).toBe(true);
@@ -316,12 +338,6 @@ describe('T19 acceptance: explicit session closure preserves the learner’s cho
     expect(exercise).toBeDefined();
     if (!exercise) throw new Error('The Tutor did not administer the scripted exercise.');
 
-    await client.sendTutorMessage(projectId, {
-      commandId: newCommandId(),
-      sessionId,
-      expectedActivationVersion: administered.focus.activationVersion,
-      text: QUEUED_MESSAGE,
-    });
     const queuedSnapshot: ProjectSnapshot = await client.getProject(projectId);
     const queuedEntry = queuedSnapshot.conversation?.entries.find(({ text }) => text === QUEUED_MESSAGE);
     expect(queuedEntry).toMatchObject({
