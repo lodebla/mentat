@@ -239,18 +239,24 @@ const distinct = (values: readonly (string | null)[]) => [...new Set(values.filt
 const NO_ROADMAP: RoadmapStructure = Object.freeze({ version: '0', concepts: [], targets: [] });
 
 /** A roadmap version and the half-open interval `[since, until)` it was in force for. */
-interface VersionInForce { readonly roadmap: RoadmapStructure; readonly since: string; readonly until: string | null }
+export interface VersionInForce { readonly roadmap: RoadmapStructure; readonly since: string; readonly until: string | null }
 
-/** The roadmap versions in force at some moment of the period, oldest first, and the one in force at its end (none before the approval). */
-function periodRoadmaps(input: ProgressReadingInput): { inForce: VersionInForce[]; atEnd: RoadmapStructure } {
-  const { approvedAt, period: { from, to } } = input;
-  if (approvedAt === null) return { inForce: [], atEnd: NO_ROADMAP };
+/** Every roadmap version the project had in force, oldest first (none before the approval). */
+export function roadmapHistory(input: Pick<ProgressReadingInput, 'approvedAt' | 'replacedRoadmaps' | 'roadmap'>): VersionInForce[] {
+  const { approvedAt } = input;
+  if (approvedAt === null) return [];
   const replaced = [...input.replacedRoadmaps].sort((left, right) => left.replacedAt.localeCompare(right.replacedAt) || left.appliedVersion - right.appliedVersion);
   // A version replaced at the instant it was applied was never in force: its interval is empty.
-  const versions: VersionInForce[] = [
+  return [
     ...replaced.map(({ roadmap, replacedAt }, index) => ({ roadmap, since: replaced[index - 1]?.replacedAt ?? approvedAt, until: replacedAt })),
     { roadmap: input.roadmap, since: replaced.at(-1)?.replacedAt ?? approvedAt, until: null },
   ].filter(({ since, until }) => until === null || since < until);
+}
+
+/** The roadmap versions in force at some moment of the period, oldest first, and the one in force at its end (none before the approval). */
+function periodRoadmaps(input: ProgressReadingInput): { inForce: VersionInForce[]; atEnd: RoadmapStructure } {
+  const { period: { from, to } } = input;
+  const versions = roadmapHistory(input);
   return {
     inForce: versions.filter(({ since, until }) => since <= to && (until === null || until > from)),
     atEnd: versions.find(({ since, until }) => since <= to && (until === null || until > to))?.roadmap ?? NO_ROADMAP,

@@ -771,27 +771,24 @@ export function normalizeCitation(value: string): string {
     .trim();
 }
 
-export function evaluateReviewerVerdict(
-  itemValue: unknown,
-  learnerAnswer: string,
-  verdictValue: unknown,
-  reviewerVersion: string,
-): ReviewerEvaluationResult {
-  const itemValidation = validateExerciseItem(itemValue);
-  if (!itemValidation.valid) return { status: 'invalid_item', errors: itemValidation.errors };
-  if (itemValidation.item.type !== 'open_short') {
-    return { status: 'invalid_item', errors: ['Reviewer verdicts only apply to open_short items'] };
-  }
-  if (reviewerVersion.trim().length === 0) {
-    return { status: 'invalid_verdict', errors: ['reviewerVersion must not be blank'] };
-  }
+/** The product rule from criterion verdicts to an outcome: an empty or off-topic answer fails, otherwise the criteria decide. */
+export function outcomeOfCriteria(criteria: readonly CriterionResult[], flags: readonly ReviewerFlag[]): ExerciseScoringOutcome {
+  return flags.some((flag) => flag === 'empty' || flag === 'off_topic') ? 'fail' : convertCriteriaToOutcome(criteria);
+}
+
+export type ReviewerVerdictScore =
+  | { readonly status: 'invalid_verdict'; readonly errors: readonly string[] }
+  | { readonly status: 'scored'; readonly outcome: ExerciseScoringOutcome; readonly criteria: readonly CriterionResult[]; readonly detail: ReviewerCorrectionDetail };
+
+/** Validates a Reviewer verdict against the criteria of an exercise and the answer it quotes, and grades it with the product rule. */
+export function scoreReviewerVerdict(criterionIds: readonly string[], learnerAnswer: string, verdictValue: unknown): ReviewerVerdictScore {
   if (!Value.Check(ReviewerVerdictSchema, verdictValue)) {
     return { status: 'invalid_verdict', errors: schemaValidationErrors(ReviewerVerdictSchema, verdictValue) };
   }
 
   const verdict = verdictValue as ReviewerVerdict;
   const errors: string[] = [];
-  const expectedIds = new Set(itemValidation.item.evaluation.criteria.map(({ id }) => id));
+  const expectedIds = new Set(criterionIds);
   const verdictById = new Map<string, ReviewerVerdict['criteria'][number]>();
   for (const criterion of verdict.criteria) {
     if (verdictById.has(criterion.id)) errors.push(`criterion ${criterion.id} appears more than once`);
@@ -820,20 +817,31 @@ export function evaluateReviewerVerdict(
   }
   if (errors.length > 0) return { status: 'invalid_verdict', errors };
 
-  const criteria = itemValidation.item.evaluation.criteria.map(({ id }) => ({
-    id,
-    met: verdictById.get(id)?.met === true,
-  }));
-  const outcome =
-    verdict.flags.some((flag) => flag === 'empty' || flag === 'off_topic')
-      ? 'fail'
-      : convertCriteriaToOutcome(criteria);
+  const criteria = criterionIds.map((id) => ({ id, met: verdictById.get(id)?.met === true }));
   return {
     status: 'scored',
-    outcome,
+    outcome: outcomeOfCriteria(criteria, verdict.flags),
     criteria,
     detail: { criterionVerdicts: verdict.criteria, flags: verdict.flags, misconceptions: verdict.misconceptions },
-    reviewerVersion,
-    engineVersion: EXERCISE_ENGINE_VERSION,
   };
+}
+
+export function evaluateReviewerVerdict(
+  itemValue: unknown,
+  learnerAnswer: string,
+  verdictValue: unknown,
+  reviewerVersion: string,
+): ReviewerEvaluationResult {
+  // The item is the administered copy: its references were verified at admission against `snapshotId`, never re-read (G19).
+  const itemValidation = validateExerciseItem(itemValue, { admittedReferences: true });
+  if (!itemValidation.valid) return { status: 'invalid_item', errors: itemValidation.errors };
+  if (itemValidation.item.type !== 'open_short') {
+    return { status: 'invalid_item', errors: ['Reviewer verdicts only apply to open_short items'] };
+  }
+  if (reviewerVersion.trim().length === 0) {
+    return { status: 'invalid_verdict', errors: ['reviewerVersion must not be blank'] };
+  }
+  const score = scoreReviewerVerdict(itemValidation.item.evaluation.criteria.map(({ id }) => id), learnerAnswer, verdictValue);
+  if (score.status === 'invalid_verdict') return score;
+  return { ...score, reviewerVersion, engineVersion: EXERCISE_ENGINE_VERSION };
 }
