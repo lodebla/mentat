@@ -121,6 +121,8 @@ export interface TestEnvironment {
   readonly baseUrl: string | null;
   readonly logs: string;
   readonly masterKeyFile: string;
+  /** F22: the directory web and worker share for the personal export archives (inside the environment's temporary directory). */
+  readonly exportDirectory: string;
   runCli(args: readonly string[], input?: string): Promise<string>;
   /**
    * Restarts web and worker; `telemetryInformationVersion` stands in a new telemetry information text and `reviewerPromptVersion` a new
@@ -167,6 +169,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
   delete childEnvironment.MENTAT_TEST_DATABASE_URL;
   childEnvironment.DATABASE_URL = databaseUrl;
   childEnvironment.MENTAT_MASTER_KEY_FILE = masterKeyFile;
+  childEnvironment.MENTAT_EXPORT_DIR = join(keyringDirectory, 'exports');
   if (!childEnvironment.MENTAT_BUILD_INFO_FILE) {
     // The processes refuse to start without build metadata: a test build without commit stands in for local development.
     childEnvironment.MENTAT_BUILD_INFO_FILE = join(keyringDirectory, 'build-info.json');
@@ -290,6 +293,7 @@ export async function createTestEnvironment(options: TestEnvironmentOptions = {}
       databaseName,
       databaseUrl,
       masterKeyFile,
+      exportDirectory: childEnvironment.MENTAT_EXPORT_DIR,
       clock,
       get baseUrl() { return currentBaseUrl; },
       get logs() { return children.map((managed) => `[${managed.name}]\n${managed.output}`).join('\n'); },

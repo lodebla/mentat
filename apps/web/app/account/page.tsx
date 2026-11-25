@@ -5,6 +5,7 @@ import type { AccountSecurity, AccountSecurityEvent, CredentialMetadata, Persona
 import { MentatApiError, MentatClient } from '@mentat/sdk';
 import { ReminderSettings } from '../reminder-settings';
 import { ReturnPlanSettings } from '../return-plan';
+import { DataExportSettings } from '../data-export';
 
 const eventLabels: Record<AccountSecurityEvent['eventType'], string> = {
   operator_password_reset: 'Password reimpostata dall’operatore',
@@ -370,6 +371,7 @@ export default function AccountPage() {
       </section>
       {!session.passwordChangeRequired && <ReturnPlanSettings client={client} />}
       {!session.passwordChangeRequired && <ReminderSettings client={client} />}
+      {!session.passwordChangeRequired && <DataExportSettings client={client} />}
       <h2>Cambia password</h2>
       <p>La modifica chiude tutti gli altri accessi; questo browser resta collegato.</p>
       <form onSubmit={changePassword}>

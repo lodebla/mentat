@@ -49,6 +49,7 @@ import { readBuildInfo } from '../../../packages/instance/src/build-info';
 import { processReviewReminder, scheduleReviewReminders, type ReviewReminderJob } from './review-reminders';
 import { runContentTelemetry } from './content-telemetry';
 import { runQualityTelemetry } from './quality-telemetry';
+import { runDataExports, sendDataExportEmails, sweepDataExports } from './data-export';
 import { runTelemetryDeletions } from './telemetry-deletions';
 
 interface CreateProjectJob {
@@ -523,6 +524,22 @@ async function main(): Promise<void> {
       .finally(() => { qualityRunning = false; });
   }, readLimits().qualityTelemetryIntervalSeconds * 1000);
   qualityTimer.unref();
+  // F22: personal exports (background slot), their completion emails, and the expiry of links with the erasure of their files.
+  let exportRunning = false;
+  let exportInProgress: Promise<void> = Promise.resolve();
+  const exportWork = () => {
+    if (stopping || exportRunning) return;
+    exportRunning = true;
+    const linkDays = readLimits().dataExportLinkDays;
+    exportInProgress = sweepDataExports(database, clock.now())
+      .then(() => runDataExports(database, slots, () => clock.now(), linkDays))
+      .then(() => sendDataExportEmails(database, linkDays))
+      .catch((error: unknown) => { console.error('Data export work failed:', error instanceof Error ? error.message : 'unknown'); })
+      .finally(() => { exportRunning = false; });
+  };
+  const exportTimer = setInterval(exportWork, 3_000);
+  exportTimer.unref();
+  exportWork();
   console.log('WORKER_READY');
 
   let shutdownPromise: Promise<void> | undefined;
@@ -534,6 +551,7 @@ async function main(): Promise<void> {
     clearInterval(retentionTimer);
     clearInterval(contentTimer);
     clearInterval(qualityTimer);
+    clearInterval(exportTimer);
     console.log('WORKER_DRAINING');
     shutdownPromise = (async () => {
       try {
@@ -544,6 +562,7 @@ async function main(): Promise<void> {
           retentionInProgress,
           contentInProgress,
           qualityInProgress,
+          exportInProgress,
         ]);
       } finally {
         await Promise.all([database.pool.end(), slotsDatabase.pool.end()]);
