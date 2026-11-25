@@ -1847,6 +1847,7 @@ export * from './tester-reviewer-calibration';
 export * from './provider-status';
 export * from './study-activity';
 export * from './provider-disclosure';
+export * from './data-export';
 export * from './telemetry-sent';
 
 
