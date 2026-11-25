@@ -144,6 +144,7 @@ export const SessionClosureSchema = Type.Object({
   targets: Type.Array(Type.Object({
     targetId: Type.String({ minLength: 1 }),
     statement: Type.String({ minLength: 1 }),
+    /** Learned in this session: learned now on the evidence of one of its exercises. A target learned earlier is only addressed here. */
     learned: Type.Boolean(),
     evaluationPending: Type.Boolean(),
   }, { additionalProperties: false })),

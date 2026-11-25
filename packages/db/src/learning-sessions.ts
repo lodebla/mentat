@@ -132,12 +132,14 @@ export async function readProjectSessionFocus(client: Queryable, projectId: stri
       activities.push(view);
     }
     // Outcomes concluded on the suspended session do not move the focus: its node shows them as «da vedere» until it is resumed.
-    // «After the suspension» follows the order of the facts, not the clock: the suspension is the first switch that left the session
-    // after its latest activation. While that switch is being written (this read inside its transaction) nothing is to see yet.
+    // «After the suspension» follows the order of the facts, not the clock: the suspension is the first fact that left the session
+    // after its latest activation, a switch to another session or «Termina sessione» (`session_ended`, T19). While that fact is being
+    // written (this read inside its transaction) nothing is to see yet.
     const outcomesToSee = session.status === 'suspended' ? (await client.query<{ id: string }>(
       `WITH suspension AS (
          SELECT min(seq) AS seq FROM project_events
-         WHERE project_id = $2 AND event_type = 'session_switched' AND refs->>'previousSessionId' = $1::text
+         WHERE project_id = $2 AND ((event_type = 'session_switched' AND refs->>'previousSessionId' = $1::text)
+                                 OR (event_type = 'session_ended' AND session_id = $1::uuid))
            AND seq > COALESCE((SELECT max(seq) FROM project_events
                                WHERE project_id = $2 AND event_type = 'session_switched' AND refs->>'sessionId' = $1::text), 0))
        SELECT a.id FROM exercise_administrations a, suspension
@@ -259,16 +261,24 @@ export function endLearningSession(
 
 /**
  * The closure card of a session just ended (read inside its transaction, after the suspension): the targets its activities addressed,
- * with their statement, whether they are learned now and whether an evaluation is still running; the Tutor's questions now open; and the
+ * with their statement, whether they were learned in this session and whether an evaluation is still running; the Tutor's questions now open; and the
  * project's next planned review: one in today's plan, otherwise the earliest date the memory of a target of the roadmap schedules.
  */
 async function readSessionClosure(
   client: PoolClient,
   input: { readonly accountId: string; readonly projectId: string; readonly sessionId: string; readonly nodeId: string; readonly activationVersion: number; readonly now: Date },
 ): Promise<JsonObject> {
-  const addressed = await client.query<{ target_id: string; pending: boolean }>(
-    `SELECT target_id, bool_or(evaluation_status = 'pending') AS pending FROM exercise_administrations
-     WHERE session_id = $1 GROUP BY target_id ORDER BY min(shown_at), target_id`, [input.sessionId]);
+  // «Learned» is what the session did: the target is learned now on evidence from one of its exercises (the concession that granted it).
+  // A target learned earlier and only practiced here is addressed, not learned here.
+  const addressed = await client.query<{ target_id: string; pending: boolean; learned_here: boolean }>(
+    `SELECT a.target_id, bool_or(a.evaluation_status = 'pending') AS pending,
+       EXISTS (SELECT 1 FROM learning_concessions c
+               JOIN exercise_evidences e ON e.id::text = c.fact->>'evidenceId'
+               JOIN exercise_administrations here ON here.id = e.exercise_id
+               WHERE c.project_id = $2 AND c.fact->>'type' = 'TargetLearned' AND c.fact->>'targetId' = a.target_id
+                 AND here.session_id = $1) AS learned_here
+     FROM exercise_administrations a
+     WHERE a.session_id = $1 GROUP BY a.target_id ORDER BY min(a.shown_at), a.target_id`, [input.sessionId, input.projectId]);
   const roadmap = await client.query<{ proposal: { targets: { id: string; revision: string; statement: string }[]; archivedTargets?: { target: { id: string; statement: string } }[] } }>(
     "SELECT proposal FROM project_roadmaps WHERE project_id = $1 AND status = 'approved'", [input.projectId]);
   const proposal = roadmap.rows[0]?.proposal;
@@ -277,7 +287,7 @@ async function readSessionClosure(
     targetId: row.target_id,
     statement: proposal?.targets.find((target) => target.id === row.target_id)?.statement
       ?? proposal?.archivedTargets?.find((archived) => archived.target.id === row.target_id)?.target.statement ?? row.target_id,
-    learned: learning?.projections.targets.find((target) => target.targetId === row.target_id)?.progress === 'learned',
+    learned: row.learned_here && learning?.projections.targets.find((target) => target.targetId === row.target_id)?.progress === 'learned',
     evaluationPending: row.pending,
   }));
 

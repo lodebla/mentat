@@ -45,7 +45,7 @@ export function SessionClosureCard({ closure, nodeTitle, onProject, onToday }: {
     <h2 id="session-closure-title" ref={heading} tabIndex={-1}>Sessione su {nodeTitle} terminata</h2>
     <h3>Cosa hai affrontato</h3>
     {closure.targets.length > 0 ? <ul>{closure.targets.map((target) => <li key={target.targetId}>
-      {target.statement}: {target.learned ? 'appreso.' : target.evaluationPending ? 'valutazione in corso, l’esito arriva anche a sessione chiusa.' : 'affrontato, ancora da consolidare.'}
+      {target.statement}: {target.evaluationPending ? 'valutazione in corso, l’esito arriva anche a sessione chiusa.' : target.learned ? 'appreso in questa sessione.' : 'affrontato in questa sessione.'}
     </li>)}</ul> : <p>In questa sessione non hai ancora affrontato obiettivi con un esercizio.</p>}
     <h3>Domande aperte</h3>
     {closure.openQuestions.length > 0 ? <>
