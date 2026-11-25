@@ -5,8 +5,8 @@
 // Reali (integration/mvp): vista tester abilitata dall'amministratore e accesa dal titolare (`tester-view-panel`, `tester-view-toggle`);
 // SSE del progetto con `resync` (`cursor_expired` quando l'indice di consegna non ha più il cursore); rifiuto di quota (429
 // `insufficient_quota`) e tetto di silenzio (`modelSilenceMs`) come in I12; esercizio aperto con «Riprova» (`exercise-retry`);
-// importazione `local:` (G05/G07) e allegati (G13/G16) nella sezione Repository della dashboard (`/#repository-<id>`, I20: la pagina
-// `/projects/:id/repository` è il visore dei file con `?path=`, non la schermata dell'importazione).
+// importazione `local:` (G05/G07) nella sezione Repository della dashboard (`/#repository-<id>`, I20: la pagina `/projects/:id/repository`
+// è il visore dei file con `?path=`, non la schermata dell'importazione) e allegati (G13/G16) nella vista «Allegati» dello studio.
 // Interfaccia ipotizzata (adattare senza indebolire i comportamenti verificati; nessuna API nuova per agenti, tutto dalla pagina):
 // - in ogni schermata integrata («Oggi» `/`, studio `/#project-<id>`, Repository) con la vista accesa: region «Diagnostica della
 //   schermata» (`qa-panel`) con `qa-value-<campo>` per screen, phase, activationVersion, roadmapVersion, seq, asOfSeq e per gli ID
@@ -391,7 +391,15 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       expect(tree).toMatch(/Riallineamento/);
       expect(tree).toMatch(/\d+ voci/);
 
-      // Repository section of the dashboard (G05 import, G16 attachments), `/#repository-<id>`: reached with the keyboard, with its own panel.
+      // G16 attachments live in the study's «Allegati» view: their state is read there, before leaving the study.
+      const attachment = (await ada.client.getProject(projectId)).attachments![0]!;
+      expect(await page.getByTestId(`attachment-${attachment.attachmentId}`).textContent()).toMatch(/attivo|archiviato|cancellato/i);
+
+      // Repository section of the dashboard (G05 import), `/#repository-<id>`: reached with the keyboard, with its own panel.
+      // The study is a modal dialog that keeps the focus inside it: «Indietro al progetto» first, by keyboard too.
+      await tabTo(page, `study-back-${projectId}`);
+      await page.keyboard.press('Enter');
+      await expect.poll(() => page.locator('dialog[open]').count(), { timeout: 30_000 }).toBe(0);
       await tabTo(page, `repository-link-${projectId}`);
       await page.keyboard.press('Enter');
       await page.waitForURL((url) => url.hash === `#repository-${projectId}`);
@@ -400,8 +408,6 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       expect(await value(page, 'workId').textContent()).toContain(importWorkId);
       expect(await value(page, 'phase').textContent()).toMatch(/completed/);
       expect(await value(page, 'exerciseId').textContent()).toMatch(/non applicabile/);
-      const attachment = (await ada.client.getProject(projectId)).attachments![0]!;
-      expect(await page.getByTestId(`attachment-${attachment.attachmentId}`).textContent()).toMatch(/attivo|archiviato|cancellato/i);
       expect(await unnamedOrUntagged(page)).toEqual([]);
       expect(await page.getByTestId('qa-panel').ariaSnapshot()).toMatch(/Copia workId/);
 
