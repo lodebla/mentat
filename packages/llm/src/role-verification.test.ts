@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   chatgptRequestViolations,
   classifySuite,
+  continuityChecks,
   configurationVerificationView,
   declaredVerificationConsumption,
   invocationEliminatoryFailure,
@@ -38,7 +39,7 @@ describe('role verification suites', () => {
     }
     // Reviewer and solver: one request per run, at most 3 evaluable + 3 unevaluable runs per scenario.
     expect(declaredVerificationConsumption('reviewer').maxInvocations).toBe(30);
-    expect(declaredVerificationConsumption('continuity_summary')).toEqual({ scenarios: 1, runsPerScenario: 1, maxInvocations: 2 });
+    expect(declaredVerificationConsumption('continuity_summary')).toEqual({ scenarios: 1, runsPerScenario: 3, maxInvocations: 6 });
   });
 
   it('runs every scenario until three runs are evaluated, and gives up after three unevaluable runs', () => {
@@ -139,5 +140,40 @@ describe('role verification suites', () => {
     expect(without).not.toHaveProperty('referenceCases');
     expect(declaredVerificationConsumption('reviewer', 7)).toEqual({ ...without, maxInvocations: without.maxInvocations + 21, referenceCases: 7 });
     expect(declaredVerificationConsumption('solver', 7)).toEqual(declaredVerificationConsumption('solver'));
+  });
+
+  it('verifies the generators and the continuity summary by scenario suites (T24)', () => {
+    expect(scenarioIds('roadmap_generator')).toEqual(['small_roadmap']);
+    expect(scenarioIds('exercise_generator')).toEqual(['target_pool']);
+    expect(scenarioIds('artifact_generator')).toEqual(['pele_diagram', 'slider_chart_fixed_domain', 'semantic_summary']);
+    expect(scenarioIds('continuity_summary')).toEqual(['continuity_streaming']);
+    // Three evaluable runs and at most three unevaluable ones per scenario; an exercise run is a draft and a decision.
+    expect(declaredVerificationConsumption('roadmap_generator')).toEqual({ scenarios: 1, runsPerScenario: 3, maxInvocations: 6 });
+    expect(declaredVerificationConsumption('exercise_generator')).toEqual({ scenarios: 1, runsPerScenario: 3, maxInvocations: 12 });
+    expect(declaredVerificationConsumption('artifact_generator')).toEqual({ scenarios: 3, runsPerScenario: 3, maxInvocations: 18 });
+  });
+
+  it('holds every suite role to disabled SDK retries, and the continuity summary only to streaming, retries and UTF-8 (T24)', () => {
+    const base = { capabilities: allowed, firstTokenMs: 10, message: solverMessage(feedback), tools: [SOLVER_FEEDBACK_TOOL], reasoningSummaryExpected: false, reasoningSummaryObserved: false };
+    expect(invocationEliminatoryFailure({ ...base, role: 'roadmap_generator', httpRequests: 1 })).toBeNull();
+    expect(invocationEliminatoryFailure({ ...base, role: 'roadmap_generator', httpRequests: 2 })).toBe('sdk_retries');
+    expect(invocationEliminatoryFailure({ ...base, role: 'exercise_generator', message: solverMessage({ answer: 'LEFT JOIN' }) })).toBe('strict_tools');
+    const text = { role: 'assistant', content: [{ type: 'text', text: 'Riassunto' }] };
+    expect(invocationEliminatoryFailure({ ...base, role: 'artifact_generator', message: text })).toBe('mandatory_tool_call');
+    // Tools are judged by the continuity scenario, not here: no strict mode, no mandatory call.
+    const continuity = { ...base, role: 'continuity_summary' as const, capabilities: null, message: text };
+    expect(invocationEliminatoryFailure(continuity)).toBeNull();
+    expect(invocationEliminatoryFailure({ ...continuity, firstTokenMs: null })).toBe('streaming');
+    expect(invocationEliminatoryFailure({ ...continuity, httpRequests: 3 })).toBe('sdk_retries');
+  });
+
+  it('reports the continuity checks in the shape of the technical outcome (T24)', () => {
+    const passed = [1, 2, 3].map(() => ({ scenarioId: 'continuity_streaming', status: 'passed' as const, eliminatoryFailure: null }));
+    expect(continuityChecks(passed)).toEqual({
+      result: 'passed', streaming: 'passed', strictTools: 'not_applicable', parallelToolCallsDisabled: 'not_applicable', sdkRetriesDisabled: 'passed', textUtf8: 'passed',
+    });
+    const retried = [...passed.slice(1), { scenarioId: 'continuity_streaming', status: 'failed' as const, eliminatoryFailure: 'sdk_retries' }];
+    expect(continuityChecks(retried)).toMatchObject({ result: 'unsuitable', streaming: 'passed', sdkRetriesDisabled: 'failed' });
+    expect(classifySuite('continuity_summary', retried).classification).toBe('unsuitable');
   });
 });

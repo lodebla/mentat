@@ -104,8 +104,11 @@ describe('requester-owned ChatGPT OAuth at the worker provider boundary', () => 
         providerReportedUsd: null,
         cost: { usd: 0.0035, provenance: 'subscription_equivalent' },
       });
-      const aggregate = JSON.parse(await environment.runCli(['measurements', 'costs'])) as Record<string, unknown>;
-      expect(aggregate).toMatchObject({ spentUsd: 0, subscriptionEquivalentUsd: 0.0035 });
+      // T24: the continuity summary is verified by its suite, three runs of one scenario, each an estimated subscription request.
+      expect(snapshot.attempts).toHaveLength(3);
+      const aggregate = JSON.parse(await environment.runCli(['measurements', 'costs'])) as { spentUsd: number; subscriptionEquivalentUsd: number };
+      expect(aggregate.spentUsd).toBe(0);
+      expect(aggregate.subscriptionEquivalentUsd).toBeCloseTo(0.0105, 6);
     } finally {
       await vault.store({ ownerKind: 'account', kind: 'provider_oauth', accountId: firstAdminId, provider: 'openai', oauthCredential: expiredCredential('first', environment.clock.now().getTime()) });
     }
