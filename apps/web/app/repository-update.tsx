@@ -85,12 +85,10 @@ export function RepositoryUpdate({ snapshot, client, onAccepted }: {
   return (
     <section aria-label="Aggiornamento del repository" data-testid={`repository-update-${snapshot.projectId}`}>
       {update && <p role="status">{outcome(update)}</p>}
-      {notice && (
-        <p data-testid={`learn-mentat-notice-${snapshot.projectId}`}>
-          {notice.text}
-          {notice.kind !== 'updated' && <> <button type="button" disabled={busy || updating} onClick={() => void run({ follow: true })}>{notice.action}</button></>}
-        </p>
-      )}
+      {/* G20: the notice appears on its own after a background update, so it is announced like the update status. */}
+      {notice && <p role="status" data-testid={`learn-mentat-notice-${snapshot.projectId}`}>{notice.text}</p>}
+      {notice && 'action' in notice
+        && <button type="button" disabled={busy || updating} onClick={() => void run({ follow: true })}>{notice.action}</button>}
       {missing && <p>La copia corrente resta quella del commit <code>{update.previousCommit.slice(0, 7)}</code>.</p>}
       {fixed || missing
         ? !choosing && !missing && (
@@ -102,7 +100,7 @@ export function RepositoryUpdate({ snapshot, client, onAccepted }: {
           event.preventDefault();
           if (reference.trim()) void run({ reference: reference.trim(), ...(url.trim() ? { url: url.trim() } : {}) });
         }}>
-          {learnMentat && <p>Scegliendo un altro riferimento o repository il progetto smette di seguire la versione installata.</p>}
+          {learnMentat && <p id={`update-leaves-follow-${snapshot.projectId}`}>Scegliendo un altro riferimento o repository il progetto smette di seguire la versione installata.</p>}
           {missing && update.availableReferences.length > 0 && (
             <ul aria-label="Riferimenti disponibili">
               {update.availableReferences.map((entry) => (
@@ -116,10 +114,12 @@ export function RepositoryUpdate({ snapshot, client, onAccepted }: {
           )}
           {learnMentat && <>
             <label htmlFor={`update-url-${snapshot.projectId}`}>Repository (vuoto: lo stesso)</label>
-            <input id={`update-url-${snapshot.projectId}`} value={url} onChange={(event) => setUrl(event.currentTarget.value)} />
+            <input id={`update-url-${snapshot.projectId}`} value={url} onChange={(event) => setUrl(event.currentTarget.value)}
+              aria-describedby={`update-leaves-follow-${snapshot.projectId}`} />
           </>}
           <label htmlFor={`update-reference-${snapshot.projectId}`}>Branch, tag o commit</label>
-          <input id={`update-reference-${snapshot.projectId}`} value={reference} onChange={(event) => setReference(event.currentTarget.value)} />
+          <input id={`update-reference-${snapshot.projectId}`} value={reference} onChange={(event) => setReference(event.currentTarget.value)}
+            aria-describedby={learnMentat ? `update-leaves-follow-${snapshot.projectId}` : undefined} />
           <button type="submit" disabled={busy || updating || !reference.trim()}>Aggiorna a questo riferimento</button>
         </form>
       )}

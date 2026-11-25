@@ -2,58 +2,91 @@ import { isProjectArchived, systemCommandId, type DatabaseConnection } from '@me
 import { BuildInfoError, learnMentatBuild, type BuildInfo } from '../../../packages/instance/src/build-info';
 import { normalizedRepositoryUrl, recordAcceptedRepositoryImport } from '../../web/src/lib/repository-import-command';
 
-const batchSize = 100;
-
 interface InstalledBuild {
   readonly url: string;
   readonly commit: string;
   readonly version: string;
 }
 
+/** The build recorded at this start and the «Impara Mentat» projects to align to it, decided before any import is delivered. */
+export interface InstalledVersionFollow {
+  readonly installed: InstalledBuild | null;
+  readonly projectIds: readonly string[];
+}
+
 /**
- * G20, at every worker start: records the installed build (the one web and worker read at startup), then accepts one update for every
- * «Impara Mentat» project that follows it and studies another commit or another repository (an upgrade, a downgrade, the URL the
- * administrator wrote over the build's). Runs before any import is delivered, so a source busy with an import accepted earlier is left
- * as it is: no concurrent import and nothing queued behind it; the next start, or the learner's «Riprova», aligns the project. A failed
- * update is not retried until the next start.
+ * G20, at every worker start, before any import is delivered: records the installed build (the one web and worker read at startup)
+ * and lists, in one query, the «Impara Mentat» projects that follow it and study another commit or another repository (an upgrade, a
+ * downgrade, the URL the administrator wrote over the build's) on a source that is not busy. A source busy with an import accepted
+ * earlier is left as it is: no concurrent import and nothing queued behind it; the next start, or the learner's «Riprova», aligns it.
+ *
+ * A build that has a commit but cannot be followed (a repository URL that cannot be imported, a commit that is not an id) is recorded
+ * with its problem, so the learner sees it for what it is; a build without commit has nothing to follow.
  */
-export async function followInstalledVersion(database: DatabaseConnection, build: BuildInfo, now: () => Date): Promise<void> {
+export async function recordInstalledBuild(database: DatabaseConnection, build: BuildInfo, now: Date): Promise<InstalledVersionFollow> {
   let installed: InstalledBuild | null = null;
+  let commit: string | null = null;
+  let url = build.repositoryUrl;
   let version = build.version.trim();
+  let problem: 'invalid_repository_url' | 'invalid_commit' | null = null;
   try {
     const learn = learnMentatBuild(build);
     version = learn.version;
-    const normalized = learn.repositoryUrl.startsWith('local:') ? { href: learn.repositoryUrl } : normalizedRepositoryUrl(learn.repositoryUrl);
-    if (normalized.error) console.error(`«Impara Mentat» cannot follow the installed build: ${normalized.error}`);
-    else if (learn.commit !== null && version) installed = { url: normalized.href, commit: learn.commit, version };
+    commit = learn.commit;
+    if (commit !== null) {
+      const normalized = learn.repositoryUrl.startsWith('local:') ? { href: learn.repositoryUrl } : normalizedRepositoryUrl(learn.repositoryUrl);
+      if (normalized.error) {
+        problem = 'invalid_repository_url';
+        console.error(`«Impara Mentat» cannot follow the installed build: ${normalized.error}`);
+      } else {
+        url = normalized.href;
+        if (version) installed = { url, commit, version };
+      }
+    }
   } catch (error) {
     if (!(error instanceof BuildInfoError)) throw error;
+    problem = 'invalid_commit';
     console.error(`«Impara Mentat» cannot follow the installed build: ${error.message}`);
   }
   await database.pool.query(
-    `INSERT INTO installed_mentat_build (singleton, repository_url, commit_id, version, recorded_at) VALUES (true, $1, $2, $3, $4)
+    `INSERT INTO installed_mentat_build (singleton, repository_url, commit_id, version, problem, recorded_at) VALUES (true, $1, $2, $3, $4, $5)
      ON CONFLICT (singleton) DO UPDATE SET repository_url = EXCLUDED.repository_url, commit_id = EXCLUDED.commit_id,
-       version = EXCLUDED.version, recorded_at = EXCLUDED.recorded_at`,
-    [installed?.url ?? build.repositoryUrl, installed?.commit ?? null, version || build.version, now()],
+       version = EXCLUDED.version, problem = EXCLUDED.problem, recorded_at = EXCLUDED.recorded_at`,
+    [url, commit, version || build.version, problem, now],
   );
-  if (!installed) return;
+  if (!installed) return { installed, projectIds: [] };
+  const candidates = await database.pool.query<{ project_id: string }>(
+    `SELECT learn.project_id FROM learn_mentat_projects learn
+     JOIN projects p ON p.id = learn.project_id
+     JOIN accounts a ON a.id = p.account_id AND a.deactivated_at IS NULL
+     JOIN repository_sources source ON source.project_id = p.id AND source.account_id = p.account_id
+     JOIN repository_snapshots snapshot ON snapshot.id = source.current_snapshot_id
+     WHERE learn.follows_installed_version AND (snapshot.commit_id <> $1 OR source.url <> $2)
+       AND NOT EXISTS (SELECT 1 FROM repository_imports i WHERE i.project_id = p.id AND i.status IN ('accepted', 'running'))
+     ORDER BY learn.project_id`,
+    [installed.commit, installed.url],
+  );
+  return { installed, projectIds: candidates.rows.map(({ project_id: projectId }) => projectId) };
+}
 
-  let after = '00000000-0000-0000-0000-000000000000';
-  for (;;) {
-    const batch = await database.pool.query<{ project_id: string }>(
-      `SELECT project_id FROM learn_mentat_projects WHERE follows_installed_version AND project_id > $1 ORDER BY project_id LIMIT ${batchSize}`,
-      [after],
-    );
-    for (const { project_id: projectId } of batch.rows) {
-      try {
-        await alignProject(database, projectId, installed, now());
-      } catch (error) {
-        // One project that cannot be aligned does not keep the others (or the worker) from starting.
-        console.error('«Impara Mentat» update could not be accepted:', error instanceof Error ? error.message : 'unknown error');
-      }
+/**
+ * Accepts one background update per listed project, while the worker already serves its queues. Each project is checked again under
+ * its locks (idempotent: a second worker that started with the same build finds the update accepted and leaves it). A failed update
+ * is not retried until the next start. Stops between projects when the worker stops.
+ */
+export async function alignFollowingProjects(
+  database: DatabaseConnection, follow: InstalledVersionFollow, now: () => Date, stopping: () => boolean,
+): Promise<void> {
+  const { installed } = follow;
+  if (!installed) return;
+  for (const projectId of follow.projectIds) {
+    if (stopping()) return;
+    try {
+      await alignProject(database, projectId, installed, now());
+    } catch (error) {
+      // One project that cannot be aligned does not keep the others from being aligned.
+      console.error('«Impara Mentat» update could not be accepted:', error instanceof Error ? error.message : 'unknown error');
     }
-    if (batch.rows.length < batchSize) return;
-    after = batch.rows[batch.rows.length - 1]!.project_id;
   }
 }
 
@@ -106,6 +139,7 @@ async function alignProject(database: DatabaseConnection, projectId: string, ins
       update: { previousCommit: current.commit_id, excludedPaths: current.excluded_paths, reapplyExclusions: false },
       commandType: 'follow_installed_version',
       buildVersion: installed.version,
+      automatic: true,
     });
     await client.query('COMMIT');
   } catch (error) {

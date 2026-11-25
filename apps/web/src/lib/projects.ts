@@ -14,14 +14,24 @@ import { readLimits } from '../../../../packages/instance/src/limits';
 import { instanceClock } from '../../../../packages/instance/src/clock';
 import { PRIVATE_SOURCE_CONTENT_NOTICE } from '../../../../packages/instance/src/telemetry';
 
+const BUILD_PROBLEMS = {
+  invalid_repository_url: 'l’URL del repository configurato non si può importare',
+  invalid_commit: 'il commit della build non è un identificativo valido',
+} as const;
+
+/** The columns of the project snapshot row «Impara Mentat» is read from. */
+export type LearnMentatRow = Pick<ProjectSnapshotRow, 'learn_follows' | 'installed_version' | 'installed_commit' | 'installed_problem'
+  | 'snapshot_id' | 'snapshot_commit' | 'snapshot_build_version' | 'snapshot_change_report' | 'update_follows_build' | 'update_status'>;
+
 /**
- * G20: «Impara Mentat» compared with the installed build. A project that follows it is either behind (a failed update, a busy source:
- * «Riprova»), or on it, with the discreet notice of the last update that brought it there and its report; a manual choice is declared.
+ * G20: «Impara Mentat» compared with the installed build. A project that follows it is either behind (a failed update, a source that
+ * was busy at startup: «Riprova», never while an update is running), or on it, with the discreet notice of the last update that brought
+ * it there and its report; a manual choice is declared, and so is a build that cannot be followed for what it is.
  */
-function learnMentatView(project: ProjectSnapshotRow): LearnMentatView {
+export function learnMentatView(project: LearnMentatRow): LearnMentatView {
   const follow = project.learn_follows ? 'installed_version' as const : 'manual' as const;
   // A build without commit (local development) has nothing to follow: the project is only the learner's choice of G10.
-  if (!project.installed_commit) return { follow };
+  if (!project.installed_commit && !project.installed_problem) return { follow };
   const studiedCommit = project.snapshot_commit;
   const view = {
     follow,
@@ -30,11 +40,17 @@ function learnMentatView(project: ProjectSnapshotRow): LearnMentatView {
     studiedVersion: project.snapshot_build_version,
     studiedCommit,
   };
+  if (project.installed_problem) {
+    const installed = project.installed_version ? `la versione installata ${project.installed_version}` : 'la versione installata';
+    return { ...view, notice: { kind: 'unfollowable', text: `Non si può seguire ${installed}: ${BUILD_PROBLEMS[project.installed_problem]}` } };
+  }
   if (follow === 'manual') {
     return { ...view, notice: { kind: 'manual', text: 'Il progetto non segue più la versione installata', action: 'Segui la versione installata' } };
   }
   if (!studiedCommit || !project.installed_commit || !project.installed_version) return { ...view, notice: null };
   if (studiedCommit !== project.installed_commit) {
+    // An update on its way is not a failure: «Riprova» only once nothing is running.
+    if (project.update_status === 'accepted' || project.update_status === 'running') return { ...view, notice: null };
     const studied = project.snapshot_build_version ? `la versione ${project.snapshot_build_version}` : `il commit ${studiedCommit.slice(0, 7)}`;
     return { ...view, notice: { kind: 'behind', text: `Stai studiando ${studied}; è installata la ${project.installed_version}`, action: 'Riprova' } };
   }
@@ -42,7 +58,7 @@ function learnMentatView(project: ProjectSnapshotRow): LearnMentatView {
     const changedReferences = project.snapshot_change_report.references.length;
     return { ...view, notice: {
       kind: 'updated',
-      text: `Impara Mentat è passato alla versione ${project.snapshot_build_version}: ${changedReferences} riferimenti cambiati`,
+      text: `Impara Mentat è passato alla versione ${project.snapshot_build_version}: ${changedReferences} ${changedReferences === 1 ? 'riferimento cambiato' : 'riferimenti cambiati'}`,
       reportSnapshotId: project.snapshot_id,
       changedReferences,
     } };
@@ -62,6 +78,7 @@ interface ProjectSnapshotRow {
   learn_follows: boolean | null;
   installed_version: string | null;
   installed_commit: string | null;
+  installed_problem: keyof typeof BUILD_PROBLEMS | null;
   snapshot_build_version: string | null;
   /** The latest update aligned to a build and installed its copy (G20). */
   update_follows_build: boolean | null;
@@ -173,6 +190,7 @@ export async function readProjectSnapshot(
               learn.follows_installed_version AS learn_follows,
               CASE WHEN learn.project_id IS NOT NULL THEN (SELECT version FROM installed_mentat_build WHERE singleton) END AS installed_version,
               CASE WHEN learn.project_id IS NOT NULL THEN (SELECT commit_id FROM installed_mentat_build WHERE singleton) END AS installed_commit,
+              CASE WHEN learn.project_id IS NOT NULL THEN (SELECT problem FROM installed_mentat_build WHERE singleton) END AS installed_problem,
               snapshot.build_version AS snapshot_build_version,
               (latest_update.build_version IS NOT NULL AND latest_update.status = 'completed'
                 AND latest_update.new_commit = snapshot.commit_id) AS update_follows_build,

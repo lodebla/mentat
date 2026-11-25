@@ -18,6 +18,8 @@ let environment: TestEnvironment | undefined;
 let database: DatabaseConnection | undefined;
 let client: MentatClient;
 const commits = { v1: '', v2: '' };
+/** The «Impara Mentat» project that follows the installed version, from the first test on. */
+let following = '';
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
@@ -50,6 +52,15 @@ async function stored(projectId: string): Promise<{ commit: string | null; impor
     [projectId],
   );
   return result.rows[0]!;
+}
+
+/** The priority the worker ran an import or update with: 1 interactive, -1 background. */
+async function priorityOf(repositoryImportId: string): Promise<number | undefined> {
+  const result = await database!.pool.query<{ priority: number }>(
+    `SELECT e.priority FROM worker_executions e JOIN repository_imports i ON i.work_id = e.work_id WHERE i.id = $1 ORDER BY e.claimed_at LIMIT 1`,
+    [repositoryImportId],
+  );
+  return result.rows[0]?.priority;
 }
 
 describe('G20: following the installed version, commands and archived projects', () => {
@@ -88,7 +99,7 @@ describe('G20: following the installed version, commands and archived projects',
   }, 60_000);
 
   it('replays «Segui la versione installata» by commandId, refuses it to «Aggiorna», and never writes an archived project at startup', async () => {
-    const following = await learnMentatProject();
+    following = await learnMentatProject();
     const archived = await learnMentatProject();
     await client.archiveProject(archived, { commandId: newCommandId() });
 
@@ -113,5 +124,46 @@ describe('G20: following the installed version, commands and archived projects',
       studiedVersion: '2.0.0', installedVersion: '2.0.0', notice: { kind: 'updated', text: 'Impara Mentat è passato alla versione 2.0.0: 0 riferimenti cambiati' },
     });
     expect(await stored(archived)).toEqual(before);
+
+    // Priorities: the learner's «Segui la versione installata» is interactive work, the update accepted at startup is background work.
+    expect(await priorityOf(first.refs.repositoryImportId!)).toBe(1);
+    expect(await priorityOf((await client.getProject(following)).repositoryUpdate!.updateId)).toBe(-1);
+  }, 300_000);
+
+  it('serves the queues while the startup scan waits, and declares a build that cannot be followed for what it is', async () => {
+    const manual = await learnMentatProject();
+    await client.updateRepository(manual, { commandId: newCommandId(), reference: commits.v2 });
+    await expect.poll(async () => (await client.getProject(manual)).learnMentat?.follow, JOB_WAIT).toBe('manual');
+    await expect.poll(async () => (await client.getProject(manual)).repositoryUpdate?.status ?? null, JOB_WAIT).toBe('up_to_date');
+
+    // The startup scan waits on the lock of the project that follows: the worker still starts and serves the learner's «Aggiorna».
+    const lock = await database!.pool.connect();
+    try {
+      await lock.query('BEGIN');
+      await lock.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [following]);
+      writeFileSync(buildFile, JSON.stringify({ repositoryUrl: 'local:mentat', commit: commits.v1, version: '1.0.0' }));
+      await environment!.restart();
+      connect();
+      await client.login({ identifier: 'learner', password: PASSWORD });
+      const manualUpdate = await client.updateRepository(manual, { commandId: newCommandId() });
+      await expect.poll(async () => (await client.getProject(manual)).repositoryUpdate?.updateId, JOB_WAIT).toBe(manualUpdate.refs.repositoryImportId);
+      await expect.poll(async () => (await client.getProject(manual)).repositoryUpdate?.status ?? null, JOB_WAIT).toBe('up_to_date');
+      expect((await client.getProject(following)).repositorySource?.snapshot.commit).toBe(commits.v2);
+    } finally {
+      await lock.query('ROLLBACK');
+      lock.release();
+    }
+    await expect.poll(async () => (await client.getProject(following)).repositorySource?.snapshot.commit, JOB_WAIT).toBe(commits.v1);
+
+    // An administrator's URL that cannot be imported: the build has a commit, the snapshot says why it cannot be followed.
+    await environment!.restart({ learnRepositoryUrl: 'http://mentat.example.test/mentat.git' });
+    connect();
+    await client.login({ identifier: 'learner', password: PASSWORD });
+    expect((await client.getProject(following)).learnMentat).toMatchObject({
+      follow: 'installed_version', installedVersion: '1.0.0', installedCommit: commits.v1, studiedCommit: commits.v1,
+      notice: { kind: 'unfollowable', text: 'Non si può seguire la versione installata 1.0.0: l’URL del repository configurato non si può importare' },
+    });
+    await expect(client.followInstalledVersion(following, { commandId: newCommandId() })).rejects.toMatchObject({ status: 503, code: 'configuration_error' });
+    await environment!.restart({ learnRepositoryUrl: null });
   }, 300_000);
 });

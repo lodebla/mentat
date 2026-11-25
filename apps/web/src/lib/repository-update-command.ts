@@ -123,10 +123,16 @@ export async function acceptRepositoryUpdate(
           await client.query('ROLLBACK');
           return conflict('Only «Impara Mentat» follows the installed version.', 'learn_mentat_project_required', projectId);
         }
-        const build = await client.query<{ repository_url: string; commit_id: string | null; version: string }>(
-          'SELECT repository_url, commit_id, version FROM installed_mentat_build WHERE singleton',
+        const build = await client.query<{ repository_url: string; commit_id: string | null; version: string; problem: string | null }>(
+          'SELECT repository_url, commit_id, version, problem FROM installed_mentat_build WHERE singleton',
         );
         const installed = build.rows[0];
+        if (installed?.problem) {
+          // The build has a commit, but its configuration cannot be followed: said for what it is, not as a build without commit.
+          await client.query('ROLLBACK');
+          return errorResponse('configuration_error', installed.problem === 'invalid_repository_url'
+            ? 'The repository URL of the installed build cannot be imported.' : 'The commit of the installed build is not a commit id.', 503);
+        }
         if (!installed?.commit_id) {
           await client.query('ROLLBACK');
           return conflict('The installed build has no commit to follow.', 'installed_build_without_commit', projectId);

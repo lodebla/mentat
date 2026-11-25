@@ -523,6 +523,7 @@ export const installedMentatBuild = pgTable('installed_mentat_build', {
   repositoryUrl: text('repository_url').notNull(),
   commitId: text('commit_id'),
   version: text('version').notNull(),
+  problem: text('problem'),
   recordedAt: timestamp('recorded_at', { withTimezone: true, mode: 'date' }).notNull(),
 });
 
@@ -552,6 +553,7 @@ export const repositoryImports = pgTable(
     excludedPaths: jsonb('excluded_paths').$type<readonly string[]>(),
     reapplyExclusions: boolean('reapply_exclusions').notNull().default(false),
     buildVersion: text('build_version'),
+    automatic: boolean('automatic').notNull().default(false),
   },
   (table) => [
     uniqueIndex('repository_imports_command_unique').on(table.accountId, table.commandId),

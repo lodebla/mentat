@@ -509,6 +509,8 @@ const LearnMentatNoticeSchema = Type.Union([
   Type.Object({
     kind: Type.Literal('manual'), text: Type.String({ minLength: 1, maxLength: 300 }), action: Type.Literal('Segui la versione installata'),
   }, { additionalProperties: false }),
+  /** A build with a commit that cannot be followed (its repository URL cannot be imported, its commit is not an id): no action. */
+  Type.Object({ kind: Type.Literal('unfollowable'), text: Type.String({ minLength: 1, maxLength: 300 }) }, { additionalProperties: false }),
 ]);
 
 /**

@@ -35,7 +35,7 @@ import {
   type ExerciseEvaluationWorkerInput,
 } from './exercise-evaluations';
 import { processRepositoryImport } from './repository-import';
-import { followInstalledVersion } from './follow-installed-version';
+import { alignFollowingProjects, recordInstalledBuild } from './follow-installed-version';
 import { processLocalRepositoryListings } from './local-repository-listings';
 import { processPerformanceProposal } from './performance-proposals';
 import { processRoadmapGeneration } from './roadmap-generation';
@@ -336,8 +336,9 @@ async function main(): Promise<void> {
   const clock = instanceClock();
   // Nothing of an archived project is recovered or redelivered: closed first, without facts (R14).
   await closeOpenWorkOfArchivedProjects(database.pool, clock.now());
-  // «Impara Mentat» follows the installed build (G20): decided before any import is delivered, so a busy source gets nothing more.
-  await followInstalledVersion(database, build, () => clock.now());
+  // «Impara Mentat» follows the installed build (G20): which projects to align is decided before any import is delivered, so a busy
+  // source gets nothing more; the updates themselves are accepted in the background once the worker serves its queues.
+  const installedVersionFollow = await recordInstalledBuild(database, build, clock.now());
   const configuredSlots = Number(process.env.MENTAT_WORKER_SLOTS || readLimits().workerConcurrency);
   const slotsDatabase = createDatabase(connectionString, Number.isSafeInteger(configuredSlots) && configuredSlots > 0 ? Math.max(32, configuredSlots * 4 + 4) : 32);
   const slots = new WorkerSlots(slotsDatabase, () => clock.now());
@@ -392,9 +393,9 @@ async function main(): Promise<void> {
     await boss.work<CreateProjectJob>(queue, { localConcurrency: slots.capacity }, async ([job]) => {
       if (job?.data && typeof job.data.workId === 'string') {
         const { workId } = job.data;
-        // Updates already delivered before the queue split still need interactive slots.
+        // Updates already delivered before the queue split still need interactive slots; the automatic one of «Impara Mentat» never does.
         const interactive = queue === repositoryInteractiveImportQueue || (await database.pool.query(
-          "SELECT 1 FROM repository_imports WHERE work_id=$1 AND purpose='update'", [workId],
+          "SELECT 1 FROM repository_imports WHERE work_id=$1 AND purpose='update' AND NOT automatic", [workId],
         )).rows.length !== 0;
         await slots.run({ jobId: job.id, type: 'import_repository', interactive, workId }, () => processRepositoryImport(database, vault, () => clock.now(), workId));
       }
@@ -486,6 +487,10 @@ async function main(): Promise<void> {
   };
   const dispatchTimer = setInterval(dispatch, 5_000);
   dispatchTimer.unref();
+  // G20: the updates of «Impara Mentat» are accepted while the worker already serves its queues, then delivered as background work.
+  const followInProgress = alignFollowingProjects(database, installedVersionFollow, () => clock.now(), () => stopping)
+    .catch((error: unknown) => { console.error('«Impara Mentat» could not follow the installed build:', error instanceof Error ? error.message : 'unknown'); })
+    .finally(dispatch);
   const reminderTimer = setInterval(() => {
     if (!stopping) scheduleReviewReminders(database, boss, clock.now()).catch((error: unknown) => { console.error('Review reminder scheduling failed:', error instanceof Error ? error.message : 'unknown'); });
   }, 60_000);
@@ -529,6 +534,7 @@ async function main(): Promise<void> {
         await Promise.all([
           boss.stop({ graceful: true, timeout: 60_000 }),
           dispatchInProgress,
+          followInProgress,
           retentionInProgress,
           contentInProgress,
           qualityInProgress,
