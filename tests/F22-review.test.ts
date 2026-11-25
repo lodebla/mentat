@@ -231,6 +231,9 @@ describe('F22 review fixes', () => {
     };
 
     const diagramEntry = await entry('Ecco il diagramma.');
+    // A code citation shown with the entry: the file and the lines reach the archive, the quoted code does not (a repository copy).
+    await pool.query('UPDATE tutor_entries SET citations = $2::jsonb WHERE id = $1',
+      [diagramEntry, JSON.stringify([{ path: 'src/join-f22.ts', kind: 'file', startLine: 1, endLine: 2, content: 'CODICE-CITATO-F22' }])]);
     const diagramId = await diagram({ entryId: diagramEntry, svg: '<svg><text>SVG-DIAGRAMMA-F22</text></svg>', summary: 'Il flusso di una join f22', contentVersion: 2 });
     await pool.query("INSERT INTO static_artifact_versions (artifact_id, version, source, svg, semantic_summary, replaced_at) VALUES ($1, 1, 'graph LR', '<svg><text>SVG-VERSIONE-UNO-F22</text></svg>', 'Prima versione f22', $2)", [diagramId, at(2)]);
     const stepsId = await block('steps', { steps: [{ text: 'PASSO-UNO-F22' }, { text: 'PASSO-DUE-F22' }] }, 'I passi di una join.');
@@ -273,6 +276,8 @@ describe('F22 review fixes', () => {
     // What the app still withholds stays out: the result of the unanswered prediction, its drawing and its earlier versions.
     for (const withheld of ['RISULTATO-RISERVATO-F22', 'SVG-RISERVATO-F22', 'Diagramma riservato f22', 'SVG-VERSIONE-RISERVATA-F22']) expect(everything).not.toContain(withheld);
     expect(archive.has(`sessions/${projectId}/${sessionId}/${withheldDiagram}.svg`)).toBe(false);
+    expect(conversations).toContain('src/join-f22.ts');
+    expect(everything).not.toContain('CODICE-CITATO-F22');
 
     // Every interaction points to an artifact the archive holds.
     const shownIds = new Set<string>();

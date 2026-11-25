@@ -83,12 +83,24 @@ type ShownArtifact = {
 } & Record<string, unknown>;
 
 /**
+ * Citations keep the file, the lines and the snapshot, never the quoted text (`content`): a copy of repository code stays out of the
+ * archive (only URL and commit of a repository are exported).
+ */
+function withoutQuotedCode(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutQuotedCode);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, key === 'citations' && Array.isArray(inner)
+    ? inner.map((citation: unknown) => (citation && typeof citation === 'object' ? Object.fromEntries(Object.entries(citation).filter(([name]) => name !== 'content')) : citation))
+    : withoutQuotedCode(inner)]));
+}
+
+/**
  * A session's conversation as the learner sees it in the app: the Tutor's visual contents come with it (steps, comparisons, predictions,
  * diagrams and charts). What the app keeps from the learner stays out the same way: the result of a prediction not yet answered and its
- * visuals, the drawing of a reported or broken artifact.
+ * visuals, the drawing of a reported or broken artifact. Citations lose their quoted text.
  */
 async function conversationEntries(client: PoolClient, projectId: string, sessionId: string): Promise<ShownEntry[]> {
-  return (await readConversation(client, projectId, sessionId, WHOLE_SESSION)).entries as ShownEntry[];
+  return withoutQuotedCode((await readConversation(client, projectId, sessionId, WHOLE_SESSION)).entries) as ShownEntry[];
 }
 
 /** Every artifact shown in the entries, nested ones (in a step, in a revealed result) included. */
