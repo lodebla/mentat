@@ -235,6 +235,16 @@ export const ExerciseViewSchema = Type.Union([
         contestedAt: IsoDateTime,
         reason: Type.Union([Type.String(), Type.Null()]),
         message: Type.Literal(EXERCISE_CONTESTED_MESSAGE),
+        /**
+         * Where the case stands in the Reviewer's reference queue (I15): it waits for an independent human evaluation and is never an
+         * expected verdict by itself. Absent from facts saved before I15.
+         */
+        referenceStatus: Type.Optional(Type.Union([
+          Type.Literal('awaiting_human_review'),
+          Type.Literal('labeled'),
+          Type.Literal('validated'),
+          Type.Literal('excluded'),
+        ])),
       }, { additionalProperties: false })),
       solution: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
       memory: Type.Optional(Type.Record(Type.String(), Type.Unknown())),

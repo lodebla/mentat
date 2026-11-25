@@ -5,7 +5,9 @@ import {
   configurationVerificationView,
   declaredVerificationConsumption,
   invocationEliminatoryFailure,
+  nextReferenceRun,
   nextScenarioRun,
+  REFERENCE_RUN_PREFIX,
   REVIEWER_SCENARIOS,
   evaluateReviewerScenario,
   roleBlockedReason,
@@ -122,5 +124,20 @@ describe('role verification suites', () => {
     // The mandatory call stays eliminatory for the solver; strict stays eliminatory for Tutor and Reviewer.
     expect(invocationEliminatoryFailure({ ...base, role: 'solver', message: { role: 'assistant', content: [{ type: 'text', text: 'LEFT JOIN' }] } })).toBe('mandatory_tool_call');
     expect(invocationEliminatoryFailure({ ...base, role: 'reviewer' })).toBe('strict_tools');
+  });
+  it('keeps the reference cases apart from the author checks and grades each case once, repeating only unevaluable runs (I15)', () => {
+    const author = runs('reviewer', () => 'passed');
+    // An eliminatory failure on a reference case never classifies the role.
+    const reference = { scenarioId: `${REFERENCE_RUN_PREFIX}case-1`, status: 'failed' as const, eliminatoryFailure: 'strict_tools' };
+    expect(classifySuite('reviewer', [...author, reference])).toEqual({ classification: 'suitable', failedScenarios: [], blockedReason: null });
+    const unevaluable = { scenarioId: `${REFERENCE_RUN_PREFIX}case-2`, status: 'unevaluable' as const, eliminatoryFailure: null };
+    expect(nextReferenceRun(['case-1', 'case-2'], new Set(['case-1']), [unevaluable, unevaluable])).toEqual({ kind: 'run', caseId: 'case-2' });
+    expect(nextReferenceRun(['case-1', 'case-2'], new Set(['case-1']), [unevaluable, unevaluable, unevaluable])).toEqual({ kind: 'exhausted', caseId: 'case-2' });
+    expect(nextReferenceRun(['case-1', 'case-2'], new Set(['case-1', 'case-2']), [])).toEqual({ kind: 'complete' });
+    // The receipt declares the cases and their ceiling of invocations; other roles never have one.
+    const without = declaredVerificationConsumption('reviewer');
+    expect(without).not.toHaveProperty('referenceCases');
+    expect(declaredVerificationConsumption('reviewer', 7)).toEqual({ ...without, maxInvocations: without.maxInvocations + 21, referenceCases: 7 });
+    expect(declaredVerificationConsumption('solver', 7)).toEqual(declaredVerificationConsumption('solver'));
   });
 });
