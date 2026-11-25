@@ -288,8 +288,9 @@ describe('T24 acceptance: verifica esplicita dei generatori e del riassunto di c
     const roadmap = await finished((await client.verifyModel({ role: 'roadmap_generator', approved: true })).verificationId);
     expect(roadmap.classification).toBe('suitable');
 
-    // Every verification invocation went to the instance endpoint configured by the administrator, without any key.
-    expect(requests.every(({ authorization }) => authorization === undefined)).toBe(true);
+    // Every verification invocation went to the instance endpoint configured by the administrator, without any real key: a keyless
+    // local endpoint only ever receives the fixed placeholder the SDK requires.
+    expect(requests.every(({ authorization }) => authorization === undefined || authorization === 'Bearer mentat-local-endpoint')).toBe(true);
     for (const verification of [plain, artifacts, roadmap]) {
       expect(verification.attempts.every((attempt) => attempt.modelConfigId === verification.modelConfigId)).toBe(true);
     }

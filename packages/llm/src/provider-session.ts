@@ -70,11 +70,6 @@ export function createPiModelSession(input: {
     cost: catalog?.cost ?? ZERO_COST,
     contextWindow: catalog?.contextWindow ?? 128_000,
     maxTokens: catalog?.maxTokens ?? 4_096,
-    // A local endpoint (OpenAI APIs only) without a key: the SDK requires an API key, so a placeholder is passed below, but it is never
-    // sent. The OpenAI SDK omits a header set to null; pi-ai types model headers as strings only, hence the cast.
-    ...(configuration.accessMode === 'local' && !input.apiKey
-      ? { headers: { Authorization: null } as unknown as Record<string, string> }
-      : {}),
     ...(configuration.api === 'openai-responses'
       ? {
           compat: {
