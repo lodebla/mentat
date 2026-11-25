@@ -6,6 +6,7 @@ import { calculateProjectLearning, persistProjectLearning, readMemoryObservation
 import { eraseContentCopies } from './content-telemetry';
 import { eraseQualityAggregates } from './quality-telemetry';
 import { withdrawAccountDataExports } from './data-exports';
+import { requestErasureTelemetryDeletion } from './telemetry-deletion';
 
 export type ErasureObjectType = 'project' | 'session';
 /** What the deletion register records: besides the targeted objects, an attachment erased once its window ran out (G16). */
@@ -652,7 +653,9 @@ async function eraseProject(
   const accountId = removedProject.rows[0]?.account_id;
   // The project cascade removed its attachments; now remove contents nothing else references.
   if (accountId) await deleteUnreferencedContents(client, accountId);
-  await eraseContentCopies(client, { projectIds: [projectId], wholeProject: true, now });
+  // Telemetry copies of the project (I13, I14), then one deletion request to the collector for the Content copies it may hold (I16); the
+  // Quality reports are aggregates of the instance, never named.
+  await requestErasureTelemetryDeletion(client, await eraseContentCopies(client, { projectIds: [projectId], wholeProject: true, now }), now);
   await eraseQualityAggregates(client, { projectIds: [projectId], wholeProject: true, now });
   return existing ? 'already_erased' : 'erased';
 }
@@ -1032,8 +1035,9 @@ async function eraseSession(
       [session.project_id],
     );
   }
-  // Telemetry copies of what the session erasure removed (I13): withdrawn, or reduced to what a deletion request needs; Quality aggregates the same (I14).
-  await eraseContentCopies(client, { projectIds, wholeProject: false, now });
+  // Telemetry copies of what the session erasure removed (I13): withdrawn, or reduced to what a deletion request needs, and one deletion
+  // request to the collector for those it may hold (I16); Quality aggregates the same locally (I14), never named.
+  await requestErasureTelemetryDeletion(client, await eraseContentCopies(client, { projectIds, wholeProject: false, now }), now);
   await eraseQualityAggregates(client, { projectIds, wholeProject: false, now });
   // Later switches can contain a snapshot of this session without referencing it.
   await client.query(
