@@ -67,8 +67,8 @@ export function DataExportSettings({ client }: { client: MentatClient }) {
       <section aria-label="Esportazione dei dati">
         <p>Uno ZIP con i dati del prodotto del tuo account, anche dei progetti archiviati, leggibile senza Mentat: JSON documentati, sessioni in Markdown e allegati originali ancora presenti. Non contiene password, token, esercizi mai somministrati, copie inviate alla telemetria né il codice dei repository.</p>
         <p role="status" aria-live="polite">{view === undefined ? 'Caricamento dello stato dell\'esportazione…' : statusText(view)}</p>
-        {view?.status === 'completed' && view.downloadUrl && <p><a href={view.downloadUrl} download>Scarica l&apos;esportazione</a></p>}
-        <button type="button" onClick={() => void request()} disabled={busy || active || view === undefined}>
+        {view?.status === 'completed' && view.downloadUrl && <p><a href={view.downloadUrl} download data-testid="data-export-download">Scarica l&apos;esportazione</a></p>}
+        <button type="button" data-testid="data-export-request" onClick={() => void request()} disabled={busy || active || view === undefined}>
           {active ? 'Esportazione in preparazione' : 'Esporta i miei dati'}
         </button>
         {message && <p role="alert">{message}</p>}
