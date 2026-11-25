@@ -10,7 +10,8 @@ export const refreshRepositoryReferencesTool = {
   description: 'Supply verified replacement references for exactly the affected concepts. If removal makes objectives obsolete, include explicit roadmap patch operations for learner approval.',
   parameters: Type.Object({
     references: Type.Array(Type.Object({ conceptId: Type.String({ minLength: 1 }), codeRefs: Type.Array(CodeRefSchema) }, { additionalProperties: false })),
-    operations: Type.Optional(RoadmapPatchOutputSchema.properties.operations),
+    // An empty list is «no patch», like an absent one: the patch tool's `minItems: 1` would refuse the whole refresh (G20).
+    operations: Type.Optional(Type.Array(RoadmapPatchOutputSchema.properties.operations.items)),
   }, { additionalProperties: false }),
 };
 export interface RepositoryRefreshContext {
