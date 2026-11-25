@@ -96,6 +96,8 @@ describe('F22 review fixes', () => {
       await erasure.query('COMMIT');
       expect((await requested).kind).toBe('completed');
     } finally {
+      // A failed assertion leaves the transaction open: the connection goes back to the pool without it.
+      await erasure.query('ROLLBACK').catch(() => undefined);
       erasure.release();
     }
   }, 60_000);
