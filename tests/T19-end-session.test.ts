@@ -128,8 +128,8 @@ describe('T19: «Termina sessione» through the public API', () => {
     }
   }, 60_000);
 
-  it('ends once, refuses repeated and stale closures, keeps the open question for the return and erases the card with the session', async () => {
-    const created = await client.createProject({ commandId: newCommandId(), topic: 'Chiusura con una domanda aperta', goal: { expectedKnowledge: 'Ritardo della replica', expectedCapabilities: 'Ragionare sulle letture' } });
+  async function studySession(topic: string): Promise<{ projectId: string; sessionId: string }> {
+    const created = await client.createProject({ commandId: newCommandId(), topic, goal: { expectedKnowledge: 'Ritardo della replica', expectedCapabilities: 'Ragionare sulle letture' } });
     const projectId = created.projectId;
     await expect.poll(async () => (await client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
     await client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Ragionare sul ritardo della replica' }] });
@@ -141,6 +141,37 @@ describe('T19: «Termina sessione» through the public API', () => {
       return preparations.length > 0 && preparations.every(({ status }) => status !== 'pending');
     }, { timeout: 90_000 }).toBe(true);
     const sessionId = (await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'replication' })).refs.sessionId!;
+    return { projectId, sessionId };
+  }
+
+  it('shows an outcome concluded after «Termina sessione» as «da vedere» on the ended session until it is resumed', async () => {
+    const { projectId, sessionId } = await studySession('Esito dopo la chiusura');
+    tutorScript.push({ name: 'exercise', args: { conceptId: 'replication', knowledgeTarget: 't19-api-target', level: 1, intent: 'Verificare', presentation: { message: 'Una prova sul ritardo.' } } });
+    await client.startTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
+    await expect.poll(async () => (await client.getProject(projectId)).exercises?.some(({ phase }) => phase === 'awaiting_answer') ?? false, { timeout: 60_000 }).toBe(true);
+    const before = await client.getProject(projectId);
+    const exerciseId = before.exercises!.find(({ phase }) => phase === 'awaiting_answer')!.exerciseId;
+
+    // «Non lo so e termino»: the evaluation of the answer is queued by the closure and concludes after it.
+    await client.endSession(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: before.focus.activationVersion, dontKnowExerciseId: exerciseId });
+    const closure = endedEvents((await client.getProjectEventHistory(projectId, undefined, 100)).events)[0]!.data;
+    // Answered «Non lo so» in this session: addressed, not learned here.
+    expect(closure.targets).toEqual([expect.objectContaining({ targetId: 't19-api-target', learned: false })]);
+    await expect.poll(async () => (await client.getExercise(projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
+
+    const ended = await client.getProject(projectId);
+    expect(ended.focus.activeSessionId).toBeNull();
+    expect(ended.focus.sessions.find((session) => session.sessionId === sessionId)).toMatchObject({ status: 'suspended', outcomesToSee: [exerciseId] });
+
+    tutorScript.push({ name: 'ask', args: { conceptId: 'replication', intent: 'Riprendere', presentation: { message: RETURN_QUESTION }, response: { kind: 'free_text' } } });
+    await client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: ended.focus.activationVersion, nodeId: 'replication', sessionId });
+    expect((await client.getProject(projectId)).focus.sessions.find((session) => session.sessionId === sessionId)).not.toHaveProperty('outcomesToSee');
+    // The resumed turn takes its scripted call before the next case scripts its own.
+    await expect.poll(async () => (await client.getProject(projectId)).conversation?.entries.some(({ text }) => text === RETURN_QUESTION) ?? false, { timeout: 60_000 }).toBe(true);
+  }, 400_000);
+
+  it('ends once, refuses repeated and stale closures, keeps the open question for the return and erases the card with the session', async () => {
+    const { projectId, sessionId } = await studySession('Chiusura con una domanda aperta');
 
     tutorScript.push({ name: 'ask', args: { conceptId: 'replication', intent: 'Sondare', presentation: { message: QUESTION }, response: { kind: 'free_text' } } });
     await client.startTutor(projectId, { commandId: newCommandId(), sessionId, expectedActivationVersion: 1 });
