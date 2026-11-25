@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 import {
   DEFAULT_MIN_CALIBRATION_SAMPLE, ELO_ITEM_K, ELO_LEARNER_K, ELO_POLICY_VERSION, ELO_PRIOR, ELO_SCALE, ELO_SCORE_MAPPING_VERSION,
   calibrationCaseOf, compareEloPredictions, eloRatingStatus, explainEloAdministration,
-  type EloAdministrationRow,
+  type CalibrationCase, type EloAdministrationRow,
   type EloLevel, type EloPrediction, type EloUpdateResult,
 } from '@mentat/engine';
 import type { TesterEloCalibrationView, TesterEloView } from '@mentat/contract';
@@ -110,21 +110,30 @@ export async function readTesterElo(pool: Pool, accountId: string, projectId: st
 }
 
 /**
+ * The comparison case of every administration with a saved prediction, by exercise: the tester comparison reads all of them, the Quality
+ * aggregates (I14) only those of the answers they count. The validity of an evidence is what its contestation says, not the reason an
+ * update was skipped for.
+ */
+export async function readCalibrationCases(client: PoolClient, projectId: string, domain: string): Promise<Map<string, CalibrationCase>> {
+  const { raw, rows } = await explainedAdministrations(client, projectId, 'none');
+  const contested = new Set((await client.query<{ evidence_id: string }>('SELECT evidence_id FROM evidence_contestations WHERE project_id = $1', [projectId])).rows.map((row) => row.evidence_id));
+  const cases = new Map<string, CalibrationCase>();
+  rows.forEach((row, index) => {
+    const fact = raw[index]!;
+    const entry = calibrationCaseOf(row, { domain, reviewerVersion: fact.reviewer_version, evaluationFailed: fact.evaluation_status === 'error', evidenceInvalid: fact.evidence_id !== null && contested.has(fact.evidence_id) });
+    if (entry) cases.set(fact.id, entry);
+  });
+  return cases;
+}
+
+/**
  * Saved Elo predictions against observed pass rates (Iterazione, «Confronto previsioni/risultati»), from the same recomposition as the per-administration
- * view and in the same snapshot. The domain of a measure is the project's topic. Only the owner reads it with the view on; no external telemetry is
- * involved: the facts are the ones the account keeps.
+ * view and in the same snapshot. The domain of a measure is the project's topic. Only the owner reads it with the view on; the Quality telemetry sends
+ * its own aggregates, without the domain (I14).
  */
 export async function readTesterEloCalibration(pool: Pool, accountId: string, projectId: string): Promise<TesterEloCalibrationOutcome> {
   const outcome = await inTesterSnapshot(pool, accountId, projectId, async (client, project): Promise<TesterEloCalibrationView> => {
-    const { raw, rows } = await explainedAdministrations(client, projectId, 'none');
-    // The validity of an evidence is what its contestation says, not the reason an update was skipped for.
-    const contested = new Set((await client.query<{ evidence_id: string }>('SELECT evidence_id FROM evidence_contestations WHERE project_id = $1', [projectId])).rows.map((row) => row.evidence_id));
-    const cases = rows.flatMap((row, index) => {
-      const fact = raw[index]!;
-      const entry = calibrationCaseOf(row, { domain: project.topic, reviewerVersion: fact.reviewer_version, evaluationFailed: fact.evaluation_status === 'error', evidenceInvalid: fact.evidence_id !== null && contested.has(fact.evidence_id) });
-      return entry ? [entry] : [];
-    });
-    const report = compareEloPredictions(cases);
+    const report = compareEloPredictions([...(await readCalibrationCases(client, projectId, project.topic)).values()]);
     return {
       version: report.version, minSample: report.minSample, mixedPolicyVersions: report.mixedPolicyVersions, mixedReviewerVersions: report.mixedReviewerVersions,
       buckets: report.groups.flatMap((group) => group.bands.map((band) => ({

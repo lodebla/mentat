@@ -121,6 +121,31 @@ describe('history corpus', () => {
     expect(missing, 'The contract changed the shape of these facts: run `pnpm exec tsx packages/contract/scripts/history-corpus.ts` and commit the new epoch file in tests/fixtures/history-corpus').toEqual([]);
   }, 120_000);
 
+  it('reads a fact of the current contract exactly as stored, free-form parts included', () => {
+    const asRow = (type: string, event: Record<string, unknown>): ProjectEventRow => ({
+      seq: event.seq as number, event_id: event.eventId as string, project_id: event.projectId as string, schema_version: event.v as number,
+      session_id: (event.sessionId as string | undefined) ?? null, event_type: type, occurred_at: new Date(event.occurredAt as string),
+      recorded_at: new Date(event.recordedAt as string), caused_by: (event.causedBy as string | undefined) ?? null,
+      refs: event.refs as Record<string, string>, data: event.data as Record<string, unknown>, support_deleted: 'supportDeletionNote' in event,
+    });
+    // The engine's own availability decision sits in the free-form parts of an exercise view (E09): it is not a node's availability.
+    const engineDecision = {
+      conceptId: 'joins', isOpen: false, availability: 'locked', recommendation: 'standard', gaps: [], prerequisites: [],
+      rules: { engineVersion: 'progress-engine-v1', ruleVersion: 'availability-v1' },
+    };
+    let withFreeForm = 0;
+    const changed = factBranches(ProjectEventSchema).filter((fact) => !SNAPSHOT_REPLACED_TYPES.includes(fact.type)).flatMap((fact) =>
+      shapesOf(fact.type, fact.branch).flatMap((shape) => {
+        const data = shape.event.data as Record<string, unknown>;
+        if ('learning' in data) withFreeForm += 1;
+        const stored = 'learning' in data ? { ...data, learning: { availability: engineDecision } } : data;
+        const read = projectEventFromRow(asRow(fact.type, { ...shape.event, data: stored }));
+        return read && JSON.stringify(read.data) === JSON.stringify(stored) ? [] : [`${fact.type}/${shape.variant}`];
+      }));
+    expect(withFreeForm).toBeGreaterThan(0);
+    expect(changed).toEqual([]);
+  }, 120_000);
+
   it('reads every stored fact with the current schema, except the known unreadable ones', async () => {
     const readSchema = async (projectId: string) => {
       const snapshot = await client.getProject(projectId);
