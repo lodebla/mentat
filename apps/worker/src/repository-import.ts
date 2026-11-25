@@ -1209,6 +1209,15 @@ export async function recoverInterruptedRepositoryImports(database: DatabaseConn
   }
 }
 
+/** F23: the temporary directories of the imports of a deleted account (their rows went with it, so no recovery would find them). */
+export async function removeRepositoryImportDirectories(workIds: readonly string[]): Promise<void> {
+  if (workIds.length === 0) return;
+  const prefixes = workIds.map((id) => `mentat-repository-${id}-`);
+  for (const name of await readdir(tmpdir())) {
+    if (prefixes.some((prefix) => name.startsWith(prefix))) await rm(join(tmpdir(), name), { recursive: true, force: true });
+  }
+}
+
 export async function processRepositoryImport(database: DatabaseConnection, vault: CredentialVault, now: () => Date, workId: string): Promise<void> {
   const client = await database.pool.connect();
   let acquired = false;

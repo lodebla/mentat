@@ -5,6 +5,8 @@ import { PgBoss } from 'pg-boss';
 import type { Clock } from '@mentat/engine';
 import {
   applyTechnicalRetention,
+  completeDueAccountDeletions,
+  expireDeletionLog,
   closeOpenWorkOfArchivedProjects,
   eraseExpiredAttachments,
   createDatabase,
@@ -34,7 +36,7 @@ import {
   startExerciseEvaluationDispatch,
   type ExerciseEvaluationWorkerInput,
 } from './exercise-evaluations';
-import { processRepositoryImport } from './repository-import';
+import { processRepositoryImport, removeRepositoryImportDirectories } from './repository-import';
 import { alignFollowingProjects, recordInstalledBuild } from './follow-installed-version';
 import { processLocalRepositoryListings } from './local-repository-listings';
 import { processPerformanceProposal } from './performance-proposals';
@@ -471,6 +473,8 @@ async function main(): Promise<void> {
     retentionInProgress = applyTechnicalRetention(database.pool, clock.now())
       // Attachments archived for longer than the restore window are erased for good, once, whatever the number of restarts.
       .then(() => eraseExpiredAttachments(database.pool, { now: clock.now(), restoreWindowDays: readLimits().attachments.restoreWindowDays }))
+      // F23: the deletion register keeps its entries for the backups' horizon plus the grace period of an account deletion.
+      .then(() => expireDeletionLog(database.pool, { now: clock.now(), graceDays: readLimits().accountDeletionGraceDays }))
       .then(() => undefined)
       .catch((error: unknown) => { console.error('Technical retention failed:', error); })
       .finally(() => { retentionRunning = false; });
@@ -540,6 +544,20 @@ async function main(): Promise<void> {
   const exportTimer = setInterval(exportWork, 3_000);
   exportTimer.unref();
   exportWork();
+  // F23: the account deletions whose grace period ended (at once for an immediate one), each in its own transaction.
+  let accountDeletionRunning = false;
+  let accountDeletionInProgress: Promise<void> = Promise.resolve();
+  const accountDeletionWork = () => {
+    if (stopping || accountDeletionRunning) return;
+    accountDeletionRunning = true;
+    accountDeletionInProgress = completeDueAccountDeletions(database.pool, clock.now())
+      .then((importWorkIds) => removeRepositoryImportDirectories(importWorkIds))
+      .catch((error: unknown) => { console.error('Account deletions failed:', error instanceof Error ? error.message : 'unknown'); })
+      .finally(() => { accountDeletionRunning = false; });
+  };
+  const accountDeletionTimer = setInterval(accountDeletionWork, 2_000);
+  accountDeletionTimer.unref();
+  accountDeletionWork();
   console.log('WORKER_READY');
 
   let shutdownPromise: Promise<void> | undefined;
@@ -552,6 +570,7 @@ async function main(): Promise<void> {
     clearInterval(contentTimer);
     clearInterval(qualityTimer);
     clearInterval(exportTimer);
+    clearInterval(accountDeletionTimer);
     console.log('WORKER_DRAINING');
     shutdownPromise = (async () => {
       try {
@@ -563,6 +582,7 @@ async function main(): Promise<void> {
           contentInProgress,
           qualityInProgress,
           exportInProgress,
+          accountDeletionInProgress,
         ]);
       } finally {
         await Promise.all([database.pool.end(), slotsDatabase.pool.end()]);

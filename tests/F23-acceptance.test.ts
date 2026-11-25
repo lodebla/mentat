@@ -8,9 +8,10 @@
 // `GET /api/account/data-export`, file `<exportDirectory>/<exportId>.zip`); allegati in `send_tutor_message` (G14), `contentUrl`;
 // `mentat retention apply`; SSE di progetto con controllo `closed` previsto dalla spec.
 // API ipotizzate (adattare senza indebolire i comportamenti verificati):
-// - GET /api/account/deletion → { status: 'none' | 'pending' | 'cancelled', exportProposal: { command: 'request_data_export' }, requestId?, deleteAfter? };
+// - GET /api/account/deletion → { status: 'none', exportProposal: { command: 'request_data_export' }, graceDays } (una richiesta revoca le
+//   sessioni e blocca il login, quindi con una sessione lo stato è sempre `none`; la richiesta pendente la dice il login, 403 `account_closing`);
 // - POST /api/commands/request_account_deletion { commandId, password, confirm: true, immediate?: true } → 202
-//   { status: 'accepted', requestId, deleteAfter | null } (dalla bozza di I16);
+//   { status: 'accepted', requestId, deleteAfter | null } (null per «Cancella subito»; dalla bozza di I16);
 // - POST /api/admin/accounts/:accountId/deletion { commandId, confirm: true } → 202 { status: 'accepted', requestId, deleteAfter }
 //   (solo self-hosted, solo amministratore, nessun dato dell'account nella risposta);
 // - POST /api/account/deletion/cancel { identifier, password } (senza sessione: è l'unico percorso per un learner che ha chiesto) e
@@ -53,6 +54,8 @@ const CARA_MARKER = 'cara_f23_i9';
 const SHARED_FILE = 'APPUNTI CONDIVISI f23: gli stessi byte in due account.\n';
 
 let nowMs = START;
+// A one-time code issued before the administrator existed: the CLI refuses new codes while an administrator exists (walking skeleton).
+let spareBootstrapCode = '';
 let environment: TestEnvironment | undefined;
 let collectorOrigin = '';
 let providerUrl = '';
@@ -153,6 +156,7 @@ async function start(): Promise<void> {
   });
   admin.cookie = '';
   connect(admin);
+  spareBootstrapCode = await createBootstrapCode(environment);
   await admin.client.bootstrap({ code: await createBootstrapCode(environment), email: admin.email, password: admin.password, birthYear: 1985 });
   admin.accountId = (await admin.client.listAccounts()).find(({ email }) => email === admin.email)!.accountId;
   await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `${providerUrl}\n`);
@@ -489,7 +493,8 @@ describe('F23 acceptance: cancellazione dell’account con blocco immediato, ann
     await start();
     const configurations = await admin.client.listModelConfigurations();
     const credentials = await environment!.runCli(['credentials', 'list-instance']);
-    const oldCode = await createBootstrapCode(environment!);
+    // Adapted (decisions/F23.md): the code is issued before the bootstrap, because `bootstrap-token` is refused while an administrator exists.
+    const oldCode = spareBootstrapCode;
     const adaStudy = await study(ada, 'Ada resta');
     await say(ada, adaStudy, 'Ada continua');
 

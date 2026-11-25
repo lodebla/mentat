@@ -12,6 +12,7 @@ export default function LoginPage() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const [closing, setClosing] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -33,7 +34,29 @@ export default function LoginPage() {
       await client.login({ identifier, password });
       window.location.assign('/');
     } catch (error) {
-      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile accedere.');
+      // F23: a pending deletion blocks the login; the learner who asked can cancel it here with the same credentials.
+      const pendingDeletion = error instanceof MentatApiError && error.code === 'account_closing';
+      setClosing(pendingDeletion);
+      setMessage(pendingDeletion
+        ? 'La cancellazione di questo account è stata richiesta: l’accesso è bloccato. Puoi annullarla finché non è scaduto il periodo di attesa.'
+        : error instanceof MentatApiError ? error.message : 'Impossibile accedere.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelDeletion() {
+    setBusy(true);
+    try {
+      await client.cancelAccountDeletion({ identifier, password });
+      setClosing(false);
+      setMessage('Cancellazione annullata: l’account è di nuovo attivo. Ora puoi accedere.');
+    } catch (error) {
+      setMessage(error instanceof MentatApiError && error.status === 403
+        ? 'Questa cancellazione è stata richiesta dall’amministratore: solo l’amministratore può annullarla.'
+        : error instanceof MentatApiError && error.status === 409
+          ? 'Il periodo per annullare è scaduto: l’account viene cancellato.'
+          : 'Non è stato possibile annullare la cancellazione.');
     } finally {
       setBusy(false);
     }
@@ -61,6 +84,7 @@ export default function LoginPage() {
         <input id="password" name="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} required autoComplete="current-password" />
         <button type="submit" data-testid="login-submit" disabled={busy || !hydrated}>Accedi</button>
       </form>
+      {closing && <button type="button" onClick={() => void cancelDeletion()} disabled={busy}>Annulla la cancellazione</button>}
       <p role="status" aria-live="polite">{message || (!hydrated ? 'Preparazione dell’accesso…' : '')}</p>
       {configuration?.emailEnabled && <p><a href="/forgot-password">Password dimenticata</a></p>}
       {configuration?.registrationOpen

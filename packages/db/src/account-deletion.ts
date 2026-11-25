@@ -139,22 +139,24 @@ export async function cancelAccountDeletion(pool: Pool, input: {
  * Removes the account of a due request with everything it reaches, in one transaction (see the module comment for the locks). The foreign
  * keys cascade from the account (projects and all they hold, sessions, credentials, telemetry copies, exports...); the tables that name the
  * account or its projects without a foreign key are emptied here. Files: the export archives are erased by the export sweep once their rows
- * are gone; the temporary directories of an import are removed by the import that is cancelled here, or by the recovery of the worker.
- * Returns false when the request is no longer there or not yet due (cancelled, or completed by another worker).
+ * are gone; the temporary directories of the account's imports are named by the returned work ids, for the worker to remove after the
+ * commit (a running import is also cancelled here and removes its own). Returns null when the request is no longer there or not yet due
+ * (cancelled, or completed by another worker).
  */
-export async function completeAccountDeletion(pool: Pool, input: { readonly requestId: string; readonly now: Date }): Promise<boolean> {
+export async function completeAccountDeletion(pool: Pool, input: { readonly requestId: string; readonly now: Date }): Promise<{ readonly importWorkIds: readonly string[] } | null> {
   return inTransaction(pool, async (client) => {
     const request = (await client.query<{ account_id: string }>(
       'SELECT account_id FROM account_deletion_requests WHERE id = $1 AND delete_after <= $2 FOR UPDATE', [input.requestId, input.now],
     )).rows[0];
-    if (!request) return false;
+    if (!request) return null;
     const accountId = request.account_id;
     await lockAccountContents(client, accountId);
     const projectIds = (await client.query<{ id: string }>('SELECT id FROM projects WHERE account_id = $1 ORDER BY id FOR UPDATE', [accountId])).rows.map(({ id }) => id);
     const account = (await client.query<{ email: string; username: string | null; is_admin: boolean }>(
       'SELECT email, username, is_admin FROM accounts WHERE id = $1 FOR UPDATE', [accountId],
     )).rows[0];
-    if (!account) return false;
+    if (!account) return null;
+    const importWorkIds = (await client.query<{ work_id: string }>('SELECT work_id FROM repository_imports WHERE account_id = $1', [accountId])).rows.map(({ work_id }) => work_id);
     await invalidateAccountRepositoryImports(client, accountId, input.now);
     // I16: the local telemetry copies go and the collector is asked, by pseudonym, to delete what it may hold; the request outlives the account.
     await requestAccountTelemetryDeletion(client, { accountId, now: input.now });
@@ -168,30 +170,38 @@ export async function completeAccountDeletion(pool: Pool, input: { readonly requ
     await client.query('DELETE FROM quality_report_accounts WHERE account_id = $1', [accountId]);
     const identifiers = [account.email, account.username].flatMap((value) => value ? [createHash('sha256').update(value.trim().toLowerCase()).digest('hex')] : []);
     await client.query('DELETE FROM auth_rate_limits WHERE key_hash = ANY($1::text[])', [identifiers]);
+    // Queued jobs naming the account (reminders): pg-boss's own tables, present where the worker has started.
+    if ((await client.query<{ present: boolean }>("SELECT to_regclass('pgboss.job') IS NOT NULL AS present")).rows[0]?.present) {
+      await client.query("DELETE FROM pgboss.job WHERE data->>'accountId' = $1", [accountId]);
+    }
     // The last administrator: the instance keeps its configuration and keys, and the bootstrap reopens only with a code issued from now on.
     if (account.is_admin) await client.query('UPDATE bootstrap_codes SET consumed_at = $1 WHERE consumed_at IS NULL', [input.now]);
     await client.query('DELETE FROM accounts WHERE id = $1', [accountId]);
     await logDeletion(client, 'account_deletion_completed', input.requestId, input.now);
     // Transient diagnostic copies in the API processes go with this commit, as for a targeted erasure.
     await client.query("SELECT pg_notify('mentat_diagnostics_invalidated', '')");
-    return true;
+    return { importWorkIds };
   });
 }
 
-/** The worker's sweep: completes every due request, each in its own transaction; a failure is retried on the next run. */
-export async function completeDueAccountDeletions(pool: Pool, now: Date): Promise<number> {
+/**
+ * The worker's sweep: completes every due request, each in its own transaction; a failure is retried on the next run. Returns the work
+ * ids of the imports of the deleted accounts, whose temporary directories the worker removes.
+ */
+export async function completeDueAccountDeletions(pool: Pool, now: Date): Promise<string[]> {
   const due = (await pool.query<{ id: string }>(
     'SELECT id FROM account_deletion_requests WHERE delete_after <= $1 ORDER BY delete_after, id LIMIT 20', [now],
   )).rows;
-  let completed = 0;
+  const importWorkIds: string[] = [];
   for (const { id } of due) {
     try {
-      if (await completeAccountDeletion(pool, { requestId: id, now })) completed += 1;
+      const completed = await completeAccountDeletion(pool, { requestId: id, now });
+      if (completed) importWorkIds.push(...completed.importWorkIds);
     } catch (error) {
       console.error('Account deletion failed; it is retried on the next run.', error instanceof Error ? error.message : 'unknown');
     }
   }
-  return completed;
+  return importWorkIds;
 }
 
 /** The minimal deletion register: random identifiers, kind and date only, oldest first. */
