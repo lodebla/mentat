@@ -63,7 +63,8 @@ export async function checkRepositoryReferenceRefresh(input: unknown, options: {
   const facts = await options.repository.referenceFacts(concepts);
   const checked = validateRoadmap(refreshed, { codeRefFacts: facts });
   if (!checked.usable) return checked;
-  if (!input.operations) return { ...checked, referenceRefresh: { refreshed } };
+  // No operations (absent or an empty list) is no patch: the verified references are the whole refresh.
+  if (!input.operations?.length) return { ...checked, referenceRefresh: { refreshed } };
   const newConcepts = input.operations.flatMap((operation) => operation.type === 'split_concept' ? operation.concepts
     : operation.type === 'add_concept' || operation.type === 'merge_concepts' ? [operation.concept] : []);
   const patch = calculateRoadmapPatch({
