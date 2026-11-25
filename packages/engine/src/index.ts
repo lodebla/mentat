@@ -145,6 +145,8 @@ export {
 } from './exercises';
 export { labelReferenceCase, missingReferenceCategories, REFERENCE_CATEGORIES } from './reference-cases';
 export type { ReferenceCategory, ReferenceLabelInput, ReferenceLabelResult } from './reference-cases';
+export { REVIEWER_OPENING_REFERENCE, REVIEWER_OUTCOME_SCORE, reviewerCalibration, reviewerVersionOf } from './reviewer-calibration';
+export type { ReviewerCalibrationEvaluation, ReviewerCalibrationPair, ReviewerCalibrationRequirements } from './reviewer-calibration';
 export type {
   ClosedAnswer,
   ClosedCorrectionDetail,

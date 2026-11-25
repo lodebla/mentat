@@ -165,6 +165,7 @@ import {
   type TesterEloCalibrationView,
   type TesterPoolDiagnosticsView,
   type TesterOperationsView,
+  type TesterReviewerCalibrationView,
   type TesterEloView,
   type TesterSelection,
   type TesterSelectionsView,
@@ -204,6 +205,7 @@ import {
   TesterEloCalibrationViewSchema,
   TesterPoolDiagnosticsViewSchema,
   TesterOperationsViewSchema,
+  TesterReviewerCalibrationViewSchema,
   TesterEloViewSchema,
   TesterSelectionSchema,
   TesterSelectionsViewSchema,
@@ -768,6 +770,11 @@ export class MentatClient {
   /** Tester view of the owner (enabled and on): saved Elo predictions against observed pass rates. Refused otherwise. */
   async getTesterEloCalibration(projectId: string): Promise<TesterEloCalibrationView> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/elo-calibration`, { method: 'GET' }, TesterEloCalibrationViewSchema);
+  }
+
+  /** Tester view (enabled and on): agreement, leniency and technical failures of the Reviewer on the reference set. A reading, never a launch. */
+  async getTesterReviewerCalibration(): Promise<TesterReviewerCalibrationView> {
+    return this.request('/api/tester/reviewer-calibration', { method: 'GET' }, TesterReviewerCalibrationViewSchema);
   }
 
   /** Tester view of the owner (enabled and on): why each challenge was chosen or refused, as stored before its outcome. Refused otherwise. */

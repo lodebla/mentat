@@ -62,8 +62,13 @@ const QUIET_MS = 8_000;
 let environment: TestEnvironment;
 let cookie = '';
 let client: MentatClient;
-/** How the controlled Reviewer judges each reference case (by the marker in its answer); 'refuse' is a provider 400. */
-const script = new Map<string, Met | 'refuse'>();
+/** How the controlled Reviewer judges each reference case (by the marker in its answer). */
+const script = new Map<string, Met>();
+/**
+ * The first reference request of the current run is refused with a provider 400. The cases run in a stable but arbitrary order (the
+ * test clock is fixed, the order follows the case ids), so the refused case is the first one sent rather than a named one.
+ */
+let refuseFirstInRun = false;
 /** From this reference request on in the current run, the provider answers with an exhausted quota. */
 let quotaFrom = Number.POSITIVE_INFINITY;
 let referenceRequestsInRun = 0;
@@ -108,7 +113,7 @@ const provider = createServer((request, response) => {
     const step = script.get(marker)!;
     if (referenceRequestsInRun >= quotaFrom) {
       response.writeHead(429, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { code: 'insufficient_quota', message: 'You exceeded your current quota' } }));
-    } else if (step === 'refuse') {
+    } else if (refuseFirstInRun && referenceRequestsInRun === 1) {
       response.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'content filtered' } }));
     } else {
       streamCall(response, input.model, tool, verdict(step, marker));
@@ -236,11 +241,11 @@ describe('I17 acceptance: accordo e indulgenza del Reviewer sul set controllato,
     expect(afterSet.results).toEqual([expect.objectContaining({ verificationId: first.verificationId, stale: true, staleReasons: ['set'] })]);
 
     // Technical failures: one case refused by the provider, then the quota runs out; neither is a «fail».
-    script.set('CASO-2', 'refuse');
+    refuseFirstInRun = true;
     quotaFrom = 5;
     const faulty = await verify();
     quotaFrom = Number.POSITIVE_INFINITY;
-    script.set('CASO-2', [true, true]);
+    refuseFirstInRun = false;
     expect(faulty.sample.caseCount).toBe(10);
     expect(faulty.sample.technicalFailures).toMatchObject({ unevaluable: 1, notRun: 6 });
     expect(faulty.sample.evaluableCases).toBe(3);
@@ -335,7 +340,7 @@ describe('I17 acceptance: accordo e indulgenza del Reviewer sul set controllato,
     expect(history.find(({ verificationId }) => verificationId === accurate.verificationId)?.evaluation).toEqual(accurate.evaluation);
 
     // A new prompt version: the latest result asks to be run again, with its versions still readable.
-    await (environment.restart as (options?: object) => Promise<void>)({ reviewerPromptVersion: 'reviewer-prompt-i17-v2' });
+    await environment.restart({ reviewerPromptVersion: 'reviewer-prompt-i17-v2' });
     cookie = '';
     await client.login({ identifier: 'i17-admin@example.test', password: 'a-long-i17-admin-password' });
     const afterPrompt = await calibration();

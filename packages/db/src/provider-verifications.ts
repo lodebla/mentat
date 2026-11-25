@@ -448,11 +448,13 @@ export async function pendingModelVerifications(pool: Pool, now: Date): Promise<
   return result.rows.map(({ id }) => id);
 }
 
-export async function startModelVerification(pool: Pool, verificationId: string, now: Date): Promise<boolean> {
+/** Starts a queued verification; a Reviewer verification records the prompt version of the worker that runs it (I17). */
+export async function startModelVerification(pool: Pool, verificationId: string, now: Date, reviewerPromptVersion: string): Promise<boolean> {
   const result = await pool.query(
     `UPDATE model_verifications SET status = 'running', started_at = COALESCE(started_at, $2),
-       queued_at = NULL, updated_at = $2 WHERE id = $1 AND status = 'queued' AND available_at <= $2`,
-    [verificationId, now],
+       queued_at = NULL, updated_at = $2, reviewer_prompt_version = CASE WHEN role = 'reviewer' THEN $3 ELSE NULL END
+     WHERE id = $1 AND status = 'queued' AND available_at <= $2`,
+    [verificationId, now, reviewerPromptVersion],
   );
   return result.rowCount === 1;
 }
@@ -767,7 +769,8 @@ export async function finishModelVerification(
   try {
     await client.query('BEGIN');
     await client.query(
-      `UPDATE model_verifications SET status = $2, outcome = $3, completed_at = $4, updated_at = $4
+      `UPDATE model_verifications SET status = $2, outcome = $3, completed_at = $4, updated_at = $4,
+         completion_seq = COALESCE(completion_seq, nextval('model_verifications_completion_seq'))
        WHERE id = $1`,
       [input.verificationId, input.status, input.outcome, input.now],
     );
