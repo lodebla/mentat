@@ -42,6 +42,8 @@ export interface InstanceLimits {
   qualityMinimumLearners: number;
   /** Facts the Quality work reads per kind and step (1000 by default); lowered only by tests. */
   qualityReadBatch: number;
+  /** F22: days the personal export stays downloadable after completion (7 initially); its file is then erased. */
+  dataExportLinkDays: number;
 }
 
 export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE || new URL('../../../config/limits.json', import.meta.url)): InstanceLimits {
@@ -80,7 +82,8 @@ export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE |
   limits.qualityTelemetryIntervalSeconds ??= 300;
   limits.qualityMinimumLearners ??= 5;
   limits.qualityReadBatch ??= 1000;
-  for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency', 'contentTelemetryIntervalSeconds', 'qualityTelemetryIntervalSeconds', 'qualityMinimumLearners', 'qualityReadBatch']) {
+  limits.dataExportLinkDays ??= 7;
+  for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency', 'contentTelemetryIntervalSeconds', 'qualityTelemetryIntervalSeconds', 'qualityMinimumLearners', 'qualityReadBatch', 'dataExportLinkDays']) {
     if (!Number.isSafeInteger(limits[key]) || (limits[key] as number) < 1) throw new Error(`Invalid resource limit: ${key}.`);
   }
   if (!Number.isSafeInteger(limits.roadmapRestarts) || (limits.roadmapRestarts as number) < 0 ||

@@ -1803,6 +1803,7 @@ export * from './tester-selection';
 export * from './provider-status';
 export * from './study-activity';
 export * from './provider-disclosure';
+export * from './data-export';
 
 
 export type BootstrapRequest = Static<typeof BootstrapRequestSchema>;

@@ -101,9 +101,14 @@ async function startRuntime(): Promise<WebRuntime> {
     await eventListener.query('LISTEN mentat_diagnostics');
     await eventListener.query('LISTEN mentat_diagnostics_invalidated');
     await eventListener.query('LISTEN mentat_tutor_turns');
+    await eventListener.query('LISTEN mentat_account_events');
     eventListener.on('notification', (notification) => {
       if (notification.channel === 'mentat_project_events' && notification.payload) {
         projectEventNotifications.emit('project', notification.payload);
+      }
+      // F22: the account's own stream (its exports), keyed by account id.
+      if (notification.channel === 'mentat_account_events' && notification.payload) {
+        projectEventNotifications.emit('account', notification.payload);
       }
       if (notification.channel === 'mentat_tutor_turns' && notification.payload) {
         // Outcome, failure or unavailability of an exercise starts a Tutor turn from the worker: only the web process can run it.
