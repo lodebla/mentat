@@ -49,6 +49,11 @@ const collector = createServer((request, response) => {
   const parts: Buffer[] = [];
   request.on('data', (part: Buffer) => { parts.push(part); });
   request.on('end', () => {
+    // The deletion requests of the erasures (I16) are accepted and not counted: this collector records the Content copies.
+    if (!(request.url ?? '').endsWith('/v1/content')) {
+      response.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+      return;
+    }
     reached.push(Buffer.concat(parts).toString('utf8'));
     if (collectorHangs) return;
     if (collectorFails) {
@@ -144,7 +149,8 @@ describe('I13 Content copies', () => {
     const delivered = (JSON.parse(collected.find((body) => body.includes('copiaRitentata_5c1d'))!) as { records: { text?: string; expiresAt: string; collectedAt: string }[] })
       .records.find((record) => record.text?.includes('copiaRitentata_5c1d'))!;
     expect(delivered).toMatchObject({ expiresAt: pending!.record!.expiresAt, collectedAt: pending!.record!.collectedAt });
-    expect((await copyWith('copiaRitentata_5c1d'))?.sent_at).not.toBeNull();
+    // The worker records the send once the collector's answer reached it, just after the collector saw the copy.
+    await expect.poll(async () => (await copyWith('copiaRitentata_5c1d'))?.sent_at ?? null, { timeout: 30_000 }).not.toBeNull();
   }, 180_000);
 
   it('closes the copies not yet sent when the project is archived, and sends nothing of it later', async () => {
