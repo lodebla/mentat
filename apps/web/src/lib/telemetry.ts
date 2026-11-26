@@ -66,7 +66,8 @@ export async function readTelemetryPreferences(
   const decisions: TelemetryDecision[] = [];
   const states: TelemetryDecisionState[] = [];
   for (const row of result.rows) {
-    if (!row.decision_id || !row.scope || !row.level || !row.author_account_id || !row.decided_at) continue;
+    // The author is null once that account was deleted (F23): the decision still holds.
+    if (!row.decision_id || !row.scope || !row.level || !row.decided_at) continue;
     const decision: TelemetryDecision = {
       scope: row.scope,
       accountId: row.account_id,

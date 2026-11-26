@@ -132,6 +132,12 @@ export async function GET(
         send(controlEvent(type, data));
         close();
       };
+      // F23: the stream of an account whose deletion was requested ends with `closed`, so the client does not reconnect.
+      const endUnauthorized = async () => {
+        const closing = await runtimeState.database.pool.query('SELECT 1 FROM account_deletion_requests WHERE account_id = $1', [session.accountId]);
+        if (closing.rowCount) sendControl('closed', { v: 1, reason: 'account_closing' });
+        else close();
+      };
       send('retry: 3000\n\n');
       const onAbort = () => close();
       const sendProvisional = (event: ProvisionalProjectEvent): boolean => {
@@ -155,7 +161,7 @@ export async function GET(
              AND (($3::uuid IS NULL AND t.status='running') OR t.id=$3)
            ORDER BY a.attempt_number`, [projectId, cursor, turnId ?? null],
         );
-        if (!await stillAuthorized()) { close(); return; }
+        if (!await stillAuthorized()) { await endUnauthorized(); return; }
         for (const attempt of attempts.rows) {
           if (tutorRetractions.has(attempt.id)) continue;
           if (!sendProvisional({ v: 1, projectId, kind: 'tutor_retracted', turnId: attempt.turn_id, afterSeq: Number(attempt.after_seq), position: 0, text: '' })) return;
@@ -179,7 +185,7 @@ export async function GET(
       });
       const pollWork = async () => {
         const works = await listProjectModelVerificationWorks(runtimeState.database.pool, projectId);
-        if (!await stillAuthorized()) { close(); return; }
+        if (!await stillAuthorized()) { await endUnauthorized(); return; }
         const currentWorkIds = new Set(works.map((work) => work.workId));
         for (const workId of workStates.keys()) {
           if (!currentWorkIds.has(workId)) workStates.delete(workId);
@@ -312,7 +318,7 @@ export async function GET(
            JOIN LATERAL (SELECT id, status, partial_text, partial_text_retracted FROM provider_attempts WHERE tutor_turn_id=t.id ORDER BY attempt_number DESC LIMIT 1) attempt ON true
            WHERE t.project_id=$1 AND t.status='running' AND event.seq <= $2`, [projectId, cursor],
         );
-        if (!await stillAuthorized()) { close(); return; }
+        if (!await stillAuthorized()) { await endUnauthorized(); return; }
         for (const turn of turns.rows) {
           if (turn.provider_wait_ms !== null) {
             if (tutorBusyWaits.get(turn.id) !== turn.provider_wait_ms) {
@@ -345,7 +351,7 @@ export async function GET(
         if (closed || polling) return;
         polling = true;
         try {
-          if (!await stillAuthorized()) { close(); return; }
+          if (!await stillAuthorized()) { await endUnauthorized(); return; }
           if (protocol !== projectStreamProtocolVersion) {
             sendControl('client_outdated', {
               v: 1,
@@ -399,7 +405,7 @@ export async function GET(
                 if (isProjectSnapshotEventType(row.event_type)) row.data = { ...snapshot };
               }
             }
-            if (!await stillAuthorized()) { close(); return; }
+            if (!await stillAuthorized()) { await endUnauthorized(); return; }
             let expectedSeq = cursor + 1;
             for (const row of events.rows) {
               if (row.seq !== expectedSeq) {

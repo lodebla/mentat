@@ -32,7 +32,14 @@ type TutorTurn = { project_id: string; session_id: string; account_id: string; a
 export async function processTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> {
   runtime.diagnostics.enterTurn();
   try {
-    await ownTutorTurn(runtime, turnId);
+    // F23: a held answer whose deletion was cancelled while this process owned the turn is released now (the cancellation's own release
+    // could not take the turn).
+    if (await ownTutorTurn(runtime, turnId) && await isReleasedHeldTurn(runtime, turnId)) {
+      void processTutorTurn(runtime, turnId).catch((error: unknown) => {
+        console.error('A held Tutor answer could not be released:', error instanceof Error ? error.message : 'unknown');
+      });
+      return;
+    }
     const next = await runtime.database.pool.query<{ id: string }>(
       "SELECT id FROM tutor_turns WHERE session_id=(SELECT session_id FROM tutor_turns WHERE id=$1) AND status='accepted'", [turnId]);
     for (const turn of next.rows) if (turn.id !== turnId) void processTutorTurn(runtime, turn.id);
@@ -40,7 +47,26 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
   finally { runtime.diagnostics.leaveTurn(); }
 }
 
-async function ownTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> {
+/** A turn still running with an accepted answer and no pending deletion of its account: an answer held during a deletion since cancelled. */
+async function isReleasedHeldTurn(runtime: WebRuntime, turnId: string): Promise<boolean> {
+  const held = await runtime.database.pool.query(
+    `SELECT 1 FROM tutor_turns t WHERE t.id=$1 AND t.status='running'
+       AND NOT EXISTS (SELECT 1 FROM account_deletion_requests r WHERE r.account_id=t.account_id)
+       AND EXISTS (SELECT 1 FROM provider_attempts a WHERE a.tutor_turn_id=t.id AND a.validation='accepted' AND a.raw_output IS NOT NULL)`, [turnId]);
+  return held.rowCount !== 0;
+}
+
+/**
+ * F23: after a cancellation, the answers the Tutor prepared while the deletion was pending. Each goes through the commit of its turn again,
+ * which checks ownership, activation version and the session before writing; one that a process still owns is released by that process.
+ */
+export async function releaseHeldTutorTurns(runtime: WebRuntime, accountId: string): Promise<void> {
+  const held = await runtime.database.pool.query<{ id: string }>("SELECT id FROM tutor_turns WHERE account_id=$1 AND status='running'", [accountId]);
+  await Promise.all(held.rows.map(({ id }) => processTutorTurn(runtime, id)));
+}
+
+/** Runs or resumes the turn if no other owner holds its session; true when this call owned it. */
+async function ownTutorTurn(runtime: WebRuntime, turnId: string): Promise<boolean> {
   const owner = await runtime.tutorOwners.connect();
   let locked = false;
   const session = await owner.query<{ session_id: string }>('SELECT session_id FROM tutor_turns WHERE id=$1', [turnId]);
@@ -48,18 +74,18 @@ async function ownTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> 
   try {
     const claim = await owner.query<{ locked: boolean }>("SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS locked", [lockKey]);
     locked = claim.rows[0]?.locked === true;
-    if (!locked) return;
+    if (!locked) return false;
     const interrupted = await owner.query<TutorTurn>(
       `SELECT t.*, s.node_id, s.kind FROM tutor_turns t JOIN learning_sessions s ON s.id=t.session_id WHERE t.id=$1 AND t.status='running'`, [turnId],
     );
     const turn = interrupted.rows[0];
-    if (!turn) { await executeTutorTurn(runtime, turnId); return; }
+    if (!turn) { await executeTutorTurn(runtime, turnId); return true; }
     const saved = await owner.query<{ raw_output: TutorAgentAction }>(
       "SELECT raw_output FROM provider_attempts WHERE tutor_turn_id=$1 AND validation='accepted' AND raw_output IS NOT NULL ORDER BY attempt_number DESC LIMIT 1", [turnId],
     );
     if (saved.rows[0]) {
       await completeTutorTurn(runtime, turnId, turn, saved.rows[0].raw_output);
-      return;
+      return true;
     }
     // A sent invocation with no durable output has an uncertain outcome: only an explicit new command may resend.
     const sending = await owner.query<{ id: string }>("SELECT id FROM provider_attempts WHERE tutor_turn_id=$1 AND status='sending' ORDER BY attempt_number", [turnId]);
@@ -73,6 +99,7 @@ async function ownTutorTurn(runtime: WebRuntime, turnId: string): Promise<void> 
       if (failed.rowCount) await appendProjectEvent(owner, { projectId: turn.project_id, sessionId: turn.session_id, type: 'conversation_updated', now: runtime.clock.now(), refs: { projectId: turn.project_id, sessionId: turn.session_id, turnId }, data: await readConversation(owner, turn.project_id, turn.session_id) });
       await owner.query('COMMIT');
     } catch (error) { await owner.query('ROLLBACK'); throw error; }
+    return true;
   } finally {
     if (locked) await owner.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [lockKey]);
     owner.release();
@@ -92,7 +119,7 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
   const turnStart = performance.now();
   let turnFirstTokenMs: number | null = null;
   let modelConfigId: string | null = null;
-  let outcome: 'completed' | 'superseded' | 'failed' = 'failed';
+  let outcome: 'completed' | 'superseded' | 'held' | 'failed' = 'failed';
   const technical = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, usd: 0, knownCost: false, errors: 0, discards: 0 };
   let partialSaveTimer: NodeJS.Timeout | undefined;
   let configurationPending = true;
@@ -427,7 +454,7 @@ async function nextStep(client: PoolClient, turn: TutorTurn, reason: NextStep['r
   return { reason, proposal: nodes.length > 0 ? { kind: 'recommended_nodes', nodes } : { kind: 'optional_recap' } };
 }
 
-async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: TutorTurn, action: TutorAgentAction): Promise<'completed' | 'superseded'> {
+async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: TutorTurn, action: TutorAgentAction): Promise<'completed' | 'superseded' | 'held'> {
   const pool = runtime.database.pool;
   // The learner plan can insert proposals referencing this project. Refresh it before holding any project lock.
   const maySuggestReview = action.action === 'next' && action.args.reason !== 'learner_request';
@@ -439,6 +466,13 @@ async function completeTutorTurn(runtime: WebRuntime, turnId: string, turn: Tuto
       const focus = await client.query<{ activation_version: number }>('SELECT activation_version FROM projects WHERE id=$1 FOR UPDATE', [turn.project_id]);
       const open = await client.query("SELECT 1 FROM tutor_turns WHERE id=$1 AND status='running'", [turnId]);
       if (!open.rowCount) { await client.query('COMMIT'); return 'superseded'; }
+      // F23: while a deletion of the account is pending the answer is held, not committed: the turn stays running with its saved output, a
+      // cancellation releases it through this same commit and its checks, the completion of the deletion removes it with the account. The
+      // account is taken after the project (`FOR SHARE`, as every commit), so a request either waits for this commit or is seen by the
+      // next statement.
+      await client.query('SELECT 1 FROM accounts WHERE id=$1 FOR SHARE', [turn.account_id]);
+      const closing = await client.query('SELECT 1 FROM account_deletion_requests WHERE account_id=$1', [turn.account_id]);
+      if (closing.rowCount) { await client.query('COMMIT'); return 'held'; }
       const stillActive = await client.query("SELECT 1 FROM learning_sessions WHERE id=$1 AND status='active'", [turn.session_id]);
       if (focus.rows[0]?.activation_version !== turn.activation_version || !stillActive.rowCount) {
         await client.query("UPDATE tutor_turns SET status='failed', completed_at=$2 WHERE id=$1", [turnId, runtime.clock.now()]);

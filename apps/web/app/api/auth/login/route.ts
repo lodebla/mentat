@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Value } from '@sinclair/typebox/value';
-import { LoginRequestSchema } from '@mentat/contract';
+import { LoginRequestSchema, type AccountClosingLoginError } from '@mentat/contract';
+import { readAccountDeletion } from '@mentat/db';
 import { isMinorBirthYear } from '@mentat/engine';
 import { clearLoginAttempts, consumeLoginAttempt, createSession, verifyPassword } from '../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../src/lib/http';
@@ -48,6 +49,16 @@ export async function POST(request: Request): Promise<Response> {
     if (!account || !(await verifyPassword(account.password_hash, input.password))) {
       await client.query('ROLLBACK');
       return errorResponse('invalid_credentials', 'Email or password is incorrect.', 401);
+    }
+    // F23: a pending deletion blocks the login; the person who asked can only cancel it (`POST /api/account/deletion/cancel`).
+    const closing = await readAccountDeletion(client, account.id);
+    if (closing) {
+      await client.query('ROLLBACK');
+      const refusal: AccountClosingLoginError = {
+        error: 'account_closing', message: 'The deletion of this account was requested.',
+        deleteAfter: closing.deleteAfter.toISOString(), cancellable: closing.requestedBy === 'learner' && closing.deleteAfter.getTime() > now.getTime(),
+      };
+      return jsonResponse(refusal, 403);
     }
     if (account.deactivated_at) {
       await client.query('ROLLBACK');
