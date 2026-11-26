@@ -1,6 +1,7 @@
 export * from './tutor-tools';
 export * from './provider-runtime';
 export * from './model-configurations';
+export * from './prompt-revisions';
 export * from './provider-policy';
 export * from './provider-session';
 export * from './provider-snapshot';
@@ -9,3 +10,5 @@ export * from './tutor-agent';
 export * from './clarification-agent';
 export * from './solver-tool';
 export * from './role-verification';
+export * from './provider-simulation';
+export * from './tutor-trace';

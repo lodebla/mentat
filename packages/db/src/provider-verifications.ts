@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
+import { getCurrentProviderDisclosure } from './provider-disclosures';
 
 export const modelVerificationQueue = 'models.verify';
 
@@ -322,6 +323,131 @@ export async function listActiveModelConfigurations(pool: Pool): Promise<readonl
   return result.rows.map((row) => ({ ...mapConfiguration(row), verificationStatus: row.verification_status, verificationOutcome: row.verification_outcome, createdAt: row.created_at }));
 }
 
+/**
+ * T25: a role whose active configuration was saved under another revision of its prompts or rules gets the same configuration under the
+ * current revision, with a new `modelConfigId`, to be verified again (experimental). A configuration saved before T25 (`legacyPromptVersion`,
+ * no revision in its identity) keeps its verification state only while its role is at `legacyRevisionOf` (the revisions of the first
+ * release with T25): its prompts did not change since; after a later revision it is to be verified again too. The Reviewer keeps its
+ * identity (I17): it is to be verified again when the latest concluded verification of its configuration ran another prompt version
+ * than `reviewerPromptVersion`. The acknowledged provider disclosures follow the role: provider, model and conditions are the same. Run
+ * by web and worker at startup; one at a time. Locks as the endpoint rotation of the vault does: the credentials, then the roles.
+ */
+export async function adoptPromptRevisions(
+  pool: Pool,
+  input: {
+    readonly revisionOf: (role: string) => string;
+    readonly derive: (configuration: ModelConfigurationRecord) => ModelConfigurationRecord;
+    readonly legacyPromptVersion: string;
+    readonly legacyRevisionOf: (role: string) => string | undefined;
+    readonly reviewerPromptVersion: string;
+    readonly now: Date;
+  },
+): Promise<readonly string[]> {
+  const client = await pool.connect();
+  const adopted: string[] = [];
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext('mentat.model-prompt-revisions'))`);
+    await client.query(
+      `SELECT s.id FROM secret_credentials s
+       WHERE s.id IN (SELECT c.endpoint_credential_id FROM model_role_configurations r
+                      JOIN model_configurations c ON c.model_config_id = r.model_config_id)
+       ORDER BY s.id FOR SHARE OF s`,
+    );
+    const active = await client.query<ModelConfigurationRow>(
+      `SELECT c.model_config_id, c.role, c.provider, c.api, c.access_mode, c.model, c.endpoint_credential_id,
+              c.api_key_credential_id, c.parameters, c.prompt_version, c.pi_ai_version
+       FROM model_role_configurations r JOIN model_configurations c ON c.model_config_id = r.model_config_id
+       ORDER BY r.role FOR UPDATE OF r`,
+    );
+    const reviewer = await client.query(
+      `UPDATE model_role_configurations r SET verification_status = 'experimental', verification_outcome = NULL, updated_at = $2
+       WHERE r.role = 'reviewer' AND r.verification_status <> 'experimental'
+         AND (SELECT v.reviewer_prompt_version FROM model_verifications v
+              WHERE v.role = r.role AND v.model_config_id = r.model_config_id AND v.completed_at IS NOT NULL
+              ORDER BY v.completion_seq DESC NULLS LAST, v.completed_at DESC LIMIT 1) <> $1`,
+      [input.reviewerPromptVersion, input.now],
+    );
+    if (reviewer.rowCount) adopted.push('reviewer');
+    for (const row of active.rows) {
+      const current = mapConfiguration(row);
+      if (current.promptVersion === input.revisionOf(current.role)) continue;
+      const next = input.derive(current);
+      const before = await getCurrentProviderDisclosure(client, current.role, true);
+      await client.query(
+        `INSERT INTO model_configurations
+           (model_config_id, role, provider, api, access_mode, model, endpoint_credential_id, api_key_credential_id,
+            parameters, prompt_version, pi_ai_version, created_by_account_id, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL, $12)
+         ON CONFLICT (model_config_id) DO NOTHING`,
+        [next.modelConfigId, next.role, next.provider, next.api, next.accessMode, next.model, next.endpointCredentialId, next.apiKeyCredentialId,
+          next.parameters, next.promptVersion, next.piAiVersion, input.now],
+      );
+      const keepState = current.promptVersion === input.legacyPromptVersion && input.legacyRevisionOf(current.role) === input.revisionOf(current.role);
+      await client.query(
+        `UPDATE model_role_configurations SET model_config_id = $2, updated_at = $3,
+           verification_status = CASE WHEN $4::boolean THEN verification_status ELSE 'experimental' END,
+           verification_outcome = CASE WHEN $4::boolean THEN verification_outcome ELSE NULL END
+         WHERE role = $1`,
+        [current.role, next.modelConfigId, input.now, keepState],
+      );
+      const after = await getCurrentProviderDisclosure(client, current.role);
+      if (before && after) {
+        await client.query(
+          `INSERT INTO provider_disclosure_acknowledgements (account_id, role, disclosure_id, acknowledged_at)
+           SELECT account_id, role, $3::text, acknowledged_at FROM provider_disclosure_acknowledgements WHERE role = $1 AND disclosure_id = $2
+           ON CONFLICT (account_id, role, disclosure_id) DO NOTHING`,
+          [current.role, before.disclosureId, after.disclosureId],
+        );
+      }
+      adopted.push(current.role);
+    }
+    await client.query('COMMIT');
+    return adopted;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** What `mentat models gate` reads of a role (T25): the active configuration and the latest concluded verification of it. */
+export interface PromptGateRoleRecord {
+  readonly role: string;
+  readonly modelConfigId: string;
+  readonly promptVersion: string;
+  readonly verification: { readonly verificationId: string; readonly status: string; readonly reviewerPromptVersion: string | null } | null;
+  /** Some verification of the role concluded, for any configuration. */
+  readonly concludedBefore: boolean;
+}
+
+export async function listPromptGateRoles(pool: Pool): Promise<readonly PromptGateRoleRecord[]> {
+  const result = await pool.query<{
+    role: string; model_config_id: string; prompt_version: string; verification_id: string | null; status: string | null;
+    reviewer_prompt_version: string | null; concluded_before: boolean;
+  }>(
+    `SELECT r.role, r.model_config_id, c.prompt_version, latest.id AS verification_id, latest.status, latest.reviewer_prompt_version,
+            EXISTS (SELECT 1 FROM model_verifications v WHERE v.role = r.role AND v.completed_at IS NOT NULL) AS concluded_before
+     FROM model_role_configurations r JOIN model_configurations c ON c.model_config_id = r.model_config_id
+     LEFT JOIN LATERAL (
+       SELECT v.id, v.status, v.reviewer_prompt_version FROM model_verifications v
+       WHERE v.role = r.role AND v.model_config_id = r.model_config_id AND v.completed_at IS NOT NULL
+       ORDER BY v.completion_seq DESC NULLS LAST, v.completed_at DESC LIMIT 1
+     ) latest ON true
+     ORDER BY r.role`,
+  );
+  return result.rows.map((row) => ({
+    role: row.role,
+    modelConfigId: row.model_config_id,
+    promptVersion: row.prompt_version,
+    verification: row.verification_id && row.status
+      ? { verificationId: row.verification_id, status: row.status, reviewerPromptVersion: row.reviewer_prompt_version }
+      : null,
+    concludedBefore: row.concluded_before,
+  }));
+}
+
 
 export async function createModelVerification(
   pool: Pool,
@@ -448,11 +574,14 @@ export async function pendingModelVerifications(pool: Pool, now: Date): Promise<
   return result.rows.map(({ id }) => id);
 }
 
-/** Starts a queued verification; a Reviewer verification records the prompt version of the worker that runs it (I17). */
+/**
+ * Starts a queued verification. A Reviewer verification records the prompt version of the worker that first runs it (I17); resumed after
+ * a restart under another version it keeps the first, so the result reads as older than the current prompt and is asked again (T25).
+ */
 export async function startModelVerification(pool: Pool, verificationId: string, now: Date, reviewerPromptVersion: string): Promise<boolean> {
   const result = await pool.query(
     `UPDATE model_verifications SET status = 'running', started_at = COALESCE(started_at, $2),
-       queued_at = NULL, updated_at = $2, reviewer_prompt_version = CASE WHEN role = 'reviewer' THEN $3 ELSE NULL END
+       queued_at = NULL, updated_at = $2, reviewer_prompt_version = CASE WHEN role = 'reviewer' THEN COALESCE(reviewer_prompt_version, $3) ELSE NULL END
      WHERE id = $1 AND status = 'queued' AND available_at <= $2`,
     [verificationId, now, reviewerPromptVersion],
   );
@@ -794,19 +923,26 @@ export async function finishModelVerification(
      * configuration experimental, to be verified again, as migration 0077 does for the technical passes stored before T24.
      */
     readonly technicalCheck?: boolean;
+    /**
+     * The current Reviewer prompt version (T25): a Reviewer verification carried out under another one (resumed after a release, R2)
+     * classifies the old prompt, so the role stays experimental, to be verified again. Without it a Reviewer classification counts as old.
+     */
+    readonly reviewerPromptVersion?: string;
   },
 ): Promise<void> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query(
+    const finished = await client.query<{ reviewer_prompt_version: string | null }>(
       `UPDATE model_verifications SET status = $2, outcome = $3, completed_at = $4, updated_at = $4,
          completion_seq = COALESCE(completion_seq, nextval('model_verifications_completion_seq'))
-       WHERE id = $1`,
+       WHERE id = $1 RETURNING reviewer_prompt_version`,
       [input.verificationId, input.status, input.outcome, input.now],
     );
-    const configStatus = input.status === 'passed' ? (input.technicalCheck ? 'experimental' : 'verified')
+    const classification = input.status === 'passed' ? (input.technicalCheck ? 'experimental' : 'verified')
       : input.status === 'unsuitable' || input.status === 'limited' ? input.status : null;
+    const oldReviewerPrompt = input.role === 'reviewer' && (!input.reviewerPromptVersion || finished.rows[0]?.reviewer_prompt_version !== input.reviewerPromptVersion);
+    const configStatus = classification && oldReviewerPrompt ? 'experimental' : classification;
     if (configStatus) {
       await client.query(
         `UPDATE model_role_configurations SET verification_status = $2, verification_outcome = $3, updated_at = $4
