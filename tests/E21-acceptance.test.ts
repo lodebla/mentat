@@ -381,7 +381,7 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     // The signals measure the active evidences given without a clarification: the one after it is practice (spec «Osservazioni escluse»), still active on the item.
     const clarifiedView = await client.getExercise(poolProject, clarifiedId);
     if (clarifiedView.phase !== 'evaluated') throw new Error('not evaluated');
-    const clarifiedItem = (await client.getTesterPoolDiagnostics(poolProject)).items.find(({ itemId }) => itemId === clarifiedView.item.itemId)!;
+    const clarifiedItem = (await client.getTesterPoolDiagnostics(poolProject)).items.find(({ itemId }) => itemId === clarifiedView.item!.itemId)!;
     expect(clarifiedItem.activeEvidenceIds).toContain(clarifiedView.evidence.evidenceId);
     expect(clarifiedItem.signal!.evidences).toBe(clarifiedItem.activeEvidenceIds.length - 1);
 
@@ -523,7 +523,6 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
 
     // Preparation and replacement phases, seen by SSE after the POST, on a third item.
     const replacementFrom = (await ada.client.getProject(openProject)).asOfSeq;
-    const openItem = evaluated.item!.itemId;
     const replacementStream = events(ada, openProject, replacementFrom, (names) => names.includes('exercise_item_retired') && names.some((name) => /preparation/.test(name)));
     await ada.client.retireExerciseItem(openProject, { commandId: newCommandId(), itemId: openItem, note: 'Verifica QA della sostituzione.' });
     const replacementEvents = await replacementStream;
