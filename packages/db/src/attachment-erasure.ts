@@ -59,9 +59,9 @@ async function eraseAttachment(pool: Pool, input: { projectId: string; attachmen
     // The model outputs kept for diagnosis (a result of a read, a draft the Tutor withdrew, what a generator was offered) of those turns and preparations, and any
     // other that names the id (an excerpt copied from it).
     await client.query(
-      `UPDATE provider_attempts SET raw_output = NULL, partial_text = NULL, partial_text_at = NULL
+      `UPDATE provider_attempts SET raw_output = NULL, partial_text = NULL, partial_text_at = NULL, trace = NULL
        WHERE tutor_turn_id = ANY($1::uuid[]) OR exercise_preparation_work_id = ANY($2::uuid[])
-          OR strpos(COALESCE(raw_output::text, '') || COALESCE(partial_text, ''), $3) > 0`,
+          OR strpos(COALESCE(raw_output::text, '') || COALESCE(partial_text, '') || COALESCE(trace::text, ''), $3) > 0`,
       [turns, preparations, input.attachmentId]);
     // The event comes before the register: the register rejects new events that name the erased object.
     await appendProjectEvent(client, {

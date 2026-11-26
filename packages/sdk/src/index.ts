@@ -192,6 +192,10 @@ import {
   type TesterEloCalibrationView,
   type TesterPoolDiagnosticsView,
   type TesterOperationsView,
+  type TutorTrace,
+  type ProviderSimulationReceipt,
+  type ArmedProviderSimulations,
+  type SimulateProviderOutcomeRequest,
   type TesterReviewerCalibrationView,
   type TesterMemoryView,
   type TesterEloView,
@@ -233,6 +237,10 @@ import {
   TesterEloCalibrationViewSchema,
   TesterPoolDiagnosticsViewSchema,
   TesterOperationsViewSchema,
+  TutorTraceSchema,
+  ProviderSimulationReceiptSchema,
+  ArmedProviderSimulationsSchema,
+  SimulateProviderOutcomeRequestSchema,
   TesterReviewerCalibrationViewSchema,
   TesterMemoryViewSchema,
   TesterEloViewSchema,
@@ -895,6 +903,32 @@ export class MentatClient {
   /** Tester view of the owner (enabled and on): waits, jobs, evaluation cycles and invocations, Tutor corrections, artifact checks and technical problems. Metadata only; refused otherwise. */
   async getTesterOperations(projectId: string): Promise<TesterOperationsView> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/operations`, { method: 'GET' }, TesterOperationsViewSchema);
+  }
+
+  /** I21: the Tutor's turn trace of one session, redacted on the server; the owner's, with the tester view enabled and on. */
+  async getTesterTrace(projectId: string, sessionId: string): Promise<TutorTrace> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/trace?sessionId=${encodeURIComponent(sessionId)}`, { method: 'GET' }, TutorTraceSchema);
+  }
+
+  /** I21: the address that downloads the session's trace as a JSON attachment (same access as `getTesterTrace`). */
+  testerTraceDownloadPath(projectId: string, sessionId: string): string {
+    return `/api/projects/${encodeURIComponent(projectId)}/tester/trace/download?sessionId=${encodeURIComponent(sessionId)}`;
+  }
+
+  /** I21: arms a QA simulation of a provider outcome; only on a test account, its owner, with the tester view enabled and on. */
+  async simulateProviderOutcome(input: SimulateProviderOutcomeRequest): Promise<ProviderSimulationReceipt> {
+    if (!Value.Check(SimulateProviderOutcomeRequestSchema, input)) throw new TypeError('Invalid simulate-provider-outcome command.');
+    return this.request('/api/commands/simulate_provider_outcome', { method: 'POST', body: JSON.stringify(input) }, ProviderSimulationReceiptSchema);
+  }
+
+  /** I21: the simulations armed in a project and still waiting, each with its expiry. */
+  async getArmedSimulations(projectId: string): Promise<ArmedProviderSimulations> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/simulations`, { method: 'GET' }, ArmedProviderSimulationsSchema);
+  }
+
+  /** I21: cancels the simulations armed in a project; returns what is still armed (nothing). */
+  async cancelSimulations(projectId: string): Promise<ArmedProviderSimulations> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/simulations`, { method: 'DELETE' }, ArmedProviderSimulationsSchema);
   }
 
   /** Tester view of the owner (enabled and on): FSRS memory, snapshots and review plan per target, three difficulties per answer, recall of fast and easy answers. Refused otherwise. */

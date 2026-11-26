@@ -54,7 +54,7 @@ async function eraseReusedArtifactCopies(client: PoolClient, sessionId: string, 
     await client.query('UPDATE project_events SET data=$2::jsonb WHERE event_id=$1', [event_id, JSON.stringify(dropErasedArtifacts(data, ids))]);
   }
   await client.query(
-    `UPDATE provider_attempts a SET raw_output=NULL FROM tutor_turns t
+    `UPDATE provider_attempts a SET raw_output=NULL, trace=NULL FROM tutor_turns t
      WHERE t.id=a.tutor_turn_id AND t.project_id=ANY($1::uuid[]) AND t.session_id<>$2
        AND a.raw_output#>>'{args,artifact,artifactId}'=ANY($3::text[])`, [projectIds, sessionId, [...ids]]);
   await client.query(
