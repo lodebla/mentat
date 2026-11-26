@@ -57,7 +57,8 @@ function streamCall(response: ServerResponse, model: string, name: string, args:
 
 /**
  * Items of «t1» at level 1: the first draft is the trap, a medium-band item whose right option is not the one the learner always picks.
- * The second is the only «hard» item, with no peer in its band. All others are ordinary medium-band items.
+ * The second is the only «hard» item, with no peer in its band. All others are ordinary medium-band items: the pool starts with one, so that the
+ * selection (which excludes the last item and, with the frozen test clock, breaks the least-recent tie by id) alternates trap and peer.
  * Items of «t2» at level 2 are open answers, graded by the Reviewer.
  */
 function draftFor(preparation: { itemId: string; targetId?: string; level?: number }): object {
@@ -305,7 +306,7 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
 
   // expect.poll cannot run in a hook (vitest skips the tests): the pool is prepared in a first test.
   it('prepara il pool del progetto con la trappola e l\'item difficile', async () => {
-    poolProject = await project(ada, 'Pool', [{ targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }]);
+    poolProject = await project(ada, 'Pool', [{ targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }]);
     const items = (await ada.client.getTesterPoolDiagnostics(poolProject)).items.filter(({ targetId, level }) => targetId === 't1' && level === 1);
     trapId = t1Drafts[0]!;
     hardId = t1Drafts[1]!;
