@@ -365,7 +365,6 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
       statuses.push(`${trap.signal?.evidences}:${trap.signal?.passRateGap.status}`);
       if ((trap.signal?.evidences ?? 0) >= 3 && (trap.signal?.peers.evidences ?? 0) >= 3) break;
       const { itemId, outcome } = await administerChoice(ada, poolProject);
-      console.log('E21DEBUG', round, itemId === trapId ? 'TRAP' : itemId === hardId ? 'HARD' : itemId, outcome, JSON.stringify(read.items.map((item) => [item.itemId.slice(0, 8), item.band, item.signal?.evidences, item.activeEvidenceIds.length])));
       // IPOTESI: con «o1» la trappola fallisce e gli altri item passano.
       expect(outcome).toBe(itemId === trapId ? 'fail' : 'pass');
     }
