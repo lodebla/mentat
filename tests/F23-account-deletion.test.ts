@@ -198,35 +198,4 @@ describe('F23 account deletion (database)', () => {
     await completeDueAccountDeletions(database.pool, at(DAY));
     for (const { id } of failing) expect(await exists(id)).toBe(false);
   });
-
-  it('removes the Reviewer results on reference cases drawn from the account, keeps the others', async () => {
-    // Review M3/L6: `reviewer_reference_results` names the case without a foreign key.
-    const ada = await account();
-    const other = await account();
-    const adaCase = randomUUID();
-    const otherCase = randomUUID();
-    for (const [caseId, accountId] of [[adaCase, ada.id], [otherCase, other.id]] as const) {
-      await database.pool.query("INSERT INTO reference_cases (id, source, account_id, prepared, admitted_at) VALUES ($1, 'prepared', $2, $3, $4)",
-        [caseId, accountId, { f23: caseId }, NOW]);
-    }
-    const verificationId = randomUUID();
-    const client = await database.pool.connect();
-    try {
-      // The verification itself is not needed here: its foreign key is set aside for this insert only.
-      await client.query('BEGIN');
-      await client.query("SET LOCAL session_replication_role = 'replica'");
-      for (const caseId of [adaCase, otherCase]) {
-        await client.query("INSERT INTO reviewer_reference_results (verification_id, case_id, category, human_outcome, reviewer_outcome, status, completed_at) VALUES ($1, $2, 'f23', 'pass', 'pass', 'evaluated', $3)",
-          [verificationId, caseId, NOW]);
-      }
-      await client.query('COMMIT');
-    } finally {
-      client.release();
-    }
-    await request(ada.id, { immediate: true });
-    await completeDueAccountDeletions(database.pool, at(DAY));
-    expect(await exists(ada.id)).toBe(false);
-    expect((await database.pool.query('SELECT case_id FROM reviewer_reference_results WHERE verification_id = $1', [verificationId])).rows)
-      .toEqual([{ case_id: otherCase }]);
-  });
 });

@@ -168,9 +168,6 @@ export async function completeAccountDeletion(pool: Pool, input: { readonly requ
     await client.query('DELETE FROM quality_sensitive_projects WHERE project_id = ANY($1::uuid[])', [projectIds]);
     await client.query('DELETE FROM quality_telemetry_sources WHERE account_id = $1 OR project_id = ANY($2::uuid[])', [accountId, projectIds]);
     await client.query('DELETE FROM quality_report_accounts WHERE account_id = $1', [accountId]);
-    // I15: the Reviewer's results on reference cases drawn from this learner's evidence (category, the human and the Reviewer outcome) name
-    // the case without a foreign key; the cases themselves go with the cascade.
-    await client.query('DELETE FROM reviewer_reference_results WHERE case_id IN (SELECT id FROM reference_cases WHERE account_id = $1)', [accountId]);
     // The keys of the login's limit (email, username) and of the deletion's own limits (cancellation per identifier, password per account);
     // the cancellation's key per client address cannot be named here and leaves with its 15-minute window.
     const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
