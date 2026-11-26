@@ -42,7 +42,8 @@ const INTERNAL_CODE = 'const codiceInterno_g21 = 3;';
 const LOCAL_CODE = 'const codiceLocale_g21 = 4;';
 const ADA_ONLY_CODE = 'const soloDiAda_g21 = 5;';
 const SHARED_ATTACHMENT = 'APPUNTI CONDIVISI g21: stessi byte in due account.\n';
-const ARCHIVED_ATTACHMENT = Buffer.from([0x00, 0xff, 0x10, 0x80, 0x41, 0x0a, 0xc3, 0xa8]);
+// Attachments are UTF-8 text without null bytes (G13): bytes a text normalization would alter (BOM, CRLF, tab, multi-byte, emoji).
+const ARCHIVED_ATTACHMENT = Buffer.from([0xef, 0xbb, 0xbf, 0x41, 0x0d, 0x0a, 0x09, 0xc3, 0xa8, 0xf0, 0x9f, 0x92, 0xa1, 0x0a]);
 const DELETED_ATTACHMENT = 'ALLEGATO DA CANCELLARE g21\n';
 const TEXT = {
   plain: 'testoNormale_g21_a1', public: 'testoPubblico_g21_b2', private: 'testoPrivato_g21_c3', internal: 'testoInterno_g21_d4',
@@ -252,9 +253,10 @@ async function exportOf(account: Account): Promise<Map<string, Buffer>> {
 describe('G21 acceptance: fonti dell’account esportate senza dump, cancellate con account ed erase, confini privati per telemetria e log', () => {
   beforeAll(async () => {
     fixtureDirectory = mkdtempSync(join(tmpdir(), 'mentat-g21-'));
-    for (const [name, files] of Object.entries({
+    const repositories: Record<string, Record<string, string>> = {
       pubblico: { 'query.ts': `${PUBLIC_CODE}\n` }, privato: { 'segreto.ts': `${PRIVATE_CODE}\n` }, interno: { 'team.ts': `${INTERNAL_CODE}\n` },
-    })) {
+    };
+    for (const [name, files] of Object.entries(repositories)) {
       const source = join(fixtureDirectory, `${name}-source`);
       committedRepository(source, files);
       bare[name] = join(fixtureDirectory, `${name}.git`);
@@ -368,7 +370,9 @@ describe('G21 acceptance: fonti dell’account esportate senza dump, cancellate 
     const notice = (await importOf(tokenProject)).contentNotice;
     expect((await importOf(localProject)).contentNotice).toBe(notice);
     expect((await importOf(internalProject)).contentNotice).toBe(notice);
-    expect(notice).toMatch(/Il contenuto verrà inviato a: .+/);
+    // The API notice of a private source is the Contents one (I13); the provider notice «Il contenuto verrà inviato a: …» is drawn by
+    // the interface from the provider disclosures, the same for every private source (G07/G08).
+    expect(notice).toMatch(/fuori dalla telemetria Contenuti/);
     expect(await importOf(publicProject)).toMatchObject({ isPrivate: false });
     expect(gitAuthorizations.filter((value) => value !== undefined).length).toBeGreaterThan(0);
 
