@@ -11,10 +11,12 @@
 // - GET /api/account/deletion → { status: 'none', exportProposal: { command: 'request_data_export' }, graceDays } (una richiesta revoca le
 //   sessioni e blocca il login, quindi con una sessione lo stato è sempre `none`; la richiesta pendente la dice il login, 403 `account_closing`);
 // - POST /api/commands/request_account_deletion { commandId, password, confirm: true, immediate?: true } → 202
-//   { status: 'accepted', requestId, deleteAfter | null } (null per «Cancella subito»; dalla bozza di I16);
+//   { status: 'accepted', requestId, deleteAfter | null, cancelCode | null } (null per «Cancella subito»; dalla bozza di I16; codice
+//   monouso di annullamento solo per la richiesta del learner con periodo di attesa, review M1);
 // - POST /api/admin/accounts/:accountId/deletion { commandId, confirm: true } → 202 { status: 'accepted', requestId, deleteAfter }
 //   (solo self-hosted, solo amministratore, nessun dato dell'account nella risposta);
-// - POST /api/account/deletion/cancel { identifier, password } (senza sessione: è l'unico percorso per un learner che ha chiesto) e
+// - POST /api/account/deletion/cancel { identifier, cancelCode } oppure { identifier, password } (senza sessione: è l'unico percorso per
+//   un learner che ha chiesto; 401 uguale per account assente, senza richiesta propria o credenziali errate, review M1) e
 //   DELETE /api/admin/accounts/:accountId/deletion (per la richiesta dell'amministratore) → 200 { status: 'cancelled' };
 // - `mentat deletion-log --json` → voci del registro minimo { entryId, kind, objectId, at } con `kind` in
 //   'account_deletion_requested' | 'account_deletion_cancelled' | 'account_deletion_completed' | 'telemetry_request' | …;
@@ -209,7 +211,8 @@ const post = (path: string, body: object, cookie = '') => fetch(`${environment!.
   method: 'POST', headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) }, body: JSON.stringify(body),
 });
 const requestAccountDeletion = (account: Account, body: object) => post('/api/commands/request_account_deletion', { commandId: newCommandId(), ...body }, account.cookie);
-const cancelDeletion = (account: Account) => post('/api/account/deletion/cancel', { identifier: account.email, password: account.password });
+const cancelDeletion = (account: Account, cancelCode?: string) => post('/api/account/deletion/cancel',
+  cancelCode ? { identifier: account.email, cancelCode } : { identifier: account.email, password: account.password });
 const loginStatus = async (account: Account) => (await post('/api/auth/login', { identifier: account.email, password: account.password })).status;
 const deletionLog = async () => JSON.parse(await environment!.runCli(['deletion-log', '--json'])) as LogEntry[];
 const telemetryDeletions = async () => {
@@ -300,7 +303,7 @@ describe('F23 acceptance: cancellazione dell’account con blocco immediato, ann
 
     const accepted = await requestAccountDeletion(ada, { password: ada.password, confirm: true });
     expect(accepted.status).toBe(202);
-    const receipt = await accepted.json() as { requestId: string; deleteAfter: string };
+    const receipt = await accepted.json() as { requestId: string; deleteAfter: string; cancelCode: string };
     // Spec: deletion after the initial seven days.
     expect(Date.parse(receipt.deleteAfter)).toBe(nowMs + 7 * DAY);
 
@@ -331,7 +334,7 @@ describe('F23 acceptance: cancellazione dell’account con blocco immediato, ann
     expect(byAdmin.status).toBe(403);
 
     // Cancellation: access returns and the held answer is released after the new ownership, version and writability check.
-    const cancelled = await cancelDeletion(ada);
+    const cancelled = await cancelDeletion(ada, receipt.cancelCode);
     expect(cancelled.status).toBe(200);
     ada.cookie = '';
     connect(ada);
@@ -464,8 +467,8 @@ describe('F23 acceptance: cancellazione dell’account con blocco immediato, ann
     for (const leak of [CARA_MARKER, caraStudy.projectId, caraStudy.sessionId, 'Cara']) expect(adminReceipt).not.toContain(leak);
     expect([403, 404]).toContain((await fetch(`${environment!.baseUrl}/api/projects/${caraStudy.projectId}`, { headers: { cookie: admin.cookie } })).status);
     expect([401, 403]).toContain(await loginStatus(cara));
-    // IPOTESI: il percorso di annullamento senza sessione è solo di chi ha chiesto; qui l'amministratore.
-    expect((await cancelDeletion(cara)).status).toBe(403);
+    // IPOTESI: il percorso di annullamento senza sessione è solo di chi ha chiesto; qui l'amministratore (401, review M1: nessun oracolo).
+    expect((await cancelDeletion(cara)).status).toBe(401);
 
     // Within the seven days nothing is deleted; at the deadline everything is.
     await travelTo(START + 6 * DAY);

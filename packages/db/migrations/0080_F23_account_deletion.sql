@@ -16,6 +16,9 @@ CREATE TABLE account_deletion_requests (
   -- Completions failed in a row and the earliest next one: a request that always fails waits longer and longer, never holding the others.
   failures integer NOT NULL DEFAULT 0,
   next_attempt_at timestamptz,
+  -- sha256 of the one-time cancellation code of the learner's own request (128 random bits, shown once in the receipt); null for the
+  -- administrator's request and for «Cancella subito», which have no code. The code itself is never stored.
+  cancel_code_hash text,
   CHECK (delete_after >= requested_at)
 );
 CREATE INDEX account_deletion_requests_due_idx ON account_deletion_requests (delete_after);

@@ -40,7 +40,7 @@ export async function POST(request: Request, context: { params: Promise<{ accoun
   });
   switch (outcome.kind) {
     case 'accepted': {
-      const receipt: AccountDeletionReceipt = { status: 'accepted', requestId: outcome.requestId, deleteAfter: outcome.deleteAfter?.toISOString() ?? null };
+      const receipt: AccountDeletionReceipt = { status: 'accepted', requestId: outcome.requestId, deleteAfter: outcome.deleteAfter?.toISOString() ?? null, cancelCode: null };
       return jsonResponse(receipt, 202);
     }
     case 'already_requested':
@@ -67,6 +67,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ acco
     case 'due':
       return errorResponse('deletion_due', 'The period to cancel this deletion is over.', 409);
     case 'not_found':
+    case 'wrong_code':
       return errorResponse('not_found', 'No deletion of this account is pending.', 404);
   }
 }

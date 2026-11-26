@@ -49,6 +49,17 @@ export async function verifyPassword(hash: string, password: string): Promise<bo
   }
 }
 
+let unusedPasswordHash: Promise<string> | null = null;
+
+/**
+ * F23: one password verification against a hash of no account, so that answering for a missing account (or one the password cannot act
+ * on) costs the same as a wrong password.
+ */
+export async function verifyPasswordWithoutAccount(password: string): Promise<void> {
+  unusedPasswordHash ??= hashPassword(randomBytes(32).toString('base64url'));
+  await verifyPassword(await unusedPasswordHash, password);
+}
+
 export async function issueEmailToken(
   client: PoolClient,
   accountId: string,
@@ -164,27 +175,6 @@ export async function consumeLoginAttempt(runtime: WebRuntime, identifier: strin
   return consumeAttempt(runtime, hashSecret(identifier.trim().toLowerCase()), loginAttemptLimit);
 }
 
-/**
- * F23: the cancellation without a session has limits of its own, apart from the login's (whose exhaustion by whoever knows the email would
- * otherwise make a deletion irreversible): per identifier and client address, then per identifier from every client, high enough that a
- * single client cannot use it up (it stops at its own limit first). The address is the first `x-forwarded-for` entry, which the server
- * sets from the connection and a reverse proxy must overwrite. True when the attempt is refused.
- */
-export async function consumeAccountDeletionCancelAttempt(
-  runtime: WebRuntime,
-  identifier: string,
-  clientAddress: string,
-  limits: { readonly perClient: number; readonly perIdentifier: number },
-): Promise<boolean> {
-  const normalized = identifier.trim().toLowerCase();
-  if (await consumeAttempt(runtime, hashSecret(`f23-cancel-client:${clientAddress}:${normalized}`), limits.perClient)) return true;
-  return consumeAttempt(runtime, accountDeletionCancelKey(normalized), limits.perIdentifier);
-}
-
-export function accountDeletionCancelKey(identifier: string): string {
-  return hashSecret(`f23-cancel:${identifier.trim().toLowerCase()}`);
-}
-
 /** F23: wrong passwords in a deletion request are limited per account, a stolen session cannot try them without end. */
 export async function consumeAccountDeletionPasswordAttempt(runtime: WebRuntime, accountId: string, limit: number): Promise<boolean> {
   return consumeAttempt(runtime, accountDeletionPasswordKey(accountId), limit);
@@ -192,10 +182,6 @@ export async function consumeAccountDeletionPasswordAttempt(runtime: WebRuntime,
 
 export function accountDeletionPasswordKey(accountId: string): string {
   return hashSecret(`f23-password:${accountId}`);
-}
-
-export function requestClientAddress(request: Request): string {
-  return request.headers.get('x-forwarded-for')?.split(',', 1)[0]?.trim() || 'unknown';
 }
 
 async function consumeAttempt(runtime: WebRuntime, keyHash: string, limit: number): Promise<boolean> {

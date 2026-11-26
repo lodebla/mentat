@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { DeletionLogEntry } from '@mentat/contract';
 import { withdrawAccountDataExports } from './data-exports';
@@ -33,7 +33,7 @@ export interface AccountDeletionRequest {
 }
 
 export type RequestAccountDeletionOutcome =
-  | { readonly kind: 'accepted'; readonly requestId: string; readonly deleteAfter: Date | null }
+  | { readonly kind: 'accepted'; readonly requestId: string; readonly deleteAfter: Date | null; readonly cancelCode: string | null }
   | { readonly kind: 'not_found' }
   | { readonly kind: 'already_requested' };
 
@@ -41,13 +41,25 @@ export type CancelAccountDeletionOutcome =
   | { readonly kind: 'cancelled'; readonly requestId: string }
   | { readonly kind: 'not_found' }
   | { readonly kind: 'forbidden' }
-  | { readonly kind: 'due' };
+  | { readonly kind: 'due' }
+  | { readonly kind: 'wrong_code' };
 
 type DeletionLogKind = DeletionLogEntry['kind'];
 
 /** The register keeps an entry for the horizon of the backups (90 days) plus the grace period of an account deletion (§16.10). */
 export const DELETION_LOG_BACKUP_HORIZON_DAYS = 90;
 const DAY_MS = 86_400_000;
+
+function sha256(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+/** Constant-time comparison of a presented cancellation code with the stored hash; a request without a code never matches. */
+function sameCancelCode(cancelCode: string, storedHash: string | null): boolean {
+  const presented = createHash('sha256').update(cancelCode).digest();
+  const stored = Buffer.from(storedHash ?? '', 'hex');
+  return stored.length === presented.length && timingSafeEqual(presented, stored);
+}
 
 async function logDeletion(client: PoolClient, kind: DeletionLogKind, objectId: string, now: Date): Promise<void> {
   await client.query(
@@ -82,7 +94,12 @@ export async function readAccountDeletion(pool: Pool | PoolClient, accountId: st
 
 /**
  * Records the request and blocks the account in one transaction. The account row is taken `FOR UPDATE`: a command already holding it
- * (`FOR SHARE`) finishes first, every later one sees the block. The same `commandId` from the same requester returns the same receipt.
+ * (`FOR SHARE`) finishes first, every later one sees the block. The same `commandId` from the same requester returns the same receipt,
+ * without the cancellation code (only its hash is kept, so it is shown once).
+ *
+ * The learner's own request with a grace period gets a one-time cancellation code: 128 random bits, base64url. With it the cancellation
+ * always passes, with no attempt limit (it cannot be guessed): whoever knows the email cannot make the deletion irreversible by using up a
+ * limit. The administrator's request is cancelled by the administrator, and «Cancella subito» cannot be cancelled: no code.
  */
 export async function requestAccountDeletion(pool: Pool, input: {
   readonly accountId: string; readonly requestedBy: AccountDeletionRequester; readonly commandId: string; readonly immediate: boolean;
@@ -96,35 +113,44 @@ export async function requestAccountDeletion(pool: Pool, input: {
     )).rows[0];
     if (existing) {
       return existing.command_id === input.commandId && existing.requested_by === input.requestedBy && existing.immediate === input.immediate
-        ? { kind: 'accepted', requestId: existing.id, deleteAfter: existing.immediate ? null : existing.delete_after }
+        ? { kind: 'accepted', requestId: existing.id, deleteAfter: existing.immediate ? null : existing.delete_after, cancelCode: null }
         : { kind: 'already_requested' };
     }
     const requestId = randomUUID();
+    const cancelCode = input.requestedBy === 'learner' && !input.immediate ? randomBytes(16).toString('base64url') : null;
     const deleteAfter = input.immediate ? input.now : new Date(input.now.getTime() + input.graceDays * DAY_MS);
     await client.query(
-      `INSERT INTO account_deletion_requests (id, account_id, command_id, requested_by, requested_at, delete_after, immediate, previous_deactivated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [requestId, input.accountId, input.commandId, input.requestedBy, input.now, deleteAfter, input.immediate, account.deactivated_at],
+      `INSERT INTO account_deletion_requests
+         (id, account_id, command_id, requested_by, requested_at, delete_after, immediate, previous_deactivated_at, cancel_code_hash)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [requestId, input.accountId, input.commandId, input.requestedBy, input.now, deleteAfter, input.immediate, account.deactivated_at,
+        cancelCode ? sha256(cancelCode) : null],
     );
     await client.query('UPDATE accounts SET deactivated_at = COALESCE(deactivated_at, $2) WHERE id = $1', [input.accountId, input.now]);
     await client.query('UPDATE sessions SET revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL', [input.accountId, input.now]);
     await logDeletion(client, 'account_deletion_requested', requestId, input.now);
-    return { kind: 'accepted', requestId, deleteAfter: input.immediate ? null : deleteAfter };
+    return { kind: 'accepted', requestId, deleteAfter: input.immediate ? null : deleteAfter, cancelCode };
   });
 }
 
 /**
  * Cancels a pending request: only its requester, and only before `delete_after` (afterwards the completion owns it, whether or not the
  * worker has already run). The block is lifted as it was before the request (an account the administrator had deactivated stays so).
+ * With `cancelCode` the request must carry that code (compared in constant time, `wrong_code` otherwise, also for a request without a code);
+ * the cancellation removes the request, so a code serves once.
  */
 export async function cancelAccountDeletion(pool: Pool, input: {
-  readonly accountId: string; readonly by: AccountDeletionRequester; readonly now: Date;
+  readonly accountId: string; readonly by: AccountDeletionRequester; readonly now: Date; readonly cancelCode?: string;
 }): Promise<CancelAccountDeletionOutcome> {
   return inTransaction(pool, async (client) => {
-    const request = (await client.query<{ id: string; requested_by: AccountDeletionRequester; delete_after: Date; previous_deactivated_at: Date | null }>(
-      'SELECT id, requested_by, delete_after, previous_deactivated_at FROM account_deletion_requests WHERE account_id = $1 FOR UPDATE', [input.accountId],
+    const request = (await client.query<{
+      id: string; requested_by: AccountDeletionRequester; delete_after: Date; previous_deactivated_at: Date | null; cancel_code_hash: string | null;
+    }>(
+      'SELECT id, requested_by, delete_after, previous_deactivated_at, cancel_code_hash FROM account_deletion_requests WHERE account_id = $1 FOR UPDATE',
+      [input.accountId],
     )).rows[0];
     if (!request) return { kind: 'not_found' };
+    if (input.cancelCode !== undefined && !sameCancelCode(input.cancelCode, request.cancel_code_hash)) return { kind: 'wrong_code' };
     if (request.requested_by !== input.by) return { kind: 'forbidden' };
     if (request.delete_after.getTime() <= input.now.getTime()) return { kind: 'due' };
     await client.query('SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE', [input.accountId]);
@@ -168,12 +194,11 @@ export async function completeAccountDeletion(pool: Pool, input: { readonly requ
     await client.query('DELETE FROM quality_sensitive_projects WHERE project_id = ANY($1::uuid[])', [projectIds]);
     await client.query('DELETE FROM quality_telemetry_sources WHERE account_id = $1 OR project_id = ANY($2::uuid[])', [accountId, projectIds]);
     await client.query('DELETE FROM quality_report_accounts WHERE account_id = $1', [accountId]);
-    // The keys of the login's limit (email, username) and of the deletion's own limits (cancellation per identifier, password per account);
-    // the cancellation's key per client address cannot be named here and leaves with its 15-minute window.
-    const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+    // The keys of the login's limit (email, username), which the cancellation with the password shares, and of the password limit of a
+    // deletion request (per account).
     const identifiers = [account.email, account.username].flatMap((value) => value ? [value.trim().toLowerCase()] : []);
     await client.query('DELETE FROM auth_rate_limits WHERE key_hash = ANY($1::text[])', [[
-      ...identifiers.flatMap((value) => [sha256(value), sha256(`f23-cancel:${value}`)]), sha256(`f23-password:${accountId}`),
+      ...identifiers.map(sha256), sha256(`f23-password:${accountId}`),
     ]]);
     // Queued jobs naming the account (reminders): pg-boss's own tables, present where the worker has started.
     if ((await client.query<{ present: boolean }>("SELECT to_regclass('pgboss.job') IS NOT NULL AS present")).rows[0]?.present) {

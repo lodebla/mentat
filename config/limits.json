@@ -29,7 +29,5 @@
   "dataExportLinkDays": 7,
   "reviewerCalibrationMinimumCases": 30,
   "accountDeletionGraceDays": 7,
-  "accountDeletionCancelAttemptsPerClient": 5,
-  "accountDeletionCancelAttemptsPerIdentifier": 100,
   "accountDeletionPasswordAttempts": 5
 }

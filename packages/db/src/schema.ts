@@ -162,6 +162,7 @@ export const accountDeletionRequests = pgTable(
     previousDeactivatedAt: timestamp('previous_deactivated_at', { withTimezone: true, mode: 'date' }),
     failures: integer('failures').notNull().default(0),
     nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true, mode: 'date' }),
+    cancelCodeHash: text('cancel_code_hash'),
   },
   (table) => [
     check('account_deletion_requests_requested_by_check', sql`${table.requestedBy} in ('learner', 'administrator')`),

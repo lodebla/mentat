@@ -3,6 +3,7 @@ import { RequestAccountDeletionSchema, type AccountDeletionReceipt } from '@ment
 import { requestAccountDeletion } from '@mentat/db';
 import { readLimits } from '../../../../../../packages/instance/src/limits';
 import { authenticatedSession, consumeAccountDeletionPasswordAttempt, verifyPassword } from '../../../../src/lib/auth';
+import { logAuthenticationEmailFailure, sendAccountDeletionEmail } from '../../../../src/lib/email';
 import { errorResponse, jsonResponse, readJson } from '../../../../src/lib/http';
 import { getRuntime } from '../../../../src/lib/runtime';
 
@@ -36,7 +37,14 @@ export async function POST(request: Request): Promise<Response> {
   });
   switch (outcome.kind) {
     case 'accepted': {
-      const receipt: AccountDeletionReceipt = { status: 'accepted', requestId: outcome.requestId, deleteAfter: outcome.deleteAfter?.toISOString() ?? null };
+      const receipt: AccountDeletionReceipt = {
+        status: 'accepted', requestId: outcome.requestId, deleteAfter: outcome.deleteAfter?.toISOString() ?? null, cancelCode: outcome.cancelCode,
+      };
+      // The code is also sent by email when the instance has SMTP; the receipt shows it in any case.
+      if (outcome.cancelCode && outcome.deleteAfter && state.auth.emailEnabled) {
+        await sendAccountDeletionEmail({ to: session.email, cancelCode: outcome.cancelCode, deleteAfter: outcome.deleteAfter })
+          .catch(logAuthenticationEmailFailure);
+      }
       return jsonResponse(receipt, 202);
     }
     case 'already_requested':

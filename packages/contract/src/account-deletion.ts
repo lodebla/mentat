@@ -26,11 +26,16 @@ export const AdminAccountDeletionRequestSchema = Type.Object({
   confirm: Type.Literal(true),
 }, { additionalProperties: false });
 
-/** 202 of both requests. `deleteAfter`: end of the grace period, null for «Cancella subito». No data of the account. */
+/**
+ * 202 of both requests. `deleteAfter`: end of the grace period, null for «Cancella subito». `cancelCode`: the one-time code that cancels
+ * the learner's own request (128 random bits, base64url), shown only in this receipt; null for the administrator's request, for «Cancella
+ * subito» and for a replayed command. No data of the account.
+ */
 export const AccountDeletionReceiptSchema = Type.Object({
   status: Type.Literal('accepted'),
   requestId: Uuid,
   deleteAfter: Type.Union([IsoDateTime, Type.Null()]),
+  cancelCode: Type.Union([Type.String({ minLength: 1, maxLength: 64 }), Type.Null()]),
 }, { additionalProperties: false });
 
 /**
@@ -43,11 +48,20 @@ export const AccountDeletionStatusSchema = Type.Object({
   graceDays: Type.Integer({ minimum: 1 }),
 }, { additionalProperties: false });
 
-/** F23 `POST /api/account/deletion/cancel`: without a session (the request revoked them), with the credentials of the requester. */
-export const CancelAccountDeletionSchema = Type.Object({
-  identifier: Type.String({ minLength: 1, maxLength: 254 }),
-  password: Type.String({ minLength: 1, maxLength: 256 }),
-}, { additionalProperties: false });
+/**
+ * F23 `POST /api/account/deletion/cancel`: without a session (the request revoked them). With the one-time code of the receipt (no attempt
+ * limit), or with the password of the requester under the login's limit.
+ */
+export const CancelAccountDeletionSchema = Type.Union([
+  Type.Object({
+    identifier: Type.String({ minLength: 1, maxLength: 254 }),
+    cancelCode: Type.String({ minLength: 1, maxLength: 64 }),
+  }, { additionalProperties: false }),
+  Type.Object({
+    identifier: Type.String({ minLength: 1, maxLength: 254 }),
+    password: Type.String({ minLength: 1, maxLength: 256 }),
+  }, { additionalProperties: false }),
+]);
 
 export const AccountDeletionCancelledSchema = Type.Object({ status: Type.Literal('cancelled') }, { additionalProperties: false });
 

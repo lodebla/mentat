@@ -68,8 +68,9 @@ describe('F23 account deletion (database)', () => {
       [ada.id, randomUUID(), NOW, at(DAY)]);
     const commandId = newCommandId();
     const accepted = await request(ada.id, { commandId });
-    expect(accepted).toEqual({ kind: 'accepted', requestId: expect.any(String), deleteAfter: at(7 * DAY) });
-    expect(await request(ada.id, { commandId })).toEqual(accepted);
+    expect(accepted).toEqual({ kind: 'accepted', requestId: expect.any(String), deleteAfter: at(7 * DAY), cancelCode: expect.stringMatching(/^[A-Za-z0-9_-]{22}$/) });
+    // The replay keeps the receipt without the code: only its hash is stored.
+    expect(await request(ada.id, { commandId })).toEqual({ ...accepted, cancelCode: null });
     expect(await request(ada.id)).toEqual({ kind: 'already_requested' });
     const blocked = (await database.pool.query<{ deactivated_at: Date | null; live: number }>(
       'SELECT deactivated_at, (SELECT count(*)::int FROM sessions WHERE account_id = $1 AND revoked_at IS NULL) AS live FROM accounts WHERE id = $1', [ada.id])).rows[0]!;
@@ -78,19 +79,22 @@ describe('F23 account deletion (database)', () => {
     expect(await cancelAccountDeletion(database.pool, { accountId: ada.id, by: 'administrator', now: at(DAY) })).toEqual({ kind: 'forbidden' });
     // The race between a cancellation and the end of the grace period has one answer: at the deadline the completion owns the request.
     expect(await cancelAccountDeletion(database.pool, { accountId: ada.id, by: 'learner', now: at(7 * DAY) })).toEqual({ kind: 'due' });
-    expect(await cancelAccountDeletion(database.pool, { accountId: ada.id, by: 'learner', now: at(7 * DAY - 1) })).toEqual({ kind: 'cancelled', requestId: expect.any(String) });
+    const cancelCode = accepted.kind === 'accepted' ? accepted.cancelCode! : '';
+    expect(await cancelAccountDeletion(database.pool, { accountId: ada.id, by: 'learner', now: at(DAY), cancelCode: `${cancelCode}x` })).toEqual({ kind: 'wrong_code' });
+    expect(await cancelAccountDeletion(database.pool, { accountId: ada.id, by: 'learner', now: at(7 * DAY - 1), cancelCode })).toEqual({ kind: 'cancelled', requestId: expect.any(String) });
     expect((await database.pool.query('SELECT deactivated_at FROM accounts WHERE id = $1', [ada.id])).rows[0]).toEqual({ deactivated_at: null });
     expect(await completeAccountDeletion(database.pool, { requestId: requestIdOf(accepted), now: at(8 * DAY) })).toBeNull();
     expect(await exists(ada.id)).toBe(true);
 
     // An account the administrator had deactivated stays deactivated after the cancellation.
     const bruno = await account({ deactivatedAt: at(-DAY) });
-    await request(bruno.id, { by: 'administrator' });
+    // The administrator's request has no code.
+    expect(await request(bruno.id, { by: 'administrator' })).toMatchObject({ kind: 'accepted', cancelCode: null });
     expect((await cancelAccountDeletion(database.pool, { accountId: bruno.id, by: 'administrator', now: at(DAY) })).kind).toBe('cancelled');
     expect((await database.pool.query('SELECT deactivated_at FROM accounts WHERE id = $1', [bruno.id])).rows[0]).toEqual({ deactivated_at: at(-DAY) });
     // «Cancella subito» cannot be cancelled.
     const cara = await account();
-    expect(await request(cara.id, { immediate: true })).toEqual({ kind: 'accepted', requestId: expect.any(String), deleteAfter: null });
+    expect(await request(cara.id, { immediate: true })).toEqual({ kind: 'accepted', requestId: expect.any(String), deleteAfter: null, cancelCode: null });
     expect(await cancelAccountDeletion(database.pool, { accountId: cara.id, by: 'learner', now: NOW })).toEqual({ kind: 'due' });
     await completeDueAccountDeletions(database.pool, NOW);
     expect(await exists(cara.id)).toBe(false);
