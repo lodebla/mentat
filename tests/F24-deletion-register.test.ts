@@ -1,0 +1,111 @@
+// F24, at the CLI boundary without web and worker: `mentat restore` of a dump taken before account deletions applies the register again
+// (F23 review M2): an account deleted after the dump is deleted again, found by the digest of its id; a request made after the dump comes
+// back with its block; a request cancelled after the dump stays cancelled. A dump of a newer schema is refused without touching anything.
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  cancelAccountDeletion, completeAccountDeletion, createDatabase, readDeletionLog, requestAccountDeletion, type DatabaseConnection,
+} from '../packages/db/src/index';
+import { newCommandId } from '../packages/sdk/src/index';
+import { createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
+
+const DAY = 86_400_000;
+let environment: TestEnvironment | undefined;
+let directory = '';
+
+beforeAll(async () => {
+  environment = await createTestEnvironment({ startWeb: false, startWorker: false });
+  directory = mkdtempSync(join(tmpdir(), 'mentat-f24-register-'));
+}, 120_000);
+
+afterAll(async () => {
+  await environment?.close();
+  if (directory) rmSync(directory, { recursive: true, force: true });
+}, 60_000);
+
+/** A pool for one step: `mentat restore` refuses while the active database is in use. */
+async function withDatabase<T>(work: (database: DatabaseConnection) => Promise<T>): Promise<T> {
+  const database = createDatabase(environment!.databaseUrl, 1);
+  try {
+    return await work(database);
+  } finally {
+    await database.pool.end();
+  }
+}
+
+async function account(database: DatabaseConnection, now: Date): Promise<string> {
+  const id = randomUUID();
+  await database.pool.query('INSERT INTO accounts (id, email, password_hash, created_at) VALUES ($1, $2, $3, $4)', [id, `${id}@example.test`, 'not-a-hash', now]);
+  return id;
+}
+
+async function requestId(database: DatabaseConnection, accountId: string, now: Date, immediate: boolean): Promise<string> {
+  const outcome = await requestAccountDeletion(database.pool, { accountId, requestedBy: 'learner', commandId: newCommandId(), immediate, graceDays: 7, now });
+  if (outcome.kind !== 'accepted') throw new Error(`Not accepted: ${outcome.kind}`);
+  return outcome.requestId;
+}
+
+describe('F24: restore of a dump taken before account deletions', () => {
+  it('deletes again, re-blocks and keeps cancelled what the register says, keeping the register whole', async () => {
+    const target = environment!;
+    const now = target.clock.now();
+    const before = new Date(now.getTime() - DAY);
+    // Before the dump: a request still pending (cancelled later) and an immediate one not yet completed (completed later).
+    const accounts = await withDatabase(async (database) => {
+      const deletedLater = await account(database, before);
+      const requestedLater = await account(database, before);
+      const cancelledLater = await account(database, before);
+      const completedLater = await account(database, before);
+      const untouched = await account(database, before);
+      const cancelledRequest = await requestId(database, cancelledLater, before, false);
+      const completedRequest = await requestId(database, completedLater, before, true);
+      return { deletedLater, requestedLater, cancelledLater, completedLater, untouched, cancelledRequest, completedRequest };
+    });
+    const dump = join(directory, 'before.dump');
+    await target.runCli(['dump', '--output', dump]);
+
+    // After the dump.
+    const { blockedRequest, logBefore } = await withDatabase(async (database) => {
+      const deletedRequest = await requestId(database, accounts.deletedLater, now, true);
+      expect(await completeAccountDeletion(database.pool, { requestId: deletedRequest, now })).not.toBeNull();
+      expect(await completeAccountDeletion(database.pool, { requestId: accounts.completedRequest, now })).not.toBeNull();
+      expect(await cancelAccountDeletion(database.pool, { accountId: accounts.cancelledLater, by: 'learner', now })).toMatchObject({ kind: 'cancelled' });
+      const pending = await requestId(database, accounts.requestedLater, now, false);
+      return { blockedRequest: pending, logBefore: await readDeletionLog(database.pool) };
+    });
+    expect(await withDatabase(async (database) => (await database.pool.query('SELECT 1 FROM deletion_events WHERE object_id::text = ANY($1) OR account_digest = ANY($1)', [[accounts.deletedLater]])).rowCount)).toBe(0);
+
+    // A dump of a newer schema is refused and changes nothing.
+    const raw = readFileSync(dump);
+    const end = raw.indexOf(0x0a, raw.indexOf(0x0a) + 1);
+    const header = JSON.parse(raw.subarray(raw.indexOf(0x0a) + 1, end).toString('utf8')) as { schema: string[] };
+    const newer = join(directory, 'newer.dump');
+    writeFileSync(newer, Buffer.concat([raw.subarray(0, raw.indexOf(0x0a) + 1), Buffer.from(`${JSON.stringify({ ...header, schema: [...header.schema, '9999_F24_future.sql'] })}\n`), raw.subarray(end + 1)]));
+    await expect(target.runCli(['restore', '--input', newer, '--json'])).rejects.toThrow(/newer version/);
+    expect(await withDatabase(async (database) => (await database.pool.query('SELECT 1 FROM accounts WHERE id = $1', [accounts.deletedLater])).rowCount)).toBe(0);
+
+    const outcome = JSON.parse(await target.runCli(['restore', '--input', dump, '--json'])) as { status: string; applied: Record<string, number> };
+    expect(outcome).toMatchObject({ status: 'restored', applied: { accountsDeleted: 2, accountsBlocked: 1, deletionsCancelled: 1 } });
+
+    await withDatabase(async (database) => {
+      const present = async (accountId: string) => (await database.pool.query<{ deactivated_at: Date | null }>('SELECT deactivated_at FROM accounts WHERE id = $1', [accountId])).rows[0];
+      // Deleted after the dump: deleted again, whether the dump held its request or not.
+      expect(await present(accounts.deletedLater)).toBeUndefined();
+      expect(await present(accounts.completedLater)).toBeUndefined();
+      // Requested after the dump: blocked again, with the same request.
+      expect((await present(accounts.requestedLater))?.deactivated_at).not.toBeNull();
+      expect((await database.pool.query('SELECT id FROM account_deletion_requests WHERE account_id = $1', [accounts.requestedLater])).rows).toEqual([{ id: blockedRequest }]);
+      // Cancelled after the dump: the request of the dump is gone, the block lifted.
+      expect((await present(accounts.cancelledLater))?.deactivated_at).toBeNull();
+      expect((await database.pool.query('SELECT 1 FROM account_deletion_requests WHERE id = $1', [accounts.cancelledRequest])).rowCount).toBe(0);
+      expect((await present(accounts.untouched))?.deactivated_at).toBeNull();
+      // The register is whole, and still names no account.
+      const logAfter = (await readDeletionLog(database.pool)).map(({ entryId }) => entryId);
+      for (const entry of logBefore) expect(logAfter, entry.kind).toContain(entry.entryId);
+      expect((await database.pool.query("SELECT 1 FROM deletion_events t WHERE t::text LIKE $1", [`%${accounts.deletedLater}%`])).rowCount).toBe(0);
+    });
+  }, 300_000);
+});
