@@ -42,11 +42,12 @@ const tutorFault = (attempt: AttemptRow | undefined): string | null => !attempt 
 
 /**
  * I22: the technical content of an entry (raw outputs, the Tutor's trace, provider error texts) expires as the technical retention (F19) clears it: 90 days
- * after its last invocation ended, never while the entry is still open. An entry with no invocation expires 90 days after it concluded. Its measurements stay.
+ * after its last invocation ended, never while the entry is still open. A concluded entry with no invocation never had any: `none`. Its measurements stay.
  */
 function technicalDetailsOf(concludedAt: Date | null, attempts: readonly AttemptRow[], cutoff: Date): TechnicalDetails {
   if (concludedAt === null || attempts.some((attempt) => attempt.completed_at === null)) return 'available';
-  const last = attempts.reduce((latest, attempt) => Math.max(latest, attempt.completed_at!.getTime()), attempts.length ? 0 : concludedAt.getTime());
+  if (attempts.length === 0) return 'none';
+  const last = attempts.reduce((latest, attempt) => Math.max(latest, attempt.completed_at!.getTime()), 0);
   return last <= cutoff.getTime() ? 'expired' : 'available';
 }
 

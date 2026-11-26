@@ -30,7 +30,7 @@ type Category = { records: Record<string, unknown>[] };
 type Trace = { expired: boolean; turns: { turnId: string; steps: { kind: string }[] }[] };
 type Details = { technicalDetails?: string };
 type Operations = {
-  jobs: (Details & { workId: string; finishedAt: string | null })[];
+  jobs: (Details & { workId: string; type: string; finishedAt: string | null })[];
   turns: (Details & { turnId: string; completedAt: string | null })[];
   administrations: { exerciseId: string; cycles: (Details & { cycleId: string })[] }[];
 };
@@ -217,6 +217,7 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
   let opsBefore: Operations;
   let exportBefore: { category: (id: string) => Category; all: string };
   let sentCopies: string[] = [];
+  let openExerciseId = '';
 
   beforeAll(async () => {
     providerUrl = `http://127.0.0.1:${await listen(provider)}/v1`;
@@ -270,7 +271,8 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
     // Day 0: Tutor turns (trace with prompt, tool call and raw output), one completion and one open answer (Elo and memory).
     await say('Come unisco ordini e clienti?');
     await answer((await ada.client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 })).refs.exerciseId!, 'completion');
-    await answer((await ada.client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 2 })).refs.exerciseId!, 'open_short');
+    openExerciseId = (await ada.client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 2 })).refs.exerciseId!;
+    await answer(openExerciseId, 'open_short');
     // A content copy really sent, to check that it does not end up in the export.
     // IPOTESI: con i consensi accesi, il progetto produce una copia dei Contenuti inviata entro un minuto.
     await expect.poll(async () => (await ada.client.getTelemetrySent()).sent.length, { timeout: 60_000 }).toBeGreaterThan(0);
@@ -324,8 +326,10 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
     // IPOTESI: i turni restano elencati (misure) con i dettagli dichiarati scaduti.
     expect(opsAfter.turns.map(({ turnId }) => turnId)).toEqual(expect.arrayContaining(opsBefore.turns.map(({ turnId }) => turnId)));
     for (const turn of opsAfter.turns.filter(({ turnId }) => opsBefore.turns.some((before) => before.turnId === turnId))) expect(turn.technicalDetails).toBe('expired');
-    // IPOTESI: anche i lavori conclusi il primo giorno risultano con dettagli scaduti.
-    for (const job of opsAfter.jobs.filter(({ finishedAt }) => finishedAt !== null && Date.parse(finishedAt) < DAY0 + DAY)) expect(job.technicalDetails).toBe('expired');
+    // IPOTESI: anche i lavori conclusi il primo giorno risultano con dettagli scaduti; quelli senza invocazioni non hanno mai avuto un registro (`none`).
+    const dayZeroJobs = opsAfter.jobs.filter(({ finishedAt }) => finishedAt !== null && Date.parse(finishedAt) < DAY0 + DAY);
+    for (const job of dayZeroJobs) expect(['expired', 'none'], job.type).toContain(job.technicalDetails);
+    expect(dayZeroJobs.some(({ technicalDetails }) => technicalDetails === 'expired')).toBe(true);
 
     // Same period, same pedagogical facts: the metrics do not move.
     // IPOTESI: la lettura a periodo esplicito chiuso non dipende dall'istante della richiesta.
@@ -384,5 +388,38 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
     // The facts of the first period are still the same as on day 60; only the current mastery and FSRS estimate follow the evidence of day 182.
     expect(ofPeriod(await reading())).toEqual(ofPeriod(readingBefore));
     expect((await ada.client.getTesterElo(projectId)).administrations.filter(({ exerciseId: id }) => id !== exerciseId)).toEqual(eloBefore.administrations);
+  }, 900_000);
+
+  it('una contestazione in attesa di revisione umana, alla scadenza della sua copia Contenuti, dice perché ne esce e non cambia il resto', async () => {
+    type Contestation = { referenceStatus?: string; referenceStatusReason?: string };
+    const contestation = async (): Promise<Contestation | undefined> => {
+      const view = await ada.client.getExercise(projectId, openExerciseId);
+      return view.phase === 'evaluated' ? view.contestation : undefined;
+    };
+    const evidenceRecord = async () => (await exportData()).category('evidences').records.find((record) => record.exerciseId === openExerciseId);
+    /** The exported evidence without the two fields of the reference queue. */
+    const withoutStatus = (record: Record<string, unknown> | undefined) => ({ ...record, contestation: Object.fromEntries(Object.entries(Object(record?.contestation) as object)
+      .filter(([key]) => key !== 'referenceStatus' && key !== 'referenceStatusReason')) });
+    // Day 300 (its own day): Ada contests the open answer of day 0; with her Content consent its copy makes the case wait for a human.
+    await travelTo(DAY0 + 300 * DAY);
+    await ada.client.contestEvaluation(projectId, { commandId: newCommandId(), exerciseId: openExerciseId, reason: 'Il voto non riconosce la chiave' });
+    await expect.poll(async () => (await contestation())?.referenceStatus, { timeout: 60_000 }).toBe('awaiting_human_review');
+    expect((await contestation())?.referenceStatusReason).toBeUndefined();
+    const evidenceBefore = await evidenceRecord();
+    expect(evidenceBefore?.contestation).toMatchObject({ referenceStatus: 'awaiting_human_review' });
+    const readingContested = await reading();
+    const eloContested = await ada.client.getTesterElo(projectId);
+    const memoryContested = await memoryHistory();
+
+    // Day 391: the copy expired with the telemetry. The case leaves the queue saying why, not as a decision; nothing else moves.
+    await travelTo(DAY0 + 391 * DAY + HOUR);
+    await expect.poll(async () => (await contestation())?.referenceStatusReason, { timeout: 60_000 }).toBe('copy_expired');
+    expect((await contestation())?.referenceStatus).toBe('excluded');
+    const evidenceAfter = await evidenceRecord();
+    expect(evidenceAfter?.contestation).toMatchObject({ referenceStatus: 'excluded', referenceStatusReason: 'copy_expired' });
+    expect(withoutStatus(evidenceAfter)).toEqual(withoutStatus(evidenceBefore));
+    expect(await reading()).toEqual(readingContested);
+    expect(await ada.client.getTesterElo(projectId)).toEqual(eloContested);
+    expect(await memoryHistory()).toEqual(memoryContested);
   }, 900_000);
 });

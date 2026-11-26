@@ -242,7 +242,8 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
         {solution && solutionLines(solution).map((line, index) => <p key={index}>Soluzione: {line}</p>)}
       </>}
       {exercise.contestation
-        ? <p data-testid="exercise-contested">{exercise.contestation.message}</p>
+        ? <p data-testid="exercise-contested">{exercise.contestation.message}{exercise.contestation.referenceStatusReason === 'copy_expired'
+          ? ' La revisione umana non è più possibile: la copia inviata per la revisione è scaduta dopo 90 giorni.' : ''}</p>
         : contesting
           ? <form data-testid="exercise-contest-form" onSubmit={(event) => { event.preventDefault(); void contest(); }}>
             <label>Perché? (facoltativo)<textarea data-testid="exercise-contest-reason" value={reason} maxLength={2000} onChange={(event) => setReason(event.target.value)} /></label>

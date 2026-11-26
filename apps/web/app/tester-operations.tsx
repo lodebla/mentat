@@ -26,7 +26,9 @@ const invocationText: Record<string, string> = {
 const seconds = (value: number | null) => value === null ? 'nessuna osservazione' : `${(value / 1000).toLocaleString('it-IT', { maximumFractionDigits: 1 })} s`;
 const time = (value: string | null) => value === null ? 'non ancora' : new Date(value).toLocaleString('it-IT');
 /** I22: technical details expired with the technical logs are said to be unavailable, never shown as empty. */
-const technicalText: Record<TechnicalDetails, string> = { available: 'disponibili', expired: 'registro tecnico non disponibile: scaduto dopo 90 giorni' };
+const technicalText: Record<TechnicalDetails, string> = {
+  available: 'disponibili', expired: 'registro tecnico non disponibile: scaduto dopo 90 giorni', none: 'nessun registro tecnico: nessuna invocazione del modello',
+};
 
 /**
  * I12: the operations of the project as its owner reads them in the tester view: waits with median, p95 and sample size, provider refusals, jobs,

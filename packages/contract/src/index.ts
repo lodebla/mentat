@@ -1072,9 +1072,10 @@ export const OperationsLatencySchema = Type.Object({
 
 /**
  * I22: whether the technical content of a job, turn or evaluation cycle (raw outputs, the Tutor's trace, provider error texts) is still kept. It expires
- * with the technical logs, 90 days after the entry concluded and its last invocation ended; its measurements and every pedagogical fact stay.
+ * with the technical logs, 90 days after the entry concluded and its last invocation ended; its measurements and every pedagogical fact stay. `none`: a
+ * concluded entry that invoked no model, so there is no technical log to keep or to expire.
  */
-export const TechnicalDetailsSchema = Type.Union([Type.Literal('available'), Type.Literal('expired')]);
+export const TechnicalDetailsSchema = Type.Union([Type.Literal('available'), Type.Literal('expired'), Type.Literal('none')]);
 export type TechnicalDetails = Static<typeof TechnicalDetailsSchema>;
 
 /** One job: a worker execution of a work item, or a Tutor turn (run by the web process, with no worker slot number). */
