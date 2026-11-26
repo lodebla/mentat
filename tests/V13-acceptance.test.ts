@@ -15,6 +15,7 @@
 import { createECDH, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
+import { createServer as createTcpServer } from 'node:net';
 import { inflateRawSync } from 'node:zlib';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -43,7 +44,53 @@ let providerUrl = '';
 let adminJar: Jar = { cookie: '' };
 let admin: MentatClient;
 let push: { origin: string; deliveries: string[]; refused: Set<string>; close(): Promise<void> } | undefined;
+let smtp: { url: string; messages: string[]; close(): Promise<void> } | undefined;
 const learners: Learner[] = [];
+
+// SMTP capture at the system boundary (same protocol subset as tests/V12-acceptance.test.ts): the email channel needs a verified address.
+async function createSmtpCapture(): Promise<{ url: string; messages: string[]; close(): Promise<void> }> {
+  const messages: string[] = [];
+  const server = createTcpServer((socket) => {
+    let buffer = '';
+    let receiving = false;
+    socket.write('220 mentat-test ESMTP\r\n');
+    socket.on('data', (chunk: Buffer) => {
+      buffer += chunk.toString('utf8');
+      while (true) {
+        if (receiving) {
+          const end = buffer.indexOf('\r\n.\r\n');
+          if (end < 0) return;
+          messages.push(buffer.slice(0, end).replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/gi, (_m, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))));
+          buffer = buffer.slice(end + 5);
+          receiving = false;
+          socket.write('250 message accepted\r\n');
+          continue;
+        }
+        const lineEnd = buffer.indexOf('\r\n');
+        if (lineEnd < 0) return;
+        const line = buffer.slice(0, lineEnd).toUpperCase();
+        buffer = buffer.slice(lineEnd + 2);
+        if (line.startsWith('DATA')) { receiving = true; socket.write('354 end with <CR><LF>.<CR><LF>\r\n'); }
+        else if (line.startsWith('QUIT')) { socket.write('221 closing connection\r\n'); socket.end(); return; }
+        else socket.write('250 mentat-test\r\n');
+      }
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('The SMTP capture did not bind.');
+  return { url: `smtp://127.0.0.1:${address.port}`, messages, close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())) };
+}
+
+/** Confirms the address of `email` with the token of its verification email. */
+async function verifyEmail(email: string): Promise<void> {
+  if (!smtp) return;
+  await expect.poll(() => smtp!.messages.filter((message) => message.includes(email)).length).toBeGreaterThan(0);
+  const token = smtp.messages.filter((message) => message.includes(email)).at(-1)?.match(/[?&]token=([A-Za-z0-9_-]+)/)?.[1];
+  if (!token) throw new Error('The verification email did not contain its one-time token.');
+  await admin.verifyEmail({ token });
+}
 
 function fetchWith(jar: Jar): typeof fetch {
   return async (input, init = {}) => {
@@ -128,6 +175,10 @@ async function start(options: Partial<TestEnvironmentOptions> = {}): Promise<voi
   environment = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => now }, ...options });
   admin = new MentatClient({ baseUrl: environment.baseUrl!, fetch: fetchWith(adminJar) });
   await admin.bootstrap({ code: await createBootstrapCode(environment), email: ADMIN_EMAIL, password: PASSWORD, birthYear: 1990 });
+  if (smtp) {
+    await verifyEmail(ADMIN_EMAIL);
+    await admin.login({ identifier: ADMIN_EMAIL, password: PASSWORD });
+  }
   await admin.saveTelemetryPreferences({ account: { quality: false, content: false }, instance: { diagnostics: false, quality: false, content: false } });
   await environment.runCli(['credentials', 'set-instance', '--kind', 'provider_endpoint', '--provider', 'openai-compatible', '--secret-stdin'], `${providerUrl}\n`);
   const credentials = JSON.parse(await environment.runCli(['credentials', 'list-instance'])) as { credentialId: string; kind: string }[];
@@ -140,6 +191,7 @@ async function start(options: Partial<TestEnvironmentOptions> = {}): Promise<voi
 /** A learner with a project whose four targets were learned at DAY0, telemetry off, reminders on the given channel at 09:00 UTC. */
 async function enrol(email: string, channel: 'email' | 'push' | null): Promise<Learner> {
   const account = await admin.createAccount({ email, password: PASSWORD, birthYear: 1995 });
+  if (channel === 'email') await verifyEmail(email);
   const jar: Jar = { cookie: '' };
   const client = new MentatClient({ baseUrl: environment!.baseUrl!, fetch: fetchWith(jar) });
   await client.login({ identifier: email, password: PASSWORD });
@@ -261,6 +313,8 @@ describe('V13 acceptance: storia delle review esportata, persistente oltre i log
     environment = undefined;
     await push?.close();
     push = undefined;
+    await smtp?.close();
+    smtp = undefined;
   }, 60_000);
 
   afterAll(async () => {
@@ -268,14 +322,16 @@ describe('V13 acceptance: storia delle review esportata, persistente oltre i log
   });
 
   it('export completo della storia di review; oltre 90 giorni letture ed export restano; telemetria spenta non toglie fatti locali', async () => {
-    await start();
+    smtp = await createSmtpCapture();
+    await start({ smtp: { url: smtp.url, from: 'no-reply@example.test' } });
     const ada = await enrol('v13-ada@example.test', 'email');
     await ada.client.saveReturnPlan({ commandId: newCommandId(), text: RETURN_PLAN });
     await ada.client.setReviewDuration({ commandId: newCommandId(), minutes: 10 });
     await ada.client.setReviewDuration({ commandId: newCommandId(), minutes: 15 });
 
     // A significant pause, then the return: a reentry event and a plan with due reviews; a quick session and «Ripassa ancora».
-    await travelTo(new Date(DAY0 + 4 * DAY));
+    // (Five days: one correct recall at DAY0 is first due after 4.78 days with the FSRS-7 policy, see decisions/V13.md.)
+    await travelTo(new Date(DAY0 + 5 * DAY));
     const plan = await ada.client.getReviewPlan();
     expect(plan.reentry).not.toBeNull();
     const quick = await ada.client.startQuickReview(ada.projectId, { commandId: newCommandId() });
@@ -351,8 +407,9 @@ describe('V13 acceptance: storia delle review esportata, persistente oltre i log
 
     // Pending work when the deletion arrives: an evaluation queued with the worker stopped, a reminder whose sending was refused.
     refused.add(caraPath);
-    await travelTo(new Date(DAY0 + 2 * DAY + 2 * HOUR));
-    // IPOTESI: due giorni dopo l'apprendimento ci sono review in scadenza, quindi il promemoria delle 09:00 parte (e viene rifiutato).
+    // Five days and two hours: 09:00 UTC of the first day the recalls learned at DAY0 are due (4.78 days with FSRS-7).
+    await travelTo(new Date(DAY0 + 5 * DAY + 2 * HOUR));
+    // IPOTESI (corretta, decisions/V13.md): il primo giorno con review in scadenza il promemoria delle 09:00 parte (e viene rifiutato).
     await expect.poll(() => deliveries.filter((path) => path === caraPath).length, { timeout: 60_000 }).toBeGreaterThan(0);
     const refusedAttempts = deliveries.filter((path) => path === caraPath).length;
     await environment!.stopWorkersGracefully();
@@ -364,7 +421,7 @@ describe('V13 acceptance: storia delle review esportata, persistente oltre i log
     await environment!.startWorker();
     await expect.poll(async () => (JSON.parse(await environment!.runCli(['deletion-log', '--json'])) as { kind: string }[]).some(({ kind }) => kind === 'account_deletion_completed'), { timeout: 60_000 }).toBe(true);
     // Retried sendings and reminder passes reach nobody, also on the next days.
-    await travelTo(new Date(DAY0 + 3 * DAY + 2 * HOUR), [cara]);
+    await travelTo(new Date(DAY0 + 6 * DAY + 2 * HOUR), [cara]);
     await delay(5_000);
     expect(deliveries.filter((path) => path === caraPath).length).toBe(refusedAttempts);
 
@@ -390,7 +447,7 @@ describe('V13 acceptance: storia delle review esportata, persistente oltre i log
     const bruno = await enrol('v13-bruno@example.test', null);
     const dora = await enrol('v13-dora@example.test', null);
     await bruno.client.saveReturnPlan({ commandId: newCommandId(), text: RETURN_PLAN });
-    await travelTo(new Date(DAY0 + 4 * DAY));
+    await travelTo(new Date(DAY0 + 5 * DAY));
     expect((await bruno.client.getReviewPlan()).projects.map(({ projectId }) => projectId)).toContain(bruno.projectId);
 
     // Another learner and the administrator: no plan, due date or outcome of Bruno.
@@ -408,7 +465,7 @@ describe('V13 acceptance: storia delle review esportata, persistente oltre i log
     const doraMemory = await getJson<unknown>(`/api/projects/${dora.projectId}/memory?atSeq=${doraSeq}`, dora.jar);
     expect(await environment!.runCli(['erase', '--project', bruno.projectId])).toMatch(/erased/);
     expect(await status(`/api/projects/${bruno.projectId}/memory?atSeq=0`, bruno.jar)).toBe(404);
-    await travelTo(new Date(DAY0 + 5 * DAY));
+    await travelTo(new Date(DAY0 + 6 * DAY));
     expect((await bruno.client.getReviewPlan()).projects.map(({ projectId }) => projectId)).not.toContain(bruno.projectId);
     const afterErase = await exportOf(bruno);
     for (const id of ['memory_snapshots', 'study_activity', 'review_reentries']) expect(JSON.stringify(afterErase.category(id).records), id).not.toContain(bruno.projectId);
