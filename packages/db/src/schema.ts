@@ -317,12 +317,23 @@ export const deletionEvents = pgTable(
     objectType: text('object_type').notNull(),
     objectId: uuid('object_id').notNull(),
     occurredAt: timestamp('occurred_at', { withTimezone: true, mode: 'date' }).notNull(),
+    /** F24: sha256 (hex) of the account id on the entries of an account deletion. */
+    accountDigest: text('account_digest'),
   },
   (table) => [
     check('deletion_events_type_check', sql`${table.objectType} in ('project', 'session', 'attachment', 'telemetry_request', 'account_deletion_requested', 'account_deletion_cancelled', 'account_deletion_completed')`),
     uniqueIndex('deletion_events_object_unique').on(table.objectType, table.objectId),
   ],
 );
+
+/** F24: the heartbeat of every running web and worker process, with the build version it serves (read by `mentat update`). */
+export const runtimeHeartbeats = pgTable('runtime_heartbeats', {
+  processId: uuid('process_id').primaryKey(),
+  kind: text('kind').notNull(),
+  version: text('version').notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true, mode: 'date' }).notNull(),
+  beatAt: timestamp('beat_at', { withTimezone: true, mode: 'date' }).notNull(),
+});
 
 
 

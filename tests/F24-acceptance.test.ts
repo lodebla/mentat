@@ -269,7 +269,13 @@ describe('F24 acceptance: backup e restore che riapplicano il registro, chiave s
     if (shared.directory) rmSync(shared.directory, { recursive: true, force: true });
   }, 60_000);
 
-  it('restore di un dump precedente: registro applicato prima dell’apertura, nulla ricompare, copie telemetriche restano rimosse; restore non sicuro rifiutato; backup a 90 giorni', async () => {
+  /**
+   * The scenario up to the second dump, shared by the three tests and prepared once by whichever runs first, so that each test also runs
+   * alone (`-t`). It runs inside a test body: `expect.poll` stays out of the hooks.
+   */
+  let prepared: ReturnType<typeof prepareDumps> | undefined;
+  const prepare = () => (prepared ??= prepareDumps());
+  async function prepareDumps() {
     const target = environment!;
     // Before the first dump: a targeted erase, so the dump itself carries a register entry.
     const early = await study(bruno, 'Progetto cancellato prima del dump');
@@ -325,6 +331,15 @@ describe('F24 acceptance: backup e restore che riapplicano il registro, chiave s
     await target.runCli(['dump', '--output', shared.latestDump]);
     const keptEntries = (await bruno.client.getProject(kept.projectId)).conversation!.entries.length;
     const logBefore = await deletionLog(target);
+    shared.brunoKept = kept;
+    shared.brunoAttachmentId = attachment.attachmentId;
+    shared.erasedProjects = [early.projectId, erased.projectId];
+    return { early, erased, kept, attachment, adaExport, caraSent, caraRequest, dumpBytes, keptEntries, logBefore };
+  }
+
+  it('restore di un dump precedente: registro applicato prima dell’apertura, nulla ricompare, copie telemetriche restano rimosse; restore non sicuro rifiutato; backup a 90 giorni', async () => {
+    const target = environment!;
+    const { early, erased, kept, attachment, adaExport, caraSent, caraRequest, dumpBytes, keptEntries, logBefore } = await prepare();
 
     // Restore of the earlier dump, services stopped. The register is applied before anything opens: workers start only afterwards.
     await stopServices(target);
@@ -369,13 +384,10 @@ describe('F24 acceptance: backup e restore che riapplicano il registro, chiave s
     expect(refused.ok).toBe(false);
     await travelTo(START + 32 * DAY);
     expect((await tutorTexts(bruno, kept.projectId)).some((text) => text.includes(BRUNO_KEPT))).toBe(true);
-
-    shared.brunoKept = kept;
-    shared.brunoAttachmentId = attachment.attachmentId;
-    shared.erasedProjects = [early.projectId, erased.projectId];
   }, 1_200_000);
 
   it('altra macchina: dump e chiave separati; senza chiave si avvia bloccata con motivo; ripristino del file o scarto delle sole credenziali; registro dal dump e dal backup più recente', async () => {
+    await prepare();
     let machineNow = START + 2 * DAY;
     const other = await createTestEnvironment({ startWeb: true, startWorker: true, clock: { now: () => new Date(machineNow) }, telemetryDestination: collectorOrigin,
       limits: { contentTelemetryIntervalSeconds: 1, qualityTelemetryIntervalSeconds: 1, qualityMinimumLearners: 1 } });
@@ -444,6 +456,7 @@ describe('F24 acceptance: backup e restore che riapplicano il registro, chiave s
 
   it('mentat update: advisory lock, heartbeat di altra versione, schema vecchio attende e nuovo rifiutato, nessun backup o suite modelli implicita, volumi preservati', async () => {
     const target = environment!;
+    await prepare();
     const keyBefore = readFileSync(target.masterKeyFile);
     const exportsBefore = readdirSync(target.exportDirectory).sort();
     const backupsBefore = readdirSync(shared.backups).sort();
@@ -494,8 +507,9 @@ describe('F24 acceptance: backup e restore che riapplicano il registro, chiave s
     } finally {
       await stopProcess(next.child);
     }
-    await delay(31_000);
-    nowMs += 31_000;
+    // The heartbeat left by the killed process ages on the injected clock: 31 seconds later the update migrates again.
+    await travelTo(nowMs + 31_000);
+    await stopServices(target);
     expect((await cliOutcome(target, ['update', '--json'])).ok).toBe(true);
 
     // An older schema: the runtime waits, not ready; a newer schema: refused, and the update points to the restore.

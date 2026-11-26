@@ -49,7 +49,21 @@ export interface WebRuntime {
   readonly backgroundWork: AbortController;
 }
 
-type RuntimeGlobal = typeof globalThis & { mentatWebRuntime?: Promise<WebRuntime>; mentatWebDraining?: boolean };
+type RuntimeGlobal = typeof globalThis & { mentatWebRuntime?: Promise<WebRuntime>; mentatWebDraining?: boolean; mentatKnownMigrations?: readonly string[] };
+
+/** F24: the migrations of this build, set by the server before it serves (the schema check of `/ready`). */
+export function setKnownMigrations(names: readonly string[]): void {
+  (globalThis as RuntimeGlobal).mentatKnownMigrations = names;
+}
+
+/** F24: the database holds exactly the migrations of this build (an older or a newer schema is not served). */
+export async function schemaIsCompatible(pool: DatabaseConnection['pool']): Promise<boolean> {
+  const known = (globalThis as RuntimeGlobal).mentatKnownMigrations;
+  if (!known) return true;
+  const applied = (await pool.query<{ name: string }>('SELECT name FROM mentat_schema_migrations')).rows.map(({ name }) => name);
+  const knownSet = new Set(known);
+  return applied.length === known.length && applied.every((name) => knownSet.has(name));
+}
 
 export function isWebDraining(): boolean {
   return (globalThis as RuntimeGlobal).mentatWebDraining === true;
