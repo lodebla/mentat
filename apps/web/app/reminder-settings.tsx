@@ -108,12 +108,12 @@ function PushChannelControl({ client, push, onChange }: {
       {configuration.available && pushSupported() && (push.subscribed ? (
         <>
           <p>Notifiche push attive per il tuo account.</p>
-          <button type="button" disabled={busy} onClick={() => void disable()}>Disattiva le notifiche push</button>
+          <button type="button" data-testid="reminder-push-disable" disabled={busy} onClick={() => void disable()}>Disattiva le notifiche push</button>
         </>
       ) : (
         <>
           {push.permission === 'denied' && <p>Hai negato il permesso delle notifiche: puoi concederlo dalle impostazioni del browser.</p>}
-          <button type="button" disabled={busy} onClick={() => void enable()}>Attiva le notifiche push</button>
+          <button type="button" data-testid="reminder-push-enable" disabled={busy} onClick={() => void enable()}>Attiva le notifiche push</button>
         </>
       ))}
       <p role="status">{message}</p>
@@ -185,22 +185,22 @@ export function ReminderSettings({ client }: { client: MentatClient }) {
       <PushChannelControl client={client} push={preferences.push} onChange={async () => adopt(await client.getReminderPreferences())} />
       <form onSubmit={(event) => void save(event)}>
         <label>
-          <input type="checkbox" checked={enabled} disabled={busy || (available.length === 0 && !enabled)} onChange={(event) => setEnabled(event.target.checked)} />
+          <input type="checkbox" data-testid="reminder-enabled" checked={enabled} disabled={busy || (available.length === 0 && !enabled)} onChange={(event) => setEnabled(event.target.checked)} />
           Ricordamelo alle
         </label>
         <label htmlFor="reminder-time">Ora del promemoria</label>
-        <input id="reminder-time" type="time" value={localTime} required disabled={busy || !enabled} onChange={(event) => setLocalTime(event.target.value)} />
+        <input id="reminder-time" data-testid="reminder-time" type="time" value={localTime} required disabled={busy || !enabled} onChange={(event) => setLocalTime(event.target.value)} />
         <fieldset disabled={busy || !enabled}>
           <legend>Canale</legend>
           {(['email', 'push'] as const).map((option) => (
             <label key={option}>
-              <input type="radio" name="reminder-channel" value={option} checked={channel === option} disabled={!available.includes(option)}
+              <input type="radio" data-testid={`reminder-channel-${option}`} name="reminder-channel" value={option} checked={channel === option} disabled={!available.includes(option)}
                 onChange={() => setChannel(option)} />
               {channelLabels[option]}{available.includes(option) ? '' : ' (non disponibile)'}
             </label>
           ))}
         </fieldset>
-        <button type="submit" disabled={busy || (enabled && (!channel || !available.includes(channel)))}>Salva il promemoria</button>
+        <button type="submit" data-testid="reminder-save" disabled={busy || (enabled && (!channel || !available.includes(channel)))}>Salva il promemoria</button>
       </form>
       {preferences.enabled && preferences.delivery.state === 'stopped_until_study' && (
         <p>I promemoria sono in pausa: ripartono dopo la tua prossima attività di studio.</p>

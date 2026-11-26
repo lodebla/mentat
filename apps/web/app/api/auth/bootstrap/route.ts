@@ -35,8 +35,9 @@ export async function POST(request: Request): Promise<Response> {
 
   try {
     await client.query('BEGIN');
-    const count = await client.query<{ count: number }>('SELECT count(*)::int AS count FROM accounts');
-    if ((count.rows[0]?.count ?? 0) > 0) {
+    // Open until the first administrator exists, and again once the last one was deleted (F23), with a code issued after that deletion.
+    const administrators = await client.query('SELECT 1 FROM accounts WHERE is_admin LIMIT 1');
+    if (administrators.rowCount) {
       await client.query('ROLLBACK');
       return errorResponse('bootstrap_closed', 'The first account has already been created.', 409);
     }

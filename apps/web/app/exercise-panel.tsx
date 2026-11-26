@@ -247,7 +247,7 @@ export function ExercisePanel({ exercise, client, providerBusy }: { exercise: Ex
           ? <form data-testid="exercise-contest-form" onSubmit={(event) => { event.preventDefault(); void contest(); }}>
             <label>Perché? (facoltativo)<textarea data-testid="exercise-contest-reason" value={reason} maxLength={2000} onChange={(event) => setReason(event.target.value)} /></label>
             <button data-testid="exercise-contest-submit" type="submit" disabled={busy}>Invia contestazione</button>
-            <button type="button" disabled={busy} onClick={() => setContesting(false)}>Annulla</button>
+            <button data-testid="exercise-contest-cancel" type="button" disabled={busy} onClick={() => setContesting(false)}>Annulla</button>
           </form>
           : <button data-testid="exercise-contest" type="button" onClick={() => setContesting(true)}>Contesta il voto</button>}
     </div>}

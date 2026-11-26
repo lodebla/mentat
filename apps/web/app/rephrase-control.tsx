@@ -15,7 +15,7 @@ const CHOICES: readonly { choice: RephraseChoice; label: string }[] = [
  * message and appears on the earlier ones with the mouse or the keyboard focus (styles.css); the parent does not render it
  * during an exercise. The choice is sent as a command; the explanation arrives at the end of the conversation.
  */
-export function RephraseControl({ latest, onChoose }: { latest: boolean; onChoose: (choice: RephraseChoice) => void }) {
+export function RephraseControl({ entryId, latest, onChoose }: { entryId: string; latest: boolean; onChoose: (choice: RephraseChoice) => void }) {
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -27,9 +27,9 @@ export function RephraseControl({ latest, onChoose }: { latest: boolean; onChoos
     toggle.current?.focus();
   }
   return <div className={latest ? 'tutor-rephrase tutor-rephrase-latest' : 'tutor-rephrase'} onKeyDown={keyDown}>
-    <button ref={toggle} type="button" aria-label="Riformula" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen((value) => !value)}><span aria-hidden="true">↻</span></button>
+    <button ref={toggle} type="button" data-testid={`tutor-rephrase-${entryId}`} aria-label="Riformula" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen((value) => !value)}><span aria-hidden="true">↻</span></button>
     {open && <div role="group" aria-label="Forma della riformulazione">
-      {CHOICES.map(({ choice, label }) => <button key={choice} type="button" onClick={() => { setOpen(false); toggle.current?.focus(); onChoose(choice); }}>{label}</button>)}
+      {CHOICES.map(({ choice, label }) => <button key={choice} type="button" data-testid={`tutor-rephrase-${entryId}-${choice}`} onClick={() => { setOpen(false); toggle.current?.focus(); onChoose(choice); }}>{label}</button>)}
     </div>}
   </div>;
 }

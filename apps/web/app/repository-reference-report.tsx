@@ -22,7 +22,7 @@ export function RepositoryReferenceReport({ projectId, client, current }: {
   }
 
   return <details>
-    <summary>Resoconto dei riferimenti</summary>
+    <summary data-testid={`repository-reference-report-${projectId}`}>Resoconto dei riferimenti</summary>
     {older && <>
       <p>Copia precedente · commit <code>{older.commit.slice(0, 7)}</code> · {older.counts.files} file · {older.counts.excluded} esclusi</p>
       {older.entries.length > 0 && <ul aria-label="Esclusioni della copia precedente">
@@ -39,8 +39,8 @@ export function RepositoryReferenceReport({ projectId, client, current }: {
         </li>;
       })}
     </ul> : <p>Nessun riferimento è cambiato in questa copia.</p>}
-    {report && <button type="button" disabled={loading} onClick={() => void openPrevious(report.previousSnapshotId)}>Consulta la copia precedente</button>}
-    {older && <button type="button" disabled={loading} onClick={() => { setOlder(null); setError(false); }}>Torna al resoconto corrente</button>}
+    {report && <button type="button" data-testid={`repository-reference-previous-${projectId}`} disabled={loading} onClick={() => void openPrevious(report.previousSnapshotId)}>Consulta la copia precedente</button>}
+    {older && <button type="button" data-testid={`repository-reference-current-${projectId}`} disabled={loading} onClick={() => { setOlder(null); setError(false); }}>Torna al resoconto corrente</button>}
     {loading && <p role="status">Caricamento del resoconto…</p>}
     {error && <p role="alert">Non siamo riusciti a leggere il resoconto della copia precedente. Riprova.</p>}
   </details>;

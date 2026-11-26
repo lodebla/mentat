@@ -1,0 +1,13 @@
+{"commit":"6f3903571fe7649239a519d3594c6cc6466e5e88","subject":"Merge branch 'integration/mvp' into ticket/T19","date":"2026-11-25","dataMigrations":["0003_public_event_delivery.sql","0015_R07_learning_concessions.sql","0016_FIXM_focus_projections.sql"],
+ "data":{
+  "cad6fe7f86c1bf3d":{"sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000009","nodeId":"corpus","activationVersion":1,"endedAt":"2026-01-02T03:04:05.000Z","targets":[{"targetId":"corpus","statement":"corpus","learned":true,"evaluationPending":true}],"openQuestions":[{"entryId":"0190f3a2-7b1c-7d4e-8f00-00000000000e","text":"corpus"}],"nextReview":{"kind":"today"}},
+  "e57d1db211e70d16":{"sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000009","nodeId":"corpus","activationVersion":1,"endedAt":"2026-01-02T03:04:05.000Z","targets":[{"targetId":"corpus","statement":"corpus","learned":true,"evaluationPending":true}],"openQuestions":[{"entryId":"0190f3a2-7b1c-7d4e-8f00-00000000000e","text":"corpus"}],"nextReview":{"kind":"scheduled","dueAt":"2026-01-02T03:04:05.000Z"}},
+  "1cbc6a42caf54bed":{"sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000009","nodeId":"corpus","activationVersion":1,"endedAt":"2026-01-02T03:04:05.000Z","targets":[{"targetId":"corpus","statement":"corpus","learned":true,"evaluationPending":true}],"openQuestions":[{"entryId":"0190f3a2-7b1c-7d4e-8f00-00000000000e","text":"corpus"}],"nextReview":null},
+  "d4dd47257931437a":{"sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000007","nodeId":"corpus","activationVersion":1,"endedAt":"2026-01-02T03:04:05.000Z","targets":[],"openQuestions":[],"nextReview":{"kind":"today"}}
+ },
+ "events":[
+  {"type":"session_ended","variant":"full","sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000003","causedBy":"0190f3a2-7b1c-7d4e-8f00-000000000006","refs":{"corpus":"0190f3a2-7b1c-7d4e-8f00-000000000008"},"supportDeleted":true,"data":"cad6fe7f86c1bf3d"},
+  {"type":"session_ended","variant":"branch-1","sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000003","causedBy":"0190f3a2-7b1c-7d4e-8f00-000000000006","refs":{"corpus":"0190f3a2-7b1c-7d4e-8f00-000000000008"},"supportDeleted":true,"data":"e57d1db211e70d16"},
+  {"type":"session_ended","variant":"branch-2","sessionId":"0190f3a2-7b1c-7d4e-8f00-000000000003","causedBy":"0190f3a2-7b1c-7d4e-8f00-000000000006","refs":{"corpus":"0190f3a2-7b1c-7d4e-8f00-000000000008"},"supportDeleted":true,"data":"1cbc6a42caf54bed"},
+  {"type":"session_ended","variant":"lean","refs":{"corpus":"0190f3a2-7b1c-7d4e-8f00-000000000006"},"data":"d4dd47257931437a"}
+ ]}

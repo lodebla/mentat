@@ -42,7 +42,7 @@ export function PersonalDashboardPanel({ projectId, topic, version }: { projectI
       {view && (() => {
         const archived = view.projects.find((project) => project.projectId === projectId)?.archived ?? false;
         // «vai al nodo» opens the node of the roadmap by its id (read by the project page); a node no longer in the roadmap has none.
-        const nodeLink = (nodeId: string) => <a href={`#nodo/${projectId}/${encodeURIComponent(nodeId)}`}>vai al nodo</a>;
+        const nodeLink = (nodeId: string) => <a href={`#nodo/${projectId}/${encodeURIComponent(nodeId)}`} data-testid={`personal-dashboard-node-${projectId}-${nodeId}`}>vai al nodo</a>;
         const olderLeftOut = <li>Sono mostrati i {view.limits.listEntries} casi più recenti: i precedenti non sono in questo elenco.</li>;
         const samples = view.limits.samplesPerPhase.toLocaleString('it-IT');
         return (

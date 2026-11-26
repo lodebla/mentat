@@ -2,6 +2,15 @@ import { Value } from '@sinclair/typebox/value';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import {
   InstanceCapabilitiesSchema,
+  AccountDeletionCancelledSchema,
+  AccountDeletionReceiptSchema,
+  type AccountDeletionReceipt,
+  AccountDeletionStatusSchema,
+  type AccountDeletionStatus,
+  CancelAccountDeletionSchema,
+  type CancelAccountDeletion,
+  RequestAccountDeletionSchema,
+  type RequestAccountDeletion,
   DataExportReceiptSchema,
   type DataExportReceipt,
   DataExportViewSchema,
@@ -87,6 +96,7 @@ import {
   ProjectListSchema,
   ActivateSessionRequestSchema,
   NextNodeRequestSchema,
+  EndSessionRequestSchema,
   SendTutorMessageRequestSchema,
   RephraseTutorEntryRequestSchema,
   StartTutorRequestSchema,
@@ -168,6 +178,7 @@ import {
   type ApplyRepositoryExclusionsRequest,
   type ActivateSessionRequest,
   type NextNodeRequest,
+  type EndSessionRequest,
   type SendTutorMessageRequest,
   type StartTutorRequest,
   type RephraseTutorEntryRequest,
@@ -295,6 +306,49 @@ export interface ProjectSubscriptionHandlers {
   readonly onClientOutdated: (event: ClientOutdatedEvent) => void;
   readonly onClosed: (event: ClosedEvent) => void;
   readonly onError?: (error: Event) => void;
+}
+
+/**
+ * I20: one command sent by any client of this page and its receipt, for the tester's event log. Only identifiers and codes leave the
+ * request: never its body, which may hold the learner's text.
+ */
+export type CommandExchange =
+  | { readonly phase: 'sent'; readonly command: string; readonly commandId: string; readonly projectId: string | null }
+  | {
+    readonly phase: 'received'; readonly command: string; readonly commandId: string; readonly projectId: string | null;
+    readonly status: number; readonly code: string | null; readonly workId: string | null; readonly seq: number | null;
+  };
+
+const commandObservers = new Set<(exchange: CommandExchange) => void>();
+
+/** Observes the commands every `MentatClient` of this JavaScript realm sends; returns the function that stops observing. */
+export function observeCommands(observer: (exchange: CommandExchange) => void): () => void {
+  commandObservers.add(observer);
+  return () => { commandObservers.delete(observer); };
+}
+
+const COMMAND_PATH = /^\/api\/(?:projects\/([^/]+)\/)?commands\/([a-z_]+)$/;
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+/** The command a request sends, if it is one with a command id: the id only is read from the body. */
+function commandOf(path: string, init: RequestInit): { command: string; commandId: string; projectId: string | null } | null {
+  if (commandObservers.size === 0 || init.method !== 'POST' || typeof init.body !== 'string') return null;
+  const match = COMMAND_PATH.exec(path);
+  if (!match) return null;
+  let body: unknown;
+  try {
+    body = JSON.parse(init.body);
+  } catch {
+    return null;
+  }
+  const commandId = receiptField(body, 'commandId');
+  if (typeof commandId !== 'string' || !UUID.test(commandId)) return null;
+  const projectId = match[1] ? decodeURIComponent(match[1]) : null;
+  return { command: match[2]!, commandId, projectId: projectId && UUID.test(projectId) ? projectId : null };
+}
+
+function receiptField(payload: unknown, field: string): unknown {
+  return typeof payload === 'object' && payload !== null && field in payload ? (payload as Record<string, unknown>)[field] : undefined;
 }
 
 export class MentatClient {
@@ -729,6 +783,15 @@ export class MentatClient {
       CompletedReceiptSchema,
     );
   }
+  /** «Termina sessione» (T19): a 409 `exercise_answer_required` names the exercise to answer or to close with «Non lo so». */
+  async endSession(projectId: string, input: EndSessionRequest): Promise<CompletedReceipt> {
+    if (!Value.Check(EndSessionRequestSchema, input)) throw new TypeError('Invalid end-session command.');
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/commands/end_session`,
+      { method: 'POST', body: JSON.stringify(input) },
+      CompletedReceiptSchema,
+    );
+  }
   async sendTutorMessage(projectId: string, input: SendTutorMessageRequest): Promise<CompletedReceipt> {
     if (!Value.Check(SendTutorMessageRequestSchema, input)) throw new TypeError('Invalid tutor message command.');
     return this.request(
@@ -990,6 +1053,23 @@ export class MentatClient {
     return this.request('/api/account/data-export', { method: 'GET' }, Type.Union([DataExportViewSchema, Type.Null()]));
   }
 
+  /** F23 «Cancella l’account»: the grace period and the export proposed before deleting. */
+  async getAccountDeletion(): Promise<AccountDeletionStatus> {
+    return this.request('/api/account/deletion', { method: 'GET' }, AccountDeletionStatusSchema);
+  }
+
+  /** F23: blocks the account at once and deletes it after the grace period (or at once with `immediate`); 403 `incorrect_password`. */
+  async requestAccountDeletion(input: RequestAccountDeletion): Promise<AccountDeletionReceipt> {
+    if (!Value.Check(RequestAccountDeletionSchema, input)) throw new TypeError('Invalid request-account-deletion command.');
+    return this.request('/api/commands/request_account_deletion', { method: 'POST', body: JSON.stringify(input) }, AccountDeletionReceiptSchema);
+  }
+
+  /** F23: cancels the learner's own pending deletion with the credentials, without a session. */
+  async cancelAccountDeletion(input: CancelAccountDeletion): Promise<{ status: 'cancelled' }> {
+    if (!Value.Check(CancelAccountDeletionSchema, input)) throw new TypeError('Invalid cancel-account-deletion request.');
+    return this.request('/api/account/deletion/cancel', { method: 'POST', body: JSON.stringify(input) }, AccountDeletionCancelledSchema);
+  }
+
   /** F22: the account's in-app notifications. */
   async getAccountNotifications(): Promise<readonly AccountNotification[]> {
     return this.request('/api/account/notifications', { method: 'GET' }, Type.Array(AccountNotificationSchema));
@@ -1138,12 +1218,26 @@ export class MentatClient {
   }
 
   private async request<S extends TSchema>(path: string, init: RequestInit, schema: S): Promise<Static<S>> {
+    const command = commandOf(path, init);
+    if (command) for (const observer of commandObservers) observer({ phase: 'sent', ...command });
     const response = await this.fetcher(`${this.baseUrl}${path}`, {
       ...init,
       headers: { 'content-type': 'application/json', ...init.headers },
       credentials: 'include',
     });
     const payload: unknown = await response.json().catch(() => null);
+    if (command) {
+      const workId = receiptField(payload, 'workId');
+      const seq = receiptField(payload, 'seq');
+      const code = response.ok ? null : receiptField(payload, 'error');
+      const receipt: CommandExchange = {
+        phase: 'received', ...command, status: response.status,
+        code: typeof code === 'string' && /^[a-z_]{1,80}$/.test(code) ? code : null,
+        workId: typeof workId === 'string' && UUID.test(workId) ? workId : null,
+        seq: typeof seq === 'number' && Number.isSafeInteger(seq) ? seq : null,
+      };
+      for (const observer of commandObservers) observer(receipt);
+    }
     if (!response.ok) {
       const errorPayload = Value.Check(CommandErrorSchema, payload) ? payload : null;
       throw new MentatApiError(

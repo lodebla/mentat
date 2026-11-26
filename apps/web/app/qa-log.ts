@@ -1,0 +1,195 @@
+import type { ExerciseView, ProjectEvent, ProjectSnapshot, TesterOperationsView } from '@mentat/contract';
+import type { CommandExchange } from '@mentat/sdk';
+
+/**
+ * I20: the tester's QA surface on the integrated screens. Every entry and every panel value is made of identifiers, sequences, versions and
+ * codes only: never the learner's text, a solution, a criterion or a provider's message.
+ */
+export type QaKind = 'command' | 'receipt' | 'sse' | 'resync' | 'job' | 'invocation' | 'silence_cap' | 'quota';
+export type QaRecord = { readonly mentat: 'qa'; readonly kind: QaKind } & Readonly<Record<string, string | number | null | Readonly<Record<string, string>>>>;
+export interface QaEntry { readonly kind: QaKind; readonly text: string; readonly record: QaRecord }
+
+/** The entries the log keeps on screen; older ones leave it (the console keeps every line). */
+export const QA_LOG_LIMIT = 300;
+
+const statusWords: Readonly<Record<number, string>> = { 200: 'completato', 202: 'accettato', 409: 'conflitto' };
+
+export function commandEntry(exchange: CommandExchange): QaEntry {
+  const where = exchange.projectId ? `, progetto ${exchange.projectId}` : '';
+  if (exchange.phase === 'sent') {
+    return {
+      kind: 'command',
+      text: `Comando ${exchange.command} inviato: commandId ${exchange.commandId}${where}.`,
+      record: { mentat: 'qa', kind: 'command', command: exchange.command, commandId: exchange.commandId, projectId: exchange.projectId },
+    };
+  }
+  const details = [
+    exchange.seq !== null ? `seq ${exchange.seq}` : '',
+    exchange.workId ? `workId ${exchange.workId}` : '',
+    exchange.code ? `codice ${exchange.code}` : '',
+  ].filter(Boolean).join(', ');
+  return {
+    kind: 'receipt',
+    text: `Ricevuta ${exchange.status} (${statusWords[exchange.status] ?? 'rifiutato'}) per ${exchange.command}: commandId ${exchange.commandId}${where}${details ? `, ${details}` : ''}.`,
+    record: {
+      mentat: 'qa', kind: 'receipt', command: exchange.command, commandId: exchange.commandId, projectId: exchange.projectId,
+      status: exchange.status, code: exchange.code, workId: exchange.workId, seq: exchange.seq,
+    },
+  };
+}
+
+/** A confirmed fact of the project stream: its type, sequence, causing command and references, never its data. */
+export function factEntry(event: ProjectEvent): QaEntry {
+  const refs = Object.entries(event.refs).map(([name, id]) => `${name} ${id}`).join(', ');
+  return {
+    kind: 'sse',
+    text: `Evento ${event.type}, seq ${event.seq}: progetto ${event.projectId}${event.causedBy ? `, comando ${event.causedBy}` : ''}${refs ? `, ${refs}` : ''}.`,
+    record: { mentat: 'qa', kind: 'sse', type: event.type, seq: event.seq, projectId: event.projectId, commandId: event.causedBy ?? null, refs: { ...event.refs } },
+  };
+}
+
+export function resyncEntry(projectId: string, reason: string): QaEntry {
+  return {
+    kind: 'resync',
+    text: `Riallineamento (resync, ${reason}): progetto ${projectId}, vista riletta dallo snapshot.`,
+    record: { mentat: 'qa', kind: 'resync', projectId, reason },
+  };
+}
+
+/**
+ * The entries a new reading of the operations adds: jobs, evaluation cycles (the runs of an evaluation job, one per state), invocations
+ * of the cycles, quota refusals and silence ceilings not seen yet. `seen` holds the keys already logged and is updated; with `seed` the
+ * current state is only remembered, so the log starts from the page's arrival.
+ */
+export function operationsEntries(projectId: string, view: TesterOperationsView, seen: Set<string>, seed: boolean): QaEntry[] {
+  const entries: QaEntry[] = [];
+  const add = (key: string, entry: () => QaEntry) => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (!seed) entries.push(entry());
+  };
+  for (const job of [...view.jobs].reverse()) {
+    add(`job:${job.workId}:${job.startedAt}:${job.outcome}`, () => ({
+      kind: 'job',
+      text: `Lavoro ${job.type} ${job.workId}: esito ${job.outcome}, tentativi ${job.attempt}${job.interruptionReason ? `, interruzione ${job.interruptionReason}` : ''}.`,
+      record: { mentat: 'qa', kind: 'job', projectId, workId: job.workId, type: job.type, outcome: job.outcome, attempt: job.attempt, interruptionReason: job.interruptionReason },
+    }));
+  }
+  for (const administration of view.administrations) {
+    for (const cycle of administration.cycles) {
+      add(`cycle:${cycle.cycleId}:${cycle.status}`, () => ({
+        kind: 'job',
+        text: `Ciclo di valutazione ${cycle.cycleId}, esercizio ${administration.exerciseId}: stato ${cycle.status}${cycle.failureReason ? `, motivo ${cycle.failureReason}` : ''}.`,
+        record: { mentat: 'qa', kind: 'job', projectId, exerciseId: administration.exerciseId, evaluationRunId: cycle.cycleId, status: cycle.status, reason: cycle.failureReason },
+      }));
+      for (const invocation of cycle.invocations) {
+        const correlation = { projectId, exerciseId: administration.exerciseId, evaluationRunId: cycle.cycleId, providerAttemptId: invocation.providerAttemptId, role: invocation.role };
+        const where = `ciclo di valutazione ${cycle.cycleId}, esercizio ${administration.exerciseId}`;
+        if (invocation.unavailability === 'quota_exhausted') {
+          add(`quota:${invocation.providerAttemptId}`, () => ({
+            kind: 'quota',
+            text: `Rifiuto di quota: invocazione ${invocation.providerAttemptId} (${invocation.role}) non eseguita, ${invocation.unavailability}; ${where}.`,
+            record: { mentat: 'qa', kind: 'quota', ...correlation, reason: 'quota_exhausted' },
+          }));
+        } else {
+          add(`invocation:${invocation.providerAttemptId}:${invocation.status}`, () => ({
+            kind: 'invocation',
+            text: `Invocazione ${invocation.providerAttemptId} (${invocation.role}): ${invocation.status}${invocation.cause ? `, causa ${invocation.cause}` : ''}; ${where}.`,
+            record: { mentat: 'qa', kind: 'invocation', ...correlation, status: invocation.status, cause: invocation.cause },
+          }));
+        }
+      }
+    }
+  }
+  for (const problem of view.technicalProblems) {
+    if (problem.kind !== 'silence_cap') continue;
+    add(`silence:${problem.workId}:${problem.occurredAt}`, () => ({
+      kind: 'silence_cap',
+      text: `Tetto di silenzio raggiunto: lavoro ${problem.workId} interrotto${problem.reason ? `, ${problem.reason}` : ''}.`,
+      record: { mentat: 'qa', kind: 'silence_cap', projectId, workId: problem.workId, reason: problem.reason },
+    }));
+  }
+  return entries;
+}
+
+export type QaScreen = { readonly kind: 'today' } | { readonly kind: 'study' | 'repository'; readonly projectId: string };
+
+/**
+ * The screen the dashboard shows, from its real state: the study of the project whose modal view is open (however it was opened: from
+ * «Oggi», a node link or the project), otherwise the project in view (`#project-<id>`) or its Repository section (`#repository-<id>`),
+ * otherwise «Oggi». Only the account's own projects count.
+ */
+export function screenOf(hash: string, ownProjects: ReadonlySet<string>, dialogProjectId: string | null = null): QaScreen {
+  if (dialogProjectId && ownProjects.has(dialogProjectId)) return { kind: 'study', projectId: dialogProjectId };
+  const match = /^#(project|repository)-([0-9a-f-]{36})$/i.exec(hash);
+  if (!match || !ownProjects.has(match[2]!)) return { kind: 'today' };
+  return { kind: match[1] === 'project' ? 'study' : 'repository', projectId: match[2]! };
+}
+
+export const QA_FIELDS = ['screen', 'phase', 'activationVersion', 'roadmapVersion', 'seq', 'asOfSeq',
+  'projectId', 'sessionId', 'exerciseId', 'evidenceId', 'workId', 'evaluationRunId', 'providerAttemptId', 'commandId'] as const;
+export type QaField = typeof QA_FIELDS[number];
+export const QA_ID_FIELDS: Readonly<Partial<Record<QaField, true>>> = {
+  projectId: true, sessionId: true, exerciseId: true, evidenceId: true, workId: true, evaluationRunId: true, providerAttemptId: true, commandId: true,
+};
+
+/** A value of the panel: present, «non applicabile» (the screen has no such object) or «mancante» (it should be there and is not). */
+export type QaValue = { readonly state: 'present'; readonly value: string } | { readonly state: 'not_applicable' | 'missing' };
+
+export interface QaCorrelation {
+  /** The last sequence the stream delivered for the project. */
+  readonly seq: number | undefined;
+  /** The last command this page sent for the project. */
+  readonly commandId: string | undefined;
+}
+
+const NOT_APPLICABLE: QaValue = { state: 'not_applicable' };
+const MISSING: QaValue = { state: 'missing' };
+const present = (value: string | number | null | undefined, otherwise: QaValue = MISSING): QaValue =>
+  value === null || value === undefined ? otherwise : { state: 'present', value: String(value) };
+
+/** The exercise of the active session the study screen shows: the latest administered. */
+export function currentExercise(snapshot: ProjectSnapshot): ExerciseView | undefined {
+  const sessionId = snapshot.focus.activeSessionId;
+  return sessionId ? (snapshot.exercises ?? []).findLast((exercise) => exercise.sessionId === sessionId) : undefined;
+}
+
+export function panelValues(screen: QaScreen, snapshot: ProjectSnapshot | undefined, correlation: QaCorrelation, operations: TesterOperationsView | null): Record<QaField, QaValue> {
+  const values = Object.fromEntries(QA_FIELDS.map((field) => [field, NOT_APPLICABLE])) as Record<QaField, QaValue>;
+  if (screen.kind === 'today') return { ...values, screen: { state: 'present', value: 'Oggi' } };
+  values.screen = { state: 'present', value: screen.kind === 'study' ? 'Studio' : 'Repository' };
+  values.projectId = { state: 'present', value: screen.projectId };
+  values.seq = present(correlation.seq);
+  values.commandId = present(correlation.commandId);
+  if (!snapshot) return { ...values, phase: MISSING, activationVersion: MISSING, asOfSeq: MISSING };
+  values.activationVersion = present(snapshot.focus.activationVersion);
+  values.roadmapVersion = present(snapshot.roadmap?.version, snapshot.roadmap ? MISSING : NOT_APPLICABLE);
+  values.asOfSeq = present(snapshot.asOfSeq);
+  if (screen.kind === 'repository') {
+    const repository = snapshot.repositoryImport;
+    const update = snapshot.repositoryUpdate;
+    values.phase = repository ? present(update ? `${repository.status}, aggiornamento ${update.status}` : repository.status) : NOT_APPLICABLE;
+    const job = operations?.jobs.find((entry) => entry.type === 'repository_import');
+    values.workId = repository ? present(job?.workId) : NOT_APPLICABLE;
+    return values;
+  }
+  // A project with no session yet has nothing to show here; a session is expected only once one is active.
+  values.sessionId = present(snapshot.focus.activeSessionId, NOT_APPLICABLE);
+  const exercise = currentExercise(snapshot);
+  values.phase = present(exercise?.phase ?? snapshot.conversation?.status);
+  if (!exercise) return values;
+  values.exerciseId = { state: 'present', value: exercise.exerciseId };
+  if (exercise.phase === 'awaiting_answer') return values;
+  values.workId = present(exercise.workId);
+  values.evaluationRunId = present(exercise.evaluationRunId);
+  // The evidence exists once the evaluation closed: an evaluation closed without it (a technical error) leaves it missing.
+  values.evidenceId = exercise.phase === 'evaluated' ? present(exercise.evidence.evidenceId) : exercise.phase === 'error' ? MISSING : NOT_APPLICABLE;
+  const run = operations?.administrations.find((entry) => entry.exerciseId === exercise.exerciseId)?.cycles.find((cycle) => cycle.cycleId === exercise.evaluationRunId);
+  // While the difficulty question is open the evaluation may not have called the provider yet: no invocation is expected then.
+  values.providerAttemptId = present(run?.invocations.at(-1)?.providerAttemptId, exercise.phase === 'difficulty_pending' ? NOT_APPLICABLE : MISSING);
+  return values;
+}
+
+export function valueText(value: QaValue): string {
+  return value.state === 'present' ? value.value : value.state === 'missing' ? 'mancante' : 'non applicabile';
+}

@@ -161,8 +161,8 @@ export function ProgressReadingPanel({ projectId, topic, version }: { projectId:
           <p>Periodo: dal {day(reading.period.from)} al {day(reading.period.to)}. {reading.realSample ? '' : 'Account di prova: questi dati non entrano nel campione reale.'}</p>
           <fieldset>
             <legend>Presentazione</legend>
-            <label><input type="radio" name={`presentation-${projectId}`} checked={presentation === 'words'} onChange={() => setPresentation('words')} /> In parole</label>
-            <label><input type="radio" name={`presentation-${projectId}`} checked={presentation === 'table'} onChange={() => setPresentation('table')} /> In tabella</label>
+            <label><input type="radio" data-testid={`progress-presentation-words-${projectId}`} name={`presentation-${projectId}`} checked={presentation === 'words'} onChange={() => setPresentation('words')} /> In parole</label>
+            <label><input type="radio" data-testid={`progress-presentation-table-${projectId}`} name={`presentation-${projectId}`} checked={presentation === 'table'} onChange={() => setPresentation('table')} /> In tabella</label>
           </fieldset>
           {presentation === 'words' ? (
             <ul aria-label="Misure">

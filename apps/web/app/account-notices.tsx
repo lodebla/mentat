@@ -16,8 +16,8 @@ export async function AccountNotices() {
   return (
     <aside aria-label="Notifiche" role="status">
       <p>
-        La tua esportazione dei dati è pronta: <a href={dataExportDownloadPath(ready.exportId)} download>scaricala</a> entro
-        il {ready.expiresAt.replace('T', ' ').slice(0, 16)} UTC, poi il file viene cancellato. La trovi anche in <a href="/account">Account</a>.
+        La tua esportazione dei dati è pronta: <a href={dataExportDownloadPath(ready.exportId)} download data-testid="account-notice-export-download">scaricala</a> entro
+        il {ready.expiresAt.replace('T', ' ').slice(0, 16)} UTC, poi il file viene cancellato. La trovi anche in <a href="/account" data-testid="account-notice-account-link">Account</a>.
       </p>
     </aside>
   );

@@ -214,21 +214,21 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
         {conversation?.status === 'responding' && <p role="status">Il Tutor sta rispondendo…</p>}
         {onChoose && <ReviewNextStep snapshot={snapshot} review={inProgress} client={client} title={title} onChoose={onChoose} />}
         <form onSubmit={(event) => { event.preventDefault(); ask(inProgress); }}>
-          <label>Chiedi al Tutor <textarea value={question} onChange={(event) => setQuestion(event.target.value)} /></label>
-          <button type="submit" disabled={busy || !question.trim()}>Invia</button>
+          <label>Chiedi al Tutor <textarea data-testid={`review-question-${projectId}`} value={question} onChange={(event) => setQuestion(event.target.value)} /></label>
+          <button type="submit" data-testid={`review-question-send-${projectId}`} disabled={busy || !question.trim()}>Invia</button>
         </form>
       </section>}
-      <button type="button" disabled={busy || current?.state === 'current'} onClick={() => next(inProgress)}>Prossimo ripasso</button>
+      <button type="button" data-testid={`review-next-${projectId}`} disabled={busy || current?.state === 'current'} onClick={() => next(inProgress)}>Prossimo ripasso</button>
     </>;
   } else {
     // The plan's own review of the project can start whenever none of its reviews is going: also after a quick session or a
     // continuation, which hold no share of the plan.
     // V11: «Non ora» in «Oggi» hides the proposal here too, for this visit: the project is reached without passing through the review.
     const planStart = (proposal?.status === 'proposed' && !notNow?.has(notNowKey(plan!.planDay, projectId))) || proposal?.status === 'started' ? <>
-      <button type="button" disabled={busy} onClick={() => start()}>
+      <button type="button" data-testid={`review-start-${projectId}`} disabled={busy} onClick={() => start()}>
         {proposal.status === 'started' ? 'Riprendi la review di oggi' : `Inizia la review · circa ${Math.max(1, Math.ceil(proposal.estimatedSeconds / 60))} min`}
       </button>
-      {openExerciseId && <button type="button" disabled={busy} onClick={() => start(openExerciseId)}>Rispondo «Non lo so» e inizio la review</button>}
+      {openExerciseId && <button type="button" data-testid={`review-start-dont-know-${projectId}`} disabled={busy} onClick={() => start(openExerciseId)}>Rispondo «Non lo so» e inizio la review</button>}
     </> : null;
     // V11: the other reviews of a return's concepts, spread by the graded samples (V09), said in words.
     const distributed = plan?.distributedReviews.find((entry) => entry.projectId === projectId);
@@ -247,9 +247,9 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
           {group('verified').length === 0 && <p>Nessun obiettivo verificato in questa review.</p>}
           {summary.mode === 'ordinary' && distribution.map((sentence) => <p key={sentence}>{sentence}</p>)}
           <p id={`review-more-note-${projectId}`}>Ripassare ancora supera il tempo di review di oggi: lo scegli tu, nulla parte da solo.</p>
-          <button type="button" disabled={busy} aria-describedby={`review-more-note-${projectId}`} onClick={() => reviewMore(summary)}>Ripassa ancora</button>
+          <button type="button" data-testid={`review-more-${projectId}`} disabled={busy} aria-describedby={`review-more-note-${projectId}`} onClick={() => reviewMore(summary)}>Ripassa ancora</button>
           {activeReview?.resumeSession && (
-            <button type="button" disabled={busy} onClick={() => resume(activeReview)}>Riprendi la sessione su {title(activeReview.resumeSession.nodeId)}</button>
+            <button type="button" data-testid={`review-summary-resume-session-${projectId}`} disabled={busy} onClick={() => resume(activeReview)}>Riprendi la sessione su {title(activeReview.resumeSession.nodeId)}</button>
           )}
         </section>
         {summary.mode !== 'ordinary' && planStart}
@@ -269,7 +269,7 @@ export function ReviewSession({ snapshot, client, onReload, focusPlan, onChoose,
     <section ref={panel} id={`review-${projectId}`} tabIndex={-1} aria-label={`Review di ${snapshot.topic}`} data-testid={`review-${projectId}`}>
       {body}
       {shown?.kind !== 'summary' && activeReview?.resumeSession && (
-        <button type="button" disabled={busy} onClick={() => resume(activeReview)}>Riprendi la sessione su {title(activeReview.resumeSession.nodeId)}</button>
+        <button type="button" data-testid={`review-resume-session-${projectId}`} disabled={busy} onClick={() => resume(activeReview)}>Riprendi la sessione su {title(activeReview.resumeSession.nodeId)}</button>
       )}
       <p role="status" aria-live="polite" data-testid={`review-status-${projectId}`}>{message || announcement}</p>
     </section>

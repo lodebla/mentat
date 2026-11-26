@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import type { NextNodeRequest, ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, ReviewPlanView, Session, TesterViewState } from '@mentat/contract';
+import type { NextNodeRequest, ProjectEvent, ProjectGoal, ProjectSnapshot, ProjectSummary, ProvisionalProjectEvent, ProviderDisclosure, RepositoryImportReportView, ReviewPlanView, Session, SessionClosure, TesterViewState } from '@mentat/contract';
 import { MentatApiError, MentatClient, newCommandId } from '@mentat/sdk';
 import { PerformanceEditor } from './performance-editor';
 import { applyProvisionalEvent, clearProjectProvisionals, clearWorkProvisional, expireProvisionals, provisionalKey, reconcileProvisionals, type ProvisionalDisplay } from './provisional-state';
@@ -32,6 +32,7 @@ import { suspendedStudySession } from './session-choice';
 import { TodayPlan } from './today-plan';
 import { RepositoryUpdate } from './repository-update';
 import { ArchivedProjects, ArchiveProjectControl } from './project-archive';
+import { QaSurface, useQaLog } from './qa-panel';
 
 interface PendingCommand {
   readonly commandId: string;
@@ -127,6 +128,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const client = useMemo(() => new MentatClient(), []);
   const [projects, setProjects] = useState<readonly ProjectSummary[]>(initialProjects);
   const [testerView, setTesterView] = useState<TesterViewState | null>(null);
+  const qa = useQaLog(testerView?.active === true);
+  // I20: the project whose modal view (study, map, outcome) is open; the QA surface moves inside it, since the rest of the page is inert.
+  const [dialogProject, setDialogProject] = useState<string | null>(null);
+  const { fact: qaFact, resync: qaResync } = qa;
   // Per project, how many events that can change the tester Elo panels arrived: the panels load again when it moves.
   const [eloRevisions, setEloRevisions] = useState<ReadonlyMap<string, number>>(new Map());
   const [poolRevisions, setPoolRevisions] = useState<ReadonlyMap<string, number>>(new Map());
@@ -135,6 +140,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   snapshotsRef.current = projectSnapshots;
   // The session this tab keeps showing, read-only, after another tab moved the project to a different node.
   const [away, setAway] = useState<ReadonlyMap<string, AwayView>>(() => new Map());
+  // T19: the closure cards of the sessions ended while this tab was open, by session; the study view showing that session turns into its card.
+  const [closures, setClosures] = useState<ReadonlyMap<string, SessionClosure>>(() => new Map());
   const ownFocusCommands = useRef(new Set<string>());
   const [provisionalTurns, setProvisionalTurns] = useState<ReadonlyMap<string, ProvisionalDisplay>>(() => new Map());
   const [resumeRequest, setResumeRequest] = useState<{ projectId: string; exerciseId: string; nonce: number } | null>(null);
@@ -441,6 +448,12 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       }
       return;
     }
+    if (event.type === 'session_ended') {
+      const closure = event.data;
+      setClosures((current) => new Map(current).set(closure.sessionId, closure));
+      // A Tutor turn of the ended session can no longer commit: its provisional text goes, and the snapshot is read again below.
+      setProvisionalTurns((current) => new Map([...current].filter(([key]) => !key.startsWith(`${event.projectId}:turn:`))));
+    }
     if (event.type === 'session_switched') {
       const shown = snapshotsRef.current.get(event.projectId);
       const shownSession = shown?.focus.sessions.find((session) => session.sessionId === shown.focus.activeSessionId);
@@ -546,9 +559,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
   const subscribeProject = useCallback((projectId: string, after: number) => {
     if (!active.current || streams.current.has(projectId)) return;
     const source = client.subscribeProject(projectId, after, {
-      onFact: applyEvent,
+      onFact: (event) => { qaFact(event); applyEvent(event); },
       onProvisional: applyProvisional,
-      onResync: () => {
+      onResync: (event) => {
+        qaResync(projectId, event.reason);
         if (streams.current.get(projectId) !== source) return;
         source.close();
         streams.current.delete(projectId);
@@ -579,7 +593,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       onError: () => markStreamReconnecting(projectId),
     });
     streams.current.set(projectId, source);
-  }, [applyEvent, applyProvisional, applySnapshot, client, markStreamReconnecting, reloadTesterReadings]);
+  }, [applyEvent, applyProvisional, applySnapshot, client, markStreamReconnecting, qaFact, qaResync, reloadTesterReadings]);
 
   useEffect(() => {
     void refreshTesterView();
@@ -898,9 +912,9 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
       <h1>Mentat</h1>
       <p>Accesso effettuato come {account.email}.</p>
       {account.isTestAccount && <p>Account di prova: resta escluso da Qualità, Contenuti e metriche di prodotto.</p>}
-      <p><a href="/telemetry">Preferenze telemetriche</a></p>
-      <p><a href="/account">Account e accessi</a></p>
-      {account.isAdmin && <p><a href="/admin">Amministrazione</a></p>}
+      <p><a href="/telemetry" data-testid="telemetry-link">Preferenze telemetriche</a></p>
+      <p><a href="/account" data-testid="account-link">Account e accessi</a></p>
+      {account.isAdmin && <p><a href="/admin" data-testid="admin-link">Amministrazione</a></p>}
       <TodayPlan client={client} projects={projects} snapshots={projectSnapshots} onStarted={startedFromToday}
         notNow={notNow} onNotNow={(key) => setNotNow((current) => new Set(current).add(key))}
         onResumeStudy={(projectId, nodeId, sessionId, onResumed) => {
@@ -922,6 +936,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           >
             {testerView.active ? 'Spegni vista tester' : 'Accendi vista tester'}
           </button>
+          {testerView.active && dialogProject === null && <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={null} />}
           {testerView.panel && (
             <div>
               <h3>Diagnostica per la schermata</h3>
@@ -957,6 +972,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
         <label htmlFor="project-topic">Argomento</label>
         <input
           id="project-topic"
+          data-testid="project-topic"
           name="topic"
           value={pending?.topic ?? topic}
           onChange={(event) => setTopic(event.target.value)}
@@ -969,6 +985,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           <label htmlFor="expected-knowledge">Cosa ti aspetti di sapere?</label>
           <textarea
             id="expected-knowledge"
+            data-testid="expected-knowledge"
             name="expectedKnowledge"
             value={pending?.goal.expectedKnowledge ?? expectedKnowledge}
             onChange={(event) => setExpectedKnowledge(event.target.value)}
@@ -978,6 +995,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
           <label htmlFor="expected-capabilities">Cosa ti aspetti di saper fare?</label>
           <textarea
             id="expected-capabilities"
+            data-testid="expected-capabilities"
             name="expectedCapabilities"
             value={pending?.goal.expectedCapabilities ?? expectedCapabilities}
             onChange={(event) => setExpectedCapabilities(event.target.value)}
@@ -1016,6 +1034,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
               <li key={project.projectId} id={`project-${project.projectId}`}>
                 <strong>{project.topic}</strong> — {project.status === 'ready' ? 'Pronto' : project.status === 'creating' ? 'Creazione in corso' : 'Creazione non riuscita'}
                 {snapshot?.learnMentat?.follow === 'installed_version' && <> — Segue la versione installata</>}
+                {snapshot?.status === 'ready' && <> — <a href={`#repository-${project.projectId}`} data-testid={`repository-link-${project.projectId}`}>Repository di {project.topic}</a></>}
                 {project.status !== 'creating' && <ArchiveProjectControl client={client} projectId={project.projectId} topic={project.topic} onArchived={forgetArchivedProject} />}
                 {snapshot && (
                   <>
@@ -1044,7 +1063,13 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         // «Studia questo nodo» and «Prosegui comunque» open the study view once the change is confirmed; the «Prossimo nodo» chooser opens it itself.
                         if (!next) setStudyRequest({ projectId: snapshot.projectId, nodeId, atVersion: snapshot.focus.activationVersion + 1 });
                         return chooseNode(snapshot, nodeId, access, next, onConfirmation);
-                      }} onReview={setReviewFocus} />
+                      }} onReview={setReviewFocus} closures={closures} onToday={() => {
+                        const heading = document.querySelector<HTMLElement>('[data-testid="today-plan"] h2');
+                        heading?.scrollIntoView({ block: 'start' });
+                        heading?.focus();
+                      }}
+                      qa={testerView?.active && dialogProject === snapshot.projectId ? <QaSurface log={qa} client={client} snapshots={projectSnapshots} dialogProjectId={dialogProject} /> : null}
+                      onDialogChange={(open) => setDialogProject((current) => open ? snapshot.projectId : current === snapshot.projectId ? null : current)} />
                     <SearchExclusion snapshot={snapshot} client={client} onReload={applySnapshot} />
                     <section aria-label={`Informazioni sul percorso per ${snapshot.topic}`}>
                       <h3>Informazioni sul percorso</h3>
@@ -1073,6 +1098,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         <label htmlFor={`focus-node-${snapshot.projectId}`}>ID del nodo per {snapshot.topic}</label>
                         <input
                           id={`focus-node-${snapshot.projectId}`}
+                          data-testid={`focus-node-${snapshot.projectId}`}
                           value={nodeIds.get(snapshot.projectId) ?? ''}
                           onChange={(event) => setNodeIds((current) => new Map(current).set(snapshot.projectId, event.target.value))}
                           disabled={busy || project.status !== 'ready'}
@@ -1108,6 +1134,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                               {learningSession.status === 'suspended' && learningSession.kind !== 'review' && (
                                 <button
                                   type="button"
+                                  data-testid={`session-resume-node-${learningSession.sessionId}`}
                                   disabled={busy || project.status !== 'ready'}
                                   onClick={() => void changeFocus(snapshot.projectId, learningSession.nodeId, learningSession.sessionId)}
                                 >
@@ -1122,7 +1149,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                   </>
                 )}
                 {snapshot?.status === 'ready' && (
-                  <section aria-label={`Repository Git per ${snapshot.topic}`}>
+                  <section aria-label={`Repository Git per ${snapshot.topic}`} id={`repository-${project.projectId}`} data-testid={`repository-section-${project.projectId}`}>
                     <h3>Repository Git</h3>
                     {(repositorySource?.private || repositoryImport?.private) && (
                       <div>
@@ -1130,10 +1157,10 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                           ? `Token Git · ultimi quattro: ${(repositorySource?.credential ?? repositoryImport?.credential)?.lastFour ?? 'non disponibili'} · collegato il ${(repositorySource?.credential ?? repositoryImport?.credential)?.linkedAt}`
                           : 'Credenziale Git da ricollegare.'}</p>
                         <p>La revoca del token sul servizio Git resta a tuo carico.</p>
-                        <button type="button" disabled={repositoryBusy !== null} onClick={() => void disconnectRepositoryCredential(project.projectId, repositorySource?.sourceId ?? project.projectId)}>Scollega</button>
+                        <button type="button" data-testid={`repository-disconnect-${project.projectId}`} disabled={repositoryBusy !== null} onClick={() => void disconnectRepositoryCredential(project.projectId, repositorySource?.sourceId ?? project.projectId)}>Scollega</button>
                       </div>
                     )}
-                    <button type="button" onClick={() => void loadRepositoryHistory(project.projectId)}>Cronologia importazioni</button>
+                    <button type="button" data-testid={`repository-history-${project.projectId}`} onClick={() => void loadRepositoryHistory(project.projectId)}>Cronologia importazioni</button>
                     {repositoryHistory.has(project.projectId) && (
                       <section aria-label="Cronologia importazioni">
                         <ul>
@@ -1155,7 +1182,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                           ))}
                         </ul>
                         {repositoryHistory.get(project.projectId)?.nextBefore != null && (
-                          <button type="button" onClick={() => void loadRepositoryHistory(project.projectId, repositoryHistory.get(project.projectId)?.nextBefore ?? undefined)}>Mostra importazioni precedenti</button>
+                          <button type="button" data-testid={`repository-history-more-${project.projectId}`} onClick={() => void loadRepositoryHistory(project.projectId, repositoryHistory.get(project.projectId)?.nextBefore ?? undefined)}>Mostra importazioni precedenti</button>
                         )}
                       </section>
                     )}
@@ -1167,8 +1194,8 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         {repositorySource.private && !repositorySource.credential && (
                           <form onSubmit={(event) => { event.preventDefault(); void reconnectRepositoryCredential(project.projectId, repositorySource.sourceId, repositorySource.url); }}>
                             <label htmlFor={`reconnect-token-${project.projectId}`}>Token Git personale</label>
-                            <input id={`reconnect-token-${project.projectId}`} type="password" autoComplete="off" required value={repositoryTokens.get(project.projectId) ?? ''} onChange={(event) => { const value = event.currentTarget.value; setRepositoryTokens((current) => new Map(current).set(project.projectId, value)); }} />
-                            <button type="submit" disabled={repositoryBusy !== null}>Ricollega</button>
+                            <input id={`reconnect-token-${project.projectId}`} data-testid={`repository-reconnect-token-${project.projectId}`} type="password" autoComplete="off" required value={repositoryTokens.get(project.projectId) ?? ''} onChange={(event) => { const value = event.currentTarget.value; setRepositoryTokens((current) => new Map(current).set(project.projectId, value)); }} />
+                            <button type="submit" data-testid={`repository-reconnect-${project.projectId}`} disabled={repositoryBusy !== null}>Ricollega</button>
                           </form>
                         )}
                         <p>Riferimento completo: <code>{repositorySource.ref}</code></p>
@@ -1193,6 +1220,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         <label htmlFor={`repository-report-reason-${project.projectId}`}>Motivo di esclusione</label>
                         <select
                           id={`repository-report-reason-${project.projectId}`}
+                          data-testid={`repository-report-reason-${project.projectId}`}
                           value={selectedReason}
                           onChange={(event) => setRepositoryReportReasons((current) =>
                             new Map(current).set(project.projectId, event.currentTarget.value))}
@@ -1204,6 +1232,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         </select>
                         <button
                           type="button"
+                          data-testid={`repository-report-load-${project.projectId}`}
                           disabled={repositoryBusy !== null}
                           onClick={() => void loadRepositoryReport(project.projectId, selectedReason)}
                         >
@@ -1222,7 +1251,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         {repositoryImport?.status === 'importing' && (
                           <>
                             <p role="status">Importazione del repository in corso.</p>
-                            <button type="button" disabled={repositoryBusy !== null} onClick={() => void cancelRepositoryImport(project.projectId)}>Annulla</button>
+                            <button type="button" data-testid={`repository-import-cancel-${project.projectId}`} disabled={repositoryBusy !== null} onClick={() => void cancelRepositoryImport(project.projectId)}>Annulla</button>
                           </>
                         )}
                         {repositoryImport?.status === 'cancelled' && <p role="status">{repositoryImport.message === 'Annullata dal learner' ? 'Annullata dal learner.' : repositoryImport.message ?? 'Annullata dal learner.'}</p>}
@@ -1232,6 +1261,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                             <p>Il repository richiede un nuovo indirizzo: <code>{repositoryImport.redirectUrl}</code></p>
                             <button
                               type="button"
+                              data-testid={`repository-redirect-accept-${project.projectId}`}
                               disabled={repositoryBusy !== null}
                               onClick={() => {
                                 void disconnectRepositoryCredential(project.projectId, project.projectId);
@@ -1252,6 +1282,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                                 <li key={`${reference.name}:${reference.commit}`}>
                                   <button
                                     type="button"
+                                    data-testid={`repository-reference-${project.projectId}-${reference.name}`}
                                     disabled={repositoryBusy !== null || providerDisclosures === null}
                                     onClick={() => void startRepositoryImport(project.projectId, repositoryImport.url, reference.name)}
                                   >
@@ -1269,21 +1300,22 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                           }}>
                             <fieldset disabled={repositoryImport?.status === 'importing'}>
                             <label>
-                              <input type="checkbox" checked={isPrivate} onChange={(event) => { const checked = event.currentTarget.checked; setRepositoryPrivate((current) => new Map(current).set(project.projectId, checked)); }} />
+                              <input type="checkbox" data-testid={`repository-private-${project.projectId}`} checked={isPrivate} onChange={(event) => { const checked = event.currentTarget.checked; setRepositoryPrivate((current) => new Map(current).set(project.projectId, checked)); }} />
                               Repository privato
                             </label>
                             <p>Il contenuto verrà inviato a: {providerDisclosureText(providerDisclosures)}.</p>
                             {isPrivate && (
                               <div>
                                 <p>Usa un token in sola lettura limitato a questo repository.</p>
-                                <p>Istruzioni: <a href="https://docs.github.com/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens">GitHub</a> · <a href="https://docs.gitlab.com/user/profile/personal_access_tokens/">GitLab</a> · <a href="https://forgejo.org/docs/latest/user/token-scope/">Forgejo/Gitea</a></p>
+                                <p>Istruzioni: <a href="https://docs.github.com/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens" data-testid="repository-token-help-github">GitHub</a> · <a href="https://docs.gitlab.com/user/profile/personal_access_tokens/" data-testid="repository-token-help-gitlab">GitLab</a> · <a href="https://forgejo.org/docs/latest/user/token-scope/" data-testid="repository-token-help-forgejo">Forgejo/Gitea</a></p>
                                 <label htmlFor={`repository-token-${project.projectId}`}>Token Git personale</label>
-                                <input id={`repository-token-${project.projectId}`} type="password" autoComplete="off" value={repositoryTokens.get(project.projectId) ?? ''} onChange={(event) => { const value = event.currentTarget.value; setRepositoryTokens((current) => new Map(current).set(project.projectId, value)); }} required={!repositoryImport?.credential || repositoryImport.errorCode === 'token_rejected' || repositoryImport.errorCode === 'credential_missing'} />
+                                <input id={`repository-token-${project.projectId}`} data-testid={`repository-token-${project.projectId}`} type="password" autoComplete="off" value={repositoryTokens.get(project.projectId) ?? ''} onChange={(event) => { const value = event.currentTarget.value; setRepositoryTokens((current) => new Map(current).set(project.projectId, value)); }} required={!repositoryImport?.credential || repositoryImport.errorCode === 'token_rejected' || repositoryImport.errorCode === 'credential_missing'} />
                               </div>
                             )}
                             <label htmlFor={`repository-url-${project.projectId}`}>URL HTTPS del repository</label>
                             <input
                               id={`repository-url-${project.projectId}`}
+                              data-testid={`repository-url-${project.projectId}`}
                               type="url"
                               value={repositoryUrl}
                               onChange={(event) => setRepositoryUrl(project.projectId, event.currentTarget.value)}
@@ -1293,13 +1325,14 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                             <label htmlFor={`repository-reference-${project.projectId}`}>Riferimento Git completo (opzionale)</label>
                             <input
                               id={`repository-reference-${project.projectId}`}
+                              data-testid={`repository-reference-input-${project.projectId}`}
                               value={repositoryReference}
                               onChange={(event) => setRepositoryReferences((current) =>
                                 new Map(current).set(project.projectId, event.currentTarget.value))}
                               maxLength={1024}
                               placeholder="refs/heads/main, refs/tags/v1.0 o SHA del commit"
                             />
-                            <button type="submit" disabled={repositoryBusy !== null || busy || providerDisclosures === null}>
+                            <button type="submit" data-testid={`repository-import-${project.projectId}`} disabled={repositoryBusy !== null || busy || providerDisclosures === null}>
                               {repositoryBusy === project.projectId || repositoryImport?.status === 'importing' ? 'Importazione in corso…' : repositoryImport?.errorCode === 'token_rejected' ? 'Aggiorna token e importa' : repositoryImport?.errorCode === 'credential_missing' ? 'Ricollega e importa' : repositoryImport?.status === 'failed' ? 'Riprova' : 'Importa repository'}
                             </button>
                             </fieldset>
@@ -1307,7 +1340,7 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                         )}
                         {localRepositoriesEnabled && repositoryImport?.status !== 'importing' && (
                           <section aria-label="Importa da cartella locale">
-                            <button type="button" onClick={() => void showLocalRepositories(project.projectId)}>Cartella locale</button>
+                            <button type="button" data-testid={`repository-local-${project.projectId}`} onClick={() => void showLocalRepositories(project.projectId)}>Cartella locale</button>
                             {localProject === project.projectId && (
                               <>
                                 <p>Si importa l’ultimo commit del branch attivo: le modifiche non salvate in un commit e i file non tracciati restano fuori.</p>
@@ -1318,13 +1351,13 @@ export default function ProjectDashboard({ account, initialProjects, localReposi
                                   }}>
                                     <p>Il contenuto verrà inviato a: {providerRecipients(localProviders)}. La cartella locale è privata e non viene inviata nel livello Contenuti.</p>
                                     <label htmlFor={`local-repository-${project.projectId}`}>Repository locale</label>
-                                    <select id={`local-repository-${project.projectId}`} disabled={localRepositories === null} value={localSelection} onChange={(event) => setLocalSelection(event.target.value)} required>
+                                    <select id={`local-repository-${project.projectId}`} data-testid={`repository-local-select-${project.projectId}`} disabled={localRepositories === null} value={localSelection} onChange={(event) => setLocalSelection(event.target.value)} required>
                                       <option value="">Scegli una cartella</option>
                                       {localRepositories?.map((path) => <option key={path} value={path}>{path}</option>)}
                                     </select>
                                     {localRepositories === null && <p role="status">Caricamento delle cartelle locali…</p>}
                                     {localRepositories?.length === 0 && <p>Nessun repository disponibile nella tua cartella.</p>}
-                                    <button type="submit" disabled={!localSelection || repositoryBusy !== null}>Importa cartella locale</button>
+                                    <button type="submit" data-testid={`repository-local-import-${project.projectId}`} disabled={!localSelection || repositoryBusy !== null}>Importa cartella locale</button>
                                   </form>
                                 )}
                               </>

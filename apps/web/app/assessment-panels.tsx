@@ -41,7 +41,7 @@ export function ExplainAgain({ offer, snapshot, client, onReload, showReply = tr
   const reply = showReply ? snapshot.conversation?.entries.filter((entry) => entry.author === 'tutor').at(-1) : undefined;
   return <section aria-label="Spiegami di nuovo questo">
     <p>Le ultime due prove su «{statement}» non sono andate a buon fine. Puoi chiedere una nuova spiegazione oppure {ignore}.</p>
-    <button type="button" disabled={busy || !sessionId} onClick={() => run(() => client.sendTutorMessage(snapshot.projectId, {
+    <button type="button" data-testid={`explain-again-${snapshot.projectId}-${offer.targetId}`} disabled={busy || !sessionId} onClick={() => run(() => client.sendTutorMessage(snapshot.projectId, {
       commandId: newCommandId(), sessionId: sessionId!, expectedActivationVersion: snapshot.focus.activationVersion,
       text: `${offer.label}: ${statement}`, explainAgain: offer,
     }), 'La richiesta non è stata inviata. Riprova.')}>{offer.label}</button>
@@ -66,7 +66,7 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
   const available = snapshot.focus.availability.filter((entry) => entry.availability !== 'locked');
   const current = snapshot.exercises?.find((exercise) => exercise.exerciseId === pretest.currentExerciseId);
   const open = current && (current.phase === 'awaiting_answer' || current.phase === 'difficulty_pending' || current.phase === 'evaluating');
-  const restart = <button type="button" disabled={busy} onClick={() => choose('start')}>Rifai il pretest</button>;
+  const restart = <button type="button" data-testid={`pretest-restart-${snapshot.projectId}`} disabled={busy} onClick={() => choose('start')}>Rifai il pretest</button>;
   const locked = (conceptId: string) => snapshot.focus.availability.find((item) => item.conceptId === conceptId)?.availability === 'locked';
   const pick = (conceptId: string, startHere = false) => {
     void onChoose(conceptId, locked(conceptId) ? 'learner_request' : 'recommendation', startHere, setChoiceMessage).then((outcome) => { if (outcome) setChoiceMessage(outcome); });
@@ -75,12 +75,12 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
     <h3>Pretest</h3>
     {pretest.status === 'offered' && <>
       <p>{pretest.offer.message}</p>
-      <button type="button" disabled={busy} onClick={() => choose('start')}>{pretest.offer.actions[0]}</button>
-      <button type="button" disabled={busy} onClick={() => choose('skip')}>{pretest.offer.actions[1]}</button>
+      <button type="button" data-testid={`pretest-start-${snapshot.projectId}`} disabled={busy} onClick={() => choose('start')}>{pretest.offer.actions[0]}</button>
+      <button type="button" data-testid={`pretest-skip-${snapshot.projectId}`} disabled={busy} onClick={() => choose('skip')}>{pretest.offer.actions[1]}</button>
     </>}
     {pretest.status === 'skipped' && <>
       <p>Hai scelto di partire senza pretest. Nodi già disponibili:</p>
-      <ul aria-label="Nodi disponibili">{available.map((entry) => <li key={entry.conceptId}><button type="button" onClick={() => pick(entry.conceptId)}>{title(entry.conceptId)}</button></li>)}</ul>
+      <ul aria-label="Nodi disponibili">{available.map((entry) => <li key={entry.conceptId}><button type="button" data-testid={`pretest-available-node-${entry.conceptId}`} onClick={() => pick(entry.conceptId)}>{title(entry.conceptId)}</button></li>)}</ul>
       {restart}
     </>}
     {pretest.status === 'running' && <>
@@ -88,15 +88,15 @@ export function PretestPanel({ snapshot, provisionals, client, onReload, onChoos
       {pretest.preparing && <p>Sto preparando la prossima domanda…</p>}
       {current && <ExercisePanel key={current.exerciseId} exercise={current} client={client} providerBusy={providerBusyNotice(provisionals, 'workId' in current ? current.workId : undefined)} />}
       {!open && !pretest.preparing && pretest.explainAgain && <ExplainAgain offer={pretest.explainAgain} snapshot={snapshot} client={client} onReload={onReload} />}
-      {!open && !pretest.preparing && <button type="button" disabled={busy} onClick={() => choose('next')}>Prossima domanda</button>}
-      <button type="button" disabled={busy} onClick={() => run(() => client.stopPretest(snapshot.projectId, { commandId: newCommandId() }), 'Il pretest non è stato interrotto. Riprova.')}>Interrompi</button>
+      {!open && !pretest.preparing && <button type="button" data-testid={`pretest-next-${snapshot.projectId}`} disabled={busy} onClick={() => choose('next')}>Prossima domanda</button>}
+      <button type="button" data-testid={`pretest-stop-${snapshot.projectId}`} disabled={busy} onClick={() => run(() => client.stopPretest(snapshot.projectId, { commandId: newCommandId() }), 'Il pretest non è stato interrotto. Riprova.')}>Interrompi</button>
     </>}
     {pretest.status === 'concluded' && <>
       <p>{pretest.conclusionReason === 'stopped' ? 'Pretest interrotto.' : pretest.conclusionReason === 'limit' ? 'Pretest concluso dopo 15 risposte.' : 'Pretest concluso: non restano nodi da orientare.'} Risposte: {pretest.answered} di {pretest.limit}.</p>
       <ul aria-label="Esito del pretest">{proposal.targets.map((target) => <li key={target.id}>{target.statement}: {pretest.classifications[target.id] ? classificationLabels[pretest.classifications[target.id]!] : 'materiale non valutato'}</li>)}</ul>
-      {pretest.proposal && <p data-testid="pretest-proposal">Proposta: {title(pretest.proposal.conceptId)}. {pretest.proposal.reason} <button type="button" onClick={() => pick(pretest.proposal!.conceptId, true)}>Parti da qui</button></p>}
+      {pretest.proposal && <p data-testid="pretest-proposal">Proposta: {title(pretest.proposal.conceptId)}. {pretest.proposal.reason} <button type="button" data-testid={`pretest-start-here-${pretest.proposal.conceptId}`} onClick={() => pick(pretest.proposal!.conceptId, true)}>Parti da qui</button></p>}
       <p>Puoi scegliere qualsiasi altro nodo dalla mappa o da qui:</p>
-      <ul aria-label="Altri nodi">{proposal.concepts.filter((concept) => concept.id !== pretest.proposal?.conceptId).map((concept) => <li key={concept.id}><button type="button" onClick={() => pick(concept.id)}>{locked(concept.id) ? `${concept.title} — Prosegui comunque` : concept.title}</button></li>)}</ul>
+      <ul aria-label="Altri nodi">{proposal.concepts.filter((concept) => concept.id !== pretest.proposal?.conceptId).map((concept) => <li key={concept.id}><button type="button" data-testid={`pretest-other-node-${concept.id}`} onClick={() => pick(concept.id)}>{locked(concept.id) ? `${concept.title} — Prosegui comunque` : concept.title}</button></li>)}</ul>
       {restart}
     </>}
     <p role="status" aria-live="polite">{message || choiceMessage}</p>
@@ -112,13 +112,13 @@ export function TestOutPanel({ snapshot, conceptId, provisionals, client, onRelo
   const open = current && (current.phase === 'awaiting_answer' || current.phase === 'difficulty_pending' || current.phase === 'evaluating');
   const statement = (targetId: string) => snapshot.roadmap?.proposal?.targets.find((target) => target.id === targetId)?.statement ?? targetId;
   return <section aria-label="Test-out del nodo">
-    {(!testOut || testOut.status === 'concluded') && <button type="button" disabled={busy || running} onClick={() => request(false)}>Test-out del nodo</button>}
+    {(!testOut || testOut.status === 'concluded') && <button type="button" data-testid={`test-out-start-${conceptId}`} disabled={busy || running} onClick={() => request(false)}>Test-out del nodo</button>}
     {testOut && <ul aria-label="Prove del test-out">{testOut.targets.map((target) => <li key={target.targetId}>{statement(target.targetId)} — livello richiesto {target.requiredLevel}: {target.outcome ?? (target.exerciseId ? 'in corso' : 'da provare')}</li>)}</ul>}
     {testOut?.status === 'running' && <>
       {testOut.preparing && <p>Sto preparando la prova…</p>}
       {current && <ExercisePanel key={current.exerciseId} exercise={current} client={client} providerBusy={providerBusyNotice(provisionals, 'workId' in current ? current.workId : undefined)} />}
       {!open && !testOut.preparing && testOut.explainAgain && <ExplainAgain offer={testOut.explainAgain} snapshot={snapshot} client={client} onReload={onReload} />}
-      {!open && !testOut.preparing && <button type="button" disabled={busy} onClick={() => request(true)}>Prossima prova</button>}
+      {!open && !testOut.preparing && <button type="button" data-testid={`test-out-next-${conceptId}`} disabled={busy} onClick={() => request(true)}>Prossima prova</button>}
     </>}
     {message && <p role="status">{message}</p>}
   </section>;

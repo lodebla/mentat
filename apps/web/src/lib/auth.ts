@@ -49,6 +49,17 @@ export async function verifyPassword(hash: string, password: string): Promise<bo
   }
 }
 
+let unusedPasswordHash: Promise<string> | null = null;
+
+/**
+ * F23: one password verification against a hash of no account, so that answering for a missing account (or one the password cannot act
+ * on) costs the same as a wrong password.
+ */
+export async function verifyPasswordWithoutAccount(password: string): Promise<void> {
+  unusedPasswordHash ??= hashPassword(randomBytes(32).toString('base64url'));
+  await verifyPassword(await unusedPasswordHash, password);
+}
+
 export async function issueEmailToken(
   client: PoolClient,
   accountId: string,
@@ -161,6 +172,19 @@ export function describeUserAgent(userAgent: string | null): { readonly browser:
 
 
 export async function consumeLoginAttempt(runtime: WebRuntime, identifier: string): Promise<boolean> {
+  return consumeAttempt(runtime, hashSecret(identifier.trim().toLowerCase()), loginAttemptLimit);
+}
+
+/** F23: wrong passwords in a deletion request are limited per account, a stolen session cannot try them without end. */
+export async function consumeAccountDeletionPasswordAttempt(runtime: WebRuntime, accountId: string, limit: number): Promise<boolean> {
+  return consumeAttempt(runtime, accountDeletionPasswordKey(accountId), limit);
+}
+
+export function accountDeletionPasswordKey(accountId: string): string {
+  return hashSecret(`f23-password:${accountId}`);
+}
+
+async function consumeAttempt(runtime: WebRuntime, keyHash: string, limit: number): Promise<boolean> {
   const now = runtime.clock.now();
   await runtime.database.pool.query('DELETE FROM auth_rate_limits WHERE window_started_at <= $1', [
     new Date(now.getTime() - loginWindowMilliseconds),
@@ -178,9 +202,9 @@ export async function consumeLoginAttempt(runtime: WebRuntime, identifier: strin
          ELSE auth_rate_limits.attempts + 1
        END
      RETURNING attempts`,
-    [hashSecret(identifier.trim().toLowerCase()), now, new Date(now.getTime() - loginWindowMilliseconds)],
+    [keyHash, now, new Date(now.getTime() - loginWindowMilliseconds)],
   );
-  return (result.rows[0]?.attempts ?? 0) > loginAttemptLimit;
+  return (result.rows[0]?.attempts ?? 0) > limit;
 }
 
 export async function clearLoginAttempts(

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MentatClient, type ProjectSubscriptionHandlers } from './index';
+import { MentatClient, observeCommands, type CommandExchange, type ProjectSubscriptionHandlers } from './index';
 
 class ControlledEventSource extends EventTarget {
   static instances: ControlledEventSource[] = [];
@@ -144,5 +144,25 @@ describe('project subscription transport', () => {
       requiredProtocol: 2,
     });
     expect(newerSource.closed).toBe(true);
+  });
+});
+
+// I20: the tester's event log observes every command of the page with its receipt, by identifiers and codes only.
+describe('command observation', () => {
+  it('reports a command and its receipt without the body, and nothing once stopped', async () => {
+    const commandId = '01900000-0000-7000-8000-000000000001';
+    const sessionId = '123e4567-e89b-42d3-a456-426614174004';
+    const exchanges: CommandExchange[] = [];
+    const stop = observeCommands((exchange) => exchanges.push(exchange));
+    const client = new MentatClient({ fetch: async () => new Response(JSON.stringify({ error: 'stale', message: 'Versione superata.' }), { status: 409 }) });
+    await expect(client.sendTutorMessage(projectId, { commandId, sessionId, expectedActivationVersion: 1, text: 'testo riservato' })).rejects.toMatchObject({ status: 409 });
+    expect(exchanges).toEqual([
+      { phase: 'sent', command: 'send_tutor_message', commandId, projectId },
+      { phase: 'received', command: 'send_tutor_message', commandId, projectId, status: 409, code: 'stale', workId: null, seq: null },
+    ]);
+    expect(JSON.stringify(exchanges)).not.toContain('riservato');
+    stop();
+    await client.sendTutorMessage(projectId, { commandId, sessionId, expectedActivationVersion: 1, text: 'altro' }).catch(() => undefined);
+    expect(exchanges).toHaveLength(2);
   });
 });

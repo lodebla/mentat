@@ -27,5 +27,7 @@
   "qualityMinimumLearners": 5,
   "qualityReadBatch": 1000,
   "dataExportLinkDays": 7,
-  "reviewerCalibrationMinimumCases": 30
+  "reviewerCalibrationMinimumCases": 30,
+  "accountDeletionGraceDays": 7,
+  "accountDeletionPasswordAttempts": 5
 }
