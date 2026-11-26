@@ -1,7 +1,9 @@
 // F24, at the CLI boundary without web and worker: `mentat restore` of a dump taken before account deletions applies the register again
 // (F23 review M2): an account deleted after the dump is deleted again, found by the digest of its id; a request made after the dump comes
 // back with its block; a request cancelled after the dump stays cancelled. A dump of a newer schema is refused without touching anything.
-import { randomUUID } from 'node:crypto';
+// F24 review: a consent revoked after the dump stays revoked, a personal credential removed stays removed, every session ends; a dump past
+// 90 days or a database still in use is refused; the temporary database of an interrupted restore is removed.
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -106,6 +108,102 @@ describe('F24: restore of a dump taken before account deletions', () => {
       const logAfter = (await readDeletionLog(database.pool)).map(({ entryId }) => entryId);
       for (const entry of logBefore) expect(logAfter, entry.kind).toContain(entry.entryId);
       expect((await database.pool.query("SELECT 1 FROM deletion_events t WHERE t::text LIKE $1", [`%${accounts.deletedLater}%`])).rowCount).toBe(0);
+    });
+  }, 300_000);
+
+  it('keeps a consent revoked, a personal credential removed and every session ended; refuses old dumps and services in use; removes the leftovers of an interrupted restore', async () => {
+    // F24 review H1, H2, M1, M2, M3.
+    const target = environment!;
+    const now = target.clock.now();
+    const before = new Date(now.getTime() - DAY);
+    const activeName = decodeURIComponent(new URL(target.databaseUrl).pathname.slice(1));
+    const temporaryPrefix = `mentat_restore_${createHash('sha256').update(activeName).digest('hex').slice(0, 16)}_`;
+    const maintenanceUrl = (() => { const url = new URL(target.databaseUrl); url.pathname = '/postgres'; return url.toString(); })();
+    const withMaintenance = async <T>(work: (database: DatabaseConnection) => Promise<T>): Promise<T> => {
+      const database = createDatabase(maintenanceUrl, 1);
+      try {
+        return await work(database);
+      } finally {
+        await database.pool.end();
+      }
+    };
+    const leftovers = () => withMaintenance(async (database) => (await database.pool.query<{ datname: string }>(
+      'SELECT datname FROM pg_database WHERE starts_with(datname, $1)', [temporaryPrefix])).rows.map(({ datname }) => datname));
+
+    // Before the dump: Contenuti on, an unsent copy, a Git token, a session.
+    const { learner, copyId, credentialId } = await withDatabase(async (database) => {
+      const learner = await account(database, before);
+      await database.pool.query(
+        `INSERT INTO telemetry_decisions (id, scope, account_id, author_account_id, level, enabled, destination, information_version, decided_at)
+         VALUES ($1, 'account', $2, $2, 'content', true, 'https://collector.example.test', 'v1', $3)`, [randomUUID(), learner, before]);
+      const copyId = randomUUID();
+      await database.pool.query(
+        `INSERT INTO content_telemetry_copies (id, account_id, project_id, source_kind, source_id, source_seq, category, record, collected_at, expires_at)
+         VALUES ($1, $2, $3, 'tutor_entry', $4, 1, 'transcript', '{"text":"F24 COPIA REVOCATA"}', $5, $6)`,
+        [copyId, learner, randomUUID(), randomUUID(), before, new Date(now.getTime() + 30 * DAY)]);
+      const credentialId = randomUUID();
+      await database.pool.query(
+        `INSERT INTO secret_credentials (id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext)
+         VALUES ($1, 'account', $2, 'git_token', 'git', $3, 'https://git.example.test', 'abcd', $4, 'f24-key', 'f24-ciphertext')`,
+        [credentialId, learner, randomUUID(), before]);
+      await database.pool.query('INSERT INTO sessions (token_hash, account_id, issued_at, expires_at) VALUES ($1, $2, $3, $4)',
+        [`f24-${randomUUID()}`, learner, before, new Date(now.getTime() + DAY)]);
+      return { learner, copyId, credentialId };
+    });
+    const dump = join(directory, 'consent.dump');
+    await target.runCli(['dump', '--output', dump]);
+
+    // After the dump: the consent revoked (the copy withdrawn as the worker does), the token disconnected.
+    await withDatabase(async (database) => {
+      await database.pool.query(
+        `INSERT INTO telemetry_decisions (id, scope, account_id, author_account_id, level, enabled, destination, information_version, decided_at)
+         VALUES ($1, 'account', $2, $2, 'content', false, 'https://collector.example.test', 'v1', $3)`, [randomUUID(), learner, now]);
+      await database.pool.query(
+        "UPDATE content_telemetry_copies SET record = NULL, category = NULL, withdrawn_at = $2, withdrawn_reason = 'revoked' WHERE id = $1", [copyId, now]);
+      await database.pool.query('DELETE FROM secret_credentials WHERE id = $1', [credentialId]);
+      expect((await database.pool.query("SELECT 1 FROM deletion_events WHERE object_type = 'personal_credential' AND object_id = $1", [credentialId])).rowCount).toBe(1);
+    });
+
+    // A dump past the 90-day horizon is refused, whatever its content.
+    const raw = readFileSync(dump);
+    const end = raw.indexOf(0x0a, raw.indexOf(0x0a) + 1);
+    const header = JSON.parse(raw.subarray(raw.indexOf(0x0a) + 1, end).toString('utf8')) as { createdAt: string };
+    const old = join(directory, 'old.dump');
+    writeFileSync(old, Buffer.concat([raw.subarray(0, raw.indexOf(0x0a) + 1),
+      Buffer.from(`${JSON.stringify({ ...header, createdAt: new Date(now.getTime() - 90 * DAY).toISOString() })}\n`), raw.subarray(end + 1)]));
+    await expect(target.runCli(['restore', '--input', old, '--json'])).rejects.toThrow(/90-day backup horizon/);
+    await expect(target.runCli(['restore', '--input', dump, '--latest-backup', old, '--json'])).rejects.toThrow(/90-day backup horizon/);
+
+    // A service still connected at the start: refused before anything is created.
+    await withDatabase(async (database) => {
+      const service = await database.pool.connect();
+      try {
+        await expect(target.runCli(['restore', '--input', dump, '--json'])).rejects.toThrow(/still in use/);
+      } finally {
+        service.release();
+      }
+    });
+    expect(await leftovers()).toEqual([]);
+
+    // An interrupted restore left its temporary database: the next restore removes it.
+    await withMaintenance(async (database) => { await database.pool.query(`CREATE DATABASE "${temporaryPrefix}interrupted"`); });
+    const outcome = JSON.parse(await target.runCli(['restore', '--input', dump, '--json'])) as { status: string; applied: Record<string, number> };
+    expect(outcome.status).toBe('restored');
+    expect(outcome.applied.telemetryDecisionsRestored).toBeGreaterThanOrEqual(1);
+    expect(outcome.applied.credentialsRemoved).toBe(1);
+    expect(await leftovers()).toEqual([]);
+
+    await withDatabase(async (database) => {
+      // The revocation holds: Contenuti off, the copy a marker without content that never leaves.
+      expect((await database.pool.query<{ enabled: boolean }>(
+        `SELECT enabled FROM telemetry_decisions WHERE scope = 'account' AND account_id = $1 AND level = 'content'
+         ORDER BY decided_at DESC, decision_order DESC LIMIT 1`, [learner])).rows).toEqual([{ enabled: false }]);
+      expect((await database.pool.query('SELECT record, withdrawn_reason, sent_at FROM content_telemetry_copies WHERE id = $1', [copyId])).rows)
+        .toEqual([{ record: null, withdrawn_reason: 'revoked', sent_at: null }]);
+      expect((await database.pool.query("SELECT 1 FROM content_telemetry_copies t WHERE t::text LIKE '%F24 COPIA REVOCATA%'")).rowCount).toBe(0);
+      // The disconnected token stays gone; every session ended.
+      expect((await database.pool.query('SELECT 1 FROM secret_credentials WHERE id = $1', [credentialId])).rowCount).toBe(0);
+      expect((await database.pool.query('SELECT 1 FROM sessions WHERE revoked_at IS NULL')).rowCount).toBe(0);
     });
   }, 300_000);
 });

@@ -44,3 +44,10 @@ export async function otherVersionHeartbeats(client: Pick<PoolClient, 'query'>, 
     [input.version, input.now, HEARTBEAT_FRESH_SECONDS])).rows;
   return rows.map((row) => ({ kind: row.kind, version: row.version, beatAt: row.beat_at }));
 }
+
+/** Removes the rows of processes that died without a graceful stop: those older than `HEARTBEAT_FRESH_SECONDS` at `now`. */
+export async function removeStaleHeartbeats(client: Pick<PoolClient, 'query'>, now: Date): Promise<number> {
+  const table = await client.query<{ present: boolean }>("SELECT to_regclass('public.runtime_heartbeats') IS NOT NULL AS present");
+  if (!table.rows[0]?.present) return 0;
+  return (await client.query('DELETE FROM runtime_heartbeats WHERE beat_at <= $1::timestamptz - make_interval(secs => $2)', [now, HEARTBEAT_FRESH_SECONDS])).rowCount ?? 0;
+}

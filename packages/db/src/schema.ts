@@ -321,7 +321,7 @@ export const deletionEvents = pgTable(
     accountDigest: text('account_digest'),
   },
   (table) => [
-    check('deletion_events_type_check', sql`${table.objectType} in ('project', 'session', 'attachment', 'telemetry_request', 'account_deletion_requested', 'account_deletion_cancelled', 'account_deletion_completed')`),
+    check('deletion_events_type_check', sql`${table.objectType} in ('project', 'session', 'attachment', 'telemetry_request', 'account_deletion_requested', 'account_deletion_cancelled', 'account_deletion_completed', 'personal_credential')`),
     uniqueIndex('deletion_events_object_unique').on(table.objectType, table.objectId),
   ],
 );

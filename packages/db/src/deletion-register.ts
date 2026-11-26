@@ -10,11 +10,14 @@ import { applyTechnicalRetention } from './technical-retention';
  * F24: the minimal deletion register as it travels with a dump, and its application by `mentat restore` (§16.10).
  *
  * The register is the append-only `deletion_events` (random identifiers, kind, date; the sha256 of the account id on the entries of an
- * account deletion), plus what is needed to apply it again on older data without naming more than the database already does: the pending
- * account deletion requests (the block of the account and its due date) and the telemetry deletion requests with the copies they name, by
- * pseudonymous identifiers (I16). A restore merges the register of the dump, of the active database and of the most recent backup, then,
- * in the restored database and before anything opens it, removes the deleted accounts again, re-blocks the pending requests, erases the
- * erased projects, sessions and attachments, withdraws the telemetry copies whose deletion was requested, and applies the expiries.
+ * account deletion; the random id of each personal credential removed), plus what is needed to apply it again on older data without
+ * naming more than the database already does: the pending account deletion requests (the block of the account and its due date), the
+ * telemetry deletion requests with the copies they name, by pseudonymous identifiers (I16), and the telemetry decisions (level, on or
+ * off, instant; the account only as the sha256 of its id, never the author). A restore merges the register of the dump, of the active
+ * database and of the most recent backup, then, in the restored database and before anything opens it, removes the deleted accounts
+ * again, re-blocks the pending requests, erases the erased projects, sessions and attachments, removes the personal credentials removed
+ * since, brings back the telemetry decisions taken since (a revocation withdraws the unsent copies again), withdraws the telemetry copies
+ * whose deletion was requested, revokes every session and applies the expiries.
  */
 export interface RegisterEntry {
   readonly id: string;
@@ -50,10 +53,22 @@ export interface RegisterTelemetryRequest {
   readonly items: readonly { readonly objectId: string; readonly destination: string | null; readonly expiresAt: string; readonly deliveredAt: string | null }[];
 }
 
+export interface RegisterTelemetryDecision {
+  readonly id: string;
+  readonly scope: 'instance' | 'account';
+  readonly accountDigest: string | null;
+  readonly level: 'diagnostics' | 'quality' | 'content';
+  readonly enabled: boolean;
+  readonly destination: string | null;
+  readonly informationVersion: string;
+  readonly decidedAt: string;
+}
+
 export interface DeletionRegister {
   readonly entries: readonly RegisterEntry[];
   readonly accountDeletionRequests: readonly RegisterAccountDeletionRequest[];
   readonly telemetryRequests: readonly RegisterTelemetryRequest[];
+  readonly telemetryDecisions: readonly RegisterTelemetryDecision[];
 }
 
 export interface RegisterApplication {
@@ -67,16 +82,34 @@ export interface RegisterApplication {
   readonly telemetryRequestsMerged: number;
   readonly telemetryCopiesWithdrawn: number;
   readonly exportsExpired: number;
+  readonly telemetryDecisionsRestored: number;
+  readonly credentialsRemoved: number;
+  readonly sessionsRevoked: number;
 }
 
 const iso = (value: Date | null): string | null => value ? value.toISOString() : null;
 
-/** The register of a database at the current schema. */
+/**
+ * The register of a database, at the current schema or an earlier one: what an older schema does not have yet (the account digest,
+ * the account deletion requests, the telemetry deletion requests) is simply absent from its register.
+ */
 export async function readDeletionRegister(pool: Pool | PoolClient): Promise<DeletionRegister> {
+  const present = async (table: string) => (await pool.query<{ present: boolean }>('SELECT to_regclass($1) IS NOT NULL AS present', [`public.${table}`])).rows[0]?.present ?? false;
+  const digest = ((await pool.query(
+    "SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'deletion_events' AND column_name = 'account_digest'")).rowCount ?? 0) > 0;
   const entries = (await pool.query<{ id: string; object_type: RegisterEntry['kind']; object_id: string; occurred_at: Date; account_digest: string | null }>(
-    'SELECT id, object_type, object_id, occurred_at, account_digest FROM deletion_events ORDER BY event_order')).rows
+    `SELECT id, object_type, object_id, occurred_at, ${digest ? 'account_digest' : 'NULL::text AS account_digest'} FROM deletion_events ORDER BY event_order`)).rows
     .map((row) => ({ id: row.id, kind: row.object_type, objectId: row.object_id, at: row.occurred_at.toISOString(), accountDigest: row.account_digest }));
-  const accountDeletionRequests = (await pool.query<{
+  const telemetryDecisions = (await pool.query<{
+    id: string; scope: 'instance' | 'account'; account_id: string | null; level: RegisterTelemetryDecision['level']; enabled: boolean;
+    destination: string | null; information_version: string; decided_at: Date;
+  }>(`SELECT id, scope, account_id, level, enabled, destination, information_version, decided_at
+      FROM telemetry_decisions ORDER BY decided_at, decision_order`)).rows
+    .map((row) => ({
+      id: row.id, scope: row.scope, accountDigest: row.account_id ? accountDigest(row.account_id) : null, level: row.level, enabled: row.enabled,
+      destination: row.destination, informationVersion: row.information_version, decidedAt: row.decided_at.toISOString(),
+    }));
+  const accountDeletionRequests: RegisterAccountDeletionRequest[] = !await present('account_deletion_requests') ? [] : (await pool.query<{
     id: string; account_id: string; command_id: string; requested_by: 'learner' | 'administrator'; requested_at: Date; delete_after: Date;
     immediate: boolean; previous_deactivated_at: Date | null; cancel_code_hash: string | null;
   }>(`SELECT id, account_id, command_id, requested_by, requested_at, delete_after, immediate, previous_deactivated_at, cancel_code_hash
@@ -86,6 +119,7 @@ export async function readDeletionRegister(pool: Pool | PoolClient): Promise<Del
       deleteAfter: row.delete_after.toISOString(), immediate: row.immediate, previousDeactivatedAt: iso(row.previous_deactivated_at),
       cancelCodeHash: row.cancel_code_hash,
     }));
+  if (!await present('telemetry_deletion_requests')) return { entries, accountDeletionRequests, telemetryRequests: [], telemetryDecisions };
   const items = (await pool.query<{ request_id: string; object_id: string; destination: string | null; expires_at: Date; delivered_at: Date | null }>(
     'SELECT request_id, object_id, destination, expires_at, delivered_at FROM telemetry_deletion_items ORDER BY request_id, object_id')).rows;
   const telemetryRequests = (await pool.query<{
@@ -100,7 +134,7 @@ export async function readDeletionRegister(pool: Pool | PoolClient): Promise<Del
         objectId: item.object_id, destination: item.destination, expiresAt: item.expires_at.toISOString(), deliveredAt: iso(item.delivered_at),
       })),
     }));
-  return { entries, accountDeletionRequests, telemetryRequests };
+  return { entries, accountDeletionRequests, telemetryRequests, telemetryDecisions };
 }
 
 /** How far a telemetry request went: a merged request keeps the furthest state any register knew. */
@@ -126,7 +160,39 @@ function mergeRegisters(sources: readonly DeletionRegister[]): DeletionRegister 
     for (const item of [...known.items, ...request.items]) if (item.deliveredAt) itemsById.set(item.objectId, item);
     telemetry.set(request.id, { ...furthest, accountId: known.accountId ?? request.accountId, subject: known.subject ?? request.subject, items: [...itemsById.values()] });
   }
-  return { entries: [...entries.values()], accountDeletionRequests: [...requests.values()], telemetryRequests: [...telemetry.values()] };
+  const decisions = new Map<string, RegisterTelemetryDecision>();
+  for (const decision of sources.flatMap((source) => source.telemetryDecisions)) if (!decisions.has(decision.id)) decisions.set(decision.id, decision);
+  return {
+    entries: [...entries.values()], accountDeletionRequests: [...requests.values()], telemetryRequests: [...telemetry.values()],
+    telemetryDecisions: [...decisions.values()].sort((a, b) => a.decidedAt.localeCompare(b.decidedAt) || a.id.localeCompare(b.id)),
+  };
+}
+
+/**
+ * Telemetry decisions taken after the dump: back in their order, the account found by the digest of its id, without an author. A
+ * revocation of the Contenuti level withdraws again the unsent copies it withdrew, as markers without content (I16), so the worker never
+ * sends them; the other levels are checked against the decisions when they are sent.
+ */
+async function applyTelemetryDecisions(pool: Pool, decisions: readonly RegisterTelemetryDecision[]): Promise<{ restored: number; withdrawn: number }> {
+  const known = new Set((await pool.query<{ id: string }>('SELECT id FROM telemetry_decisions')).rows.map(({ id }) => id));
+  const accountsByDigest = new Map((await pool.query<{ id: string }>('SELECT id FROM accounts')).rows.map(({ id }) => [accountDigest(id), id]));
+  let restored = 0;
+  let withdrawn = 0;
+  for (const decision of decisions) {
+    if (known.has(decision.id)) continue;
+    const accountId = decision.scope === 'account' ? (decision.accountDigest ? accountsByDigest.get(decision.accountDigest) : undefined) : null;
+    if (accountId === undefined) continue;
+    await pool.query(
+      `INSERT INTO telemetry_decisions (id, scope, account_id, author_account_id, level, enabled, destination, information_version, decided_at)
+       VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $8)`,
+      [decision.id, decision.scope, accountId, decision.level, decision.enabled, decision.destination, decision.informationVersion, decision.decidedAt]);
+    restored += 1;
+    if (decision.enabled || decision.level !== 'content') continue;
+    withdrawn += (await pool.query(
+      `UPDATE content_telemetry_copies SET record = NULL, category = NULL, withdrawn_at = $2, withdrawn_reason = 'revoked'
+       WHERE sent_at IS NULL AND record IS NOT NULL AND ($1::uuid IS NULL OR account_id = $1::uuid)`, [accountId, decision.decidedAt])).rowCount ?? 0;
+  }
+  return { restored, withdrawn };
 }
 
 async function transaction<T>(pool: Pool, work: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -264,6 +330,12 @@ export async function applyDeletionRegister(pool: Pool, sources: readonly Deleti
   try {
     const telemetry = await applyTelemetryRequests(pool, register.telemetryRequests, now);
     const accounts = await applyAccountDeletions(pool, register, now);
+    const decisions = await applyTelemetryDecisions(pool, register.telemetryDecisions);
+    // Personal credentials removed since the dump stay removed; every session ends, so one revoked since the dump is not valid again.
+    const credentialIds = register.entries.filter(({ kind }) => kind === 'personal_credential').map(({ objectId }) => objectId);
+    const credentialsRemoved = credentialIds.length === 0 ? 0
+      : (await pool.query("DELETE FROM secret_credentials WHERE owner_kind = 'account' AND id = ANY($1::uuid[])", [credentialIds])).rowCount ?? 0;
+    const sessionsRevoked = (await pool.query('UPDATE sessions SET revoked_at = $1 WHERE revoked_at IS NULL', [now])).rowCount ?? 0;
     let projectsErased = 0;
     let sessionsErased = 0;
     let attachmentsErased = 0;
@@ -283,8 +355,9 @@ export async function applyDeletionRegister(pool: Pool, sources: readonly Deleti
     await expireDeletionLog(pool, { now, graceDays: input.graceDays });
     return {
       entries: register.entries.length, accountsDeleted: accounts.deleted, accountsBlocked: accounts.blocked, deletionsCancelled: accounts.cancelled,
-      projectsErased, sessionsErased, attachmentsErased, telemetryRequestsMerged: telemetry.merged, telemetryCopiesWithdrawn: telemetry.withdrawn,
-      exportsExpired,
+      projectsErased, sessionsErased, attachmentsErased, telemetryRequestsMerged: telemetry.merged,
+      telemetryCopiesWithdrawn: telemetry.withdrawn + decisions.withdrawn, exportsExpired, telemetryDecisionsRestored: decisions.restored,
+      credentialsRemoved, sessionsRevoked,
     };
   } finally {
     await pool.query('ALTER TABLE project_events ENABLE TRIGGER project_events_erased_object_guard');
