@@ -1,10 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ProjectEvent, ProjectSnapshot, TesterOperationsView } from '@mentat/contract';
-import { observeCommands, type MentatClient } from '@mentat/sdk';
+import { PROVIDER_SIMULATION_OUTCOMES, type ArmedProviderSimulations, type ProjectEvent, type ProjectSnapshot, type ProviderSimulationOutcome, type TesterOperationsView, type TutorTrace, type TutorTraceStep } from '@mentat/contract';
+import { newCommandId, observeCommands, type MentatClient } from '@mentat/sdk';
 import {
-  QA_FIELDS, QA_ID_FIELDS, QA_LOG_LIMIT, commandEntry, factEntry, operationsEntries, panelValues, resyncEntry, screenOf, valueText, type QaEntry,
+  QA_FIELDS, QA_ID_FIELDS, QA_LOG_LIMIT, armedUntilText, commandEntry, factEntry, operationsEntries, panelValues, resyncEntry, screenOf, simulationEntry, simulationScopeText, simulationsCancelledEntry, valueText, type QaEntry,
 } from './qa-log';
 
 /** An entry with its arrival number: a stable key, so a full log does not rewrite (and re-announce) every row when the oldest leaves. */
@@ -25,6 +25,8 @@ export interface QaLog {
   readonly fact: (event: ProjectEvent) => void;
   readonly resync: (projectId: string, reason: string) => void;
   readonly operations: (projectId: string, view: TesterOperationsView) => void;
+  /** I21: a simulation the page armed or cancelled. */
+  readonly simulation: (entry: QaEntry) => void;
 }
 
 const EMPTY: QaState = { entries: [], seq: new Map(), commands: new Map(), revisions: new Map() };
@@ -71,6 +73,7 @@ export function useQaLog(active: boolean): QaLog {
         seen.current.set(projectId, keys);
         push(operationsEntries(projectId, view, keys, known === undefined));
       },
+      simulation: (entry: QaEntry) => push([entry]),
     };
   }, []);
 
@@ -85,16 +88,28 @@ export function useQaLog(active: boolean): QaLog {
     )));
   }, [active, methods]);
 
-  return useMemo(() => ({ state, fact: methods.fact, resync: methods.resync, operations: methods.operations }), [state, methods]);
+  return useMemo(() => ({ state, fact: methods.fact, resync: methods.resync, operations: methods.operations, simulation: methods.simulation }), [state, methods]);
 }
+
+const STEP_WORDS: Readonly<Record<TutorTraceStep['kind'], string>> = {
+  prompt: 'Prompt', tool_call: 'Strumento chiamato', rejected_arguments: 'Argomenti rifiutati', code_block: 'Bloccato dal codice', correction: 'Correzione del loop', raw_output: 'Risposta grezza',
+};
+const SIMULATION_LABELS: Readonly<Record<ProviderSimulationOutcome, string>> = {
+  provider_failure: 'Simula un guasto del provider', timeout: 'Simula un timeout', quota_exhausted: 'Simula la quota esaurita',
+};
 
 /**
  * The screen panel and the event log; only rendered with the tester view on. `dialogProjectId` is the project whose modal view is open:
- * the surface is then rendered inside that modal and describes its study.
+ * the surface is then rendered inside that modal and describes its study. On the study it also shows the Tutor's turn trace (I21), with
+ * «Copia diagnostica» and the download of the session's trace; on a test account (`simulations`) the simulations of provider outcomes.
  */
-export function QaSurface({ log, client, snapshots, dialogProjectId }: { log: QaLog; client: MentatClient; snapshots: ReadonlyMap<string, ProjectSnapshot>; dialogProjectId: string | null }) {
+export function QaSurface({ log, client, snapshots, dialogProjectId, simulations }: { log: QaLog; client: MentatClient; snapshots: ReadonlyMap<string, ProjectSnapshot>; dialogProjectId: string | null; simulations: boolean }) {
   const [hash, setHash] = useState('');
   const [operations, setOperations] = useState<{ projectId: string; view: TesterOperationsView } | null>(null);
+  const [trace, setTrace] = useState<TutorTrace | null>(null);
+  const [simulationRole, setSimulationRole] = useState<'tutor' | 'reviewer'>('tutor');
+  const [simulationStatus, setSimulationStatus] = useState('');
+  const [armed, setArmed] = useState<{ projectId: string; view: ArmedProviderSimulations } | null>(null);
   const [copied, setCopied] = useState('');
   const announcement = useRef<number>(undefined);
   useEffect(() => {
@@ -110,7 +125,8 @@ export function QaSurface({ log, client, snapshots, dialogProjectId }: { log: Qa
   const screen = screenOf(hash, new Set(snapshots.keys()), dialogProjectId);
   const projectId = screen.kind === 'today' ? null : screen.projectId;
   const revision = projectId ? log.state.revisions.get(projectId) ?? 0 : 0;
-  const { operations: logOperations } = log;
+  const { operations: logOperations, simulation: logSimulation } = log;
+  const sessionId = screen.kind === 'study' ? snapshots.get(screen.projectId)?.focus.activeSessionId ?? null : null;
 
   // The operations of the project on screen are read at once when this surface has none for it (opening the screen, or the surface
   // mounted again when the study dialog opens or closes), then again shortly after its facts: never on «Oggi».
@@ -128,6 +144,18 @@ export function QaSurface({ log, client, snapshots, dialogProjectId }: { log: Qa
     }, loadedFor.current === projectId ? 400 : 0);
     return () => { current = false; clearTimeout(timer); };
   }, [client, logOperations, projectId, revision]);
+
+  // I21: the trace of the active session, read shortly after the project's facts, as the operations.
+  useEffect(() => {
+    if (!projectId || !sessionId) return;
+    let current = true;
+    const timer = setTimeout(() => {
+      void client.getTesterTrace(projectId, sessionId).then((value) => { if (current) setTrace(value); }).catch(() => undefined);
+    }, 400);
+    return () => { current = false; clearTimeout(timer); };
+  }, [client, projectId, sessionId, revision]);
+  const shownTrace = trace && trace.projectId === projectId && trace.sessionId === sessionId ? trace : null;
+  const lastTurn = shownTrace?.turns.at(-1);
 
   const values = panelValues(
     screen,
@@ -152,6 +180,36 @@ export function QaSurface({ log, client, snapshots, dialogProjectId }: { log: Qa
     clipboard.writeText(text).then(() => announce(`${field} copiato negli appunti.`), () => announce(`Copia di ${field} non riuscita.`));
   }
   const count = log.state.entries.length;
+  // «Copia diagnostica»: the state the surface shows, in the very words it shows (identity, versions, sequence), with the log's records.
+  const diagnostics = () => JSON.stringify({
+    mentat: 'qa-diagnostics',
+    values: Object.fromEntries(QA_FIELDS.map((field) => [field, valueText(values[field])])),
+    trace: shownTrace ? { sessionId: shownTrace.sessionId, expired: shownTrace.expired, turns: shownTrace.turns.length } : null,
+    log: log.state.entries.map(({ entry }) => entry.record),
+  }, null, 2);
+  async function simulate(outcome: ProviderSimulationOutcome) {
+    if (!projectId) return;
+    setSimulationStatus('');
+    try {
+      const receipt = await client.simulateProviderOutcome({ commandId: newCommandId(), projectId, role: simulationRole, outcome });
+      logSimulation(simulationEntry(receipt));
+      setSimulationStatus(`${SIMULATION_LABELS[outcome]}: ${armedUntilText(receipt.expiresAt)}, vedi il registro.`);
+      setArmed({ projectId, view: await client.getArmedSimulations(projectId) });
+    } catch {
+      setSimulationStatus(`${SIMULATION_LABELS[outcome]}: rifiutata dal server.`);
+    }
+  }
+  async function cancelSimulations() {
+    if (!projectId) return;
+    try {
+      setArmed({ projectId, view: await client.cancelSimulations(projectId) });
+      logSimulation(simulationsCancelledEntry(projectId));
+      setSimulationStatus('Simulazioni annullate: le prossime invocazioni sono reali.');
+    } catch {
+      setSimulationStatus('Annullamento non riuscito.');
+    }
+  }
+  const shownArmed = armed && armed.projectId === projectId ? armed.view.armed : [];
 
   return <>
     <section aria-label="Diagnostica della schermata" data-testid="qa-panel">
@@ -172,6 +230,7 @@ export function QaSurface({ log, client, snapshots, dialogProjectId }: { log: Qa
         })}
       </dl>
       <p aria-live="polite" data-testid="qa-copy-status">{copied}</p>
+      <button type="button" data-testid="qa-copy-diagnostics" onClick={() => copy('JSON di diagnostica', diagnostics())}>Copia diagnostica</button>
     </section>
     <section aria-label="Registro eventi" data-testid="qa-event-log">
       <h3>Registro eventi</h3>
@@ -180,5 +239,34 @@ export function QaSurface({ log, client, snapshots, dialogProjectId }: { log: Qa
         {log.state.entries.map(({ key, entry }) => <li key={key} data-testid="qa-log-entry" data-kind={entry.kind}>{entry.text}</li>)}
       </ol>
     </section>
+    {projectId && sessionId && <section aria-label="Traccia del turno" data-testid="qa-trace">
+      <h3>Traccia del turno</h3>
+      <p data-testid="qa-trace-status">{!shownTrace ? 'Traccia in lettura.'
+        : `${lastTurn ? `Ultimo turno ${lastTurn.turnId}, stato ${lastTurn.status}; ` : 'Nessun turno con traccia; '}turni con traccia nella sessione: ${shownTrace.turns.length}.${shownTrace.expired ? ' La traccia dei turni conclusi da più di 90 giorni è scaduta.' : ''}`}</p>
+      {lastTurn && <ol aria-label="Passi dell’ultimo turno">
+        {lastTurn.steps.map((step, index) => <li key={`${step.providerAttemptId}-${index}`} data-testid="qa-trace-step" data-kind={step.kind}>
+          {STEP_WORDS[step.kind]} (invocazione {step.attempt}{step.simulated ? ', simulata' : ''}){step.tool ? `: ${step.tool}` : ''}{step.reason ? `, motivo ${step.reason}` : ''}
+          {step.credential && `, credenziale ${step.credential.kind} che termina con ${step.credential.last4}, collegata il ${step.credential.linkedAt}`}
+          {step.text && <pre>{step.text}</pre>}
+        </li>)}
+      </ol>}
+      <a data-testid="qa-download-trace" href={client.testerTraceDownloadPath(projectId, sessionId)} download>Scarica la traccia della sessione</a>
+    </section>}
+    {simulations && projectId && <section aria-label="Simulazioni" data-testid="qa-simulations">
+      <h3>Simulazioni</h3>
+      <label>Ruolo simulato{' '}
+        <select data-testid="qa-simulation-role" value={simulationRole} onChange={(event) => setSimulationRole(event.target.value === 'reviewer' ? 'reviewer' : 'tutor')}>
+          <option value="tutor">Tutor</option>
+          <option value="reviewer">Reviewer</option>
+        </select>
+      </label>
+      <p data-testid="qa-simulation-scope">{simulationScopeText(simulationRole)}</p>
+      {PROVIDER_SIMULATION_OUTCOMES.map((outcome) => <button key={outcome} type="button" data-testid={`qa-simulate-${outcome}`} onClick={() => void simulate(outcome)}>{SIMULATION_LABELS[outcome]}</button>)}
+      <p role="status" data-testid="qa-simulation-status">{simulationStatus}</p>
+      <ul aria-label="Simulazioni armate" data-testid="qa-simulations-armed">
+        {shownArmed.map((entry) => <li key={entry.simulationId}>{SIMULATION_LABELS[entry.outcome]} ({entry.role === 'tutor' ? 'Tutor' : 'Reviewer'}), invocazioni rimaste {entry.remaining}, {armedUntilText(entry.expiresAt)}</li>)}
+      </ul>
+      {shownArmed.length > 0 && <button type="button" data-testid="qa-simulations-cancel" onClick={() => void cancelSimulations()}>Annulla le simulazioni armate</button>}
+    </section>}
   </>;
 }

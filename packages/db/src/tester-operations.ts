@@ -28,6 +28,8 @@ interface AttemptRow {
   id: string; tutor_turn_id: string | null; work_id: string | null; evaluation_run_id: string | null; roadmap_generation_work_id: string | null; cycle_id: string | null;
   model_config_id: string; role: string; attempt_number: number; status: OperationsInvocation['status']; attempt_class: string | null; cause: string | null; validation: string | null;
   unavailability: string | null; rejection_reason: string | null; provider_status: number | null; stop_reason: 'silence' | 'cancelled' | null; started_at: Date; completed_at: Date | null; duration_ms: number | null;
+  /** I21: a QA simulation replaced the provider call. */
+  simulated: boolean;
 }
 
 /** An invocation Mentat sent and the provider executed or may have executed: a rejection and a configuration error were never executed (ticket 20). */
@@ -43,7 +45,7 @@ const tutorFault = (attempt: AttemptRow | undefined): string | null => !attempt 
 async function readAttempts(client: PoolClient, projectId: string): Promise<AttemptRow[]> {
   const columns = `a.id, a.tutor_turn_id, a.work_id, a.evaluation_run_id, a.roadmap_generation_work_id, a.cycle_id, a.model_config_id, a.role, a.attempt_number,
     COALESCE(a.attempt_class, a.status) AS status, a.attempt_class, a.cause, a.validation, a.unavailability, a.rejection_reason, a.provider_status, a.stop_reason,
-    a.started_at, a.completed_at, a.duration_ms`;
+    a.started_at, a.completed_at, a.duration_ms, a.simulation_id IS NOT NULL AS simulated`;
   const rows = await client.query<AttemptRow>(
     `SELECT ${columns} FROM tutor_turns t JOIN provider_attempts a ON a.tutor_turn_id = t.id WHERE t.project_id = $1
      UNION ALL SELECT ${columns} FROM work_items w JOIN provider_attempts a ON a.work_id = w.id WHERE w.project_id = $1 AND a.tutor_turn_id IS NULL
@@ -96,14 +98,15 @@ function jobsOf(executions: readonly ExecutionRow[], turns: readonly TurnRow[], 
   const jobs = executions.map((row): OperationsJob => {
     const end = row.completed_at ?? nextClaim.get(row) ?? null;
     const sent = (byWork.get(row.work_id) ?? []).filter((attempt) => attempt.started_at >= row.claimed_at
-      && (end === null || (row.completed_at ? attempt.started_at <= end : attempt.started_at < end))).length;
+      && (end === null || (row.completed_at ? attempt.started_at <= end : attempt.started_at < end)));
     const interruptionReason = row.outcome === 'interrupted' ? 'worker_restarted'
       : row.run_status === 'error' ? operationalCode(row.run_failure) ?? 'technical_error'
         : row.outcome === 'failed' ? operationalCode(row.work_reason) ?? 'technical_error' : null;
     return {
       workId: row.work_id, type: JOB_TYPES[row.work_type] ?? operationalCode(row.work_type) ?? 'technical_error', priority: row.priority, slot: row.priority > 0 ? 'interactive' : 'background',
-      slotNumber: row.slot, attempt: Math.max(1, sent), queuedAt: iso(row.queued_at), startedAt: row.claimed_at.toISOString(), finishedAt: iso(row.completed_at),
+      slotNumber: row.slot, attempt: Math.max(1, sent.length), queuedAt: iso(row.queued_at), startedAt: row.claimed_at.toISOString(), finishedAt: iso(row.completed_at),
       outcome: operationalCode(row.outcome === 'accepted' ? 'requeued' : row.outcome) ?? (row.started_at ? 'running' : 'waiting'), interruptionReason,
+      ...(sent.some((attempt) => attempt.simulated) ? { simulated: true as const } : {}),
     };
   });
   // The Tutor turns: interactive, in the web process.
@@ -115,6 +118,7 @@ function jobsOf(executions: readonly ExecutionRow[], turns: readonly TurnRow[], 
       startedAt: turn.started_at.toISOString(), finishedAt: iso(turn.completed_at), outcome: operationalCode(turn.status) ?? 'technical_error',
       interruptionReason: turn.status !== 'failed' ? null
         : turn.stopped_by_learner ? 'stopped_by_learner' : operationalCode(turn.failure_unavailability ?? tutorFault(own.at(-1))) ?? 'technical_error',
+      ...(own.some((attempt) => attempt.simulated) ? { simulated: true as const } : {}),
     });
   }
   return newestFirst(jobs);
@@ -122,7 +126,7 @@ function jobsOf(executions: readonly ExecutionRow[], turns: readonly TurnRow[], 
 
 const invocationOf = (row: AttemptRow): OperationsInvocation => ({
   providerAttemptId: row.id, role: row.role, status: row.status, unavailability: operationalCode(row.unavailability), cause: operationalCode(row.cause),
-  startedAt: row.started_at.toISOString(), durationMs: row.duration_ms,
+  startedAt: row.started_at.toISOString(), durationMs: row.duration_ms, ...(row.simulated ? { simulated: true as const } : {}),
 });
 
 async function readAdministrations(client: PoolClient, projectId: string, attempts: readonly AttemptRow[]): Promise<OperationsAdministration[]> {
@@ -158,6 +162,7 @@ async function readTurns(client: PoolClient, projectId: string, turns: readonly 
     corrections: (corrections.get(turn.id) ?? [])
       .map((attempt) => ({ providerAttemptId: attempt.id, reason: operationalCode(attempt.rejection_reason ?? attempt.cause) ?? 'refused', modelConfigId: attempt.model_config_id })),
     continuitySummaryMissing: turn.last_of_session && missingSessions.has(turn.session_id),
+    ...(attempts.some((attempt) => attempt.tutor_turn_id === turn.id && attempt.simulated) ? { simulated: true as const } : {}),
   }));
 }
 
@@ -200,6 +205,7 @@ async function readTechnicalProblems(client: PoolClient, projectId: string, atte
   // The silence ceiling is the persistent code of the stop (I12); a cancellation, or a stop older than the code, is not one.
   const problems: OperationsTechnicalProblem[] = attempts.filter((attempt) => attempt.stop_reason === 'silence').map((attempt) => ({
     kind: 'silence_cap', occurredAt: (attempt.completed_at ?? attempt.started_at).toISOString(), workId: attempt.tutor_turn_id ?? attempt.work_id!, reason: operationalCode(attempt.role),
+    ...(attempt.simulated ? { simulated: true as const } : {}),
   }));
   // A cycle of a roadmap generation after its first one is a restart.
   for (const [workId, own] of groupBy(attempts, (attempt) => attempt.roadmap_generation_work_id)) {

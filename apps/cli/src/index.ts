@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
 import { PgBoss } from 'pg-boss';
 import { instanceClock } from '../../../packages/instance/src/clock';
-import { applyTechnicalRetention, createDatabase, eraseReturnPlan, eraseTargetedObject, expireDeletionLog, readDeletionLog, secretRotationQueue } from '@mentat/db';
+import { applyTechnicalRetention, countProviderSimulations, createDatabase, eraseReturnPlan, eraseTargetedObject, expireDeletionLog, readDeletionLog, secretRotationQueue } from '@mentat/db';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { runModelsCommand } from './models';
@@ -455,6 +455,8 @@ async function showJobMeasurements(): Promise<void> {
         transferLimit: imports.rows[0]?.transfer_limit ?? 0,
         silence: imports.rows[0]?.silence ?? 0,
       },
+      // I21: the QA simulations of provider outcomes that replaced an invocation, apart from the real faults.
+      simulations: await countProviderSimulations(database.pool),
       byType: Object.fromEntries(result.rows.map((row) => [row.type, {
         running: row.running,
         waiting: row.waiting,
