@@ -55,7 +55,9 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const DAY0 = Date.parse('2026-05-04T08:00:00.000Z');
 const performanceId = crypto.randomUUID();
-const SCENARIOS = ['help_during_exercise', 'clarification_explain_only', 'explain_streak', 'repeatable_clarifications', 'next_by_code'];
+// Corretto (I23): every scenario starts from a reset of the project, which removes the turns of the scenarios before it; the scenario
+// whose turn is looked up through the tester view after the run is the last one.
+const SCENARIOS = ['clarification_explain_only', 'explain_streak', 'repeatable_clarifications', 'next_by_code', 'help_during_exercise'];
 
 let environment: TestEnvironment;
 let browser: Browser;
@@ -100,9 +102,10 @@ const provider = createServer((request, response) => {
   request.setEncoding('utf8');
   request.on('data', (chunk: string) => { body += chunk; });
   request.on('end', () => {
-    const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] }[] };
+    // Corretto (I23): an assistant message carrying only tool calls has `content: null`.
+    const input = JSON.parse(body) as { model: string; tools: { function: { name: string } }[]; messages: { role: string; content: string | { text?: string }[] | null }[] };
     const tool = input.tools[0]!.function.name;
-    const all = input.messages.map((entry) => typeof entry.content === 'string' ? entry.content : entry.content.map((part) => part.text ?? '').join('')).join('\n');
+    const all = input.messages.map((entry) => typeof entry.content === 'string' ? entry.content : (entry.content ?? []).map((part) => part.text ?? '').join('')).join('\n');
     const last = input.messages.findLast((entry) => entry.role === 'user')?.content ?? '';
     const text = typeof last === 'string' ? last : last.map((part) => part.text ?? '').join('');
     providerCalls.push({ model: input.model, text: all, tools: input.tools.map((entry) => entry.function.name) });
@@ -209,18 +212,23 @@ async function practice(owner: Account, projectId: string, wait: 'evaluated' | '
   return exerciseId;
 }
 
-/** Keyboard only, as in I20/I21. */
+/**
+ * Keyboard only, as in I20/I21. Corretto (I23): the target is waited for in the DOM first, and the presses are bounded by one full round
+ * of the page's focusable elements (the test account has several projects by now, more than a fixed 400 presses cover).
+ */
 async function tabTo(page: Page, testId: string): Promise<void> {
-  const key = await page.evaluate((id) => {
+  await page.getByTestId(testId).waitFor({ state: 'attached' });
+  const { key, focusables } = await page.evaluate((id) => {
     const target = document.querySelector(`[data-testid="${id}"]`);
     const focused = document.activeElement;
-    return target && focused && focused !== document.body && focused.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_PRECEDING ? 'Shift+Tab' : 'Tab';
+    const count = document.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex]').length;
+    return { key: target && focused && focused !== document.body && focused.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_PRECEDING ? 'Shift+Tab' : 'Tab', focusables: count };
   }, testId);
-  for (let presses = 0; presses < 400; presses += 1) {
+  for (let presses = 0; presses < focusables + 10; presses += 1) {
     await page.keyboard.press(key);
     if (await page.evaluate(() => document.activeElement?.getAttribute('data-testid')) === testId) return;
   }
-  throw new Error(`«${testId}» is not reachable with ${key}.`);
+  throw new Error(`«${testId}» is not reachable with ${key} (${focusables} focusable elements).`);
 }
 const logText = async (page: Page, kind: string) => (await page.getByTestId('qa-event-log').locator(`[data-testid="qa-log-entry"][data-kind="${kind}"]`).allTextContents()).join('\n');
 
@@ -344,7 +352,7 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     const brunoStudy = await studyProject(bruno, 'Reset di Bruno', 2);
     const evaluated = await practice(ada, adaStudy.projectId);
     const brunoExercise = await practice(bruno, brunoStudy.projectId);
-    // Contested evaluations: Bruno's enters the gold-set queue, Ada's never does.
+    // Contested evaluations: Ada's never enters the gold-set queue (Bruno's neither, but for another reason: see below).
     await ada.client.contestEvaluation(adaStudy.projectId, { commandId: newCommandId(), exerciseId: evaluated, reason: 'Non sono d’accordo.' });
     await bruno.client.contestEvaluation(brunoStudy.projectId, { commandId: newCommandId(), exerciseId: brunoExercise, reason: 'Non sono d’accordo.' });
     const roadmapVersion = (await ada.client.getProject(adaStudy.projectId)).roadmap!.version;
@@ -392,9 +400,14 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     // IPOTESI: entro un minuto parte almeno un invio Qualità o Contenuti di Bruno.
     await expect.poll(() => collected.length, { timeout: 60_000 }).toBeGreaterThan(0);
     const candidates = await environment.runCli(['reference-cases', 'candidates']);
-    // IPOTESI: i candidati riportano l'id dell'esercizio contestato.
-    expect(candidates).toContain(brunoExercise);
-    expect(candidates).not.toContain(evaluated);
+    // Corretto (I23): the IPOTESI «Bruno's contested exercise is a candidate» contradicts I15 (`reference-cases.ts`, EXCLUSION): only an
+    // open answer graded by the Reviewer enters the gold set, and these items are completions. Observable instead: nothing of Ada's is a
+    // candidate, and the sample classifies the test account's evidences as excluded for being a test account (Bruno's as not graded).
+    for (const marker of [evaluated, again, adaStudy.projectId, ada.accountId]) expect(candidates).not.toContain(marker);
+    const sample = JSON.parse(await environment.runCli(['reference-cases', 'sample', '--size', '1', '--seed', 'i23-reset'])) as { added: unknown[]; excluded: Record<string, number> };
+    expect(sample.added).toEqual([]);
+    expect(sample.excluded.test_account).toBeGreaterThan(0);
+    expect(sample.excluded.not_reviewer_graded).toBeGreaterThan(0);
     const sent = collected.join('\n');
     for (const marker of [ada.accountId, adaStudy.projectId, evaluated, again]) expect(sent).not.toContain(marker);
   }, 1_200_000);
