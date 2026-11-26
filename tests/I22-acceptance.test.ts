@@ -210,6 +210,9 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
   let memoryBefore: Awaited<ReturnType<typeof memoryHistory>>;
   let memoryAtSeqBefore: unknown;
   let seqBefore = 0;
+  let opsBefore: Operations;
+  let exportBefore: { category: (id: string) => Category; all: string };
+  let sentCopies: string[] = [];
 
   beforeAll(async () => {
     providerUrl = `http://127.0.0.1:${await listen(provider)}/v1`;
@@ -257,7 +260,8 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
     collector.close();
   });
 
-  it('oltre 90 giorni la scadenza tecnica toglie tracce e registro, non evidenze, concessioni, piani, istantanee, Elo e metriche', async () => {
+  // The history of day 0 and its readings at day 60, shared by both tests: each of them then starts from its own day.
+  beforeAll(async () => {
     // Day 0: Tutor turns (trace with prompt, tool call and raw output), one completion and one open answer (Elo and memory).
     await say('Come unisco ordini e clienti?');
     await answer((await ada.client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 })).refs.exerciseId!, 'completion');
@@ -265,7 +269,7 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
     // A content copy really sent, to check that it does not end up in the export.
     // IPOTESI: con i consensi accesi, il progetto produce una copia dei Contenuti inviata entro un minuto.
     await expect.poll(async () => (await ada.client.getTelemetrySent()).sent.length, { timeout: 60_000 }).toBeGreaterThan(0);
-    const sentCopies = (await ada.client.getTelemetrySent()).sent.map(({ copyId }) => copyId).filter((copyId): copyId is string => typeof copyId === 'string');
+    sentCopies = (await ada.client.getTelemetrySent()).sent.map(({ copyId }) => copyId).filter((copyId): copyId is string => typeof copyId === 'string');
     // Day 2: the review plan of that day, with its reasons.
     await travelTo(DAY0 + 2 * DAY);
     await ada.client.getReviewPlan();
@@ -277,7 +281,7 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
     expect(traceBefore.turns.length).toBeGreaterThan(0);
     // IPOTESI: un turno con chiamata a strumento registra almeno i passi `prompt` e `tool_call` (forma I21).
     expect(traceBefore.turns.flatMap(({ steps }) => steps.map(({ kind }) => kind))).toEqual(expect.arrayContaining(['prompt', 'tool_call']));
-    const opsBefore = await operations();
+    opsBefore = await operations();
     // IPOTESI: `technicalDetails` per lavoro, turno e ciclo.
     expect(opsBefore.turns.length).toBeGreaterThan(0);
     for (const turn of opsBefore.turns) expect(turn.technicalDetails).toBe('available');
@@ -295,9 +299,11 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
     expect(memoryBefore.flatMap(({ snapshots }) => snapshots).length).toBeGreaterThan(0);
     seqBefore = await lastSeq();
     memoryAtSeqBefore = await getJson(`/api/projects/${projectId}/memory?atSeq=${seqBefore}`);
-    const exportBefore = await exportData();
+    exportBefore = await exportData();
     for (const id of PEDAGOGICAL) expect(exportBefore.category(id).records.length, id).toBeGreaterThan(0);
+  }, 420_000);
 
+  it('oltre 90 giorni la scadenza tecnica toglie tracce e registro, non evidenze, concessioni, piani, istantanee, Elo e metriche', async () => {
     // Day 91 and one hour: API and worker restart under the injected clock; the worker applies the expiry at start.
     await travelTo(DAY0 + 91 * DAY + HOUR);
     await expect.poll(async () => (await trace()).expired, { timeout: 60_000 }).toBe(true);
@@ -339,7 +345,9 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
   }, 900_000);
 
   it('un lavoro aperto non perde in anticipo i dettagli tecnici; la loro scadenza non cambia i risultati applicati', async () => {
-    // Day 91: an open answer evaluated by the Reviewer, queued with the worker stopped. The job stays open for more than 90 days.
+    // Day 91 (its own restart, whatever the first test did): an open answer evaluated by the Reviewer, queued with the worker stopped. The job stays open
+    // for more than 90 days.
+    await travelTo(DAY0 + 91 * DAY + 2 * HOUR);
     await environment.stopWorkersGracefully();
     const exerciseId = (await ada.client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't2', level: 2 })).refs.exerciseId!;
     await answer(exerciseId, 'open_short', 'submitted');
