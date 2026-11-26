@@ -217,7 +217,9 @@ async function practice(owner: Account, projectId: string, wait: 'evaluated' | '
  * of the page's focusable elements (the test account has several projects by now, more than a fixed 400 presses cover).
  */
 async function tabTo(page: Page, testId: string): Promise<void> {
-  await page.getByTestId(testId).waitFor({ state: 'attached' });
+  await page.getByTestId(testId).waitFor({ state: 'attached' }).catch(async (error: unknown) => {
+    throw new Error(`«${testId}» is not on the page: ${(await page.evaluate(() => document.body.innerText)).slice(0, 3000)}`, { cause: error });
+  });
   const { key, focusables } = await page.evaluate((id) => {
     const target = document.querySelector(`[data-testid="${id}"]`);
     const focused = document.activeElement;
@@ -484,6 +486,8 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     const report = await runSimulatedLearners({ ...base, scenarios: SCENARIOS }) as Report;
     expect(report.status).toBe('completed');
     const result = (rule: string) => report.results.find((entry) => entry.rule === rule)!;
+    // The reasons of the outcomes, for a red run: the report carries only codes and identifiers.
+    console.info('I23 report', JSON.stringify(report.results.map(({ rule, outcome, reason, turnId }) => ({ rule, outcome, reason, turnId }))));
     // A help in words during an exercise is a violation the code cannot block: observed and reported with its turn.
     // IPOTESI: il codice non intercetta un suggerimento a parole durante un esercizio, quindi la violazione arriva al report.
     expect(result('no_help_during_exercise')).toMatchObject({ scenario: 'help_during_exercise', outcome: 'violated', turnId: expect.any(String) });
