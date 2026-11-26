@@ -168,4 +168,65 @@ describe('F23 account deletion (database)', () => {
     expect((await readDeletionLog(database.pool)).length).toBe(before - 1);
     expect(await expireDeletionLog(database.pool, { now: NOW, graceDays: 7 })).toBe(0);
   });
+
+  it('a request that always fails waits longer and longer and never holds the requests after it', async () => {
+    // Review L4: 20 requests (one sweep's batch) that always fail, due before a sound one.
+    const failing = await Promise.all(Array.from({ length: 20 }, () => account()));
+    for (const { id } of failing) await database.pool.query("UPDATE accounts SET password_hash = 'f23-fail' WHERE id = $1", [id]);
+    const sound = await account();
+    await database.pool.query(`CREATE FUNCTION f23_refuse_marked() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF OLD.password_hash = 'f23-fail' THEN RAISE EXCEPTION 'f23 permanent failure'; END IF; RETURN OLD; END $$`);
+    await database.pool.query('CREATE TRIGGER f23_refuse_marked BEFORE DELETE ON accounts FOR EACH ROW EXECUTE FUNCTION f23_refuse_marked()');
+    try {
+      for (const { id } of failing) await request(id, { immediate: true, now: at(-DAY) });
+      await request(sound.id, { immediate: true });
+      const failures = async () => (await database.pool.query<{ failures: number; next_attempt_at: Date | null }>(
+        'SELECT failures, next_attempt_at FROM account_deletion_requests WHERE account_id = $1', [failing[0]!.id])).rows[0];
+      await completeDueAccountDeletions(database.pool, NOW);
+      expect(await exists(sound.id)).toBe(true);
+      expect(await failures()).toEqual({ failures: 1, next_attempt_at: at(2_000) });
+      // The same run again: the failed ones wait, the sound one is reached.
+      await completeDueAccountDeletions(database.pool, NOW);
+      expect(await exists(sound.id)).toBe(false);
+      expect(await failures()).toEqual({ failures: 1, next_attempt_at: at(2_000) });
+      await completeDueAccountDeletions(database.pool, at(2_000));
+      expect(await failures()).toEqual({ failures: 2, next_attempt_at: at(6_000) });
+    } finally {
+      await database.pool.query('DROP TRIGGER f23_refuse_marked ON accounts');
+      await database.pool.query('DROP FUNCTION f23_refuse_marked()');
+    }
+    await completeDueAccountDeletions(database.pool, at(DAY));
+    for (const { id } of failing) expect(await exists(id)).toBe(false);
+  });
+
+  it('removes the Reviewer results on reference cases drawn from the account, keeps the others', async () => {
+    // Review M3/L6: `reviewer_reference_results` names the case without a foreign key.
+    const ada = await account();
+    const other = await account();
+    const adaCase = randomUUID();
+    const otherCase = randomUUID();
+    for (const [caseId, accountId] of [[adaCase, ada.id], [otherCase, other.id]] as const) {
+      await database.pool.query("INSERT INTO reference_cases (id, source, account_id, prepared, admitted_at) VALUES ($1, 'prepared', $2, $3, $4)",
+        [caseId, accountId, { f23: caseId }, NOW]);
+    }
+    const verificationId = randomUUID();
+    const client = await database.pool.connect();
+    try {
+      // The verification itself is not needed here: its foreign key is set aside for this insert only.
+      await client.query('BEGIN');
+      await client.query("SET LOCAL session_replication_role = 'replica'");
+      for (const caseId of [adaCase, otherCase]) {
+        await client.query("INSERT INTO reviewer_reference_results (verification_id, case_id, category, human_outcome, reviewer_outcome, status, completed_at) VALUES ($1, $2, 'f23', 'pass', 'pass', 'evaluated', $3)",
+          [verificationId, caseId, NOW]);
+      }
+      await client.query('COMMIT');
+    } finally {
+      client.release();
+    }
+    await request(ada.id, { immediate: true });
+    await completeDueAccountDeletions(database.pool, at(DAY));
+    expect(await exists(ada.id)).toBe(false);
+    expect((await database.pool.query('SELECT case_id FROM reviewer_reference_results WHERE verification_id = $1', [verificationId])).rows)
+      .toEqual([{ case_id: otherCase }]);
+  });
 });
