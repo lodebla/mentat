@@ -13,6 +13,9 @@ CREATE TABLE account_deletion_requests (
   delete_after timestamptz NOT NULL,
   immediate boolean NOT NULL,
   previous_deactivated_at timestamptz,
+  -- Completions failed in a row and the earliest next one: a request that always fails waits longer and longer, never holding the others.
+  failures integer NOT NULL DEFAULT 0,
+  next_attempt_at timestamptz,
   CHECK (delete_after >= requested_at)
 );
 CREATE INDEX account_deletion_requests_due_idx ON account_deletion_requests (delete_after);

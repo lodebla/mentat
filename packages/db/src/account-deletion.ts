@@ -168,8 +168,16 @@ export async function completeAccountDeletion(pool: Pool, input: { readonly requ
     await client.query('DELETE FROM quality_sensitive_projects WHERE project_id = ANY($1::uuid[])', [projectIds]);
     await client.query('DELETE FROM quality_telemetry_sources WHERE account_id = $1 OR project_id = ANY($2::uuid[])', [accountId, projectIds]);
     await client.query('DELETE FROM quality_report_accounts WHERE account_id = $1', [accountId]);
-    const identifiers = [account.email, account.username].flatMap((value) => value ? [createHash('sha256').update(value.trim().toLowerCase()).digest('hex')] : []);
-    await client.query('DELETE FROM auth_rate_limits WHERE key_hash = ANY($1::text[])', [identifiers]);
+    // I15: the Reviewer's results on reference cases drawn from this learner's evidence (category, the human and the Reviewer outcome) name
+    // the case without a foreign key; the cases themselves go with the cascade.
+    await client.query('DELETE FROM reviewer_reference_results WHERE case_id IN (SELECT id FROM reference_cases WHERE account_id = $1)', [accountId]);
+    // The keys of the login's limit (email, username) and of the deletion's own limits (cancellation per identifier, password per account);
+    // the cancellation's key per client address cannot be named here and leaves with its 15-minute window.
+    const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+    const identifiers = [account.email, account.username].flatMap((value) => value ? [value.trim().toLowerCase()] : []);
+    await client.query('DELETE FROM auth_rate_limits WHERE key_hash = ANY($1::text[])', [[
+      ...identifiers.flatMap((value) => [sha256(value), sha256(`f23-cancel:${value}`)]), sha256(`f23-password:${accountId}`),
+    ]]);
     // Queued jobs naming the account (reminders): pg-boss's own tables, present where the worker has started.
     if ((await client.query<{ present: boolean }>("SELECT to_regclass('pgboss.job') IS NOT NULL AS present")).rows[0]?.present) {
       await client.query("DELETE FROM pgboss.job WHERE data->>'accountId' = $1", [accountId]);
@@ -185,12 +193,14 @@ export async function completeAccountDeletion(pool: Pool, input: { readonly requ
 }
 
 /**
- * The worker's sweep: completes every due request, each in its own transaction; a failure is retried on the next run. Returns the work
- * ids of the imports of the deleted accounts, whose temporary directories the worker removes.
+ * The worker's sweep: completes every due request, each in its own transaction. A failure is retried after a wait that doubles at each
+ * failure in a row (2 s up to an hour), so a request that always fails never holds the others. Returns the work ids of the imports of the
+ * deleted accounts, whose temporary directories the worker removes.
  */
 export async function completeDueAccountDeletions(pool: Pool, now: Date): Promise<string[]> {
   const due = (await pool.query<{ id: string }>(
-    'SELECT id FROM account_deletion_requests WHERE delete_after <= $1 ORDER BY delete_after, id LIMIT 20', [now],
+    `SELECT id FROM account_deletion_requests WHERE delete_after <= $1 AND (next_attempt_at IS NULL OR next_attempt_at <= $1)
+     ORDER BY next_attempt_at NULLS FIRST, delete_after, id LIMIT 20`, [now],
   )).rows;
   const importWorkIds: string[] = [];
   for (const { id } of due) {
@@ -198,7 +208,12 @@ export async function completeDueAccountDeletions(pool: Pool, now: Date): Promis
       const completed = await completeAccountDeletion(pool, { requestId: id, now });
       if (completed) importWorkIds.push(...completed.importWorkIds);
     } catch (error) {
-      console.error('Account deletion failed; it is retried on the next run.', error instanceof Error ? error.message : 'unknown');
+      await pool.query(
+        `UPDATE account_deletion_requests SET failures = failures + 1,
+           next_attempt_at = $2::timestamptz + make_interval(secs => least(3600, 2 * power(2, least(failures, 20))))
+         WHERE id = $1`, [id, now],
+      );
+      console.error('Account deletion failed; it is retried later.', error instanceof Error ? error.message : 'unknown');
     }
   }
   return importWorkIds;

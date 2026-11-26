@@ -2,7 +2,7 @@ import { Value } from '@sinclair/typebox/value';
 import { RequestAccountDeletionSchema, type AccountDeletionReceipt } from '@mentat/contract';
 import { requestAccountDeletion } from '@mentat/db';
 import { readLimits } from '../../../../../../packages/instance/src/limits';
-import { authenticatedSession, verifyPassword } from '../../../../src/lib/auth';
+import { authenticatedSession, consumeAccountDeletionPasswordAttempt, verifyPassword } from '../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../src/lib/http';
 import { getRuntime } from '../../../../src/lib/runtime';
 
@@ -22,13 +22,17 @@ export async function POST(request: Request): Promise<Response> {
   if (!Value.Check(RequestAccountDeletionSchema, body)) {
     return errorResponse('invalid_request', 'Send a UUIDv7 commandId, the password and confirm: true.', 400);
   }
+  const limits = readLimits();
+  if (await consumeAccountDeletionPasswordAttempt(state, session.accountId, limits.accountDeletionPasswordAttempts)) {
+    return errorResponse('rate_limited', 'Too many attempts. Try again later.', 429);
+  }
   const account = (await state.database.pool.query<{ password_hash: string }>('SELECT password_hash FROM accounts WHERE id = $1', [session.accountId])).rows[0];
   if (!account || !await verifyPassword(account.password_hash, body.password)) {
     return errorResponse('incorrect_password', 'The password is incorrect.', 403);
   }
   const outcome = await requestAccountDeletion(state.database.pool, {
     accountId: session.accountId, requestedBy: 'learner', commandId: body.commandId, immediate: body.immediate === true,
-    graceDays: readLimits().accountDeletionGraceDays, now: state.clock.now(),
+    graceDays: limits.accountDeletionGraceDays, now: state.clock.now(),
   });
   switch (outcome.kind) {
     case 'accepted': {

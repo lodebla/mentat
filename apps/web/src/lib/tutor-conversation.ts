@@ -34,7 +34,12 @@ export async function processTutorTurn(runtime: WebRuntime, turnId: string): Pro
   try {
     // F23: a held answer whose deletion was cancelled while this process owned the turn is released now (the cancellation's own release
     // could not take the turn).
-    if (await ownTutorTurn(runtime, turnId) && await isReleasedHeldTurn(runtime, turnId)) { void processTutorTurn(runtime, turnId); return; }
+    if (await ownTutorTurn(runtime, turnId) && await isReleasedHeldTurn(runtime, turnId)) {
+      void processTutorTurn(runtime, turnId).catch((error: unknown) => {
+        console.error('A held Tutor answer could not be released:', error instanceof Error ? error.message : 'unknown');
+      });
+      return;
+    }
     const next = await runtime.database.pool.query<{ id: string }>(
       "SELECT id FROM tutor_turns WHERE session_id=(SELECT session_id FROM tutor_turns WHERE id=$1) AND status='accepted'", [turnId]);
     for (const turn of next.rows) if (turn.id !== turnId) void processTutorTurn(runtime, turn.id);

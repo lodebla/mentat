@@ -52,6 +52,12 @@ export interface InstanceLimits {
   reviewerCalibrationMinimumCases: number;
   /** F23: days an account deletion can still be cancelled before the account is removed (7 initially, §16.10). */
   accountDeletionGraceDays: number;
+  /** F23: failed cancellations without a session per identifier and client address in 15 minutes (5), apart from the login's limit. */
+  accountDeletionCancelAttemptsPerClient: number;
+  /** F23: failed cancellations per identifier from every client in 15 minutes (100): high enough that one client cannot use it up. */
+  accountDeletionCancelAttemptsPerIdentifier: number;
+  /** F23: wrong passwords per account in a deletion request with a session in 15 minutes (5). */
+  accountDeletionPasswordAttempts: number;
 }
 
 export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE || new URL('../../../config/limits.json', import.meta.url)): InstanceLimits {
@@ -98,7 +104,10 @@ export function readLimits(path: string | URL = process.env.MENTAT_LIMITS_FILE |
   limits.dataExportLinkDays ??= 7;
   limits.reviewerCalibrationMinimumCases ??= 30;
   limits.accountDeletionGraceDays ??= 7;
-  for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency', 'contentTelemetryIntervalSeconds', 'qualityTelemetryIntervalSeconds', 'qualityMinimumLearners', 'qualityReadBatch', 'dataExportLinkDays', 'reviewerCalibrationMinimumCases', 'accountDeletionGraceDays']) {
+  limits.accountDeletionCancelAttemptsPerClient ??= 5;
+  limits.accountDeletionCancelAttemptsPerIdentifier ??= 100;
+  limits.accountDeletionPasswordAttempts ??= 5;
+  for (const key of ['modelSilenceMs', 'repositorySilenceMs', 'repositoryMaxFiles', 'repositoryMaxTextBytes', 'repositoryMaxTransferBytes', 'tutorCorrections', 'tutorPartialSaveMs', 'workerConcurrency', 'contentTelemetryIntervalSeconds', 'qualityTelemetryIntervalSeconds', 'qualityMinimumLearners', 'qualityReadBatch', 'dataExportLinkDays', 'reviewerCalibrationMinimumCases', 'accountDeletionGraceDays', 'accountDeletionCancelAttemptsPerClient', 'accountDeletionCancelAttemptsPerIdentifier', 'accountDeletionPasswordAttempts']) {
     if (!Number.isSafeInteger(limits[key]) || (limits[key] as number) < 1) throw new Error(`Invalid resource limit: ${key}.`);
   }
   if (!Number.isSafeInteger(limits.roadmapRestarts) || (limits.roadmapRestarts as number) < 0 ||
