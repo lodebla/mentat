@@ -436,7 +436,11 @@ describe('V13 acceptance: storia delle review esportata, persistente oltre i log
     expect(await getJson<{ enabled: boolean; channel: string | null }>('/api/account/reminder-preferences', fresh.jar)).toMatchObject({ enabled: false, channel: null });
     expect(await status(`/api/projects/${cara.projectId}/memory?atSeq=0`, fresh.jar)).toBe(404);
     const exported = await exportOf(fresh);
-    for (const id of ['review_plans', 'review_reentries', 'memory_snapshots', 'study_activity', 'return_plan']) expect(exported.category(id).records, id).toEqual([]);
+    // The new account's own read above made its first plan of the day: empty, at version 1, with nothing of Cara's.
+    const freshPlans = exported.category('review_plans').records;
+    expect(freshPlans.length).toBeLessThanOrEqual(1);
+    for (const freshPlan of freshPlans) expect(freshPlan).toMatchObject({ version: 1, need: [], reviews: [], reentryId: null });
+    for (const id of ['review_reentries', 'review_budgets', 'memory_snapshots', 'study_activity', 'return_plan']) expect(exported.category(id).records, id).toEqual([]);
     expect(exported.category('preferences').records).toEqual([expect.objectContaining({ pushSubscribed: false })]);
     expect(exported.all).not.toContain(cara.accountId);
     expect(exported.all).not.toContain(pending);

@@ -126,11 +126,14 @@ function viewOf(row: ExportRow, now: Date): DataExportView {
   };
 }
 
-/** The account's latest export, or null when it never asked for one. */
+/**
+ * The account's latest export, or null when it never asked for one. Two requests can share `requested_at` (the product clock's instant):
+ * the later one has the larger `cursor_seq`, because a request is accepted only after the previous export ended with an account event.
+ */
 export async function readDataExportView(pool: Pool, accountId: string, now: Date): Promise<DataExportView | null> {
   const row = (await pool.query<ExportRow>(
     `SELECT id, status, progress_done, progress_total, requested_at, completed_at, expires_at, byte_size::text
-     FROM data_exports WHERE account_id = $1 ORDER BY requested_at DESC, id DESC LIMIT 1`, [accountId],
+     FROM data_exports WHERE account_id = $1 ORDER BY requested_at DESC, cursor_seq DESC, id DESC LIMIT 1`, [accountId],
   )).rows[0];
   return row ? viewOf(row, now) : null;
 }

@@ -104,7 +104,7 @@ describe('V13: erasing a project reaches the review history kept with the accoun
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ code: await createBootstrapCode(environment), email: 'v13-erasure@example.test', password: 'a-long-v13-erasure-password', birthYear: 1990 }),
     });
-    expect(login.status).toBe(200);
+    expect(login.ok).toBe(true);
     cookie = login.headers.get('set-cookie')?.split(';', 1)[0] ?? '';
     accountId = (await login.json() as { accountId: string }).accountId;
   }, 120_000);
