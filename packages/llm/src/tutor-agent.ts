@@ -55,9 +55,9 @@ export async function runTutorAgent(input: {
   readonly onReasoningDelta?: () => void;
   /** The HTTP client of the provider calls; defaults to the global fetch. */
   readonly fetch?: typeof fetch;
-  /** `refusal`: on a refused response, its reason, the feedback the loop sends back and whether a correction follows (the limit not reached). */
+  /** `refusal`: on a refused response, its reason and whether a correction follows (the limit not reached). */
   readonly onMessage?: (message: AssistantMessage, usage: ObservedUsage | undefined, reportedUsd: number | undefined, accepted: boolean, status: number | undefined, retryAfterMs: number | undefined, rejectionReason: string | undefined, transportErrorCode?: string,
-    refusal?: { readonly reason: string; readonly feedback: string; readonly corrected: boolean }) => Promise<void>;
+    refusal?: { readonly reason: string; readonly corrected: boolean }) => Promise<void>;
 }): Promise<TutorAgentAction> {
   const registry = input.registry ?? createTutorToolRegistry();
   const limits = { ...DEFAULT_TUTOR_TURN_LIMITS, rejectedResponses: input.correctionLimit ?? DEFAULT_TUTOR_TURN_LIMITS.rejectedResponses };
@@ -165,10 +165,10 @@ export async function runTutorAgent(input: {
       const state: TutorTurnState = { mode: input.mode ?? 'study', rephrase: input.rephrase ?? false, consecutiveOrdinaryExplains: input.consecutiveExplains, internalReads, hasRepository: input.hasRepository ?? false, rejectedResponses: rejected, learnerRequestedNext: false };
       const decision = judgeTutorResponse(state, calls.map((call) => registry.parse(call.name, call.arguments).call), limits);
       const rejectionReason = result || readCompleted || message.stopReason === 'error' || message.stopReason === 'aborted' ? undefined : decision.decision === 'reject' ? decision.reason : actionRefusal ? 'invalid_code_reference' : 'wrong_concept';
-      // What the loop says back to the model after a refused response; the trace (I21) shows it with the refusal.
+      // What the loop says back to the model after a refused response.
       const feedback = decision.decision === 'reject' ? decision.feedback : actionRefusal ?? 'Usa il nodo attivo e scegli una sola azione ammessa.';
       await input.onMessage?.(message, usageObserver.value(), usageObserver.providerReportedUsd(), result !== undefined || readCompleted, providerStatus, retryAfterMs, rejectionReason, transportErrorCode,
-        rejectionReason === undefined ? undefined : { reason: rejectionReason, feedback, corrected: rejected + 1 < limits.rejectedResponses });
+        rejectionReason === undefined ? undefined : { reason: rejectionReason, corrected: rejected + 1 < limits.rejectedResponses });
       if (message.stopReason === 'error' || message.stopReason === 'aborted') {
         failure = new TutorProviderError(message.errorMessage ?? 'Provider invocation failed.', providerStatus, retryAfterMs);
         return { action: 'end' };

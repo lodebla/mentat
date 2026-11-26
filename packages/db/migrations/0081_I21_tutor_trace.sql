@@ -2,7 +2,8 @@
 
 -- A simulation armed by the owner of a test account, tester view enabled and on, for one project and one role. It replaces the
 -- provider call of the next `invocations` invocations of that role in that project (none of another project or account) with the
--- outcome; `remaining` counts down as invocations take it, and a new simulation for the same project and role cancels the armed one.
+-- outcome; `remaining` counts down as invocations take it, a new simulation for the same project and role cancels the armed one, one no
+-- invocation took by `expires_at` is disarmed, and so is any while the account's tester view is off or no longer enabled.
 CREATE TABLE provider_simulations (
   id uuid PRIMARY KEY,
   account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -13,6 +14,7 @@ CREATE TABLE provider_simulations (
   invocations integer NOT NULL CHECK (invocations >= 1),
   remaining integer NOT NULL CHECK (remaining >= 0 AND remaining <= invocations),
   armed_at timestamptz NOT NULL,
+  expires_at timestamptz NOT NULL,
   first_used_at timestamptz,
   cancelled_at timestamptz,
   UNIQUE (account_id, command_id)

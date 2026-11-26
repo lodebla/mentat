@@ -194,6 +194,7 @@ import {
   type TesterOperationsView,
   type TutorTrace,
   type ProviderSimulationReceipt,
+  type ArmedProviderSimulations,
   type SimulateProviderOutcomeRequest,
   type TesterReviewerCalibrationView,
   type TesterMemoryView,
@@ -238,6 +239,7 @@ import {
   TesterOperationsViewSchema,
   TutorTraceSchema,
   ProviderSimulationReceiptSchema,
+  ArmedProviderSimulationsSchema,
   SimulateProviderOutcomeRequestSchema,
   TesterReviewerCalibrationViewSchema,
   TesterMemoryViewSchema,
@@ -917,6 +919,16 @@ export class MentatClient {
   async simulateProviderOutcome(input: SimulateProviderOutcomeRequest): Promise<ProviderSimulationReceipt> {
     if (!Value.Check(SimulateProviderOutcomeRequestSchema, input)) throw new TypeError('Invalid simulate-provider-outcome command.');
     return this.request('/api/commands/simulate_provider_outcome', { method: 'POST', body: JSON.stringify(input) }, ProviderSimulationReceiptSchema);
+  }
+
+  /** I21: the simulations armed in a project and still waiting, each with its expiry. */
+  async getArmedSimulations(projectId: string): Promise<ArmedProviderSimulations> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/simulations`, { method: 'GET' }, ArmedProviderSimulationsSchema);
+  }
+
+  /** I21: cancels the simulations armed in a project; returns what is still armed (nothing). */
+  async cancelSimulations(projectId: string): Promise<ArmedProviderSimulations> {
+    return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/simulations`, { method: 'DELETE' }, ArmedProviderSimulationsSchema);
   }
 
   /** Tester view of the owner (enabled and on): FSRS memory, snapshots and review plan per target, three difficulties per answer, recall of fast and easy answers. Refused otherwise. */

@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { PROVIDER_SIMULATION_OUTCOMES, type ProviderSimulationOutcome, type ProviderSimulationReceipt, type SimulateProviderOutcomeRequest } from '@mentat/contract';
+import { PROVIDER_SIMULATION_OUTCOMES, type ArmedProviderSimulations, type ProviderSimulationOutcome, type ProviderSimulationReceipt, type SimulateProviderOutcomeRequest } from '@mentat/contract';
 import { ROLE_INVOCATION_LIMITS } from '@mentat/engine';
 
 /**
  * I21: how many invocations a simulation replaces. One for the Tutor, whose turn repeats a fault once on its own exactly as with a real
- * fault. A quota refusal stops any cycle at once: one. A fault or a silence of the Reviewer is repeated within its cycle up to the role's
- * limit, so a real persistent fault fails the cycle only when every invocation of it fails: the simulation covers that one cycle.
+ * fault (that repetition is real). A quota refusal stops any cycle at once: one. A fault or a silence of the Reviewer is repeated within
+ * its cycle up to the role's limit, so a real persistent fault fails the cycle only when every invocation of it fails: the simulation
+ * covers that one cycle.
  */
 export function simulationInvocations(role: SimulateProviderOutcomeRequest['role'], outcome: ProviderSimulationOutcome): number {
   return role === 'reviewer' && outcome !== 'quota_exhausted' ? ROLE_INVOCATION_LIMITS.reviewer : 1;
@@ -19,20 +20,24 @@ export type ArmProviderSimulationOutcome =
   | { kind: 'not_found' }
   | { kind: 'command_id_reused' };
 
-interface SimulationRow { id: string; project_id: string; role: SimulateProviderOutcomeRequest['role']; outcome: ProviderSimulationOutcome; invocations: number; command_id: string }
+interface SimulationRow { id: string; project_id: string; role: SimulateProviderOutcomeRequest['role']; outcome: ProviderSimulationOutcome; invocations: number; command_id: string; expires_at: Date }
 
 const receiptOf = (row: SimulationRow): ProviderSimulationReceipt => ({
   status: 'accepted', commandId: row.command_id, simulationId: row.id, outcome: row.outcome,
-  scope: { projectId: row.project_id, role: row.role, invocations: row.invocations },
+  scope: { projectId: row.project_id, role: row.role, invocations: row.invocations }, expiresAt: row.expires_at.toISOString(),
 });
 
+/** An armed simulation is one still to be taken, not cancelled, not expired, of a test account whose tester view is enabled and on. */
+const ARMED = `s.remaining > 0 AND s.cancelled_at IS NULL AND s.expires_at > $NOW
+  AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = s.account_id AND a.is_test AND a.tester_view_enabled AND a.tester_view_active AND a.deactivated_at IS NULL)`;
+
 /**
- * Arms a simulation of a provider outcome for the next invocations of one role in one project of the account. Only the owner of a test
- * account (the attribute fixed at creation), with the tester view enabled and on, may: the server checks it at every command, whatever
- * the interface shows. A new simulation for the same project and role replaces the armed one, so a residue never piles up. Nothing of
- * another project or account is touched. The same `commandId` returns the same receipt.
+ * Arms a simulation of a provider outcome for the next invocations of one role in one project of the account, for `ttlMs` at most. Only
+ * the owner of a test account (the attribute fixed at creation), with the tester view enabled and on, may: the server checks it at every
+ * command, whatever the interface shows. A new simulation for the same project and role replaces the armed one, so a residue never piles
+ * up. Nothing of another project or account is touched. The same `commandId` returns the same receipt.
  */
-export async function armProviderSimulation(pool: Pool, input: { accountId: string; request: SimulateProviderOutcomeRequest; now: Date }): Promise<ArmProviderSimulationOutcome> {
+export async function armProviderSimulation(pool: Pool, input: { accountId: string; request: SimulateProviderOutcomeRequest; now: Date; ttlMs: number }): Promise<ArmProviderSimulationOutcome> {
   const { accountId, request, now } = input;
   const client = await pool.connect();
   try {
@@ -49,8 +54,8 @@ export async function armProviderSimulation(pool: Pool, input: { accountId: stri
       await client.query('ROLLBACK');
       return { kind: 'not_found' };
     }
-    const earlier = await client.query<SimulationRow>(
-      'SELECT id, project_id, role, outcome, invocations, command_id FROM provider_simulations WHERE account_id = $1 AND command_id = $2', [accountId, request.commandId]);
+    const columns = 'id, project_id, role, outcome, invocations, command_id, expires_at';
+    const earlier = await client.query<SimulationRow>(`SELECT ${columns} FROM provider_simulations WHERE account_id = $1 AND command_id = $2`, [accountId, request.commandId]);
     if (earlier.rows[0]) {
       await client.query('ROLLBACK');
       const row = earlier.rows[0];
@@ -61,9 +66,9 @@ export async function armProviderSimulation(pool: Pool, input: { accountId: stri
       'UPDATE provider_simulations SET cancelled_at = $3 WHERE project_id = $1 AND role = $2 AND remaining > 0 AND cancelled_at IS NULL', [request.projectId, request.role, now]);
     const invocations = simulationInvocations(request.role, request.outcome);
     const inserted = await client.query<SimulationRow>(
-      `INSERT INTO provider_simulations (id, account_id, project_id, command_id, role, outcome, invocations, remaining, armed_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8) RETURNING id, project_id, role, outcome, invocations, command_id`,
-      [randomUUID(), accountId, request.projectId, request.commandId, request.role, request.outcome, invocations, now]);
+      `INSERT INTO provider_simulations (id, account_id, project_id, command_id, role, outcome, invocations, remaining, armed_at, expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, $9) RETURNING ${columns}`,
+      [randomUUID(), accountId, request.projectId, request.commandId, request.role, request.outcome, invocations, now, new Date(now.getTime() + input.ttlMs)]);
     await client.query('COMMIT');
     return { kind: 'accepted', receipt: receiptOf(inserted.rows[0]!) };
   } catch (error) {
@@ -76,20 +81,35 @@ export async function armProviderSimulation(pool: Pool, input: { accountId: stri
 
 /**
  * Called once the invocation is recorded and before the provider is called: takes one invocation of the oldest simulation armed for the
- * role in the project, if any, and marks the invocation as simulated. Returns the outcome to produce instead of calling the provider.
- * Only a test account's simulation is ever taken.
+ * role in the project, if any, and marks the invocation as simulated. Returns the outcome to produce instead of calling the provider. The
+ * test account, its tester view enabled and on, and the expiry are checked again here: a simulation left behind never fires.
  */
 export async function takeProviderSimulation(client: Pool | PoolClient, input: { projectId: string; role: SimulateProviderOutcomeRequest['role']; providerAttemptId: string; now: Date }): Promise<ProviderSimulationOutcome | null> {
   const taken = await client.query<{ outcome: ProviderSimulationOutcome }>(
     `WITH taken AS (
-       UPDATE provider_simulations s SET remaining = s.remaining - 1, first_used_at = COALESCE(s.first_used_at, $4)
-       WHERE s.id = (SELECT c.id FROM provider_simulations c JOIN accounts a ON a.id = c.account_id AND a.is_test
-                     WHERE c.project_id = $1 AND c.role = $2 AND c.remaining > 0 AND c.cancelled_at IS NULL
-                     ORDER BY c.armed_at, c.id LIMIT 1 FOR UPDATE OF c SKIP LOCKED)
-       RETURNING s.id, s.outcome)
+       UPDATE provider_simulations t SET remaining = t.remaining - 1, first_used_at = COALESCE(t.first_used_at, $4)
+       WHERE t.id = (SELECT s.id FROM provider_simulations s WHERE s.project_id = $1 AND s.role = $2 AND ${ARMED.replaceAll('$NOW', '$4')}
+                     ORDER BY s.armed_at, s.id LIMIT 1 FOR UPDATE OF s SKIP LOCKED)
+       RETURNING t.id, t.outcome)
      UPDATE provider_attempts p SET simulation_id = taken.id FROM taken WHERE p.id = $3 RETURNING taken.outcome`,
     [input.projectId, input.role, input.providerAttemptId, input.now]);
   return taken.rows[0]?.outcome ?? null;
+}
+
+/** The simulations armed in a project of the account, for the QA surface («armata fino alle …»). */
+export async function listArmedProviderSimulations(pool: Pool, input: { accountId: string; projectId: string; now: Date }): Promise<ArmedProviderSimulations> {
+  const rows = await pool.query<{ id: string; role: 'tutor' | 'reviewer'; outcome: ProviderSimulationOutcome; remaining: number; expires_at: Date }>(
+    `SELECT s.id, s.role, s.outcome, s.remaining, s.expires_at FROM provider_simulations s
+     WHERE s.account_id = $1 AND s.project_id = $2 AND ${ARMED.replaceAll('$NOW', '$3')} ORDER BY s.armed_at, s.id`, [input.accountId, input.projectId, input.now]);
+  return { armed: rows.rows.map((row) => ({ simulationId: row.id, role: row.role, outcome: row.outcome, remaining: row.remaining, expiresAt: row.expires_at.toISOString() })) };
+}
+
+/** Cancels the simulations still armed for the account: in one project, or in all of them (the tester view turned off). */
+export async function cancelProviderSimulations(client: Pool | PoolClient, input: { accountId: string; projectId: string | null; now: Date }): Promise<number> {
+  const cancelled = await client.query(
+    `UPDATE provider_simulations SET cancelled_at = $3 WHERE account_id = $1 AND ($2::uuid IS NULL OR project_id = $2) AND remaining > 0 AND cancelled_at IS NULL`,
+    [input.accountId, input.projectId, input.now]);
+  return cancelled.rowCount ?? 0;
 }
 
 /** The instance diagnostics: the simulations that replaced at least one invocation, by outcome, apart from the real faults. */

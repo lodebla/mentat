@@ -1,5 +1,6 @@
 import { Value } from '@sinclair/typebox/value';
 import { SetTesterViewStateRequestSchema, type TesterViewState } from '@mentat/contract';
+import { cancelProviderSimulations } from '@mentat/db';
 import { authenticatedSession } from '../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../src/lib/http';
 import { listProjectSummaries } from '../../../../src/lib/projects';
@@ -84,6 +85,8 @@ export async function PATCH(request: Request): Promise<Response> {
   if (updated.rowCount === 0) {
     return errorResponse('forbidden', 'Tester view is not enabled for this account.', 403);
   }
+  // I21: turning the view off disarms every simulation still armed by the account.
+  if (!input.active) await cancelProviderSimulations(context.runtime.database.pool, { accountId: context.accountId, projectId: null, now: context.runtime.clock.now() });
 
   return testerViewResponse(context, input.active);
 }

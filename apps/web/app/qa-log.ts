@@ -60,22 +60,30 @@ const OUTCOME_WORDS: Readonly<Record<ProviderSimulationReceipt['outcome'], strin
   provider_failure: 'guasto del provider', timeout: 'timeout (tetto di silenzio)', quota_exhausted: 'quota esaurita',
 };
 
-/** I21: the granularity of a simulation in words: what it replaces, and that everything is real again afterwards. */
+/** I21: the granularity of a simulation in words: what it replaces, its expiry, and that everything is real again afterwards. */
 export function simulationScopeText(role: ProviderSimulationReceipt['scope']['role']): string {
   return role === 'tutor'
-    ? 'Ogni simulazione vale solo per la prossima invocazione del Tutor in questo progetto: il provider non viene chiamato, l’esito segue il percorso del guasto reale, poi tutto torna reale. Altri progetti e account non cambiano.'
-    : 'Ogni simulazione vale solo per il prossimo ciclo di valutazione del Reviewer in questo progetto (tutte le sue invocazioni, come un guasto reale che persiste; la quota ferma il ciclo alla prima): poi tutto torna reale e «Riprova» valuta davvero. Altri progetti e account non cambiano.';
+    ? 'Ogni simulazione vale solo per la prossima invocazione del Tutor in questo progetto (anche il turno automatico dopo una valutazione): il provider non viene chiamato e l’esito segue il percorso del guasto reale. Guasto e timeout valgono una sola invocazione: la ripetizione automatica del turno è reale, quindi di solito il learner riceve comunque una risposta; la quota ferma il turno. Se nessuna invocazione la usa entro 15 minuti, o spegni la vista tester, si disarma. Altri progetti e account non cambiano.'
+    : 'Ogni simulazione vale solo per il prossimo ciclo di valutazione del Reviewer in questo progetto (tutte le sue invocazioni, come un guasto reale che persiste; la quota ferma il ciclo alla prima): poi tutto torna reale e «Riprova» valuta davvero. Se nessuna valutazione la usa entro 15 minuti, o spegni la vista tester, si disarma. Altri progetti e account non cambiano.';
 }
 
-/** I21: a simulation the page armed, with its scope and effect in words. */
+/** «armata fino alle HH:MM UTC», from an ISO instant. */
+export const armedUntilText = (expiresAt: string): string => `armata fino alle ${expiresAt.slice(11, 16)} UTC`;
+
+/** I21: a simulation the page armed, with its scope, its expiry and its effect in words. */
 export function simulationEntry(receipt: ProviderSimulationReceipt): QaEntry {
   const { scope } = receipt;
   const target = scope.role === 'tutor' ? 'la prossima invocazione del Tutor' : `il prossimo ciclo di valutazione del Reviewer (${scope.invocations} invocazioni)`;
   return {
     kind: 'simulation',
-    text: `Simulazione di ${OUTCOME_WORDS[receipt.outcome]} accettata (simulationId ${receipt.simulationId}, comando ${receipt.commandId}): vale per ${target} nel progetto ${scope.projectId}, poi tutto torna reale.`,
-    record: { mentat: 'qa', kind: 'simulation', projectId: scope.projectId, commandId: receipt.commandId, simulationId: receipt.simulationId, outcome: receipt.outcome, role: scope.role, invocations: scope.invocations },
+    text: `Simulazione di ${OUTCOME_WORDS[receipt.outcome]} accettata (simulationId ${receipt.simulationId}, comando ${receipt.commandId}), ${armedUntilText(receipt.expiresAt)}: vale per ${target} nel progetto ${scope.projectId}, poi tutto torna reale.`,
+    record: { mentat: 'qa', kind: 'simulation', projectId: scope.projectId, commandId: receipt.commandId, simulationId: receipt.simulationId, outcome: receipt.outcome, role: scope.role, invocations: scope.invocations, expiresAt: receipt.expiresAt },
   };
+}
+
+/** I21: the simulations of a project the page cancelled. */
+export function simulationsCancelledEntry(projectId: string): QaEntry {
+  return { kind: 'simulation', text: `Simulazioni del progetto ${projectId} annullate: le prossime invocazioni sono reali.`, record: { mentat: 'qa', kind: 'simulation', projectId, status: 'cancelled' } };
 }
 
 /**

@@ -381,7 +381,11 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
     expect(parsed.sessionId).toBe(study.sessionId);
     expect(firstAgain.text).not.toContain(SECOND_SESSION_MARKER);
     expect(firstAgain.text).not.toContain(second.sessionId);
-    expect((await download(ada, second)).text).toContain(SECOND_SESSION_MARKER);
+    // The trace keeps no prose (review of I21): the separation is checked on the second session's turns, not on its text.
+    const secondTrace = JSON.parse((await download(ada, second)).text) as Trace;
+    expect(secondTrace.sessionId).toBe(second.sessionId);
+    expect(secondTrace.turns.length).toBeGreaterThan(0);
+    for (const { turnId } of secondTrace.turns) expect(firstAgain.text).not.toContain(turnId);
 
     // Only the owner, with the view enabled and on; ordinary responses never carry it.
     expect([403, 404]).toContain((await authorized(bruno, `/api/projects/${study.projectId}/tester/trace?sessionId=${study.sessionId}`)).status);
@@ -483,6 +487,15 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
     await expect.poll(async () => (await ada.client.getExercise(adaStudy.projectId, exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
     const cycles = (await ada.client.getTesterOperations(adaStudy.projectId)).administrations.find((entry) => entry.exerciseId === exerciseId)!.cycles;
     expect(cycles.map(({ status }) => status)).toEqual(['error', 'evaluated']);
+
+    // A simulation no invocation takes expires (review of I21: 15 minutes, `providerSimulationMinutes`): the next evaluation is real.
+    expect((await simulate(ada, adaStudy.projectId, 'reviewer', 'provider_failure')).status).toBe(202);
+    await travelTo(nowMs + 16 * 60_000);
+    await say(ada, adaStudy, 'Un’altra prova', { kind: 'call', name: 'exercise', args: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, intent: 'Verificare', presentation: { message: 'Un’altra prova.' } } });
+    const laterExerciseId = (await ada.client.getProject(adaStudy.projectId)).exercises!.at(-1)!.exerciseId;
+    expect(laterExerciseId).not.toBe(exerciseId);
+    await answerExercise(ada, adaStudy.projectId, laterExerciseId);
+    await expect.poll(async () => (await ada.client.getExercise(adaStudy.projectId, laterExerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
 
     // Bruno's real work kept its jobs, invocations and paths: nothing simulated, no refusal, no silence ceiling.
     const brunoOperations = await bruno.client.getTesterOperations(brunoStudy.projectId);

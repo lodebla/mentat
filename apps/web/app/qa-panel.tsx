@@ -1,10 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { PROVIDER_SIMULATION_OUTCOMES, type ProjectEvent, type ProjectSnapshot, type ProviderSimulationOutcome, type ProviderSimulationReceipt, type TesterOperationsView, type TutorTrace, type TutorTraceStep } from '@mentat/contract';
+import { PROVIDER_SIMULATION_OUTCOMES, type ArmedProviderSimulations, type ProjectEvent, type ProjectSnapshot, type ProviderSimulationOutcome, type TesterOperationsView, type TutorTrace, type TutorTraceStep } from '@mentat/contract';
 import { newCommandId, observeCommands, type MentatClient } from '@mentat/sdk';
 import {
-  QA_FIELDS, QA_ID_FIELDS, QA_LOG_LIMIT, commandEntry, factEntry, operationsEntries, panelValues, resyncEntry, screenOf, simulationEntry, simulationScopeText, valueText, type QaEntry,
+  QA_FIELDS, QA_ID_FIELDS, QA_LOG_LIMIT, armedUntilText, commandEntry, factEntry, operationsEntries, panelValues, resyncEntry, screenOf, simulationEntry, simulationScopeText, simulationsCancelledEntry, valueText, type QaEntry,
 } from './qa-log';
 
 /** An entry with its arrival number: a stable key, so a full log does not rewrite (and re-announce) every row when the oldest leaves. */
@@ -25,8 +25,8 @@ export interface QaLog {
   readonly fact: (event: ProjectEvent) => void;
   readonly resync: (projectId: string, reason: string) => void;
   readonly operations: (projectId: string, view: TesterOperationsView) => void;
-  /** I21: a simulation the page armed. */
-  readonly simulation: (receipt: ProviderSimulationReceipt) => void;
+  /** I21: a simulation the page armed or cancelled. */
+  readonly simulation: (entry: QaEntry) => void;
 }
 
 const EMPTY: QaState = { entries: [], seq: new Map(), commands: new Map(), revisions: new Map() };
@@ -73,7 +73,7 @@ export function useQaLog(active: boolean): QaLog {
         seen.current.set(projectId, keys);
         push(operationsEntries(projectId, view, keys, known === undefined));
       },
-      simulation: (receipt: ProviderSimulationReceipt) => push([simulationEntry(receipt)]),
+      simulation: (entry: QaEntry) => push([entry]),
     };
   }, []);
 
@@ -109,6 +109,7 @@ export function QaSurface({ log, client, snapshots, dialogProjectId, simulations
   const [trace, setTrace] = useState<TutorTrace | null>(null);
   const [simulationRole, setSimulationRole] = useState<'tutor' | 'reviewer'>('tutor');
   const [simulationStatus, setSimulationStatus] = useState('');
+  const [armed, setArmed] = useState<{ projectId: string; view: ArmedProviderSimulations } | null>(null);
   const [copied, setCopied] = useState('');
   const announcement = useRef<number>(undefined);
   useEffect(() => {
@@ -190,12 +191,25 @@ export function QaSurface({ log, client, snapshots, dialogProjectId, simulations
     if (!projectId) return;
     setSimulationStatus('');
     try {
-      logSimulation(await client.simulateProviderOutcome({ commandId: newCommandId(), projectId, role: simulationRole, outcome }));
-      setSimulationStatus(`${SIMULATION_LABELS[outcome]}: armata, vedi il registro.`);
+      const receipt = await client.simulateProviderOutcome({ commandId: newCommandId(), projectId, role: simulationRole, outcome });
+      logSimulation(simulationEntry(receipt));
+      setSimulationStatus(`${SIMULATION_LABELS[outcome]}: ${armedUntilText(receipt.expiresAt)}, vedi il registro.`);
+      setArmed({ projectId, view: await client.getArmedSimulations(projectId) });
     } catch {
       setSimulationStatus(`${SIMULATION_LABELS[outcome]}: rifiutata dal server.`);
     }
   }
+  async function cancelSimulations() {
+    if (!projectId) return;
+    try {
+      setArmed({ projectId, view: await client.cancelSimulations(projectId) });
+      logSimulation(simulationsCancelledEntry(projectId));
+      setSimulationStatus('Simulazioni annullate: le prossime invocazioni sono reali.');
+    } catch {
+      setSimulationStatus('Annullamento non riuscito.');
+    }
+  }
+  const shownArmed = armed && armed.projectId === projectId ? armed.view.armed : [];
 
   return <>
     <section aria-label="Diagnostica della schermata" data-testid="qa-panel">
@@ -216,7 +230,7 @@ export function QaSurface({ log, client, snapshots, dialogProjectId, simulations
         })}
       </dl>
       <p aria-live="polite" data-testid="qa-copy-status">{copied}</p>
-      <button type="button" data-testid="qa-copy-diagnostics" onClick={() => copy('diagnostica', diagnostics())}>Copia diagnostica</button>
+      <button type="button" data-testid="qa-copy-diagnostics" onClick={() => copy('JSON di diagnostica', diagnostics())}>Copia diagnostica</button>
     </section>
     <section aria-label="Registro eventi" data-testid="qa-event-log">
       <h3>Registro eventi</h3>
@@ -249,6 +263,10 @@ export function QaSurface({ log, client, snapshots, dialogProjectId, simulations
       <p data-testid="qa-simulation-scope">{simulationScopeText(simulationRole)}</p>
       {PROVIDER_SIMULATION_OUTCOMES.map((outcome) => <button key={outcome} type="button" data-testid={`qa-simulate-${outcome}`} onClick={() => void simulate(outcome)}>{SIMULATION_LABELS[outcome]}</button>)}
       <p role="status" data-testid="qa-simulation-status">{simulationStatus}</p>
+      <ul aria-label="Simulazioni armate" data-testid="qa-simulations-armed">
+        {shownArmed.map((entry) => <li key={entry.simulationId}>{SIMULATION_LABELS[entry.outcome]} ({entry.role === 'tutor' ? 'Tutor' : 'Reviewer'}), invocazioni rimaste {entry.remaining}, {armedUntilText(entry.expiresAt)}</li>)}
+      </ul>
+      {shownArmed.length > 0 && <button type="button" data-testid="qa-simulations-cancel" onClick={() => void cancelSimulations()}>Annulla le simulazioni armate</button>}
     </section>}
   </>;
 }

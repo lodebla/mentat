@@ -1,0 +1,58 @@
+import type { AssistantMessage } from '@earendil-works/pi-ai';
+import { describe, expect, it } from 'vitest';
+import { CORE_TUTOR_TOOLS, HISTORY_TUTOR_TOOLS, REPOSITORY_TUTOR_TOOLS } from './tutor-tools';
+import { TRACE_FIELDS, tutorTraceSteps } from './tutor-trace';
+
+/** The names of the string fields reachable in a JSON schema (through objects, arrays and unions). */
+function stringFields(schema: unknown, key: string | null, into: Set<string>): Set<string> {
+  if (!schema || typeof schema !== 'object') return into;
+  const node = schema as { type?: unknown; properties?: Record<string, unknown>; items?: unknown; anyOf?: unknown[]; oneOf?: unknown[]; allOf?: unknown[] };
+  if (node.type === 'string' && key) into.add(key);
+  for (const [name, entry] of Object.entries(node.properties ?? {})) stringFields(entry, name, into);
+  stringFields(node.items, key, into);
+  for (const entry of [...(node.anyOf ?? []), ...(node.oneOf ?? []), ...(node.allOf ?? [])]) stringFields(entry, key, into);
+  return into;
+}
+
+const message = (content: AssistantMessage['content'], stopReason: AssistantMessage['stopReason'] = 'toolUse'): AssistantMessage => ({
+  role: 'assistant', content, api: 'openai-completions', provider: 'openai-compatible', model: 'tutor', stopReason, timestamp: 0,
+  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+});
+
+describe('I21: the turn trace is structural', () => {
+  it('classifies every string field of every Tutor tool schema', () => {
+    const fields = new Set<string>();
+    for (const tool of [...CORE_TUTOR_TOOLS, ...REPOSITORY_TUTOR_TOOLS, ...HISTORY_TUTOR_TOOLS]) stringFields(tool.parameters, null, fields);
+    expect([...fields].filter((field) => !(field in TRACE_FIELDS))).toEqual([]);
+  });
+
+  it('keeps ids, paths and sizes, never the texts of answers, solutions, code or the learner', () => {
+    const answer = 'La chiave esterna collega ordine e cliente';
+    const code = 'SELECT * FROM orders o JOIN customers c ON c.id = o.customer_id';
+    const steps = tutorTraceSteps({
+      known: [],
+      prompt: 'schema',
+      refusal: { reason: 'invalid_code_reference', corrected: true },
+      message: message([
+        { type: 'text', text: `Hai scritto: ${answer}` },
+        { type: 'toolCall', id: 'c1', name: 'explain', arguments: { conceptId: 'joins', intent: 'Spiegare', presentation: { message: `${code}\n${answer}` } } },
+        { type: 'toolCall', id: 'c2', name: 'exercise', arguments: { conceptId: 'joins', knowledgeTarget: 't1', level: 2, learnerRequest: { kind: 'challenge', quote: answer }, presentation: { message: 'Prova' } } },
+        { type: 'toolCall', id: 'c3', name: 'read_file', arguments: { path: 'src/query.sql', from: '1', to: '30' } },
+      ]),
+    });
+    const saved = JSON.stringify(steps);
+    expect(saved).not.toContain(answer);
+    expect(saved).not.toContain('JOIN customers');
+    expect(saved).toContain('src/query.sql');
+    expect(saved).toContain('joins');
+    expect(steps.map(({ kind }) => kind)).toEqual(['prompt', 'tool_call', 'tool_call', 'tool_call', 'rejected_arguments', 'correction', 'raw_output']);
+    expect(JSON.parse(steps.at(-1)!.text!)).toEqual({ length: expect.any(Number) });
+  });
+
+  it('redacts the provider error and keeps no prose of the model', () => {
+    const steps = tutorTraceSteps({ known: ['sk-known-secret-value'], message: { ...message([{ type: 'text', text: 'prosa del modello' }], 'error'), errorMessage: 'bad key sk-known-secret-value' } });
+    const saved = JSON.stringify(steps);
+    expect(saved).not.toContain('sk-known-secret-value');
+    expect(saved).not.toContain('prosa del modello');
+  });
+});

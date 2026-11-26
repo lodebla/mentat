@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { REDACTED, hideTexts, redactSecrets } from './trace-redaction';
+import { REDACTED, redactSecrets } from './trace-redaction';
 
 describe('I21: redaction of the technical surfaces', () => {
   it('replaces the known secrets of the invocation, and the endpoint by its origin and host too', () => {
@@ -39,8 +39,11 @@ describe('I21: redaction of the technical surfaces', () => {
     expect(redactSecrets('Il Tutor ha letto query.ts', ['abc'])).toBe('Il Tutor ha letto query.ts');
   });
 
-  it('hides solutions, criteria and answers wherever they appear', () => {
-    expect(hideTexts('La risposta è rispostaRiservata e basta', ['rispostaRiservata'], '[nascosto]')).toBe('La risposta è [nascosto] e basta');
-    expect(hideTexts('breve', ['ab'], '[nascosto]')).toBe('breve');
+  it('redacts secrets inside JSON that was serialized again (escaped quotes)', () => {
+    const nested = JSON.stringify(JSON.stringify({ password: 's3cr3t-value', api_key: 'abc123def456' }));
+    const redacted = redactSecrets(nested);
+    expect(redacted).not.toContain('s3cr3t-value');
+    expect(redacted).not.toContain('abc123def456');
+    expect(redacted).toContain(REDACTED);
   });
 });

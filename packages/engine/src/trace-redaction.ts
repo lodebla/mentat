@@ -15,7 +15,7 @@ const SHAPES: readonly RegExp[] = [
   /\bbearer\s+[^\s"',;]+/gi,
   /\b(?:set-)?cookie\s*[:=]\s*[^\n"]+/gi,
   // `password=…`, `"apiKey": "…"`, `token: …`, `secret=…`, `client_secret=…`.
-  /\b([a-z_-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|credential)s?)("?\s*[:=]\s*"?)[^\s"',;&{}[\]]+/gi,
+  /\b([a-z_-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|credential)s?)((?:\\*")?\s*[:=]\s*(?:\\*")?)[^\s"'\\,;&{}[\]]+/gi,
   // Provider and Git access tokens.
   /\bsk-[A-Za-z0-9_-]{6,}/g,
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}/g,
@@ -52,13 +52,4 @@ export function redactSecrets(text: string, known: readonly (string | null | und
     ));
   }
   return redacted;
-}
-
-/** Hides each of the given texts (a solution, a criterion, an answer) wherever it appears, with the given placeholder. */
-export function hideTexts(text: string, hidden: readonly string[], placeholder: string): string {
-  let result = text;
-  for (const value of [...hidden].filter((entry) => entry.trim().length >= MIN_KNOWN_LENGTH).sort((left, right) => right.length - left.length)) {
-    result = result.split(value).join(placeholder);
-  }
-  return result;
 }

@@ -1239,8 +1239,22 @@ export const ProviderSimulationReceiptSchema = Type.Object({
     role: Type.Union([Type.Literal('tutor'), Type.Literal('reviewer')]),
     invocations: Type.Integer({ minimum: 1 }),
   }, { additionalProperties: false }),
+  /** I21: an armed simulation that no invocation took by then is disarmed. */
+  expiresAt: Type.String({ format: 'date-time' }),
 }, { additionalProperties: false });
 export type ProviderSimulationReceipt = Static<typeof ProviderSimulationReceiptSchema>;
+
+/** I21: the simulations armed in a project (not expired, not cancelled, not used up), with what is left of each. */
+export const ArmedProviderSimulationsSchema = Type.Object({
+  armed: Type.Array(Type.Object({
+    simulationId: UuidSchema,
+    role: Type.Union([Type.Literal('tutor'), Type.Literal('reviewer')]),
+    outcome: Type.Union(PROVIDER_SIMULATION_OUTCOMES.map((outcome) => Type.Literal(outcome))),
+    remaining: Type.Integer({ minimum: 1 }),
+    expiresAt: Type.String({ format: 'date-time' }),
+  }, { additionalProperties: false })),
+}, { additionalProperties: false });
+export type ArmedProviderSimulations = Static<typeof ArmedProviderSimulationsSchema>;
 
 export const ChoosePretestRequestSchema = Type.Object({
   commandId: UuidV7Schema,

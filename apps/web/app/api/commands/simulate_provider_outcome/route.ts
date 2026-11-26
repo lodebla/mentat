@@ -1,6 +1,7 @@
 import { Value } from '@sinclair/typebox/value';
 import { SimulateProviderOutcomeRequestSchema } from '@mentat/contract';
 import { armProviderSimulation } from '@mentat/db';
+import { readLimits } from '../../../../../../packages/instance/src/limits';
 import { authenticatedSession } from '../../../../src/lib/auth';
 import { errorResponse, jsonResponse, readJson } from '../../../../src/lib/http';
 import { getRuntime } from '../../../../src/lib/runtime';
@@ -21,7 +22,7 @@ export async function POST(request: Request): Promise<Response> {
   if (!Value.Check(SimulateProviderOutcomeRequestSchema, body)) {
     return errorResponse('invalid_request', 'Send a UUIDv7 commandId, the projectId, the role (tutor or reviewer) and the outcome to simulate.', 400);
   }
-  const outcome = await armProviderSimulation(state.database.pool, { accountId: session.accountId, request: body, now: state.clock.now() });
+  const outcome = await armProviderSimulation(state.database.pool, { accountId: session.accountId, request: body, now: state.clock.now(), ttlMs: readLimits().providerSimulationMinutes * 60_000 });
   switch (outcome.kind) {
     case 'accepted':
       return jsonResponse(outcome.receipt, 202);
