@@ -6,15 +6,16 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Client, Pool } from 'pg';
 import {
   applyDeletionRegister, createDatabase, otherVersionHeartbeats, readDeletionRegister, HEARTBEAT_FRESH_SECONDS,
-  type DeletionRegister, type RegisterApplication,
+  type DatabaseConnection, type DeletionRegister, type RegisterApplication,
 } from '@mentat/db';
 import { appliedMigrations, applyMigrations, compareSchema, MIGRATION_ADVISORY_LOCK } from '../../../packages/db/src/migrations';
 import { instanceClock } from '../../../packages/instance/src/clock';
 import { readLimits } from '../../../packages/instance/src/limits';
 import { readBuildInfo } from '../../../packages/instance/src/build-info';
+
+type Pool = DatabaseConnection['pool'];
 
 /**
  * F24: `mentat dump`, `mentat restore`, `mentat backups expire` and `mentat update` (§16.10, §16.13).
@@ -155,7 +156,7 @@ async function verifiedDump(path: string): Promise<{ header: DumpHeader; offset:
 }
 
 async function withPool<T>(url: string, work: (pool: Pool) => Promise<T>): Promise<T> {
-  const pool = new Pool({ connectionString: url, max: 2, application_name: 'mentat-cli' });
+  const { pool } = createDatabase(url, 2);
   try {
     return await work(pool);
   } finally {
@@ -194,11 +195,11 @@ export async function runDumpCommand(args: readonly string[]): Promise<void> {
 }
 
 /** The backends still using the database, other than this one. */
-async function otherConnections(admin: Client, name: string): Promise<number> {
+async function otherConnections(admin: Pool, name: string): Promise<number> {
   return (await admin.query<{ count: number }>('SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()', [name])).rows[0]?.count ?? 0;
 }
 
-async function databaseExists(admin: Client, name: string): Promise<boolean> {
+async function databaseExists(admin: Pool, name: string): Promise<boolean> {
   return ((await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [name])).rowCount ?? 0) > 0;
 }
 
@@ -217,8 +218,8 @@ export async function runRestoreCommand(args: readonly string[]): Promise<void> 
   const dump = await verifiedDump(resolve(input));
   const latest = latestBackup ? await verifiedDump(resolve(latestBackup)) : null;
 
-  const admin = new Client({ connectionString: withDatabase(url, 'postgres'), application_name: 'mentat-restore' });
-  await admin.connect();
+  // The maintenance database of the same server: a database cannot be renamed or dropped from a connection to itself.
+  const { pool: admin } = createDatabase(withDatabase(url, 'postgres'), 1);
   const temporaryName = `mentat_restore_${randomBytes(12).toString('hex')}`;
   let temporaryExists = false;
   try {
