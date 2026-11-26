@@ -295,12 +295,6 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
       await admin.client.updateAccount(learner.accountId, { testerViewEnabled: true });
       await learner.client.setTesterView({ active: true });
     }
-    poolProject = await project(ada, 'Pool', [{ targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }]);
-    const items = (await ada.client.getTesterPoolDiagnostics(poolProject)).items.filter(({ targetId, level }) => targetId === 't1' && level === 1);
-    trapId = t1Drafts[0]!;
-    hardId = t1Drafts[1]!;
-    expect(items.find(({ itemId }) => itemId === trapId)?.band).toBe('intermediate');
-    expect(items.find(({ itemId }) => itemId === hardId)?.band).toBe('hard');
   }, 600_000);
 
   afterAll(async () => {
@@ -308,6 +302,16 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     provider.close();
     collector.close();
   });
+
+  // expect.poll cannot run in a hook (vitest skips the tests): the pool is prepared in a first test.
+  it('prepara il pool del progetto con la trappola e l\'item difficile', async () => {
+    poolProject = await project(ada, 'Pool', [{ targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }]);
+    const items = (await ada.client.getTesterPoolDiagnostics(poolProject)).items.filter(({ targetId, level }) => targetId === 't1' && level === 1);
+    trapId = t1Drafts[0]!;
+    hardId = t1Drafts[1]!;
+    expect(items.find(({ itemId }) => itemId === trapId)?.band).toBe('intermediate');
+    expect(items.find(({ itemId }) => itemId === hardId)?.band).toBe('hard');
+  }, 600_000);
 
   it('segnalazioni con soglie iniziali e numerosità, senza ritiro né cambio di scelta; diagnostica, Elo e costi leggibili', async () => {
     const { client } = ada;
