@@ -296,8 +296,8 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
     const endpointCredentialId = credentials.find(({ kind }) => kind === 'provider_endpoint')!.credentialId;
     const apiKeyCredentialId = credentials.find(({ kind }) => kind === 'provider_api_key')!.credentialId;
     for (const [role, model] of [['roadmap_generator', 'roadmap'], ['exercise_generator', 'generator'], ['solver', 'solver'], ['reviewer', 'reviewer'], ['tutor', 'tutor']] as const) {
-      await admin.client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', accessMode: role === 'tutor' ? 'api_key' : 'local', model, endpointCredentialId,
-        apiKeyCredentialId: role === 'tutor' ? apiKeyCredentialId : null, parameters: {} });
+      await admin.client.configureModel({ role, provider: 'openai-compatible', api: 'openai-completions', model, endpointCredentialId, parameters: {},
+        ...(role === 'tutor' ? { accessMode: 'api_key' as const, apiKeyCredentialId } : { accessMode: 'local' as const, apiKeyCredentialId: null }) });
     }
     for (const [learner, isTest] of [[ada, true], [bruno, false]] as const) {
       learner.accountId = (await admin.client.createAccount({ email: learner.email, username: learner.username, password: learner.password, birthYear: 1994, ...(isTest ? { isTest } : {}) })).accountId;

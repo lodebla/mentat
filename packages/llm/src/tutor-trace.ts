@@ -56,7 +56,7 @@ export function tutorTraceSteps(input: {
     steps.push({ kind: ARGUMENT_REFUSALS[input.refusal.reason] ? 'rejected_arguments' : 'code_block', ...(tool ? { tool } : {}), reason: input.refusal.reason, text: redact(input.refusal.feedback) });
     if (input.refusal.corrected) steps.push({ kind: 'correction', reason: input.refusal.reason, text: redact(input.refusal.feedback) });
   }
-  const output = input.message.content.flatMap((part) => part.type === 'text' ? [{ type: 'text', text: part.text }]
+  const output = input.message.content.flatMap((part): unknown[] => part.type === 'text' ? [{ type: 'text', text: part.text }]
     : part.type === 'toolCall' ? [{ type: 'toolCall', name: part.name, arguments: withoutLearnerQuotes(part.arguments) }] : []);
   steps.push({ kind: 'raw_output', reason: input.message.stopReason, text: redact(JSON.stringify(input.message.errorMessage ? { content: output, error: input.message.errorMessage } : { content: output })) });
   return steps;

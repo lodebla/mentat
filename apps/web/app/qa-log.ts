@@ -1,11 +1,11 @@
-import type { ExerciseView, ProjectEvent, ProjectSnapshot, TesterOperationsView } from '@mentat/contract';
+import type { ExerciseView, ProjectEvent, ProjectSnapshot, ProviderSimulationReceipt, TesterOperationsView } from '@mentat/contract';
 import type { CommandExchange } from '@mentat/sdk';
 
 /**
  * I20: the tester's QA surface on the integrated screens. Every entry and every panel value is made of identifiers, sequences, versions and
  * codes only: never the learner's text, a solution, a criterion or a provider's message.
  */
-export type QaKind = 'command' | 'receipt' | 'sse' | 'resync' | 'job' | 'invocation' | 'silence_cap' | 'quota';
+export type QaKind = 'command' | 'receipt' | 'sse' | 'resync' | 'job' | 'invocation' | 'silence_cap' | 'quota' | 'simulation';
 export type QaRecord = { readonly mentat: 'qa'; readonly kind: QaKind } & Readonly<Record<string, string | number | null | Readonly<Record<string, string>>>>;
 export interface QaEntry { readonly kind: QaKind; readonly text: string; readonly record: QaRecord }
 
@@ -56,6 +56,28 @@ export function resyncEntry(projectId: string, reason: string): QaEntry {
   };
 }
 
+const OUTCOME_WORDS: Readonly<Record<ProviderSimulationReceipt['outcome'], string>> = {
+  provider_failure: 'guasto del provider', timeout: 'timeout (tetto di silenzio)', quota_exhausted: 'quota esaurita',
+};
+
+/** I21: the granularity of a simulation in words: what it replaces, and that everything is real again afterwards. */
+export function simulationScopeText(role: ProviderSimulationReceipt['scope']['role']): string {
+  return role === 'tutor'
+    ? 'Ogni simulazione vale solo per la prossima invocazione del Tutor in questo progetto: il provider non viene chiamato, l’esito segue il percorso del guasto reale, poi tutto torna reale. Altri progetti e account non cambiano.'
+    : 'Ogni simulazione vale solo per il prossimo ciclo di valutazione del Reviewer in questo progetto (tutte le sue invocazioni, come un guasto reale che persiste; la quota ferma il ciclo alla prima): poi tutto torna reale e «Riprova» valuta davvero. Altri progetti e account non cambiano.';
+}
+
+/** I21: a simulation the page armed, with its scope and effect in words. */
+export function simulationEntry(receipt: ProviderSimulationReceipt): QaEntry {
+  const { scope } = receipt;
+  const target = scope.role === 'tutor' ? 'la prossima invocazione del Tutor' : `il prossimo ciclo di valutazione del Reviewer (${scope.invocations} invocazioni)`;
+  return {
+    kind: 'simulation',
+    text: `Simulazione di ${OUTCOME_WORDS[receipt.outcome]} accettata (simulationId ${receipt.simulationId}, comando ${receipt.commandId}): vale per ${target} nel progetto ${scope.projectId}, poi tutto torna reale.`,
+    record: { mentat: 'qa', kind: 'simulation', projectId: scope.projectId, commandId: receipt.commandId, simulationId: receipt.simulationId, outcome: receipt.outcome, role: scope.role, invocations: scope.invocations },
+  };
+}
+
 /**
  * The entries a new reading of the operations adds: jobs, evaluation cycles (the runs of an evaluation job, one per state), invocations
  * of the cycles, quota refusals and silence ceilings not seen yet. `seen` holds the keys already logged and is updated; with `seed` the
@@ -68,12 +90,23 @@ export function operationsEntries(projectId: string, view: TesterOperationsView,
     seen.add(key);
     if (!seed) entries.push(entry());
   };
+  // I21: what a QA simulation caused says so in words, and in the console record (`origin`).
+  const simulatedWords = (simulated: true | undefined) => simulated ? ' (simulato)' : '';
+  const origin = (simulated: true | undefined): Readonly<Record<string, string>> => simulated ? { origin: 'simulation' } : {};
   for (const job of [...view.jobs].reverse()) {
     add(`job:${job.workId}:${job.startedAt}:${job.outcome}`, () => ({
       kind: 'job',
-      text: `Lavoro ${job.type} ${job.workId}: esito ${job.outcome}, tentativi ${job.attempt}${job.interruptionReason ? `, interruzione ${job.interruptionReason}` : ''}.`,
-      record: { mentat: 'qa', kind: 'job', projectId, workId: job.workId, type: job.type, outcome: job.outcome, attempt: job.attempt, interruptionReason: job.interruptionReason },
+      text: `Lavoro ${job.type} ${job.workId}${simulatedWords(job.simulated)}: esito ${job.outcome}, tentativi ${job.attempt}${job.interruptionReason ? `, interruzione ${job.interruptionReason}` : ''}.`,
+      record: { mentat: 'qa', kind: 'job', projectId, workId: job.workId, type: job.type, outcome: job.outcome, attempt: job.attempt, interruptionReason: job.interruptionReason, ...origin(job.simulated) },
     }));
+    // A Tutor turn refused for quota: its invocations are not listed by cycle, the turn says it.
+    if (job.type === 'tutor_turn' && job.interruptionReason === 'quota_exhausted') {
+      add(`quota:${job.workId}`, () => ({
+        kind: 'quota',
+        text: `Rifiuto di quota${simulatedWords(job.simulated)}: invocazione del Tutor nel turno ${job.workId} non eseguita, quota_exhausted.`,
+        record: { mentat: 'qa', kind: 'quota', projectId, workId: job.workId, role: 'tutor', reason: 'quota_exhausted', ...origin(job.simulated) },
+      }));
+    }
   }
   for (const administration of view.administrations) {
     for (const cycle of administration.cycles) {
@@ -88,14 +121,14 @@ export function operationsEntries(projectId: string, view: TesterOperationsView,
         if (invocation.unavailability === 'quota_exhausted') {
           add(`quota:${invocation.providerAttemptId}`, () => ({
             kind: 'quota',
-            text: `Rifiuto di quota: invocazione ${invocation.providerAttemptId} (${invocation.role}) non eseguita, ${invocation.unavailability}; ${where}.`,
-            record: { mentat: 'qa', kind: 'quota', ...correlation, reason: 'quota_exhausted' },
+            text: `Rifiuto di quota${simulatedWords(invocation.simulated)}: invocazione ${invocation.providerAttemptId} (${invocation.role}) non eseguita, ${invocation.unavailability}; ${where}.`,
+            record: { mentat: 'qa', kind: 'quota', ...correlation, reason: 'quota_exhausted', ...origin(invocation.simulated) },
           }));
         } else {
           add(`invocation:${invocation.providerAttemptId}:${invocation.status}`, () => ({
             kind: 'invocation',
-            text: `Invocazione ${invocation.providerAttemptId} (${invocation.role}): ${invocation.status}${invocation.cause ? `, causa ${invocation.cause}` : ''}; ${where}.`,
-            record: { mentat: 'qa', kind: 'invocation', ...correlation, status: invocation.status, cause: invocation.cause },
+            text: `Invocazione ${invocation.providerAttemptId} (${invocation.role})${simulatedWords(invocation.simulated)}: ${invocation.status}${invocation.cause ? `, causa ${invocation.cause}` : ''}; ${where}.`,
+            record: { mentat: 'qa', kind: 'invocation', ...correlation, status: invocation.status, cause: invocation.cause, ...origin(invocation.simulated) },
           }));
         }
       }
@@ -105,8 +138,8 @@ export function operationsEntries(projectId: string, view: TesterOperationsView,
     if (problem.kind !== 'silence_cap') continue;
     add(`silence:${problem.workId}:${problem.occurredAt}`, () => ({
       kind: 'silence_cap',
-      text: `Tetto di silenzio raggiunto: lavoro ${problem.workId} interrotto${problem.reason ? `, ${problem.reason}` : ''}.`,
-      record: { mentat: 'qa', kind: 'silence_cap', projectId, workId: problem.workId, reason: problem.reason },
+      text: `Tetto di silenzio raggiunto${simulatedWords(problem.simulated)}: lavoro ${problem.workId} interrotto${problem.reason ? `, ${problem.reason}` : ''}.`,
+      record: { mentat: 'qa', kind: 'silence_cap', projectId, workId: problem.workId, reason: problem.reason, ...origin(problem.simulated) },
     }));
   }
   return entries;
