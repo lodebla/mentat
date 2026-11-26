@@ -4,6 +4,7 @@ import { readLimits } from '../../../packages/instance/src/limits';
 import { PgBoss } from 'pg-boss';
 import type { Clock } from '@mentat/engine';
 import {
+  adoptPromptRevisions,
   applyTechnicalRetention,
   startRuntimeHeartbeat,
   completeDueAccountDeletions,
@@ -24,6 +25,8 @@ import {
   secretRotationQueue,
   type DatabaseConnection,
 } from '@mentat/db';
+import type { ModelConfigurationRequest, ProviderRole } from '@mentat/contract';
+import { identityPromptVersion, MODEL_VERIFICATION_PROMPT_VERSION, reviewerPromptVersion, reviseModelConfiguration, T25_BASE_REVISIONS } from '@mentat/llm';
 import { CredentialVault, CredentialVaultError } from '@mentat/secrets/vault';
 import {
   dispatchPendingProviderVerifications,
@@ -344,6 +347,15 @@ async function main(): Promise<void> {
   const clock = instanceClock();
   // Nothing of an archived project is recovered or redelivered: closed first, without facts (R14).
   await closeOpenWorkOfArchivedProjects(database.pool, clock.now());
+  // A new revision of a role's prompts or rules: its configuration takes a new identity, to be verified again (T25), before any work.
+  await adoptPromptRevisions(database.pool, {
+    revisionOf: (role) => identityPromptVersion(role as ProviderRole),
+    derive: (configuration) => reviseModelConfiguration(configuration as unknown as ModelConfigurationRequest),
+    legacyPromptVersion: MODEL_VERIFICATION_PROMPT_VERSION,
+    legacyRevisionOf: (role) => T25_BASE_REVISIONS[role as keyof typeof T25_BASE_REVISIONS],
+    reviewerPromptVersion: reviewerPromptVersion(),
+    now: clock.now(),
+  });
   // «Impara Mentat» follows the installed build (G20): which projects to align is decided before any import is delivered, so a busy
   // source gets nothing more; the updates themselves are accepted in the background once the worker serves its queues.
   const installedVersionFollow = await recordInstalledBuild(database, build, clock.now());
