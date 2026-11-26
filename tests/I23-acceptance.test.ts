@@ -30,13 +30,14 @@
 //   stampa «non avviata» e non scrive report.
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser, type Page } from '@playwright/test';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { AcceptedReceipt } from '../packages/contract/src/index';
 import { MentatClient, newCommandId } from '../packages/sdk/src/index';
 import { runSimulatedLearners } from '../packages/simulated-learners/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -186,7 +187,7 @@ async function studyProject(owner: Account, topic: string, items = 2): Promise<{
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
   await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version! });
-  const receipts: { workId: string }[] = [];
+  const receipts: AcceptedReceipt[] = [];
   for (let index = 0; index < items; index += 1) receipts.push(await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 }));
   await expect.poll(async () => {
     const snapshot = await client.getProject(projectId);
@@ -226,7 +227,7 @@ const logText = async (page: Page, kind: string) => (await page.getByTestId('qa-
 function nightly(env: Record<string, string>): { status: number | null; output: string } {
   const result = spawnSync('pnpm', ['exec', 'tsx', 'scripts/simulated-learners.ts', 'nightly'], {
     cwd: process.cwd(), encoding: 'utf8', timeout: 120_000,
-    env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env } as NodeJS.ProcessEnv,
+    env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env } as unknown as NodeJS.ProcessEnv,
   });
   return { status: result.status, output: `${result.stdout}\n${result.stderr}` };
 }
@@ -261,6 +262,7 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
 
   afterAll(async () => {
     await browser?.close();
+    if (process.env.I23_ENV_LOG && environment) writeFileSync(process.env.I23_ENV_LOG, environment.logs);
     await environment?.close();
     provider.close();
     collector.close();
@@ -306,10 +308,12 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     await practice(ada, adaStudy.projectId);
     expect(await windowOf(ada, adaStudy.projectId, 7)).toMatchObject({ status: 'assessable', sampleSize: 1, successes: 1 });
 
-    // Twenty-three more days: the 30-day window, again only after a real recall.
-    expect((await advance(ada, 23)).status).toBe(200);
-    expect((await getJson<Clock>(ada, '/api/account/test-clock')).offsetDays).toBe(30);
-    // IPOTESI: il richiamo a 7 giorni non cade nella finestra a 30 (bordi 25–35 dal primo apprendimento).
+    // Twenty-eight more days: the 30-day window, again only after a real recall.
+    // Corretto (I23): the delay of a recall is measured from the last valid observation of the target (engine/retention.ts,
+    // `memoryChronology`), not from the first learning: after the recall of day 7, the 30-day window (25–35) needs day 32–42.
+    expect((await advance(ada, 28)).status).toBe(200);
+    expect((await getJson<Clock>(ada, '/api/account/test-clock')).offsetDays).toBe(35);
+    // IPOTESI: il richiamo a 7 giorni non cade nella finestra a 30.
     expect(await windowOf(ada, adaStudy.projectId, 30)).toMatchObject({ status: 'not_assessable', sampleSize: 0 });
     await practice(ada, adaStudy.projectId);
     expect((await windowOf(ada, adaStudy.projectId, 30)).sampleSize).toBeGreaterThan(0);
