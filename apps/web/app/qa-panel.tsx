@@ -242,7 +242,7 @@ export function QaSurface({ log, client, snapshots, dialogProjectId, simulations
     {projectId && sessionId && <section aria-label="Traccia del turno" data-testid="qa-trace">
       <h3>Traccia del turno</h3>
       <p data-testid="qa-trace-status">{!shownTrace ? 'Traccia in lettura.'
-        : `${lastTurn ? `Ultimo turno ${lastTurn.turnId}, stato ${lastTurn.status}; ` : 'Nessun turno con traccia; '}turni con traccia nella sessione: ${shownTrace.turns.length}.${shownTrace.expired ? ' La traccia dei turni conclusi da più di 90 giorni è scaduta.' : ''}`}</p>
+        : `${lastTurn ? `Ultimo turno ${lastTurn.turnId}, stato ${lastTurn.status}; ` : 'Nessun turno con traccia; '}turni con traccia nella sessione: ${shownTrace.turns.length}.${shownTrace.expired ? ' Registro tecnico non disponibile per i turni conclusi da più di 90 giorni: traccia, prompt e risposta grezza sono scaduti.' : ''}`}</p>
       {lastTurn && <ol aria-label="Passi dell’ultimo turno">
         {lastTurn.steps.map((step, index) => <li key={`${step.providerAttemptId}-${index}`} data-testid="qa-trace-step" data-kind={step.kind}>
           {STEP_WORDS[step.kind]} (invocazione {step.attempt}{step.simulated ? ', simulata' : ''}){step.tool ? `: ${step.tool}` : ''}{step.reason ? `, motivo ${step.reason}` : ''}

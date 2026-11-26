@@ -24,6 +24,8 @@ import { authorizedAccounts, type ContentTelemetryContext } from './content-tele
 
 export type ReferenceSource = 'prepared' | 'contestation' | 'sample';
 export type ReferenceStatus = 'awaiting_human_review' | 'labeled' | 'validated' | 'excluded';
+/** I22: the status of a contested evidence in the owner's view, with `copy_expired` when its exclusion comes from the expiry of its Content copies. */
+export interface ContestationReferenceStatus { readonly referenceStatus: ReferenceStatus; readonly referenceStatusReason?: 'copy_expired' }
 export type ReferenceExclusion = 'test_account' | 'clarification' | 'manual' | 'revision_changed' | 'source_archived' | 'not_reviewer_graded' | 'project_archived';
 export const SAMPLE_EXCLUSIONS = ['test_account', 'clarification', 'manual', 'revision_changed', 'source_archived', 'solver', 'not_reviewer_graded', 'project_archived', 'already_admitted', 'no_authorization'] as const;
 
@@ -419,22 +421,28 @@ export async function publishReferenceSet(
  * copy carries (none made, or erased) can never be labeled, so it is not shown as waiting for a human either. The view has no clock and
  * no Content configuration: expiry and current consent are checked by the operator commands and the verification. The administrator's
  * own contestations wait for one.
+ * I22: when the only copies that carried it expired with the telemetry (90 days), the case is excluded with `copy_expired`, so a technical
+ * expiry never reads as a decision. An expired copy is one the expiry emptied: not erased, not withdrawn, and either sent or never handed
+ * to the collector (an unsent copy emptied while handed may also be a withdrawal, and stays a plain exclusion).
  */
-export async function readContestationReferenceStatus(client: Pool | PoolClient, evidenceId: string): Promise<ReferenceStatus> {
-  const row = (await client.query<{ exclusion: string | null; label_id: string | null; validated: boolean | null; reviewable: boolean }>(
+export async function readContestationReferenceStatus(client: Pool | PoolClient, evidenceId: string): Promise<ContestationReferenceStatus> {
+  const sources = `((cc.source_kind = 'evidence' AND cc.source_id = v.id) OR (cc.source_kind = 'contestation' AND cc.source_id = k.event_id))`;
+  const row = (await client.query<{ exclusion: string | null; label_id: string | null; validated: boolean | null; reviewable: boolean; copy_expired: boolean }>(
     `SELECT ${EXCLUSION} AS exclusion, lb.id AS label_id, lb.validated,
             (a.is_admin OR EXISTS (SELECT 1 FROM content_telemetry_copies cc
-               WHERE cc.record IS NOT NULL AND cc.erased_at IS NULL
-                 AND ((cc.source_kind = 'evidence' AND cc.source_id = v.id) OR (cc.source_kind = 'contestation' AND cc.source_id = k.event_id)))) AS reviewable
+               WHERE cc.record IS NOT NULL AND cc.erased_at IS NULL AND ${sources})) AS reviewable,
+            EXISTS (SELECT 1 FROM content_telemetry_copies cc
+               WHERE cc.record IS NULL AND cc.erased_at IS NULL AND cc.withdrawn_at IS NULL AND (cc.sent_at IS NOT NULL OR cc.attempted_at IS NULL) AND ${sources}) AS copy_expired
      FROM exercise_evidences v ${REAL_JOINS}
      LEFT JOIN reference_cases rc ON rc.evidence_id = v.id
      LEFT JOIN LATERAL (SELECT l.id, l.validated FROM reference_case_labels l WHERE l.case_id = rc.id ORDER BY l.seq DESC LIMIT 1) lb ON true
      WHERE v.id = $1`,
     [evidenceId],
   )).rows[0];
-  if (!row || row.exclusion) return 'excluded';
-  if (row.label_id !== null) return row.validated ? 'validated' : 'labeled';
-  return row.reviewable ? 'awaiting_human_review' : 'excluded';
+  if (!row || row.exclusion) return { referenceStatus: 'excluded' };
+  if (row.label_id !== null) return { referenceStatus: row.validated ? 'validated' : 'labeled' };
+  if (row.reviewable) return { referenceStatus: 'awaiting_human_review' };
+  return row.copy_expired ? { referenceStatus: 'excluded', referenceStatusReason: 'copy_expired' } : { referenceStatus: 'excluded' };
 }
 
 /** What the Reviewer reads besides the question: code excerpts and artifacts of a saved item. */
