@@ -132,11 +132,13 @@ async function listen(server: ReturnType<typeof createServer>): Promise<number> 
   return (server.address() as AddressInfo).port;
 }
 
+/** The web port changes at every restart: the client keeps its identity (tests hold it) and each request goes to the current address. */
+const CLIENT_BASE = 'http://e21.invalid';
 function connect(target: Account): void {
-  target.client = new MentatClient({ baseUrl: environment.baseUrl!, fetch: async (input, init = {}) => {
+  target.client = new MentatClient({ baseUrl: CLIENT_BASE, fetch: async (input, init = {}) => {
     const headers = new Headers(init.headers);
     if (target.cookie) headers.set('cookie', target.cookie);
-    const response = await fetch(input, { ...init, headers });
+    const response = await fetch(String(input).replace(CLIENT_BASE, environment.baseUrl!), { ...init, headers });
     const setCookie = response.headers.get('set-cookie');
     if (setCookie) target.cookie = setCookie.split(';', 1)[0] ?? '';
     return response;
@@ -145,7 +147,7 @@ function connect(target: Account): void {
 
 async function login(target: Account): Promise<void> {
   target.cookie = '';
-  connect(target);
+  if (!target.client) connect(target);
   await target.client.login({ identifier: target.email, password: PASSWORD });
 }
 
@@ -310,7 +312,7 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
 
   // expect.poll cannot run in a hook (vitest skips the tests): the pool is prepared in a first test.
   it('prepara il pool del progetto con la trappola e l\'item difficile', async () => {
-    poolProject = await project(ada, 'Pool', [{ targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }]);
+    poolProject = await project(ada, 'Pool', [{ targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }, { targetId: 't1', level: 1 }]);
     const items = (await ada.client.getTesterPoolDiagnostics(poolProject)).items.filter(({ targetId, level }) => targetId === 't1' && level === 1);
     trapId = t1Drafts[0]!;
     hardId = t1Drafts[1]!;
