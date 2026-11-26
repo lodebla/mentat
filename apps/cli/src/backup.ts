@@ -229,7 +229,7 @@ export async function runDumpCommand(args: readonly string[]): Promise<void> {
   console.log(`Dump written to ${target} (created ${createdAt.toISOString()}). The master key is not in it: keep the key file separately.`);
 }
 
-type AdminClient = Awaited<ReturnType<Pool['connect']>>;
+type AdminClient = Pick<Pool, 'query'>;
 
 /** The backends still using the database, other than this one. */
 async function otherConnections(admin: AdminClient, name: string): Promise<number> {

@@ -146,7 +146,7 @@ describe('F24: restore of a dump taken before account deletions', () => {
         `INSERT INTO secret_credentials (id, owner_kind, account_id, kind, provider, source_id, source_origin, last_four, linked_at, key_id, ciphertext)
          VALUES ($1, 'account', $2, 'git_token', 'git', $3, 'https://git.example.test', 'abcd', $4, 'f24-key', 'f24-ciphertext')`,
         [credentialId, learner, randomUUID(), before]);
-      await database.pool.query('INSERT INTO sessions (token_hash, account_id, issued_at, expires_at) VALUES ($1, $2, $3, $4)',
+      await database.pool.query('INSERT INTO sessions (token_hash, account_id, issued_at, expires_at, last_used_at) VALUES ($1, $2, $3, $4, $3)',
         [`f24-${randomUUID()}`, learner, before, new Date(now.getTime() + DAY)]);
       return { learner, copyId, credentialId };
     });
