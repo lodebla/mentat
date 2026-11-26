@@ -112,17 +112,20 @@ export function QaSurface({ log, client, snapshots, dialogProjectId }: { log: Qa
   const revision = projectId ? log.state.revisions.get(projectId) ?? 0 : 0;
   const { operations: logOperations } = log;
 
-  // The operations of the project on screen are read when it opens and again shortly after its facts: never on «Oggi».
+  // The operations of the project on screen are read at once when this surface has none for it (opening the screen, or the surface
+  // mounted again when the study dialog opens or closes), then again shortly after its facts: never on «Oggi».
+  const loadedFor = useRef<string | null>(null);
   useEffect(() => {
     if (!projectId) return;
     let current = true;
     const timer = setTimeout(() => {
       void client.getTesterOperations(projectId).then((view) => {
         if (!current) return;
+        loadedFor.current = projectId;
         setOperations({ projectId, view });
         logOperations(projectId, view);
       }).catch(() => undefined);
-    }, revision === 0 ? 0 : 400);
+    }, loadedFor.current === projectId ? 400 : 0);
     return () => { current = false; clearTimeout(timer); };
   }, [client, logOperations, projectId, revision]);
 

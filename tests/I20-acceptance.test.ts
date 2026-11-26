@@ -411,8 +411,8 @@ describe('I20 acceptance: pannelli QA correlabili, registro eventi in tempo real
       await page.keyboard.press('Enter');
       await page.waitForURL((url) => url.hash === `#repository-${projectId}`);
       await expect.poll(() => value(page, 'screen').textContent(), { timeout: 30_000 }).toMatch(/Repository/);
-      // The import's job, from its receipt: the panel of the Repository screen names it.
-      expect(await value(page, 'workId').textContent()).toContain(importWorkId);
+      // The import's job, from its receipt: the panel of the Repository screen names it once it has read the operations.
+      await expect.poll(() => value(page, 'workId').textContent(), { timeout: 30_000 }).toContain(importWorkId);
       expect(await value(page, 'phase').textContent()).toMatch(/completed/);
       expect(await value(page, 'exerciseId').textContent()).toMatch(/non applicabile/);
       expect(await unnamedOrUntagged(page)).toEqual([]);
