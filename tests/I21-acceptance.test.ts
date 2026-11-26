@@ -548,13 +548,12 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
       await tabTo(page, 'exercise-difficulty-easy');
       await page.keyboard.press('Enter');
       await expect.poll(async () => (await ada.client.getExercise(study.projectId, (await ada.client.getProject(study.projectId)).exercises!.at(-1)!.exerciseId)).phase, { timeout: 60_000 }).toBe('evaluated');
-      await expect.poll(() => page.getByLabel('Messaggio al Tutor').isEnabled(), { timeout: 30_000 }).toBe(true);
-      await page.getByLabel('Messaggio al Tutor').fill('Messaggio con quota simulata dal browser');
-      await page.getByTestId('tutor-send').press('Enter');
+      // The Tutor's next invocation after the evaluation is the automatic return turn on the exercise outcome (exercise return rule):
+      // the simulated quota refusal lands there, before any new message of the learner.
       await expect.poll(() => logText(page, 'quota'), { timeout: 60_000 }).toMatch(/non eseguita/);
       // IPOTESI: la voce di quota simulata lo dice in parole.
       expect(await logText(page, 'quota')).toMatch(/simulat/i);
-      expect((await ada.client.getProject(study.projectId)).conversation?.unavailability).toBe('quota_exhausted');
+      await expect.poll(async () => (await ada.client.getProject(study.projectId)).conversation?.unavailability, { timeout: 30_000 }).toBe('quota_exhausted');
       // The learner's answer never reaches a technical surface.
       expect([consoleText.join('\n'), await logText(page, 'simulation'), await logText(page, 'quota')].join('\n')).not.toContain(LEARNER_ANSWER);
     } finally {
