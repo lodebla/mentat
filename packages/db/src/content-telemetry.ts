@@ -36,9 +36,14 @@ export interface AuthorizedAccount {
 /** Sources per kind and run: a backlog is drained over the following runs. */
 const PREPARATION_BATCH = 200;
 
-/** A project whose sources may be copied: never archived, never with a private repository. Alias `p`. */
+/**
+ * A project whose sources may be copied: never archived, never with a private repository (token, local folder, internal host), never
+ * with an attachment. Both facts are permanent: a project that had an attachment stays out after the attachment is archived or erased
+ * (G21). Alias `p`.
+ */
 const ADMISSIBLE_PROJECT = `
-  NOT EXISTS (SELECT 1 FROM repository_imports pi WHERE pi.project_id = p.id AND (pi.is_private OR pi.private))
+  p.first_attachment_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM repository_imports pi WHERE pi.project_id = p.id AND (pi.is_private OR pi.private))
   AND NOT EXISTS (SELECT 1 FROM repository_sources ps WHERE ps.project_id = p.id AND (ps.is_private OR ps.private))
   AND COALESCE((SELECT l.transition FROM object_lifecycle_events l
                 WHERE l.project_id = p.id AND l.object_type = 'project' AND l.object_id = p.id::text

@@ -384,6 +384,8 @@ describe('G21 acceptance: fonti dell’account esportate senza dump, cancellate 
     await ada.client.archiveAttachment(attached.projectId, { commandId: newCommandId(), attachmentId });
     await travelTo(nowMs + 31 * DAY);
     await expect.poll(async () => (await ada.client.getProject(attached.projectId)).attachments![0]!.status, { timeout: 60_000 }).toBe('deleted');
+    // The permanent fact, observed directly on the public snapshot: it outlives the erased content (G13, G21).
+    expect((await ada.client.getProject(attached.projectId)).hadAttachments).toBe(true);
     await say(ada, attached, `Dopo ${TEXT.afterDeletion}`);
     // A barrier: a later message of the plain project is sent, so the earlier batches had their chance.
     await say(ada, plain, 'Barriera barriera_g21_z9');
