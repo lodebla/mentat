@@ -283,32 +283,54 @@ const CATEGORIES: readonly DataExportCategory[] = [
       FROM exercise_item_retirements r WHERE r.reason = 'manual' AND r.project_id IN (${ACCOUNT_PROJECTS}) ORDER BY r.retired_at, r.item_id`),
   }),
   category({
-    id: 'review_plans', producer: 'review (V03, V04)',
-    description: 'I tuoi piani di review giornalieri, con versione, budget e bisogni, e le review svolte.',
-    fields: [['planId', 'piano'], ['planDay', 'giorno'], ['version', 'versione'], ['budgetSeconds', 'budget'], ['need', 'review previste'], ['reviews', 'review svolte']],
+    id: 'review_plans', producer: 'review (V03, V04, V07, V09, V13)',
+    description: 'Ogni versione dei tuoi piani di review giornalieri, con budget, bisogni e motivo del ricalcolo, e per ciascuna le proposte per progetto (anche quelle superate da una versione successiva) e le sessioni che hai scelto: la review del piano (`ordinary`), la sessione lampo (`quick`) e «Ripassa ancora» (`voluntary`, con la review da cui prosegue).',
+    fields: [['planId', 'piano'], ['planDay', 'giorno'], ['version', 'versione'], ['trigger', 'motivo del ricalcolo'], ['budgetSeconds', 'budget'], ['need', 'review previste'], ['reentryId', 'rientro che ha prodotto la versione, o null'], ['reviews', 'proposte e sessioni: `reviewId`, `projectId`, `mode` (`ordinary`, `quick` o `voluntary`), `status`, `plannedItems`, `estimatedSeconds`, `parentReviewId`, `sessionId`, date']],
     records: jsonRecords(`SELECT jsonb_build_object('planId', r.id, 'planDay', r.plan_day, 'version', r.version, 'timeZone', r.time_zone, 'budgetSeconds', r.budget_seconds,
         'availableSeconds', r.available_seconds, 'trigger', r.trigger, 'need', r.need, 'rulesVersion', r.rules_version, 'calculatedAt', ${iso('r.calculated_at')},
+        'reentryId', r.reentry_id,
         'reviews', COALESCE((SELECT jsonb_agg(jsonb_build_object('reviewId', v.id, 'projectId', v.project_id, 'sessionId', v.session_id, 'mode', v.mode,
-            'budgetSeconds', v.budget_seconds, 'startedAt', ${iso('v.started_at')}, 'completedAt', ${iso('v.completed_at')}) ORDER BY v.started_at)
+            'status', v.status, 'rank', v.rank, 'plannedItems', v.items, 'estimatedSeconds', v.estimated_seconds, 'version', v.version, 'position', v.position,
+            'parentReviewId', v.parent_review_id, 'interruptedSessionId', v.interrupted_session_id, 'budgetExceeded', v.budget_exceeded, 'endReason', v.end_reason,
+            'budgetSeconds', v.budget_seconds, 'startedAt', ${iso('v.started_at')}, 'completedAt', ${iso('v.completed_at')}) ORDER BY v.rank, v.started_at, v.id)
           FROM reviews v WHERE v.plan_id = r.id), '[]'::jsonb)) AS record
       FROM review_plans r WHERE r.account_id = $1 ORDER BY r.plan_day, r.version`),
   }),
   category({
+    id: 'review_budgets', producer: 'review/budget (F14, V03)',
+    description: 'Il tempo di review di ogni giorno e le sue prenotazioni per progetto.',
+    fields: [['budgetDay', 'giorno'], ['budgetSeconds', 'budget'], ['reservedSeconds', 'tempo prenotato'], ['reservations', 'prenotazioni con progetto, secondi e data']],
+    records: jsonRecords(`SELECT jsonb_build_object('budgetDay', b.budget_day, 'budgetSeconds', b.budget_seconds, 'reservedSeconds', b.reserved_seconds,
+        'reservations', COALESCE((SELECT jsonb_agg(jsonb_build_object('projectId', x.project_id, 'seconds', x.seconds, 'reservedAt', ${iso('x.reserved_at')}) ORDER BY x.reserved_at, x.id)
+          FROM review_budget_reservations x WHERE x.budget_id = b.id), '[]'::jsonb)) AS record
+      FROM learner_review_budgets b WHERE b.account_id = $1 ORDER BY b.budget_day`),
+  }),
+  category({
     id: 'review_reentries', producer: 'review (V07, V09)',
-    description: 'I tuoi rientri dopo una pausa: l\'attività di riferimento, il giorno del piano e la distribuzione delle review residue.',
-    fields: [['eventId', 'identificativo del rientro'], ['referenceProjectId', 'progetto di riferimento'], ['occurredAt', 'data'], ['planDay', 'giorno del piano'], ['distributions', 'review distribuite nei giorni seguenti']],
+    description: 'I tuoi rientri dopo una pausa: l\'attività di riferimento, il giorno del piano, i campioni chiesti e la distribuzione delle review residue nei giorni seguenti.',
+    fields: [['eventId', 'identificativo del rientro'], ['referenceProjectId', 'progetto di riferimento'], ['occurredAt', 'data'], ['planDay', 'giorno del piano'], ['samples', 'campioni chiesti a Esercizi'], ['distributions', 'review distribuite nei giorni seguenti, con le voci per target']],
     records: jsonRecords(`SELECT jsonb_build_object('eventId', r.id, 'referenceActivityId', r.reference_activity_id, 'referenceActivityAt', ${iso('r.reference_activity_at')},
         'referenceProjectId', r.reference_project_id, 'referenceNodeId', r.reference_node_id, 'occurredAt', ${iso('r.occurred_at')}, 'planId', r.plan_id, 'planDay', r.plan_day,
-        'distributions', COALESCE((SELECT jsonb_agg(to_jsonb(d) - 'account_id') FROM review_reentry_distributions d WHERE d.reentry_id = r.id), '[]'::jsonb)) AS record
+        'samples', COALESCE((SELECT jsonb_agg(jsonb_build_object('projectId', s.project_id, 'targetId', s.target_id, 'targetRevision', s.target_revision, 'level', s.level,
+            'requestedAt', ${iso('s.requested_at')}) ORDER BY s.project_id, s.target_id) FROM review_reentry_preparations s WHERE s.reentry_id = r.id), '[]'::jsonb),
+        'distributions', COALESCE((SELECT jsonb_agg((to_jsonb(d) - 'account_id' - 'facts_published_at') || jsonb_build_object('items',
+            COALESCE((SELECT jsonb_agg(to_jsonb(i) - 'distribution_id' ORDER BY i.plan_day, i.rank) FROM review_reentry_distribution_items i WHERE i.distribution_id = d.id), '[]'::jsonb))
+          ORDER BY d.version) FROM review_reentry_distributions d WHERE d.reentry_id = r.id), '[]'::jsonb)) AS record
       FROM review_reentries r WHERE r.account_id = $1 ORDER BY r.occurred_at, r.id`),
   }),
   category({
     id: 'memory_snapshots', producer: 'review/FSRS (V01, V02)',
-    description: 'Lo storico della tua memoria per target (FSRS): ogni istantanea con l\'evento che l\'ha prodotta e la politica applicata.',
-    fields: [['projectId', 'progetto'], ['eventId', 'evento che ha prodotto l\'istantanea'], ['eventSeq', 'posizione nello storico del progetto'], ['exerciseId', 'esercizio'], ['targetId', 'target'], ['targetRevision', 'revisione'], ['memory', 'stato FSRS'], ['policy', 'politica']],
+    description: 'Lo storico della tua memoria per target (FSRS): ogni istantanea con l\'evento che l\'ha prodotta e la politica applicata (la sua configurazione completa è in `data/review_policies.json`).',
+    fields: [['projectId', 'progetto'], ['eventId', 'evento che ha prodotto l\'istantanea'], ['eventSeq', 'posizione nello storico del progetto'], ['exerciseId', 'esercizio'], ['targetId', 'target'], ['targetRevision', 'revisione'], ['memory', 'stato FSRS'], ['policy', 'politica (versione, libreria, algoritmo, regola del richiamo)']],
     records: jsonRecords(`SELECT jsonb_build_object('projectId', m.project_id, 'eventId', m.event_id, 'eventSeq', m.event_seq, 'exerciseId', m.exercise_id,
         'targetId', m.target_id, 'targetRevision', m.target_revision, 'memory', m.memory, 'policy', m.policy - 'configuration', 'learning', m.learning) AS record
       FROM memory_snapshots m WHERE m.project_id IN (${ACCOUNT_PROJECTS}) ORDER BY m.project_id, m.event_seq, m.target_id`),
+  }),
+  category({
+    id: 'review_policies', producer: 'review/FSRS (V01, V02, V13)',
+    description: 'Le politiche di pianificazione citate dalle tue istantanee di memoria, una volta ciascuna, con la configurazione completa (pesi, ritenzione desiderata, passi).',
+    fields: [['schedulerPolicyVersion', 'versione della politica'], ['libraryVersion', 'versione della libreria FSRS'], ['algorithm', 'algoritmo'], ['recallRuleVersion', 'regola del richiamo'], ['configuration', 'configurazione completa, con `weights`']],
+    records: jsonRecords(`SELECT DISTINCT m.policy AS record FROM memory_snapshots m WHERE m.project_id IN (${ACCOUNT_PROJECTS}) ORDER BY m.policy`),
   }),
   category({
     id: 'elo_history', producer: 'esercizi/Elo (E02, E05, E16)',

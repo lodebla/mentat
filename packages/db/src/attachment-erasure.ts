@@ -12,8 +12,12 @@ import { deleteUnreferencedContents, lockAccountContents, recordDeletion } from 
 
 const DAY_MS = 86_400_000;
 
-/** One attachment, in its own transaction under the project lock (a restore and an erasure never interleave). False when there was nothing to do: not archived any more, or not expired. */
-async function eraseAttachment(pool: Pool, input: { projectId: string; attachmentId: string; now: Date; cutoff: Date }): Promise<boolean> {
+/**
+ * One attachment, in its own transaction under the project lock (a restore and an erasure never interleave). False when there was nothing
+ * to do: not archived any more, or not expired. `cutoff: null` (F24, `mentat restore`): the register says the attachment was erased, so it
+ * goes whatever its state in the restored dump, unless it is already deleted.
+ */
+async function eraseAttachment(pool: Pool, input: { projectId: string; attachmentId: string; now: Date; cutoff: Date | null }): Promise<boolean> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -27,7 +31,10 @@ async function eraseAttachment(pool: Pool, input: { projectId: string; attachmen
     await client.query('SELECT 1 FROM projects WHERE id = $1 FOR UPDATE', [input.projectId]);
     const row = (await client.query<{ account_id: string; name: string; status: string; archived_at: Date | null }>(
       'SELECT account_id, name, status, archived_at FROM project_attachments WHERE id = $1 AND project_id = $2 FOR UPDATE', [input.attachmentId, input.projectId])).rows[0];
-    if (!row || row.status !== 'archived' || !row.archived_at || row.archived_at >= input.cutoff) {
+    const due = input.cutoff === null
+      ? row?.status !== 'deleted'
+      : row?.status === 'archived' && !!row.archived_at && row.archived_at < input.cutoff;
+    if (!row || !due) {
       await client.query('ROLLBACK');
       return false;
     }
@@ -90,4 +97,10 @@ export async function eraseExpiredAttachments(pool: Pool, input: { now: Date; re
     if (await eraseAttachment(pool, { projectId: row.project_id, attachmentId: row.id, now: input.now, cutoff })) erased.push(row.id);
   }
   return { erased };
+}
+
+/** F24, `mentat restore`: an attachment the deletion register names is erased again in the restored data, if it is there and not yet deleted. */
+export async function eraseRegisteredAttachment(pool: Pool, input: { attachmentId: string; now: Date }): Promise<boolean> {
+  const row = (await pool.query<{ project_id: string }>('SELECT project_id FROM project_attachments WHERE id = $1', [input.attachmentId])).rows[0];
+  return row ? eraseAttachment(pool, { projectId: row.project_id, attachmentId: input.attachmentId, now: input.now, cutoff: null }) : false;
 }

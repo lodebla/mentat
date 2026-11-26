@@ -1,0 +1,100 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
+import { Client, type PoolClient } from 'pg';
+
+/**
+ * The schema of this build (F24): the SQL migrations shipped with it, applied in order and recorded in `mentat_schema_migrations`.
+ * `pnpm db:migrate` and `mentat update` apply them under the same advisory lock; web and worker compare the recorded names with this
+ * build's before serving: an older schema makes them wait for the update, a newer one (a database migrated by a later version) is fatal.
+ */
+const migrationDirectory = resolve(fileURLToPath(new URL('../migrations/', import.meta.url)));
+
+/** The key of the advisory lock that serializes every migration run (`pnpm db:migrate` and `mentat update`). */
+export const MIGRATION_ADVISORY_LOCK = 475839102;
+
+export type SchemaState =
+  | { readonly kind: 'current' }
+  | { readonly kind: 'older'; readonly missing: readonly string[] }
+  | { readonly kind: 'newer'; readonly unknown: readonly string[] };
+
+/** The migrations of this build, in the order they apply. */
+export function knownMigrations(): string[] {
+  return readdirSync(migrationDirectory).filter((file) => file.endsWith('.sql')).sort();
+}
+
+type Queryable = Pick<PoolClient, 'query'>;
+
+/** The migrations recorded in the database; none when it was never migrated. */
+export async function appliedMigrations(client: Queryable): Promise<string[]> {
+  const table = await client.query<{ present: boolean }>("SELECT to_regclass('public.mentat_schema_migrations') IS NOT NULL AS present");
+  if (!table.rows[0]?.present) return [];
+  return (await client.query<{ name: string }>('SELECT name FROM mentat_schema_migrations ORDER BY name')).rows.map(({ name }) => name);
+}
+
+/** Compares a set of applied migrations with this build's: a name this build does not know means a newer schema. */
+export function compareSchema(applied: readonly string[], known: readonly string[] = knownMigrations()): SchemaState {
+  const knownSet = new Set(known);
+  const appliedSet = new Set(applied);
+  const unknown = applied.filter((name) => !knownSet.has(name));
+  if (unknown.length > 0) return { kind: 'newer', unknown };
+  const missing = known.filter((name) => !appliedSet.has(name));
+  return missing.length > 0 ? { kind: 'older', missing } : { kind: 'current' };
+}
+
+export async function readSchemaState(client: Queryable): Promise<SchemaState> {
+  return compareSchema(await appliedMigrations(client));
+}
+
+/**
+ * Applies the missing migrations in the caller's transaction, which MUST hold `pg_advisory_xact_lock(MIGRATION_ADVISORY_LOCK)`.
+ * Returns the names applied.
+ */
+export async function applyMigrations(client: Queryable, now: Date): Promise<string[]> {
+  await client.query(`
+    CREATE TABLE IF NOT EXISTS mentat_schema_migrations (
+      name text PRIMARY KEY,
+      applied_at timestamptz NOT NULL
+    )
+  `);
+  const applied: string[] = [];
+  for (const name of knownMigrations()) {
+    const present = await client.query('SELECT 1 FROM mentat_schema_migrations WHERE name = $1', [name]);
+    if (present.rowCount !== 0) continue;
+    await client.query(readFileSync(resolve(migrationDirectory, name), 'utf8'));
+    await client.query('INSERT INTO mentat_schema_migrations (name, applied_at) VALUES ($1, $2)', [name, now]);
+    applied.push(name);
+  }
+  return applied;
+}
+
+/** A newer schema than this build's: the process must not serve it (fatal at start). */
+export class IncompatibleSchemaError extends Error {}
+
+/**
+ * Before a web or worker process serves: waits while the schema is older than this build's (the update service has not run yet, or is
+ * running) and fails with `IncompatibleSchemaError` when it is newer. Checked on a connection of its own, closed before returning.
+ */
+export async function waitForCompatibleSchema(connectionString: string, input: { readonly process: string; readonly pollMilliseconds?: number }): Promise<void> {
+  let announced = false;
+  while (true) {
+    const client = new Client({ connectionString, application_name: `mentat-${input.process}-schema-check` });
+    let state: SchemaState;
+    try {
+      await client.connect();
+      state = await readSchemaState(client);
+    } finally {
+      await client.end().catch(() => undefined);
+    }
+    if (state.kind === 'current') return;
+    if (state.kind === 'newer') {
+      throw new IncompatibleSchemaError(`The database schema is newer than this build (${state.unknown.join(', ')}): the ${input.process} does not serve it. Run the version that migrated it, or go back with \`mentat restore\` of the dump taken before the update.`);
+    }
+    if (!announced) {
+      console.log(`The database schema is older than this build (${state.missing.length} migrations missing): the ${input.process} waits for \`mentat update\`.`);
+      announced = true;
+    }
+    await delay(input.pollMilliseconds ?? 1_000);
+  }
+}
