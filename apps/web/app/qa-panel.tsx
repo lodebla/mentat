@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { PROVIDER_SIMULATION_OUTCOMES, type ArmedProviderSimulations, type ProjectEvent, type ProjectSnapshot, type ProviderSimulationOutcome, type TesterOperationsView, type TutorTrace, type TutorTraceStep } from '@mentat/contract';
+import { PROVIDER_SIMULATION_OUTCOMES, type ArmedProviderSimulations, type ProjectEvent, type ProjectSnapshot, type ProviderSimulationOutcome, type TestClock, type TestProjectResetReceipt, type TesterOperationsView, type TutorTrace, type TutorTraceStep } from '@mentat/contract';
 import { newCommandId, observeCommands, type MentatClient } from '@mentat/sdk';
 import {
-  QA_FIELDS, QA_ID_FIELDS, QA_LOG_LIMIT, armedUntilText, commandEntry, factEntry, operationsEntries, panelValues, resyncEntry, screenOf, simulationEntry, simulationScopeText, simulationsCancelledEntry, valueText, type QaEntry,
+  QA_FIELDS, QA_ID_FIELDS, QA_LOG_LIMIT, armedUntilText, commandEntry, factEntry, operationsEntries, panelValues, resetEntry, resetReportText, resyncEntry, screenOf, simulationEntry, simulationScopeText, simulationsCancelledEntry,
+  testClockEntry, valueText, type QaEntry,
 } from './qa-log';
 
 /** An entry with its arrival number: a stable key, so a full log does not rewrite (and re-announce) every row when the oldest leaves. */
@@ -111,6 +112,13 @@ export function QaSurface({ log, client, snapshots, dialogProjectId, simulations
   const [simulationStatus, setSimulationStatus] = useState('');
   const [armed, setArmed] = useState<{ projectId: string; view: ArmedProviderSimulations } | null>(null);
   const [copied, setCopied] = useState('');
+  // I23: the test clock of a test account, the advance being typed, and the reset of the project on screen (asked, then confirmed).
+  const [testClock, setTestClock] = useState<TestClock | null>(null);
+  const [advanceDays, setAdvanceDays] = useState('');
+  const [clockStatus, setClockStatus] = useState('');
+  const [resetAsked, setResetAsked] = useState(false);
+  const [resetReport, setResetReport] = useState<TestProjectResetReceipt | null>(null);
+  const [resetStatus, setResetStatus] = useState('');
   const announcement = useRef<number>(undefined);
   useEffect(() => {
     const read = () => setHash(window.location.hash);
@@ -122,6 +130,12 @@ export function QaSurface({ log, client, snapshots, dialogProjectId, simulations
     const pending = announcement;
     return () => window.clearTimeout(pending.current);
   }, []);
+  useEffect(() => {
+    if (!simulations) return;
+    let current = true;
+    void client.getTestClock().then((value) => { if (current) setTestClock(value); }).catch(() => undefined);
+    return () => { current = false; };
+  }, [client, simulations]);
   const screen = screenOf(hash, new Set(snapshots.keys()), dialogProjectId);
   const projectId = screen.kind === 'today' ? null : screen.projectId;
   const revision = projectId ? log.state.revisions.get(projectId) ?? 0 : 0;
@@ -160,7 +174,7 @@ export function QaSurface({ log, client, snapshots, dialogProjectId, simulations
   const values = panelValues(
     screen,
     projectId ? snapshots.get(projectId) : undefined,
-    { seq: projectId ? log.state.seq.get(projectId) : undefined, commandId: projectId ? log.state.commands.get(projectId) : undefined },
+    { seq: projectId ? log.state.seq.get(projectId) : undefined, commandId: projectId ? log.state.commands.get(projectId) : undefined, testClock: simulations ? testClock ?? undefined : undefined },
     operations && operations.projectId === projectId ? operations.view : null,
   );
 
@@ -210,6 +224,36 @@ export function QaSurface({ log, client, snapshots, dialogProjectId, simulations
     }
   }
   const shownArmed = armed && armed.projectId === projectId ? armed.view.armed : [];
+  async function advanceClock() {
+    const days = Number(advanceDays);
+    if (!Number.isInteger(days) || days < 1 || days > 400) {
+      setClockStatus('Scrivi un numero intero di giorni fra 1 e 400.');
+      return;
+    }
+    setClockStatus('');
+    try {
+      const receipt = await client.advanceTestClock({ commandId: newCommandId(), days });
+      logSimulation(testClockEntry(receipt));
+      setTestClock({ offsetDays: receipt.offsetDays, now: receipt.now });
+      setAdvanceDays('');
+      setClockStatus(`Orologio di prova avanzato di ${days} giorni: ora +${receipt.offsetDays} giorni. Scadenze e piano di oggi seguono questo orologio.`);
+    } catch {
+      setClockStatus('Avanzamento rifiutato dal server.');
+    }
+  }
+  async function resetProject() {
+    if (!projectId) return;
+    setResetAsked(false);
+    setResetStatus('');
+    try {
+      const receipt = await client.resetTestProject({ commandId: newCommandId(), projectId });
+      logSimulation(resetEntry(receipt));
+      setResetReport(receipt);
+    } catch {
+      setResetStatus('Azzeramento rifiutato dal server.');
+    }
+  }
+  const shownReset = resetReport && resetReport.projectId === projectId ? resetReport : null;
 
   return <>
     <section aria-label="Diagnostica della schermata" data-testid="qa-panel">
@@ -267,6 +311,27 @@ export function QaSurface({ log, client, snapshots, dialogProjectId, simulations
         {shownArmed.map((entry) => <li key={entry.simulationId}>{SIMULATION_LABELS[entry.outcome]} ({entry.role === 'tutor' ? 'Tutor' : 'Reviewer'}), invocazioni rimaste {entry.remaining}, {armedUntilText(entry.expiresAt)}</li>)}
       </ul>
       {shownArmed.length > 0 && <button type="button" data-testid="qa-simulations-cancel" onClick={() => void cancelSimulations()}>Annulla le simulazioni armate</button>}
+    </section>}
+    {simulations && <section aria-label="Orologio di prova" data-testid="qa-test-clock">
+      <h3>Orologio di prova</h3>
+      <p>Sposta in avanti il tempo dello studio di questo account di prova (scadenze, piano di oggi, finestre di ritenzione, rientro). L’istanza e gli altri account restano sull’orologio vero; l’orologio di prova non torna indietro.</p>
+      <label>Giorni da avanzare{' '}
+        <input type="number" inputMode="numeric" min={1} max={400} step={1} data-testid="qa-advance-days" value={advanceDays} onChange={(event) => setAdvanceDays(event.target.value)} />
+      </label>
+      <button type="button" data-testid="qa-advance-clock" onClick={() => void advanceClock()}>Avanza l’orologio</button>
+      <p role="status" data-testid="qa-advance-status">{clockStatus}</p>
+    </section>}
+    {simulations && projectId && <section aria-label="Azzeramento del progetto" data-testid="qa-reset">
+      <h3>Azzeramento del progetto</h3>
+      <p>Riporta il progetto alla roadmap approvata per ripetere un percorso: rimuove esercizi, evidenze, sessioni, conversazione, memoria, piani di review ed Elo; restano progetto, obiettivo, performance, roadmap e repository. Nessun altro progetto o account cambia.</p>
+      <button type="button" data-testid="qa-reset-project" aria-expanded={resetAsked} onClick={() => { setResetAsked(true); setResetStatus(''); }}>Azzera il progetto</button>
+      {resetAsked && <>
+        <p>Confermi l’azzeramento? I dati rimossi non tornano.</p>
+        <button type="button" data-testid="qa-reset-confirm" onClick={() => void resetProject()}>Conferma l’azzeramento</button>
+        <button type="button" data-testid="qa-reset-cancel" onClick={() => setResetAsked(false)}>Annulla</button>
+      </>}
+      <p role="status" data-testid="qa-reset-status">{resetStatus}</p>
+      {shownReset && <p data-testid="qa-reset-report">{resetReportText(shownReset)} Lo studio aperto mostra ancora lo stato precedente finché non lo riapri o ricarichi la pagina.</p>}
     </section>}
   </>;
 }

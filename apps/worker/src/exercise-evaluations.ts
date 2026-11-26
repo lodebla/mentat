@@ -17,6 +17,7 @@ import {
   type ProviderObservation,
 } from '@mentat/engine';
 import {
+  accountNow,
   acquireEvaluationLease,
   claimWorkForQueue,
   commitEvaluation,
@@ -161,11 +162,12 @@ function isOpenItem(item: unknown): item is OpenExerciseItem {
 }
 
 async function finishWith(input: ExerciseEvaluationWorkerInput, job: EvaluationJob, outcome: EvaluationResult | EvaluationFailureReason): Promise<void> {
-  const now = input.now();
   if (typeof outcome === 'string') {
-    await failEvaluation(input.database.pool, job.lease, outcome, now);
+    await failEvaluation(input.database.pool, job.lease, outcome, input.now());
     return;
   }
+  // I23: the evidence, the memory and the plan are the learner's: they take the time of the account (its test clock, if it has one).
+  const now = await accountNow(input.database.pool, job.lease.accountId, input.now());
   // V09: the commit also distributes the other reviews of a return's graded sample; its facts follow, after the return's own. A failure
   // here loses nothing: the next read of the plan publishes them.
   const committed = await commitEvaluation(input.database.pool, job, outcome, now, reviewPlanSettings());

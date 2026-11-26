@@ -1,4 +1,5 @@
 import { ensureReviewPlan, readReviewPlanView } from '@mentat/db';
+import { learnerNow } from '../../../src/lib/account-clock';
 import { authenticatedSession } from '../../../src/lib/auth';
 import { errorResponse, jsonResponse } from '../../../src/lib/http';
 import { reviewPlanSettings } from '../../../../../packages/instance/src/review-settings';
@@ -16,7 +17,7 @@ export async function GET(request: Request): Promise<Response> {
   const session = await authenticatedSession(runtimeState, request);
   if (!session) return errorResponse('unauthorized', 'Sign in to continue.', 401);
   const pool = runtimeState.database.pool;
-  const now = runtimeState.clock.now();
+  const now = await learnerNow(runtimeState, session.accountId);
   await ensureReviewPlan(pool, { accountId: session.accountId, now, settings: reviewPlanSettings() });
   return jsonResponse(await readReviewPlanView(pool, session.accountId, now));
 }

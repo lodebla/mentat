@@ -2,6 +2,7 @@ import { Value } from '@sinclair/typebox/value';
 import type { Static, TSchema } from '@sinclair/typebox';
 import type { CommandOutcome } from '@mentat/db';
 import { scoreClosedAnswer } from '@mentat/engine';
+import { learnerNow } from './account-clock';
 import { authenticatedSession } from './auth';
 import { errorResponse, jsonResponse, readJson } from './http';
 import { enqueueWork, getRuntime, type WebRuntime } from './runtime';
@@ -38,7 +39,7 @@ export async function handleAssessmentCommand<S extends TSchema>(
 
   let outcome: CommandOutcome;
   try {
-    outcome = await execute({ runtime, accountId: session.accountId, projectId, input: body, now: runtime.clock.now() });
+    outcome = await execute({ runtime, accountId: session.accountId, projectId, input: body, now: await learnerNow(runtime, session.accountId) });
   } catch (error) {
     console.error('Assessment command failed:', error);
     return errorResponse('command_not_accepted', 'The command could not be accepted.', 503);
