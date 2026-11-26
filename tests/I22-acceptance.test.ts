@@ -142,7 +142,11 @@ async function getJson<T>(path: string): Promise<T> {
   return await response.json() as T;
 }
 
-const reading = () => getJson<Record<string, unknown>>(`/api/projects/${projectId}/progress-reading?${PERIOD}`);
+/** The personal reading of the fixed period, without `calculatedAt`, the instant of the request. */
+const reading = async () => Object.fromEntries(Object.entries(await getJson<Record<string, unknown>>(`/api/projects/${projectId}/progress-reading?${PERIOD}`))
+  .filter(([key]) => key !== 'calculatedAt'));
+/** Without what the reading declares current rather than of the period: mastery and FSRS estimate now, which later evidence moves. */
+const ofPeriod = (value: Record<string, unknown>) => Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'currentMastery' && key !== 'fsrs'));
 const trace = () => getJson<Trace>(`/api/projects/${projectId}/tester/trace?sessionId=${sessionId}`);
 const operations = () => getJson<Operations>(`/api/projects/${projectId}/tester/operations`);
 const lastSeq = async () => Math.max(0, ...((await ada.client.getProjectEventHistory(projectId, undefined, 1)).events as unknown as { seq: number }[]).map(({ seq }) => seq));
@@ -238,20 +242,6 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
     await ada.client.saveTelemetryPreferences({ account: { quality: false, content: true } });
     await admin.client.updateAccount(ada.accountId, { testerViewEnabled: true });
     await ada.client.setTesterView({ active: true });
-
-    ({ projectId } = await ada.client.createProject({ commandId: newCommandId(), topic: 'Join', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } }));
-    await expect.poll(async () => (await ada.client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
-    await ada.client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
-    await ada.client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
-    await expect.poll(async () => (await ada.client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
-    await ada.client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await ada.client.getProject(projectId)).roadmap!.version! });
-    const preparations = [];
-    for (const targetId of ['t1', 't2', 't2']) preparations.push(await ada.client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 2 }));
-    await expect.poll(async () => {
-      const snapshot = await ada.client.getProject(projectId);
-      return preparations.every(({ workId }) => snapshot.exercisePreparations?.find((entry) => entry.workId === workId)?.status === 'admitted');
-    }, { timeout: 180_000 }).toBe(true);
-    sessionId = (await ada.client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
   }, 420_000);
 
   afterAll(async () => {
@@ -260,8 +250,23 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
     collector.close();
   });
 
-  // The history of day 0 and its readings at day 60, shared by both tests: each of them then starts from its own day.
-  beforeAll(async () => {
+  // Polls cannot run in a hook (ESLint): the project, the history of day 0 and its readings at day 60 are prepared by a first test; each of the next two
+  // tests then starts from its own day, so either can fail without the other.
+  it('prepara: progetto, storico del giorno 0 e letture del giorno 60', async () => {
+    ({ projectId } = await ada.client.createProject({ commandId: newCommandId(), topic: 'Join', goal: { expectedKnowledge: 'Join', expectedCapabilities: 'Query' } }));
+    await expect.poll(async () => (await ada.client.getProject(projectId)).status, { timeout: 30_000 }).toBe('ready');
+    await ada.client.confirmPerformances(projectId, { commandId: newCommandId(), expectedVersion: 0, performances: [{ id: performanceId, statement: 'Scrivere query' }] });
+    await ada.client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
+    await expect.poll(async () => (await ada.client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
+    await ada.client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await ada.client.getProject(projectId)).roadmap!.version! });
+    const preparations: Awaited<ReturnType<MentatClient['prepareExercise']>>[] = [];
+    for (const targetId of ['t1', 't2', 't2']) preparations.push(await ada.client.prepareExercise(projectId, { commandId: newCommandId(), targetId, level: 2 }));
+    await expect.poll(async () => {
+      const snapshot = await ada.client.getProject(projectId);
+      return preparations.every(({ workId }) => snapshot.exercisePreparations?.find((entry) => entry.workId === workId)?.status === 'admitted');
+    }, { timeout: 180_000 }).toBe(true);
+    sessionId = (await ada.client.activateSession(projectId, { commandId: newCommandId(), expectedActivationVersion: 0, nodeId: 'joins' })).refs.sessionId!;
+
     // Day 0: Tutor turns (trace with prompt, tool call and raw output), one completion and one open answer (Elo and memory).
     await say('Come unisco ordini e clienti?');
     await answer((await ada.client.administerExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 })).refs.exerciseId!, 'completion');
@@ -301,7 +306,7 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
     memoryAtSeqBefore = await getJson(`/api/projects/${projectId}/memory?atSeq=${seqBefore}`);
     exportBefore = await exportData();
     for (const id of PEDAGOGICAL) expect(exportBefore.category(id).records.length, id).toBeGreaterThan(0);
-  }, 420_000);
+  }, 900_000);
 
   it('oltre 90 giorni la scadenza tecnica toglie tracce e registro, non evidenze, concessioni, piani, istantanee, Elo e metriche', async () => {
     // Day 91 and one hour: API and worker restart under the injected clock; the worker applies the expiry at start.
@@ -364,6 +369,7 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
     const applied = (await ada.client.getTesterElo(projectId)).administrations.find((entry) => entry.exerciseId === exerciseId)!;
     expect(applied.state).toBe('applied');
     const memoryApplied = await memoryHistory();
+    const readingApplied = await reading();
     const evidencesApplied = (await exportData()).category('evidences').records.filter((record) => JSON.stringify(record).includes(exerciseId));
     expect(evidencesApplied.length).toBeGreaterThan(0);
 
@@ -372,10 +378,11 @@ describe('I22 acceptance: lo storico pedagogico resta intatto oltre la scadenza 
     await expect.poll(async () => (await cycles()).every(({ technicalDetails }) => technicalDetails === 'expired'), { timeout: 60_000 }).toBe(true);
     expect((await ada.client.getTesterElo(projectId)).administrations.find((entry) => entry.exerciseId === exerciseId)).toEqual(applied);
     expect(await memoryHistory()).toEqual(memoryApplied);
+    expect(await reading()).toEqual(readingApplied);
     expect((await exportData()).category('evidences').records.filter((record) => JSON.stringify(record).includes(exerciseId))).toEqual(evidencesApplied);
     expect((await ada.client.getExercise(projectId, exerciseId)).phase).toBe('evaluated');
-    // The facts of the first period are still the same as on day 60.
-    expect(await reading()).toEqual(readingBefore);
+    // The facts of the first period are still the same as on day 60; only the current mastery and FSRS estimate follow the evidence of day 182.
+    expect(ofPeriod(await reading())).toEqual(ofPeriod(readingBefore));
     expect((await ada.client.getTesterElo(projectId)).administrations.filter(({ exerciseId: id }) => id !== exerciseId)).toEqual(eloBefore.administrations);
   }, 900_000);
 });
