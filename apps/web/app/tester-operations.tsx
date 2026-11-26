@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import type { OperationsLatency, OperationsTechnicalProblem, ProjectSnapshot, TesterOperationsView } from '@mentat/contract';
+import type { OperationsLatency, OperationsTechnicalProblem, ProjectSnapshot, TechnicalDetails, TesterOperationsView } from '@mentat/contract';
 import type { MentatClient } from '@mentat/sdk';
 
 const phaseText: Record<OperationsLatency['phase'], string> = {
@@ -25,6 +25,10 @@ const invocationText: Record<string, string> = {
 /** Rounding is presentation only: the API carries the measured milliseconds. */
 const seconds = (value: number | null) => value === null ? 'nessuna osservazione' : `${(value / 1000).toLocaleString('it-IT', { maximumFractionDigits: 1 })} s`;
 const time = (value: string | null) => value === null ? 'non ancora' : new Date(value).toLocaleString('it-IT');
+/** I22: technical details expired with the technical logs are said to be unavailable, never shown as empty. */
+const technicalText: Record<TechnicalDetails, string> = {
+  available: 'disponibili', expired: 'registro tecnico non disponibile: scaduto dopo 90 giorni', none: 'nessun registro tecnico: nessuna invocazione del modello',
+};
 
 /**
  * I12: the operations of the project as its owner reads them in the tester view: waits with median, p95 and sample size, provider refusals, jobs,
@@ -68,11 +72,12 @@ export function TesterOperations({ snapshot, client }: { snapshot: ProjectSnapsh
       </li>)}
     </ul>}
     {view.jobs.length > 0 && <table aria-label="Lavori">
-      <thead><tr><th>Lavoro</th><th>Tipo</th><th>Priorità e posto</th><th>Tentativo</th><th>Avvio</th><th>Fine</th><th>Esito</th><th>Motivo d’interruzione</th></tr></thead>
+      <thead><tr><th>Lavoro</th><th>Tipo</th><th>Priorità e posto</th><th>Tentativo</th><th>Avvio</th><th>Fine</th><th>Esito</th><th>Motivo d’interruzione</th><th>Dettagli tecnici</th></tr></thead>
       <tbody>{view.jobs.map((job) => <tr key={`${job.workId}:${job.startedAt}`} data-testid={`operations-job-${job.workId}`}>
         <td><code>{job.workId}</code></td><td>{job.type}</td>
         <td>{job.slot === 'interactive' ? 'interattivo' : 'in background'}{job.slotNumber === null ? '' : `, posto ${job.slotNumber}`}</td>
         <td>{job.attempt}</td><td>{time(job.startedAt)}</td><td>{time(job.finishedAt)}</td><td>{job.outcome}</td><td>{job.interruptionReason ?? 'nessuno'}</td>
+        <td data-testid={`operations-job-details-${job.workId}`}>{technicalText[job.technicalDetails]}</td>
       </tr>)}</tbody>
     </table>}
     {view.administrations.length > 0 && <ul aria-label="Cicli di valutazione per somministrazione">
@@ -81,6 +86,7 @@ export function TesterOperations({ snapshot, client }: { snapshot: ProjectSnapsh
         <ol>{administration.cycles.map((cycle) => <li key={cycle.cycleId}>
           Ciclo <code>{cycle.cycleId}</code>, {cycle.status}{cycle.failureReason ? ` (${cycle.failureReason})` : ''}: {cycle.invocations.length === 0 ? 'nessuna invocazione'
             : cycle.invocations.map((invocation) => `${invocationText[invocation.status] ?? invocation.status}${invocation.unavailability ? ` (${invocation.unavailability})` : ''}`).join(', ')}.
+          {cycle.technicalDetails === 'expired' ? ` Dettagli tecnici: ${technicalText.expired}.` : ''}
         </li>)}</ol>
       </li>)}
     </ul>}
@@ -88,7 +94,7 @@ export function TesterOperations({ snapshot, client }: { snapshot: ProjectSnapsh
       {view.turns.filter((turn) => turn.corrections.length > 0 || turn.continuitySummaryMissing).map((turn) => <li key={turn.turnId} data-testid={`operations-turn-${turn.turnId}`}>
         Turno <code>{turn.turnId}</code>: {turn.corrections.length} {turn.corrections.length === 1 ? 'correzione' : 'correzioni'}
         {turn.corrections.length > 0 && <> ({turn.corrections.map((correction) => `${correction.reason}, modello ${correction.modelConfigId}`).join('; ')})</>}
-        {turn.continuitySummaryMissing ? '; riassunto di continuità mancante' : ''}.
+        {turn.continuitySummaryMissing ? '; riassunto di continuità mancante' : ''}{turn.technicalDetails === 'expired' ? `; ${technicalText.expired}` : ''}.
       </li>)}
     </ul>}
     {view.artifactChecks.length > 0 && <ul aria-label="Controlli degli artefatti">

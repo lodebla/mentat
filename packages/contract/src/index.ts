@@ -1070,6 +1070,14 @@ export const OperationsLatencySchema = Type.Object({
   sampleSize: Type.Integer({ minimum: 0 }),
 }, { additionalProperties: false });
 
+/**
+ * I22: whether the technical content of a job, turn or evaluation cycle (raw outputs, the Tutor's trace, provider error texts) is still kept. It expires
+ * with the technical logs, 90 days after the entry concluded and its last invocation ended; its measurements and every pedagogical fact stay. `none`: a
+ * concluded entry that invoked no model, so there is no technical log to keep or to expire.
+ */
+export const TechnicalDetailsSchema = Type.Union([Type.Literal('available'), Type.Literal('expired'), Type.Literal('none')]);
+export type TechnicalDetails = Static<typeof TechnicalDetailsSchema>;
+
 /** One job: a worker execution of a work item, or a Tutor turn (run by the web process, with no worker slot number). */
 export const OperationsJobSchema = Type.Object({
   workId: UuidSchema,
@@ -1089,6 +1097,7 @@ export const OperationsJobSchema = Type.Object({
   interruptionReason: NullableCodeSchema,
   /** I21: the job took a QA simulation of a provider outcome; absent on real work. */
   simulated: Type.Optional(Type.Literal(true)),
+  technicalDetails: TechnicalDetailsSchema,
 }, { additionalProperties: false });
 
 export const OperationsInvocationSchema = Type.Object({
@@ -1113,6 +1122,7 @@ export const OperationsAdministrationSchema = Type.Object({
     startedAt: IsoDateTimeSchema,
     closedAt: NullableIsoSchema,
     invocations: Type.Array(OperationsInvocationSchema),
+    technicalDetails: TechnicalDetailsSchema,
   }, { additionalProperties: false })),
 }, { additionalProperties: false });
 
@@ -1128,6 +1138,7 @@ export const OperationsTurnSchema = Type.Object({
   continuitySummaryMissing: Type.Boolean(),
   /** I21: an invocation of the turn was a QA simulation; absent on real turns. */
   simulated: Type.Optional(Type.Literal(true)),
+  technicalDetails: TechnicalDetailsSchema,
 }, { additionalProperties: false });
 
 export const OperationsArtifactCheckSchema = Type.Object({
