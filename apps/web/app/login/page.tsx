@@ -12,6 +12,8 @@ export default function LoginPage() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [cancelCode, setCancelCode] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -33,7 +35,33 @@ export default function LoginPage() {
       await client.login({ identifier, password });
       window.location.assign('/');
     } catch (error) {
-      setMessage(error instanceof MentatApiError ? error.message : 'Impossibile accedere.');
+      // F23: a pending deletion blocks the login; the learner who asked can cancel it here with the same credentials.
+      const pendingDeletion = error instanceof MentatApiError && error.code === 'account_closing';
+      setClosing(pendingDeletion);
+      setMessage(pendingDeletion
+        ? 'La cancellazione di questo account è stata richiesta: l’accesso è bloccato. Puoi annullarla finché non è scaduto il periodo di attesa.'
+        : error instanceof MentatApiError ? error.message : 'Impossibile accedere.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // F23: the one-time code of the receipt always cancels the learner's own request (even when the login's limit is used up); without it the
+  // password is tried, under the login's limit.
+  async function cancelDeletion(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      await client.cancelAccountDeletion(cancelCode.trim() ? { identifier, cancelCode: cancelCode.trim() } : { identifier, password });
+      setClosing(false);
+      setCancelCode('');
+      setMessage('Cancellazione annullata: l’account è di nuovo attivo. Ora puoi accedere.');
+    } catch (error) {
+      setMessage(error instanceof MentatApiError && error.status === 409
+        ? 'Il periodo per annullare è scaduto: l’account viene cancellato.'
+        : error instanceof MentatApiError && error.status === 429
+          ? 'Troppi tentativi con la password: usa il codice di annullamento.'
+          : 'Non è stato possibile annullare la cancellazione: controlla l’email e il codice (o la password). Una cancellazione richiesta dall’amministratore la annulla solo l’amministratore.');
     } finally {
       setBusy(false);
     }
@@ -60,6 +88,12 @@ export default function LoginPage() {
         <label htmlFor="password">Password</label>
         <input id="password" name="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} required autoComplete="current-password" />
         <button type="submit" data-testid="login-submit" disabled={busy || !hydrated}>Accedi</button>
+      </form>
+      <form onSubmit={(event) => void cancelDeletion(event)}>
+        <p>Hai chiesto la cancellazione dell’account? Annullala con l’email qui sopra e il codice di annullamento ricevuto con la richiesta.</p>
+        <label htmlFor="cancel-code">Codice di annullamento</label>
+        <input id="cancel-code" name="cancelCode" value={cancelCode} onChange={(event) => setCancelCode(event.target.value)} autoComplete="off" />
+        <button type="submit" disabled={busy || !hydrated || !identifier || !(cancelCode.trim() || (closing && password))}>Annulla la cancellazione</button>
       </form>
       <p role="status" aria-live="polite">{message || (!hydrated ? 'Preparazione dell’accesso…' : '')}</p>
       {configuration?.emailEnabled && <p><a href="/forgot-password">Password dimenticata</a></p>}

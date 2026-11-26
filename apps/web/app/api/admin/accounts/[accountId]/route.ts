@@ -49,6 +49,11 @@ export async function PATCH(
       await client.query('ROLLBACK');
       return errorResponse('not_found', 'Account not found.', 404);
     }
+    // F23: a pending deletion owns the block of the account; only its cancellation lifts it.
+    if (input.active !== undefined && (await client.query('SELECT 1 FROM account_deletion_requests WHERE account_id = $1', [accountId])).rowCount) {
+      await client.query('ROLLBACK');
+      return errorResponse('account_closing', 'The deletion of this account is pending: cancel it to change its access.', 409);
+    }
 
     const isActive = account.deactivated_at === null;
     if (input.active !== undefined && input.active !== isActive) {

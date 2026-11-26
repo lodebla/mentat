@@ -2,6 +2,15 @@ import { Value } from '@sinclair/typebox/value';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import {
   InstanceCapabilitiesSchema,
+  AccountDeletionCancelledSchema,
+  AccountDeletionReceiptSchema,
+  type AccountDeletionReceipt,
+  AccountDeletionStatusSchema,
+  type AccountDeletionStatus,
+  CancelAccountDeletionSchema,
+  type CancelAccountDeletion,
+  RequestAccountDeletionSchema,
+  type RequestAccountDeletion,
   DataExportReceiptSchema,
   type DataExportReceipt,
   DataExportViewSchema,
@@ -1042,6 +1051,23 @@ export class MentatClient {
   /** F22: the account's latest export, or null. */
   async getDataExport(): Promise<DataExportView | null> {
     return this.request('/api/account/data-export', { method: 'GET' }, Type.Union([DataExportViewSchema, Type.Null()]));
+  }
+
+  /** F23 «Cancella l’account»: the grace period and the export proposed before deleting. */
+  async getAccountDeletion(): Promise<AccountDeletionStatus> {
+    return this.request('/api/account/deletion', { method: 'GET' }, AccountDeletionStatusSchema);
+  }
+
+  /** F23: blocks the account at once and deletes it after the grace period (or at once with `immediate`); 403 `incorrect_password`. */
+  async requestAccountDeletion(input: RequestAccountDeletion): Promise<AccountDeletionReceipt> {
+    if (!Value.Check(RequestAccountDeletionSchema, input)) throw new TypeError('Invalid request-account-deletion command.');
+    return this.request('/api/commands/request_account_deletion', { method: 'POST', body: JSON.stringify(input) }, AccountDeletionReceiptSchema);
+  }
+
+  /** F23: cancels the learner's own pending deletion with the credentials, without a session. */
+  async cancelAccountDeletion(input: CancelAccountDeletion): Promise<{ status: 'cancelled' }> {
+    if (!Value.Check(CancelAccountDeletionSchema, input)) throw new TypeError('Invalid cancel-account-deletion request.');
+    return this.request('/api/account/deletion/cancel', { method: 'POST', body: JSON.stringify(input) }, AccountDeletionCancelledSchema);
   }
 
   /** F22: the account's in-app notifications. */

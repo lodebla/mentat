@@ -2,7 +2,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
 import { PgBoss } from 'pg-boss';
 import { instanceClock } from '../../../packages/instance/src/clock';
-import { applyTechnicalRetention, createDatabase, eraseReturnPlan, eraseTargetedObject, secretRotationQueue } from '@mentat/db';
+import { applyTechnicalRetention, createDatabase, eraseReturnPlan, eraseTargetedObject, expireDeletionLog, readDeletionLog, secretRotationQueue } from '@mentat/db';
+import { readLimits } from '../../../packages/instance/src/limits';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { runModelsCommand } from './models';
 import { runReferenceCasesCommand } from './reference-cases';
@@ -29,9 +30,10 @@ async function createBootstrapToken(json: boolean): Promise<void> {
   assertSelfHosted();
   const database = createDatabase();
   try {
-    const accounts = await database.pool.query<{ count: number }>('SELECT count(*)::int AS count FROM accounts');
-    if ((accounts.rows[0]?.count ?? 0) > 0) {
-      throw new Error('Bootstrap is closed because an account already exists.');
+    // The first account, or a new administrator once the last one was deleted (F23): the instance keeps its configuration and keys.
+    const administrators = await database.pool.query('SELECT 1 FROM accounts WHERE is_admin LIMIT 1');
+    if (administrators.rowCount) {
+      throw new Error('Bootstrap is closed because an administrator account already exists.');
     }
 
     const code = randomBytes(32).toString('base64url');
@@ -217,6 +219,9 @@ async function setAccountActive(emailInput: string, active: boolean): Promise<vo
       );
       const account = result.rows[0];
       if (!account) throw new Error('Account not found.');
+      if ((await client.query('SELECT 1 FROM account_deletion_requests WHERE account_id = $1', [account.id])).rowCount) {
+        throw new Error('The deletion of this account is pending: cancel it to change its access.');
+      }
 
       if ((account.deactivated_at === null) !== active) {
         if (active) {
@@ -478,7 +483,21 @@ async function main(): Promise<void> {
   if (command === 'retention' && args.length === 1 && args[0] === 'apply') {
     const database = createDatabase();
     try {
-      console.log(JSON.stringify(await applyTechnicalRetention(database.pool, currentTime())));
+      const now = currentTime();
+      const result = await applyTechnicalRetention(database.pool, now);
+      // F23: the deletion register keeps an entry for the backups' horizon plus the grace period of an account deletion, then drops it.
+      await expireDeletionLog(database.pool, { now, graceDays: readLimits().accountDeletionGraceDays });
+      console.log(JSON.stringify(result));
+    } finally {
+      await database.pool.end();
+    }
+    return;
+  }
+  if (command === 'deletion-log' && args.length === 1 && args[0] === '--json') {
+    // F23: the minimal deletion register, oldest first: random identifiers, kind and date only.
+    const database = createDatabase();
+    try {
+      console.log(JSON.stringify(await readDeletionLog(database.pool)));
     } finally {
       await database.pool.end();
     }
@@ -538,7 +557,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.error('Usage: mentat retention apply | mentat erase --project <id> | --session <id> | --return-plan <account-id> | mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance> | mentat models <list|configure|verify|status> | mentat reference-cases <candidates|sample|add-prepared|set-prompt-author|label|publish> | mentat measurements <costs|jobs> | mentat verify-release --commit <sha> --email <email> --password-stdin --model <real|controlled> [--base-url <url>] [--output <file>]');
+  console.error('Usage: mentat retention apply | mentat deletion-log --json | mentat erase --project <id> | --session <id> | --return-plan <account-id> | mentat bootstrap-token [--json] | mentat reset-password --email <email> | mentat create-test-account --email <email> --password <password> --birth-year <year> [--json] | mentat deactivate-account --email <email> | mentat reactivate-account --email <email> | mentat secrets <status|rotate|recover> | mentat credentials <list-instance|set-instance|disconnect-instance> | mentat models <list|configure|verify|status> | mentat reference-cases <candidates|sample|add-prepared|set-prompt-author|label|publish> | mentat measurements <costs|jobs> | mentat verify-release --commit <sha> --email <email> --password-stdin --model <real|controlled> [--base-url <url>] [--output <file>]');
   process.exitCode = 2;
 }
 
