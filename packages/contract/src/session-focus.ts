@@ -119,3 +119,42 @@ export type LearningSessionStatus = Static<typeof LearningSessionStatusSchema>;
 export type LearningSession = Static<typeof LearningSessionSchema>;
 export type ProjectSessionFocus = Static<typeof ProjectSessionFocusSchema>;
 export type ActivateSessionRequest = Static<typeof ActivateSessionRequestSchema>;
+
+/**
+ * «Termina sessione» (T19): ends the active session on purpose. With an exercise without an answer it is refused, unless the learner
+ * chose «Rispondo “Non lo so” e termino» on that very exercise (`dontKnowExerciseId`). Closing a tab or the app never sends it.
+ */
+export const EndSessionRequestSchema = Type.Object({
+  commandId: UuidV7,
+  sessionId: Uuid,
+  expectedActivationVersion: Type.Integer({ minimum: 0 }),
+  dontKnowExerciseId: Type.Optional(Uuid),
+}, { additionalProperties: false });
+
+/**
+ * The closure card of an ended session, in words and without scores: the targets the session addressed (learned, or with an evaluation
+ * still running in the background), the Tutor's questions left open and the next planned review of the project.
+ */
+export const SessionClosureSchema = Type.Object({
+  sessionId: Uuid,
+  nodeId: Type.String({ minLength: 1, maxLength: 128, pattern: '\\S' }),
+  /** The project's activation version the closure produced: no session is active at it. */
+  activationVersion: Type.Integer({ minimum: 1 }),
+  endedAt: IsoDateTime,
+  targets: Type.Array(Type.Object({
+    targetId: Type.String({ minLength: 1 }),
+    statement: Type.String({ minLength: 1 }),
+    /** Learned in this session: learned now on the evidence of one of its exercises. A target learned earlier is only addressed here. */
+    learned: Type.Boolean(),
+    evaluationPending: Type.Boolean(),
+  }, { additionalProperties: false })),
+  openQuestions: Type.Array(Type.Object({ entryId: Uuid, text: Type.String() }, { additionalProperties: false })),
+  /** `today`: the project has a review in today's plan; `scheduled`: the earliest planned date of a project review; null: none planned. */
+  nextReview: Type.Union([
+    Type.Object({ kind: Type.Literal('today') }, { additionalProperties: false }),
+    Type.Object({ kind: Type.Literal('scheduled'), dueAt: IsoDateTime }, { additionalProperties: false }),
+    Type.Null(),
+  ]),
+}, { additionalProperties: false });
+export type EndSessionRequest = Static<typeof EndSessionRequestSchema>;
+export type SessionClosure = Static<typeof SessionClosureSchema>;

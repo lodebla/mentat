@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ExerciseView, NextNodeRequest, ProjectSnapshot, ReviewPlanView } from '@mentat/contract';
+import type { EndSessionRequest, ExerciseView, NextNodeRequest, ProjectSnapshot, ReviewPlanView, SessionClosure } from '@mentat/contract';
 import { layoutRoadmapMap, recommendedNextNodes } from '@mentat/engine';
 import { MentatApiError, newCommandId, type MentatClient } from '@mentat/sdk';
 import { RoadmapPatchCard } from './roadmap-patch';
@@ -13,6 +13,7 @@ import { TestOutPanel } from './assessment-panels';
 import { ReturnPlanPrompt, useReturnPlanGate } from './return-plan';
 import { ConceptCodeRefs } from './concept-code-refs';
 import { LeaveExerciseDialog } from './leave-exercise-dialog';
+import { SessionClosureCard, SessionMenu } from './session-closure';
 
 type Proposal = NonNullable<NonNullable<ProjectSnapshot['roadmap']>['proposal']>;
 export type NodeState = { progress: 'non iniziato' | 'in corso' | 'appreso'; availability: 'disponibile' | 'non ancora raccomandato' | 'consigliabile con riserva' | 'aperto con riserva'; mastery: 'non disponibile' | 'da riconfermare' | 'consolidata'; memory: 'non disponibile' | 'da ripassare' | 'consolidata'; recommended: boolean; learnedTargets: number; totalTargets: number };
@@ -96,12 +97,12 @@ type NextChoice = Omit<NextNodeRequest, 'commandId'>;
  * `qa` is the tester view's QA surface (I20), shown inside the modal while it is open, since everything outside it is inert then;
  * `onDialogChange` says when the modal opens and closes.
  */
-export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose, resume, study, onStudyHandled, open, onOpenHandled, away, onFollow, onReview, qa, onDialogChange }: { away: AwayView | null; onFollow: (stale: boolean) => void; snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request', next: NextChoice | undefined, onConfirmation: (message: string) => void) => Promise<string>; resume?: { readonly exerciseId: string; readonly nonce: number } | null; study?: { readonly nodeId: string; readonly atVersion: number } | null; onStudyHandled?: () => void; open?: { readonly nodeId: string } | null; onOpenHandled?: () => void; onReview: (destination: { projectId: string; plan: ReviewPlanView }) => void; qa?: ReactNode; onDialogChange?: (open: boolean) => void }) {
+export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose, resume, study, onStudyHandled, open, onOpenHandled, away, onFollow, onReview, closures, onToday, qa, onDialogChange }: { away: AwayView | null; onFollow: (stale: boolean) => void; snapshot: ProjectSnapshot; provisionals: readonly ProvisionalDisplay[]; client: MentatClient; onReload: (snapshot: ProjectSnapshot) => void; onChoose: (nodeId: string, access: 'recommendation' | 'learner_request', next: NextChoice | undefined, onConfirmation: (message: string) => void) => Promise<string>; resume?: { readonly exerciseId: string; readonly nonce: number } | null; study?: { readonly nodeId: string; readonly atVersion: number } | null; onStudyHandled?: () => void; open?: { readonly nodeId: string } | null; onOpenHandled?: () => void; onReview: (destination: { projectId: string; plan: ReviewPlanView }) => void; closures: ReadonlyMap<string, SessionClosure>; onToday: () => void; qa?: ReactNode; onDialogChange?: (open: boolean) => void }) {
   const proposal = snapshot.roadmap?.status === 'approved' ? snapshot.roadmap.proposal : undefined;
   const active = snapshot.focus.sessions.find((session) => session.sessionId === snapshot.focus.activeSessionId)?.nodeId;
   const initial = proposal?.concepts.find((node) => node.id === active)?.id ?? proposal?.concepts.find((node) => node.prerequisiteIds.length === 0)?.id ?? proposal?.concepts[0]?.id ?? '';
   const [selected, setSelected] = useState(initial);
-  const [view, setView] = useState<'project' | 'study' | 'map' | 'detail' | 'resume' | 'next'>('project');
+  const [view, setView] = useState<'project' | 'study' | 'map' | 'detail' | 'resume' | 'next' | 'closed'>('project');
   const [resuming, setResuming] = useState<{ exerciseId: string; back: 'project' | 'detail'; archived?: boolean } | null>(null);
   const [origin, setOrigin] = useState<'project' | 'study' | 'next'>('project');
   const [detailBack, setDetailBack] = useState<'map' | 'project'>('map');
@@ -114,6 +115,13 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
   const [nextStatus, setNextStatus] = useState({ busy: false, message: '' });
   const nextCommand = useRef<NextNodeRequest>(undefined);
   const inNextChoice = view === 'next' || (origin === 'next' && (view === 'map' || (view === 'detail' && detailBack === 'map')));
+  // T19: «Termina sessione». The command is sent again with the same commandId while its answer is unknown; the card comes from the
+  // stream (`session_ended`), so every tab showing the session turns into the same card.
+  const endCommand = useRef<EndSessionRequest>(undefined);
+  const [leaveToEnd, setLeaveToEnd] = useState<string>();
+  const [closed, setClosed] = useState<SessionClosure>();
+  const studied = useRef<{ readonly sessionId: string; readonly activationVersion: number }>(undefined);
+  const todayRequested = useRef(false);
   // V10: the «se… allora» box of the study session on screen; the Tutor's first turn waits for it when it is due.
   const returnPlan = useReturnPlanGate(client, (view === 'study' || inNextChoice) && !away ? snapshot.focus.activeSessionId ?? null : null);
   useEffect(() => { if (view !== 'project' && dialog.current && !dialog.current.open) dialog.current.showModal(); }, [view]);
@@ -160,6 +168,27 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
     setNextChoice(undefined);
     if (inNextChoice) setView('study');
   }, [inNextChoice, nextChoice, snapshot.focus.activationVersion]);
+  // The session the study view shows, at the version it was seen active; its closure, when it comes, replaces the view with the card.
+  const activeSessionId = snapshot.focus.activeSessionId;
+  useEffect(() => {
+    if ((view === 'study' || inNextChoice) && activeSessionId && !away) studied.current = { sessionId: activeSessionId, activationVersion: snapshot.focus.activationVersion };
+  }, [activeSessionId, away, inNextChoice, snapshot.focus.activationVersion, view]);
+  useEffect(() => {
+    const shown = studied.current;
+    if (!shown || (view !== 'study' && !inNextChoice)) return;
+    const closure = closures.get(shown.sessionId);
+    if (!closure || closure.activationVersion <= shown.activationVersion) return;
+    studied.current = undefined;
+    setLeaveToEnd(undefined);
+    setNextChoice(undefined);
+    setClosed(closure);
+    setView('closed');
+  }, [closures, inNextChoice, view]);
+  useEffect(() => {
+    if (view !== 'project' || !todayRequested.current) return;
+    todayRequested.current = false;
+    onToday();
+  }, [onToday, view]);
   if (!proposal) return null;
   const preview = snapshot.roadmapPatch?.status === 'proposed' ? snapshot.roadmapPatch.preview : null;
   const changes: Record<string, string> = {};
@@ -198,6 +227,35 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
     if (view === 'next') leaveNextChoice();
     else if (view === 'study') leaveStudy();
     else setView(backView);
+  }
+  async function endSession(dontKnowExerciseId?: string) {
+    const sessionId = snapshot.focus.activeSessionId;
+    if (!sessionId) return;
+    const version = snapshot.focus.activationVersion;
+    const prior = endCommand.current;
+    const command: EndSessionRequest = prior?.sessionId === sessionId && prior.expectedActivationVersion === version && prior.dontKnowExerciseId === dontKnowExerciseId
+      ? prior : { commandId: newCommandId(), sessionId, expectedActivationVersion: version, ...(dontKnowExerciseId ? { dontKnowExerciseId } : {}) };
+    endCommand.current = command;
+    setNextStatus({ busy: true, message: '' });
+    try {
+      await client.endSession(snapshot.projectId, command);
+      if (endCommand.current !== command) return;
+      endCommand.current = undefined;
+      setNextStatus({ busy: false, message: 'Sessione terminata.' });
+    } catch (error) {
+      if (endCommand.current !== command) return;
+      if (error instanceof MentatApiError && error.status < 500) endCommand.current = undefined;
+      const conflict = error instanceof MentatApiError && error.details && 'conflictType' in error.details ? error.details : undefined;
+      if (error instanceof MentatApiError && error.code === 'stale') {
+        onFollow(true);
+        setNextStatus({ busy: false, message: 'Questa scheda non era aggiornata. Riprova nella sessione attiva.' });
+      } else if (conflict?.conflictType === 'exercise_answer_required' && typeof conflict.factId === 'string') {
+        setLeaveToEnd(conflict.factId);
+        setNextStatus({ busy: false, message: '' });
+      } else if (conflict?.conflictType === 'session_not_active') {
+        setNextStatus({ busy: false, message: 'Questa sessione non è più attiva: è stata terminata o lasciata in un’altra scheda.' });
+      } else setNextStatus({ busy: false, message: 'Non è stato possibile terminare la sessione. Riprova.' });
+    }
   }
   async function requestNext(confirmed?: NextChoice) {
     const prior = nextCommand.current;
@@ -271,6 +329,9 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
     <button type="button" data-testid={`resume-evaluation-${exercise.exerciseId}`} onClick={() => openResume(exercise.exerciseId, back)}>Riprendi la valutazione: {exercise.item?.prompt ?? exercise.exerciseId}</button>
   </li>)}</ul>;
   return <>
+    {leaveToEnd && <LeaveExerciseDialog ending busy={nextStatus.busy}
+      onBack={() => setLeaveToEnd(undefined)}
+      onDontKnow={() => { const exerciseId = leaveToEnd; setLeaveToEnd(undefined); void endSession(exerciseId); }} />}
     {leaveToChoose && <LeaveExerciseDialog choosingNode busy={nextStatus.busy}
       onBack={() => setLeaveToChoose(undefined)}
       onDontKnow={() => { const confirmed = leaveToChoose; setLeaveToChoose(undefined); void requestNext(confirmed); }} />}
@@ -293,6 +354,7 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
         <header className="roadmap-session-header" aria-label="Azioni della sessione">
           <button type="button" data-testid={`study-back-${snapshot.projectId}`} onClick={leaveStudy}>Indietro al progetto</button>
           {active && !away && <button type="button" data-testid={`study-next-node-${snapshot.projectId}`} disabled={nextStatus.busy} onClick={() => void requestNext()}>Prossimo nodo</button>}
+          {active && !away && <SessionMenu projectId={snapshot.projectId} disabled={nextStatus.busy} onEnd={() => void endSession()} />}
         </header>
         {activeTitle && <p data-testid="study-active-node">Nodo attivo: {activeTitle}</p>}
         {nextStatus.message && <p role="status">{nextStatus.message}</p>}
@@ -311,6 +373,8 @@ export function RoadmapMap({ snapshot, provisionals, client, onReload, onChoose,
           <button type="button" data-testid={`study-open-map-${snapshot.projectId}`} onClick={() => openMap('study')}>Percorso</button>
         </section><aside className="roadmap-mini"><Graph proposal={displayed} selected={selected} onSelect={(id) => { setSelected(id); openMap('study'); }} states={states} changes={changes} outcomes={marks} compact /></aside></div>
       </div>}
+      {view === 'closed' && closed && <SessionClosureCard closure={closed} nodeTitle={proposal.concepts.find((item) => item.id === closed.nodeId)?.title ?? closed.nodeId}
+        onProject={() => setView('project')} onToday={() => { todayRequested.current = true; setView('project'); }} />}
       {view === 'next' && <section aria-label="Scelta del prossimo nodo">
         <button type="button" data-testid={`next-choice-back-${snapshot.projectId}`} onClick={leaveNextChoice}>Torna alla conversazione</button>
         <h2>Scegli il prossimo nodo</h2>

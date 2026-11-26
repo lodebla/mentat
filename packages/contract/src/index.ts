@@ -2,7 +2,7 @@ import './formats';
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { ExerciseViewSchema, ReviewBudgetReservationViewSchema } from './exercise-assessment';
 import { ExplainAgainOfferSchema, ReviewPlanVersionedDataSchema, ReviewReentryDistributedDataSchema, ReviewReentryRecordedDataSchema, ReviewSessionSummarySchema, ReviewSessionViewSchema } from './review';
-import { NextStepSchema, ProjectSessionFocusSchema } from './session-focus';
+import { NextStepSchema, ProjectSessionFocusSchema, SessionClosureSchema } from './session-focus';
 import { StudyActivityRecordedDataSchema } from './study-activity';
 
 const CapabilitySchema = Type.Union([
@@ -1695,6 +1695,8 @@ const projectEventSchemas = [
   confirmedProjectEventSchema('conversation_updated', ConversationSchema),
   confirmedProjectEventSchema('next_node_requested', Type.Object({ activationVersion: Type.Integer({ minimum: 1 }) }, { additionalProperties: false })),
   confirmedProjectEventSchema('next_step_proposed', NextStepSchema),
+  /** T19: «Termina sessione» ended the session (`sessionId`) on purpose; the data is its score-free closure card. */
+  confirmedProjectEventSchema('session_ended', SessionClosureSchema),
   /** The consumption of a session (or of the project, when `sessionId` is null) changed after a call that no other fact announces: a summary of the conversation (I09). */
   confirmedProjectEventSchema('costs_updated', Type.Object({ sessionId: Type.Union([UuidSchema, Type.Null()]) }, { additionalProperties: false })),
   confirmedProjectEventSchema(
