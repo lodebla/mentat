@@ -6,6 +6,7 @@ import type { Clock } from '@mentat/engine';
 import {
   adoptPromptRevisions,
   applyTechnicalRetention,
+  startRuntimeHeartbeat,
   completeDueAccountDeletions,
   expireDeletionLog,
   closeOpenWorkOfArchivedProjects,
@@ -51,6 +52,7 @@ import { processStaticArtifact } from './static-artifacts';
 import { processArtifactDataRefresh } from './artifact-data-refresh';
 import { artifactGenerationQueue } from '@mentat/db';
 import { readBuildInfo } from '../../../packages/instance/src/build-info';
+import { waitForCompatibleSchema } from '../../../packages/db/src/migrations';
 import { processReviewReminder, scheduleReviewReminders, type ReviewReminderJob } from './review-reminders';
 import { runContentTelemetry } from './content-telemetry';
 import { runQualityTelemetry } from './quality-telemetry';
@@ -338,6 +340,8 @@ async function main(): Promise<void> {
   if (!connectionString) {
     throw new Error('DATABASE_URL is required.');
   }
+  // F24: an older schema waits for `mentat update`, a newer one is fatal: the worker never serves a schema of another version.
+  await waitForCompatibleSchema(connectionString, { process: 'worker' });
 
   const database = createDatabase(connectionString);
   const clock = instanceClock();
@@ -570,6 +574,8 @@ async function main(): Promise<void> {
   const accountDeletionTimer = setInterval(accountDeletionWork, 2_000);
   accountDeletionTimer.unref();
   accountDeletionWork();
+  // F24: the heartbeat of this version, which `mentat update` reads before migrating.
+  const heartbeat = await startRuntimeHeartbeat(database.pool, { kind: 'worker', version: build.version, now: () => clock.now() });
   console.log('WORKER_READY');
 
   let shutdownPromise: Promise<void> | undefined;
@@ -597,6 +603,7 @@ async function main(): Promise<void> {
           accountDeletionInProgress,
         ]);
       } finally {
+        await heartbeat.stop().catch(() => undefined);
         await Promise.all([database.pool.end(), slotsDatabase.pool.end()]);
       }
     })();

@@ -395,3 +395,30 @@ export async function withdrawAccountDataExports(client: PoolClient, accountId: 
     await appendAccountEvent(client, { accountId, exportId: row.id, type: row.status === 'expired' ? 'data_export_expired' : 'data_export_failed', data: { exportId: row.id }, now });
   }
 }
+
+/**
+ * F24, `mentat restore`: a completed export of the restored data whose archive is no longer in the export directory (withdrawn, lapsed or
+ * removed with its account after the dump) is not offered again: it expires, with its account event. Returns how many.
+ */
+export async function expireDataExportsWithoutArchive(pool: Pool, input: { readonly archiveExists: (fileName: string) => boolean; readonly now: Date }): Promise<number> {
+  const completed = (await pool.query<{ id: string }>("SELECT id FROM data_exports WHERE status = 'completed'")).rows;
+  const missing = completed.map(({ id }) => id).filter((id) => !input.archiveExists(dataExportFileName(id)));
+  if (missing.length === 0) return 0;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const rows = (await client.query<{ id: string; account_id: string }>(
+      `UPDATE data_exports SET status = 'expired', expired_at = $2, lease_until = NULL,
+         email_status = CASE WHEN email_status = 'pending' THEN 'none' ELSE email_status END
+       WHERE id = ANY($1::uuid[]) AND status = 'completed' RETURNING id, account_id`, [missing, input.now],
+    )).rows;
+    for (const row of rows) await appendAccountEvent(client, { accountId: row.account_id, exportId: row.id, type: 'data_export_expired', data: { exportId: row.id }, now: input.now });
+    await client.query('COMMIT');
+    return rows.length;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
