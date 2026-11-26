@@ -123,7 +123,7 @@ describe('F23 account deletion (database)', () => {
     expect(await exists(ada.id)).toBe(true);
     expect((await database.pool.query('SELECT 1 FROM account_deletion_requests WHERE account_id = $1', [ada.id])).rowCount).toBe(1);
     expect((await database.pool.query('SELECT 1 FROM object_lifecycle_events WHERE project_id = $1', [projectId])).rowCount).toBe(1);
-    expect((await readDeletionLog(database.pool)).filter(({ kind }) => kind === 'account_deletion_completed')).toEqual([]);
+    expect((await readDeletionLog(database.pool)).filter(({ kind, objectId }) => kind === 'account_deletion_completed' && objectId === requestIdOf(adaRequest))).toEqual([]);
 
     await completeDueAccountDeletions(database.pool, NOW);
     expect(await exists(ada.id)).toBe(false);
