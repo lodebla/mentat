@@ -45,8 +45,8 @@ type Account = { email: string; cookie: string; client: MentatClient; accountId:
 type Window = { days: number; status: string; successes: number; sampleSize: number };
 type Clock = { offsetDays: number; now: string };
 type ResetReceipt = { status: string; projectId: string; removed: string[]; initialState: string };
-type RuleResult = { scenario: string; rule: string; outcome: string; turnId: string | null; modelConfigId: string; promptVersion: string; correlationIds: string[] };
-type Report = { runId: string; generatedAt: string; expiresAt: string; status: string; results: RuleResult[] };
+type RuleResult = { scenario: string; rule: string; outcome: string; turnId: string | null; modelConfigId: string; promptVersion: string; correlationIds: readonly string[] };
+type Report = { runId: string; generatedAt: string; expiresAt: string; status: string; results: readonly RuleResult[] };
 
 const PASSWORD = 'a-long-i23-password';
 const LEARNER_KEY = 'sk-i23-learner-key-0000';
@@ -60,7 +60,7 @@ let environment: TestEnvironment;
 let browser: Browser;
 let providerUrl = '';
 const collected: string[] = [];
-const providerCalls: { model: string; text: string }[] = [];
+const providerCalls: { model: string; text: string; tools: string[] }[] = [];
 /** How the controlled Tutor behaves in the scenario runs: as scripted, never proposing an exercise, or failing. */
 let tutorMode: 'scripted' | 'no_exercise' | 'failing' = 'scripted';
 const account = (email: string, isTest: boolean): Account => ({ email, cookie: '', client: undefined as unknown as MentatClient, accountId: '', isTest });
@@ -104,7 +104,7 @@ const provider = createServer((request, response) => {
     const all = input.messages.map((entry) => typeof entry.content === 'string' ? entry.content : entry.content.map((part) => part.text ?? '').join('')).join('\n');
     const last = input.messages.findLast((entry) => entry.role === 'user')?.content ?? '';
     const text = typeof last === 'string' ? last : last.map((part) => part.text ?? '').join('');
-    providerCalls.push({ model: input.model, text: all });
+    providerCalls.push({ model: input.model, text: all, tools: input.tools.map((entry) => entry.function.name) });
     if (input.model === 'learner') {
       // The simulated learner: an LLM at the pi-ai boundary, here controlled. IPOTESI: l'id dello scenario è nel prompt.
       const scenario = /scenario[^a-z_]*([a-z_]{6,})/i.exec(all)?.[1] ?? 'unknown';
@@ -186,7 +186,7 @@ async function studyProject(owner: Account, topic: string, items = 2): Promise<{
   await client.generateRoadmap(projectId, { commandId: newCommandId(), expectedPerformanceVersion: 1 });
   await expect.poll(async () => (await client.getProject(projectId)).roadmap?.status, { timeout: 60_000 }).toBe('proposed');
   await client.approveRoadmap(projectId, { commandId: newCommandId(), expectedVersion: (await client.getProject(projectId)).roadmap!.version! });
-  const receipts = [];
+  const receipts: { workId: string }[] = [];
   for (let index = 0; index < items; index += 1) receipts.push(await client.prepareExercise(projectId, { commandId: newCommandId(), targetId: 't1', level: 2 }));
   await expect.poll(async () => {
     const snapshot = await client.getProject(projectId);
@@ -226,7 +226,7 @@ const logText = async (page: Page, kind: string) => (await page.getByTestId('qa-
 function nightly(env: Record<string, string>): { status: number | null; output: string } {
   const result = spawnSync('pnpm', ['exec', 'tsx', 'scripts/simulated-learners.ts', 'nightly'], {
     cwd: process.cwd(), encoding: 'utf8', timeout: 120_000,
-    env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env },
+    env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env } as NodeJS.ProcessEnv,
   });
   return { status: result.status, output: `${result.stdout}\n${result.stderr}` };
 }
@@ -400,19 +400,22 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
       await expect.poll(async () => (await ada.client.getArmedSimulations(study.projectId)).armed.map(({ outcome }) => outcome), { timeout: 30_000 }).toContain('provider_failure');
       const version = (await ada.client.getProject(study.projectId)).focus.activationVersion;
       await ada.client.sendTutorMessage(study.projectId, { commandId: newCommandId(), sessionId: study.sessionId, expectedActivationVersion: version, text: 'Come unisco due tabelle?' });
-      // IPOTESI: il guasto del Tutor lascia la conversazione in stato `failed`, come il guasto reale.
-      await expect.poll(async () => (await ada.client.getProject(study.projectId)).conversation?.status, { timeout: 60_000 }).toBe('failed');
+      // I21 (decisions/I21.md): the simulated fault replaces one invocation; the turn's automatic repetition is real, so the turn is
+      // marked simulated in the operations and then ends like a real repeated fault, not necessarily `failed`.
+      await expect.poll(async () => (await ada.client.getTesterOperations(study.projectId)).turns.some((turn) => turn.simulated === true), { timeout: 60_000 }).toBe(true);
+      await expect.poll(async () => (await ada.client.getProject(study.projectId)).conversation?.status, { timeout: 60_000 }).not.toBe('sending');
       expect((await ada.client.getArmedSimulations(study.projectId)).armed).toEqual([]);
       // A real exercise before the advance and the reset.
       const practised = await practice(ada, study.projectId);
 
-      // Clock advance of 8 days from the panel: public contract and panel agree.
+      // Clock advance of 8 days from the panel: public contract and panel agree. The offset is cumulative (the first test moved it already).
+      const offsetBefore = (await getJson<Clock>(ada, '/api/account/test-clock')).offsetDays;
       await tabTo(page, 'qa-advance-days');
       await page.keyboard.type('8');
       await tabTo(page, 'qa-advance-clock');
       await page.keyboard.press('Enter');
-      await expect.poll(async () => (await getJson<Clock>(ada, '/api/account/test-clock')).offsetDays, { timeout: 30_000 }).toBe(8);
-      await expect.poll(async () => (await page.getByTestId('qa-value-testClock').textContent())?.trim(), { timeout: 30_000 }).toMatch(/8/);
+      await expect.poll(async () => (await getJson<Clock>(ada, '/api/account/test-clock')).offsetDays, { timeout: 30_000 }).toBe(offsetBefore + 8);
+      await expect.poll(async () => (await page.getByTestId('qa-value-testClock').textContent())?.trim(), { timeout: 30_000 }).toMatch(new RegExp(`^\\+${offsetBefore + 8} giorni`));
       expect((await ada.client.getReviewPlan()).reentry).not.toBeNull();
 
       // «Copia diagnostica» carries the test clock with the identifiers shown.
@@ -421,7 +424,7 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), { timeout: 10_000 }).toMatch(/^\{/);
       const copied = JSON.parse(await page.evaluate(() => navigator.clipboard.readText())) as { values: Record<string, string> };
       expect(copied.values.projectId).toBe(study.projectId);
-      expect(String(copied.values.testClock)).toMatch(/8/);
+      expect(String(copied.values.testClock)).toMatch(new RegExp(`^\\+${offsetBefore + 8} giorni`));
 
       // Reset from the panel, with confirmation; the report says what was removed, the API agrees.
       await tabTo(page, 'qa-reset-project');
@@ -471,6 +474,10 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     // The scenarios ran through the public API: the learner model was called, the Tutor too, at the pi-ai boundary only.
     expect(providerCalls.slice(workerCalls).some(({ model }) => model === 'learner')).toBe(true);
     expect(providerCalls.slice(workerCalls).some(({ model }) => model === 'tutor')).toBe(true);
+    // Aggiunto (I23): a clarification round offers the Tutor only `explain`, and its context carries neither solution nor criteria.
+    const clarificationCalls = providerCalls.slice(workerCalls).filter(({ model, tools }) => model === 'tutor' && tools.join() === 'explain');
+    expect(clarificationCalls.length).toBeGreaterThan(0);
+    for (const call of clarificationCalls) expect(call.text).not.toMatch(/acceptedAnswers|"LEFT JOIN"|criteria/);
 
     // A technical failure and a case that cannot be assessed are told apart from a violation.
     tutorMode = 'failing';
@@ -513,6 +520,10 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
       expect(run.output).toMatch(/non avviata/i);
       expect(run.output).not.toMatch(/riuscit|completed/i);
     }
+    // Aggiunto (I23): enabled and configured, but with a fictitious provider (the controlled one, in plain HTTP): refused, no learner call.
+    const fictitious = nightly({ ...configured, MENTAT_SIMULATED_LEARNERS_ENABLED: '1' });
+    expect(fictitious.status, fictitious.output).not.toBe(0);
+    expect(fictitious.output).toMatch(/non avviata[\s\S]*fittizio/i);
     // A real account in the configuration is refused too.
     const realAccount = nightly({ ...configured, MENTAT_SIMULATED_LEARNERS_ENABLED: '1', MENTAT_SIMULATED_LEARNERS_EMAIL: bruno.email });
     expect(realAccount.status).not.toBe(0);
