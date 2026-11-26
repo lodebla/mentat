@@ -227,7 +227,8 @@ const logText = async (page: Page, kind: string) => (await page.getByTestId('qa-
 function nightly(env: Record<string, string>): { status: number | null; output: string } {
   const result = spawnSync('pnpm', ['exec', 'tsx', 'scripts/simulated-learners.ts', 'nightly'], {
     cwd: process.cwd(), encoding: 'utf8', timeout: 120_000,
-    env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', ...env } as unknown as NodeJS.ProcessEnv,
+    // Corretto (I23): the run is a process of this test environment, as every process the harness starts (MENTAT_TEST_MODE=1).
+    env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '', MENTAT_TEST_MODE: '1', ...env } as unknown as NodeJS.ProcessEnv,
   });
   return { status: result.status, output: `${result.stdout}\n${result.stderr}` };
 }
@@ -275,6 +276,10 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     await practice(bruno, brunoStudy.projectId);
     const adaDay0 = (await ada.client.getReviewPlan()).planDay;
     const brunoDay0 = (await bruno.client.getReviewPlan()).planDay;
+    // Aggiunto (I23): the real account's whole plan (due dates included), reminder state and progress reading must not move with Ada's clock.
+    const brunoView = async () => ({ plan: await bruno.client.getReviewPlan(), reminders: await bruno.client.getReminderPreferences(),
+      reading: await getJson<unknown>(bruno, `/api/projects/${brunoStudy.projectId}/progress-reading`) });
+    const brunoAtDay0 = await brunoView();
     expect(await getJson<Clock>(ada, '/api/account/test-clock')).toEqual({ offsetDays: 0, now: new Date(DAY0).toISOString() });
 
     // The real account is refused by the server, whatever the interface; its clock does not move.
@@ -283,6 +288,14 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     expect(await refused.json()).toMatchObject({ error: 'simulation_not_allowed' });
     // IPOTESI: la lettura dell'orologio di prova non esiste per un account reale.
     expect([403, 404]).toContain((await raw(bruno, '/api/account/test-clock')).status);
+    // Aggiunto (I23): the test account too, with the tester view off or not enabled, is refused by the server; nothing moves.
+    await ada.client.setTesterView({ active: false });
+    for (const response of [await advance(ada, 1), await reset(ada, adaStudy.projectId)]) expect(response.status).toBe(403);
+    await admin.client.updateAccount(ada.accountId, { testerViewEnabled: false });
+    for (const response of [await advance(ada, 1), await reset(ada, adaStudy.projectId)]) expect(response.status).toBe(403);
+    await admin.client.updateAccount(ada.accountId, { testerViewEnabled: true });
+    await ada.client.setTesterView({ active: true });
+    expect((await ada.client.getProject(adaStudy.projectId)).exercises?.length).toBe(1);
 
     // Seven days on Ada's clock only; the same commandId does not move it again.
     const commandId = newCommandId();
@@ -296,6 +309,7 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
     expect(await getJson<Clock>(ada, '/api/account/test-clock')).toEqual({ offsetDays: 7, now: new Date(DAY0 + 7 * DAY).toISOString() });
     expect((await ada.client.getReviewPlan()).planDay).not.toBe(adaDay0);
     expect((await bruno.client.getReviewPlan()).planDay).toBe(brunoDay0);
+    expect(await brunoView()).toEqual(brunoAtDay0);
 
     // New time, due dates and plan are observable: a pause of 7 days is a reentry, the learned target is due.
     const plan = await ada.client.getReviewPlan();
@@ -320,6 +334,7 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
 
     // Bruno kept clock, data and jobs.
     expect((await bruno.client.getReviewPlan()).planDay).toBe(brunoDay0);
+    expect(await brunoView()).toEqual(brunoAtDay0);
     expect(await windowOf(bruno, brunoStudy.projectId, 7)).toMatchObject({ status: 'not_assessable', sampleSize: 0 });
     expect((await bruno.client.getProject(brunoStudy.projectId)).exercises?.length).toBe(1);
   }, 1_200_000);
@@ -524,13 +539,17 @@ describe('I23 acceptance: orologio e reset del solo account di prova, learner si
       expect(run.output).toMatch(/non avviata/i);
       expect(run.output).not.toMatch(/riuscit|completed/i);
     }
-    // Aggiunto (I23): enabled and configured, but with a fictitious provider (the controlled one, in plain HTTP): refused, no learner call.
+    // Aggiunto (I23): enabled and configured, but with the controlled provider of this test environment (test mode): refused, no learner
+    // call. A real LLM over plain HTTP (a local model) is accepted outside test mode: nightly.test.ts.
     const fictitious = nightly({ ...configured, MENTAT_SIMULATED_LEARNERS_ENABLED: '1' });
     expect(fictitious.status, fictitious.output).not.toBe(0);
     expect(fictitious.output).toMatch(/non avviata[\s\S]*fittizio/i);
-    // A real account in the configuration is refused too.
-    const realAccount = nightly({ ...configured, MENTAT_SIMULATED_LEARNERS_ENABLED: '1', MENTAT_SIMULATED_LEARNERS_EMAIL: bruno.email });
-    expect(realAccount.status).not.toBe(0);
+    // A real account in the configuration is refused too. Corretto (I23): outside test mode, so that the refusal is the account's and not
+    // the provider's; it comes before any call to the learner's model.
+    const realAccount = nightly({ ...configured, MENTAT_SIMULATED_LEARNERS_ENABLED: '1', MENTAT_SIMULATED_LEARNERS_EMAIL: bruno.email, MENTAT_TEST_MODE: '' });
+    expect(realAccount.status, realAccount.output).not.toBe(0);
+    expect(realAccount.output).toMatch(/prova|test/i);
+    expect(realAccount.output).not.toMatch(/fittizio/i);
     expect(providerCalls.filter(({ model }) => model === 'learner').length).toBe(learnerCalls);
     expect(readdirSync(reportDirectory).filter((file) => file.endsWith('.json')).length).toBe(3);
   }, 1_200_000);

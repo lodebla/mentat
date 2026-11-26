@@ -24,7 +24,15 @@ describe('I23 nightly configuration of the simulated learners', () => {
     expect(nightlyConfiguration({ ...configured, MENTAT_SIMULATED_LEARNERS_API_KEY: ' ' })).toMatchObject({ ok: false, reason: expect.stringMatching(/MENTAT_SIMULATED_LEARNERS_API_KEY/) });
   });
 
-  it('refuses a fictitious or controlled provider reached in plain HTTP', () => {
-    expect(nightlyConfiguration({ ...configured, MENTAT_SIMULATED_LEARNERS_MODEL_ENDPOINT: 'http://127.0.0.1:4010/v1' })).toMatchObject({ ok: false, reason: expect.stringMatching(/fittizio/) });
+  it('refuses the controlled provider of a test environment (test mode), whatever its scheme', () => {
+    for (const endpoint of ['http://127.0.0.1:4010/v1', 'https://llm.example.test/v1']) {
+      expect(nightlyConfiguration({ ...configured, MENTAT_TEST_MODE: '1', MENTAT_SIMULATED_LEARNERS_MODEL_ENDPOINT: endpoint })).toMatchObject({ ok: false, reason: expect.stringMatching(/fittizio/) });
+    }
+  });
+
+  it('accepts a local LLM reached in plain HTTP outside test mode', () => {
+    expect(nightlyConfiguration({ ...configured, MENTAT_SIMULATED_LEARNERS_MODEL_ENDPOINT: 'http://127.0.0.1:11434/v1' }))
+      .toMatchObject({ ok: true, input: { learnerModel: { endpoint: 'http://127.0.0.1:11434/v1' } } });
+    expect(nightlyConfiguration({ ...configured, MENTAT_SIMULATED_LEARNERS_MODEL_ENDPOINT: 'ftp://llm.example.test/v1' })).toMatchObject({ ok: false });
   });
 });

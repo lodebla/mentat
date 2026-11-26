@@ -180,7 +180,9 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
        FROM projects p LEFT JOIN project_roadmaps r ON r.project_id=p.id AND r.status='approved'
        WHERE p.id=$1 AND p.account_id=$2`, [turn.project_id, turn.account_id]);
     const roadmap = project.rows[0]?.proposal;
-    const learning = await calculateProjectLearning(pool, turn.project_id, runtime.clock.now());
+    // I23: what the Tutor reads of the learning (progress, memory, the review) is as of the account's time (its test clock, if any).
+    const learnerTime = await learnerNow(runtime, turn.account_id);
+    const learning = await calculateProjectLearning(pool, turn.project_id, learnerTime);
     const readNode = async (conceptId: string): Promise<unknown> => {
       const concept = roadmap?.concepts.find((item) => item.id === conceptId);
       if (!concept) return 'Nodo non disponibile';
@@ -228,10 +230,10 @@ async function executeTutorTurn(runtime: WebRuntime, turnId: string): Promise<vo
     // V05: between the trials of a review the Tutor knows the review and the learned prerequisites to revisit, and may address them; the
     // trials stay the plan's. In a review the concept of a «Spiegami di nuovo questo» target is in scope too: the offer stands before a
     // planned item. A study turn keeps its node only, whatever intent the message names (FIXV05).
-    const review = turn.kind === 'review' ? await readSessionReviewView(pool, turn.session_id, runtime.clock.now()) as { items: { conceptId: string }[] } | null : null;
+    const review = turn.kind === 'review' ? await readSessionReviewView(pool, turn.session_id, learnerTime) as { items: { conceptId: string }[] } | null : null;
     const reviewScope = review && roadmap && learning ? reviewConversationScope({
       roadmap, reviewConceptIds: review.items.map((item) => item.conceptId), concepts: learning.projections.concepts,
-      targets: learning.projections.targets, memory: learning.projections.memory, now: runtime.clock.now(),
+      targets: learning.projections.targets, memory: learning.projections.memory, now: learnerTime,
     }) : null;
     const otherConceptIds = review ? [...reviewScope?.conceptIds ?? [], ...roadmap?.targets.filter((target) => target.id === explainAgain?.targetId).map((target) => target.conceptId) ?? []] : [];
     const context = { goal: project.rows[0]?.goal, node: await readNode(turn.node_id), connected, ...(attachments.length > 0 ? { attachments } : {}), ...(returnFact ? { evento: returnFact } : {}), ...(resumed.rows[0] ? { ripresa: { sospesaIl: resumed.rows[0].suspended_at.toISOString() } } : {}),

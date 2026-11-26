@@ -592,6 +592,8 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
       await expect.poll(() => brunoPage.page.getByTestId('qa-panel').count(), { timeout: 30_000 }).toBeGreaterThan(0);
       expect(await brunoPage.page.getByTestId('qa-simulations').count()).toBe(0);
       expect(await brunoPage.page.locator('[data-testid^="qa-simulate-"]').count()).toBe(0);
+      // I23: neither the test clock nor the project reset exists in a real account's interface.
+      for (const control of ['qa-test-clock', 'qa-advance-clock', 'qa-reset', 'qa-reset-project']) expect(await brunoPage.page.getByTestId(control).count()).toBe(0);
       // The attribute is never editable from the QA surface.
       // IPOTESI: nessun controllo nominato «di prova» nella pagina.
       expect(await brunoPage.page.getByRole('checkbox', { name: /di prova/i }).count()).toBe(0);

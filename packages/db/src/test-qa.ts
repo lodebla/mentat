@@ -126,12 +126,13 @@ export async function resetTestProject(pool: Pool, input: { accountId: string; r
     const runs = (await client.query<{ id: string }>('SELECT id FROM exercise_evaluation_runs WHERE exercise_id = ANY($1::uuid[])', [exercises])).rows.map(({ id }) => id);
     await client.query('DELETE FROM worker_executions WHERE project_id = $1 AND (work_id = ANY($2::uuid[]) OR cycle_id = ANY($3::uuid[]))', [projectId, work, runs]);
     await client.query('DELETE FROM provider_attempts WHERE work_id = ANY($1::uuid[]) OR evaluation_run_id = ANY($2::uuid[])', [work, runs]);
+    // Evidences reference their evaluation run without cascade, and the runs go with their work item or administration (cascade): the
+    // evidences go first.
+    await client.query('DELETE FROM exercise_evidences WHERE project_id = $1', [projectId]);
     await client.query('DELETE FROM reference_cases WHERE project_id = $1', [projectId]);
     await client.query('UPDATE exercise_administrations SET tutor_turn_id = NULL WHERE project_id = $1', [projectId]);
     await client.query('DELETE FROM tutor_turns WHERE project_id = $1', [projectId]);
     await client.query('DELETE FROM work_items WHERE id = ANY($1::uuid[])', [work]);
-    // Evidences reference their run without cascade: they go before the administrations whose cascade removes the runs.
-    await client.query('DELETE FROM exercise_evidences WHERE project_id = $1', [projectId]);
     await client.query('DELETE FROM exercise_administrations WHERE project_id = $1', [projectId]);
     for (const table of [
       'exercise_selection_blocks', 'elo_recalculations', 'assessment_runs', 'target_reviews', 'learning_concessions',
