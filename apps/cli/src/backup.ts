@@ -335,8 +335,9 @@ export async function runRestoreCommand(args: readonly string[]): Promise<void> 
   for (const { path, checked } of [{ path: input, checked: dump }, { path: latestBackup, checked: latest }]) {
     if (!checked) continue;
     const ageDays = (now.getTime() - Date.parse(checked.header.createdAt)) / DAY_MS;
-    // Past the backup horizon the register no longer holds what was deleted since: such a dump would bring it back.
-    if (ageDays >= BACKUP_RETENTION_DAYS) {
+    // Past the backup horizon the register no longer holds what was deleted since: such a dump would bring it back. A date that
+    // cannot be read counts as past it.
+    if (!(ageDays < BACKUP_RETENTION_DAYS)) {
       throw new UnsafeDumpError(`The dump ${path} was taken on ${checked.header.createdAt}, ${Math.floor(ageDays)} days ago: past the ${BACKUP_RETENTION_DAYS}-day backup horizon the deletion register no longer covers it, so it is never restored.`);
     }
   }
