@@ -54,7 +54,7 @@ async function eraseReusedArtifactCopies(client: PoolClient, sessionId: string, 
     await client.query('UPDATE project_events SET data=$2::jsonb WHERE event_id=$1', [event_id, JSON.stringify(dropErasedArtifacts(data, ids))]);
   }
   await client.query(
-    `UPDATE provider_attempts a SET raw_output=NULL FROM tutor_turns t
+    `UPDATE provider_attempts a SET raw_output=NULL, trace=NULL FROM tutor_turns t
      WHERE t.id=a.tutor_turn_id AND t.project_id=ANY($1::uuid[]) AND t.session_id<>$2
        AND a.raw_output#>>'{args,artifact,artifactId}'=ANY($3::text[])`, [projectIds, sessionId, [...ids]]);
   await client.query(
@@ -644,6 +644,16 @@ async function eraseProject(
                           FROM jsonb_array_elements(need) WITH ORDINALITY AS entry(value, ordinality)
                           WHERE entry.value->>'projectId' <> $1), '[]'::jsonb)
      WHERE need @> jsonb_build_array(jsonb_build_object('projectId', $1::text))`,
+    [projectId],
+  );
+  // V13: a return of another project keeps the concepts of a failed sample of this one first in its plans (V09): they leave it too. The
+  // return's samples and distributed reviews of this project, and a return whose reference was this project, go with it (cascade).
+  await client.query(
+    `UPDATE review_reentry_distributions
+     SET priority_concepts = COALESCE((SELECT jsonb_agg(entry.value ORDER BY entry.ordinality)
+                                       FROM jsonb_array_elements(priority_concepts) WITH ORDINALITY AS entry(value, ordinality)
+                                       WHERE entry.value->>'projectId' <> $1), '[]'::jsonb)
+     WHERE priority_concepts @> jsonb_build_array(jsonb_build_object('projectId', $1::text))`,
     [projectId],
   );
   const removedProject = await client.query<{ account_id: string }>(

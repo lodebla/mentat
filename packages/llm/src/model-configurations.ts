@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
 import { PI_AI_VERSION } from '@earendil-works/pi-ai';
 import type { ModelConfigurationRequest, ProviderRole } from '@mentat/contract';
-
-export const MODEL_VERIFICATION_PROMPT_VERSION = 'provider-verification-v1';
+import { identityPromptVersion } from './prompt-revisions';
 
 export type ImmutableModelConfiguration = ModelConfigurationRequest & {
   readonly modelConfigId: string;
@@ -28,18 +27,29 @@ function canonicalize(value: unknown): unknown {
   return value;
 }
 
-export function createImmutableModelConfiguration(input: ModelConfigurationRequest, piAiVersion = PI_AI_VERSION): ImmutableModelConfiguration {
+/** The immutable configuration; its prompt version is the role's current revision (`identityPromptVersion`) unless given. */
+export function createImmutableModelConfiguration(
+  input: ModelConfigurationRequest,
+  piAiVersion = PI_AI_VERSION,
+  promptVersion = identityPromptVersion(input.role),
+): ImmutableModelConfiguration {
   const identity = {
     ...input,
-    promptVersion: MODEL_VERIFICATION_PROMPT_VERSION,
+    promptVersion,
     piAiVersion,
   };
   const modelConfigId = createHash('sha256').update(JSON.stringify(canonicalize(identity))).digest('hex');
   return { ...identity, modelConfigId };
 }
 
-export function modelConfigurationId(input: ModelConfigurationRequest, piAiVersion = PI_AI_VERSION): string {
-  return createImmutableModelConfiguration(input, piAiVersion).modelConfigId;
+export function modelConfigurationId(input: ModelConfigurationRequest, piAiVersion = PI_AI_VERSION, promptVersion = identityPromptVersion(input.role)): string {
+  return createImmutableModelConfiguration(input, piAiVersion, promptVersion).modelConfigId;
+}
+
+/** The same configuration under the current revision of the role's prompts and rules (T25: `adoptPromptRevisions` at startup). */
+export function reviseModelConfiguration(configuration: ModelConfigurationRequest): ImmutableModelConfiguration {
+  const { role, provider, api, accessMode, model, endpointCredentialId, apiKeyCredentialId, parameters } = configuration;
+  return createImmutableModelConfiguration({ role, provider, api, accessMode, model, endpointCredentialId, apiKeyCredentialId, parameters } as ModelConfigurationRequest);
 }
 
 export function defaultModelForRole(role: ProviderRole): { readonly model: string; readonly reasoningEffort: 'low' | 'medium' | 'high' } {
