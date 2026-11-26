@@ -30,6 +30,8 @@ export const TRACE_MAX_STEPS = 64;
 
 /** The arguments as the trace keeps them: structure, ids and sizes, never a text. */
 export function structuralArguments(value: unknown, key: string | null = null): unknown {
+  // Arguments that are not an object at the root (sent encoded twice, a bare string): free text, never kept.
+  if (key === null && (!value || typeof value !== 'object' || Array.isArray(value))) return { redacted: 'text', length: JSON.stringify(value ?? null).length };
   const field = key === null ? 'keep' : TRACE_FIELDS[key] ?? 'text';
   if (field === 'learner' || field === 'solution' || field === 'criterion') return { redacted: field, length: JSON.stringify(value ?? null).length };
   if (Array.isArray(value)) return value.map((entry) => structuralArguments(entry, key));

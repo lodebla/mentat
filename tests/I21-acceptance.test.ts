@@ -525,16 +525,21 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
       // The trace is on the same surface.
       await expect.poll(() => page.locator('dialog[open] [data-testid="qa-trace"] [data-testid="qa-trace-step"]').count(), { timeout: 30_000 }).toBeGreaterThan(0);
 
-      // «Copia diagnostica»: the JSON of the state shown, with identity, versions and sequence. The copy is the state at the click: the
-      // test copies once the stream has delivered a sequence, so the panel it compares with is the one copied.
+      // «Copia diagnostica»: the JSON of the state shown, with identity, versions and sequence. The copy is the state at the click; an
+      // event may arrive around it, so the panel is read before and after the click and either reading may be the one copied.
       await expect.poll(async () => (await value(page, 'seq').textContent())!.trim(), { timeout: 30_000 }).toMatch(/^\d+$/);
+      const panel = async () => Object.fromEntries(await Promise.all(PANEL_FIELDS.map(async (field) => [field, (await value(page, field).textContent())!.trim()] as const)));
+      const shownBefore = await panel();
       await tabTo(page, 'qa-copy-diagnostics');
       await page.keyboard.press('Enter');
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), { timeout: 10_000 }).toMatch(/^\{/);
       const copied = JSON.parse(await page.evaluate(() => navigator.clipboard.readText())) as { values: Record<string, string> } & Record<string, unknown>;
-      for (const field of PANEL_FIELDS) {
+      const shownAfter = await panel();
+      // IPOTESI (corretta per la corsa): la sequenza copiata è numerica e non supera quella mostrata dopo, perché cresce soltanto.
+      expect(Number(copied.values.seq)).toBeLessThanOrEqual(Number(shownAfter.seq));
+      for (const field of PANEL_FIELDS.filter((name) => name !== 'seq')) {
         // IPOTESI: il JSON porta i valori del pannello con le stesse parole mostrate («non applicabile», «mancante»).
-        expect((await value(page, field).textContent())!.trim(), field).toContain(String(copied.values[field]));
+        expect([shownBefore[field], shownAfter[field]].some((shown) => shown!.includes(String(copied.values[field]))), field).toBe(true);
       }
       expect(copied.values.projectId).toBe(study.projectId);
       expect(copied.values.sessionId).toBe(study.sessionId);
