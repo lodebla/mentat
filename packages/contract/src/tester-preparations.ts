@@ -52,7 +52,8 @@ export const PreparationInvocationSchema = Type.Object(
 
 /**
  * E21: the trace of one preparation of an exercise (spec Esercizi, «Traccia di preparazione»; story 71), as the owner reads it in the tester view.
- * Until the learner has answered an administration of the item, the trace is structure only (`content: 'hidden_until_answer'`): steps, checks,
+ * Until an administration of the item has been evaluated (the learner's answer has an evidence: a failed evaluation is not enough), the trace is
+ * structure only (`content: 'hidden_until_answer'`): steps, checks,
  * versions, costs and the reason as a code, never the draft, the solver's input and feedback, the generator's rationale or the final version,
  * which carry the solution and the criteria. A preparation that admitted no item is never answered, so its texts stay hidden.
  */

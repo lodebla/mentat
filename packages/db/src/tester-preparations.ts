@@ -28,14 +28,16 @@ function checkOf(stored: StoredChecks | null, matches: 'matchesRequest' | 'match
 /**
  * E21: the trace of every preparation of the project's pool (spec Esercizi, «Traccia di preparazione»), read from what the worker stored, in one snapshot, for the
  * owner with the tester view enabled and on. The texts that carry the solution and the criteria (draft, solver's input and feedback, rationale, final version) are
- * returned only once the learner has answered an administration of the item; before, the trace is structure: steps, checks, versions, costs, reason.
+ * returned only once an administration of the item has been evaluated (an evidence exists: the product shows the solution only then, «soluzione solo in
+ * `evaluated`»); an answer whose evaluation failed keeps them hidden. Before, the trace is structure: steps, checks, versions, costs, reason.
  */
 export async function readTesterPreparations(pool: Pool, accountId: string, projectId: string): Promise<TesterPreparationsOutcome> {
   const outcome = await inTesterSnapshot(pool, accountId, projectId, async (client): Promise<TesterPreparationsView> => {
     const rows = (await client.query<PreparationRow>(
       `SELECT ep.work_id, ep.target_id, ep.target_revision, ep.level, ep.priority, ep.difficulty_band, ep.status, ep.item_id, ep.replaces_item_id, ep.retry_of_work_id,
               ep.policy_version, w.accepted_at, ep.completed_at, ep.failure, ep.draft, ep.initial_checks, ep.solver_input, ep.solver_feedback, ep.decision, ep.final_item, ep.final_checks,
-              (ep.status = 'admitted' AND EXISTS (SELECT 1 FROM exercise_administrations x WHERE x.project_id = ep.project_id AND x.item->>'itemId' = ep.item_id AND x.answered_at IS NOT NULL)) AS answered
+              (ep.status = 'admitted' AND EXISTS (SELECT 1 FROM exercise_administrations x JOIN exercise_evidences e ON e.exercise_id = x.id
+                WHERE x.project_id = ep.project_id AND x.item->>'itemId' = ep.item_id)) AS answered
        FROM exercise_preparations ep JOIN work_items w ON w.id = ep.work_id WHERE ep.project_id = $1 ORDER BY w.accepted_seq`, [projectId])).rows;
     const invocations = (await client.query<InvocationRow>(
       `SELECT a.id, a.exercise_preparation_work_id AS work_id, a.attempt_number, a.role, mc.provider, mc.model, a.model_config_id, mc.prompt_version, mc.pi_ai_version, a.status, a.cause,

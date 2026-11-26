@@ -39,11 +39,13 @@ const usd = (value: number | null) => value === null ? 'costo non noto' : `${val
  * evaluation cycles and invocations, Tutor corrections and missing summaries, artifact checks, technical problems. Observations in words, with no
  * threshold, alarm or penalty, and no text of answers or code. Nothing is read until the tester asks for it («Mostra»): the surface lists every project,
  * and each reading goes through the project's whole history. «Aggiorna» reads it again. E21: with them, the trace of each preparation of the pool, whose
- * draft, solver's feedback and final version are shown only after the learner's answer to that exercise.
+ * draft, solver's feedback and final version are shown only once the learner's answer to that exercise was evaluated. The two readings are independent:
+ * traces that cannot be read leave the rest of the diagnostics in place.
  */
 export function TesterOperations({ snapshot, client }: { snapshot: ProjectSnapshot; client: MentatClient }) {
   const [view, setView] = useState<TesterOperationsView | null>(null);
   const [preparations, setPreparations] = useState<PreparationTrace[]>([]);
+  const [tracesFailed, setTracesFailed] = useState(false);
   const [failed, setFailed] = useState(false);
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
@@ -51,8 +53,9 @@ export function TesterOperations({ snapshot, client }: { snapshot: ProjectSnapsh
     if (revision === 0) return;
     let current = true;
     setFailed(false);
-    Promise.all([client.getTesterOperations(snapshot.projectId), client.getTesterPreparations(snapshot.projectId)])
-      .then(([loaded, traces]) => { if (current) { setView(loaded); setPreparations(traces.preparations); } }).catch(() => { if (current) setFailed(true); });
+    setTracesFailed(false);
+    client.getTesterOperations(snapshot.projectId).then((loaded) => { if (current) setView(loaded); }).catch(() => { if (current) setFailed(true); });
+    client.getTesterPreparations(snapshot.projectId).then((traces) => { if (current) setPreparations(traces.preparations); }).catch(() => { if (current) setTracesFailed(true); });
     return () => { current = false; };
   }, [client, snapshot.projectId, revision]);
   if (failed) return <p role="status">Diagnostica operativa non disponibile per {snapshot.topic}.</p>;
@@ -115,6 +118,7 @@ export function TesterOperations({ snapshot, client }: { snapshot: ProjectSnapsh
         Artefatto <code>{generation.artifactId}</code>: {generation.attempts} tentativi, {generation.tokens} token, {generation.generatorMs} ms del generatore{generation.fallback ? ', concluso con il ripiego finale' : ''}.
       </li>)}
     </ul>}
+    {tracesFailed && <p role="status" data-testid="operations-preparations-unavailable">Tracce di preparazione non disponibili: il resto della diagnostica è aggiornato.</p>}
     {preparations.length > 0 && <ul aria-label="Tracce di preparazione degli esercizi">
       {preparations.map((trace) => <li key={trace.workId} data-testid={`operations-preparation-${trace.workId}`}>
         Preparazione <code>{trace.workId}</code> ({trace.targetId}, revisione {trace.targetRevision}, livello {trace.level}{trace.requestedBand ? `, fascia ${trace.requestedBand}` : ''}, {trace.priority === 'interactive' ? 'interattiva' : 'in background'}):
@@ -128,7 +132,7 @@ export function TesterOperations({ snapshot, client }: { snapshot: ProjectSnapsh
           {' '}{usd(invocation.cost.usd)} ({invocation.cost.provenance}){invocation.simulated ? ', simulata' : ''}.
         </li>)}</ol>
         {trace.content === 'hidden_until_answer'
-          ? <p>Bozza, risolutore, motivazione e versione finale si leggono dopo la tua risposta a questo esercizio: contengono soluzione e criteri.</p>
+          ? <p>Bozza, risolutore, motivazione e versione finale si leggono dopo la valutazione della tua risposta a questo esercizio: contengono soluzione e criteri.</p>
           : <details><summary>Bozza, risolutore, motivazione e versione finale</summary>
             {trace.decision?.rationale ? <p>Motivazione del generatore: {trace.decision.rationale}</p> : null}
             <pre data-testid={`operations-preparation-content-${trace.workId}`}>{JSON.stringify({ draft: trace.draft, solverInput: trace.solverInput, solverFeedback: trace.solverFeedback, finalItem: trace.finalItem }, null, 2)}</pre>

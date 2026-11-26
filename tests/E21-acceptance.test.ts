@@ -378,12 +378,12 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     await client.closeExerciseDifficulty(poolProject, { commandId: newCommandId(), exerciseId: clarifiedId, choice: 'effortful' });
     await expect.poll(async () => (await client.getExercise(poolProject, clarifiedId)).phase, { timeout: 90_000 }).toBe('evaluated');
     expect((await client.getTesterElo(poolProject)).administrations.find(({ exerciseId }) => exerciseId === clarifiedId)).toMatchObject({ state: 'skipped', reason: 'after_clarification' });
-    // Eligible evidences of the signals are the active ones: the one given after the clarification is practice, out of the sample (spec «Osservazioni escluse»).
-    const pendingEvidence = (await client.getExercise(poolProject, pendingId)) as { evidence?: { evidenceId: string } };
-    const clarifiedEvidence = (await client.getExercise(poolProject, clarifiedId)) as { evidence?: { evidenceId: string } };
-    const sampled = (await client.getTesterPoolDiagnostics(poolProject)).items.flatMap(({ activeEvidenceIds }) => activeEvidenceIds);
-    expect(sampled).toContain(pendingEvidence.evidence!.evidenceId);
-    expect(sampled).not.toContain(clarifiedEvidence.evidence!.evidenceId);
+    // The signals measure the active evidences given without a clarification: the one after it is practice (spec «Osservazioni escluse»), still active on the item.
+    const clarifiedView = await client.getExercise(poolProject, clarifiedId);
+    if (clarifiedView.phase !== 'evaluated') throw new Error('not evaluated');
+    const clarifiedItem = (await client.getTesterPoolDiagnostics(poolProject)).items.find(({ itemId }) => itemId === clarifiedView.item.itemId)!;
+    expect(clarifiedItem.activeEvidenceIds).toContain(clarifiedView.evidence.evidenceId);
+    expect(clarifiedItem.signal!.evidences).toBe(clarifiedItem.activeEvidenceIds.length - 1);
 
     // Administrations until the trap has 3 valid evidences and its medium-band peers have some: always option «o1».
     const statuses: string[] = [];
@@ -499,6 +499,9 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     expect(failed.phase).toBe('error');
     expect(failed).not.toHaveProperty('evidence');
     expect((await ada.client.getTesterElo(openProject)).administrations.find(({ exerciseId }) => exerciseId === openExerciseId)?.state).toBe('pending');
+    // An answer whose evaluation failed shows no solution: the preparation trace of its item stays structure only.
+    const openItem = failed.item!.itemId;
+    expect((await ada.client.getTesterPreparations(openProject)).preparations.find(({ itemId }) => itemId === openItem)).toMatchObject({ content: 'hidden_until_answer' });
 
     // The retry is a real evaluation: effects seen with SSE and the snapshot.
     const retryFrom = (await ada.client.getProject(openProject)).asOfSeq;
@@ -510,6 +513,9 @@ describe('E21 acceptance: diagnostica leggibile, segnalazioni che non ritirano, 
     const evaluated = await ada.client.getExercise(openProject, openExerciseId);
     if (evaluated.phase !== 'evaluated') throw new Error('not evaluated');
     expect(evaluated.evidence.outcome).toBe('pass');
+    const openTrace = (await ada.client.getTesterPreparations(openProject)).preparations.find(({ itemId }) => itemId === openItem)!;
+    expect(openTrace).toMatchObject({ content: 'available', finalItem: { itemId: openItem } });
+    expect(openTrace.draft).toBeDefined();
     const snapshot = await ada.client.getProject(openProject);
     expect(snapshot.exercises?.find(({ exerciseId }) => exerciseId === openExerciseId)?.phase).toBe('evaluated');
     const cycles = (await ada.client.getTesterOperations(openProject)).administrations.find(({ exerciseId }) => exerciseId === openExerciseId)!.cycles;

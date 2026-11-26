@@ -896,7 +896,7 @@ export class MentatClient {
   async getTesterSelection(projectId: string, exerciseId: string): Promise<TesterSelection> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/selections/${encodeURIComponent(exerciseId)}`, { method: 'GET' }, TesterSelectionSchema);
   }
-  /** E21, tester view of the owner (enabled and on): the trace of each preparation of the pool; draft, solver and final version only after the learner's answer. */
+  /** E21, tester view of the owner (enabled and on): the trace of each preparation of the pool; draft, solver and final version only once an answer to the item was evaluated. */
   async getTesterPreparations(projectId: string): Promise<TesterPreparationsView> {
     return this.request(`/api/projects/${encodeURIComponent(projectId)}/tester/preparations`, { method: 'GET' }, TesterPreparationsViewSchema);
   }
