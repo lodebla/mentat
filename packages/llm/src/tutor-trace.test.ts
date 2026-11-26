@@ -51,7 +51,7 @@ describe('I21: the turn trace is structural', () => {
 
   it('treats arguments that are not an object at the root (encoded twice) as text', () => {
     const encodedTwice = JSON.stringify({ conceptId: 'joins', presentation: { message: 'La chiave esterna collega ordine e cliente' } });
-    const steps = tutorTraceSteps({ known: [], refusal: { reason: 'invalid_arguments', corrected: false }, message: message([{ type: 'toolCall', id: 'c1', name: 'explain', arguments: encodedTwice as unknown as Record<string, unknown> }]) });
+    const steps = tutorTraceSteps({ known: [], refusal: { reason: 'invalid_arguments', corrected: false }, message: message([{ type: 'toolCall', id: 'c1', name: 'explain', arguments: encodedTwice as never }]) });
     expect(JSON.stringify(steps)).not.toContain('chiave esterna');
     expect(JSON.parse(steps.find(({ kind }) => kind === 'tool_call')!.text!)).toEqual({ redacted: 'text', length: expect.any(Number) });
   });
