@@ -52,6 +52,7 @@ import {
   REVIEWER_SYSTEM_PROMPT,
   REVIEWER_VERDICT_TOOL,
   reviewerExercisePrompt,
+  reviewerPromptVersion,
   reviewerUserMessage,
   runTutorAgent,
   SOLVER_FEEDBACK_TOOL,
@@ -520,6 +521,7 @@ export async function runRoleVerificationSuite(input: ProviderVerificationWorkIn
     status,
     outcome,
     now: input.now(),
+    reviewerPromptVersion: reviewerPromptVersion(),
   });
   // The author's checks alone classify the role; the reference cases are a separate measure that never changes it.
   const conclude = async () => {
