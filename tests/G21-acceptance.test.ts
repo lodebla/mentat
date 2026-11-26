@@ -377,7 +377,8 @@ describe('G21 acceptance: fonti dell’account esportate senza dump, cancellate 
     if ((await importOf(internalProject)).status === 'completed') await say(ada, internalProject, `${TEXT.internal} leggi:team.ts`);
     else await say(ada, internalProject, TEXT.internal);
     await say(ada, publicProject, `${TEXT.public} leggi:query.ts`);
-    // Attachments never leave; the fact «the project had attachments» stays after the attachment is gone.
+    // Attachments never leave (neither bytes nor name); the facts about them stay after the attachment is gone. The learner's own words
+    // in that project do leave, as I13 and F23 established (a message sent with an attachment is a Content copy, without the attachment).
     const attached = await project(ada, 'Allegato non inviato');
     await say(ada, attached, `${TEXT.attached} con allegato`, [{ name: 'appunti.md', bytes: Buffer.from(SHARED_ATTACHMENT) }]);
     const attachmentId = (await ada.client.getProject(attached.projectId)).attachments![0]!.attachmentId;
@@ -386,15 +387,17 @@ describe('G21 acceptance: fonti dell’account esportate senza dump, cancellate 
     await expect.poll(async () => (await ada.client.getProject(attached.projectId)).attachments![0]!.status, { timeout: 60_000 }).toBe('deleted');
     // The permanent fact, observed directly on the public snapshot: it outlives the erased content (G13, G21).
     expect((await ada.client.getProject(attached.projectId)).hadAttachments).toBe(true);
-    await say(ada, attached, `Dopo ${TEXT.afterDeletion}`);
+    // The name of the erased attachment is still a known identifier of the project: it is taken out of the texts that leave.
+    await say(ada, attached, `Dopo ${TEXT.afterDeletion} rileggo appunti.md`);
     // A barrier: a later message of the plain project is sent, so the earlier batches had their chance.
     await say(ada, plain, 'Barriera barriera_g21_z9');
     await expect.poll(sentContent, { timeout: 30_000 }).toContain('barriera_g21_z9');
     await delay(3_000);
     const sent = sentContent();
-    for (const absent of [TEXT.private, TEXT.local, TEXT.internal, TEXT.attached, TEXT.afterDeletion, PRIVATE_CODE, LOCAL_CODE, INTERNAL_CODE, SHARED_ATTACHMENT.trim(), 'appunti.md', TOKEN, INTERNAL_HOST, 'local:appunti']) {
+    for (const absent of [TEXT.private, TEXT.local, TEXT.internal, PRIVATE_CODE, LOCAL_CODE, INTERNAL_CODE, SHARED_ATTACHMENT.trim(), 'appunti.md', TOKEN, INTERNAL_HOST, 'local:appunti']) {
       expect(sent, absent).not.toContain(absent);
     }
+    for (const present of [TEXT.attached, TEXT.afterDeletion]) expect(sent, present).toContain(present);
     // A public repository: the copy may carry origin, commit, file and lines, never the code.
     expect(sent).not.toContain(PUBLIC_CODE);
     expect(sent).not.toContain('codicePubblico_g21');
