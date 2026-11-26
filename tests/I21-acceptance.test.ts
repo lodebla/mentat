@@ -405,6 +405,8 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
   it('simulazioni solo su account di prova con vista accesa e titolarità; tre esiti fedeli ai guasti reali; l’account reale resta intatto', async () => {
     const adaStudy = await studyProject(ada, 'Simulazioni di Ada', false);
     const brunoStudy = await studyProject(bruno, 'Lavoro reale di Bruno', false);
+    // The mock's roadmap generation may already carry a restart (I12 `roadmap_restart`): Bruno's problems are compared with these.
+    const brunoProblemsBefore = (await bruno.client.getTesterOperations(brunoStudy.projectId)).technicalProblems;
 
     // A real account: refused by the server even with the public command sent directly.
     const real = await simulate(bruno, brunoStudy.projectId, 'tutor', 'quota_exhausted');
@@ -485,7 +487,8 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
     // Bruno's real work kept its jobs, invocations and paths: nothing simulated, no refusal, no silence ceiling.
     const brunoOperations = await bruno.client.getTesterOperations(brunoStudy.projectId);
     expect(brunoOperations.providerRejections).toEqual({ rateLimited: 0, quota: 0 });
-    expect(brunoOperations.technicalProblems).toEqual([]);
+    expect(brunoOperations.technicalProblems).toEqual(brunoProblemsBefore);
+    expect(brunoOperations.technicalProblems.filter(({ kind }) => kind === 'silence_cap')).toEqual([]);
     expect(JSON.stringify(brunoOperations)).not.toMatch(/"simulated":true/);
 
     // Instance diagnostics: the simulated events are recognizable.
@@ -509,7 +512,9 @@ describe('I21 acceptance: traccia del turno, copia e download autorizzati, simul
       // The trace is on the same surface.
       await expect.poll(() => page.locator('dialog[open] [data-testid="qa-trace"] [data-testid="qa-trace-step"]').count(), { timeout: 30_000 }).toBeGreaterThan(0);
 
-      // «Copia diagnostica»: the JSON of the state shown, with identity, versions and sequence.
+      // «Copia diagnostica»: the JSON of the state shown, with identity, versions and sequence. The copy is the state at the click: the
+      // test copies once the stream has delivered a sequence, so the panel it compares with is the one copied.
+      await expect.poll(async () => (await value(page, 'seq').textContent())!.trim(), { timeout: 30_000 }).toMatch(/^\d+$/);
       await tabTo(page, 'qa-copy-diagnostics');
       await page.keyboard.press('Enter');
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), { timeout: 10_000 }).toMatch(/^\{/);
