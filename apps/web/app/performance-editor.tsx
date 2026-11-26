@@ -54,15 +54,15 @@ export function PerformanceEditor({ snapshot, client, onReload }: { snapshot: Pr
       : 'Creazione del progetto non riuscita: le prestazioni non sono disponibili.'}</p>}
     <p><strong>Mentat:</strong> Quale esperienza hai già con {snapshot.topic}? La risposta è facoltativa e non è una prova di apprendimento.</p>
     <label htmlFor={`diagnostic-${snapshot.projectId}`}>Esperienza iniziale (facoltativa)</label>
-    <textarea id={`diagnostic-${snapshot.projectId}`} disabled={snapshot.status !== 'ready'} maxLength={5000} value={diagnosticAnswer} onChange={(event) => setDiagnosticAnswer(event.target.value)} />
-    <button type="button" disabled={busy || snapshot.status !== 'ready' || snapshot.performances?.proposalStatus === 'pending'} onClick={() => void propose()}>Chiedi prestazioni al Tutor</button>
+    <textarea id={`diagnostic-${snapshot.projectId}`} data-testid={`performance-diagnostic-${snapshot.projectId}`} disabled={snapshot.status !== 'ready'} maxLength={5000} value={diagnosticAnswer} onChange={(event) => setDiagnosticAnswer(event.target.value)} />
+    <button type="button" data-testid={`performance-propose-${snapshot.projectId}`} disabled={busy || snapshot.status !== 'ready' || snapshot.performances?.proposalStatus === 'pending'} onClick={() => void propose()}>Chiedi prestazioni al Tutor</button>
     {snapshot.performances?.proposalStatus === 'pending' && <p>Proposta in corso.</p>}
     {snapshot.performances?.proposalStatus === 'failed' && <p role="alert">La proposta non è disponibile per un errore tecnico. Le prestazioni confermate non sono state modificate.</p>}
     {snapshot.performances?.proposed && snapshot.performances.proposed.length > 0 && <div>
       <p><strong>Mentat:</strong> Ecco alcune prestazioni che potresti voler raggiungere:</p>
       <ul>{snapshot.performances.proposed.map((performance) => <li key={performance.id}>
         {performance.statement}{' '}
-        <button type="button" disabled={snapshot.status !== 'ready' || draft.some((item) => item.id === performance.id)} onClick={() => setDraft((current) => [...current, performance])}>Aggiungi questa prestazione</button>
+        <button type="button" data-testid={`performance-add-proposed-${performance.id}`} disabled={snapshot.status !== 'ready' || draft.some((item) => item.id === performance.id)} onClick={() => setDraft((current) => [...current, performance])}>Aggiungi questa prestazione</button>
       </li>)}</ul>
       {snapshot.performances.estimatedStartingPoint && <p>Punto di partenza stimato: {snapshot.performances.estimatedStartingPoint}</p>}
     </div>}
@@ -71,12 +71,12 @@ export function PerformanceEditor({ snapshot, client, onReload }: { snapshot: Pr
       <fieldset disabled={snapshot.status !== 'ready' || snapshot.roadmap?.status === 'approved'}>
       {draft.map((performance, index) => <div key={performance.id}>
         <label htmlFor={`performance-${performance.id}`}>Prestazione {index + 1}</label>
-        <input id={`performance-${performance.id}`} value={performance.statement} required maxLength={5000}
+        <input id={`performance-${performance.id}`} data-testid={`performance-statement-${performance.id}`} value={performance.statement} required maxLength={5000}
           onChange={(event) => setDraft((current) => current.map((item) => item.id === performance.id ? { ...item, statement: event.target.value } : item))} />
-        <button type="button" onClick={() => setDraft((current) => current.filter((item) => item.id !== performance.id))}>Rimuovi prestazione {index + 1}</button>
+        <button type="button" data-testid={`performance-remove-${performance.id}`} onClick={() => setDraft((current) => current.filter((item) => item.id !== performance.id))}>Rimuovi prestazione {index + 1}</button>
       </div>)}
-      <button type="button" onClick={() => setDraft((current) => [...current, { id: crypto.randomUUID(), statement: '' }])}>Aggiungi prestazione</button>
-      <button type="submit" disabled={busy}>Conferma prestazioni</button>
+      <button type="button" data-testid={`performance-add-${snapshot.projectId}`} onClick={() => setDraft((current) => [...current, { id: crypto.randomUUID(), statement: '' }])}>Aggiungi prestazione</button>
+      <button type="submit" data-testid={`performance-confirm-${snapshot.projectId}`} disabled={busy}>Conferma prestazioni</button>
       </fieldset>
     </form>
     <p aria-live="polite">{message}</p>

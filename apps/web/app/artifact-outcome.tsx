@@ -45,14 +45,14 @@ export function ArtifactReport({ artifactId, version, projectId }: { artifactId:
     } finally { setSending(false); }
   };
   if (message && !open) return <p role="status">{message}</p>;
-  if (!open) return <button type="button" onClick={() => setOpen(true)}>Segnala</button>;
+  if (!open) return <button type="button" data-testid={`artifact-report-open-${artifactId}`} onClick={() => setOpen(true)}>Segnala</button>;
   return <form onSubmit={send} aria-label="Segnala un artefatto">
-    <label>Motivo <select value={reason} onChange={(event) => setReason(event.target.value === 'wrong' ? 'wrong' : 'not_working')}>
+    <label>Motivo <select data-testid={`artifact-report-reason-${artifactId}`} value={reason} onChange={(event) => setReason(event.target.value === 'wrong' ? 'wrong' : 'not_working')}>
       <option value="wrong">È sbagliato</option><option value="not_working">Non funziona</option>
     </select></label>
-    <label>Nota facoltativa <textarea value={text} onChange={(event) => setText(event.target.value)} maxLength={2000} /></label>
-    <button type="submit" disabled={sending}>Invia segnalazione</button>
-    <button type="button" disabled={sending} onClick={() => { setOpen(false); setMessage(''); }}>Annulla</button>
+    <label>Nota facoltativa <textarea data-testid={`artifact-report-note-${artifactId}`} value={text} onChange={(event) => setText(event.target.value)} maxLength={2000} /></label>
+    <button type="submit" data-testid={`artifact-report-send-${artifactId}`} disabled={sending}>Invia segnalazione</button>
+    <button type="button" data-testid={`artifact-report-cancel-${artifactId}`} disabled={sending} onClick={() => { setOpen(false); setMessage(''); }}>Annulla</button>
     {message && <p role="alert">{message}</p>}
   </form>;
 }

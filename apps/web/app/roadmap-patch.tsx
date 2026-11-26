@@ -116,15 +116,15 @@ export function RoadmapPatchCard({ snapshot, client, onReload }: { snapshot: Pro
         {patch.issues.length > 0 && <><h4>Controlli della struttura</h4><ul>{patch.issues.map((issue, index) => <li key={index}><strong>{issue.severity === 'blocking' ? 'Impedimento' : 'Avviso'}:</strong> {issue.message}</li>)}</ul></>}
         {blocking
           ? <p>La conferma sarà possibile quando la proposta non avrà impedimenti: chiedi una modifica.</p>
-          : <button type="button" disabled={busy || !!pendingConfirm} onClick={() => void confirm({ commandId: newCommandId(), workId: patch.workId, expectedRoadmapVersion: patch.baseVersion, expectedPatchVersion: patch.version })}>Conferma</button>}
-        {pendingConfirm && <button type="button" disabled={busy} onClick={() => void confirm(pendingConfirm)}>Riprova la conferma</button>}
+          : <button type="button" data-testid={`roadmap-patch-confirm-${snapshot.projectId}`} disabled={busy || !!pendingConfirm} onClick={() => void confirm({ commandId: newCommandId(), workId: patch.workId, expectedRoadmapVersion: patch.baseVersion, expectedPatchVersion: patch.version })}>Conferma</button>}
+        {pendingConfirm && <button type="button" data-testid={`roadmap-patch-confirm-retry-${snapshot.projectId}`} disabled={busy} onClick={() => void confirm(pendingConfirm)}>Riprova la conferma</button>}
       </>}
       {patch.status === 'applied' && <p>Patch applicata: roadmap alla versione {patch.appliedRoadmapVersion}. Le milestone e gli accessi precedenti restano invariati.</p>}
     </>}
     <label htmlFor={`patch-request-${snapshot.projectId}`}>{patch ? 'Chiedi una modifica' : 'Modifica del percorso'}</label>
-    <textarea id={`patch-request-${snapshot.projectId}`} value={text} onChange={(event) => setText(event.target.value)} maxLength={5000} />
-    <button type="button" disabled={busy || !!pending || !text.trim()} onClick={requestPatch}>{patch ? 'Richiedi modifica' : 'Richiedi patch'}</button>
-    {pending && <button type="button" disabled={busy} onClick={() => void send(pending)}>Riprova invio precedente</button>}
+    <textarea id={`patch-request-${snapshot.projectId}`} data-testid={`roadmap-patch-request-${snapshot.projectId}`} value={text} onChange={(event) => setText(event.target.value)} maxLength={5000} />
+    <button type="button" data-testid={`roadmap-patch-request-send-${snapshot.projectId}`} disabled={busy || !!pending || !text.trim()} onClick={requestPatch}>{patch ? 'Richiedi modifica' : 'Richiedi patch'}</button>
+    {pending && <button type="button" data-testid={`roadmap-patch-request-retry-${snapshot.projectId}`} disabled={busy} onClick={() => void send(pending)}>Riprova invio precedente</button>}
     <p aria-live="polite">{message}</p>
   </section>;
 }

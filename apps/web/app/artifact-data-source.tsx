@@ -40,7 +40,7 @@ export function ArtifactDataSource({ artifact, projectId }: { artifact: StaticAr
   };
   return <div className="artifact-data-source">
     <p><small>{artifact.dataSource.label}: <span translate="no">{artifact.dataSource.url}</span></small></p>
-    {!readOnly && projectId && artifact.status === 'ready' && <button type="button" disabled={sending || running} onClick={() => void send()}>Aggiorna dati</button>}
+    {!readOnly && projectId && artifact.status === 'ready' && <button type="button" data-testid={`artifact-data-refresh-${artifact.artifactId}`} disabled={sending || running} onClick={() => void send()}>Aggiorna dati</button>}
     {refresh && <p role="status">{refresh.status === 'failed' && refresh.message ? `${REFRESH_STATUS.failed}: ${refresh.message}` : REFRESH_STATUS[refresh.status]}</p>}
     {error && <p role="alert">{error}</p>}
   </div>;

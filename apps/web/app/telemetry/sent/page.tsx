@@ -121,12 +121,12 @@ export default function TelemetrySentPage() {
             {view.deletionRequests.length === 0 ? <p>Nessuna richiesta.</p> : (
               <ul>{view.deletionRequests.map((request) => <DeletionRequest key={request.requestId} request={request} />)}</ul>
             )}
-            <button type="button" onClick={() => void requestDeletion()} disabled={busy}>Chiedi la cancellazione</button>
+            <button type="button" data-testid="telemetry-sent-request-deletion" onClick={() => void requestDeletion()} disabled={busy}>Chiedi la cancellazione</button>
           </section>
         </>
       )}
       <p role="status" aria-live="polite">{message}</p>
-      <a href="/telemetry">Preferenze telemetriche</a>
+      <a href="/telemetry" data-testid="telemetry-sent-preferences">Preferenze telemetriche</a>
     </main>
   );
 }

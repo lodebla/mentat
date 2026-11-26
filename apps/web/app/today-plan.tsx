@@ -234,7 +234,7 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
           ) : (
             <p data-testid="today-return-plan">
               {`Il tuo piano: «${returnPlanSentence(plan.returnPlan.text)}». `}
-              <button ref={editPlanButton} type="button" aria-label="Modifica il piano per le review" onClick={() => setEditingPlan(true)}>Modifica</button>
+              <button ref={editPlanButton} type="button" data-testid="today-plan-edit-return-plan" aria-label="Modifica il piano per le review" onClick={() => setEditingPlan(true)}>Modifica</button>
             </p>
           ))}
           {plan.projects.length === 0 ? (
@@ -267,18 +267,18 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
                       )}
                       <div className="today-card-actions">
                         <div>
-                          <button type="button" disabled={busy} aria-label={`${verb} la review di ${topic}`} onClick={() => void run(entry.projectId, { kind: 'start' })}>
+                          <button type="button" data-testid={`today-plan-start-${entry.projectId}`} disabled={busy} aria-label={`${verb} la review di ${topic}`} onClick={() => void run(entry.projectId, { kind: 'start' })}>
                             {verb}
                           </button>
                         </div>
                         {shown!.quickInCard === entry.projectId && (
                           <div>
-                            <button type="button" disabled={busy} onClick={() => void run(entry.projectId, { kind: 'quick' })}>Sessione lampo · 2 min</button>
+                            <button type="button" data-testid={`today-plan-quick-${entry.projectId}`} disabled={busy} onClick={() => void run(entry.projectId, { kind: 'quick' })}>Sessione lampo · 2 min</button>
                           </div>
                         )}
                         {entry.status === 'proposed' && (
                           <div>
-                            <button type="button" aria-label={`Non ora: nascondi la review di ${topic} fino alla prossima apertura di «Oggi»`} onClick={() => notNowFor(entry.projectId)}>
+                            <button type="button" data-testid={`today-plan-not-now-${entry.projectId}`} aria-label={`Non ora: nascondi la review di ${topic} fino alla prossima apertura di «Oggi»`} onClick={() => notNowFor(entry.projectId)}>
                               Non ora
                             </button>
                           </div>
@@ -292,11 +292,11 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
           )}
           {quickProjectId && shown!.quickOutside && (
             <p>
-              <button type="button" disabled={busy} onClick={() => void run(quickProjectId, { kind: 'quick' })}>Sessione lampo · 2 min</button>
+              <button type="button" data-testid={`today-plan-quick-outside-${quickProjectId}`} disabled={busy} onClick={() => void run(quickProjectId, { kind: 'quick' })}>Sessione lampo · 2 min</button>
             </p>
           )}
           {openExercise && (
-            <button type="button" disabled={busy} onClick={() => void run(openExercise.projectId, openExercise.command, openExercise.exerciseId)}>
+            <button type="button" data-testid={`today-plan-dont-know-${openExercise.exerciseId}`} disabled={busy} onClick={() => void run(openExercise.projectId, openExercise.command, openExercise.exerciseId)}>
               Rispondo «Non lo so» e inizio la review
             </button>
           )}
@@ -314,14 +314,14 @@ export function TodayPlan({ client, projects, snapshots, onStarted, notNow, onNo
                     <li key={session.sessionId}>
                       {`${session.topic} — ${described} sul nodo ${session.nodeId} `}
                       {names && command
-                        ? <button type="button" disabled={busy} aria-label={`Riprendi ${names.resume} di ${session.topic}`} onClick={() => void run(session.projectId, command)}>Riprendi</button>
+                        ? <button type="button" data-testid={`today-session-resume-${session.sessionId}`} disabled={busy} aria-label={`Riprendi ${names.resume} di ${session.topic}`} onClick={() => void run(session.projectId, command)}>Riprendi</button>
                         : names
-                          ? <a href={`#project-${session.projectId}`} aria-label={`Apri ${session.topic}`}>Apri</a>
+                          ? <a href={`#project-${session.projectId}`} data-testid={`today-session-open-${session.sessionId}`} aria-label={`Apri ${session.topic}`}>Apri</a>
                           // V11: a suspended study session is resumed from «Oggi», never through the review; an active one is opened.
                           : studySessionControl(session).kind === 'resume'
-                            ? <button type="button" disabled={busy} data-session-control={session.sessionId} aria-label={studySessionControl(session).label}
+                            ? <button type="button" data-testid={`today-session-resume-${session.sessionId}`} disabled={busy} data-session-control={session.sessionId} aria-label={studySessionControl(session).label}
                               onClick={() => onResumeStudy(session.projectId, session.nodeId, session.sessionId, () => setResumedSession(session.sessionId))}>Riprendi</button>
-                            : <a href={`#project-${session.projectId}`} data-session-control={session.sessionId} aria-label={studySessionControl(session).label}>Apri</a>}
+                            : <a href={`#project-${session.projectId}`} data-testid={`today-session-open-${session.sessionId}`} data-session-control={session.sessionId} aria-label={studySessionControl(session).label}>Apri</a>}
                     </li>
                   );
                 })}

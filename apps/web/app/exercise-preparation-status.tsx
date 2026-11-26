@@ -17,7 +17,7 @@ export function ExercisePreparationStatus({ snapshot, targetId, level, client, o
   if (!pending && !unavailable) return null;
   return <div aria-label={`Preparazione esercizio livello ${level}`}>
     <p role="status">{pending ? 'Preparazione della verifica in corso. Puoi continuare con la chat.' : 'Verifica non disponibile. Puoi continuare con la chat.'}</p>
-    {unavailable && <><p>{latest.failure ?? 'L’esercizio è rimasto fuori dal pool dopo la validazione.'}</p><button type="button" disabled={busy} onClick={() => {
+    {unavailable && <><p>{latest.failure ?? 'L’esercizio è rimasto fuori dal pool dopo la validazione.'}</p><button type="button" data-testid={`exercise-prepare-${snapshot.projectId}-${targetId}-${level}`} disabled={busy} onClick={() => {
       setBusy(true); setMessage('');
       void client.prepareExercise(snapshot.projectId, { commandId: newCommandId(), targetId, level })
         .then(() => client.getProject(snapshot.projectId)).then(onReload)

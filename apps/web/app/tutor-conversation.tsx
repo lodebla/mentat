@@ -255,15 +255,15 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
   }
   return <section aria-label="Conversazione di studio">
     <h2>Conversazione</h2>
-    {away && <div role="alert"><p>La sessione è passata a {activeTitle} in un’altra scheda.</p> <button type="button" onClick={() => onFollow(false)}>Vai alla sessione attiva</button></div>}
-      {!away && snapshot.conversation?.status === 'failed' && <div role="alert"><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account">Account</a></>}</p><button type="button" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
+    {away && <div role="alert"><p>La sessione è passata a {activeTitle} in un’altra scheda.</p> <button type="button" data-testid="tutor-follow-active-session" onClick={() => onFollow(false)}>Vai alla sessione attiva</button></div>}
+      {!away && snapshot.conversation?.status === 'failed' && <div role="alert"><p>{snapshot.conversation.message}.{snapshot.conversation.unavailability === 'reconnect_required' && <> <a href="/account" data-testid="tutor-failure-account">Account</a></>}</p><button type="button" data-testid="tutor-retry-turn" disabled={pending || responding} onClick={() => void retryTurn()}>Riprova</button></div>}
     {!sessionId ? <p>Scegli un nodo dalla mappa per iniziare.</p> : <>
-      {olderCursor !== undefined && <button type="button" disabled={loadingOlder} onClick={() => void showOlder()}>Mostra messaggi precedenti</button>}
+      {olderCursor !== undefined && <button type="button" data-testid="tutor-show-older" disabled={loadingOlder} onClick={() => void showOlder()}>Mostra messaggi precedenti</button>}
       <ArtifactsReadOnly.Provider value={away !== null}><div aria-live="polite" aria-relevant="additions text">
-        {items.map(({ seq, entry, resumption }) => resumption ? <p key={`resumption:${seq}`} role="separator"><em>Ripresa · sospesa il {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} className="tutor-entry" style={entry.interrupted ? { opacity: 0.65 } : undefined}>{entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={everyEntry.find((other) => other.entryId === entry.rephraseOf)?.text} />}<p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>{entry.interrupted && <p>risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}{entry.delivery === 'queued' && <p>{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}{entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} />}{entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />}{entry.open && <p className="open-question"><em>domanda aperta</em>{!exerciseBlocking && !away && <> <button type="button" aria-label={`Rispondi alla domanda: ${entry.text}`} onClick={() => { setReplyTo({ entryId: entry.entryId, text: entry.text }); composer.current?.focus(); }}>Rispondi</button></>}</p>}{entry.author === 'tutor' && !entry.interrupted && !exerciseBlocking && !away && <RephraseControl latest={entry.entryId === latestTutorEntry?.entryId} onChoose={(choice) => void rephrase(entry.entryId, choice)} />}</div>)}
+        {items.map(({ seq, entry, resumption }) => resumption ? <p key={`resumption:${seq}`} role="separator"><em>Ripresa · sospesa il {new Date(resumption.suspendedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</em></p> : entry && <div key={entry.entryId} className="tutor-entry" style={entry.interrupted ? { opacity: 0.65 } : undefined}>{entry.author === 'tutor' && entry.rephraseOf && <RephrasedFrom original={everyEntry.find((other) => other.entryId === entry.rephraseOf)?.text} />}<p><strong>{entry.author === 'learner' ? 'Tu' : 'Tutor'}:</strong> <span style={{ whiteSpace: 'pre-wrap' }}>{entry.text}</span></p>{entry.interrupted && <p>risposta interrotta{entry.interruptionReason && ` · ${entry.interruptionReason}`}</p>}{entry.delivery === 'queued' && <p>{entry.deliveryNote ?? (exerciseBlocking ? 'arriverà dopo l’esercizio' : 'in coda')}</p>}{entry.citations && <CodeCitations citations={entry.citations} projectId={snapshot.projectId} scope={entry.entryId} />}{entry.artifacts && <EntryArtifacts artifacts={entry.artifacts} projectId={snapshot.projectId} />}{entry.open && <p className="open-question"><em>domanda aperta</em>{!exerciseBlocking && !away && <> <button type="button" data-testid={`tutor-reply-${entry.entryId}`} aria-label={`Rispondi alla domanda: ${entry.text}`} onClick={() => { setReplyTo({ entryId: entry.entryId, text: entry.text }); composer.current?.focus(); }}>Rispondi</button></>}</p>}{entry.author === 'tutor' && !entry.interrupted && !exerciseBlocking && !away && <RephraseControl entryId={entry.entryId} latest={entry.entryId === latestTutorEntry?.entryId} onChoose={(choice) => void rephrase(entry.entryId, choice)} />}</div>)}
       </div></ArtifactsReadOnly.Provider>
       {snapshot.conversation?.reads?.filter((read) => !provisionals.some((provisional) => provisional.state === 'reading' && provisional.turnId === read.turnId)).map((read) => <details key={read.turnId} className="tutor-reads">
-        <summary>Ha letto {read.sources.length} {read.sources.length === 1 ? 'fonte' : 'fonti'} <span aria-hidden="true">▸</span></summary>
+        <summary data-testid={`tutor-reads-${read.turnId}`}>Ha letto {read.sources.length} {read.sources.length === 1 ? 'fonte' : 'fonti'} <span aria-hidden="true">▸</span></summary>
         <ul>{read.sources.map((source, index) => <li key={`${index}:${source}`}>{readSourceLabel(source)}</li>)}</ul>
       </details>)}
       {provisionals.filter((provisional) => provisional.state === 'reading').map((provisional) => <div key={`${provisional.turnId}:reads`} role="status">
@@ -274,30 +274,30 @@ export function TutorConversation({ snapshot, provisionals: projectProvisionals,
         : provisional.state === 'revising'
         ? <p key={provisional.turnId} role="status">Il Tutor sta riformulando…</p>
         : provisional.text ? <p key={provisional.turnId} aria-hidden="true"><strong>Tutor:</strong> {provisional.text}</p> : null)}
-      {!away && !exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && !latest.open && latest.options && <div aria-label="Opzioni di risposta">{latest.options.map((option) => <button key={option} type="button" onClick={() => void send(option, latest.entryId)}>{option}</button>)}</div>}
+      {!away && !exerciseBlocking && latest?.author === 'tutor' && latest.action === 'ask' && !latest.open && latest.options && <div aria-label="Opzioni di risposta">{latest.options.map((option, index) => <button key={option} type="button" data-testid={`tutor-option-${latest.entryId}-${index}`} onClick={() => void send(option, latest.entryId)}>{option}</button>)}</div>}
       {responding && <p role="status">Il Tutor sta rispondendo…</p>}
       {earlier.length > 0 && <section data-testid="exercise-history" aria-label="Esiti precedenti">
-        <button type="button" aria-expanded={showEarlier} onClick={() => setShowEarlier(!showEarlier)}>Esiti precedenti ({earlier.length})</button>
+        <button type="button" data-testid="tutor-earlier-outcomes-toggle" aria-expanded={showEarlier} onClick={() => setShowEarlier(!showEarlier)}>Esiti precedenti ({earlier.length})</button>
         {showEarlier && earlier.map((entry) => <ExercisePanel key={entry.exerciseId} exercise={entry} client={client} />)}
       </section>}
       {exercise && <ExercisePanel key={exercise.exerciseId} exercise={exercise} client={client}
         providerBusy={providerBusyNotice(provisionals, 'workId' in exercise ? exercise.workId : undefined)} />}
       {!exerciseBlocking && <form onSubmit={submit}><fieldset disabled={away !== null} style={{ border: 0, padding: 0, margin: 0 }}>
-        {replyTo && <p aria-label="Domanda a cui rispondi">Rispondi a: «{replyTo.text}» <button type="button" onClick={() => setReplyTo(null)}>Annulla</button></p>}
+        {replyTo && <p aria-label="Domanda a cui rispondi">Rispondi a: «{replyTo.text}» <button type="button" data-testid="tutor-reply-cancel" onClick={() => setReplyTo(null)}>Annulla</button></p>}
         <label htmlFor={`tutor-message-${snapshot.projectId}`}>Messaggio al Tutor</label>
-        <textarea ref={composer} id={`tutor-message-${snapshot.projectId}`} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
+        <textarea ref={composer} id={`tutor-message-${snapshot.projectId}`} data-testid="tutor-message" value={text} onChange={(event) => setText(event.target.value)} onKeyDown={keyDown} />
         <p>Invio per inviare; Maiusc+Invio per andare a capo; Ctrl/⌘+Invio per inviare sempre. Alt+. per fermare il Tutor.</p>
-        <button type="submit" disabled={!text.trim()}>Invia</button>
+        <button type="submit" data-testid="tutor-send" disabled={!text.trim()}>Invia</button>
         {unsent.length > 0 && <ul aria-label="Messaggi non inviati">{unsent.map((entry) => <li key={entry.command.commandId}>
-          <span style={{ whiteSpace: 'pre-wrap' }}>{entry.command.text}</span> <button type="button" aria-label={`Reinvia il messaggio: ${entry.command.text}`} disabled={pending} onClick={() => void resend(entry)}>Reinvia</button>
+          <span style={{ whiteSpace: 'pre-wrap' }}>{entry.command.text}</span> <button type="button" data-testid={`tutor-resend-${entry.command.commandId}`} aria-label={`Reinvia il messaggio: ${entry.command.text}`} disabled={pending} onClick={() => void resend(entry)}>Reinvia</button>
         </li>)}</ul>}
         <label htmlFor={`tutor-attachments-${snapshot.projectId}`}>Allega file di testo</label>
-        <input ref={fileInput} id={`tutor-attachments-${snapshot.projectId}`} type="file" multiple onChange={(event) => setFiles([...(event.target.files ?? [])])} />
+        <input ref={fileInput} id={`tutor-attachments-${snapshot.projectId}`} data-testid="tutor-attachments" type="file" multiple onChange={(event) => setFiles([...(event.target.files ?? [])])} />
         {files.length > 0 && <ul aria-label="File da inviare">{files.map((file, index) => <li key={`${index}:${file.name}`}>{file.name}</li>)}</ul>}
         {firstAttachment && <p>Il contenuto verrà inviato a: {disclosures === null ? 'informativa non disponibile' : providerRecipients(disclosures)}. Solo file di testo UTF-8: fino a 1 MB per file, 10 file per messaggio, 20 MB di allegati attivi nel progetto.</p>}
-        {responding && !away && <button type="button" aria-keyshortcuts="Alt+." disabled={stopping} onClick={() => void stopTurn()}>Ferma</button>}
+        {responding && !away && <button type="button" data-testid="tutor-stop" aria-keyshortcuts="Alt+." disabled={stopping} onClick={() => void stopTurn()}>Ferma</button>}
       </fieldset></form>}
-      {message && <p role="alert">{message} <a href="/account">Account</a></p>}
+      {message && <p role="alert">{message} <a href="/account" data-testid="tutor-error-account">Account</a></p>}
       <AttachmentsView snapshot={snapshot} client={client} />
     </>}
   </section>;

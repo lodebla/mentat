@@ -7,7 +7,7 @@ import type { SessionClosure } from '@mentat/contract';
  * ⋯ in the header of the study session: the actions that leave it on purpose. Only «Termina sessione» lives here (T19); closing the tab
  * or the app never ends a session.
  */
-export function SessionMenu({ disabled, onEnd }: { disabled: boolean; onEnd: () => void }) {
+export function SessionMenu({ projectId, disabled, onEnd }: { projectId: string; disabled: boolean; onEnd: () => void }) {
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -19,9 +19,9 @@ export function SessionMenu({ disabled, onEnd }: { disabled: boolean; onEnd: () 
     toggle.current?.focus();
   }
   return <div className="session-menu" onKeyDown={keyDown}>
-    <button ref={toggle} type="button" aria-label="Altre azioni della sessione" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen((value) => !value)}><span aria-hidden="true">⋯</span></button>
+    <button ref={toggle} type="button" data-testid={`session-menu-${projectId}`} aria-label="Altre azioni della sessione" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen((value) => !value)}><span aria-hidden="true">⋯</span></button>
     {open && <div role="group" aria-label="Altre azioni della sessione">
-      <button type="button" disabled={disabled} onClick={() => { setOpen(false); toggle.current?.focus(); onEnd(); }}>Termina sessione</button>
+      <button type="button" data-testid={`session-end-${projectId}`} disabled={disabled} onClick={() => { setOpen(false); toggle.current?.focus(); onEnd(); }}>Termina sessione</button>
     </div>}
   </div>;
 }
@@ -55,8 +55,8 @@ export function SessionClosureCard({ closure, nodeTitle, onProject, onToday }: {
     <h3>Prossima review</h3>
     <p>{nextReviewWords(closure)}</p>
     <div className="actions">
-      <button type="button" onClick={onProject}>Torna al progetto</button>
-      <button type="button" onClick={onToday}>Oggi</button>
+      <button type="button" data-testid={`session-closure-project-${closure.sessionId}`} onClick={onProject}>Torna al progetto</button>
+      <button type="button" data-testid={`session-closure-today-${closure.sessionId}`} onClick={onToday}>Oggi</button>
     </div>
   </section>;
 }
