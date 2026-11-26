@@ -38,6 +38,8 @@ export * from './provider-verifications';
 export * from './instance-identity';
 export * from './accounts';
 export * from './account-deletion';
+export * from './deletion-register';
+export * from './runtime-heartbeats';
 export * from './assessment';
 export * from './exercise-administration';
 export * from './exercise-clarifications';

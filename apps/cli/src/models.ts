@@ -10,13 +10,22 @@ import {
   listActiveModelConfigurations,
   listModelVerificationRuns,
   listReferenceResults,
+  listPromptGateRoles,
   listProviderAttempts,
   modelVerificationQueue,
   saveModelConfiguration,
   enqueueModelVerification,
+  type PromptGateRoleRecord,
 } from '@mentat/db';
 import { ModelConfigurationRequestSchema, type ModelConfigurationRequest, type ModelVerificationReceipt, type ProviderRole } from '@mentat/contract';
-import { configurationVerificationView, createImmutableModelConfiguration, declaredVerificationConsumption, modelVerificationSnapshot } from '@mentat/llm';
+import {
+  configurationVerificationView,
+  createImmutableModelConfiguration,
+  declaredVerificationConsumption,
+  identityPromptVersion,
+  modelVerificationSnapshot,
+  rolePromptRevisions,
+} from '@mentat/llm';
 import { instanceClock } from '../../../packages/instance/src/clock';
 import { CredentialVault } from '@mentat/secrets/vault';
 import { createDatabase } from '@mentat/db';
@@ -174,6 +183,70 @@ async function showStatus(verificationId: string): Promise<void> {
   });
 }
 
+type GateRequirement = 'satisfied' | 'missing' | 'stale' | 'failed';
+const CLASSIFICATIONS: Readonly<Record<string, 'suitable' | 'limited' | 'unsuitable'>> = { passed: 'suitable', limited: 'limited', unsuitable: 'unsuitable' };
+
+function baseRevisions(json: string): Readonly<Record<string, string>> {
+  const base: unknown = JSON.parse(json);
+  if (!base || typeof base !== 'object' || Array.isArray(base) || !Object.values(base).every((value) => typeof value === 'string')) {
+    throw new Error('Provide the base revisions as the JSON object printed by `mentat models revisions` on the base branch.');
+  }
+  return base as Record<string, string>;
+}
+
+/**
+ * The gate of a change to prompts or rules (T25). A role is pertinent when its revision differs from the base; each pertinent role needs a
+ * valid result of its verification for the current revision and the active configuration of this instance. It only reads: it never
+ * starts a verification, reads no credential and calls no provider. Prints its report on stdout; exits 1 when blocked.
+ */
+async function runGate(json: string): Promise<void> {
+  const base = baseRevisions(json);
+  const pertinent = Object.entries(rolePromptRevisions()).filter(([role, revision]) => base[role] !== revision) as [ProviderRole, string][];
+  let instance: readonly PromptGateRoleRecord[] = [];
+  if (pertinent.length > 0) {
+    const database = createDatabase();
+    try {
+      instance = await listPromptGateRoles(database.pool);
+    } finally {
+      await database.pool.end();
+    }
+  }
+  const roles = pertinent.map(([role, revision]) => {
+    const active = instance.find((entry) => entry.role === role);
+    const verification = active?.verification ?? null;
+    const classification = verification ? CLASSIFICATIONS[verification.status] ?? null : null;
+    let requirement: GateRequirement;
+    // The instance's configuration is still under another revision: web and worker have not run this code yet.
+    if (!active) requirement = 'missing';
+    else if (active.promptVersion !== identityPromptVersion(role)) requirement = 'stale';
+    else if (!verification) requirement = active.concludedBefore ? 'stale' : 'missing';
+    // The Reviewer's prompt version is recorded on the verification (I17), not in its configuration.
+    else if (role === 'reviewer' && verification.reviewerPromptVersion !== revision) requirement = 'stale';
+    // `limited` is a valid result: the role is usable with a warning, and its failed scenarios are read from the verification.
+    else requirement = classification === 'suitable' || classification === 'limited' ? 'satisfied' : 'failed';
+    return {
+      role,
+      baseRevision: base[role] ?? null,
+      revision,
+      modelConfigId: active?.modelConfigId ?? null,
+      requirement,
+      verificationId: verification?.verificationId ?? null,
+      classification: requirement === 'stale' ? null : classification,
+    };
+  });
+  const blocked = roles.filter(({ requirement }) => requirement !== 'satisfied');
+  console.log(JSON.stringify({
+    status: blocked.length === 0 ? 'open' : 'blocked',
+    checks: [
+      { kind: 'deterministic', runsModels: false, runBy: 'ci', command: 'pnpm typecheck && pnpm lint && pnpm test && pnpm test:e2e' },
+      { kind: 'model_suite', runsModels: true, launch: 'approval_or_cli', startedByGate: false, roles: blocked.map(({ role }) => role),
+        command: 'mentat models verify <role>' },
+    ],
+    roles,
+  }));
+  if (blocked.length > 0) process.exitCode = 1;
+}
+
 export async function runModelsCommand(args: readonly string[]): Promise<void> {
   const [subcommand, ...options] = args;
   if (subcommand === 'list' && options.length === 0) return listModels();
@@ -184,6 +257,11 @@ export async function runModelsCommand(args: readonly string[]): Promise<void> {
     return verifyModel(options[0], options[2]);
   }
   if (subcommand === 'status' && options.length === 2 && options[0] === '--id' && options[1]) return showStatus(options[1]);
-  throw new Error('Usage: mentat models list | configure --request-json <json> | verify [role] [--model-config-id <id>] | status --id <verification-id>');
+  if (subcommand === 'revisions' && options.length === 0) {
+    console.log(JSON.stringify(rolePromptRevisions()));
+    return;
+  }
+  if (subcommand === 'gate' && options.length === 2 && options[0] === '--base-revisions-json' && options[1]) return runGate(options[1]);
+  throw new Error('Usage: mentat models list | configure --request-json <json> | verify [role] [--model-config-id <id>] | status --id <verification-id> | revisions | gate --base-revisions-json <json>');
 }
 

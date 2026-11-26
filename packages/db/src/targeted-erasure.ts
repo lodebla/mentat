@@ -646,6 +646,16 @@ async function eraseProject(
      WHERE need @> jsonb_build_array(jsonb_build_object('projectId', $1::text))`,
     [projectId],
   );
+  // V13: a return of another project keeps the concepts of a failed sample of this one first in its plans (V09): they leave it too. The
+  // return's samples and distributed reviews of this project, and a return whose reference was this project, go with it (cascade).
+  await client.query(
+    `UPDATE review_reentry_distributions
+     SET priority_concepts = COALESCE((SELECT jsonb_agg(entry.value ORDER BY entry.ordinality)
+                                       FROM jsonb_array_elements(priority_concepts) WITH ORDINALITY AS entry(value, ordinality)
+                                       WHERE entry.value->>'projectId' <> $1), '[]'::jsonb)
+     WHERE priority_concepts @> jsonb_build_array(jsonb_build_object('projectId', $1::text))`,
+    [projectId],
+  );
   const removedProject = await client.query<{ account_id: string }>(
     'DELETE FROM projects WHERE id = $1 RETURNING account_id',
     [projectId],

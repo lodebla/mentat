@@ -14,7 +14,8 @@ services:
       retries: 30
     restart: unless-stopped
 
-  migrate:
+  # F24: migrations under the advisory lock, refused while a process of another version is alive; app and worker start only after it.
+  update:
     build: &mentat-build
       context: .
       args:
@@ -22,7 +23,12 @@ services:
         MENTAT_SOURCE_COMMIT: ${MENTAT_SOURCE_COMMIT:-unknown}
     environment:
       DATABASE_URL: postgres://mentat:${MENTAT_POSTGRES_PASSWORD:-mentat}@db:5432/mentat
-    command: ["pnpm", "db:migrate"]
+      MENTAT_MASTER_KEY_FILE: ${MENTAT_MASTER_KEY_FILE:-/var/lib/mentat/keys/master-key.json}
+      MENTAT_EXPORT_DIR: /var/lib/mentat/exports
+    volumes:
+      - mentat-keyring:/var/lib/mentat/keys
+      - mentat-exports:/var/lib/mentat/exports
+    command: ["pnpm", "mentat", "update"]
     depends_on:
       db:
         condition: service_healthy
@@ -56,7 +62,7 @@ services:
     ports:
       - "${MENTAT_PORT:-3000}:3000"
     depends_on:
-      migrate:
+      update:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -94,7 +100,7 @@ services:
       - mentat-exports:/var/lib/mentat/exports
     command: ["pnpm", "--filter", "@mentat/worker", "start"]
     depends_on:
-      migrate:
+      update:
         condition: service_completed_successfully
     stop_grace_period: 70s
     restart: unless-stopped

@@ -14,10 +14,10 @@ const attempt = (id: string, status: 'rejected' | 'received', unavailability: st
 });
 const operations: TesterOperationsView = {
   latencies: [], providerRejections: { rateLimited: 0, quota: 1 }, artifactChecks: [], artifactGenerations: [], turns: [],
-  jobs: [{ workId, type: 'exercise_evaluation', priority: 1, slot: 'interactive', slotNumber: 1, attempt: 1, queuedAt: null, startedAt: '2026-02-01T08:00:00.000Z', finishedAt: null, outcome: 'succeeded', interruptionReason: null }],
+  jobs: [{ workId, type: 'exercise_evaluation', priority: 1, slot: 'interactive', slotNumber: 1, attempt: 1, queuedAt: null, startedAt: '2026-02-01T08:00:00.000Z', finishedAt: null, outcome: 'succeeded', interruptionReason: null, technicalDetails: 'available' }],
   administrations: [{ exerciseId, cycles: [
-    { cycleId: runId, status: 'error', failureReason: 'quota_exhausted', startedAt: '2026-02-01T08:00:00.000Z', closedAt: null, invocations: [attempt('1', 'rejected', 'quota_exhausted')] },
-    { cycleId: secondRunId, status: 'evaluated', failureReason: null, startedAt: '2026-02-01T08:01:00.000Z', closedAt: null, invocations: [attempt('2', 'received', null)] },
+    { cycleId: runId, status: 'error', failureReason: 'quota_exhausted', startedAt: '2026-02-01T08:00:00.000Z', closedAt: null, invocations: [attempt('1', 'rejected', 'quota_exhausted')], technicalDetails: 'available' },
+    { cycleId: secondRunId, status: 'evaluated', failureReason: null, startedAt: '2026-02-01T08:01:00.000Z', closedAt: null, invocations: [attempt('2', 'received', null)], technicalDetails: 'available' },
   ] }],
   technicalProblems: [{ kind: 'silence_cap', occurredAt: '2026-02-01T08:02:00.000Z', workId, reason: 'silence' }],
 };
