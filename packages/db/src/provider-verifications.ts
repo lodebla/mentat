@@ -923,19 +923,26 @@ export async function finishModelVerification(
      * configuration experimental, to be verified again, as migration 0077 does for the technical passes stored before T24.
      */
     readonly technicalCheck?: boolean;
+    /**
+     * The current Reviewer prompt version (T25): a Reviewer verification carried out under another one (resumed after a release, R2)
+     * classifies the old prompt, so the role stays experimental, to be verified again. Without it a Reviewer classification counts as old.
+     */
+    readonly reviewerPromptVersion?: string;
   },
 ): Promise<void> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query(
+    const finished = await client.query<{ reviewer_prompt_version: string | null }>(
       `UPDATE model_verifications SET status = $2, outcome = $3, completed_at = $4, updated_at = $4,
          completion_seq = COALESCE(completion_seq, nextval('model_verifications_completion_seq'))
-       WHERE id = $1`,
+       WHERE id = $1 RETURNING reviewer_prompt_version`,
       [input.verificationId, input.status, input.outcome, input.now],
     );
-    const configStatus = input.status === 'passed' ? (input.technicalCheck ? 'experimental' : 'verified')
+    const classification = input.status === 'passed' ? (input.technicalCheck ? 'experimental' : 'verified')
       : input.status === 'unsuitable' || input.status === 'limited' ? input.status : null;
+    const oldReviewerPrompt = input.role === 'reviewer' && (!input.reviewerPromptVersion || finished.rows[0]?.reviewer_prompt_version !== input.reviewerPromptVersion);
+    const configStatus = classification && oldReviewerPrompt ? 'experimental' : classification;
     if (configStatus) {
       await client.query(
         `UPDATE model_role_configurations SET verification_status = $2, verification_outcome = $3, updated_at = $4

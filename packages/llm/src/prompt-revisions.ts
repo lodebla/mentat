@@ -6,12 +6,13 @@ import { reviewerPromptVersion } from './reviewer-tool';
  * must answer: system prompts, tool names, descriptions and schemas, correction messages. A new revision gives the role's configuration a
  * new `modelConfigId` (§12 «Verifica dei modelli per ruolo»), so the role is to be verified again, and `mentat models gate` asks a valid
  * verification of it before the change is merged. `tests/T25-prompt-revision-hashes.test.ts` ties each revision to the hash of the texts
- * and schemas of the role's files (`tests/fixtures/prompt-material.ts`): a change without a new revision fails it.
+ * and schemas of the role's files and of the tools it is offered, as sent (`tests/fixtures/prompt-material.ts`): a change without a new
+ * revision fails it.
  *  - tutor: `packages/llm/src/tutor-agent.ts`, `tutor-tools.ts`, `clarification-agent.ts`, `apps/worker/src/performance-proposals.ts`;
  *  - solver: `packages/llm/src/solver-tool.ts` and its use in `apps/worker/src/exercise-preparation.ts`;
  *  - exercise_generator: `apps/worker/src/exercise-preparation.ts`, the read tools of `tutor-tools.ts`;
  *  - roadmap_generator: `apps/worker/src/roadmap-generation.ts`, `repository-roadmap-refresh.ts`, the read tools of `tutor-tools.ts`;
- *  - artifact_generator: `apps/worker/src/static-artifacts.ts`, `artifact-data-refresh.ts`;
+ *  - artifact_generator: `apps/worker/src/static-artifacts.ts`, `artifact-data-refresh.ts`, `packages/artifacts/src/chart-rules.ts`;
  *  - continuity_summary: `apps/worker/src/context-summaries.ts`.
  * The Reviewer's revision is `REVIEWER_PROMPT_VERSION` (`reviewer-tool.ts`), recorded on each of its verifications (I17).
  */

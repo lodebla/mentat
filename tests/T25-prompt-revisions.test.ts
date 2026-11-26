@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ModelConfigurationRequest } from '../packages/contract/src/index';
-import { createDatabase, startModelVerification } from '../packages/db/src/index';
+import { createDatabase, finishModelVerification, startModelVerification } from '../packages/db/src/index';
 import { createImmutableModelConfiguration, MODEL_VERIFICATION_PROMPT_VERSION, REVIEWER_PROMPT_VERSION } from '../packages/llm/src/index';
 import { MentatClient } from '../packages/sdk/src/index';
 import { createBootstrapCode, createTestEnvironment, type TestEnvironment } from '../packages/testing/src/index';
@@ -100,7 +100,7 @@ describe('T25 revisions of prompts and rules on stored configurations', () => {
     expect(after.acknowledgedAt).not.toBeNull();
   }, 180_000);
 
-  it('keeps the first prompt version of a Reviewer verification resumed under another one', async () => {
+  it('keeps the first prompt version of a Reviewer verification resumed under another one, and does not verify the role with it', async () => {
     const database = createDatabase(environment.databaseUrl);
     const at = environment.clock.now();
     const verificationId = randomUUID();
@@ -120,6 +120,25 @@ describe('T25 revisions of prompts and rules on stored configurations', () => {
       expect(await startModelVerification(database.pool, verificationId, at, 'reviewer-prompt-new')).toBe(true);
       const stored = await database.pool.query<{ reviewer_prompt_version: string }>('SELECT reviewer_prompt_version FROM model_verifications WHERE id = $1', [verificationId]);
       expect(stored.rows[0]?.reviewer_prompt_version).toBe('reviewer-prompt-old');
+      // The resumed suite passes: it classified the old prompt, so the Reviewer stays to be verified again under the current one.
+      await database.pool.query(
+        `INSERT INTO model_role_configurations (role, model_config_id, verification_status, verification_outcome, updated_at) VALUES ('reviewer', $1, 'experimental', NULL, $2)
+         ON CONFLICT (role) DO UPDATE SET model_config_id = EXCLUDED.model_config_id, verification_status = 'experimental', verification_outcome = NULL`,
+        [reviewer, at],
+      );
+      const role = async () => (await database.pool.query<{ verification_status: string }>("SELECT verification_status FROM model_role_configurations WHERE role = 'reviewer'")).rows[0]?.verification_status;
+      await finishModelVerification(database.pool, { verificationId, role: 'reviewer', modelConfigId: reviewer, status: 'passed', outcome, now: at, reviewerPromptVersion: 'reviewer-prompt-new' });
+      expect(await role()).toBe('experimental');
+      // A verification carried out under the current prompt verifies it.
+      const current = randomUUID();
+      await database.pool.query(
+        `INSERT INTO model_verifications (id, work_id, cycle_id, role, model_config_id, status, approved_at, accepted_at, available_at, updated_at)
+         VALUES ($1, $2, $3, 'reviewer', $4, 'queued', $5, $5, $5, $5)`,
+        [current, randomUUID(), randomUUID(), reviewer, at],
+      );
+      expect(await startModelVerification(database.pool, current, at, 'reviewer-prompt-new')).toBe(true);
+      await finishModelVerification(database.pool, { verificationId: current, role: 'reviewer', modelConfigId: reviewer, status: 'passed', outcome, now: at, reviewerPromptVersion: 'reviewer-prompt-new' });
+      expect(await role()).toBe('verified');
     } finally {
       await database.pool.end();
     }

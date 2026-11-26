@@ -1,19 +1,21 @@
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { REVIEWER_PROMPT_VERSION, ROLE_PROMPT_REVISIONS, TUTOR_RULES_REVISION } from '../packages/llm/src/index';
-import { PROMPT_SOURCES, promptMaterialHash } from './fixtures/prompt-material';
+import { REVIEWER_PROMPT_VERSION, REVIEWER_VERDICT_TOOL, ROLE_PROMPT_REVISIONS, TUTOR_RULES_REVISION } from '../packages/llm/src/index';
+import { PROMPT_SOURCES, PROMPT_TOOLS, promptMaterialHash } from './fixtures/prompt-material';
 
 // T25: a change to what a role's model reads asks a new revision, so that the role is verified again and `mentat models gate` asks it
 // before the merge. It does not judge the prompts, it only ties each recorded revision to the hash of what its model reads.
-// Each revision with the hash of what its model reads; a new revision adds a row, a recorded row never changes.
+// Each revision with the hash of what its model reads; a new revision adds a row, a recorded row never changes. Once only, in the closing
+// review of T25 (F2), the hashes of the current revisions were recorded again: the hash also took in the tools as sent and the chart rules,
+// with no change to what the models read.
 const RECORDED: Readonly<Record<keyof typeof PROMPT_SOURCES, Readonly<Record<string, string>>>> = {
-  tutor: { 'tutor-prompt-v1': '79fe4c0a74eb2ae1' },
-  solver: { 'solver-prompt-v1': '01183bd1ddd8afe3' },
-  exercise_generator: { 'exercise-generator-prompt-v1': 'af6e86d84fe11f10' },
-  roadmap_generator: { 'roadmap-generator-prompt-v1': '23620213995a9a96' },
-  artifact_generator: { 'artifact-generator-prompt-v1': '3f0edeabb7f790be' },
-  continuity_summary: { 'continuity-summary-prompt-v1': '757cc3c445c476fa' },
-  reviewer: { 'reviewer-prompt-v2': 'd51cca01c04214e1' },
+  tutor: { 'tutor-prompt-v1': 'ecb3c68c22ccad9c' },
+  solver: { 'solver-prompt-v1': '8d983f9bfcbab7ea' },
+  exercise_generator: { 'exercise-generator-prompt-v1': 'a9a054987185f27e' },
+  roadmap_generator: { 'roadmap-generator-prompt-v1': '3fac837dceab34b9' },
+  artifact_generator: { 'artifact-generator-prompt-v1': '35e2e054de54f85a' },
+  continuity_summary: { 'continuity-summary-prompt-v1': 'c2c6c65c186cc37e' },
+  reviewer: { 'reviewer-prompt-v2': '3ff915e5156f31d8' },
   tutor_rules: { 'tutor-rules-v1': 'c1ad52fc3b353fae' },
 };
 
@@ -28,10 +30,19 @@ describe('T25 revisions of prompts and rules', () => {
     const { revision, where } = CURRENT[key];
     const hash = promptMaterialHash(fileURLToPath(new URL('..', import.meta.url)), key);
     const recorded = RECORDED[key][revision];
-    const files = PROMPT_SOURCES[key].join(', ');
+    const files = `${PROMPT_SOURCES[key].join(', ')} and the tools of PROMPT_TOOLS in tests/fixtures/prompt-material.ts`;
     expect(recorded, `New revision ${revision} of ${key}: record it in RECORDED of tests/T25-prompt-revision-hashes.test.ts as '${revision}': '${hash}'.`).toBeDefined();
     expect(hash, `What the ${key} model reads changed (${files}) but its revision is still ${revision}: bump ${where}, then add the new revision `
       + `with its hash '${hash}' to RECORDED of tests/T25-prompt-revision-hashes.test.ts (never change a recorded hash), and attach the `
       + 'report of `mentat models gate` to the pull request.').toBe(recorded);
+  });
+
+  it('sees a change to a schema a tool imports from another package', () => {
+    const root = fileURLToPath(new URL('..', import.meta.url));
+    // The Reviewer's verdict schema lives in the engine, not in the Reviewer's prompt file.
+    const parameters = structuredClone(REVIEWER_VERDICT_TOOL.parameters) as { properties: { criteria: Record<string, unknown> } };
+    parameters.properties.criteria.description = 'Un criterio per voce.';
+    expect(PROMPT_TOOLS.reviewer).toContain(REVIEWER_VERDICT_TOOL);
+    expect(promptMaterialHash(root, 'reviewer', [{ ...REVIEWER_VERDICT_TOOL, parameters }])).not.toBe(promptMaterialHash(root, 'reviewer'));
   });
 });
