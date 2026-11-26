@@ -17,7 +17,7 @@ export function TutorBlockDisplay({ block, projectId }: { block: TutorBlock; pro
   if (block.status === 'reported') return <figure><p role="status">Grazie, non lo userò più</p><figcaption>{block.semanticSummary}</figcaption></figure>;
   return <figure className="tutor-block" style={{ marginInline: 0, maxWidth: '100%' }} aria-label={BLOCK_LABELS[block.type]}>
     {block.type === 'steps' ? <StepsBlock block={block} projectId={projectId} /> : block.type === 'compare' ? <CompareBlock block={block} /> : <PredictBlock block={block} projectId={projectId} />}
-    <figcaption><small>Controllato che funzioni, non che sia corretto</small><details><summary>Descrizione testuale</summary><p>{block.semanticSummary}</p></details></figcaption>
+    <figcaption><small>Controllato che funzioni, non che sia corretto</small><details><summary data-testid={`tutor-block-description-${block.artifactId}`}>Descrizione testuale</summary><p>{block.semanticSummary}</p></details></figcaption>
     <ArtifactReport projectId={projectId} artifactId={block.artifactId} version={block.artifactVersion} />
   </figure>;
 }
@@ -26,9 +26,9 @@ export function TutorBlockDisplay({ block, projectId }: { block: TutorBlock; pro
 function VisualWithCitations({ artifact, projectId }: { artifact: StaticArtifact; projectId: string }) {
   const content = <>
     <StaticArtifactDisplay artifact={artifact} projectId={projectId} />
-    {artifact.citations && <CodeCitations citations={artifact.citations} projectId={projectId} />}
+    {artifact.citations && <CodeCitations citations={artifact.citations} projectId={projectId} scope={artifact.artifactId} />}
   </>;
-  return artifact.status === 'retired' ? <details><summary>Artefatto ritirato · copia precedente</summary>{content}</details> : content;
+  return artifact.status === 'retired' ? <details><summary data-testid={`artifact-retired-${artifact.artifactId}`}>Artefatto ritirato · copia precedente</summary>{content}</details> : content;
 }
 
 /** What a Tutor entry shows besides its text, wherever the entry is displayed: blocks and visuals with their citations. */
@@ -66,12 +66,12 @@ function PredictBlock({ block, projectId }: { block: Extract<TutorBlock, { type:
     <fieldset disabled={locked || readOnly || state.kind === 'saving'} style={{ minWidth: 0 }}>
       <legend>Scegli la tua previsione</legend>
       {block.options.map((option, index) => <label key={`${index}:${option}`} style={{ display: 'block', overflowWrap: 'anywhere' }}>
-        <input type="radio" name={group} value={index + 1} checked={locked ? choice === index + 1 : selected === index + 1} onChange={() => setSelected(index + 1)} /> {option}
+        <input type="radio" data-testid={`tutor-predict-option-${block.artifactId}-${index + 1}`} name={group} value={index + 1} checked={locked ? choice === index + 1 : selected === index + 1} onChange={() => setSelected(index + 1)} /> {option}
       </label>)}
     </fieldset>
     {locked
       ? <p role="status">Previsione bloccata: hai scelto «{block.options[choice - 1]}».</p>
-      : <button type="button" onClick={confirm} disabled={selected === null || readOnly || state.kind === 'saving'}>Conferma la previsione</button>}
+      : <button type="button" data-testid={`tutor-predict-confirm-${block.artifactId}`} onClick={confirm} disabled={selected === null || readOnly || state.kind === 'saving'}>Conferma la previsione</button>}
     {state.kind === 'saving' && <p role="status">Sto salvando la previsione…</p>}
     {state.kind === 'error' && <p role="alert">{state.message}</p>}
     {block.reveal && <section aria-label="Risultato" style={{ maxWidth: '100%' }}>
@@ -103,23 +103,23 @@ function StepsBlock({ block, projectId }: { block: Extract<TutorBlock, { type: '
     if (event.key === 'ArrowRight') { event.preventDefault(); go(state.current() + 1); }
     if (event.key === 'ArrowLeft') { event.preventDefault(); go(state.current() - 1); }
   };
-  return <div role="group" aria-roledescription="passi" aria-label={`Passo ${step} di ${total}`} tabIndex={0} onKeyDown={onKeyDown}>
+  return <div role="group" data-testid={`tutor-steps-${block.artifactId}`} aria-roledescription="passi" aria-label={`Passo ${step} di ${total}`} tabIndex={0} onKeyDown={onKeyDown}>
     <p aria-live="polite"><strong>Passo {step} di {total}</strong></p>
     <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{current.text}</p>
-    {current.citations && <CodeCitations citations={current.citations} projectId={projectId} />}
+    {current.citations && <CodeCitations citations={current.citations} projectId={projectId} scope={`${block.artifactId}-${step}`} />}
     <ArtifactsReadOnly.Provider value={readOnly || step !== (block.step ?? 1)}>
       {current.artifacts?.map((artifact) => <VisualWithCitations key={artifact.artifactId} artifact={artifact} projectId={projectId} />)}
     </ArtifactsReadOnly.Provider>
     <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-      <button type="button" onClick={() => go(state.current() - 1)} disabled={readOnly || step === 1}>Indietro</button>
-      <button type="button" onClick={() => go(state.current() + 1)} disabled={readOnly || step === total}>Avanti</button>
+      <button type="button" data-testid={`tutor-steps-back-${block.artifactId}`} onClick={() => go(state.current() - 1)} disabled={readOnly || step === 1}>Indietro</button>
+      <button type="button" data-testid={`tutor-steps-next-${block.artifactId}`} onClick={() => go(state.current() + 1)} disabled={readOnly || step === total}>Avanti</button>
     </div>
     {state.unsaved && <p role="status">Il passo raggiunto non è stato salvato: lo ritroverai dall’ultimo salvato.</p>}
   </div>;
 }
 
 function CompareBlock({ block }: { block: Extract<TutorBlock, { type: 'compare' }> }) {
-  return <div style={{ maxWidth: '100%', overflowX: 'auto' }} tabIndex={0} role="region" aria-label="Tabella di confronto">
+  return <div style={{ maxWidth: '100%', overflowX: 'auto' }} tabIndex={0} role="region" aria-label="Tabella di confronto" data-testid={`tutor-compare-${block.artifactId}`}>
     <table>
       <caption>Confronto fra {block.alternatives.join(', ')}</caption>
       <thead><tr><th scope="col">Criterio</th>{block.alternatives.map((alternative) => <th key={alternative} scope="col">{alternative}</th>)}</tr></thead>

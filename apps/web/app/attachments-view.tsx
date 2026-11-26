@@ -47,17 +47,17 @@ export function AttachmentsView({ snapshot, client }: { snapshot: ProjectSnapsho
     <h3>Allegati</h3>
     {attachments.length === 0 ? <p>Nessun allegato in questo progetto.</p> : <ul>
       {attachments.map((attachment) => <li key={attachment.attachmentId} data-testid={`attachment-${attachment.attachmentId}`}>
-        {attachment.contentUrl ? <a href={attachment.contentUrl} download={attachment.name}>{attachment.name}</a> : attachment.name}
+        {attachment.contentUrl ? <a href={attachment.contentUrl} download={attachment.name} data-testid={`attachment-download-${attachment.attachmentId}`}>{attachment.name}</a> : attachment.name}
         {' '}— {attachment.logicalPath} · {statusLabels[attachment.status]} · {attachment.byteSize} byte
         {attachment.status === 'deleted' && attachment.deletedAt && <> · cancellato il {dateFormat.format(new Date(attachment.deletedAt))}, il contenuto non c’è più</>}
         {attachment.status === 'archived' && attachment.restorableUntil && <> · ripristinabile fino al {dateFormat.format(new Date(attachment.restorableUntil))}</>}
-        {attachment.status === 'active' && confirming?.attachmentId !== attachment.attachmentId && <> <button type="button" disabled={busy} onClick={() => void review(attachment.attachmentId)}>Archivia {attachment.name}</button></>}
-        {attachment.status === 'archived' && attachment.restorableUntil && <> <button type="button" disabled={busy}
+        {attachment.status === 'active' && confirming?.attachmentId !== attachment.attachmentId && <> <button type="button" data-testid={`attachment-archive-${attachment.attachmentId}`} disabled={busy} onClick={() => void review(attachment.attachmentId)}>Archivia {attachment.name}</button></>}
+        {attachment.status === 'archived' && attachment.restorableUntil && <> <button type="button" data-testid={`attachment-restore-${attachment.attachmentId}`} disabled={busy}
           onClick={() => void run(`restore:${attachment.attachmentId}`, (commandId) => client.restoreAttachment(snapshot.projectId, { commandId, attachmentId: attachment.attachmentId }), 'Ripristino non inviato. Riprova.')}>Ripristina {attachment.name}</button></>}
         {confirming?.attachmentId === attachment.attachmentId && <div role="group" aria-label={`Archiviare ${attachment.name}`} data-testid="attachment-archive-notice">
           <p>{confirming.impact.notice}</p>
-          <button type="button" disabled={busy} onClick={() => void run(`archive:${attachment.attachmentId}`, (commandId) => client.archiveAttachment(snapshot.projectId, { commandId, attachmentId: attachment.attachmentId }), 'Archiviazione non inviata. Riprova.')}>Conferma archiviazione</button>
-          <button type="button" disabled={busy} onClick={() => setConfirming(null)}>Annulla</button>
+          <button type="button" data-testid={`attachment-archive-confirm-${attachment.attachmentId}`} disabled={busy} onClick={() => void run(`archive:${attachment.attachmentId}`, (commandId) => client.archiveAttachment(snapshot.projectId, { commandId, attachmentId: attachment.attachmentId }), 'Archiviazione non inviata. Riprova.')}>Conferma archiviazione</button>
+          <button type="button" data-testid={`attachment-archive-cancel-${attachment.attachmentId}`} disabled={busy} onClick={() => setConfirming(null)}>Annulla</button>
         </div>}
       </li>)}
     </ul>}

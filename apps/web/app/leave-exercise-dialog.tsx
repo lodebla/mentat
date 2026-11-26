@@ -20,8 +20,8 @@ export function LeaveExerciseDialog({ busy, onBack, onDontKnow, choosingNode = f
       <h2 id="leave-exercise-title">Hai un esercizio senza risposta</h2>
       <p>{ending ? 'Per terminare la sessione' : 'Per cambiare nodo'} rispondi all’esercizio oppure scegli «Non lo so»: così il Tutor sa a che punto sei.</p>
       <div className="actions">
-        <button type="button" autoFocus onClick={onBack}>Torna all’esercizio</button>
-        <button type="button" disabled={busy} onClick={onDontKnow}>{ending ? 'Rispondo “Non lo so” e termino' : choosingNode ? 'Scegli un nodo e rispondi “Non lo so” al cambio' : 'Rispondo “Non lo so” e cambio nodo'}</button>
+        <button type="button" data-testid="leave-exercise-back" autoFocus onClick={onBack}>Torna all’esercizio</button>
+        <button type="button" data-testid="leave-exercise-dont-know" disabled={busy} onClick={onDontKnow}>{ending ? 'Rispondo “Non lo so” e termino' : choosingNode ? 'Scegli un nodo e rispondi “Non lo so” al cambio' : 'Rispondo “Non lo so” e cambio nodo'}</button>
       </div>
     </dialog>
   );

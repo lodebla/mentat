@@ -78,7 +78,7 @@ export function TesterReviewerCalibration({ client }: { client: MentatClient }) 
             : 'L’ultimo risultato corrisponde a set, modello e prompt attuali.'}
         {' '}Una verifica parte solo con un lancio esplicito dall’amministrazione o con «mentat models verify reviewer».
       </p>
-      <button type="button" onClick={() => setRevision((value) => value + 1)}>Aggiorna la calibrazione del Reviewer</button>
+      <button type="button" data-testid="tester-reviewer-calibration-reload" onClick={() => setRevision((value) => value + 1)}>Aggiorna la calibrazione del Reviewer</button>
       {view.results.length > 0 && <ol aria-label="Risultati della calibrazione, dal più recente">
         {view.results.map((result) => <Result key={result.verificationId} result={result} />)}
       </ol>}
